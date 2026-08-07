@@ -1,0 +1,24 @@
+#!/bin/zsh -f
+cd ${0:A:h:h} || exit 1
+prev=''
+while true; do
+  out='== .agent/current =='$'\n'
+  if [[ -d .agent/current ]]; then
+    out+=$(ls -lhT .agent/current 2>/dev/null)
+    logf=(.agent/current/logs/*(N.om))
+    if (( $#logf )); then
+      out+=$'\n\n''== '$logf[1]' =='$'\n'
+      out+=$(tail -n 8 $logf[1] 2>/dev/null)
+    fi
+  else
+    out+='no active run'
+  fi
+  out+=$'\n\n''== git =='$'\n'
+  out+=$(git status --short --branch 2>&1)
+  if [[ $out != "$prev" ]]; then
+    tput clear 2>/dev/null || printf '\e[2J\e[H'
+    print -r -- "$out"
+    prev=$out
+  fi
+  sleep 2
+done

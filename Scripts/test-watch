@@ -1,0 +1,17 @@
+#!/bin/zsh -f
+cd ${0:A:h:h} || exit 1
+stamp=$(mktemp)
+trap 'rm -f -- $stamp' EXIT
+trap 'rm -f -- $stamp; exit' INT TERM
+watched=(Mosaic MosaicPackage/Sources MosaicPackage/Tests MosaicPackage/Package.swift project.yml)
+while true; do
+  touch $stamp
+  tput clear 2>/dev/null || printf '\e[2J\e[H'
+  swift test --package-path MosaicPackage
+  rc=$?
+  print
+  print "[test-watch] exit $rc  $(date '+%H:%M:%S')  waiting for changes"
+  while [[ -z $(find $watched -newer $stamp -print -quit 2>/dev/null) ]]; do
+    sleep 2
+  done
+done

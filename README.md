@@ -37,6 +37,20 @@ The code is split along the current architecture boundaries:
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
   - `MosaicCore`: dependency-free domain types
 
+### Tool workspaces
+
+Day-to-day development runs in a Campus room where each tool-workspace tile is
+a PTY terminal kept alive on one command at the repo root. The commands are
+self-contained zsh scripts in [`Scripts`](./Scripts/):
+
+| Tile  | Command                | Shows                                                                     |
+| ----- | ---------------------- | ------------------------------------------------------------------------- |
+| Diff  | `Scripts/diff-watch`   | auto-refreshing colored staged + unstaged diff; branch summary when clean |
+| Xcode | `Scripts/xcode`        | regenerates and opens `Mosaic.xcodeproj`; return reruns                   |
+| Build | `Scripts/build-watch`  | `swift build --package-path MosaicPackage`, rerun when sources change     |
+| Tests | `Scripts/test-watch`   | `swift test --package-path MosaicPackage`, rerun when sources change      |
+| Agent | `Scripts/agent-status` | `.agent/current` phase files plus short git status                        |
+
 ## Current document map
 
 1. `Mosaic · Vision & Scope.md`

@@ -1,0 +1,9 @@
+#!/bin/zsh -f
+cd ${0:A:h:h} || exit 1
+path+=(/opt/homebrew/bin)
+while true; do
+  xcodegen generate && open Mosaic.xcodeproj
+  print
+  print -n 'return: regenerate and reopen  ctrl-c: quit '
+  read || exit 0
+done

@@ -1,0 +1,18 @@
+#!/bin/zsh -f
+cd ${0:A:h:h} || exit 1
+prev=''
+while true; do
+  header=$(git status --short --branch 2>&1)
+  if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
+    body=$(git --no-pager diff --color=always HEAD 2>&1)
+  else
+    body='working tree clean'$'\n'$(git --no-pager log -1 --oneline --decorate --color=always 2>&1)
+  fi
+  out=$header$'\n\n'$body
+  if [[ $out != "$prev" ]]; then
+    tput clear 2>/dev/null || printf '\e[2J\e[H'
+    print -r -- "$out"
+    prev=$out
+  fi
+  sleep 1
+done
