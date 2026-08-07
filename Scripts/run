@@ -1,0 +1,38 @@
+#!/bin/zsh -f
+cd ${0:A:h:h} || exit 1
+path+=(/opt/homebrew/bin /usr/local/bin)
+derived=.build/DerivedData
+app=$derived/Build/Products/Debug/Mosaic.app
+
+while true; do
+  tput clear 2>/dev/null || printf '\e[2J\e[H'
+  print "== xcodegen =="
+  if ! xcodegen generate; then
+    print
+    print -n '[run] generate failed  return: retry  ctrl-c: quit '
+    read || exit 0
+    continue
+  fi
+
+  print
+  print "== xcodebuild =="
+  if xcodebuild \
+    -project Mosaic.xcodeproj \
+    -scheme Mosaic \
+    -configuration Debug \
+    -derivedDataPath $derived \
+    build
+  then
+    print
+    print "== launch =="
+    open "$app"
+    print "opened $app"
+  else
+    print
+    print "[run] build failed"
+  fi
+
+  print
+  print -n 'return: rebuild & run  ctrl-c: quit '
+  read || exit 0
+done

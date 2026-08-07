@@ -1,10 +1,14 @@
 import AppKit
+import MosaicComponents
+import MosaicCore
 import MosaicFeatures
-import SwiftUI
 
 @MainActor
 final class MosaicWindowController: NSWindowController {
   convenience init() {
+    let theme = MosaicTheme(tint: MosaicBrand.tint)
+    let rootController = MosaicRootViewController()
+
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1_120, height: 760),
       styleMask: [.closable, .miniaturizable, .resizable, .titled],
@@ -12,9 +16,10 @@ final class MosaicWindowController: NSWindowController {
       defer: false
     )
     window.center()
-    window.contentViewController = NSHostingController(rootView: MosaicRootView())
+    window.contentViewController = rootController
     window.setFrameAutosaveName("Mosaic.MainWindow")
     window.title = "Mosaic"
+    window.backgroundColor = theme.colors.elevatedBackground
 
     self.init(window: window)
   }

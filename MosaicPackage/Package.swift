@@ -36,10 +36,16 @@ let package = Package(
     .target(
       name: "MosaicCanvas",
       dependencies: [
-        "MosaicCore"
+        "MosaicComponents",
+        "MosaicCore",
       ]
     ),
-    .target(name: "MosaicComponents"),
+    .target(
+      name: "MosaicComponents",
+      dependencies: [
+        "MosaicCore",
+      ]
+    ),
     .target(name: "MosaicCore"),
     .target(
       name: "MosaicFeatures",
@@ -67,9 +73,18 @@ let package = Package(
       ]
     ),
     .testTarget(
+      name: "MosaicCanvasTests",
+      dependencies: [
+        "MosaicCanvas",
+        "MosaicCore",
+      ]
+    ),
+    .testTarget(
       name: "MosaicFeaturesTests",
       dependencies: [
         "MosaicFeatures",
+        "MosaicCanvas",
+        "MosaicCore",
         .product(
           name: "ComposableArchitecture",
           package: "swift-composable-architecture"
