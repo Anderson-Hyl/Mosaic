@@ -8,7 +8,6 @@ let package = Package(
     .macOS(.v15)
   ],
   products: [
-    .executable(name: "Mosaic", targets: ["Mosaic"]),
     .library(name: "MosaicCanvas", targets: ["MosaicCanvas"]),
     .library(name: "MosaicComponents", targets: ["MosaicComponents"]),
     .library(name: "MosaicCore", targets: ["MosaicCore"]),
@@ -34,14 +33,6 @@ let package = Package(
     ),
   ],
   targets: [
-    .executableTarget(
-      name: "Mosaic",
-      dependencies: [
-        "MosaicFeatures",
-        "MosaicPersistence",
-        .product(name: "Dependencies", package: "swift-dependencies"),
-      ]
-    ),
     .target(
       name: "MosaicCanvas",
       dependencies: [

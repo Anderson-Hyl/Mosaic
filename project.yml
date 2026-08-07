@@ -1,0 +1,90 @@
+name: Mosaic
+options:
+  bundleIdPrefix: com.stareraadaspace
+  deploymentTarget:
+    macOS: "15.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  groupSortPosition: top
+  defaultConfig: Debug
+  groupOrdering:
+    - order: [Mosaic, MosaicPackage, Products, Frameworks]
+configs:
+  Debug: debug
+  Release: release
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CLANG_ENABLE_MODULES: YES
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ALWAYS_SEARCH_USER_PATHS: NO
+    SWIFT_EMIT_LOC_STRINGS: YES
+packages:
+  MosaicPackage:
+    path: MosaicPackage
+targets:
+  Mosaic:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Mosaic
+        excludes:
+          - "**/*.entitlements"
+    info:
+      path: Mosaic/Info.plist
+      properties:
+        CFBundleDisplayName: Mosaic
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSPrincipalClass: NSApplication
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Debug.entitlements
+          CODE_SIGN_STYLE: Automatic
+          DEVELOPMENT_TEAM: J24ZKG6Q2X
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+          SWIFT_OPTIMIZATION_LEVEL: -Onone
+          ONLY_ACTIVE_ARCH: YES
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Release.entitlements
+          CODE_SIGN_STYLE: Automatic
+          DEVELOPMENT_TEAM: J24ZKG6Q2X
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          ENABLE_HARDENED_RUNTIME: YES
+    dependencies:
+      - package: MosaicPackage
+        product: MosaicFeatures
+      - package: MosaicPackage
+        product: MosaicPersistence
+schemes:
+  Mosaic:
+    build:
+      targets:
+        Mosaic: all
+      parallelizeBuild: true
+      buildImplicitDependencies: true
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: true
+      targets:
+        - package: MosaicPackage/MosaicFeaturesTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+      revealArchiveInOrganizer: true

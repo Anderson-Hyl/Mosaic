@@ -9,25 +9,33 @@ documents in [`Documentation`](./Documentation/).
 
 ## Development
 
-The initial project is a Swift package that Xcode can open directly. It uses a
-provisional macOS 15 deployment target while the final compatibility floor is
-still an open product decision.
+The app is an XcodeGen-generated macOS project with all feature code in a local
+Swift package. It uses a provisional macOS 15 deployment target while the final
+compatibility floor is still an open product decision.
 
 ```sh
-open Package.swift
-swift package resolve
-swift run Mosaic
-swift test
+xcodegen generate
+open Mosaic.xcodeproj
 ```
 
-The package is split along the current architecture boundaries:
+Run the `Mosaic` scheme. `Mosaic.xcodeproj` is generated and never committed.
 
-- `Mosaic`: AppKit application lifecycle and main window
-- `MosaicFeatures`: stable business flows and SwiftUI composition using TCA
-- `MosaicPersistence`: SQLiteData bootstrap and future schema migrations
-- `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
-- `MosaicComponents`: shared macOS components; no visual system is fixed yet
-- `MosaicCore`: dependency-free domain types
+Package development works directly with SwiftPM:
+
+```sh
+swift build --package-path MosaicPackage
+swift test --package-path MosaicPackage
+```
+
+The code is split along the current architecture boundaries:
+
+- `Mosaic/`: app shell — AppKit application lifecycle and main window
+- `MosaicPackage/`: the Swift package with all other modules
+  - `MosaicFeatures`: stable business flows and SwiftUI composition using TCA
+  - `MosaicPersistence`: SQLiteData bootstrap and future schema migrations
+  - `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
+  - `MosaicComponents`: shared macOS components; no visual system is fixed yet
+  - `MosaicCore`: dependency-free domain types
 
 ## Current document map
 
