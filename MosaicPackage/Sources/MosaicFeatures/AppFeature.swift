@@ -62,17 +62,26 @@ public struct AppFeature {
       self.isRoomEditorPresented = isRoomEditorPresented
     }
 
-    /// Live tile count for the active workspace, so the sidebar badge tracks
-    /// edits without a database round-trip.
+    /// Live tile counts for the room on screen, so badges track drags without a
+    /// database round-trip.
+    ///
+    /// Membership is geometric, so a tile is counted by which region contains
+    /// it — dragging a tile in or out moves the number immediately. Only the
+    /// loaded room can be counted this way; other rooms keep their stored count.
     public var outlineWithLiveCounts: [RoomOutline] {
-      guard let activeWorkspaceID else { return outline }
-      let liveCount = canvas.nodes.count
+      guard let roomID else { return outline }
+      let regions = canvas.workspaces
+      var counts: [UUID: Int] = [:]
+      for node in canvas.nodes {
+        guard let region = regions.region(containing: node.frame) else { continue }
+        counts[region.id, default: 0] += 1
+      }
       return outline.map { room in
+        guard room.id == roomID else { return room }
         var room = room
         room.workspaces = room.workspaces.map { workspace in
-          guard workspace.id == activeWorkspaceID else { return workspace }
           var workspace = workspace
-          workspace.tileCount = liveCount
+          workspace.tileCount = counts[workspace.id] ?? 0
           return workspace
         }
         return room
@@ -103,6 +112,18 @@ public struct AppFeature {
   public enum CancelID: Hashable, Sendable {
     case persistCanvas
     case persistContent
+  }
+
+  /// Default size of a freshly placed workspace region.
+  static let newRegionSize = CanvasSize(width: 640, height: 420)
+
+  static func newRegionFrame(centeredOn center: CanvasPoint) -> CanvasRect {
+    CanvasRect(
+      x: center.x - newRegionSize.width / 2,
+      y: center.y - newRegionSize.height / 2,
+      width: newRegionSize.width,
+      height: newRegionSize.height
+    )
   }
 
   /// Typing shouldn't hit SQLite on every keystroke.
@@ -144,8 +165,36 @@ public struct AppFeature {
 
       case let .workspaceSelected(roomID, workspaceID):
         guard workspaceID != state.activeWorkspaceID else { return .none }
-        // Flush the outgoing workspace before loading the incoming one, or its
-        // edits since the last save would be lost.
+
+        // Same room, same canvas. Only the focus and the camera move — the
+        // tiles are already all here.
+        if roomID == state.roomID {
+          state.activeWorkspaceID = workspaceID
+          state.activeWorkspaceDirectory =
+            state.outline
+            .first { $0.id == roomID }?
+            .workspaces.first { $0.id == workspaceID }?.directoryPath
+
+          var effects: [Effect<Action>] = [
+            .run { _ in
+              // Persist the choice so it survives relaunch.
+              await withErrorReporting {
+                _ = try await RoomStore.activateWorkspace(
+                  roomID: roomID,
+                  workspaceID: workspaceID
+                )
+              }
+            }
+          ]
+          // A workspace that was never placed on the canvas has nothing to
+          // point the camera at.
+          if let region = state.canvas.workspaces.first(where: { $0.id == workspaceID }) {
+            effects.append(.send(.canvas(.focusRegion(region))))
+          }
+          return .merge(effects)
+        }
+
+        // A different room means a different canvas, so flush this one first.
         let outgoing = persistCanvasEffect(state: state)
         return .concatenate(
           outgoing,
@@ -171,6 +220,7 @@ public struct AppFeature {
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
+          workspaces: snapshot.workspaces,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
@@ -220,6 +270,8 @@ public struct AppFeature {
         guard let target = state.workspaceEditor else { return .none }
         state.workspaceEditor = nil
         let roomID = target.roomID
+        // A new region lands in the middle of what the user is looking at.
+        let regionFrame = Self.newRegionFrame(centeredOn: state.canvas.viewport.center)
         return .run { send in
           let outline = await withErrorReporting { () -> [RoomOutline] in
             if draft.opensAsNewRoom {
@@ -233,11 +285,19 @@ public struct AppFeature {
             return try await RoomStore.createWorkspace(
               roomID: roomID,
               name: draft.name.isEmpty ? "New Workspace" : draft.name,
-              directoryPath: draft.directoryPath
+              directoryPath: draft.directoryPath,
+              frame: regionFrame
             )
           }
           if let outline {
             await send(.outlineLoaded(outline))
+          }
+          // The new region has to appear on the canvas, not just in the tree.
+          let regions = await withErrorReporting {
+            try await RoomStore.loadRegions(roomID: roomID)
+          }
+          if let regions {
+            await send(.canvas(.regionsChanged(regions)))
           }
         }
 
@@ -247,6 +307,7 @@ public struct AppFeature {
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
+          workspaces: snapshot.workspaces,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
@@ -301,6 +362,7 @@ public struct AppFeature {
 
     let viewport = state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
+    let workspaces = state.canvas.workspaces
     let nodes = Array(state.canvas.nodes)
 
     return .run { _ in
@@ -310,6 +372,7 @@ public struct AppFeature {
           workspaceID: workspaceID,
           viewport: viewport,
           backgroundStyle: backgroundStyle,
+          workspaces: workspaces,
           nodes: nodes
         )
       }

@@ -50,6 +50,36 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   }
 }
 
+/// A workspace as the canvas sees it: a rectangle drawn on the room's single
+/// canvas, bound to a project folder.
+///
+/// Membership is geometric — a tile whose centre falls inside the region belongs
+/// to it and inherits its directory. Tiles outside every region are free.
+public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var name: String
+  public var directoryPath: String?
+  public var frame: CanvasRect
+
+  public init(id: UUID, name: String, directoryPath: String? = nil, frame: CanvasRect) {
+    self.id = id
+    self.name = name
+    self.directoryPath = directoryPath
+    self.frame = frame
+  }
+
+  public func contains(_ tileFrame: CanvasRect) -> Bool {
+    frame.contains(tileFrame.center)
+  }
+}
+
+extension Array where Element == CanvasWorkspaceRegion {
+  /// Topmost region containing the tile, or nil when the tile is free.
+  public func region(containing tileFrame: CanvasRect) -> CanvasWorkspaceRegion? {
+    last { $0.contains(tileFrame) }
+  }
+}
+
 public enum NodeRenderTierResolver {
   public static func tier(
     for node: CanvasNode,

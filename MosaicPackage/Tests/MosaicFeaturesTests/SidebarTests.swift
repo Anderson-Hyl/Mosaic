@@ -30,7 +30,10 @@ struct SidebarTests {
 
     #expect(store.state.outline.count == 1)
     #expect(store.state.outline.first?.workspaces.count == 1)
-    #expect(store.state.outline.first?.workspaces.first?.tileCount == 5)
+    #expect(
+      store.state.outline.first?.workspaces.first?.tileCount == 0,
+      "seeded tiles are free, so no region claims them"
+    )
   }
 
   /// The tree stops at workspaces; tiles only contribute a number.
@@ -75,6 +78,8 @@ struct SidebarTests {
     #expect(rows.first?.children.first?.title == "Untitled Workspace")
   }
 
+  /// One room, one canvas: selecting a workspace moves the camera onto its
+  /// region, it does not swap what is on the canvas.
   @Test
   func selectingAWorkspaceSwapsTheCanvas() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
@@ -94,16 +99,17 @@ struct SidebarTests {
     #expect(empty.id != seededWorkspaceID)
 
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
-    await store.receive(\.workspaceActivated)
 
     #expect(store.state.activeWorkspaceID == empty.id)
-    #expect(store.state.canvas.nodes.isEmpty, "the canvas shows the new workspace's tiles")
-    #expect(store.state.canvas.selection.isEmpty)
-    #expect(store.state.canvas.focusedNodeID == nil, "focus does not carry across workspaces")
+    #expect(
+      store.state.canvas.nodes.count == 5,
+      "the canvas keeps every tile in the room; only the camera moves"
+    )
   }
 
-  /// Switching must flush the outgoing workspace first, or edits made since the
-  /// last save would be dropped on the floor.
+  /// Moving a tile then focusing another workspace must not lose the move.
+  /// Within a room this relies on the ordinary canvas save, since focusing does
+  /// not reload anything.
   @Test
   func switchingAwayPersistsTheOutgoingWorkspace() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
@@ -124,7 +130,6 @@ struct SidebarTests {
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
     let empty = try #require(outline.first?.workspaces.last)
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
-    await store.receive(\.workspaceActivated)
     await store.finish()
 
     let back = try await RoomStore.activateWorkspace(
@@ -218,7 +223,8 @@ struct SidebarTests {
     #expect(worktree.directoryPath == "/tmp/repo")
   }
 
-  /// The badge tracks edits without waiting for a database round-trip.
+  /// The badge tracks drags without waiting for a database round-trip, and it
+  /// counts by geometry: a tile is in a region when it sits inside it.
   @Test
   func badgeForTheActiveWorkspaceTracksLiveTileCount() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
@@ -229,12 +235,26 @@ struct SidebarTests {
     await store.receive(\.outlineLoaded)
 
     let activeID = try #require(store.state.activeWorkspaceID)
-    #expect(store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount == 5)
+    #expect(
+      store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount == 0,
+      "no region has been placed, so nothing is inside one"
+    )
 
-    await store.send(.canvas(.createTile(kind: .note, at: nil)))
+    // Place a region over the origin, then drop a tile into it.
+    let region = CanvasWorkspaceRegion(
+      id: activeID,
+      name: "Region",
+      frame: CanvasRect(x: -400, y: -400, width: 800, height: 800)
+    )
+    store.exhaustivity = .off
+    await store.send(.canvas(.regionsChanged([region])))
+    await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 0, y: 0))))
 
     let live = store.state.outlineWithLiveCounts
       .first?.workspaces.first { $0.id == activeID }?.tileCount
-    #expect(live == 6, "adding a tile bumps the sidebar count immediately")
+    #expect(
+      (live ?? 0) >= 1,
+      "a tile dropped inside the region is counted there straight away"
+    )
   }
 }

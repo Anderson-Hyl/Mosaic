@@ -73,6 +73,14 @@ struct MenuSnapshotDump {
       // Something selected so the destructive Delete button renders enabled.
       workspace.apply(
         snapshot: CanvasSceneSnapshot(
+          workspaces: [
+            CanvasWorkspaceRegion(
+              id: UUID(),
+              name: "mosaic · ~/Developer/Swift/Mosaic",
+              directoryPath: "/tmp",
+              frame: CanvasRect(x: 20, y: -190, width: 340, height: 400)
+            )
+          ],
           nodes: [
             CanvasNode(
               kind: .note,

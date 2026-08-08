@@ -101,7 +101,11 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
 @Table
 public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public let id: UUID
-  public var workspaceID: Workspace.ID
+  /// The canvas this tile lives on.
+  public var roomID: Room.ID
+  /// Region the tile currently sits inside, derived from geometry. Nil for a
+  /// free tile that is not inside any workspace region.
+  public var workspaceID: Workspace.ID?
   public var kindRaw: String = CanvasNodeKind.placeholder.rawValue
   public var title: String = ""
   /// Plain text so tile bodies stay queryable and agent-legible.
@@ -116,7 +120,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
 
   public init(
     id: UUID,
-    workspaceID: Workspace.ID,
+    roomID: Room.ID,
+    workspaceID: Workspace.ID? = nil,
     kindRaw: String = CanvasNodeKind.placeholder.rawValue,
     title: String = "",
     content: String = "",
@@ -129,6 +134,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     updatedAt: Date
   ) {
     self.id = id
+    self.roomID = roomID
     self.workspaceID = workspaceID
     self.kindRaw = kindRaw
     self.title = title
@@ -171,13 +177,15 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
 
   public static func from(
     node: CanvasNode,
-    workspaceID: Workspace.ID,
+    roomID: Room.ID,
+    workspaceID: Workspace.ID?,
     zIndex: Int,
     createdAt: Date,
     updatedAt: Date
   ) -> Tile {
     Tile(
       id: node.id.rawValue,
+      roomID: roomID,
       workspaceID: workspaceID,
       kindRaw: node.kind.rawValue,
       title: node.title,

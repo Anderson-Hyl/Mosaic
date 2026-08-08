@@ -9,6 +9,8 @@ public struct CanvasFeature {
   @ObservableState
   public struct State: Equatable {
     public var nodes: IdentifiedArrayOf<CanvasNode>
+    /// Workspace regions drawn on this room's single canvas.
+    public var workspaces: [CanvasWorkspaceRegion]
     public var viewport: CanvasViewport
     public var selection: Set<CanvasNodeID>
     public var focusedNodeID: CanvasNodeID?
@@ -16,12 +18,14 @@ public struct CanvasFeature {
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
+      workspaces: [CanvasWorkspaceRegion] = [],
       viewport: CanvasViewport = .default,
       selection: Set<CanvasNodeID> = [],
       focusedNodeID: CanvasNodeID? = nil,
       backgroundStyle: CanvasBackgroundStyle = .grid
     ) {
       self.nodes = nodes
+      self.workspaces = workspaces
       self.viewport = viewport
       self.selection = selection
       self.focusedNodeID = focusedNodeID
@@ -30,6 +34,7 @@ public struct CanvasFeature {
 
     public var sceneSnapshot: CanvasSceneSnapshot {
       CanvasSceneSnapshot(
+        workspaces: workspaces,
         nodes: Array(nodes),
         viewport: viewport,
         selection: selection,
@@ -44,6 +49,10 @@ public struct CanvasFeature {
     case selectionChanged(Set<CanvasNodeID>)
     case nodesMoved([CanvasNodeFrameUpdate])
     case focusNode(CanvasNodeID?)
+    /// Moves the viewport onto a workspace region.
+    case focusRegion(CanvasWorkspaceRegion)
+    /// Regions were placed, moved or resized on the canvas.
+    case regionsChanged([CanvasWorkspaceRegion])
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil)
@@ -72,6 +81,20 @@ public struct CanvasFeature {
         for update in updates {
           state.nodes[id: update.id]?.frame = update.frame
         }
+        return .none
+
+      case let .regionsChanged(regions):
+        state.workspaces = regions
+        return .none
+
+      case let .focusRegion(region):
+        // One room, one canvas: focusing a workspace moves the camera, it does
+        // not swap what is on the canvas.
+        state.viewport = CanvasViewport(
+          center: region.frame.center,
+          zoom: state.viewport.zoom
+        )
+        .clamped()
         return .none
 
       case let .focusNode(id):

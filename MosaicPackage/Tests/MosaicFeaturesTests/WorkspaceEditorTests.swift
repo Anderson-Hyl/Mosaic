@@ -140,9 +140,11 @@ struct WorkspaceEditorTests {
 
     let created = try #require(store.state.outline.first?.workspaces.last)
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id))
-    await store.receive(\.workspaceActivated)
 
-    #expect(store.state.activeWorkspaceDirectory == "/tmp")
+    #expect(
+      store.state.activeWorkspaceDirectory == "/tmp",
+      "focusing a workspace carries its folder, which is where new terminals open"
+    )
   }
 
   /// The sheet defaults to the folder you are already in.
@@ -160,7 +162,6 @@ struct WorkspaceEditorTests {
     await store.receive(\.outlineLoaded)
     let created = try #require(store.state.outline.first?.workspaces.last)
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id))
-    await store.receive(\.workspaceActivated)
 
     await store.send(.createWorkspaceTapped(roomID: roomID)) {
       $0.workspaceEditor = WorkspaceEditorTarget(roomID: roomID, defaultDirectory: "/tmp")

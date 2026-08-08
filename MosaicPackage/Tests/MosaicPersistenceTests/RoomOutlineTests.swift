@@ -29,10 +29,10 @@ struct RoomOutlineTests {
     #expect(workspace.id == seeded.workspaceID)
     #expect(workspace.roomID == room.id)
     #expect(
-      workspace.tileCount == 5,
-      "the sidebar counts tiles rather than listing them"
+      workspace.tileCount == 0,
+      "seeded tiles are free — they sit on the canvas, not inside a region"
     )
-    #expect(room.tileCount == 5)
+    #expect(room.tileCount == 0)
   }
 
   @Test
@@ -79,12 +79,15 @@ struct RoomOutlineTests {
     )
     let snapshot = try #require(switched)
     #expect(snapshot.workspaceID == empty.id)
-    #expect(snapshot.nodes.isEmpty, "the new workspace has no tiles of its own")
+    #expect(
+      snapshot.nodes.count == 5,
+      "one room, one canvas: focusing a workspace does not change what is on it"
+    )
 
     // The choice is durable: reloading picks the workspace we switched to.
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(reloaded.workspaceID == empty.id)
-    #expect(reloaded.nodes.isEmpty)
+    #expect(reloaded.nodes.count == 5)
   }
 
   @Test
@@ -99,7 +102,7 @@ struct RoomOutlineTests {
       workspaceID: seeded.workspaceID
     )
 
-    #expect(back?.nodes.count == 5, "the original workspace still owns its tiles")
+    #expect(back?.nodes.count == 5, "the room's canvas is unchanged either way")
   }
 
   @Test
@@ -132,7 +135,7 @@ struct RoomOutlineTests {
     )
     #expect(outline.first?.workspaces.first?.name == "Main")
     #expect(
-      outline.first?.workspaces.first?.tileCount == 5,
+      outline.first?.workspaces.first?.tileCount == 0,
       "renaming must not disturb the tiles"
     )
   }

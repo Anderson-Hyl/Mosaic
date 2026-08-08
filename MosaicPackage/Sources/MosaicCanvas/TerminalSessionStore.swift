@@ -81,10 +81,13 @@ public final class TerminalSessionStore {
   ///   at. Passing the real size matters: the emulator derives its rows and
   ///   columns from it, so starting at a placeholder size makes the shell lay
   ///   out once and then visibly reflow.
+  /// - Parameter workingDirectory: folder for this specific shell, overriding
+  ///   the store default. Comes from the workspace region containing the tile.
   @discardableResult
   public func session(
     for id: CanvasNodeID,
     initialSize: CGSize = CGSize(width: 400, height: 240),
+    workingDirectory: String? = nil,
     startingIfNeeded delegate: (any LocalProcessTerminalViewDelegate)?
   ) -> LocalProcessTerminalView {
     if let existing = sessions[id] {
@@ -102,9 +105,20 @@ public final class TerminalSessionStore {
       args: configuration.arguments,
       environment: nil,
       execName: nil,
-      currentDirectory: configuration.workingDirectory
+      currentDirectory: resolvedDirectory(workingDirectory)
     )
     return view
+  }
+
+  /// Falls back to the store default when the tile is free or the folder has
+  /// gone missing.
+  private func resolvedDirectory(_ path: String?) -> String? {
+    guard let path, !path.isEmpty else { return configuration.workingDirectory }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else { return configuration.workingDirectory }
+    return path
   }
 
   /// Ends a session for good. Called when its tile is deleted.

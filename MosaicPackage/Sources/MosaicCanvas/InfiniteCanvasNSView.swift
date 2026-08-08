@@ -24,6 +24,7 @@ public final class InfiniteCanvasNSView: NSView {
     didSet {
       applyThemeColors()
       redrawBackground()
+      redrawRegions()
       syncHostViews()
     }
   }
@@ -79,6 +80,8 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private let backgroundLayer = CALayer()
+  /// Workspace regions live between the background and the tiles.
+  private let regionLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
 
   public override init(frame frameRect: NSRect) {
@@ -97,6 +100,8 @@ public final class InfiniteCanvasNSView: NSView {
 
     backgroundLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     layer?.addSublayer(backgroundLayer)
+    regionLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+    layer?.addSublayer(regionLayer)
 
     marqueeLayer.lineWidth = 1
     marqueeLayer.lineDashPattern = [4, 3]
@@ -132,6 +137,14 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onNoteEndEditing = { [weak self] _ in
       self?.endEditing()
     }
+    // A terminal opens in the folder of whichever region it sits inside; a free
+    // tile gets no folder and falls back to the store's default.
+    factory.workingDirectoryForNode = { [weak self] id in
+      guard let self,
+        let node = self.snapshot.nodes.first(where: { $0.id == id })
+      else { return nil }
+      return self.snapshot.workspaces.region(containing: node.frame)?.directoryPath
+    }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -139,6 +152,7 @@ public final class InfiniteCanvasNSView: NSView {
     // Layer colours are resolved snapshots; rebuild them for the new appearance.
     applyThemeColors()
     redrawBackground()
+    redrawRegions()
     syncHostViews()
   }
 
@@ -159,6 +173,7 @@ public final class InfiniteCanvasNSView: NSView {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     backgroundLayer.frame = bounds
     redrawBackground()
+    redrawRegions()
     syncHostViews()
   }
 
@@ -166,8 +181,10 @@ public final class InfiniteCanvasNSView: NSView {
     let selectionChanged = snapshot.selection != self.snapshot.selection
     let nodesChanged = snapshot.nodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
+    let regionsChanged = snapshot.workspaces != self.snapshot.workspaces
 
     self.snapshot.nodes = snapshot.nodes
+    self.snapshot.workspaces = snapshot.workspaces
     self.snapshot.selection = snapshot.selection
     self.snapshot.focusedNodeID = snapshot.focusedNodeID
     self.snapshot.backgroundStyle = snapshot.backgroundStyle
@@ -175,18 +192,25 @@ public final class InfiniteCanvasNSView: NSView {
     if nodesChanged {
       rebuildSpatialIndex()
     }
+    if regionsChanged {
+      // Membership is geometric, so moving a region can change which folder a
+      // terminal would open in.
+      configureFactory()
+    }
 
     if forceViewport || !isInteracting {
       self.snapshot.viewport = snapshot.viewport
       transform.viewport = snapshot.viewport
     }
 
-    if nodesChanged || selectionChanged || forceViewport || !isInteracting {
+    if nodesChanged || selectionChanged || regionsChanged || forceViewport || !isInteracting {
       syncHostViews()
       redrawBackground()
+      redrawRegions()
       needsDisplay = true
     } else if backgroundChanged {
       redrawBackground()
+      redrawRegions()
       needsDisplay = true
     }
   }
@@ -531,6 +555,7 @@ public final class InfiniteCanvasNSView: NSView {
     transform.viewport = viewport.clamped()
     snapshot.viewport = transform.viewport
     redrawBackground()
+    redrawRegions()
     syncHostViews()
   }
 
@@ -611,6 +636,56 @@ public final class InfiniteCanvasNSView: NSView {
 
     // Tiles moved, so the resize handles did too.
     window?.invalidateCursorRects(for: self)
+  }
+
+  /// Draws each workspace as a labelled plate under the tiles, so it reads as a
+  /// region of the canvas rather than a separate page.
+  private func redrawRegions() {
+    regionLayer.frame = bounds
+    guard bounds.width > 0, bounds.height > 0 else {
+      regionLayer.sublayers = nil
+      return
+    }
+
+    withEffectiveAppearance {
+      let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+      let fill = theme.colors.accent.withAlphaComponent(0.06).cgColor
+      let stroke = theme.colors.accent.withAlphaComponent(0.34).cgColor
+      let labelColor = theme.colors.grayText.cgColor
+
+      regionLayer.sublayers = snapshot.workspaces.flatMap { region -> [CALayer] in
+        let rect = transform.viewRect(for: region.frame)
+        guard rect.intersects(bounds.insetBy(dx: -200, dy: -200)) else { return [] }
+
+        let plate = CAShapeLayer()
+        plate.frame = bounds
+        plate.path = CGPath(
+          roundedRect: rect,
+          cornerWidth: 12,
+          cornerHeight: 12,
+          transform: nil
+        )
+        plate.fillColor = fill
+        plate.strokeColor = stroke
+        plate.lineWidth = 1
+        plate.contentsScale = scale
+
+        let label = CATextLayer()
+        label.string = region.name.isEmpty ? "Untitled Workspace" : region.name
+        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        label.fontSize = 11 * max(0.6, min(1.6, transform.zoom))
+        label.foregroundColor = labelColor
+        label.contentsScale = scale
+        label.truncationMode = .end
+        label.frame = CGRect(
+          x: rect.minX + 10,
+          y: rect.minY + 6,
+          width: max(0, rect.width - 20),
+          height: label.fontSize * 1.4
+        )
+        return [plate, label]
+      }
+    }
   }
 
   private func redrawBackground() {

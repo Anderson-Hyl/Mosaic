@@ -16,6 +16,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var selection: Set<CanvasNodeID> = []
   public var onNoteContentChange: ((CanvasNodeID, String) -> Void)?
   public var onNoteEndEditing: ((CanvasNodeID) -> Void)?
+  /// Folder a terminal on this node should open in, derived from whichever
+  /// workspace region contains it. Nil for a free tile.
+  public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -40,12 +43,16 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       return view
     case .terminal:
-      return TerminalNodeView(
+      let terminal = TerminalNodeView(
         node: node,
         tier: tier,
         theme: theme,
         sessions: terminalSessions
       )
+      terminal.workingDirectory = { [weak self] id in
+        self?.workingDirectoryForNode?(id)
+      }
+      return terminal
     case .web, .agent, .placeholder:
       let view = PlaceholderNodeView(frame: .zero)
       updateContentView(view, node: node, tier: tier)

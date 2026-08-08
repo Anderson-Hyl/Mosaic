@@ -21,6 +21,9 @@ final class TerminalNodeView: NSView {
   private let statusLabel = NSTextField(labelWithString: "")
   /// Borrowed, never owned — the store keeps it alive across rebuilds.
   private weak var attachedTerminal: LocalProcessTerminalView?
+  /// Folder this tile's shell should open in, resolved from the workspace
+  /// region containing it. Nil means free, so the store's default is used.
+  var workingDirectory: ((CanvasNodeID) -> String?)?
   /// Deferred-attach intent, resolved in `layout()` once the tile has a size.
   private var wantsTerminal = false
   /// Only the focused tile may launch a shell; merely showing one must not.
@@ -210,6 +213,7 @@ final class TerminalNodeView: NSView {
       terminal = sessions.session(
         for: nodeID,
         initialSize: target.size,
+        workingDirectory: workingDirectory?(nodeID),
         startingIfNeeded: self
       )
     } else {

@@ -188,7 +188,7 @@ private func seededOutline() -> [RoomOutline] {
           id: UUID(1),
           roomID: UUID(0),
           name: "Default Workspace",
-          tileCount: 5
+          tileCount: 0
         )
       ]
     )

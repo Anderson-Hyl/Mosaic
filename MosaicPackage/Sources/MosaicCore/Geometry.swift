@@ -60,6 +60,7 @@ public struct CanvasRect: Equatable, Hashable, Sendable {
   public var maxY: Double { origin.y + size.height }
   public var midX: Double { origin.x + size.width / 2 }
   public var midY: Double { origin.y + size.height / 2 }
+  public var center: CanvasPoint { CanvasPoint(x: midX, y: midY) }
   public var width: Double { size.width }
   public var height: Double { size.height }
 

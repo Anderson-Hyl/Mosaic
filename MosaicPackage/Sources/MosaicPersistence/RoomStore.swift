@@ -10,8 +10,11 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var workspaceID: UUID
   public var roomName: String
   public var workspaceName: String
-  /// Project folder for this workspace. Terminal tiles start their shell here.
+  /// Project folder of the focused workspace, if any.
   public var workspaceDirectory: String?
+  /// Every workspace region drawn on this room's canvas.
+  public var workspaces: [CanvasWorkspaceRegion]
+  /// Every tile on this room's canvas, regardless of which region it sits in.
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
   public var backgroundStyle: CanvasBackgroundStyle
@@ -22,6 +25,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     roomName: String,
     workspaceName: String,
     workspaceDirectory: String? = nil,
+    workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode],
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle
@@ -31,6 +35,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.roomName = roomName
     self.workspaceName = workspaceName
     self.workspaceDirectory = workspaceDirectory
+    self.workspaces = workspaces
     self.nodes = nodes
     self.viewport = viewport
     self.backgroundStyle = backgroundStyle
@@ -61,6 +66,7 @@ public enum RoomStore {
     workspaceID: UUID,
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle,
+    workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode]
   ) async throws {
     @Dependency(\.defaultDatabase) var database
@@ -78,26 +84,43 @@ public enum RoomStore {
         return
       }
 
+      // Region geometry is authored on the canvas, so persist it back.
+      for region in workspaces {
+        guard var workspace = try Workspace.find(region.id).fetchOne(db) else { continue }
+        workspace.name = region.name
+        workspace.directoryPath = region.directoryPath
+        workspace.originX = region.frame.origin.x
+        workspace.originY = region.frame.origin.y
+        workspace.width = region.frame.size.width
+        workspace.height = region.frame.size.height
+        workspace.updatedAt = now
+        try Workspace.upsert { workspace }.execute(db)
+      }
+
       let existingTiles = try Tile
-        .where { $0.workspaceID.eq(workspaceID) }
+        .where { $0.roomID.eq(roomID) }
         .order(by: \.zIndex)
         .fetchAll(db)
       let existingByID = Dictionary(uniqueKeysWithValues: existingTiles.map { ($0.id, $0) })
       let nodeIDs = Set(nodes.map(\.id.rawValue))
 
       for (index, node) in nodes.enumerated() {
+        // Membership follows the tile's position, so it is recomputed on save.
+        let owner = workspaces.region(containing: node.frame)?.id
         if var tile = existingByID[node.id.rawValue] {
           tile.kind = node.kind
           tile.title = node.title
           tile.content = node.content
           tile.frame = node.frame
+          tile.workspaceID = owner
           tile.zIndex = index
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)
         } else {
           let tile = Tile.from(
             node: node,
-            workspaceID: workspaceID,
+            roomID: roomID,
+            workspaceID: owner,
             zIndex: index,
             createdAt: now,
             updatedAt: now
@@ -129,10 +152,12 @@ public enum RoomStore {
     }
     guard let workspace else { return nil }
 
+    // One room, one canvas: every tile, regardless of region.
     let tiles = try Tile
-      .where { $0.workspaceID.eq(workspace.id) }
+      .where { $0.roomID.eq(room.id) }
       .order(by: \.zIndex)
       .fetchAll(db)
+    let regions = try workspaceRegions(roomID: room.id, db: db)
 
     return RoomSnapshot(
       roomID: room.id,
@@ -140,6 +165,7 @@ public enum RoomStore {
       roomName: room.name,
       workspaceName: workspace.name,
       workspaceDirectory: workspace.directoryPath,
+      workspaces: regions,
       nodes: tiles.map(\.canvasNode),
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle
@@ -182,7 +208,8 @@ public enum RoomStore {
     let tiles = demoNodes.enumerated().map { index, node in
       Tile.from(
         node: node,
-        workspaceID: workspaceID,
+        roomID: roomID,
+        workspaceID: nil,
         zIndex: index,
         createdAt: now,
         updatedAt: now
@@ -207,6 +234,31 @@ public enum RoomStore {
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle
     )
+  }
+
+  /// Workspaces of a room, as canvas regions.
+  ///
+  /// A workspace with no geometry yet (width or height of zero) is not drawn —
+  /// it exists in the tree but has never been placed on the canvas.
+  static func workspaceRegions(roomID: UUID, db: Database) throws -> [CanvasWorkspaceRegion] {
+    try Workspace
+      .where { $0.roomID.eq(roomID) }
+      .order(by: \.createdAt)
+      .fetchAll(db)
+      .filter { $0.width > 0 && $0.height > 0 }
+      .map { workspace in
+        CanvasWorkspaceRegion(
+          id: workspace.id,
+          name: workspace.name,
+          directoryPath: workspace.directoryPath,
+          frame: CanvasRect(
+            x: workspace.originX,
+            y: workspace.originY,
+            width: workspace.width,
+            height: workspace.height
+          )
+        )
+      }
   }
 
   private static func demoCanvasNodes(uuid: UUIDGenerator) -> [CanvasNode] {

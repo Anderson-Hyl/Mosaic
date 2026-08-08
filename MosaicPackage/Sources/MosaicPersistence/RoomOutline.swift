@@ -81,10 +81,13 @@ extension RoomStore {
       room.updatedAt = now
       try Room.upsert { room }.execute(db)
 
+      // One room, one canvas — focusing a workspace does not change what is on
+      // it, so the whole room's tiles come back either way.
       let tiles = try Tile
-        .where { $0.workspaceID.eq(workspaceID) }
+        .where { $0.roomID.eq(roomID) }
         .order(by: \.zIndex)
         .fetchAll(db)
+      let regions = try workspaceRegions(roomID: roomID, db: db)
 
       return RoomSnapshot(
         roomID: room.id,
@@ -92,6 +95,7 @@ extension RoomStore {
         roomName: room.name,
         workspaceName: workspace.name,
         workspaceDirectory: workspace.directoryPath,
+        workspaces: regions,
         nodes: tiles.map(\.canvasNode),
         viewport: room.viewport,
         backgroundStyle: room.backgroundStyle
@@ -134,10 +138,14 @@ extension RoomStore {
     }
   }
 
+  /// - Parameter frame: where the region sits on the room's canvas. A zero
+  ///   frame leaves the workspace unplaced, so it appears in the tree but is not
+  ///   drawn.
   public static func createWorkspace(
     roomID: UUID,
     name: String,
-    directoryPath: String? = nil
+    directoryPath: String? = nil,
+    frame: CanvasRect = .zero
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
@@ -154,12 +162,25 @@ extension RoomStore {
           roomID: roomID,
           name: name,
           directoryPath: directoryPath,
+          originX: frame.origin.x,
+          originY: frame.origin.y,
+          width: frame.size.width,
+          height: frame.size.height,
           createdAt: now,
           updatedAt: now
         )
       }
       .execute(db)
       return try readOutline(db: db)
+    }
+  }
+
+  /// Just the regions of a room, for refreshing the canvas after a workspace is
+  /// created or renamed without reloading every tile.
+  public static func loadRegions(roomID: UUID) async throws -> [CanvasWorkspaceRegion] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.read { db in
+      try workspaceRegions(roomID: roomID, db: db)
     }
   }
 
@@ -201,10 +222,12 @@ extension RoomStore {
     let rooms = try Room.order(by: \.createdAt).fetchAll(db)
     let workspaces = try Workspace.order(by: \.createdAt).fetchAll(db)
     // One pass over the tile ids rather than a count query per workspace.
+    // Free tiles have no workspace and are simply not counted anywhere.
     let tiles = try Tile.fetchAll(db)
     var counts: [UUID: Int] = [:]
     for tile in tiles {
-      counts[tile.workspaceID, default: 0] += 1
+      guard let workspaceID = tile.workspaceID else { continue }
+      counts[workspaceID, default: 0] += 1
     }
 
     return rooms.map { room in

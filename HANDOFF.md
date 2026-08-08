@@ -465,38 +465,47 @@ returned nil for every non-`.live` tile to let clicks through, which also blocke
 scroll wheel and made the scroller un-draggable. Now an activated tile hands the
 content view everything, so scrolling and the scroller work.
 
-## Sidebar · Room → Workspace navigation
+## Room → Workspace → Tile
 
-The tree stops at workspaces: **tiles are counted, never listed**, as a badge on
-the right of each workspace row.
+**One room is one canvas.** A workspace is not a separate page you switch to —
+it is a **region drawn on that canvas**, bound to a project folder. This was
+corrected after a first pass built workspaces as swappable scenes; the evidence
+was in the schema all along, since `Workspace` has always carried
+`originX / originY / width / height`, and Campus words it as "Tiles inside an
+area … inherit its project folder".
 
-**Persistence** (`MosaicPersistence/RoomOutline.swift`): `loadOutline()` returns
-`[RoomOutline]` with per-workspace tile counts (one pass over the tile table
-rather than a count query per workspace). `activateWorkspace(roomID:workspaceID:)`
-loads that workspace's tiles and records it on `Room.activeWorkspaceID`, so the
-choice survives relaunch. Plus `createRoom` (which always creates a workspace
-too — a room without one has nothing to show), `createWorkspace`, and renames.
-Activating a workspace that belongs to another room is rejected.
+```text
+Room       one infinite canvas, one viewport, one background style
+Workspace  a rectangle on that canvas, bound to a directory
+Tile       a node on the canvas; free unless a region contains it
+```
 
-**Feature layer**: `AppFeature.State.outline` holds the tree.
-`workspaceSelected` **concatenates a persist effect before loading the incoming
-workspace** — leaving without flushing would drop edits made since the last save,
-which is what `switchingAwayPersistsTheOutgoingWorkspace` pins down.
-`outlineWithLiveCounts` overrides the active workspace's badge with the live node
-count so it tracks edits without a database round-trip.
+**Membership is geometric, not stored intent.** A tile belongs to whichever
+region contains its *centre*, resolved topmost-first so overlapping regions
+behave like draw order. It is recomputed on every save, so dragging a tile into
+or out of a region changes what it belongs to. `Tile.workspaceID` is therefore
+**nullable** and is a derived cache; `Tile.roomID` is what actually owns it.
 
-**Views**: `MosaicComponents/MosaicOutlineView.swift` is a themed
-`NSOutlineView` that knows only about groups, leaves and badges — the feature
-layer decides what a row means. `NSTableRowView.drawSelection` is overridden to
-paint the palette accent, since the stock one uses a system colour.
-`SidebarViewController` maps `RoomOutline` onto those rows and encodes tree
-identity as `room:<uuid>` / `workspace:<roomUUID>:<workspaceUUID>` strings, which
-is what `NSOutlineView` wants for item identity. Rooms are `.group` (headers, not
-selectable); workspaces are `.leaf`.
+**What this changed:**
 
-**Layout**: `MosaicRootViewController` now hosts an `NSSplitViewController`.
-`TerminalSessionStore` stays owned above it, so shells survive workspace
-switching — the case the store was designed for.
+- `RoomStore` loads *all* of a room's tiles, never a workspace's subset.
+  `activateWorkspace` records focus and returns the same canvas either way.
+- Selecting a workspace in the sidebar **moves the camera** (`focusRegion`) and
+  records focus. It no longer reloads anything. Only crossing to a *different
+  room* swaps the canvas, and that path still flushes the outgoing one first.
+- `outlineWithLiveCounts` counts by geometry for the loaded room, so a badge
+  moves as you drag a tile across a region boundary.
+- A terminal opens in the folder of the region containing it
+  (`workingDirectoryForNode`), falling back to the store default when free.
+- New regions are placed centred on the current viewport
+  (`AppFeature.newRegionFrame`). A workspace with a zero frame has never been
+  placed: it appears in the tree but is not drawn.
+- The canvas draws regions in `regionLayer`, between the background and the
+  tiles: a soft accent plate, hairline border, and the workspace name.
+
+**Still open:** regions cannot yet be moved or resized on the canvas — they are
+placed once, on creation. `CanvasFeature.regionsChanged` is the action that will
+carry that when the interaction is built.
 
 ### New-room sheet (`RoomEditorViewController`)
 

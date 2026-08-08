@@ -2,6 +2,8 @@ import AppKit
 import MosaicCore
 
 public struct CanvasSceneSnapshot: Equatable, Sendable {
+  /// Workspace regions drawn on this room's canvas, below the tiles.
+  public var workspaces: [CanvasWorkspaceRegion]
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
   public var selection: Set<CanvasNodeID>
@@ -9,12 +11,14 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   public var backgroundStyle: CanvasBackgroundStyle
 
   public init(
+    workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode] = [],
     viewport: CanvasViewport = .default,
     selection: Set<CanvasNodeID> = [],
     focusedNodeID: CanvasNodeID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid
   ) {
+    self.workspaces = workspaces
     self.nodes = nodes
     self.viewport = viewport
     self.selection = selection

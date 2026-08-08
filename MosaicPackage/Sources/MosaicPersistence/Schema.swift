@@ -84,7 +84,11 @@ extension DependencyValues {
         """
         CREATE TABLE "tiles" (
           "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
-          "workspaceID" TEXT NOT NULL REFERENCES "workspaces"("id") ON DELETE CASCADE,
+          -- Tiles belong to the room's single canvas. Membership of a workspace
+          -- is a geometric relationship, so it is optional and may change as a
+          -- tile is dragged in or out of a region.
+          "roomID" TEXT NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
+          "workspaceID" TEXT REFERENCES "workspaces"("id") ON DELETE SET NULL,
           "kindRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'placeholder',
           "title" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
           "content" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
@@ -103,6 +107,13 @@ extension DependencyValues {
       try #sql(
         """
         CREATE INDEX "index_workspaces_on_roomID" ON "workspaces"("roomID")
+        """
+      )
+      .execute(db)
+
+      try #sql(
+        """
+        CREATE INDEX "index_tiles_on_roomID" ON "tiles"("roomID")
         """
       )
       .execute(db)
