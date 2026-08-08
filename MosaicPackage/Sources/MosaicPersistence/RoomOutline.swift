@@ -91,6 +91,7 @@ extension RoomStore {
         workspaceID: workspace.id,
         roomName: room.name,
         workspaceName: workspace.name,
+        workspaceDirectory: workspace.directoryPath,
         nodes: tiles.map(\.canvasNode),
         viewport: room.viewport,
         backgroundStyle: room.backgroundStyle
@@ -102,7 +103,8 @@ extension RoomStore {
   /// to show.
   public static func createRoom(
     name: String,
-    workspaceName: String = "Workspace"
+    workspaceName: String = "Workspace",
+    directoryPath: String? = nil
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
@@ -123,6 +125,7 @@ extension RoomStore {
           id: workspaceID,
           roomID: roomID,
           name: workspaceName,
+          directoryPath: directoryPath,
           createdAt: now,
           updatedAt: now
         )

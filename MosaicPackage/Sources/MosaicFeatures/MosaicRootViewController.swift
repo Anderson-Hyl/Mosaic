@@ -10,6 +10,7 @@ public final class MosaicRootViewController: NSViewController {
   private var splitController: NSSplitViewController?
   private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
+  private var workspaceEditor: WorkspaceEditorViewController?
   private var launchingView: NSView?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
@@ -46,6 +47,9 @@ public final class MosaicRootViewController: NSViewController {
     observe { [weak self] in
       guard let self else { return }
       self.render(phase: self.store.phase, tint: self.store.tint)
+      // New shells open in the active workspace's folder.
+      self.terminalSessions.useWorkingDirectory(self.store.activeWorkspaceDirectory)
+      self.presentWorkspaceEditorIfNeeded()
     }
 
     store.send(.viewAppeared)
@@ -171,6 +175,42 @@ public final class MosaicRootViewController: NSViewController {
     sidebarController = sidebar
     canvasController = canvas
     applySplitDivider(theme: theme)
+  }
+
+  /// Presents the new-workspace sheet as a child controller covering the split,
+  /// so it dims the whole window rather than sliding out of the title bar.
+  private func presentWorkspaceEditorIfNeeded() {
+    let target = store.workspaceEditor
+    if target == nil {
+      workspaceEditor?.view.removeFromSuperview()
+      workspaceEditor?.removeFromParent()
+      workspaceEditor = nil
+      return
+    }
+    guard workspaceEditor == nil, let target else { return }
+
+    let editor = WorkspaceEditorViewController(
+      theme: MosaicTheme(tint: store.tint),
+      defaultDirectory: target.defaultDirectory,
+      onSubmit: { [weak self] draft in
+        self?.store.send(.workspaceEditorSubmitted(draft))
+      },
+      onCancel: { [weak self] in
+        self?.store.send(.workspaceEditorCancelled)
+      }
+    )
+    addChild(editor)
+    editor.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(editor.view)
+    NSLayoutConstraint.activate([
+      editor.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      editor.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      editor.view.topAnchor.constraint(equalTo: view.topAnchor),
+      editor.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+    ])
+    workspaceEditor = editor
+    view.window?.makeFirstResponder(editor)
+    editor.viewDidAppear()
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

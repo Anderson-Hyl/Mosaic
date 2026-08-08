@@ -5,6 +5,17 @@ import IssueReporting
 import MosaicCore
 import MosaicPersistence
 
+/// Which room a pending new workspace belongs to, and what folder to start from.
+public struct WorkspaceEditorTarget: Equatable, Sendable {
+  public var roomID: UUID
+  public var defaultDirectory: String?
+
+  public init(roomID: UUID, defaultDirectory: String? = nil) {
+    self.roomID = roomID
+    self.defaultDirectory = defaultDirectory
+  }
+}
+
 @Reducer
 public struct AppFeature {
   @ObservableState
@@ -20,8 +31,12 @@ public struct AppFeature {
     /// Room → Workspace → Tile
     public var roomID: UUID?
     public var activeWorkspaceID: UUID?
+    /// Project folder of the active workspace. Terminal tiles start here.
+    public var activeWorkspaceDirectory: String?
     /// The sidebar tree. Tiles are counted here, never listed.
     public var outline: [RoomOutline]
+    /// Non-nil while the new-workspace sheet is up; carries the target room.
+    public var workspaceEditor: WorkspaceEditorTarget?
 
     public init(
       phase: Phase = .launching,
@@ -29,14 +44,18 @@ public struct AppFeature {
       tint: MosaicRGBA = MosaicBrand.tint,
       roomID: UUID? = nil,
       activeWorkspaceID: UUID? = nil,
-      outline: [RoomOutline] = []
+      activeWorkspaceDirectory: String? = nil,
+      outline: [RoomOutline] = [],
+      workspaceEditor: WorkspaceEditorTarget? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
       self.tint = tint
       self.roomID = roomID
       self.activeWorkspaceID = activeWorkspaceID
+      self.activeWorkspaceDirectory = activeWorkspaceDirectory
       self.outline = outline
+      self.workspaceEditor = workspaceEditor
     }
 
     /// Live tile count for the active workspace, so the sidebar badge tracks
@@ -68,7 +87,10 @@ public struct AppFeature {
     case workspaceSelected(roomID: UUID, workspaceID: UUID)
     case workspaceActivated(RoomSnapshot)
     case createRoomTapped
+    /// Opens the new-workspace sheet.
     case createWorkspaceTapped(roomID: UUID)
+    case workspaceEditorSubmitted(WorkspaceDraft)
+    case workspaceEditorCancelled
     case canvas(CanvasFeature.Action)
   }
 
@@ -140,6 +162,7 @@ public struct AppFeature {
       case let .workspaceActivated(snapshot):
         state.roomID = snapshot.roomID
         state.activeWorkspaceID = snapshot.workspaceID
+        state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           viewport: snapshot.viewport,
@@ -160,9 +183,36 @@ public struct AppFeature {
         }
 
       case let .createWorkspaceTapped(roomID):
+        // Opens the sheet; nothing is created until it is submitted.
+        state.workspaceEditor = WorkspaceEditorTarget(
+          roomID: roomID,
+          defaultDirectory: state.activeWorkspaceDirectory
+        )
+        return .none
+
+      case .workspaceEditorCancelled:
+        state.workspaceEditor = nil
+        return .none
+
+      case let .workspaceEditorSubmitted(draft):
+        guard let target = state.workspaceEditor else { return .none }
+        state.workspaceEditor = nil
+        let roomID = target.roomID
         return .run { send in
-          let outline = await withErrorReporting {
-            try await RoomStore.createWorkspace(roomID: roomID, name: "New Workspace")
+          let outline = await withErrorReporting { () -> [RoomOutline] in
+            if draft.opensAsNewRoom {
+              // A room bound to the folder, rather than a workspace in this one.
+              return try await RoomStore.createRoom(
+                name: draft.name.isEmpty ? "New Room" : draft.name,
+                workspaceName: draft.name.isEmpty ? "Workspace" : draft.name,
+                directoryPath: draft.directoryPath
+              )
+            }
+            return try await RoomStore.createWorkspace(
+              roomID: roomID,
+              name: draft.name.isEmpty ? "New Workspace" : draft.name,
+              directoryPath: draft.directoryPath
+            )
           }
           if let outline {
             await send(.outlineLoaded(outline))
@@ -172,6 +222,7 @@ public struct AppFeature {
       case let .roomLoaded(snapshot):
         state.roomID = snapshot.roomID
         state.activeWorkspaceID = snapshot.workspaceID
+        state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           viewport: snapshot.viewport,

@@ -10,6 +10,8 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var workspaceID: UUID
   public var roomName: String
   public var workspaceName: String
+  /// Project folder for this workspace. Terminal tiles start their shell here.
+  public var workspaceDirectory: String?
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
   public var backgroundStyle: CanvasBackgroundStyle
@@ -19,6 +21,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     workspaceID: UUID,
     roomName: String,
     workspaceName: String,
+    workspaceDirectory: String? = nil,
     nodes: [CanvasNode],
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle
@@ -27,6 +30,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.workspaceID = workspaceID
     self.roomName = roomName
     self.workspaceName = workspaceName
+    self.workspaceDirectory = workspaceDirectory
     self.nodes = nodes
     self.viewport = viewport
     self.backgroundStyle = backgroundStyle
@@ -135,6 +139,7 @@ public enum RoomStore {
       workspaceID: workspace.id,
       roomName: room.name,
       workspaceName: workspace.name,
+      workspaceDirectory: workspace.directoryPath,
       nodes: tiles.map(\.canvasNode),
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle
@@ -197,6 +202,7 @@ public enum RoomStore {
       workspaceID: workspaceID,
       roomName: room.name,
       workspaceName: workspace.name,
+      workspaceDirectory: workspace.directoryPath,
       nodes: demoNodes,
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle

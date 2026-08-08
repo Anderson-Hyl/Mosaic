@@ -41,6 +41,19 @@ public final class TerminalSessionStore {
 
   public var configuration: Configuration
 
+  /// Points new shells at the active workspace's project folder.
+  ///
+  /// Only affects sessions started from here on — a running shell has its own
+  /// working directory and is not disturbed.
+  public func useWorkingDirectory(_ path: String?) {
+    guard let path, !path.isEmpty else { return }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else { return }
+    configuration.workingDirectory = path
+  }
+
   private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
 
   public init(configuration: Configuration = Configuration()) {

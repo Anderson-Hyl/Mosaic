@@ -498,6 +498,33 @@ selectable); workspaces are `.leaf`.
 `TerminalSessionStore` stays owned above it, so shells survive workspace
 switching — the case the store was designed for.
 
+### New-workspace sheet
+
+Modelled on Campus's "New area" sheet. Three new components, following the
+Telegram reference doc's instruction to derive the design language rather than
+copy TGUIKit code (its equivalents are `Modal.swift`, `CheckBox.swift`):
+
+- `MosaicSheetViewController` — centred panel over a dimmed backdrop, with
+  header (icon/title/subtitle/close), a content slot and a footer. Deliberately
+  **not** `presentAsSheet`, which slides from the title bar and takes its chrome
+  from the system; this owns the plate so it carries the palette. Esc cancels.
+- `MosaicTextField` — explicit normal/hover/focused border states rather than
+  the system focus ring.
+- `MosaicCheckbox` — a real control: keyboard focus, space/return, accessibility.
+
+`WorkspaceEditorViewController` collects name, directory (with **Browse** via
+`NSOpenPanel` and **New folder** via `NSSavePanel`) and an *Open as new room*
+toggle that changes what gets created entirely — a room bound to the folder
+instead of a workspace in the current one. Create is disabled while the typed
+directory doesn't exist. Wallpaper from the reference is deliberately deferred.
+
+**The directory is the point.** It now flows
+`Workspace.directoryPath` → `RoomSnapshot.workspaceDirectory` →
+`AppFeature.State.activeWorkspaceDirectory` →
+`TerminalSessionStore.useWorkingDirectory(_:)`, so a terminal tile opened in a
+workspace starts its shell in that workspace's folder. Only *new* sessions are
+affected; a running shell has its own working directory and is left alone.
+
 **Not done yet**: switching workspace doesn't yet suspend or hide terminals
 belonging to the workspace you left (their views are simply not on the new
 canvas, and the sessions keep running, which is the intended behaviour but
