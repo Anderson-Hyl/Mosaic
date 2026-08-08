@@ -465,6 +465,44 @@ returned nil for every non-`.live` tile to let clicks through, which also blocke
 scroll wheel and made the scroller un-draggable. Now an activated tile hands the
 content view everything, so scrolling and the scroller work.
 
+## Sidebar · Room → Workspace navigation
+
+The tree stops at workspaces: **tiles are counted, never listed**, as a badge on
+the right of each workspace row.
+
+**Persistence** (`MosaicPersistence/RoomOutline.swift`): `loadOutline()` returns
+`[RoomOutline]` with per-workspace tile counts (one pass over the tile table
+rather than a count query per workspace). `activateWorkspace(roomID:workspaceID:)`
+loads that workspace's tiles and records it on `Room.activeWorkspaceID`, so the
+choice survives relaunch. Plus `createRoom` (which always creates a workspace
+too — a room without one has nothing to show), `createWorkspace`, and renames.
+Activating a workspace that belongs to another room is rejected.
+
+**Feature layer**: `AppFeature.State.outline` holds the tree.
+`workspaceSelected` **concatenates a persist effect before loading the incoming
+workspace** — leaving without flushing would drop edits made since the last save,
+which is what `switchingAwayPersistsTheOutgoingWorkspace` pins down.
+`outlineWithLiveCounts` overrides the active workspace's badge with the live node
+count so it tracks edits without a database round-trip.
+
+**Views**: `MosaicComponents/MosaicOutlineView.swift` is a themed
+`NSOutlineView` that knows only about groups, leaves and badges — the feature
+layer decides what a row means. `NSTableRowView.drawSelection` is overridden to
+paint the palette accent, since the stock one uses a system colour.
+`SidebarViewController` maps `RoomOutline` onto those rows and encodes tree
+identity as `room:<uuid>` / `workspace:<roomUUID>:<workspaceUUID>` strings, which
+is what `NSOutlineView` wants for item identity. Rooms are `.group` (headers, not
+selectable); workspaces are `.leaf`.
+
+**Layout**: `MosaicRootViewController` now hosts an `NSSplitViewController`.
+`TerminalSessionStore` stays owned above it, so shells survive workspace
+switching — the case the store was designed for.
+
+**Not done yet**: switching workspace doesn't yet suspend or hide terminals
+belonging to the workspace you left (their views are simply not on the new
+canvas, and the sessions keep running, which is the intended behaviour but
+untested end-to-end). Renaming is in the store but has no UI.
+
 ## Architecture touchpoints
 
 - **App shell:** `Mosaic/` + `MosaicRootViewController` uses SwiftNavigation/`observe { }` for AppKit ← store.

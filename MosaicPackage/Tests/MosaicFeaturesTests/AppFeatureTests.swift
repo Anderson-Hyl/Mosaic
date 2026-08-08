@@ -34,6 +34,9 @@ struct AppFeatureTests {
       $0.canvas.viewport = .default
       $0.canvas.backgroundStyle = .grid
     }
+    await store.receive(\.outlineLoaded) {
+      $0.outline = seededOutline()
+    }
   }
 
   @Test
@@ -48,6 +51,9 @@ struct AppFeatureTests {
       $0.roomID = UUID(0)
       $0.activeWorkspaceID = UUID(1)
       $0.canvas.nodes = demoNodes(startingAt: 2)
+    }
+    await store.receive(\.outlineLoaded) {
+      $0.outline = seededOutline()
     }
 
     let noteID = CanvasNodeID(rawValue: UUID(2))
@@ -87,6 +93,9 @@ struct AppFeatureTests {
       $0.roomID = UUID(0)
       $0.activeWorkspaceID = UUID(1)
       $0.canvas.nodes = demoNodes(startingAt: 2)
+    }
+    await store.receive(\.outlineLoaded) {
+      $0.outline = seededOutline()
     }
 
     // uuid generator continues from 0 in TestStore unless we reset —
@@ -166,4 +175,22 @@ private func demoNodes(startingAt index: Int) -> IdentifiedArrayOf<CanvasNode> {
       ),
     ]
   )
+}
+
+/// The outline right after the default seed: one room, one workspace, five tiles.
+private func seededOutline() -> [RoomOutline] {
+  [
+    RoomOutline(
+      id: UUID(0),
+      name: "Main Room",
+      workspaces: [
+        WorkspaceOutline(
+          id: UUID(1),
+          roomID: UUID(0),
+          name: "Default Workspace",
+          tileCount: 5
+        )
+      ]
+    )
+  ]
 }

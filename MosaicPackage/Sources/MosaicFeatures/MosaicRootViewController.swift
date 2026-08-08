@@ -7,6 +7,8 @@ import MosaicCore
 @MainActor
 public final class MosaicRootViewController: NSViewController {
   private let store: StoreOf<AppFeature>
+  private var splitController: NSSplitViewController?
+  private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
   private var launchingView: NSView?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
@@ -62,10 +64,12 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func showLaunching(theme: MosaicTheme) {
-    if let canvasController {
-      canvasController.view.removeFromSuperview()
-      canvasController.removeFromParent()
-      self.canvasController = nil
+    if let splitController {
+      splitController.view.removeFromSuperview()
+      splitController.removeFromParent()
+      self.splitController = nil
+      canvasController = nil
+      sidebarController = nil
     }
 
     if launchingView == nil {
@@ -126,25 +130,53 @@ public final class MosaicRootViewController: NSViewController {
 
     if let canvasController {
       canvasController.apply(theme: theme)
+      sidebarController?.apply(theme: theme)
+      applySplitDivider(theme: theme)
       return
     }
 
-    let controller = CanvasWorkspaceViewController(
+    let sidebar = SidebarViewController(store: store, theme: theme)
+    let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
       theme: theme,
       terminalSessions: terminalSessions
     )
-    addChild(controller)
-    controller.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(controller.view)
+
+    let split = NSSplitViewController()
+    let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+    sidebarItem.minimumThickness = 180
+    sidebarItem.maximumThickness = 360
+    sidebarItem.canCollapse = true
+    // The sidebar carries the palette's panel colour, so the system's
+    // translucent sidebar material would fight it.
+    sidebarItem.allowsFullHeightLayout = false
+    split.addSplitViewItem(sidebarItem)
+    split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
+    split.splitView.dividerStyle = .thin
+    split.splitView.autosaveName = "Mosaic.Sidebar"
+
+    addChild(split)
+    split.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(split.view)
     NSLayoutConstraint.activate([
-      controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      controller.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      controller.view.topAnchor.constraint(equalTo: view.topAnchor),
-      controller.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      split.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      split.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      split.view.topAnchor.constraint(equalTo: view.topAnchor),
+      split.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
       view.heightAnchor.constraint(greaterThanOrEqualToConstant: 600),
     ])
-    canvasController = controller
+
+    splitController = split
+    sidebarController = sidebar
+    canvasController = canvas
+    applySplitDivider(theme: theme)
+  }
+
+  private func applySplitDivider(theme: MosaicTheme) {
+    guard let splitController else { return }
+    splitController.view.withEffectiveAppearance {
+      splitController.splitView.layer?.backgroundColor = theme.colors.border.cgColor
+    }
   }
 }

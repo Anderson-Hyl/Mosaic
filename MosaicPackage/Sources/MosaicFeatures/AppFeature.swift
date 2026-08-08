@@ -20,19 +20,40 @@ public struct AppFeature {
     /// Room → Workspace → Tile
     public var roomID: UUID?
     public var activeWorkspaceID: UUID?
+    /// The sidebar tree. Tiles are counted here, never listed.
+    public var outline: [RoomOutline]
 
     public init(
       phase: Phase = .launching,
       canvas: CanvasFeature.State = CanvasFeature.State(),
       tint: MosaicRGBA = MosaicBrand.tint,
       roomID: UUID? = nil,
-      activeWorkspaceID: UUID? = nil
+      activeWorkspaceID: UUID? = nil,
+      outline: [RoomOutline] = []
     ) {
       self.phase = phase
       self.canvas = canvas
       self.tint = tint
       self.roomID = roomID
       self.activeWorkspaceID = activeWorkspaceID
+      self.outline = outline
+    }
+
+    /// Live tile count for the active workspace, so the sidebar badge tracks
+    /// edits without a database round-trip.
+    public var outlineWithLiveCounts: [RoomOutline] {
+      guard let activeWorkspaceID else { return outline }
+      let liveCount = canvas.nodes.count
+      return outline.map { room in
+        var room = room
+        room.workspaces = room.workspaces.map { workspace in
+          guard workspace.id == activeWorkspaceID else { return workspace }
+          var workspace = workspace
+          workspace.tileCount = liveCount
+          return workspace
+        }
+        return room
+      }
     }
   }
 
@@ -40,8 +61,14 @@ public struct AppFeature {
     case viewAppeared
     case roomLoaded(RoomSnapshot)
     case roomLoadFailed
+    case outlineLoaded([RoomOutline])
     case tintChanged(MosaicRGBA)
     case persistContentDebounced
+    /// Sidebar picked a workspace.
+    case workspaceSelected(roomID: UUID, workspaceID: UUID)
+    case workspaceActivated(RoomSnapshot)
+    case createRoomTapped
+    case createWorkspaceTapped(roomID: UUID)
     case canvas(CanvasFeature.Action)
   }
 
@@ -73,6 +100,72 @@ public struct AppFeature {
             await send(.roomLoaded(snapshot))
           } else {
             await send(.roomLoadFailed)
+          }
+          // After the seed, so a first launch sees the room it just created.
+          let outline = await withErrorReporting {
+            try await RoomStore.loadOutline()
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+        }
+
+      case let .outlineLoaded(outline):
+        state.outline = outline
+        return .none
+
+      case let .workspaceSelected(roomID, workspaceID):
+        guard workspaceID != state.activeWorkspaceID else { return .none }
+        // Flush the outgoing workspace before loading the incoming one, or its
+        // edits since the last save would be lost.
+        let outgoing = persistCanvasEffect(state: state)
+        return .concatenate(
+          outgoing,
+          .run { send in
+            let activated = await withErrorReporting {
+              try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
+            }
+            if let snapshot = activated ?? nil {
+              await send(.workspaceActivated(snapshot))
+            }
+            let outline = await withErrorReporting {
+              try await RoomStore.loadOutline()
+            }
+            if let outline {
+              await send(.outlineLoaded(outline))
+            }
+          }
+        )
+
+      case let .workspaceActivated(snapshot):
+        state.roomID = snapshot.roomID
+        state.activeWorkspaceID = snapshot.workspaceID
+        state.canvas = CanvasFeature.State(
+          nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
+          viewport: snapshot.viewport,
+          selection: [],
+          focusedNodeID: nil,
+          backgroundStyle: snapshot.backgroundStyle
+        )
+        return .none
+
+      case .createRoomTapped:
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.createRoom(name: "New Room")
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+        }
+
+      case let .createWorkspaceTapped(roomID):
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.createWorkspace(roomID: roomID, name: "New Workspace")
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
           }
         }
 

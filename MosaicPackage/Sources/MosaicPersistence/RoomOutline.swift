@@ -1,0 +1,225 @@
+import Dependencies
+import Foundation
+import IssueReporting
+import MosaicCore
+import SQLiteData
+
+/// One workspace as the sidebar sees it: a name and how many tiles it holds.
+public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var roomID: UUID
+  public var name: String
+  public var directoryPath: String?
+  public var tileCount: Int
+
+  public init(
+    id: UUID,
+    roomID: UUID,
+    name: String,
+    directoryPath: String? = nil,
+    tileCount: Int
+  ) {
+    self.id = id
+    self.roomID = roomID
+    self.name = name
+    self.directoryPath = directoryPath
+    self.tileCount = tileCount
+  }
+}
+
+/// One room and its workspaces. Tiles are counted, never listed — the sidebar
+/// tree stops at the workspace level.
+public struct RoomOutline: Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var name: String
+  public var workspaces: [WorkspaceOutline]
+
+  public init(id: UUID, name: String, workspaces: [WorkspaceOutline]) {
+    self.id = id
+    self.name = name
+    self.workspaces = workspaces
+  }
+
+  public var tileCount: Int {
+    workspaces.reduce(0) { $0 + $1.tileCount }
+  }
+}
+
+extension RoomStore {
+  /// The whole Room → Workspace tree, with tile counts.
+  public static func loadOutline() async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.read { db in
+      try readOutline(db: db)
+    }
+  }
+
+  /// Loads a specific workspace's canvas, and records it as the room's active
+  /// one so the choice survives relaunch.
+  public static func activateWorkspace(
+    roomID: UUID,
+    workspaceID: UUID
+  ) async throws -> RoomSnapshot? {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+
+    return try await database.write { db in
+      guard var room = try Room.find(roomID).fetchOne(db) else {
+        reportIssue("Missing room \(roomID) while activating a workspace.")
+        return nil
+      }
+      guard let workspace = try Workspace.find(workspaceID).fetchOne(db) else {
+        reportIssue("Missing workspace \(workspaceID) while activating.")
+        return nil
+      }
+      guard workspace.roomID == roomID else {
+        reportIssue("Workspace \(workspaceID) does not belong to room \(roomID).")
+        return nil
+      }
+
+      room.activeWorkspaceID = workspaceID
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
+
+      let tiles = try Tile
+        .where { $0.workspaceID.eq(workspaceID) }
+        .order(by: \.zIndex)
+        .fetchAll(db)
+
+      return RoomSnapshot(
+        roomID: room.id,
+        workspaceID: workspace.id,
+        roomName: room.name,
+        workspaceName: workspace.name,
+        nodes: tiles.map(\.canvasNode),
+        viewport: room.viewport,
+        backgroundStyle: room.backgroundStyle
+      )
+    }
+  }
+
+  /// Adds a room with one empty workspace, since a room without one has nothing
+  /// to show.
+  public static func createRoom(
+    name: String,
+    workspaceName: String = "Workspace"
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+
+    return try await database.write { db in
+      let roomID = uuid()
+      let workspaceID = uuid()
+      try db.seed {
+        Room(
+          id: roomID,
+          name: name,
+          activeWorkspaceID: workspaceID,
+          createdAt: now,
+          updatedAt: now
+        )
+        Workspace(
+          id: workspaceID,
+          roomID: roomID,
+          name: workspaceName,
+          createdAt: now,
+          updatedAt: now
+        )
+      }
+      return try readOutline(db: db)
+    }
+  }
+
+  public static func createWorkspace(
+    roomID: UUID,
+    name: String,
+    directoryPath: String? = nil
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+
+    return try await database.write { db in
+      guard try Room.find(roomID).fetchOne(db) != nil else {
+        reportIssue("Missing room \(roomID) while creating a workspace.")
+        return try readOutline(db: db)
+      }
+      try Workspace.insert {
+        Workspace(
+          id: uuid(),
+          roomID: roomID,
+          name: name,
+          directoryPath: directoryPath,
+          createdAt: now,
+          updatedAt: now
+        )
+      }
+      .execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
+  /// Renaming is the one edit the sidebar needs today.
+  public static func renameRoom(roomID: UUID, name: String) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      room.name = name
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
+  public static func renameWorkspace(
+    workspaceID: UUID,
+    name: String
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard var workspace = try Workspace.find(workspaceID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      workspace.name = name
+      workspace.updatedAt = now
+      try Workspace.upsert { workspace }.execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
+  // MARK: - Private
+
+  static func readOutline(db: Database) throws -> [RoomOutline] {
+    let rooms = try Room.order(by: \.createdAt).fetchAll(db)
+    let workspaces = try Workspace.order(by: \.createdAt).fetchAll(db)
+    // One pass over the tile ids rather than a count query per workspace.
+    let tiles = try Tile.fetchAll(db)
+    var counts: [UUID: Int] = [:]
+    for tile in tiles {
+      counts[tile.workspaceID, default: 0] += 1
+    }
+
+    return rooms.map { room in
+      RoomOutline(
+        id: room.id,
+        name: room.name,
+        workspaces: workspaces
+          .filter { $0.roomID == room.id }
+          .map { workspace in
+            WorkspaceOutline(
+              id: workspace.id,
+              roomID: room.id,
+              name: workspace.name,
+              directoryPath: workspace.directoryPath,
+              tileCount: counts[workspace.id] ?? 0
+            )
+          }
+      )
+    }
+  }
+}

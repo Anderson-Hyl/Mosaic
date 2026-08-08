@@ -1,0 +1,194 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import IdentifiedCollections
+import MosaicComponents
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct SidebarTests {
+  @Test
+  func launchLoadsTheOutlineAlongsideTheCanvas() async {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    #expect(store.state.outline.count == 1)
+    #expect(store.state.outline.first?.workspaces.count == 1)
+    #expect(store.state.outline.first?.workspaces.first?.tileCount == 5)
+  }
+
+  /// The tree stops at workspaces; tiles only contribute a number.
+  @Test
+  func outlineRowsAreRoomsAndWorkspacesOnly() {
+    let roomID = UUID(10)
+    let workspaceID = UUID(11)
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(
+        id: roomID,
+        name: "Main Room",
+        workspaces: [
+          WorkspaceOutline(id: workspaceID, roomID: roomID, name: "Default", tileCount: 7)
+        ]
+      )
+    ])
+
+    #expect(rows.count == 1)
+    let room = try! #require(rows.first)
+    #expect(room.title == "Main Room")
+    #expect(room.kind == .group, "a room is a header, not a destination")
+    #expect(room.badge == nil)
+
+    let workspace = try! #require(room.children.first)
+    #expect(workspace.title == "Default")
+    #expect(workspace.kind == .leaf)
+    #expect(workspace.badge == 7, "tile count rides on the workspace row")
+    #expect(workspace.children.isEmpty, "tiles are never listed")
+  }
+
+  @Test
+  func emptyNamesFallBackToPlaceholders() {
+    let roomID = UUID(20)
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(
+        id: roomID,
+        name: "",
+        workspaces: [WorkspaceOutline(id: UUID(21), roomID: roomID, name: "", tileCount: 0)]
+      )
+    ])
+    #expect(rows.first?.title == "Untitled Room")
+    #expect(rows.first?.children.first?.title == "Untitled Workspace")
+  }
+
+  @Test
+  func selectingAWorkspaceSwapsTheCanvas() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let seededWorkspaceID = try #require(store.state.activeWorkspaceID)
+    #expect(store.state.canvas.nodes.count == 5)
+
+    // A second, empty workspace to switch into.
+    let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
+    let empty = try #require(outline.first?.workspaces.last)
+    #expect(empty.id != seededWorkspaceID)
+
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
+    await store.receive(\.workspaceActivated)
+
+    #expect(store.state.activeWorkspaceID == empty.id)
+    #expect(store.state.canvas.nodes.isEmpty, "the canvas shows the new workspace's tiles")
+    #expect(store.state.canvas.selection.isEmpty)
+    #expect(store.state.canvas.focusedNodeID == nil, "focus does not carry across workspaces")
+  }
+
+  /// Switching must flush the outgoing workspace first, or edits made since the
+  /// last save would be dropped on the floor.
+  @Test
+  func switchingAwayPersistsTheOutgoingWorkspace() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let originalWorkspaceID = try #require(store.state.activeWorkspaceID)
+    let noteID = try #require(store.state.canvas.nodes.first?.id)
+
+    // Move a tile, then leave without any other save being triggered.
+    let moved = CanvasRect(x: 500, y: 600, width: 240, height: 160)
+    await store.send(.canvas(.nodesMoved([.init(id: noteID, frame: moved)])))
+
+    let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
+    let empty = try #require(outline.first?.workspaces.last)
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
+    await store.receive(\.workspaceActivated)
+    await store.finish()
+
+    let back = try await RoomStore.activateWorkspace(
+      roomID: roomID,
+      workspaceID: originalWorkspaceID
+    )
+    let restored = try #require(back?.nodes.first { $0.id == noteID })
+    #expect(restored.frame == moved, "the move survived leaving the workspace")
+  }
+
+  @Test
+  func reselectingTheCurrentWorkspaceIsANoOp() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let nodesBefore = store.state.canvas.nodes
+
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID))
+    #expect(
+      store.state.canvas.nodes == nodesBefore,
+      "reselecting must not reload and lose in-flight canvas state"
+    )
+  }
+
+  @Test
+  func creatingARoomShowsUpInTheSidebar() async {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    #expect(store.state.outline.count == 1)
+
+    await store.send(.createRoomTapped)
+    await store.receive(\.outlineLoaded)
+
+    #expect(store.state.outline.count == 2)
+    #expect(store.state.outline.last?.workspaces.count == 1)
+  }
+
+  /// The badge tracks edits without waiting for a database round-trip.
+  @Test
+  func badgeForTheActiveWorkspaceTracksLiveTileCount() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let activeID = try #require(store.state.activeWorkspaceID)
+    #expect(store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount == 5)
+
+    await store.send(.canvas(.createTile(kind: .note, at: nil)))
+
+    let live = store.state.outlineWithLiveCounts
+      .first?.workspaces.first { $0.id == activeID }?.tileCount
+    #expect(live == 6, "adding a tile bumps the sidebar count immediately")
+  }
+}
