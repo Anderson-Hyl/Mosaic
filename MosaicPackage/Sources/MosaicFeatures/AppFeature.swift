@@ -37,6 +37,8 @@ public struct AppFeature {
     public var outline: [RoomOutline]
     /// Non-nil while the new-workspace sheet is up; carries the target room.
     public var workspaceEditor: WorkspaceEditorTarget?
+    /// True while the new-room sheet is up.
+    public var isRoomEditorPresented: Bool
 
     public init(
       phase: Phase = .launching,
@@ -46,7 +48,8 @@ public struct AppFeature {
       activeWorkspaceID: UUID? = nil,
       activeWorkspaceDirectory: String? = nil,
       outline: [RoomOutline] = [],
-      workspaceEditor: WorkspaceEditorTarget? = nil
+      workspaceEditor: WorkspaceEditorTarget? = nil,
+      isRoomEditorPresented: Bool = false
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -56,6 +59,7 @@ public struct AppFeature {
       self.activeWorkspaceDirectory = activeWorkspaceDirectory
       self.outline = outline
       self.workspaceEditor = workspaceEditor
+      self.isRoomEditorPresented = isRoomEditorPresented
     }
 
     /// Live tile count for the active workspace, so the sidebar badge tracks
@@ -91,6 +95,8 @@ public struct AppFeature {
     case createWorkspaceTapped(roomID: UUID)
     case workspaceEditorSubmitted(WorkspaceDraft)
     case workspaceEditorCancelled
+    case roomEditorSubmitted(RoomDraft)
+    case roomEditorCancelled
     case canvas(CanvasFeature.Action)
   }
 
@@ -173,9 +179,25 @@ public struct AppFeature {
         return .none
 
       case .createRoomTapped:
+        // Opens the sheet; nothing is created until it is submitted.
+        state.isRoomEditorPresented = true
+        return .none
+
+      case .roomEditorCancelled:
+        state.isRoomEditorPresented = false
+        return .none
+
+      case let .roomEditorSubmitted(draft):
+        state.isRoomEditorPresented = false
+        let name = draft.name.isEmpty ? "New Room" : draft.name
+        let directory = draft.directoryPath
         return .run { send in
           let outline = await withErrorReporting {
-            try await RoomStore.createRoom(name: "New Room")
+            try await RoomStore.createRoom(
+              name: name,
+              workspaceName: name,
+              directoryPath: directory
+            )
           }
           if let outline {
             await send(.outlineLoaded(outline))

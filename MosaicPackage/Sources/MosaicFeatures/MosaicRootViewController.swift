@@ -11,6 +11,7 @@ public final class MosaicRootViewController: NSViewController {
   private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
   private var workspaceEditor: WorkspaceEditorViewController?
+  private var roomEditor: RoomEditorViewController?
   private var launchingView: NSView?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
@@ -145,15 +146,22 @@ public final class MosaicRootViewController: NSViewController {
       theme: theme,
       terminalSessions: terminalSessions
     )
+    // Right-clicking the canvas offers the same action the sidebar does.
+    canvas.onCreateWorkspace = { [weak self] in
+      guard let roomID = self?.store.roomID else { return }
+      self?.store.send(.createWorkspaceTapped(roomID: roomID))
+    }
 
     let split = NSSplitViewController()
-    let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-    sidebarItem.minimumThickness = 180
+    // A plain split item, not `sidebarWithViewController`: that one installs the
+    // system's translucent sidebar material, which shows through as a grey
+    // frame around our own panel. Owning the background is what lets the
+    // sidebar float on the canvas colour.
+    let sidebarItem = NSSplitViewItem(viewController: sidebar)
+    sidebarItem.minimumThickness = 200
     sidebarItem.maximumThickness = 360
     sidebarItem.canCollapse = true
-    // The sidebar carries the palette's panel colour, so the system's
-    // translucent sidebar material would fight it.
-    sidebarItem.allowsFullHeightLayout = false
+    sidebarItem.holdingPriority = .defaultLow
     split.addSplitViewItem(sidebarItem)
     split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
     split.splitView.dividerStyle = .thin
@@ -177,46 +185,73 @@ public final class MosaicRootViewController: NSViewController {
     applySplitDivider(theme: theme)
   }
 
-  /// Presents the new-workspace sheet as a child controller covering the split,
-  /// so it dims the whole window rather than sliding out of the title bar.
+  /// Presents sheets as child controllers covering the split, so they dim the
+  /// whole window rather than sliding out of the title bar.
   private func presentWorkspaceEditorIfNeeded() {
-    let target = store.workspaceEditor
-    if target == nil {
-      workspaceEditor?.view.removeFromSuperview()
-      workspaceEditor?.removeFromParent()
+    if let target = store.workspaceEditor, workspaceEditor == nil {
+      let editor = WorkspaceEditorViewController(
+        theme: MosaicTheme(tint: store.tint),
+        defaultDirectory: target.defaultDirectory,
+        onSubmit: { [weak self] draft in
+          self?.store.send(.workspaceEditorSubmitted(draft))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.workspaceEditorCancelled)
+        }
+      )
+      install(sheet: editor)
+      workspaceEditor = editor
+    } else if store.workspaceEditor == nil, let editor = workspaceEditor {
+      dismiss(sheet: editor)
       workspaceEditor = nil
-      return
     }
-    guard workspaceEditor == nil, let target else { return }
 
-    let editor = WorkspaceEditorViewController(
-      theme: MosaicTheme(tint: store.tint),
-      defaultDirectory: target.defaultDirectory,
-      onSubmit: { [weak self] draft in
-        self?.store.send(.workspaceEditorSubmitted(draft))
-      },
-      onCancel: { [weak self] in
-        self?.store.send(.workspaceEditorCancelled)
-      }
-    )
-    addChild(editor)
-    editor.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(editor.view)
+    if store.isRoomEditorPresented, roomEditor == nil {
+      let editor = RoomEditorViewController(
+        theme: MosaicTheme(tint: store.tint),
+        defaultDirectory: store.activeWorkspaceDirectory,
+        onSubmit: { [weak self] draft in
+          self?.store.send(.roomEditorSubmitted(draft))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.roomEditorCancelled)
+        }
+      )
+      install(sheet: editor)
+      roomEditor = editor
+    } else if !store.isRoomEditorPresented, let editor = roomEditor {
+      dismiss(sheet: editor)
+      roomEditor = nil
+    }
+  }
+
+  private func install(sheet: MosaicSheetViewController) {
+    addChild(sheet)
+    sheet.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(sheet.view)
     NSLayoutConstraint.activate([
-      editor.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      editor.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      editor.view.topAnchor.constraint(equalTo: view.topAnchor),
-      editor.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      sheet.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      sheet.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      sheet.view.topAnchor.constraint(equalTo: view.topAnchor),
+      sheet.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    workspaceEditor = editor
-    view.window?.makeFirstResponder(editor)
-    editor.viewDidAppear()
+    view.window?.makeFirstResponder(sheet)
+    sheet.viewDidAppear()
+  }
+
+  private func dismiss(sheet: MosaicSheetViewController) {
+    sheet.view.removeFromSuperview()
+    sheet.removeFromParent()
   }
 
   private func applySplitDivider(theme: MosaicTheme) {
     guard let splitController else { return }
+    splitController.splitView.wantsLayer = true
     splitController.view.withEffectiveAppearance {
-      splitController.splitView.layer?.backgroundColor = theme.colors.border.cgColor
+      // Same colour as the canvas, so the divider reads as a seam rather than a
+      // grey band and the sidebar panel floats on it.
+      splitController.splitView.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
+      splitController.view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
     }
   }
 }

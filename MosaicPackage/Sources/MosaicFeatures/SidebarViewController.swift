@@ -11,6 +11,7 @@ import MosaicPersistence
 public final class SidebarViewController: NSViewController {
   private let store: StoreOf<AppFeature>
   private var theme: MosaicTheme
+  private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let headerLabel = NSTextField(labelWithString: "Rooms")
   private let addRoomButton = MosaicButton(
@@ -34,6 +35,12 @@ public final class SidebarViewController: NSViewController {
     let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
     root.wantsLayer = true
 
+    // The panel floats on the canvas colour rather than filling the column, so
+    // the sidebar reads as a card instead of a grey gutter.
+    panel.wantsLayer = true
+    panel.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(panel)
+
     headerLabel.translatesAutoresizingMaskIntoConstraints = false
     addRoomButton.translatesAutoresizingMaskIntoConstraints = false
     outlineView.translatesAutoresizingMaskIntoConstraints = false
@@ -53,22 +60,28 @@ public final class SidebarViewController: NSViewController {
       self?.presentContextMenu(for: id, event: event)
     }
 
-    root.addSubview(headerLabel)
-    root.addSubview(addRoomButton)
-    root.addSubview(outlineView)
+    panel.addSubview(headerLabel)
+    panel.addSubview(addRoomButton)
+    panel.addSubview(outlineView)
 
+    let inset: CGFloat = 8
     NSLayoutConstraint.activate([
-      headerLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-      headerLabel.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+      panel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: inset),
+      panel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -inset),
+      panel.topAnchor.constraint(equalTo: root.topAnchor, constant: inset),
+      panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -inset),
 
-      addRoomButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+      headerLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
+      headerLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
+
+      addRoomButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
       addRoomButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
       addRoomButton.widthAnchor.constraint(equalToConstant: 28),
 
-      outlineView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      outlineView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      outlineView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 4),
+      outlineView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -4),
       outlineView.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
-      outlineView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
 
     view = root
@@ -94,7 +107,14 @@ public final class SidebarViewController: NSViewController {
     headerLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     headerLabel.textColor = theme.colors.tertiaryText
     view.withEffectiveAppearance {
-      view.layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      // Behind the panel is the canvas colour, so the card appears to float.
+      view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
+      panel.layer?.cornerRadius = theme.cornerRadiusMedium
+      panel.layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      panel.layer?.shadowColor = NSColor.black.cgColor
+      panel.layer?.shadowOpacity = 0.24
+      panel.layer?.shadowRadius = 14
+      panel.layer?.shadowOffset = CGSize(width: 0, height: -2)
     }
   }
 

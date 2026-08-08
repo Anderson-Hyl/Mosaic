@@ -126,8 +126,10 @@ public final class MosaicOutlineView: NSView {
   }
 
   private func applyTheme() {
+    // Transparent: the hosting panel paints the surface, so the list doesn't
+    // stack a second plate on top of it.
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      layer?.backgroundColor = NSColor.clear.cgColor
     }
     outlineView.reloadData()
     expandGroups()

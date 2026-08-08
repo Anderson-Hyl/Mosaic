@@ -498,6 +498,30 @@ selectable); workspaces are `.leaf`.
 `TerminalSessionStore` stays owned above it, so shells survive workspace
 switching — the case the store was designed for.
 
+### New-room sheet (`RoomEditorViewController`)
+
+Two source types, matching Campus: **Folder** and **Git worktree**, chosen with
+`MosaicSegmentedControl`. Only Folder is implemented. The worktree side shows its
+real fields (git folder, base branch, worktree name) so the shape is visible, but
+carries a notice and keeps Create disabled — showing a working-looking form that
+silently does nothing would be worse. `RoomDraft.directoryPath` already reports
+the repository path for the worktree case, so the folder binding is ready.
+
+**Where new-room / new-workspace can be started:** the sidebar `+` button and its
+context menu, and — this is what was missing — **right-clicking empty canvas**,
+which now offers *New workspace…* below the tile kinds. That travels through
+`CanvasWorkspaceViewController.onCreateWorkspace`, since creating a workspace
+belongs to `AppFeature`, not `CanvasFeature`.
+
+### Sidebar is a floating card
+
+`NSSplitViewItem(sidebarWithViewController:)` installs the system's translucent
+sidebar material, which showed through as a grey frame around our own panel. It
+is a plain `NSSplitViewItem` now; the column paints `canvasBackground` and the
+panel is inset 8pt with a corner radius and shadow, so it reads as a card
+floating on the canvas rather than a grey gutter. `MosaicOutlineView` is
+transparent so it doesn't stack a second plate on the panel.
+
 ### New-workspace sheet
 
 Modelled on Campus's "New area" sheet. Three new components, following the

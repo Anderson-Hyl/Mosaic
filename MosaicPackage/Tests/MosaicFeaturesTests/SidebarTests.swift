@@ -155,6 +155,7 @@ struct SidebarTests {
     )
   }
 
+  /// "New room" opens a sheet now; the room appears once it is submitted.
   @Test
   func creatingARoomShowsUpInTheSidebar() async {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
@@ -166,10 +167,55 @@ struct SidebarTests {
     #expect(store.state.outline.count == 1)
 
     await store.send(.createRoomTapped)
+    #expect(store.state.isRoomEditorPresented)
+    #expect(store.state.outline.count == 1, "the sheet alone creates nothing")
+
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Side Quest", source: .folder(path: "/tmp")))
+    )
     await store.receive(\.outlineLoaded)
 
+    #expect(store.state.isRoomEditorPresented == false)
     #expect(store.state.outline.count == 2)
     #expect(store.state.outline.last?.workspaces.count == 1)
+    #expect(
+      store.state.outline.last?.workspaces.first?.directoryPath == "/tmp",
+      "the room's workspace binds to the chosen folder"
+    )
+  }
+
+  @Test
+  func cancellingTheRoomSheetCreatesNothing() async {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    await store.send(.createRoomTapped)
+    await store.send(.roomEditorCancelled)
+
+    #expect(store.state.isRoomEditorPresented == false)
+    #expect(store.state.outline.count == 1)
+  }
+
+  /// A worktree draft still reports the repository as the room's folder, which
+  /// is what the folder binding needs once worktrees are implemented.
+  @Test
+  func roomDraftReportsItsDirectoryForBothSources() {
+    let folder = RoomDraft(name: "A", source: .folder(path: "/tmp/a"))
+    #expect(folder.directoryPath == "/tmp/a")
+
+    let worktree = RoomDraft(
+      name: "B",
+      source: .gitWorktree(
+        repositoryPath: "/tmp/repo",
+        baseBranch: "main",
+        worktreeName: "feature"
+      )
+    )
+    #expect(worktree.directoryPath == "/tmp/repo")
   }
 
   /// The badge tracks edits without waiting for a database round-trip.

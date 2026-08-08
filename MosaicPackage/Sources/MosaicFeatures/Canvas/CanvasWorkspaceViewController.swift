@@ -17,6 +17,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private var workspaceView: CanvasWorkspaceNSView?
   /// Owned above this controller — terminal sessions outlive it.
   private let terminalSessions: TerminalSessionStore
+  /// Creating a workspace belongs to the app feature, not the canvas one.
+  public var onCreateWorkspace: (() -> Void)?
 
   public init(
     store: StoreOf<CanvasFeature>,
@@ -144,6 +146,16 @@ public final class CanvasWorkspaceViewController: NSViewController {
           systemImage: "rectangle.dashed"
         )
       ),
+      .separator,
+      // Not a tile: creating a workspace is how the canvas offers the same
+      // action the sidebar does.
+      .item(
+        MosaicContextMenuItem(
+          id: Self.newWorkspaceItemID,
+          title: "New workspace…",
+          systemImage: "folder.badge.plus"
+        )
+      ),
     ]
 
     MosaicContextMenu.present(
@@ -153,9 +165,16 @@ public final class CanvasWorkspaceViewController: NSViewController {
       relativeTo: canvasView,
       event: event,
       onSelect: { [weak self] id in
+        guard let self else { return }
+        if id == Self.newWorkspaceItemID {
+          self.onCreateWorkspace?()
+          return
+        }
         guard let kind = CanvasNodeKind(rawValue: id) else { return }
-        self?.store.send(.createTile(kind: kind, at: worldPoint))
+        self.store.send(.createTile(kind: kind, at: worldPoint))
       }
     )
   }
+
+  static let newWorkspaceItemID = "mosaic.new-workspace"
 }
