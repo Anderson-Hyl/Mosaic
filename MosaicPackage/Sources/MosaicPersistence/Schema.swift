@@ -50,6 +50,8 @@ extension DependencyValues {
         CREATE TABLE "rooms" (
           "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
           "name" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+          -- Free tiles fall back to the room's folder.
+          "directoryPath" TEXT,
           "activeWorkspaceID" TEXT,
           "viewportCenterX" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
           "viewportCenterY" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
@@ -69,6 +71,7 @@ extension DependencyValues {
           "roomID" TEXT NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
           "name" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
           "directoryPath" TEXT,
+          "layoutRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'freeform',
           "originX" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
           "originY" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
           "width" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,

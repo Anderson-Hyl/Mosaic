@@ -60,6 +60,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       deleteSelectionRequested: { [weak self] in
         self?.deleteSelection()
+      },
+      nodesReordered: { [weak self] order in
+        self?.store.send(.nodesReordered(order))
+      },
+      regionsReordered: { [weak self] regions in
+        self?.store.send(.regionsChanged(regions))
       }
     )
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
@@ -108,7 +114,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     menuLogger.notice("presentCreateMenu world=(\(worldPoint.x), \(worldPoint.y))")
 
     // Telegram-style flat list with separators between groups (no section chrome).
-    let entries: [MosaicContextMenuEntry] = [
+    var entries: [MosaicContextMenuEntry] = [
       .item(
         MosaicContextMenuItem(
           id: CanvasNodeKind.note.rawValue,
@@ -158,6 +164,36 @@ public final class CanvasWorkspaceViewController: NSViewController {
       ),
     ]
 
+    // Right-clicking inside a region also offers that region's layout, one
+    // level down, as in Campus.
+    if let region = store.workspaces.region(containing: CanvasRect(
+      x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
+    )) {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.layoutMenuID,
+            title: "Layout",
+            systemImage: "square.grid.2x2",
+            submenu: WorkspaceLayout.allCases.map { layout in
+              .item(
+                MosaicContextMenuItem(
+                  id: "\(Self.layoutPrefix)\(layout.rawValue)",
+                  title: layout.title,
+                  systemImage: layout.systemImage,
+                  isChecked: layout == region.layout
+                )
+              )
+            }
+          )
+        )
+      )
+      contextRegionID = region.id
+    } else {
+      contextRegionID = nil
+    }
+
     MosaicContextMenu.present(
       entries: entries,
       showsSearch: false,
@@ -170,6 +206,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.onCreateWorkspace?()
           return
         }
+        if id.hasPrefix(Self.layoutPrefix),
+          let regionID = self.contextRegionID,
+          let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
+        {
+          self.store.send(.regionLayoutChanged(id: regionID, layout: layout))
+          return
+        }
         guard let kind = CanvasNodeKind(rawValue: id) else { return }
         self.store.send(.createTile(kind: kind, at: worldPoint))
       }
@@ -177,4 +220,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   static let newWorkspaceItemID = "mosaic.new-workspace"
+  static let layoutMenuID = "mosaic.layout"
+  static let layoutPrefix = "mosaic.layout."
+  /// Region the open context menu belongs to, so a layout pick knows its target.
+  private var contextRegionID: UUID?
 }

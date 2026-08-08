@@ -12,6 +12,8 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var workspaceName: String
   /// Project folder of the focused workspace, if any.
   public var workspaceDirectory: String?
+  /// Project folder of the room. Free tiles inherit this.
+  public var roomDirectory: String?
   /// Every workspace region drawn on this room's canvas.
   public var workspaces: [CanvasWorkspaceRegion]
   /// Every tile on this room's canvas, regardless of which region it sits in.
@@ -25,6 +27,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     roomName: String,
     workspaceName: String,
     workspaceDirectory: String? = nil,
+    roomDirectory: String? = nil,
     workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode],
     viewport: CanvasViewport,
@@ -35,6 +38,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.roomName = roomName
     self.workspaceName = workspaceName
     self.workspaceDirectory = workspaceDirectory
+    self.roomDirectory = roomDirectory
     self.workspaces = workspaces
     self.nodes = nodes
     self.viewport = viewport
@@ -89,6 +93,7 @@ public enum RoomStore {
         guard var workspace = try Workspace.find(region.id).fetchOne(db) else { continue }
         workspace.name = region.name
         workspace.directoryPath = region.directoryPath
+        workspace.layout = region.layout
         workspace.originX = region.frame.origin.x
         workspace.originY = region.frame.origin.y
         workspace.width = region.frame.size.width
@@ -165,6 +170,7 @@ public enum RoomStore {
       roomName: room.name,
       workspaceName: workspace.name,
       workspaceDirectory: workspace.directoryPath,
+      roomDirectory: room.directoryPath,
       workspaces: regions,
       nodes: tiles.map(\.canvasNode),
       viewport: room.viewport,
@@ -183,6 +189,7 @@ public enum RoomStore {
     let room = Room(
       id: roomID,
       name: "Main Room",
+      directoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
       activeWorkspaceID: workspaceID,
       viewportCenterX: 0,
       viewportCenterY: 0,
@@ -191,25 +198,37 @@ public enum RoomStore {
       createdAt: now,
       updatedAt: now
     )
+    // Seeded as a *placed* region with a layout, so a fresh install shows what
+    // a workspace actually is rather than an empty row in the sidebar.
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
     let workspace = Workspace(
       id: workspaceID,
       roomID: roomID,
-      name: "Default Workspace",
-      directoryPath: nil,
-      originX: 0,
-      originY: 0,
-      width: 0,
-      height: 0,
+      name: "Project",
+      directoryPath: home,
+      layoutRaw: WorkspaceLayout.halves.rawValue,
+      originX: 40,
+      originY: -200,
+      width: 660,
+      height: 380,
       createdAt: now,
       updatedAt: now
     )
 
     let demoNodes = demoCanvasNodes(uuid: uuid)
+    let seededRegion = CanvasWorkspaceRegion(
+      id: workspace.id,
+      name: workspace.name,
+      directoryPath: workspace.directoryPath,
+      frame: workspace.frame,
+      layout: workspace.layout
+    )
     let tiles = demoNodes.enumerated().map { index, node in
       Tile.from(
         node: node,
         roomID: roomID,
-        workspaceID: nil,
+        // Membership is geometric here too, so the seed is self-consistent.
+        workspaceID: [seededRegion].region(containing: node.frame)?.id,
         zIndex: index,
         createdAt: now,
         updatedAt: now
@@ -230,6 +249,9 @@ public enum RoomStore {
       roomName: room.name,
       workspaceName: workspace.name,
       workspaceDirectory: workspace.directoryPath,
+      roomDirectory: room.directoryPath,
+      // The seeded region, so a first launch matches what a reload would give.
+      workspaces: [seededRegion],
       nodes: demoNodes,
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle
@@ -256,47 +278,48 @@ public enum RoomStore {
             y: workspace.originY,
             width: workspace.width,
             height: workspace.height
-          )
+          ),
+          layout: workspace.layout
         )
       }
   }
 
+  /// Seed layout: two tiles snapped into the region's halves, two free tiles
+  /// outside it, so both kinds of membership are visible on first launch.
   private static func demoCanvasNodes(uuid: UUIDGenerator) -> [CanvasNode] {
-    [
+    let region = CanvasRect(x: 40, y: -200, width: 660, height: 380)
+    let slots = WorkspaceLayout.halves.slots(in: region)
+
+    return [
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),
         kind: .note,
-        title: "Vision notes",
-        frame: CanvasRect(x: -220, y: -140, width: 240, height: 160),
+        title: "Readme",
+        frame: slots.first ?? CanvasRect(x: 60, y: -160, width: 300, height: 300),
         content: """
-          Spatial workspace, local first.
+          This note sits inside the Project workspace.
 
-          Click a note to edit it.
+          Drag it out and it becomes free; drag a tile in and it snaps to a slot.
           """
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),
         kind: .terminal,
         title: "Repo shell",
-        frame: CanvasRect(x: 80, y: -80, width: 320, height: 200)
+        frame: slots.count > 1 ? slots[1] : CanvasRect(x: 380, y: -160, width: 300, height: 300)
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),
-        kind: .agent,
-        title: "Agent session",
-        frame: CanvasRect(x: -40, y: 140, width: 280, height: 180)
-      ),
-      CanvasNode(
-        id: CanvasNodeID(rawValue: uuid()),
-        kind: .web,
-        title: "Docs",
-        frame: CanvasRect(x: 320, y: 120, width: 260, height: 170)
+        kind: .note,
+        title: "Scratch",
+        frame: CanvasRect(x: -360, y: -160, width: 260, height: 180),
+        content: "A free tile: it belongs to the room, not to any workspace."
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),
         kind: .placeholder,
         title: "Far tile",
-        frame: CanvasRect(x: 980, y: -420, width: 220, height: 140)
+        frame: CanvasRect(x: -360, y: 80, width: 220, height: 140)
       ),
     ]
   }

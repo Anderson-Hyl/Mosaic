@@ -95,6 +95,7 @@ extension RoomStore {
         roomName: room.name,
         workspaceName: workspace.name,
         workspaceDirectory: workspace.directoryPath,
+        roomDirectory: room.directoryPath,
         workspaces: regions,
         nodes: tiles.map(\.canvasNode),
         viewport: room.viewport,
@@ -121,6 +122,7 @@ extension RoomStore {
         Room(
           id: roomID,
           name: name,
+          directoryPath: directoryPath,
           activeWorkspaceID: workspaceID,
           createdAt: now,
           updatedAt: now
@@ -145,7 +147,8 @@ extension RoomStore {
     roomID: UUID,
     name: String,
     directoryPath: String? = nil,
-    frame: CanvasRect = .zero
+    frame: CanvasRect = .zero,
+    layout: WorkspaceLayout = .freeform
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
@@ -162,6 +165,7 @@ extension RoomStore {
           roomID: roomID,
           name: name,
           directoryPath: directoryPath,
+          layoutRaw: layout.rawValue,
           originX: frame.origin.x,
           originY: frame.origin.y,
           width: frame.size.width,

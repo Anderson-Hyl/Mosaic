@@ -60,12 +60,21 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
   public var name: String
   public var directoryPath: String?
   public var frame: CanvasRect
+  /// How tiles inside this region are arranged.
+  public var layout: WorkspaceLayout
 
-  public init(id: UUID, name: String, directoryPath: String? = nil, frame: CanvasRect) {
+  public init(
+    id: UUID,
+    name: String,
+    directoryPath: String? = nil,
+    frame: CanvasRect,
+    layout: WorkspaceLayout = .freeform
+  ) {
     self.id = id
     self.name = name
     self.directoryPath = directoryPath
     self.frame = frame
+    self.layout = layout
   }
 
   public func contains(_ tileFrame: CanvasRect) -> Bool {

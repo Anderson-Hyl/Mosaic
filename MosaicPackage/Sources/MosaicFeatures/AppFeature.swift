@@ -33,6 +33,8 @@ public struct AppFeature {
     public var activeWorkspaceID: UUID?
     /// Project folder of the active workspace. Terminal tiles start here.
     public var activeWorkspaceDirectory: String?
+    /// Project folder of the room. Tiles outside every region inherit it.
+    public var roomDirectory: String?
     /// The sidebar tree. Tiles are counted here, never listed.
     public var outline: [RoomOutline]
     /// Non-nil while the new-workspace sheet is up; carries the target room.
@@ -47,6 +49,7 @@ public struct AppFeature {
       roomID: UUID? = nil,
       activeWorkspaceID: UUID? = nil,
       activeWorkspaceDirectory: String? = nil,
+      roomDirectory: String? = nil,
       outline: [RoomOutline] = [],
       workspaceEditor: WorkspaceEditorTarget? = nil,
       isRoomEditorPresented: Bool = false
@@ -57,6 +60,7 @@ public struct AppFeature {
       self.roomID = roomID
       self.activeWorkspaceID = activeWorkspaceID
       self.activeWorkspaceDirectory = activeWorkspaceDirectory
+      self.roomDirectory = roomDirectory
       self.outline = outline
       self.workspaceEditor = workspaceEditor
       self.isRoomEditorPresented = isRoomEditorPresented
@@ -124,6 +128,35 @@ public struct AppFeature {
       width: newRegionSize.width,
       height: newRegionSize.height
     )
+  }
+
+  /// First spot near `center` that overlaps nothing, searched outward in a
+  /// square spiral. Dropping a region on top of existing work would bury it.
+  static func freeRegionFrame(
+    near center: CanvasPoint,
+    avoiding occupied: [CanvasRect],
+    margin: Double = 40
+  ) -> CanvasRect {
+    let step = newRegionSize.width + margin
+    let verticalStep = newRegionSize.height + margin
+    // Ring 0 is the viewport centre itself, so an empty canvas behaves as before.
+    for ring in 0..<12 {
+      for dy in -ring...ring {
+        for dx in -ring...ring where abs(dx) == ring || abs(dy) == ring || ring == 0 {
+          let candidate = newRegionFrame(
+            centeredOn: CanvasPoint(
+              x: center.x + Double(dx) * step,
+              y: center.y + Double(dy) * verticalStep
+            )
+          )
+          let padded = candidate.expanded(by: margin / 2)
+          if !occupied.contains(where: { $0.intersects(padded) }) {
+            return candidate
+          }
+        }
+      }
+    }
+    return newRegionFrame(centeredOn: center)
   }
 
   /// Typing shouldn't hit SQLite on every keystroke.
@@ -218,6 +251,7 @@ public struct AppFeature {
         state.roomID = snapshot.roomID
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
+        state.roomDirectory = snapshot.roomDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,
@@ -270,8 +304,11 @@ public struct AppFeature {
         guard let target = state.workspaceEditor else { return .none }
         state.workspaceEditor = nil
         let roomID = target.roomID
-        // A new region lands in the middle of what the user is looking at.
-        let regionFrame = Self.newRegionFrame(centeredOn: state.canvas.viewport.center)
+        // Somewhere free rather than on top of what is already there.
+        let regionFrame = Self.freeRegionFrame(
+          near: state.canvas.viewport.center,
+          avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+        )
         return .run { send in
           let outline = await withErrorReporting { () -> [RoomOutline] in
             if draft.opensAsNewRoom {
@@ -298,6 +335,10 @@ public struct AppFeature {
           }
           if let regions {
             await send(.canvas(.regionsChanged(regions)))
+            // Move the camera onto it, since it was placed away from the centre.
+            if let placed = regions.first(where: { $0.frame == regionFrame }) {
+              await send(.canvas(.focusRegion(placed)))
+            }
           }
         }
 
@@ -305,6 +346,7 @@ public struct AppFeature {
         state.roomID = snapshot.roomID
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
+        state.roomDirectory = snapshot.roomDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,

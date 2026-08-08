@@ -59,6 +59,9 @@ public final class InfiniteCanvasNSView: NSView {
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
 
+  /// Region under the tiles being dragged, highlighted as a drop target.
+  private var dropTargetRegionID: UUID?
+
   private var resizeNodeID: CanvasNodeID?
   private var resizeStartFrame: CanvasRect?
   private var resizeStartWorldPoint: CanvasPoint?
@@ -270,6 +273,8 @@ public final class InfiniteCanvasNSView: NSView {
       }
       updateSelection(selection)
 
+      // Bring the tile to the front so it is not left under its neighbours.
+      raiseToFront(node.id)
       dragNodeIDs = snapshot.selection.contains(node.id) ? snapshot.selection : [node.id]
       dragStartWorldPoint = worldPoint
       dragStartFrames = Dictionary(
@@ -369,9 +374,44 @@ public final class InfiniteCanvasNSView: NSView {
         return updated
       }
       rebuildSpatialIndex()
+      updateDropTarget()
       syncHostViews()
       return
     }
+  }
+
+  /// Highlights the region the dragged tiles would land in.
+  private func updateDropTarget() {
+    let dragged = snapshot.nodes.filter { dragNodeIDs.contains($0.id) }
+    let target = dragged.compactMap { snapshot.workspaces.region(containing: $0.frame)?.id }.last
+    guard target != dropTargetRegionID else { return }
+    dropTargetRegionID = target
+    redrawRegions()
+  }
+
+  /// On release, a tile that landed in a laid-out region takes a slot.
+  private func snapDroppedTilesIntoLayout() {
+    guard !dragNodeIDs.isEmpty else { return }
+    for id in dragNodeIDs {
+      guard let index = snapshot.nodes.firstIndex(where: { $0.id == id }),
+        let region = snapshot.workspaces.region(containing: snapshot.nodes[index].frame),
+        region.layout != .freeform
+      else { continue }
+
+      // Slots already taken by tiles that were not part of this drag.
+      let occupied = snapshot.nodes
+        .filter { !dragNodeIDs.contains($0.id) && region.contains($0.frame) }
+        .map(\.frame)
+      guard
+        let slot = region.layout.slot(
+          forDropAt: snapshot.nodes[index].frame,
+          in: region.frame,
+          occupied: occupied
+        )
+      else { continue }
+      snapshot.nodes[index].frame = slot
+    }
+    rebuildSpatialIndex()
   }
 
   public override func mouseUp(with event: NSEvent) {
@@ -409,6 +449,10 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     if !dragStartFrames.isEmpty {
+      snapDroppedTilesIntoLayout()
+      dropTargetRegionID = nil
+      redrawRegions()
+      syncHostViews()
       let updates = snapshot.nodes.compactMap { node -> CanvasNodeFrameUpdate? in
         guard dragStartFrames[node.id] != nil else { return nil }
         return CanvasNodeFrameUpdate(id: node.id, frame: node.frame)
@@ -577,6 +621,40 @@ public final class InfiniteCanvasNSView: NSView {
     callbacks.selectionChanged(selection)
   }
 
+  /// Moves a node to the end of the draw order, which is also the order tiles
+  /// are persisted in, so the change sticks.
+  private func raiseToFront(_ id: CanvasNodeID) {
+    guard let index = snapshot.nodes.firstIndex(where: { $0.id == id }),
+      index != snapshot.nodes.count - 1
+    else { return }
+    let node = snapshot.nodes.remove(at: index)
+    snapshot.nodes.append(node)
+    rebuildSpatialIndex()
+    if let host = hostViews[id] {
+      // AppKit draws later subviews on top.
+      host.removeFromSuperview()
+      addSubview(host)
+    }
+    callbacks.nodesReordered(snapshot.nodes.map(\.id))
+  }
+
+  /// Same for regions: the focused one draws over its neighbours, which also
+  /// makes it win membership for overlapping tiles.
+  private func raiseRegionToFront(_ id: UUID) {
+    guard let index = snapshot.workspaces.firstIndex(where: { $0.id == id }),
+      index != snapshot.workspaces.count - 1
+    else { return }
+    let region = snapshot.workspaces.remove(at: index)
+    snapshot.workspaces.append(region)
+    redrawRegions()
+    callbacks.regionsReordered(snapshot.workspaces)
+  }
+
+  /// Called when the sidebar focuses a workspace.
+  public func bringRegionToFront(_ id: UUID) {
+    raiseRegionToFront(id)
+  }
+
   private func hitTestNode(at worldPoint: CanvasPoint) -> CanvasNode? {
     let query = CanvasRect(x: worldPoint.x, y: worldPoint.y, width: 0.001, height: 0.001)
       .expanded(by: 1)
@@ -651,12 +729,15 @@ public final class InfiniteCanvasNSView: NSView {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
       let fill = theme.colors.accent.withAlphaComponent(0.06).cgColor
       let stroke = theme.colors.accent.withAlphaComponent(0.34).cgColor
+      let dropFill = theme.colors.accent.withAlphaComponent(0.18).cgColor
+      let dropStroke = theme.colors.accent.cgColor
       let labelColor = theme.colors.grayText.cgColor
 
       regionLayer.sublayers = snapshot.workspaces.flatMap { region -> [CALayer] in
         let rect = transform.viewRect(for: region.frame)
         guard rect.intersects(bounds.insetBy(dx: -200, dy: -200)) else { return [] }
 
+        let isDropTarget = region.id == dropTargetRegionID
         let plate = CAShapeLayer()
         plate.frame = bounds
         plate.path = CGPath(
@@ -665,9 +746,11 @@ public final class InfiniteCanvasNSView: NSView {
           cornerHeight: 12,
           transform: nil
         )
-        plate.fillColor = fill
-        plate.strokeColor = stroke
-        plate.lineWidth = 1
+        // A tile dragged over the region lights it up, so the drop is not a
+        // guess.
+        plate.fillColor = isDropTarget ? dropFill : fill
+        plate.strokeColor = isDropTarget ? dropStroke : stroke
+        plate.lineWidth = isDropTarget ? 2 : 1
         plate.contentsScale = scale
 
         let label = CATextLayer()

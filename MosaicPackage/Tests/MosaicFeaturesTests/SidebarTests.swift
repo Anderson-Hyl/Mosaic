@@ -31,8 +31,8 @@ struct SidebarTests {
     #expect(store.state.outline.count == 1)
     #expect(store.state.outline.first?.workspaces.count == 1)
     #expect(
-      store.state.outline.first?.workspaces.first?.tileCount == 0,
-      "seeded tiles are free, so no region claims them"
+      store.state.outline.first?.workspaces.first?.tileCount == 2,
+      "the seed puts two tiles inside the region"
     )
   }
 
@@ -91,7 +91,7 @@ struct SidebarTests {
 
     let roomID = try #require(store.state.roomID)
     let seededWorkspaceID = try #require(store.state.activeWorkspaceID)
-    #expect(store.state.canvas.nodes.count == 5)
+    #expect(store.state.canvas.nodes.count == 4)
 
     // A second, empty workspace to switch into.
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
@@ -102,7 +102,7 @@ struct SidebarTests {
 
     #expect(store.state.activeWorkspaceID == empty.id)
     #expect(
-      store.state.canvas.nodes.count == 5,
+      store.state.canvas.nodes.count == 4,
       "the canvas keeps every tile in the room; only the camera moves"
     )
   }
@@ -235,10 +235,7 @@ struct SidebarTests {
     await store.receive(\.outlineLoaded)
 
     let activeID = try #require(store.state.activeWorkspaceID)
-    #expect(
-      store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount == 0,
-      "no region has been placed, so nothing is inside one"
-    )
+    let before = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
 
     // Place a region over the origin, then drop a tile into it.
     let region = CanvasWorkspaceRegion(
@@ -253,7 +250,7 @@ struct SidebarTests {
     let live = store.state.outlineWithLiveCounts
       .first?.workspaces.first { $0.id == activeID }?.tileCount
     #expect(
-      (live ?? 0) >= 1,
+      (live ?? 0) > before,
       "a tile dropped inside the region is counted there straight away"
     )
   }

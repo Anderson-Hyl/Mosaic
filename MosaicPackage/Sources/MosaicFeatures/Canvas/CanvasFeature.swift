@@ -53,6 +53,10 @@ public struct CanvasFeature {
     case focusRegion(CanvasWorkspaceRegion)
     /// Regions were placed, moved or resized on the canvas.
     case regionsChanged([CanvasWorkspaceRegion])
+    /// Tiles were reordered, which is also their draw order.
+    case nodesReordered([CanvasNodeID])
+    /// A region's layout was picked from the context menu.
+    case regionLayoutChanged(id: UUID, layout: WorkspaceLayout)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil)
@@ -85,6 +89,35 @@ public struct CanvasFeature {
 
       case let .regionsChanged(regions):
         state.workspaces = regions
+        return .none
+
+      case let .nodesReordered(order):
+        // Reordering is the canvas telling us its draw order changed; mirror it
+        // so the next save writes the same zIndex the user is looking at.
+        var reordered: IdentifiedArrayOf<CanvasNode> = []
+        for id in order {
+          if let node = state.nodes[id: id] { reordered.append(node) }
+        }
+        for node in state.nodes where reordered[id: node.id] == nil {
+          reordered.append(node)
+        }
+        state.nodes = reordered
+        return .none
+
+      case let .regionLayoutChanged(id, layout):
+        guard let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return .none }
+        state.workspaces[index].layout = layout
+        // Existing tiles are re-flowed into the new layout's slots.
+        let region = state.workspaces[index]
+        guard let grid = layout.grid else { return .none }
+        _ = grid
+        let slots = layout.slots(in: region.frame)
+        var slotIndex = 0
+        for node in state.nodes where region.contains(node.frame) {
+          guard slotIndex < slots.count else { break }
+          state.nodes[id: node.id]?.frame = slots[slotIndex]
+          slotIndex += 1
+        }
         return .none
 
       case let .focusRegion(region):

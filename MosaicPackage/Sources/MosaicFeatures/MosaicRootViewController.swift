@@ -48,8 +48,9 @@ public final class MosaicRootViewController: NSViewController {
     observe { [weak self] in
       guard let self else { return }
       self.render(phase: self.store.phase, tint: self.store.tint)
-      // New shells open in the active workspace's folder.
-      self.terminalSessions.useWorkingDirectory(self.store.activeWorkspaceDirectory)
+      // The room's folder is the fallback for tiles outside every region; a
+      // tile inside one overrides it per session.
+      self.terminalSessions.useWorkingDirectory(self.store.roomDirectory)
       self.presentWorkspaceEditorIfNeeded()
     }
 

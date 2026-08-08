@@ -503,6 +503,33 @@ or out of a region changes what it belongs to. `Tile.workspaceID` is therefore
 - The canvas draws regions in `regionLayer`, between the background and the
   tiles: a soft accent plate, hairline border, and the workspace name.
 
+### Layouts
+
+`WorkspaceLayout` (MosaicCore) is freeform plus eight grids. Everything except
+freeform is just columns × rows; `slots(in:)` returns the rectangles, inset for
+padding, gutters and the region's title. Dropping a tile into a laid-out region
+snaps it to `slot(forDropAt:in:occupied:)` — the nearest slot, preferring one no
+other tile already sits in, so a drop into a busy region doesn't stack tiles.
+Picking a layout re-flows the tiles already inside; free tiles are untouched.
+
+The picker lives **one level down** in the canvas context menu, matching Campus.
+`MosaicContextMenuItem` now takes a `submenu` and an `isChecked` flag, and the
+menu **drills down in place** rather than flying a panel out sideways — Esc walks
+back up one level and only closes at the root. `MosaicContextMenu.selectForTesting`
+and `.goBackForTesting` drive that without synthesising clicks.
+
+### Drag, drop and z-order
+
+- Dragging tiles over a region **highlights it** as a drop target
+  (`dropTargetRegionID`), so the drop is not a guess.
+- Clicking a tile raises it to the front, which is also the persisted `zIndex`
+  order, via `nodesReordered`.
+- Terminals fall back to the **room's** folder (`Room.directoryPath`) when the
+  tile is free, and override it per session when inside a region.
+- New regions are placed by `freeRegionFrame(near:avoiding:)` — a square spiral
+  outward from the viewport centre until nothing overlaps — and the camera then
+  centres on it. Dropping a region on top of existing work would bury it.
+
 **Still open:** regions cannot yet be moved or resized on the canvas — they are
 placed once, on creation. `CanvasFeature.regionsChanged` is the action that will
 carry that when the interaction is built.

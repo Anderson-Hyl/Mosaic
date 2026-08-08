@@ -71,7 +71,7 @@ struct WorkspaceRegionTests {
   func placingARegionClaimsTheTilesUnderIt() async throws {
     let store = await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
-    #expect(store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount == 0)
+    let seededCount = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
 
     let region = CanvasWorkspaceRegion(
       id: workspaceID,
@@ -81,13 +81,13 @@ struct WorkspaceRegionTests {
     )
     await store.send(.canvas(.regionsChanged([region])))
 
-    let counted = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount
+    let counted = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
     #expect(
-      (counted ?? 0) > 0,
-      "tiles already on the canvas fall inside the new region"
+      counted > seededCount,
+      "a bigger region claims tiles that were free before"
     )
     #expect(
-      store.state.canvas.nodes.count == 5,
+      store.state.canvas.nodes.count == 4,
       "and placing a region moves nothing"
     )
   }
@@ -174,7 +174,7 @@ struct WorkspaceRegionTests {
 
     let regions = try await RoomStore.loadRegions(roomID: seeded.roomID)
     #expect(
-      regions.isEmpty,
+      !regions.contains { $0.name == "Unplaced" },
       "a workspace without a frame has never been placed, so nothing is drawn"
     )
 

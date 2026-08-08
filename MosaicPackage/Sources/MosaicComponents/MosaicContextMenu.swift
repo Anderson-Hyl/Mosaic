@@ -20,19 +20,28 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
   public var systemImage: String?
   public var isEnabled: Bool
   public var accessory: Accessory
+  /// Shown with a trailing checkmark, for menus that pick one of several.
+  public var isChecked: Bool
+  /// Non-empty means this row opens a nested menu instead of firing.
+  public var submenu: [MosaicContextMenuEntry]
 
   public init(
     id: String,
     title: String,
     systemImage: String? = nil,
     isEnabled: Bool = true,
-    accessory: Accessory = .none
+    accessory: Accessory = .none,
+    isChecked: Bool = false,
+    submenu: [MosaicContextMenuEntry] = []
   ) {
     self.id = id
     self.title = title
     self.systemImage = systemImage
     self.isEnabled = isEnabled
-    self.accessory = accessory
+    // A row that opens a submenu shows a chevron unless told otherwise.
+    self.accessory = submenu.isEmpty ? accessory : (accessory == .none ? .chevron : accessory)
+    self.isChecked = isChecked
+    self.submenu = submenu
   }
 }
 
@@ -104,6 +113,17 @@ public enum MosaicContextMenu {
     active?.close()
     active = nil
   }
+
+  /// Drives a row activation without synthesising a click, so navigation can be
+  /// tested without depending on row geometry.
+  public static func selectForTesting(_ id: String) {
+    active?.handleSelection(id)
+  }
+
+  /// Drives the Esc behaviour: back one level, or close at the root.
+  public static func goBackForTesting() {
+    active?.goBackOrClose()
+  }
 }
 
 // MARK: - Controller / Window
@@ -119,13 +139,18 @@ private final class MosaicContextMenuPanel: NSPanel {
 @MainActor
 private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
   private let panel: NSPanel
-  private let content: MosaicContextMenuView
+  private var content: MosaicContextMenuView
+  /// Menus the user drilled down from, so Esc can walk back up.
+  private var navigationStack: [(entries: [MosaicContextMenuEntry], title: String?)] = []
+  private let theme: MosaicTheme
+  private let onSelectItem: (String) -> Void
   private weak var hostWindow: NSWindow?
   private var localMonitor: Any?
   private var globalMonitor: Any?
   private var resignActiveObserver: (any NSObjectProtocol)?
   private let onDismiss: () -> Void
   private var didDismiss = false
+  private let rootEntries: [MosaicContextMenuEntry]
   /// Ignore dismiss for the opening click cycle.
   private var acceptsDismissEvents = false
 
@@ -140,12 +165,15 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
   ) {
     self.hostWindow = hostWindow
     self.onDismiss = onDismiss
+    self.theme = theme
+    self.onSelectItem = onSelect
+    self.rootEntries = entries
     self.content = MosaicContextMenuView(
       entries: entries,
       showsSearch: showsSearch,
       searchPlaceholder: searchPlaceholder,
       theme: theme,
-      onSelect: onSelect,
+      onSelect: { _ in },
       onRequestClose: {}
     )
 
@@ -158,8 +186,11 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     )
     super.init()
 
+    content.onSelect = { [weak self] id in
+      self?.handleSelection(id)
+    }
     content.onRequestClose = { [weak self] in
-      self?.close()
+      self?.goBackOrClose()
     }
 
     panel.isOpaque = false
@@ -248,6 +279,54 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
       guard let self, self.acceptsDismissEvents else { return }
       self.close()
     }
+  }
+
+  /// A row with a submenu navigates; anything else fires and dismisses.
+  fileprivate func handleSelection(_ id: String) {
+    let current = navigationStack.last?.entries ?? rootEntries
+    if let item = current.compactMap(\.item).first(where: { $0.id == id }),
+      !item.submenu.isEmpty
+    {
+      navigationStack.append((item.submenu, item.title))
+      rebuildContent()
+      return
+    }
+    onSelectItem(id)
+  }
+
+  /// Esc walks back up one level, and only closes at the root.
+  fileprivate func goBackOrClose() {
+    guard !navigationStack.isEmpty else {
+      close()
+      return
+    }
+    navigationStack.removeLast()
+    rebuildContent()
+  }
+
+  private func rebuildContent() {
+    let level = navigationStack.last
+    let next = MosaicContextMenuView(
+      entries: level?.entries ?? rootEntries,
+      showsSearch: false,
+      searchPlaceholder: "",
+      theme: theme,
+      headerTitle: level?.title,
+      showsBackHint: !navigationStack.isEmpty,
+      onSelect: { [weak self] id in self?.handleSelection(id) },
+      onRequestClose: { [weak self] in self?.goBackOrClose() }
+    )
+    content = next
+    let size = next.preferredSize
+    // Grow from the same top-left corner rather than the window origin, so the
+    // menu does not appear to jump when a submenu is taller.
+    let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+    panel.contentView = next
+    panel.setFrame(
+      NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height),
+      display: true
+    )
+    next.becomeActive()
   }
 
   func close() {
@@ -370,7 +449,7 @@ private final class MosaicContextMenuView: NSView {
   private let theme: MosaicTheme
   private var surface: MenuSurface
   private let allEntries: [MosaicContextMenuEntry]
-  private let onSelect: (String) -> Void
+  var onSelect: (String) -> Void
   private let showsSearch: Bool
 
   private let fillView = NSView(frame: .zero)
@@ -379,6 +458,10 @@ private final class MosaicContextMenuView: NSView {
   private let scrollView = NSScrollView(frame: .zero)
   private let listStack = NSStackView()
 
+  private let headerTitle: String?
+  private let showsBackHint: Bool
+  private let headerLabel = NSTextField(labelWithString: "")
+  private let hintLabel = NSTextField(labelWithString: "")
   private var rowViews: [String: MosaicContextMenuRowView] = [:]
   private var separatorLines: [NSView] = []
   private var sectionLabels: [NSTextField] = []
@@ -415,6 +498,12 @@ private final class MosaicContextMenuView: NSView {
     if showsSearch {
       height += MenuMetrics.searchHeight + 4
     }
+    if headerTitle != nil {
+      height += 20
+    }
+    if showsBackHint {
+      height += 20
+    }
     return NSSize(width: menuWidth, height: max(40, height.rounded(.up)))
   }
 
@@ -423,9 +512,13 @@ private final class MosaicContextMenuView: NSView {
     showsSearch: Bool,
     searchPlaceholder: String,
     theme: MosaicTheme,
+    headerTitle: String? = nil,
+    showsBackHint: Bool = false,
     onSelect: @escaping (String) -> Void,
     onRequestClose: @escaping () -> Void
   ) {
+    self.headerTitle = headerTitle
+    self.showsBackHint = showsBackHint
     self.allEntries = entries
     self.showsSearch = showsSearch
     self.theme = theme
@@ -485,10 +578,23 @@ private final class MosaicContextMenuView: NSView {
     root.alignment = .leading
     root.spacing = 4
     root.translatesAutoresizingMaskIntoConstraints = false
+    if let headerTitle {
+      headerLabel.stringValue = headerTitle
+      headerLabel.font = MenuMetrics.sectionFont
+      headerLabel.translatesAutoresizingMaskIntoConstraints = false
+      root.addArrangedSubview(headerLabel)
+    }
     if showsSearch {
       root.addArrangedSubview(searchContainer)
     }
     root.addArrangedSubview(scrollView)
+    if showsBackHint {
+      // Mirrors Campus: a submenu says how to go back.
+      hintLabel.stringValue = "↵ Select   ·   Esc Back"
+      hintLabel.font = .systemFont(ofSize: 10, weight: .regular)
+      hintLabel.translatesAutoresizingMaskIntoConstraints = false
+      root.addArrangedSubview(hintLabel)
+    }
     fillView.addSubview(root)
 
     var constraints: [NSLayoutConstraint] = [
@@ -541,6 +647,8 @@ private final class MosaicContextMenuView: NSView {
     for label in sectionLabels {
       label.textColor = surface.section
     }
+    headerLabel.textColor = surface.section
+    hintLabel.textColor = surface.section
     for row in rowViews.values {
       row.apply(surface: surface)
     }
@@ -800,7 +908,15 @@ private final class MosaicContextMenuRowView: NSView {
 
     switch item.accessory {
     case .none:
-      accessoryView.isHidden = true
+      if item.isChecked {
+        accessoryView.image = NSImage(
+          systemSymbolName: "checkmark",
+          accessibilityDescription: "Selected"
+        )
+        accessoryView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+      } else {
+        accessoryView.isHidden = true
+      }
     case .chevron:
       accessoryView.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
       accessoryView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)

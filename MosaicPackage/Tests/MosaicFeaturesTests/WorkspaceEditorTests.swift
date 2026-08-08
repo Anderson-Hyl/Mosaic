@@ -34,7 +34,10 @@ struct WorkspaceEditorTests {
     let before = store.state.outline.first?.workspaces.count
 
     await store.send(.createWorkspaceTapped(roomID: roomID)) {
-      $0.workspaceEditor = WorkspaceEditorTarget(roomID: roomID, defaultDirectory: nil)
+      $0.workspaceEditor = WorkspaceEditorTarget(
+        roomID: roomID,
+        defaultDirectory: $0.activeWorkspaceDirectory
+      )
     }
 
     #expect(
@@ -128,7 +131,8 @@ struct WorkspaceEditorTests {
   func activeDirectoryFollowsTheSelectedWorkspace() async throws {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
-    #expect(store.state.activeWorkspaceDirectory == nil, "the seeded workspace has no folder")
+    let seededDirectory = store.state.activeWorkspaceDirectory
+    #expect(seededDirectory != nil, "the seeded workspace is bound to a folder")
 
     await store.send(.createWorkspaceTapped(roomID: roomID))
     await store.send(

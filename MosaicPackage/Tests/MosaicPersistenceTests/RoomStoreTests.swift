@@ -19,12 +19,11 @@ struct RoomStoreTests {
     let first = try await RoomStore.loadOrCreateActiveRoom()
     #expect(first.roomID == UUID(0))
     #expect(first.workspaceID == UUID(1))
-    #expect(first.nodes.count == 5)
+    #expect(first.nodes.count == 4)
     #expect(first.nodes.map(\.title) == [
-      "Vision notes",
+      "Readme",
       "Repo shell",
-      "Agent session",
-      "Docs",
+      "Scratch",
       "Far tile",
     ])
     #expect(first.backgroundStyle == .grid)

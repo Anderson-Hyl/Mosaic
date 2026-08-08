@@ -7,6 +7,8 @@ import SQLiteData
 public nonisolated struct Room: Hashable, Identifiable, Sendable {
   public let id: UUID
   public var name: String = ""
+  /// Project folder for the room. Tiles outside every workspace inherit it.
+  public var directoryPath: String?
   public var activeWorkspaceID: UUID?
   public var viewportCenterX: Double = 0
   public var viewportCenterY: Double = 0
@@ -18,6 +20,7 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   public init(
     id: UUID,
     name: String = "",
+    directoryPath: String? = nil,
     activeWorkspaceID: UUID? = nil,
     viewportCenterX: Double = 0,
     viewportCenterY: Double = 0,
@@ -28,6 +31,7 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   ) {
     self.id = id
     self.name = name
+    self.directoryPath = directoryPath
     self.activeWorkspaceID = activeWorkspaceID
     self.viewportCenterX = viewportCenterX
     self.viewportCenterY = viewportCenterY
@@ -66,6 +70,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var roomID: Room.ID
   public var name: String = ""
   public var directoryPath: String?
+  public var layoutRaw: String = WorkspaceLayout.freeform.rawValue
   public var originX: Double = 0
   public var originY: Double = 0
   public var width: Double = 0
@@ -78,6 +83,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     roomID: Room.ID,
     name: String = "",
     directoryPath: String? = nil,
+    layoutRaw: String = WorkspaceLayout.freeform.rawValue,
     originX: Double = 0,
     originY: Double = 0,
     width: Double = 0,
@@ -89,12 +95,29 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     self.roomID = roomID
     self.name = name
     self.directoryPath = directoryPath
+    self.layoutRaw = layoutRaw
     self.originX = originX
     self.originY = originY
     self.width = width
     self.height = height
     self.createdAt = createdAt
     self.updatedAt = updatedAt
+  }
+
+  /// How tiles inside this region are arranged.
+  public var layout: WorkspaceLayout {
+    get { WorkspaceLayout(rawValue: layoutRaw) ?? .freeform }
+    set { layoutRaw = newValue.rawValue }
+  }
+
+  public var frame: CanvasRect {
+    get { CanvasRect(x: originX, y: originY, width: width, height: height) }
+    set {
+      originX = newValue.origin.x
+      originY = newValue.origin.y
+      width = newValue.size.width
+      height = newValue.size.height
+    }
   }
 }
 

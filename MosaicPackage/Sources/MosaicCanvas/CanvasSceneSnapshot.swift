@@ -55,6 +55,10 @@ public struct CanvasSceneCallbacks: Sendable {
   public var nodeContentChanged: @MainActor @Sendable (CanvasNodeID, String) -> Void
   /// Delete pressed with a selection and nothing being edited.
   public var deleteSelectionRequested: @MainActor @Sendable () -> Void
+  /// Draw order changed because a tile was brought to the front.
+  public var nodesReordered: @MainActor @Sendable ([CanvasNodeID]) -> Void
+  /// Draw order changed because a region was brought to the front.
+  public var regionsReordered: @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -65,9 +69,13 @@ public struct CanvasSceneCallbacks: Sendable {
       },
     focusChanged: @escaping @MainActor @Sendable (CanvasNodeID?) -> Void = { _ in },
     nodeContentChanged: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
-    deleteSelectionRequested: @escaping @MainActor @Sendable () -> Void = {}
+    deleteSelectionRequested: @escaping @MainActor @Sendable () -> Void = {},
+    nodesReordered: @escaping @MainActor @Sendable ([CanvasNodeID]) -> Void = { _ in },
+    regionsReordered: @escaping @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void = { _ in }
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
+    self.nodesReordered = nodesReordered
+    self.regionsReordered = regionsReordered
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved
