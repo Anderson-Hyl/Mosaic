@@ -26,5 +26,8 @@ public struct MosaicRGBA: Equatable, Sendable, Hashable {
 }
 
 public enum MosaicBrand {
-  public static let tint = MosaicRGBA(hex: 0x413A67)
+  /// `MosaicPalette.accent500` — the slate ramp's hue (215°) turned up to full
+  /// strength, so the accent belongs to the surface family rather than sitting
+  /// beside it. Kept as a literal because MosaicCore sits below MosaicComponents.
+  public static let tint = MosaicRGBA(hex: 0x2D74CC)
 }

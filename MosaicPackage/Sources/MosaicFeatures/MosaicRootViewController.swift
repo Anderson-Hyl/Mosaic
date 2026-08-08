@@ -1,5 +1,6 @@
 import AppKit
 import ComposableArchitecture
+import MosaicCanvas
 import MosaicComponents
 import MosaicCore
 
@@ -8,6 +9,9 @@ public final class MosaicRootViewController: NSViewController {
   private let store: StoreOf<AppFeature>
   private var canvasController: CanvasWorkspaceViewController?
   private var launchingView: NSView?
+  /// Owned here, above the canvas controller, which gets rebuilt on phase
+  /// changes and (later) Room switches. Terminal sessions must outlive that.
+  private let terminalSessions = TerminalSessionStore()
 
   public convenience init() {
     self.init(
@@ -82,7 +86,8 @@ public final class MosaicRootViewController: NSViewController {
       title.textColor = theme.colors.text
       title.alignment = .center
 
-      let subtitle = NSTextField(labelWithString: "正在初始化本地工作区…")
+      // TODO: localize once a String Catalog is in place.
+      let subtitle = NSTextField(labelWithString: "Preparing your local workspace…")
       subtitle.font = theme.fontRegular
       subtitle.textColor = theme.colors.grayText
       subtitle.alignment = .center
@@ -126,7 +131,8 @@ public final class MosaicRootViewController: NSViewController {
 
     let controller = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
-      theme: theme
+      theme: theme,
+      terminalSessions: terminalSessions
     )
     addChild(controller)
     controller.view.translatesAutoresizingMaskIntoConstraints = false

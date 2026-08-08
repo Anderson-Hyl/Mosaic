@@ -1,17 +1,141 @@
 import Dependencies
+import Foundation
+import IssueReporting
+import OSLog
 import SQLiteData
-import StructuredQueries
 
-public extension DependencyValues {
-  mutating func bootstrapDatabase() throws {
-    let database = try SQLiteData.defaultDatabase()
+extension DependencyValues {
+  public mutating func bootstrapDatabase() throws {
+    let dependencyContext = context
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in
+      #if DEBUG
+        db.trace(options: .profile) {
+          guard !$0.expandedDescription.hasPrefix("--") else { return }
+          switch dependencyContext {
+          case .live:
+            logger.debug("\($0.expandedDescription)")
+          case .preview:
+            print($0.expandedDescription)
+          case .test:
+            break
+          }
+        }
+      #endif
+    }
+
+    let database = try SQLiteData.defaultDatabase(
+      path: try mosaicDatabasePath(),
+      configuration: configuration
+    )
+
+    #if DEBUG
+      logger.debug(
+        """
+        Mosaic database:
+        open "\(database.path)"
+        """
+      )
+    #endif
+
     var migrator = DatabaseMigrator()
-
     #if DEBUG
       migrator.eraseDatabaseOnSchemaChange = true
     #endif
+
+    // Hierarchy: Room → Workspace → Tile
+    migrator.registerMigration("Create room → workspace → tile hierarchy v1") { db in
+      try #sql(
+        """
+        CREATE TABLE "rooms" (
+          "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+          "name" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+          "activeWorkspaceID" TEXT,
+          "viewportCenterX" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "viewportCenterY" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "viewportZoom" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 1,
+          "backgroundStyleRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'grid',
+          "createdAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP
+        ) STRICT
+        """
+      )
+      .execute(db)
+
+      try #sql(
+        """
+        CREATE TABLE "workspaces" (
+          "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+          "roomID" TEXT NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
+          "name" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+          "directoryPath" TEXT,
+          "originX" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "originY" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "width" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "height" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "createdAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP
+        ) STRICT
+        """
+      )
+      .execute(db)
+
+      try #sql(
+        """
+        CREATE TABLE "tiles" (
+          "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+          "workspaceID" TEXT NOT NULL REFERENCES "workspaces"("id") ON DELETE CASCADE,
+          "kindRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'placeholder',
+          "title" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+          "content" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+          "originX" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "originY" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "width" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 220,
+          "height" REAL NOT NULL ON CONFLICT REPLACE DEFAULT 140,
+          "zIndex" INTEGER NOT NULL ON CONFLICT REPLACE DEFAULT 0,
+          "createdAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP
+        ) STRICT
+        """
+      )
+      .execute(db)
+
+      try #sql(
+        """
+        CREATE INDEX "index_workspaces_on_roomID" ON "workspaces"("roomID")
+        """
+      )
+      .execute(db)
+
+      try #sql(
+        """
+        CREATE INDEX "index_tiles_on_workspaceID" ON "tiles"("workspaceID")
+        """
+      )
+      .execute(db)
+    }
 
     try migrator.migrate(database)
     defaultDatabase = database
   }
 }
+
+private func mosaicDatabasePath() throws -> String {
+  @Dependency(\.context) var context
+  switch context {
+  case .live:
+    let support = try FileManager.default.url(
+      for: .applicationSupportDirectory,
+      in: .userDomainMask,
+      appropriateFor: nil,
+      create: true
+    )
+    let directory = support.appendingPathComponent("Mosaic", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory.appendingPathComponent("Mosaic.sqlite").path
+  case .preview, .test:
+    return "\(NSTemporaryDirectory())Mosaic-\(UUID().uuidString).sqlite"
+  }
+}
+
+private let logger = Logger(subsystem: "com.stareraadaspace.mosaic", category: "Database")

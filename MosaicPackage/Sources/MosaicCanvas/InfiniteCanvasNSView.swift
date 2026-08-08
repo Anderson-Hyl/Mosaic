@@ -1,11 +1,25 @@
 import AppKit
 import MosaicComponents
 import MosaicCore
+import os
+
+private let canvasMenuLogger = Logger(
+  subsystem: "com.stareraadaspace.mosaic",
+  category: "ContextMenu"
+)
 
 @MainActor
 public final class InfiniteCanvasNSView: NSView {
   public var callbacks = CanvasSceneCallbacks()
-  public var contentFactory: CanvasNodeContentFactory = DefaultCanvasNodeContentFactory()
+  public var contentFactory: CanvasNodeContentFactory = DefaultCanvasNodeContentFactory() {
+    didSet { configureFactory() }
+  }
+
+  /// The session store backing terminal tiles, if the factory provides one.
+  public var terminalSessions: TerminalSessionStore {
+    (contentFactory as? DefaultCanvasNodeContentFactory)?.terminalSessions
+      ?? TerminalSessionStore()
+  }
   public var theme: MosaicTheme = .standard {
     didSet {
       applyThemeColors()
@@ -32,6 +46,37 @@ public final class InfiniteCanvasNSView: NSView {
 
   private var viewportSettleWorkItem: DispatchWorkItem?
   private let viewportSettleDelay: TimeInterval = 0.12
+
+  /// A control-click can arrive via both `menu(for:)` and `mouseDown`
+  /// depending on how the window routes it; present once per event.
+  private var lastContextMenuEvent: (timestamp: TimeInterval, number: Int)?
+
+  /// Set on mouse-down over a tile, resolved on mouse-up: a click activates the
+  /// tile, a drag moves it.
+  private var pendingActivationNodeID: CanvasNodeID?
+  private var mouseDownViewPoint: CGPoint?
+  /// Movement beyond this counts as a drag rather than a click.
+  private let dragActivationSlop: CGFloat = 3
+
+  private var resizeNodeID: CanvasNodeID?
+  private var resizeStartFrame: CanvasRect?
+  private var resizeStartWorldPoint: CanvasPoint?
+  /// Bottom-right grab area, in world units so it scales with the tile.
+  private let resizeHandleSize: Double = 16
+  private let minimumNodeSize = CanvasSize(width: 120, height: 80)
+
+  /// The tile whose resize handle contains `worldPoint`, topmost first.
+  private func hitTestResizeHandle(at worldPoint: CanvasPoint) -> CanvasNode? {
+    snapshot.nodes.last { node in
+      let handle = CanvasRect(
+        x: node.frame.maxX - resizeHandleSize,
+        y: node.frame.maxY - resizeHandleSize,
+        width: resizeHandleSize,
+        height: resizeHandleSize
+      )
+      return handle.contains(worldPoint)
+    }
+  }
 
   private let backgroundLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
@@ -63,16 +108,46 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func applyThemeColors() {
-    layer?.backgroundColor = theme.colors.elevatedBackground.cgColor
-    marqueeLayer.fillColor = theme.colors.accent.withAlphaComponent(0.12).cgColor
-    marqueeLayer.strokeColor = theme.colors.accent.cgColor
-    if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
-      factory.theme = theme
+    withEffectiveAppearance {
+      layer?.backgroundColor = theme.colors.canvasBackground.cgColor
+      marqueeLayer.fillColor = theme.colors.accentMuted.cgColor
+      marqueeLayer.strokeColor = theme.colors.accent.cgColor
     }
+    configureFactory()
+  }
+
+  private func configureFactory() {
+    guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
+    factory.theme = theme
+    factory.selection = snapshot.selection
+    factory.onNoteContentChange = { [weak self] id, content in
+      guard let self else { return }
+      // Keep the local snapshot in step so a later re-render doesn't resurrect
+      // stale text under the caret.
+      if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
+        self.snapshot.nodes[index].content = content
+      }
+      self.callbacks.nodeContentChanged(id, content)
+    }
+    factory.onNoteEndEditing = { [weak self] _ in
+      self?.endEditing()
+    }
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    // Layer colours are resolved snapshots; rebuild them for the new appearance.
+    applyThemeColors()
+    redrawBackground()
+    syncHostViews()
   }
 
   public override var isFlipped: Bool { true }
   public override var acceptsFirstResponder: Bool { true }
+
+  /// Canvas interactions start on the activating click — no dead first click
+  /// when the window isn't key yet.
+  public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -125,6 +200,12 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Input
 
   public override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) {
+      // macOS convention: control-click is the context-menu gesture.
+      presentContextMenu(for: event)
+      return
+    }
+
     window?.makeFirstResponder(self)
     let viewPoint = convert(event.locationInWindow, from: nil)
     let worldPoint = transform.worldPoint(for: viewPoint)
@@ -134,7 +215,25 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
+    // Resize wins over move: the handle sits inside the tile's own bounds.
+    if let node = hitTestResizeHandle(at: worldPoint) {
+      resizeNodeID = node.id
+      resizeStartFrame = node.frame
+      resizeStartWorldPoint = worldPoint
+      isInteracting = true
+      return
+    }
+
     if let node = hitTestNode(at: worldPoint) {
+      if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+        endEditing()
+      }
+      // A click activates the tile, but only once we know it was a click and not
+      // the start of a drag — decided in `mouseUp`, so dragging never puts a
+      // caret in a note or steals the keyboard into a shell.
+      pendingActivationNodeID = node.id
+      mouseDownViewPoint = viewPoint
+
       var selection = snapshot.selection
       if event.modifierFlags.contains(.shift) {
         if selection.contains(node.id) {
@@ -158,14 +257,66 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
+    if snapshot.focusedNodeID != nil {
+      endEditing()
+    }
     if !event.modifierFlags.contains(.shift) {
       updateSelection([])
     }
     beginPan(at: viewPoint)
   }
 
+  // MARK: - Editing
+
+  public func beginEditing(_ id: CanvasNodeID) {
+    guard snapshot.focusedNodeID != id else { return }
+    snapshot.focusedNodeID = id
+    snapshot.selection = [id]
+    syncHostViews()
+    if let host = hostViews[id], let factory = contentFactory as? DefaultCanvasNodeContentFactory,
+      let content = host.subviews.first
+    {
+      factory.beginEditing(content)
+    }
+    callbacks.selectionChanged(snapshot.selection)
+    callbacks.focusChanged(id)
+  }
+
+  public func endEditing() {
+    guard snapshot.focusedNodeID != nil else { return }
+    snapshot.focusedNodeID = nil
+    window?.makeFirstResponder(self)
+    syncHostViews()
+    callbacks.focusChanged(nil)
+  }
+
   public override func mouseDragged(with event: NSEvent) {
     let viewPoint = convert(event.locationInWindow, from: nil)
+
+    if let resizeNodeID, let resizeStartFrame, let resizeStartWorldPoint {
+      let worldPoint = transform.worldPoint(for: viewPoint)
+      // Bottom-right handle: the origin stays put, only the size follows.
+      let size = CanvasSize(
+        width: max(
+          minimumNodeSize.width,
+          resizeStartFrame.width + (worldPoint.x - resizeStartWorldPoint.x)
+        ),
+        height: max(
+          minimumNodeSize.height,
+          resizeStartFrame.height + (worldPoint.y - resizeStartWorldPoint.y)
+        )
+      )
+      let resized = CanvasRect(origin: resizeStartFrame.origin, size: size)
+      snapshot.nodes = snapshot.nodes.map { node in
+        guard node.id == resizeNodeID else { return node }
+        var updated = node
+        updated.frame = resized
+        return updated
+      }
+      rebuildSpatialIndex()
+      syncHostViews()
+      return
+    }
 
     if let panStartViewPoint, let panStartViewport {
       let delta = CGPoint(
@@ -200,6 +351,30 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func mouseUp(with event: NSEvent) {
+    // Resolve click-vs-drag before the drag state is torn down below.
+    if let pendingActivationNodeID, let mouseDownViewPoint {
+      let end = convert(event.locationInWindow, from: nil)
+      let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
+      if moved <= dragActivationSlop {
+        beginEditing(pendingActivationNodeID)
+      }
+    }
+    pendingActivationNodeID = nil
+    mouseDownViewPoint = nil
+
+    if let resizeNodeID {
+      if let node = snapshot.nodes.first(where: { $0.id == resizeNodeID }) {
+        // Reuses the move path: both are just a new frame for the node.
+        callbacks.nodesMoved([CanvasNodeFrameUpdate(id: node.id, frame: node.frame)])
+      }
+      self.resizeNodeID = nil
+      resizeStartFrame = nil
+      resizeStartWorldPoint = nil
+      isInteracting = false
+      window?.invalidateCursorRects(for: self)
+      return
+    }
+
     defer {
       panStartViewPoint = nil
       panStartViewport = nil
@@ -257,10 +432,56 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  public override func rightMouseDown(with event: NSEvent) {
+    presentContextMenu(for: event)
+  }
+
+  private func presentContextMenu(for event: NSEvent) {
+    let eventKey = (timestamp: event.timestamp, number: event.eventNumber)
+    if let last = lastContextMenuEvent, last == eventKey { return }
+    lastContextMenuEvent = eventKey
+
+    window?.makeFirstResponder(self)
+    let viewPoint = convert(event.locationInWindow, from: nil)
+    let worldPoint = transform.worldPoint(for: viewPoint)
+
+    canvasMenuLogger.notice(
+      """
+      context-menu gesture view=(\(viewPoint.x), \(viewPoint.y)) \
+      world=(\(worldPoint.x), \(worldPoint.y))
+      """
+    )
+
+    // Always offer the create menu for now (node-specific menus come later).
+    // Placement uses the click's world point whether empty or over a tile.
+    callbacks.emptyCanvasContextMenu(worldPoint, event)
+  }
+
+  /// Control-click never reaches `mouseDown`: AppKit intercepts it at the
+  /// window level and asks `menu(for:)`. Present the custom menu from here and
+  /// return nil so no system menu is substituted.
+  public override func menu(for event: NSEvent) -> NSMenu? {
+    if event.type == .leftMouseDown, event.modifierFlags.contains(.control) {
+      presentContextMenu(for: event)
+    }
+    return nil
+  }
+
   public override func keyDown(with event: NSEvent) {
     if event.keyCode == 49 {
       spaceKeyDown = true
       NSCursor.openHand.set()
+      return
+    }
+    if event.keyCode == 51 || event.keyCode == 117 {  // delete / forward delete
+      // Only reached when nothing is being edited — a focused NSTextView is
+      // first responder and consumes the key itself.
+      guard !snapshot.selection.isEmpty else { return }
+      callbacks.deleteSelectionRequested()
+      return
+    }
+    if event.keyCode == 53 {  // esc
+      endEditing()
       return
     }
     super.keyDown(with: event)
@@ -278,8 +499,22 @@ public final class InfiniteCanvasNSView: NSView {
   public override func resetCursorRects() {
     if spaceKeyDown {
       addCursorRect(bounds, cursor: .openHand)
-    } else {
-      addCursorRect(bounds, cursor: .arrow)
+      return
+    }
+    addCursorRect(bounds, cursor: .arrow)
+
+    // Diagonal resize cursor over each tile's bottom-right handle.
+    let resizeCursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+    for node in snapshot.nodes {
+      let handle = CanvasRect(
+        x: node.frame.maxX - resizeHandleSize,
+        y: node.frame.maxY - resizeHandleSize,
+        width: resizeHandleSize,
+        height: resizeHandleSize
+      )
+      let rect = transform.viewRect(for: handle)
+      guard rect.intersects(bounds) else { continue }
+      addCursorRect(rect, cursor: resizeCursor)
     }
   }
 
@@ -333,6 +568,9 @@ public final class InfiniteCanvasNSView: NSView {
   private func syncHostViews() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     guard bounds.width > 0, bounds.height > 0 else { return }
+    if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
+      factory.selection = snapshot.selection
+    }
 
     let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
       .expanded(by: 64)
@@ -359,15 +597,20 @@ public final class InfiniteCanvasNSView: NSView {
 
       if let host = hostViews[id] {
         host.frame = viewRect
-        host.update(node: node, tier: tier, isSelected: isSelected)
+        host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
       } else {
         let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
         host.frame = viewRect
-        host.update(node: node, tier: tier, isSelected: isSelected)
+        // Into the window *before* the update, so content views see a real
+        // window and can restore state that only exists there — first responder.
         addSubview(host)
+        host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
         hostViews[id] = host
       }
     }
+
+    // Tiles moved, so the resize handles did too.
+    window?.invalidateCursorRects(for: self)
   }
 
   private func redrawBackground() {
@@ -377,13 +620,15 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
-    switch snapshot.backgroundStyle {
-    case .blank:
-      backgroundLayer.sublayers = nil
-    case .grid:
-      backgroundLayer.sublayers = [makeGridShapeLayer()]
-    case .dots:
-      backgroundLayer.sublayers = [makeDotsShapeLayer()]
+    withEffectiveAppearance {
+      switch snapshot.backgroundStyle {
+      case .blank:
+        backgroundLayer.sublayers = nil
+      case .grid:
+        backgroundLayer.sublayers = [makeGridShapeLayer()]
+      case .dots:
+        backgroundLayer.sublayers = [makeDotsShapeLayer()]
+      }
     }
   }
 

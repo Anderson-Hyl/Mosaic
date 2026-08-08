@@ -136,12 +136,19 @@ public final class MosaicSegmentedControl: NSControl {
     sendAction(action, to: target)
   }
 
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyTheme()
+  }
+
   private func applyTheme() {
     heightConstraint?.constant = theme.controlHeight
-    trackView.layer?.backgroundColor = theme.colors.background.withAlphaComponent(0.92).cgColor
-    trackView.layer?.cornerRadius = theme.cornerRadiusSmall
-    trackView.layer?.borderWidth = 1
-    trackView.layer?.borderColor = theme.colors.subtleBorder.cgColor
+    withEffectiveAppearance {
+      // Recessed well on the chrome plate — no border, the fill does the work.
+      trackView.layer?.backgroundColor = theme.colors.controlTrack.cgColor
+      trackView.layer?.cornerRadius = theme.cornerRadiusSmall
+      trackView.layer?.borderWidth = 0
+    }
     segmentButtons.forEach { $0.theme = theme }
     refreshSegmentAppearance()
     invalidateIntrinsicContentSize()
@@ -241,45 +248,43 @@ private final class SegmentButton: NSView {
   }
 
   func apply(state: MosaicControlState) {
-    layer?.cornerRadius = max(0, theme.cornerRadiusSmall - 1)
+    // Rounded pill sits inside the track; selected is a solid accent, hover and
+    // pressed are washes of the same accent so the three read as one gesture.
+    let fill: NSColor
+    let content: NSColor
+    let font: NSFont
 
     switch state {
     case .selected:
-      layer?.backgroundColor = theme.colors.selectedFill.cgColor
-      layer?.borderWidth = 1
-      layer?.borderColor = theme.colors.accentMuted.cgColor
-      titleLabel.font = theme.fontMedium
-      titleLabel.textColor = theme.colors.text
-      iconView.contentTintColor = theme.colors.accent
+      fill = theme.colors.selectedFill
+      content = MosaicPalette.color(MosaicPalette.slate50)
+      font = theme.fontMedium
     case .hover:
-      layer?.backgroundColor = theme.colors.hoverFill.cgColor
-      layer?.borderWidth = 0
-      layer?.borderColor = nil
-      titleLabel.font = theme.fontRegular
-      titleLabel.textColor = theme.colors.text
-      iconView.contentTintColor = theme.colors.text
+      fill = theme.colors.hoverFill
+      content = theme.colors.text
+      font = theme.fontRegular
     case .pressed:
-      layer?.backgroundColor = theme.colors.hoverFill.withAlphaComponent(0.85).cgColor
-      layer?.borderWidth = 0
-      layer?.borderColor = nil
-      titleLabel.font = theme.fontRegular
-      titleLabel.textColor = theme.colors.text
-      iconView.contentTintColor = theme.colors.text
+      fill = theme.colors.pressedFill
+      content = theme.colors.text
+      font = theme.fontRegular
     case .disabled:
-      layer?.backgroundColor = NSColor.clear.cgColor
-      layer?.borderWidth = 0
-      layer?.borderColor = nil
-      titleLabel.font = theme.fontRegular
-      titleLabel.textColor = theme.colors.grayText.withAlphaComponent(0.7)
-      iconView.contentTintColor = theme.colors.grayText.withAlphaComponent(0.7)
+      fill = .clear
+      content = theme.colors.tertiaryText
+      font = theme.fontRegular
     case .normal, .loading, .error:
-      layer?.backgroundColor = NSColor.clear.cgColor
-      layer?.borderWidth = 0
-      layer?.borderColor = nil
-      titleLabel.font = theme.fontRegular
-      titleLabel.textColor = theme.colors.grayText
-      iconView.contentTintColor = theme.colors.grayText
+      fill = .clear
+      content = theme.colors.grayText
+      font = theme.fontRegular
     }
+
+    withEffectiveAppearance {
+      layer?.cornerRadius = max(0, theme.cornerRadiusSmall - 1)
+      layer?.borderWidth = 0
+      layer?.backgroundColor = fill.cgColor
+    }
+    titleLabel.font = font
+    titleLabel.textColor = content
+    iconView.contentTintColor = content
   }
 
   override func mouseEntered(with event: NSEvent) {

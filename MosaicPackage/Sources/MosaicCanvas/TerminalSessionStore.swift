@@ -1,0 +1,114 @@
+import AppKit
+import MosaicCore
+import SwiftTerm
+
+/// Owns terminal sessions independently of the views that display them.
+///
+/// A terminal's `TerminalView` carries the emulator state — screen buffer,
+/// scrollback, cursor — and SwiftTerm offers no way to attach a fresh view to an
+/// existing `Terminal` engine. So the view itself has to outlive the canvas
+/// recycling it, otherwise panning a tile off screen loses the session (proven
+/// in `ViewportCullingTests`).
+///
+/// A session ends only when its tile is deleted or the app exits. It must *not*
+/// end because the tile was culled, dropped a render tier, or its Room was
+/// switched away from — which is why this is deliberately not garbage-collected
+/// against the current canvas snapshot.
+///
+/// Lives above the canvas: `MosaicRootViewController` rebuilds its canvas
+/// controller wholesale, so a store owned by the canvas would die with it.
+@MainActor
+public final class TerminalSessionStore {
+  public struct Configuration: Equatable, Sendable {
+    public var executable: String
+    public var arguments: [String]
+    public var workingDirectory: String?
+
+    public init(
+      executable: String? = nil,
+      arguments: [String] = ["-l"],
+      workingDirectory: String? = nil
+    ) {
+      // Login shell, otherwise the child never picks up PATH from the profile.
+      self.executable = executable
+        ?? ProcessInfo.processInfo.environment["SHELL"]
+        ?? "/bin/zsh"
+      self.arguments = arguments
+      self.workingDirectory = workingDirectory
+        ?? FileManager.default.homeDirectoryForCurrentUser.path
+    }
+  }
+
+  public var configuration: Configuration
+
+  private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
+
+  public init(configuration: Configuration = Configuration()) {
+    self.configuration = configuration
+  }
+
+  /// Terminal views that currently have a running session.
+  public var activeSessionIDs: Set<CanvasNodeID> {
+    Set(sessions.keys)
+  }
+
+  public func hasSession(for id: CanvasNodeID) -> Bool {
+    sessions[id] != nil
+  }
+
+  public func session(for id: CanvasNodeID) -> LocalProcessTerminalView? {
+    sessions[id]
+  }
+
+  /// Returns the running session for `id`, starting one on first use.
+  ///
+  /// The returned view may currently be detached from any superview — that is
+  /// the normal state for a tile that scrolled off screen.
+  /// - Parameter initialSize: the size the terminal will actually be displayed
+  ///   at. Passing the real size matters: the emulator derives its rows and
+  ///   columns from it, so starting at a placeholder size makes the shell lay
+  ///   out once and then visibly reflow.
+  @discardableResult
+  public func session(
+    for id: CanvasNodeID,
+    initialSize: CGSize = CGSize(width: 400, height: 240),
+    startingIfNeeded delegate: (any LocalProcessTerminalViewDelegate)?
+  ) -> LocalProcessTerminalView {
+    if let existing = sessions[id] {
+      existing.processDelegate = delegate
+      return existing
+    }
+
+    let view = LocalProcessTerminalView(
+      frame: NSRect(origin: .zero, size: initialSize)
+    )
+    view.processDelegate = delegate
+    sessions[id] = view
+    view.startProcess(
+      executable: configuration.executable,
+      args: configuration.arguments,
+      environment: nil,
+      execName: nil,
+      currentDirectory: configuration.workingDirectory
+    )
+    return view
+  }
+
+  /// Ends a session for good. Called when its tile is deleted.
+  public func closeSession(for id: CanvasNodeID) {
+    guard let view = sessions.removeValue(forKey: id) else { return }
+    view.processDelegate = nil
+    view.terminate()
+    view.removeFromSuperview()
+  }
+
+  public func closeSessions(for ids: some Sequence<CanvasNodeID>) {
+    for id in ids {
+      closeSession(for: id)
+    }
+  }
+
+  public func closeAll() {
+    closeSessions(for: Array(sessions.keys))
+  }
+}

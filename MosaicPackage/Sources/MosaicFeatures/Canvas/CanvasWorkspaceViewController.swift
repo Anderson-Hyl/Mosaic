@@ -3,16 +3,29 @@ import ComposableArchitecture
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import os
+
+private let menuLogger = Logger(
+  subsystem: "com.stareraadaspace.mosaic",
+  category: "ContextMenu"
+)
 
 @MainActor
 public final class CanvasWorkspaceViewController: NSViewController {
   private let store: StoreOf<CanvasFeature>
   private var theme: MosaicTheme
   private var workspaceView: CanvasWorkspaceNSView?
+  /// Owned above this controller — terminal sessions outlive it.
+  private let terminalSessions: TerminalSessionStore
 
-  public init(store: StoreOf<CanvasFeature>, theme: MosaicTheme = .standard) {
+  public init(
+    store: StoreOf<CanvasFeature>,
+    theme: MosaicTheme = .standard,
+    terminalSessions: TerminalSessionStore
+  ) {
     self.store = store
     self.theme = theme
+    self.terminalSessions = terminalSessions
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -22,7 +35,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public override func loadView() {
-    let workspace = CanvasWorkspaceNSView(frame: .zero)
+    let workspace = CanvasWorkspaceNSView(frame: .zero, terminalSessions: terminalSessions)
     workspace.theme = theme
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
       viewportSettled: { [weak self] viewport in
@@ -33,10 +46,28 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       nodesMoved: { [weak self] updates in
         self?.store.send(.nodesMoved(updates))
+      },
+      emptyCanvasContextMenu: { [weak self] worldPoint, event in
+        self?.presentCreateMenu(at: worldPoint, event: event)
+      },
+      focusChanged: { [weak self] id in
+        self?.store.send(.focusNode(id))
+      },
+      nodeContentChanged: { [weak self] id, content in
+        self?.store.send(.nodeContentChanged(id, content))
+      },
+      deleteSelectionRequested: { [weak self] in
+        self?.deleteSelection()
       }
     )
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
       self?.store.send(.backgroundStyleChanged(style))
+    }
+    workspace.chromeView.onCreateNote = { [weak self] in
+      self?.store.send(.createTile(kind: .note))
+    }
+    workspace.chromeView.onDeleteSelection = { [weak self] in
+      self?.deleteSelection()
     }
     workspaceView = workspace
     view = workspace
@@ -55,5 +86,76 @@ public final class CanvasWorkspaceViewController: NSViewController {
     self.theme = theme
     workspaceView?.theme = theme
     workspaceView?.apply(snapshot: store.sceneSnapshot)
+  }
+
+  /// Ends the sessions of the tiles being removed, then deletes them.
+  ///
+  /// Deliberately explicit rather than garbage-collecting sessions against the
+  /// current snapshot: switching Room also empties the snapshot, and that must
+  /// not kill anybody's shell.
+  private func deleteSelection() {
+    terminalSessions.closeSessions(for: store.selection)
+    store.send(.deleteSelection)
+  }
+
+  private func presentCreateMenu(at worldPoint: CanvasPoint, event: NSEvent) {
+    guard let canvasView = workspaceView?.canvasView else {
+      menuLogger.error("presentCreateMenu: no canvas view; menu not shown")
+      return
+    }
+    menuLogger.notice("presentCreateMenu world=(\(worldPoint.x), \(worldPoint.y))")
+
+    // Telegram-style flat list with separators between groups (no section chrome).
+    let entries: [MosaicContextMenuEntry] = [
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.note.rawValue,
+          title: "Note",
+          systemImage: "note.text"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.terminal.rawValue,
+          title: "Terminal",
+          systemImage: "terminal"
+        )
+      ),
+      .separator,
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.agent.rawValue,
+          title: "Agent",
+          systemImage: "cpu"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.web.rawValue,
+          title: "Web",
+          systemImage: "globe"
+        )
+      ),
+      .separator,
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.placeholder.rawValue,
+          title: "Placeholder",
+          systemImage: "rectangle.dashed"
+        )
+      ),
+    ]
+
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] id in
+        guard let kind = CanvasNodeKind(rawValue: id) else { return }
+        self?.store.send(.createTile(kind: kind, at: worldPoint))
+      }
+    )
   }
 }

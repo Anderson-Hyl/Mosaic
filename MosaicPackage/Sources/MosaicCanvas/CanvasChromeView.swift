@@ -5,12 +5,25 @@ import MosaicCore
 @MainActor
 public final class CanvasChromeView: NSView {
   public var onBackgroundStyleChange: ((CanvasBackgroundStyle) -> Void)?
+  public var onCreateNote: (() -> Void)?
+  public var onDeleteSelection: (() -> Void)?
 
   private let panel = MosaicPanel(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "Canvas")
   private let statusLabel = NSTextField(labelWithString: "")
   private let hintLabel = NSTextField(wrappingLabelWithString: "")
   private let segmentedControl = MosaicSegmentedControl(frame: .zero)
+  private let actionsStack = NSStackView()
+  private let newNoteButton = MosaicButton(
+    title: "New note",
+    systemImage: "plus",
+    style: .secondary
+  )
+  private let deleteButton = MosaicButton(
+    title: "Delete",
+    systemImage: "trash",
+    style: .destructive
+  )
   private let stack = NSStackView()
   private var theme: MosaicTheme = .standard
 
@@ -56,11 +69,30 @@ public final class CanvasChromeView: NSView {
     segmentedControl.translatesAutoresizingMaskIntoConstraints = false
     segmentedControl.widthAnchor.constraint(equalToConstant: 248).isActive = true
 
+    newNoteButton.onActivate = { [weak self] in
+      self?.onCreateNote?()
+    }
+
+    deleteButton.onActivate = { [weak self] in
+      self?.onDeleteSelection?()
+    }
+    deleteButton.isEnabled = false
+
+    actionsStack.orientation = .horizontal
+    actionsStack.alignment = .centerY
+    actionsStack.spacing = 8
+    actionsStack.distribution = .fillEqually
+    actionsStack.addArrangedSubview(newNoteButton)
+    actionsStack.addArrangedSubview(deleteButton)
+    actionsStack.translatesAutoresizingMaskIntoConstraints = false
+    actionsStack.widthAnchor.constraint(equalToConstant: 248).isActive = true
+
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(titleLabel)
     stack.addArrangedSubview(segmentedControl)
+    stack.addArrangedSubview(actionsStack)
     stack.addArrangedSubview(statusLabel)
     stack.addArrangedSubview(hintLabel)
 
@@ -85,6 +117,9 @@ public final class CanvasChromeView: NSView {
     hintLabel.font = theme.fontCaption
     hintLabel.textColor = theme.colors.tertiaryText
     segmentedControl.theme = theme
+    newNoteButton.theme = theme
+    deleteButton.theme = theme
+    actionsStack.spacing = theme.spacingS
     stack.spacing = theme.spacingS
   }
 
@@ -97,10 +132,12 @@ public final class CanvasChromeView: NSView {
     if let index = CanvasBackgroundStyle.allCases.firstIndex(of: backgroundStyle) {
       segmentedControl.selectedTag = index
     }
+    deleteButton.isEnabled = selectionCount > 0
     let zoomPercent = Int((zoom * 100).rounded())
     statusLabel.stringValue =
-      "zoom \(zoomPercent)% · \(nodeCount) nodes · \(selectionCount) selected · \(backgroundStyle.title.lowercased())"
+      "zoom \(zoomPercent)% · \(nodeCount) tiles · \(selectionCount) selected · \(backgroundStyle.title.lowercased())"
   }
+
 }
 
 private extension Array {

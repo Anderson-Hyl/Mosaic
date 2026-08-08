@@ -1,0 +1,18 @@
+#!/bin/zsh -f
+# One-shot git status + diff. Press Enter to refresh; Ctrl-C to quit.
+cd ${0:A:h:h} || exit 1
+
+while true; do
+  tput clear 2>/dev/null || printf '\e[2J\e[H'
+  print -r -- "$(git status --short --branch 2>&1)"
+  print
+  if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
+    print -r -- "$(git --no-pager diff --color=always HEAD 2>&1)"
+  else
+    print 'working tree clean'
+    print -r -- "$(git --no-pager log -1 --oneline --decorate --color=always 2>&1)"
+  fi
+  print
+  print -n 'return: refresh  ctrl-c: quit '
+  read || exit 0
+done

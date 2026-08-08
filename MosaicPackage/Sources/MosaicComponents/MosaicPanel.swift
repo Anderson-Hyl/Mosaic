@@ -31,14 +31,21 @@ public final class MosaicPanel: NSView {
     applyTheme()
   }
 
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyTheme()
+  }
+
   private func applyTheme() {
-    layer?.backgroundColor = theme.colors.panelBackground.cgColor
-    layer?.cornerRadius = theme.cornerRadiusMedium
-    layer?.borderWidth = 1
-    layer?.borderColor = theme.colors.subtleBorder.cgColor
-    layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowOpacity = 0.08
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -1)
+    withEffectiveAppearance {
+      // Floating plate, matched to the context menu: no stroke, depth from shadow.
+      layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      layer?.cornerRadius = theme.cornerRadiusMedium
+      layer?.borderWidth = 0
+      layer?.shadowColor = NSColor.black.cgColor
+      layer?.shadowOpacity = 0.22
+      layer?.shadowRadius = 14
+      layer?.shadowOffset = CGSize(width: 0, height: -2)
+    }
   }
 }

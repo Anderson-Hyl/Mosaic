@@ -9,7 +9,69 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     self.windowController = windowController
     windowController.showWindow(nil)
     NSApp.activate()
+    #if DEBUG
+      synthesizeRightClickIfRequested()
+    #endif
   }
+
+  #if DEBUG
+    /// Agent/CI hook: `open Mosaic.app --args -MosaicDebugSynthesizeRightClick YES`
+    /// dispatches a real right-click through the window after launch, so the
+    /// context-menu path can be verified from logs without a human click.
+    private func synthesizeRightClickIfRequested() {
+      guard UserDefaults.standard.bool(forKey: "MosaicDebugSynthesizeRightClick") else {
+        return
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        guard
+          let window = self?.windowController?.window,
+          let content = window.contentView
+        else { return }
+        let canvasPoint = NSPoint(x: content.bounds.midX + 120, y: content.bounds.midY - 80)
+        let windowPoint = content.convert(canvasPoint, to: nil)
+        guard
+          let event = NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: windowPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+          )
+        else { return }
+        window.sendEvent(event)
+
+        // Self-report so the result is verifiable from outside the process,
+        // then hide the app to prove the menu dismisses on deactivation.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+          Self.writeContextMenuReport(named: "mosaic-contextmenu-open.txt")
+          NSApp.hide(nil)
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            Self.writeContextMenuReport(named: "mosaic-contextmenu-afterhide.txt")
+            NSApp.unhideWithoutActivation()
+          }
+        }
+      }
+    }
+
+    private static func writeContextMenuReport(named name: String) {
+      let panels = NSApp.windows.filter {
+        String(describing: type(of: $0)).contains("MosaicContextMenuPanel")
+      }
+      var lines = ["panelCount=\(panels.count)"]
+      for panel in panels {
+        lines.append(
+          "visible=\(panel.isVisible) key=\(panel.isKeyWindow) "
+            + "frame=\(String(describing: panel.frame))"
+        )
+      }
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+      try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+  #endif
 
   func applicationShouldTerminateAfterLastWindowClosed(
     _ sender: NSApplication

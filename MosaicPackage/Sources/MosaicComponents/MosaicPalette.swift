@@ -1,0 +1,112 @@
+import AppKit
+import MosaicCore
+
+/// Mosaic's surface ramp.
+///
+/// Every step shares hue 215° and is anchored on `slate800` — `#29303A`, the
+/// context-menu plate this palette was designed from. Saturation eases off
+/// toward both ends so the light steps stay neutral enough for text.
+///
+/// Steps are raw hex rather than `NSColor` so they can be read from any
+/// isolation context; build colours with `color(_:)` / `dynamic(dark:light:)`.
+public enum MosaicPalette {
+  public static let slate50: UInt32 = 0xF2_F5FA
+  public static let slate100: UInt32 = 0xE1_E6ED
+  public static let slate200: UInt32 = 0xC5_CCD6
+  public static let slate300: UInt32 = 0xA2_ABB8
+  public static let slate400: UInt32 = 0x81_8B99
+  public static let slate500: UInt32 = 0x62_6C7A
+  public static let slate600: UInt32 = 0x4A_5361
+  public static let slate700: UInt32 = 0x38_404D
+  /// The anchor: the Telegram-reference context menu plate.
+  public static let slate800: UInt32 = 0x29_303A
+  public static let slate900: UInt32 = 0x1E_242B
+  public static let slate950: UInt32 = 0x15_191F
+  public static let white: UInt32 = 0xFF_FFFF
+
+  /// Accent ramp — the *same* hue as the slate steps, saturated. The accent is
+  /// the surface family at full strength, not a separate colour.
+  /// `accent500` is the brand tint (`MosaicBrand.tint`).
+  public static let accent300: UInt32 = 0x6F_ADF7
+  public static let accent400: UInt32 = 0x44_92F2
+  public static let accent500: UInt32 = 0x2D_74CC
+  public static let accent600: UInt32 = 0x23_5A9E
+  public static let accent700: UInt32 = 0x18_3F70
+
+  /// Destructive role — the one token that leaves the slate hue. Lifted on dark
+  /// so it clears the plate (4.5:1 on `slate800`), deepened on light so it
+  /// clears white (5.1:1).
+  public static let dangerDark: UInt32 = 0xF2_6D6A
+  public static let dangerLight: UInt32 = 0xC8_3A34
+
+  public static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+      green: CGFloat((hex >> 8) & 0xFF) / 255,
+      blue: CGFloat(hex & 0xFF) / 255,
+      alpha: alpha
+    )
+  }
+
+  /// Appearance-adaptive colour.
+  ///
+  /// Note that `cgColor` is a *snapshot* of whatever appearance was current when
+  /// it was read, so layer-backed views must re-apply their colours from
+  /// `viewDidChangeEffectiveAppearance()`. Views that consume `NSColor` directly
+  /// (text, tints) adapt on their own.
+  public static func dynamic(dark: UInt32, light: UInt32, alpha: CGFloat = 1) -> NSColor {
+    resolving { isDark in color(isDark ? dark : light, alpha: alpha) }
+  }
+
+  public static func resolving(_ make: @escaping @Sendable (Bool) -> NSColor) -> NSColor {
+    NSColor(name: nil) { appearance in
+      make(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+  }
+
+  /// Resolves a tint into a usable fill per appearance.
+  ///
+  /// The clamps only *rescue* a tint that would be unreadable on the surface —
+  /// one already in range (like `accent500`) passes through untouched, so the
+  /// palette's own accent is not second-guessed. Hue and saturation are always
+  /// preserved; only brightness moves.
+  /// `lift` nudges brightness for interaction states (+ hover, − pressed) while
+  /// staying on the tint's hue.
+  public static func accent(
+    tint: MosaicRGBA,
+    alpha: CGFloat = 1,
+    lift: CGFloat = 0
+  ) -> NSColor {
+    resolving { isDark in
+      let base = NSColor(
+        srgbRed: CGFloat(tint.red),
+        green: CGFloat(tint.green),
+        blue: CGFloat(tint.blue),
+        alpha: 1
+      )
+      var hue: CGFloat = 0
+      var saturation: CGFloat = 0
+      var brightness: CGFloat = 0
+      var baseAlpha: CGFloat = 0
+      base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &baseAlpha)
+      let level =
+        isDark
+        ? min(max(brightness, 0.62), 0.88)
+        : min(max(brightness, 0.34), 0.62)
+      return NSColor(
+        hue: hue,
+        saturation: saturation,
+        brightness: min(max(level + lift, 0.08), 0.95),
+        alpha: alpha
+      )
+    }
+  }
+}
+
+public extension NSView {
+  /// Resolves `NSColor` → `cgColor` against *this view's* appearance rather than
+  /// whatever happens to be current, which outside a draw cycle is the app's.
+  func withEffectiveAppearance(_ body: () -> Void) {
+    effectiveAppearance.performAsCurrentDrawingAppearance(body)
+  }
+}

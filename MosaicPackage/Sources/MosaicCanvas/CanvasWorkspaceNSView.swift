@@ -11,6 +11,19 @@ public final class CanvasWorkspaceNSView: NSView {
     didSet { applyTheme() }
   }
 
+  /// Injected from above the canvas so sessions survive this view being rebuilt.
+  public var terminalSessions: TerminalSessionStore {
+    canvasView.terminalSessions
+  }
+
+  public convenience init(frame frameRect: NSRect, terminalSessions: TerminalSessionStore) {
+    self.init(frame: frameRect)
+    canvasView.contentFactory = DefaultCanvasNodeContentFactory(
+      theme: theme,
+      terminalSessions: terminalSessions
+    )
+  }
+
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     commonInit()

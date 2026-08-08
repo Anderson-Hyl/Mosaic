@@ -3,13 +3,16 @@
 ## 核心实体
 
 ```text
-Workspace
- ├─ Room
- │   ├─ Area
- │   │   └─ Tile
- │   └─ Viewport
- └─ SessionStore
+Room
+ ├─ Viewport / background style
+ └─ Workspace
+     └─ Tile
 ```
+
+- **Room**：画布房间；持有 viewport 与背景风格，可包含多个 Workspace。
+- **Workspace**：房间内的项目绑定区域（目录、布局槽位等），Tile 归属在此。
+- **Tile**：画布节点（note / terminal / web / agent / …）。
+- 运行时会话（PTY、窗口引用等）不进数据库，见下方持久化边界。
 
 ## 持久化边界
 

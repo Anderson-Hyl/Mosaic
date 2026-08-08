@@ -1,0 +1,411 @@
+import AppKit
+import MosaicComponents
+import MosaicCore
+import SwiftTerm
+import Testing
+
+@testable import MosaicCanvas
+
+/// The point of `TerminalSessionStore`: a shell must survive everything the
+/// canvas does to the views showing it.
+///
+/// `ViewportCullingTests` records the raw canvas behaviour — content views are
+/// destroyed and rebuilt. These tests assert terminals are nonetheless unharmed.
+@MainActor
+@Suite(.serialized)
+struct TerminalSessionTests {
+  private func makeCanvas(
+    sessions: TerminalSessionStore
+  ) -> (NSWindow, InfiniteCanvasNSView) {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.contentFactory = DefaultCanvasNodeContentFactory(terminalSessions: sessions)
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    window.layoutIfNeeded()
+    canvas.layoutSubtreeIfNeeded()
+    return (window, canvas)
+  }
+
+  private func terminalNode() -> CanvasNode {
+    CanvasNode(
+      kind: .terminal,
+      title: "Repo shell",
+      frame: CanvasRect(x: -160, y: -110, width: 320, height: 220)
+    )
+  }
+
+  private var nearViewport: CanvasViewport { CanvasViewport(center: .zero, zoom: 1) }
+  private var farViewport: CanvasViewport {
+    CanvasViewport(center: CanvasPoint(x: 5_000, y: 5_000), zoom: 1)
+  }
+
+  /// A focused tile reaches `.live`, which is what starts the shell.
+  private func live(_ node: CanvasNode, viewport: CanvasViewport) -> CanvasSceneSnapshot {
+    CanvasSceneSnapshot(
+      nodes: [node],
+      viewport: viewport,
+      selection: [node.id],
+      focusedNodeID: node.id
+    )
+  }
+
+  @Test func sessionStartsOnlyWhenTheTileGoesLive() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    // Visible but unfocused → preview tier, no shell.
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [node], viewport: nearViewport),
+      forceViewport: true
+    )
+    #expect(
+      !sessions.hasSession(for: node.id),
+      "merely showing a terminal tile must not spawn a shell"
+    )
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    #expect(sessions.hasSession(for: node.id), "focusing the tile should start the shell")
+  }
+
+  @Test func sessionSurvivesViewportCulling() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let original = sessions.session(for: node.id)
+    #expect(original != nil)
+
+    // Pan the tile out of the visible rect — this is what used to kill the shell.
+    canvas.apply(snapshot: live(node, viewport: farViewport), forceViewport: true)
+
+    #expect(
+      sessions.hasSession(for: node.id),
+      "culling must not end the session"
+    )
+    #expect(
+      sessions.session(for: node.id) === original,
+      "the very same terminal view is still alive, detached"
+    )
+  }
+
+  @Test func returningToTheViewportReusesTheSameSession() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let original = try? #require(sessions.session(for: node.id))
+
+    canvas.apply(snapshot: live(node, viewport: farViewport), forceViewport: true)
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+
+    #expect(
+      sessions.session(for: node.id) === original,
+      "coming back must reattach the original session, not start a second shell"
+    )
+    #expect(sessions.activeSessionIDs.count == 1, "no orphaned second session")
+    #expect(
+      original?.window != nil,
+      "the reattached terminal is back in the window"
+    )
+  }
+
+  @Test func droppingBelowLiveTierKeepsTheSessionRunning() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let original = sessions.session(for: node.id)
+
+    // Unfocus → falls back to preview tier.
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [node], viewport: nearViewport),
+      forceViewport: true
+    )
+
+    #expect(sessions.hasSession(for: node.id), "losing focus must not end the session")
+    #expect(sessions.session(for: node.id) === original)
+  }
+
+  @Test func closingASessionEndsItForGood() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer { window.orderOut(nil) }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    #expect(sessions.hasSession(for: node.id))
+
+    sessions.closeSession(for: node.id)
+
+    #expect(!sessions.hasSession(for: node.id), "deleting the tile ends the shell")
+    #expect(sessions.activeSessionIDs.isEmpty)
+  }
+
+  /// Reads the whole screen buffer as text.
+  private func screenText(of terminal: LocalProcessTerminalView) -> String {
+    let engine = terminal.getTerminal()
+    return (0..<engine.rows)
+      .compactMap { engine.getLine(row: $0)?.translateToString(trimRight: true) }
+      .joined(separator: "\n")
+  }
+
+  /// Waits by suspending, never by spinning a RunLoop.
+  ///
+  /// SwiftTerm delivers PTY data on the main queue. Under Swift Concurrency the
+  /// MainActor owns the main thread, so `RunLoop.run(until:)` never drains those
+  /// blocks and the terminal looks permanently dead. Only `await` lets them run.
+  private func wait(
+    upTo seconds: Double = 10,
+    for condition: () -> Bool
+  ) async -> Bool {
+    let deadline = Date(timeIntervalSinceNow: seconds)
+    while Date() < deadline {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    return condition()
+  }
+
+  /// `/bin/sh` rather than the user's login shell: no profile to load, so the
+  /// test is fast and does not depend on whatever is in someone's dotfiles.
+  private var testShell: TerminalSessionStore.Configuration {
+    .init(executable: "/bin/sh", arguments: ["-i"], workingDirectory: NSTemporaryDirectory())
+  }
+
+  /// The premise the whole design rests on: a detached terminal must keep
+  /// reading its PTY. If it stopped, output produced while the tile was off
+  /// screen would be lost and reattaching would show a stale screen.
+  @Test func detachedSessionKeepsReceivingOutput() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let terminal = try #require(sessions.session(for: node.id))
+
+    // Detach by panning the tile out of the visible rect.
+    canvas.apply(snapshot: live(node, viewport: farViewport), forceViewport: true)
+    #expect(terminal.window == nil, "precondition: the terminal really is off screen")
+
+    let marker = "mosaic-detached-marker-42"
+    terminal.send(txt: "echo \(marker)\n")
+
+    let sawMarker = await wait { screenText(of: terminal).contains(marker) }
+    #expect(
+      sawMarker,
+      """
+      a detached terminal stopped reading its PTY — output produced off screen \
+      would be lost. Screen was:
+      \(screenText(of: terminal))
+      """
+    )
+  }
+
+  /// Output produced while detached must still be there after reattaching.
+  @Test func outputProducedWhileDetachedSurvivesReattach() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let terminal = try #require(sessions.session(for: node.id))
+
+    canvas.apply(snapshot: live(node, viewport: farViewport), forceViewport: true)
+    let marker = "written-while-off-screen"
+    terminal.send(txt: "echo \(marker)\n")
+    _ = await wait { screenText(of: terminal).contains(marker) }
+
+    // Pan back.
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+
+    #expect(sessions.session(for: node.id) === terminal, "same session came back")
+    #expect(
+      screenText(of: terminal).contains(marker),
+      "the screen still holds what was produced while the tile was off screen"
+    )
+    #expect(terminal.window != nil, "and it is on screen again")
+  }
+
+  /// Being culled and rebuilt must not leave the tile keyboard-dead. Detaching
+  /// from the window drops first responder, so it has to be taken back on the
+  /// way in — otherwise typing silently goes nowhere until you click away and
+  /// click the tile again.
+  @Test func focusReturnsWithTheTileAfterCulling() throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let terminal = try #require(sessions.session(for: node.id))
+    canvas.beginEditing(node.id)
+    try #require(
+      window.firstResponder === terminal,
+      "precondition: focusing the tile hands the keyboard to the shell"
+    )
+
+    canvas.apply(snapshot: live(node, viewport: farViewport), forceViewport: true)
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+
+    #expect(
+      window.firstResponder === terminal,
+      "the shell should still have the keyboard after panning away and back"
+    )
+  }
+
+  /// SwiftTerm's `nativeBackgroundColor` setter only repaints the emulator
+  /// palette; the view's own layer keeps whatever `setupOptions()` gave it,
+  /// which is black. Wherever the character grid doesn't reach — the remainder
+  /// past a whole number of rows and columns — that black shows through as a
+  /// border. The layer has to be set explicitly.
+  @Test func terminalLayerMatchesTheThemeRatherThanStayingBlack() throws {
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    window.appearance = NSAppearance(named: .darkAqua)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let terminal = try #require(sessions.session(for: node.id))
+    let layerColor = try #require(terminal.layer?.backgroundColor)
+    let actual = try #require(NSColor(cgColor: layerColor)?.usingColorSpace(.sRGB))
+
+    let expected = try #require(
+      MosaicTheme.standard.colors.background.usingColorSpace(.sRGB)
+    )
+    let delta =
+      abs(actual.redComponent - expected.redComponent)
+      + abs(actual.greenComponent - expected.greenComponent)
+      + abs(actual.blueComponent - expected.blueComponent)
+
+    #expect(
+      delta < 0.02,
+      "terminal layer is \(actual) but the tile surface is \(expected) — the mismatch reads as a black border"
+    )
+    #expect(
+      actual.brightnessComponent > 0.02,
+      "layer is essentially black, so the character grid's remainder will show a dark frame"
+    )
+  }
+
+  /// Losing focus takes the keyboard, not the picture. A build or a long task
+  /// has to stay watchable after you click somewhere else.
+  @Test func unfocusedSessionStaysVisible() throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(snapshot: live(node, viewport: nearViewport), forceViewport: true)
+    let terminal = try #require(sessions.session(for: node.id))
+    #expect(terminal.window != nil)
+
+    // Unfocus: preview tier.
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [node], viewport: nearViewport),
+      forceViewport: true
+    )
+
+    #expect(
+      terminal.window != nil,
+      "an unfocused but running terminal must stay on screen, not collapse to a status line"
+    )
+    #expect(
+      window.firstResponder !== terminal,
+      "…but it must not keep the keyboard once unfocused"
+    )
+  }
+
+  /// Showing a terminal is not the same as starting one — a tile that was never
+  /// opened stays a placeholder.
+  @Test func previewDoesNotSpawnAShell() {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let node = terminalNode()
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [node], viewport: nearViewport),
+      forceViewport: true
+    )
+
+    #expect(!sessions.hasSession(for: node.id))
+  }
+
+  /// Notes stay disposable — the store is a terminal-specific exception, not a
+  /// blanket change to how the canvas recycles content.
+  @Test func notesAreStillRebuiltOnCulling() {
+    let sessions = TerminalSessionStore()
+    let (window, canvas) = makeCanvas(sessions: sessions)
+    defer {
+      sessions.closeAll()
+      window.orderOut(nil)
+    }
+    let note = CanvasNode(
+      kind: .note,
+      title: "Note",
+      frame: CanvasRect(x: -160, y: -110, width: 320, height: 220),
+      content: "hello"
+    )
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [note], viewport: nearViewport),
+      forceViewport: true
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [note], viewport: farViewport),
+      forceViewport: true
+    )
+
+    #expect(sessions.activeSessionIDs.isEmpty, "a note never registers a terminal session")
+  }
+}

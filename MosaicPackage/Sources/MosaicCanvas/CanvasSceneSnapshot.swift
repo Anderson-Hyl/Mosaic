@@ -1,3 +1,4 @@
+import AppKit
 import MosaicCore
 
 public struct CanvasSceneSnapshot: Equatable, Sendable {
@@ -41,14 +42,33 @@ public struct CanvasSceneCallbacks: Sendable {
   public var viewportSettled: @MainActor @Sendable (CanvasViewport) -> Void
   public var selectionChanged: @MainActor @Sendable (Set<CanvasNodeID>) -> Void
   public var nodesMoved: @MainActor @Sendable ([CanvasNodeFrameUpdate]) -> Void
+  /// Right-click (or equivalent) on empty canvas / background. `worldPoint` is click location.
+  public var emptyCanvasContextMenu:
+    @MainActor @Sendable (_ worldPoint: CanvasPoint, _ event: NSEvent) -> Void
+  /// Focus entered or left a node — `nil` means nothing is being edited.
+  public var focusChanged: @MainActor @Sendable (CanvasNodeID?) -> Void
+  /// A node's editable body changed.
+  public var nodeContentChanged: @MainActor @Sendable (CanvasNodeID, String) -> Void
+  /// Delete pressed with a selection and nothing being edited.
+  public var deleteSelectionRequested: @MainActor @Sendable () -> Void
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
     selectionChanged: @escaping @MainActor @Sendable (Set<CanvasNodeID>) -> Void = { _ in },
-    nodesMoved: @escaping @MainActor @Sendable ([CanvasNodeFrameUpdate]) -> Void = { _ in }
+    nodesMoved: @escaping @MainActor @Sendable ([CanvasNodeFrameUpdate]) -> Void = { _ in },
+    emptyCanvasContextMenu:
+      @escaping @MainActor @Sendable (_ worldPoint: CanvasPoint, _ event: NSEvent) -> Void = { _, _ in
+      },
+    focusChanged: @escaping @MainActor @Sendable (CanvasNodeID?) -> Void = { _ in },
+    nodeContentChanged: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
+    deleteSelectionRequested: @escaping @MainActor @Sendable () -> Void = {}
   ) {
+    self.deleteSelectionRequested = deleteSelectionRequested
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved
+    self.emptyCanvasContextMenu = emptyCanvasContextMenu
+    self.focusChanged = focusChanged
+    self.nodeContentChanged = nodeContentChanged
   }
 }

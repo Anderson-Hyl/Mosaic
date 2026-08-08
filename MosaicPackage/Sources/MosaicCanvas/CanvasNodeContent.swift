@@ -11,20 +11,75 @@ public protocol CanvasNodeContentFactory: AnyObject {
 @MainActor
 public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var theme: MosaicTheme = .standard
+  /// Selection is passed through the factory so content views can style their
+  /// own borders without the host view drawing a second one on top.
+  public var selection: Set<CanvasNodeID> = []
+  public var onNoteContentChange: ((CanvasNodeID, String) -> Void)?
+  public var onNoteEndEditing: ((CanvasNodeID) -> Void)?
+  /// Terminal sessions outlive the views that show them, so the store is passed
+  /// in from above the canvas rather than created here.
+  public let terminalSessions: TerminalSessionStore
 
-  public init(theme: MosaicTheme = .standard) {
+  public init(
+    theme: MosaicTheme = .standard,
+    terminalSessions: TerminalSessionStore = TerminalSessionStore()
+  ) {
     self.theme = theme
+    self.terminalSessions = terminalSessions
   }
 
   public func makeContentView(for node: CanvasNode, tier: NodeRenderTier) -> NSView {
-    let view = PlaceholderNodeView(frame: .zero)
-    updateContentView(view, node: node, tier: tier)
-    return view
+    switch node.kind {
+    case .note:
+      let view = NoteNodeView(node: node, tier: tier, theme: theme)
+      view.onContentChange = { [weak self] id, content in
+        self?.onNoteContentChange?(id, content)
+      }
+      view.onEndEditing = { [weak self] id in
+        self?.onNoteEndEditing?(id)
+      }
+      return view
+    case .terminal:
+      return TerminalNodeView(
+        node: node,
+        tier: tier,
+        theme: theme,
+        sessions: terminalSessions
+      )
+    case .web, .agent, .placeholder:
+      let view = PlaceholderNodeView(frame: .zero)
+      updateContentView(view, node: node, tier: tier)
+      return view
+    }
   }
 
   public func updateContentView(_ view: NSView, node: CanvasNode, tier: NodeRenderTier) {
+    if let note = view as? NoteNodeView {
+      note.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id)
+      )
+      return
+    }
+    if let terminal = view as? TerminalNodeView {
+      terminal.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id)
+      )
+      return
+    }
     guard let view = view as? PlaceholderNodeView else { return }
     view.apply(node: node, tier: tier, theme: theme)
+  }
+
+  /// Hands the keyboard to a focused tile — caret for notes, shell for terminals.
+  public func beginEditing(_ view: NSView) {
+    (view as? NoteNodeView)?.beginEditing()
+    (view as? TerminalNodeView)?.beginEditing()
   }
 }
 
@@ -85,19 +140,21 @@ final class PlaceholderNodeView: NSView {
     kindLabel.isHidden = isThumbnail
     tierLabel.isHidden = isThumbnail
 
-    switch tier {
-    case .thumbnail:
-      layer?.backgroundColor = theme.colors.background.withAlphaComponent(0.88).cgColor
-      layer?.borderColor = theme.colors.subtleBorder.cgColor
-      layer?.borderWidth = 1
-    case .preview:
-      layer?.backgroundColor = theme.colors.elevatedBackground.cgColor
-      layer?.borderColor = theme.colors.subtleBorder.cgColor
-      layer?.borderWidth = 1
-    case .live:
+    // Tiles are the raised surface above the canvas floor; every tier stays on
+    // `background` so none of them dissolve into the canvas.
+    withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.background.cgColor
-      layer?.borderColor = theme.colors.accent.cgColor
-      layer?.borderWidth = 2
+      switch tier {
+      case .thumbnail:
+        layer?.borderColor = theme.colors.subtleBorder.cgColor
+        layer?.borderWidth = 1
+      case .preview:
+        layer?.borderColor = theme.colors.border.cgColor
+        layer?.borderWidth = 1
+      case .live:
+        layer?.borderColor = theme.colors.accent.cgColor
+        layer?.borderWidth = 2
+      }
     }
   }
 

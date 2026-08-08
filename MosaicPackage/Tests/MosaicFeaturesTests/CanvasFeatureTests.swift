@@ -1,7 +1,9 @@
 import ComposableArchitecture
+import Foundation
 import MosaicCanvas
 import MosaicCore
 import Testing
+
 @testable import MosaicFeatures
 
 @MainActor
@@ -71,5 +73,91 @@ func backgroundStyleChangedUpdatesState() async {
 
   await store.send(.backgroundStyleChanged(.blank)) {
     $0.backgroundStyle = .blank
+  }
+}
+
+@MainActor
+@Test
+func createTileAppendsCenteredNoteAndSelectsIt() async {
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [],
+      viewport: CanvasViewport(center: CanvasPoint(x: 100, y: 50), zoom: 1)
+    )
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+
+  let id = CanvasNodeID(rawValue: UUID(0))
+  await store.send(.createTile(kind: .note, at: nil)) {
+    $0.nodes = [
+      CanvasNode(
+        id: id,
+        kind: .note,
+        title: "Note",
+        frame: CanvasRect(x: -20, y: -30, width: 240, height: 160)
+      )
+    ]
+    $0.selection = [id]
+    $0.focusedNodeID = id
+  }
+}
+
+@MainActor
+@Test
+func createTileAtWorldPointCentersOnPoint() async {
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+
+  let id = CanvasNodeID(rawValue: UUID(0))
+  let point = CanvasPoint(x: 400, y: 200)
+  await store.send(.createTile(kind: .terminal, at: point)) {
+    $0.nodes = [
+      CanvasNode(
+        id: id,
+        kind: .terminal,
+        title: "Terminal",
+        frame: CanvasRect(x: 240, y: 100, width: 320, height: 200)
+      )
+    ]
+    $0.selection = [id]
+    $0.focusedNodeID = id
+  }
+}
+
+@MainActor
+@Test
+func deleteSelectionRemovesSelectedNodes() async {
+  let keep = CanvasNode(
+    id: CanvasNodeID(rawValue: UUID()),
+    title: "Keep",
+    frame: CanvasRect(x: 0, y: 0, width: 100, height: 80)
+  )
+  let drop = CanvasNode(
+    id: CanvasNodeID(rawValue: UUID()),
+    title: "Drop",
+    frame: CanvasRect(x: 40, y: 40, width: 100, height: 80)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [keep, drop],
+      selection: [drop.id],
+      focusedNodeID: drop.id
+    )
+  ) {
+    CanvasFeature()
+  }
+
+  await store.send(.deleteSelection) {
+    $0.nodes = [keep]
+    $0.selection = []
+    $0.focusedNodeID = nil
   }
 }

@@ -1,0 +1,194 @@
+import Foundation
+import MosaicCore
+import SQLiteData
+
+/// Top-level canvas room. Owns viewport chrome and one or more workspaces.
+@Table
+public nonisolated struct Room: Hashable, Identifiable, Sendable {
+  public let id: UUID
+  public var name: String = ""
+  public var activeWorkspaceID: UUID?
+  public var viewportCenterX: Double = 0
+  public var viewportCenterY: Double = 0
+  public var viewportZoom: Double = 1
+  public var backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue
+  public var createdAt: Date
+  public var updatedAt: Date
+
+  public init(
+    id: UUID,
+    name: String = "",
+    activeWorkspaceID: UUID? = nil,
+    viewportCenterX: Double = 0,
+    viewportCenterY: Double = 0,
+    viewportZoom: Double = 1,
+    backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.name = name
+    self.activeWorkspaceID = activeWorkspaceID
+    self.viewportCenterX = viewportCenterX
+    self.viewportCenterY = viewportCenterY
+    self.viewportZoom = viewportZoom
+    self.backgroundStyleRaw = backgroundStyleRaw
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+
+  public var viewport: CanvasViewport {
+    get {
+      CanvasViewport(
+        center: CanvasPoint(x: viewportCenterX, y: viewportCenterY),
+        zoom: viewportZoom
+      )
+      .clamped()
+    }
+    set {
+      let clamped = newValue.clamped()
+      viewportCenterX = clamped.center.x
+      viewportCenterY = clamped.center.y
+      viewportZoom = clamped.zoom
+    }
+  }
+
+  public var backgroundStyle: CanvasBackgroundStyle {
+    get { CanvasBackgroundStyle(rawValue: backgroundStyleRaw) ?? .grid }
+    set { backgroundStyleRaw = newValue.rawValue }
+  }
+}
+
+/// Project-bound region inside a room. Tiles belong to a workspace.
+@Table
+public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
+  public let id: UUID
+  public var roomID: Room.ID
+  public var name: String = ""
+  public var directoryPath: String?
+  public var originX: Double = 0
+  public var originY: Double = 0
+  public var width: Double = 0
+  public var height: Double = 0
+  public var createdAt: Date
+  public var updatedAt: Date
+
+  public init(
+    id: UUID,
+    roomID: Room.ID,
+    name: String = "",
+    directoryPath: String? = nil,
+    originX: Double = 0,
+    originY: Double = 0,
+    width: Double = 0,
+    height: Double = 0,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.roomID = roomID
+    self.name = name
+    self.directoryPath = directoryPath
+    self.originX = originX
+    self.originY = originY
+    self.width = width
+    self.height = height
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+}
+
+@Table
+public nonisolated struct Tile: Hashable, Identifiable, Sendable {
+  public let id: UUID
+  public var workspaceID: Workspace.ID
+  public var kindRaw: String = CanvasNodeKind.placeholder.rawValue
+  public var title: String = ""
+  /// Plain text so tile bodies stay queryable and agent-legible.
+  public var content: String = ""
+  public var originX: Double = 0
+  public var originY: Double = 0
+  public var width: Double = 220
+  public var height: Double = 140
+  public var zIndex: Int = 0
+  public var createdAt: Date
+  public var updatedAt: Date
+
+  public init(
+    id: UUID,
+    workspaceID: Workspace.ID,
+    kindRaw: String = CanvasNodeKind.placeholder.rawValue,
+    title: String = "",
+    content: String = "",
+    originX: Double = 0,
+    originY: Double = 0,
+    width: Double = 220,
+    height: Double = 140,
+    zIndex: Int = 0,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.workspaceID = workspaceID
+    self.kindRaw = kindRaw
+    self.title = title
+    self.content = content
+    self.originX = originX
+    self.originY = originY
+    self.width = width
+    self.height = height
+    self.zIndex = zIndex
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+
+  public var kind: CanvasNodeKind {
+    get { CanvasNodeKind(rawValue: kindRaw) ?? .placeholder }
+    set { kindRaw = newValue.rawValue }
+  }
+
+  public var frame: CanvasRect {
+    get {
+      CanvasRect(x: originX, y: originY, width: width, height: height)
+    }
+    set {
+      originX = newValue.origin.x
+      originY = newValue.origin.y
+      width = newValue.size.width
+      height = newValue.size.height
+    }
+  }
+
+  public var canvasNode: CanvasNode {
+    CanvasNode(
+      id: CanvasNodeID(rawValue: id),
+      kind: kind,
+      title: title,
+      frame: frame,
+      content: content
+    )
+  }
+
+  public static func from(
+    node: CanvasNode,
+    workspaceID: Workspace.ID,
+    zIndex: Int,
+    createdAt: Date,
+    updatedAt: Date
+  ) -> Tile {
+    Tile(
+      id: node.id.rawValue,
+      workspaceID: workspaceID,
+      kindRaw: node.kind.rawValue,
+      title: node.title,
+      content: node.content,
+      originX: node.frame.origin.x,
+      originY: node.frame.origin.y,
+      width: node.frame.size.width,
+      height: node.frame.size.height,
+      zIndex: zIndex,
+      createdAt: createdAt,
+      updatedAt: updatedAt
+    )
+  }
+}

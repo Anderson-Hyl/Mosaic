@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import Dependencies
 import Foundation
 import MosaicCanvas
 import MosaicCore
@@ -14,7 +15,7 @@ public struct CanvasFeature {
     public var backgroundStyle: CanvasBackgroundStyle
 
     public init(
-      nodes: IdentifiedArrayOf<CanvasNode> = .demo,
+      nodes: IdentifiedArrayOf<CanvasNode> = [],
       viewport: CanvasViewport = .default,
       selection: Set<CanvasNodeID> = [],
       focusedNodeID: CanvasNodeID? = nil,
@@ -38,13 +39,18 @@ public struct CanvasFeature {
     }
   }
 
-  public enum Action: Equatable {
+  public enum Action {
     case viewportSettled(CanvasViewport)
     case selectionChanged(Set<CanvasNodeID>)
     case nodesMoved([CanvasNodeFrameUpdate])
     case focusNode(CanvasNodeID?)
+    case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
+    case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil)
+    case deleteSelection
   }
+
+  @Dependency(\.uuid) var uuid
 
   public init() {}
 
@@ -75,42 +81,69 @@ public struct CanvasFeature {
         }
         return .none
 
+      case let .nodeContentChanged(id, content):
+        guard state.nodes[id: id]?.content != content else { return .none }
+        state.nodes[id: id]?.content = content
+        return .none
+
       case let .backgroundStyleChanged(style):
         state.backgroundStyle = style
+        return .none
+
+      case let .createTile(kind, point):
+        let id = CanvasNodeID(rawValue: uuid())
+        let size = defaultSize(for: kind)
+        let center = point ?? state.viewport.center
+        let frame = CanvasRect(
+          origin: CanvasPoint(
+            x: center.x - size.width / 2,
+            y: center.y - size.height / 2
+          ),
+          size: size
+        )
+        let node = CanvasNode(
+          id: id,
+          kind: kind,
+          title: defaultTitle(for: kind),
+          frame: frame,
+          content: ""
+        )
+        state.nodes.append(node)
+        state.selection = [id]
+        state.focusedNodeID = id
+        return .none
+
+      case .deleteSelection:
+        guard !state.selection.isEmpty else { return .none }
+        let removing = state.selection
+        state.nodes.removeAll { removing.contains($0.id) }
+        state.selection = []
+        state.focusedNodeID = nil
         return .none
       }
     }
   }
 }
 
-extension IdentifiedArray where Element == CanvasNode, ID == CanvasNodeID {
-  public static var demo: Self {
-    [
-      CanvasNode(
-        kind: .note,
-        title: "Vision notes",
-        frame: CanvasRect(x: -220, y: -140, width: 240, height: 160)
-      ),
-      CanvasNode(
-        kind: .terminal,
-        title: "Repo shell",
-        frame: CanvasRect(x: 80, y: -80, width: 320, height: 200)
-      ),
-      CanvasNode(
-        kind: .agent,
-        title: "Agent session",
-        frame: CanvasRect(x: -40, y: 140, width: 280, height: 180)
-      ),
-      CanvasNode(
-        kind: .web,
-        title: "Docs",
-        frame: CanvasRect(x: 320, y: 120, width: 260, height: 170)
-      ),
-      CanvasNode(
-        kind: .placeholder,
-        title: "Far tile",
-        frame: CanvasRect(x: 980, y: -420, width: 220, height: 140)
-      ),
-    ]
+private func defaultTitle(for kind: CanvasNodeKind) -> String {
+  switch kind {
+  case .note: "Note"
+  case .terminal: "Terminal"
+  case .web: "Web"
+  case .agent: "Agent"
+  case .placeholder: "Tile"
+  }
+}
+
+private func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
+  switch kind {
+  case .note:
+    CanvasSize(width: 240, height: 160)
+  case .terminal, .agent:
+    CanvasSize(width: 320, height: 200)
+  case .web:
+    CanvasSize(width: 280, height: 180)
+  case .placeholder:
+    CanvasSize(width: 220, height: 140)
   }
 }

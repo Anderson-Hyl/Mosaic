@@ -37,22 +37,39 @@ The code is split along the current architecture boundaries:
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
   - `MosaicCore`: dependency-free domain types
 
-### Tool workspaces
+### Tool workspaces (FlutterFlow Campus)
 
-Day-to-day development runs in a Campus room where each tool-workspace tile is
-a PTY terminal kept alive on one command at the repo root. The commands are
-self-contained zsh scripts in [`Scripts`](./Scripts/):
+Day-to-day development runs in a Campus room. Each tool tile is a PTY terminal
+kept on one command at the **repo root**. Scripts live in [`Scripts`](./Scripts/).
 
-| Tile  | Command                | Shows                                                                     |
-| ----- | ---------------------- | ------------------------------------------------------------------------- |
-| Diff  | `Scripts/diff-watch`   | auto-refreshing colored staged + unstaged diff; branch summary when clean |
-| Xcode | `Scripts/xcode`        | regenerates and opens `Mosaic.xcodeproj`; return reruns                   |
-| Run   | `Scripts/run`          | `xcodegen` + `xcodebuild` Debug, then opens `Mosaic.app`; return reruns   |
-| Build | `Scripts/build-watch`  | `swift build --package-path MosaicPackage`, rerun when sources change     |
-| Tests | `Scripts/test-watch`   | `swift test --package-path MosaicPackage`, rerun when sources change      |
-| Agent | `Scripts/agent-status` | `.agent/current` phase files plus short git status                        |
+#### Primary layout — room **Mosaic**
 
-In FlutterFlow Campus → room **Mosaic · Native Workspace** → area **Mosaic · Development**, the bottom row hosts `Diff · live`, `Xcode · project`, and `Run · Mosaic` as ready terminal tiles.
+Recreate this when Campus data is missing. Bind the area/workspace to this
+repository directory, then add four terminal tiles:
+
+| Tile | Suggested title | Startup command | Interaction |
+| ---- | --------------- | --------------- | ----------- |
+| Agent / dev shell | `Agent · terminal` | interactive shell (default PTY; cwd = repo root) | talk to the agent, edit, git, etc. |
+| Git diff | `Diff · enter` | `Scripts/diff` | show status + `git diff HEAD`; **Enter** refreshes |
+| Build & run | `Run · Mosaic` | `Scripts/run` | `xcodegen` + Debug `xcodebuild`, then open app; **Enter** rebuilds |
+| Launch only | `Launch · Mosaic` | `Scripts/launch` | open the already-built Debug app; **no rebuild** so sandbox path stays stable |
+
+Recommended placement: Agent large on the left/center; Diff, Run, and Launch stacked
+on the right.
+
+Use **Launch** for day-to-day reopen. Use **Run** only when sources or the project
+file changed. Both scripts target the same fixed DerivedData path
+(`.build/DerivedData`), so containers do not jump until you rebuild.
+
+#### Optional helper scripts
+
+| Tile | Command | Shows |
+| ---- | ------- | ----- |
+| Diff (live) | `Scripts/diff-watch` | auto-refresh every ~1s |
+| Xcode project | `Scripts/xcode` | regenerate and open `Mosaic.xcodeproj`; Enter reruns |
+| Package build | `Scripts/build-watch` | `swift build` on source changes |
+| Package tests | `Scripts/test-watch` | `swift test` on source changes |
+| Agent status | `Scripts/agent-status` | `.agent/current` + short git status |
 
 ## Current document map
 

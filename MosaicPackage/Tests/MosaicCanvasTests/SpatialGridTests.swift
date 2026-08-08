@@ -31,19 +31,34 @@ func spatialIndexReturnsOnlyIntersectingNodes() {
   #expect(!hits.contains(nodes[1].id))
 }
 
+/// `.live` runs the expensive real view (NSTextView today, a PTY later), so it
+/// is reserved for the focused tile. Selecting many tiles must not spin up one
+/// live view each.
 @Test
-func renderTierPrefersLiveForSelection() {
+func renderTierPrefersLiveOnlyForFocus() {
   let node = CanvasNode(
     title: "Note",
     frame: CanvasRect(x: 0, y: 0, width: 200, height: 120)
   )
-  let tier = NodeRenderTierResolver.tier(
-    for: node,
-    viewport: CanvasViewport(center: .zero, zoom: 1),
-    isSelected: true,
-    isFocused: false
+  let viewport = CanvasViewport(center: .zero, zoom: 1)
+
+  #expect(
+    NodeRenderTierResolver.tier(
+      for: node,
+      viewport: viewport,
+      isSelected: false,
+      isFocused: true
+    ) == .live
   )
-  #expect(tier == .live)
+  #expect(
+    NodeRenderTierResolver.tier(
+      for: node,
+      viewport: viewport,
+      isSelected: true,
+      isFocused: false
+    ) == .preview,
+    "selection alone must not promote a tile to the live tier"
+  )
 }
 
 @Test
