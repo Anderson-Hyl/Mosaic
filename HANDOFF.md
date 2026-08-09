@@ -119,6 +119,75 @@ is now **27** semantic tools (was 24).
 
 ---
 
+## Recording a tour take (Claude, 2026-08-09) · what does not work
+
+`Scripts/tour` is finished and runs clean. **Capturing it to video is the part
+that is unsolved**, and three separate routes were tried and rejected. Read this
+before trying a fourth.
+
+### 1. From the script's own shell — permission
+
+`screencapture -v -V 4 /abs/path.mov` returns **rc=1 and writes no file**, with
+no message. The terminal driving a take has no Screen Recording grant, and
+there is no flag that changes that. Same root cause as the note in
+`mac-verification-constraints`: shell-side capture is simply not available here.
+
+### 2. The ⇧⌘5 toolbar — cannot be driven
+
+⇧⌘5 does open it (`screencapture -pdiU -z keyboard.interactive` and
+`screencaptureui` both appear in `ps`), and `defaults read com.apple.screencapture`
+confirms it remembers `style = display, video = 1`, so it is already set to
+record the whole display. But:
+
+- it is **invisible to computer-use screenshots** — unlisted apps are filtered
+  out of the capture, and the toolbar is one
+- it **cannot be allowlisted**: `request_access` reports
+  `com.apple.screencaptureui` / `Screenshot` as not installed, because it is a
+  CoreServices bundle rather than an app
+- pressing Return with it focused did not start a recording
+
+So it can only be clicked blind, at guessed coordinates. Not worth it.
+
+### 3. Mosaic recording itself — the grant does not survive a rebuild
+
+Briefly implemented and **reverted** (see the commit "Let the tour wait for a
+screen recorder instead of being one"). `SCRecordingOutput` is the right API and
+it compiled fine, but `SCShareableContent.displays` came back **empty** —
+every Debug rebuild changes the code signature, macOS drops Mosaic's Screen
+Recording grant, and the recorder has nothing to record. A take is always
+recorded right after a rebuild, so this fails exactly when it is needed.
+
+**This affects window-stream tiles too, not only recording.** After any Debug
+rebuild, a bound tile will show "Screen Recording is off" until the grant is
+given again. The spike documented this for the demo app; it now applies to
+Mosaic itself, and it is the main friction in the window-tile dev loop.
+
+### What works
+
+`Scripts/tour --countdown 8`: staging finishes, the canvas is empty, and the
+script waits in real seconds while a human starts a recording. Put Mosaic in
+fullscreen (⌃⌘F) first, stop with ⌘⌃Esc when it prints "cut".
+
+### Left broken
+
+Computer-use screenshots stopped working during this
+(`Screenshot capture returned nil (permission missing or SCContentFilter
+failure)`), most likely from `killall screencaptureui` while its capture session
+was live. A re-grant or a login cycle probably clears it.
+
+### Two app-level things this turned up
+
+- **`mosaic_open_room` refuses a room with no workspaces.** The app itself
+  loads one fine; only the tool insists on a workspace to activate. Emptying a
+  room therefore leaves it impossible to reopen through the agent surface.
+  `Scripts/tour` works around it by creating a workspace to land on first —
+  the tool is arguably what should change.
+- **Creating a workspace is an async database round trip.** Reading the canvas
+  immediately after submitting the editor races it. Anything scripted has to
+  poll, which `Scripts/tour.await_workspace` now does.
+
+---
+
 ## Demo / product optimization (Grok, 2026-08-09) · canvas animation, terminal runtime MCP, Codex demo
 
 Continues reliability hardening. Still uncommitted; preserve in-tree work and
