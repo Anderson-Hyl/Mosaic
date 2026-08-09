@@ -60,6 +60,18 @@ public struct WorkspaceRenameTarget: Equatable, Sendable {
   }
 }
 
+/// Semantic operations arriving from the MCP surface (`MosaicAgentServer`).
+///
+/// Ids are chosen by the caller so a tool can name what it created without a
+/// round-trip; commands mutate through the same reducer paths user edits use,
+/// which is what keeps the app the single writer of canvas state.
+public enum AgentCommand: Equatable, Sendable {
+  case createNote(id: CanvasNodeID, workspaceID: UUID?, title: String, content: String)
+  case updateNote(id: CanvasNodeID, title: String?, content: String?)
+  case createWorkspace(id: UUID, roomID: UUID, name: String, directoryPath: String?)
+  case focusWorkspace(workspaceID: UUID)
+}
+
 /// Where a workspace-activation came from, which decides whether the camera
 /// moves. The sidebar is *navigation* — jump to the workspace and fit it. A
 /// click on the canvas is *use* — the workspace is already under the cursor,
@@ -240,6 +252,8 @@ public struct AppFeature {
     case redoRequested
     case roomEditorSubmitted(RoomDraft)
     case roomEditorCancelled
+    /// A semantic command from the MCP surface.
+    case agent(AgentCommand)
     case canvas(CanvasFeature.Action)
   }
 
@@ -267,26 +281,46 @@ public struct AppFeature {
     avoiding occupied: [CanvasRect],
     margin: Double = 40
   ) -> CanvasRect {
-    let step = newRegionSize.width + margin
-    let verticalStep = newRegionSize.height + margin
+    freeFrame(size: newRegionSize, near: center, avoiding: occupied, margin: margin)
+  }
+
+  /// First spot near `center` where a frame of `size` overlaps nothing,
+  /// searched outward in a square spiral. Regions and agent-created tiles
+  /// place through the same search: new work must never bury existing work.
+  static func freeFrame(
+    size: CanvasSize,
+    near center: CanvasPoint,
+    avoiding occupied: [CanvasRect],
+    margin: Double = 40
+  ) -> CanvasRect {
+    func candidate(centeredOn point: CanvasPoint) -> CanvasRect {
+      CanvasRect(
+        x: point.x - size.width / 2,
+        y: point.y - size.height / 2,
+        width: size.width,
+        height: size.height
+      )
+    }
+    let step = size.width + margin
+    let verticalStep = size.height + margin
     // Ring 0 is the viewport centre itself, so an empty canvas behaves as before.
     for ring in 0..<12 {
       for dy in -ring...ring {
         for dx in -ring...ring where abs(dx) == ring || abs(dy) == ring || ring == 0 {
-          let candidate = newRegionFrame(
+          let frame = candidate(
             centeredOn: CanvasPoint(
               x: center.x + Double(dx) * step,
               y: center.y + Double(dy) * verticalStep
             )
           )
-          let padded = candidate.expanded(by: margin / 2)
+          let padded = frame.expanded(by: margin / 2)
           if !occupied.contains(where: { $0.intersects(padded) }) {
-            return candidate
+            return frame
           }
         }
       }
     }
-    return newRegionFrame(centeredOn: center)
+    return candidate(centeredOn: center)
   }
 
   /// Typing shouldn't hit SQLite on every keystroke.
@@ -309,7 +343,10 @@ public struct AppFeature {
       .canvas(.regionLayoutChanged),
       .canvas(.regionAccentChanged),
       .workspaceRenameSubmitted,
-      .workspaceDeleteConfirmed:
+      .workspaceDeleteConfirmed,
+      // Agent edits are edits like any other; ⌘Z must step back over them.
+      .agent(.createNote),
+      .agent(.updateNote):
       return true
     default:
       return false
@@ -725,6 +762,104 @@ public struct AppFeature {
         state.undoStack.append(current)
         state.restore(memento)
         return persistCanvasEffect(state: state)
+
+      case let .agent(.createNote(id, workspaceID, title, content)):
+        guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
+        let size = CanvasSize(width: 240, height: 160)
+        let frame: CanvasRect
+        if let workspaceID,
+          let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+        {
+          let occupied = state.canvas.nodes
+            .filter { region.contains($0.frame) }
+            .map(\.frame)
+          let centered = CanvasRect(
+            x: region.frame.center.x - size.width / 2,
+            y: region.frame.center.y - size.height / 2,
+            width: size.width,
+            height: size.height
+          )
+          // The same snap a user drop gets: a laid-out region hands out a slot.
+          if region.layout != .freeform,
+            let slot = region.layout.slot(
+              forDropAt: centered,
+              in: region.frame,
+              occupied: occupied
+            )
+          {
+            frame = slot
+          } else {
+            // Freeform: cascade below the title strip so stacked notes stay
+            // individually grabbable.
+            let step = Double(occupied.count) * 28
+            frame = CanvasRect(
+              x: region.frame.minX + 16 + step,
+              y: region.frame.minY + WorkspaceLayout.titleInset + 16 + step,
+              width: size.width,
+              height: size.height
+            )
+          }
+        } else {
+          frame = Self.freeFrame(
+            size: size,
+            near: state.canvas.viewport.center,
+            avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+          )
+        }
+        state.canvas.nodes.append(
+          CanvasNode(id: id, kind: .note, title: title, frame: frame, content: content)
+        )
+        return persistCanvasEffect(state: state)
+
+      case let .agent(.updateNote(id, title, content)):
+        guard var node = state.canvas.nodes[id: id], node.kind == .note else { return .none }
+        if let title { node.title = title }
+        if let content { node.content = content }
+        guard node != state.canvas.nodes[id: id] else { return .none }
+        state.canvas.nodes[id: id] = node
+        return persistCanvasEffect(state: state)
+
+      case let .agent(.createWorkspace(id, roomID, name, directoryPath)):
+        let isLoadedRoom = roomID == state.roomID
+        let regionFrame =
+          isLoadedRoom
+          ? Self.freeRegionFrame(
+            near: state.canvas.viewport.center,
+            avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+          )
+          // Another room's canvas is not loaded, so there is nothing to place
+          // against; the workspace stays unplaced until that room is opened.
+          : CanvasRect.zero
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.createWorkspace(
+              id: id,
+              roomID: roomID,
+              name: name,
+              directoryPath: directoryPath,
+              frame: regionFrame
+            )
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+          // Refreshing regions only makes sense for the canvas on screen.
+          guard isLoadedRoom else { return }
+          let regions = await withErrorReporting {
+            try await RoomStore.loadRegions(roomID: roomID)
+          }
+          if let regions {
+            await send(.canvas(.regionsLoaded(regions)))
+            if let placed = regions.first(where: { $0.id == id }) {
+              await send(.canvas(.focusRegion(placed, fit: true)))
+            }
+          }
+        }
+
+      case let .agent(.focusWorkspace(workspaceID)):
+        guard let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+        else { return .none }
+        return .send(.canvas(.focusRegion(region, fit: true)))
 
       case let .roomLoaded(snapshot):
         state.roomID = snapshot.roomID

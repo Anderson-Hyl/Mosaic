@@ -36,6 +36,35 @@ The code is split along the current architecture boundaries:
   - `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
   - `MosaicCore`: dependency-free domain types
+  - `MosaicMCP`: dependency-free MCP protocol core and Unix-socket listener
+  - `MosaicMCPShim`: the `mosaic-mcp` stdio executable agents connect through
+
+## Agent integration (MCP)
+
+The running app hosts an MCP server on a Unix socket
+(`~/Library/Application Support/Mosaic/mcp.sock`, override with
+`MOSAIC_MCP_SOCKET`). Agents speak ordinary stdio MCP to the bundled shim,
+which proxies to the app — launching it first if needed:
+
+```sh
+swift build --package-path MosaicPackage
+claude mcp add mosaic -- "$(pwd)/MosaicPackage/.build/debug/mosaic-mcp"
+```
+
+Tools are deliberately small, semantic, and data-oriented (see `AGENTS.md`):
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_overview` | rooms → workspaces tree with live tile counts and ids |
+| `mosaic_read_canvas` | loaded room: regions, tiles, geometry, note content |
+| `mosaic_create_note` | add a note tile, snapping into a workspace's layout |
+| `mosaic_update_note` | rewrite a note's title/content |
+| `mosaic_create_workspace` | add a workspace, placed on free canvas |
+| `mosaic_focus_workspace` | move the user's camera to a workspace |
+
+Every mutation flows through the same `AppFeature` reducer as user edits —
+the app stays the single writer, changes appear on screen immediately, and
+⌘Z steps back over agent edits like any other.
 
 ### Tool workspaces (FlutterFlow Campus)
 

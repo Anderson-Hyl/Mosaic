@@ -162,10 +162,15 @@ extension RoomStore {
     }
   }
 
-  /// - Parameter frame: where the region sits on the room's canvas. A zero
-  ///   frame leaves the workspace unplaced, so it appears in the tree but is not
-  ///   drawn.
+  /// - Parameters:
+  ///   - id: pass one to name the workspace up front — the MCP surface does,
+  ///     so a tool can report what it created without a round-trip. Nil lets
+  ///     the store choose.
+  ///   - frame: where the region sits on the room's canvas. A zero frame
+  ///     leaves the workspace unplaced, so it appears in the tree but is not
+  ///     drawn.
   public static func createWorkspace(
+    id: UUID? = nil,
     roomID: UUID,
     name: String,
     directoryPath: String? = nil,
@@ -183,7 +188,7 @@ extension RoomStore {
       }
       try Workspace.insert {
         Workspace(
-          id: uuid(),
+          id: id ?? uuid(),
           roomID: roomID,
           name: name,
           directoryPath: directoryPath,

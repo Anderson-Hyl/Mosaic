@@ -1,5 +1,6 @@
 import AppKit
 import ComposableArchitecture
+import Dependencies
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
@@ -19,6 +20,8 @@ public final class MosaicRootViewController: NSViewController {
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
+  /// The in-process MCP surface; agents connect through the stdio shim.
+  private var agentServer: MosaicAgentServer?
 
   public convenience init() {
     self.init(
@@ -62,6 +65,15 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     store.send(.viewAppeared)
+
+    // Only the real app serves agents; previews and tests have no business
+    // opening sockets.
+    @Dependency(\.context) var context
+    if context == .live {
+      let agentServer = MosaicAgentServer(store: store)
+      agentServer.start()
+      self.agentServer = agentServer
+    }
   }
 
   private func render(phase: AppFeature.State.Phase, tint: MosaicRGBA) {

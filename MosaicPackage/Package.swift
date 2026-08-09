@@ -12,7 +12,9 @@ let package = Package(
     .library(name: "MosaicComponents", targets: ["MosaicComponents"]),
     .library(name: "MosaicCore", targets: ["MosaicCore"]),
     .library(name: "MosaicFeatures", targets: ["MosaicFeatures"]),
+    .library(name: "MosaicMCP", targets: ["MosaicMCP"]),
     .library(name: "MosaicPersistence", targets: ["MosaicPersistence"]),
+    .executable(name: "mosaic-mcp", targets: ["MosaicMCPShim"]),
   ],
   dependencies: [
     .package(
@@ -58,12 +60,18 @@ let package = Package(
         "MosaicCanvas",
         "MosaicComponents",
         "MosaicCore",
+        "MosaicMCP",
         "MosaicPersistence",
         .product(
           name: "ComposableArchitecture",
           package: "swift-composable-architecture"
         ),
       ]
+    ),
+    .target(name: "MosaicMCP"),
+    .executableTarget(
+      name: "MosaicMCPShim",
+      dependencies: ["MosaicMCP"]
     ),
     .target(
       name: "MosaicPersistence",
@@ -107,6 +115,10 @@ let package = Package(
           package: "swift-dependencies"
         ),
       ]
+    ),
+    .testTarget(
+      name: "MosaicMCPTests",
+      dependencies: ["MosaicMCP"]
     ),
     .testTarget(
       name: "MosaicPersistenceTests",
