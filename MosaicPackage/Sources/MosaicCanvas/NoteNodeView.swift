@@ -16,6 +16,7 @@ final class NoteNodeView: NSView {
   var onEndEditing: ((CanvasNodeID) -> Void)?
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
+  var onRequestSettings: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -27,6 +28,10 @@ final class NoteNodeView: NSView {
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NoteTextView?
+  private let settingsButton = TileTitleBarButton(
+    systemImage: "gearshape",
+    accessibilityLabel: "Tile Settings"
+  )
   private let maximizeButton = TileTitleBarButton(
     systemImage: "arrow.up.left.and.arrow.down.right",
     accessibilityLabel: "Maximize"
@@ -36,6 +41,8 @@ final class NoteNodeView: NSView {
     accessibilityLabel: "Close",
     hoverTint: NSColor.systemRed
   )
+  /// The tile's ⌘-digit camera shortcut, shown so the chord is discoverable.
+  private let shortcutBadge = NSTextField(labelWithString: "")
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
@@ -65,19 +72,32 @@ final class NoteNodeView: NSView {
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
 
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
+    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
+    addSubview(shortcutBadge)
+    settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
+    // The chord reads as part of the title — "Readme ⌘3" — not as another
+    // control in the button cluster. The badge never truncates; a long title
+    // does.
+    shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
-      titleLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: maximizeButton.leadingAnchor,
-        constant: -4
+
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -8
       ),
 
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
@@ -90,8 +110,11 @@ final class NoteNodeView: NSView {
 
       maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [maximizeButton, closeButton].flatMap { button in
+    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
       [
         button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
         button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
@@ -117,7 +140,9 @@ final class NoteNodeView: NSView {
   /// everything to the text view, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if maximizeButton.frame.contains(local) || closeButton.frame.contains(local) {
+    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+      || closeButton.frame.contains(local)
+    {
       return super.hitTest(point)
     }
     if titleBarRect.contains(local) { return nil }
@@ -157,14 +182,18 @@ final class NoteNodeView: NSView {
     titleLabel.stringValue = node.title
     titleLabel.isHidden = false
     // Too small at `.thumbnail` for the buttons to mean anything.
+    settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
+    shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
+    shortcutBadge.isHidden = tier == .thumbnail
     // A maximized tile is laid out at window size, where the small canvas
     // buttons read undersized.
     let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
     for constraint in titleBarButtonSizeConstraints {
       constraint.constant = buttonSize
     }
+    settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
     maximizeButton.setSystemImage(
@@ -319,6 +348,8 @@ final class NoteNodeView: NSView {
     bodyLabel.textColor = theme.colors.grayText
     textView?.textColor = theme.colors.text
     textView?.insertionPointColor = theme.colors.accent
+    shortcutBadge.textColor = theme.colors.tertiaryText
+    settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
   }

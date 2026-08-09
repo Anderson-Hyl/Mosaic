@@ -136,6 +136,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       closeNodeRequested: { [weak self] id in
         self?.closeNode(id)
       },
+      nodeSettingsRequested: { [weak self] id in
+        self?.presentTileSettingsMenu(forNode: id)
+      },
       regionMaximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleRegionMaximized(id))
       },
@@ -474,6 +477,85 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
   }
 
+  /// Menu content for a tile's settings gear — the camera shortcut, Campus
+  /// style: one ⌘-digit per tile, room-unique, so the menu offers the next
+  /// free digit or removal of the current one.
+  // TODO: localize once a String Catalog is in place.
+  static func tileSettingsEntries(
+    currentDigit: Int?,
+    usedDigits: Set<Int>
+  ) -> [MosaicContextMenuEntry] {
+    var entries: [MosaicContextMenuEntry] = [.section("Camera shortcut")]
+    if let currentDigit {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.shortcutRemoveItemID,
+            title: "Remove ⌘\(currentDigit)",
+            systemImage: "command",
+            isDestructive: true
+          )
+        )
+      )
+    } else if let free = (1...9).first(where: { !usedDigits.contains($0) }) {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "\(Self.shortcutAssignPrefix)\(free)",
+            title: "Add ⌘\(free)",
+            systemImage: "command"
+          )
+        )
+      )
+    } else {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "mosaic.shortcut.full",
+            title: "All shortcuts in use",
+            systemImage: "command",
+            isEnabled: false
+          )
+        )
+      )
+    }
+    return entries
+  }
+
+  /// The gear on a tile's title bar. Anchored at the click that pressed it —
+  /// `NSApp.currentEvent` at callback time is that mouse-up.
+  private func presentTileSettingsMenu(forNode id: CanvasNodeID) {
+    guard let canvasView = workspaceView?.canvasView,
+      let event = NSApp.currentEvent,
+      let node = store.nodes[id: id]
+    else { return }
+    let usedByOthers = Set(
+      store.nodes.compactMap { $0.id == id ? nil : $0.shortcutDigit }
+    )
+    MosaicContextMenu.present(
+      entries: Self.tileSettingsEntries(
+        currentDigit: node.shortcutDigit,
+        usedDigits: usedByOthers
+      ),
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] selected in
+        guard let self else { return }
+        if selected == Self.shortcutRemoveItemID {
+          self.store.send(.setTileShortcut(id, digit: nil))
+          return
+        }
+        if selected.hasPrefix(Self.shortcutAssignPrefix),
+          let digit = Int(selected.dropFirst(Self.shortcutAssignPrefix.count))
+        {
+          self.store.send(.setTileShortcut(id, digit: digit))
+        }
+      }
+    )
+  }
+
   /// The title strip's layout button: straight to the picker, no create menu
   /// around it. Works the same on the canvas and in the fullscreen header.
   private func presentLayoutMenu(forRegion regionID: UUID, event: NSEvent) {
@@ -502,6 +584,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let layoutPrefix = "mosaic.layout."
   static let accentMenuID = "mosaic.accent"
   static let accentPrefix = "mosaic.accent."
+  static let shortcutAssignPrefix = "mosaic.shortcut.add."
+  static let shortcutRemoveItemID = "mosaic.shortcut.remove"
   /// Region the open context menu belongs to, so a layout pick knows its target.
   private var contextRegionID: UUID?
 }

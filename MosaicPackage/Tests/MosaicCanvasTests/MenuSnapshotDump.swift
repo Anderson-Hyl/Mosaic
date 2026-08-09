@@ -68,7 +68,9 @@ struct MenuSnapshotDump {
           Spatial workspace, local first.
 
           Click a note to edit it.
-          """
+          """,
+        // Renders the title-bar chord badge in the dumps.
+        shortcutDigit: 1
       )
       // Something selected so the destructive Delete button renders enabled.
       workspace.apply(

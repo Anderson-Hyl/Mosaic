@@ -299,6 +299,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onNodeCloseRequested = { [weak self] id in
       self?.callbacks.closeNodeRequested(id)
     }
+    factory.onNodeSettingsRequested = { [weak self] id in
+      self?.callbacks.nodeSettingsRequested(id)
+    }
   }
 
   public override func viewDidChangeEffectiveAppearance() {

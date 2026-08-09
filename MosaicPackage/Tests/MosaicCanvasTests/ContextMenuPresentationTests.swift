@@ -240,6 +240,55 @@ struct ContextMenuPresentationTests {
     )
   }
 
+  /// A destructive row paints its label in the danger red, not the ordinary
+  /// title color — asserting the rendered color, since `isDestructive` alone
+  /// only proves the model carries the flag.
+  @Test func destructiveRowsPaintInTheDangerColor() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDown(window) }
+
+    workspace.canvasView.callbacks = CanvasSceneCallbacks(
+      emptyCanvasContextMenu: { _, event in
+        MosaicContextMenu.present(
+          entries: [
+            .item(MosaicContextMenuItem(id: "keep", title: "Add ⌘3", systemImage: "command")),
+            .item(
+              MosaicContextMenuItem(
+                id: "remove",
+                title: "Remove ⌘3",
+                systemImage: "command",
+                isDestructive: true
+              )
+            ),
+          ],
+          relativeTo: workspace.canvasView,
+          event: event,
+          onSelect: { _ in }
+        )
+      }
+    )
+    window.sendEvent(mouseEvent(.rightMouseDown, at: NSPoint(x: 500, y: 180), in: window))
+
+    let panel = try #require(menuPanel())
+    let ordinary = try #require(findLabel("Add ⌘3", in: panel.contentView))
+    let destructive = try #require(findLabel("Remove ⌘3", in: panel.contentView))
+
+    let expected = MosaicPalette.dynamic(
+      dark: MosaicPalette.dangerDark,
+      light: MosaicPalette.dangerLight
+    )
+    panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+      let danger = expected.usingColorSpace(.sRGB)
+      let painted = destructive.textColor?.usingColorSpace(.sRGB)
+      #expect(painted?.redComponent == danger?.redComponent)
+      #expect(painted?.blueComponent == danger?.blueComponent)
+      #expect(
+        destructive.textColor != ordinary.textColor,
+        "a destructive row must not read like every other row"
+      )
+    }
+  }
+
   private func findLabel(_ text: String, in view: NSView?) -> NSTextField? {
     guard let view else { return nil }
     if let field = view as? NSTextField, field.stringValue == text { return field }

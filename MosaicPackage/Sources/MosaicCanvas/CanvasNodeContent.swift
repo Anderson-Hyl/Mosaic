@@ -24,6 +24,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var maximizedNodeID: CanvasNodeID?
   public var onNodeMaximizeToggleRequested: ((CanvasNodeID) -> Void)?
   public var onNodeCloseRequested: ((CanvasNodeID) -> Void)?
+  /// The gear on a tile's title bar: opens the tile-settings menu.
+  public var onNodeSettingsRequested: ((CanvasNodeID) -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -52,6 +54,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onRequestClose = { [weak self] in
         self?.onNodeCloseRequested?(node.id)
       }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
       return view
     case .terminal:
       let terminal = TerminalNodeView(
@@ -68,6 +73,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       terminal.onRequestClose = { [weak self] in
         self?.onNodeCloseRequested?(node.id)
+      }
+      terminal.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
       }
       return terminal
     case .web, .agent, .placeholder:

@@ -362,6 +362,7 @@ public struct AppFeature {
       .canvas(.regionsChanged),
       .canvas(.regionLayoutChanged),
       .canvas(.regionAccentChanged),
+      .canvas(.setTileShortcut),
       .workspaceRenameSubmitted,
       .workspaceDeleteConfirmed,
       // Agent edits are edits like any other; ⌘Z must step back over them.
@@ -972,7 +973,11 @@ public struct AppFeature {
         .canvas(.regionsLoaded),
         .canvas(.nodesReordered),
         .canvas(.regionLayoutChanged),
-        .canvas(.regionAccentChanged):
+        .canvas(.regionAccentChanged),
+        .canvas(.setTileShortcut),
+        // The camera jump changes the viewport without a view gesture, so no
+        // `viewportSettled` will follow to save it.
+        .canvas(.shortcutTriggered):
         return persistCanvasEffect(state: state)
 
       case .canvas(.nodeContentChanged):

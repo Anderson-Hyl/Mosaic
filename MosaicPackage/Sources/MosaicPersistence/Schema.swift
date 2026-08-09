@@ -131,6 +131,18 @@ extension DependencyValues {
       .execute(db)
     }
 
+    // A *new* migration, not an edit to v1: appending migrates existing
+    // databases in place, so DEBUG's `eraseDatabaseOnSchemaChange` does not
+    // wipe local rooms for this change.
+    migrator.registerMigration("Add tile camera shortcut v2") { db in
+      try #sql(
+        """
+        ALTER TABLE "tiles" ADD COLUMN "shortcutDigit" INTEGER
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

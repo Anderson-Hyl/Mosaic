@@ -26,6 +26,9 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
   public var accessory: Accessory
   /// Shown with a trailing checkmark, for menus that pick one of several.
   public var isChecked: Bool
+  /// Destructive rows carry the danger color, matching `MosaicButton`'s
+  /// `.destructive`: quiet until read, but unmistakably a removal.
+  public var isDestructive: Bool
   /// Non-empty means this row opens a nested menu instead of firing.
   public var submenu: [MosaicContextMenuEntry]
 
@@ -37,6 +40,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     isEnabled: Bool = true,
     accessory: Accessory = .none,
     isChecked: Bool = false,
+    isDestructive: Bool = false,
     submenu: [MosaicContextMenuEntry] = []
   ) {
     self.id = id
@@ -47,6 +51,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     // A row that opens a submenu shows a chevron unless told otherwise.
     self.accessory = submenu.isEmpty ? accessory : (accessory == .none ? .chevron : accessory)
     self.isChecked = isChecked
+    self.isDestructive = isDestructive
     self.submenu = submenu
   }
 }
@@ -654,6 +659,8 @@ private struct MenuSurface {
   var panelFill: NSColor { step(dark: MosaicPalette.slate800, light: MosaicPalette.white) }
   var separator: NSColor { step(dark: MosaicPalette.slate700, light: MosaicPalette.slate100) }
   var title: NSColor { step(dark: MosaicPalette.slate50, light: MosaicPalette.slate950) }
+  /// Destructive rows, same reds `MosaicButton.destructive` content uses.
+  var danger: NSColor { step(dark: MosaicPalette.dangerDark, light: MosaicPalette.dangerLight) }
   /// Icons read at the same weight as their label, not as dimmed glyphs.
   var icon: NSColor { title }
   var accessory: NSColor { title.withAlphaComponent(0.55) }
@@ -1258,8 +1265,9 @@ private final class MosaicContextMenuRowView: NSView {
 
   func apply(surface: MenuSurface) {
     self.surface = surface
-    iconView.contentTintColor = item.isEnabled ? surface.icon : surface.disabled
-    titleLabel.textColor = item.isEnabled ? surface.title : surface.disabled
+    let content = item.isDestructive ? surface.danger : surface.title
+    iconView.contentTintColor = item.isEnabled ? content : surface.disabled
+    titleLabel.textColor = item.isEnabled ? content : surface.disabled
     accessoryView.contentTintColor = surface.accessory
     // A hairline ring keeps light swatches from dissolving into a light plate.
     swatchView.layer?.borderWidth = 1

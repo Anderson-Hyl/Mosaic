@@ -29,6 +29,10 @@ public final class MosaicRootViewController: NSViewController {
   private let terminalSessions = TerminalSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
+  /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
+  /// because the fullscreen presentation lives in its own key window and the
+  /// chord must keep working there.
+  private var shortcutKeyMonitor: Any?
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -77,6 +81,13 @@ public final class MosaicRootViewController: NSViewController {
 
     store.send(.viewAppeared)
 
+    // Local, not view-based: the chord must work from whichever of our
+    // windows is key, including the borderless fullscreen one.
+    shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, self.handleCameraShortcut(event) else { return event }
+      return nil
+    }
+
     // Only the real app serves agents; previews and tests have no business
     // opening sockets.
     @Dependency(\.context) var context
@@ -85,6 +96,47 @@ public final class MosaicRootViewController: NSViewController {
       agentServer.start()
       self.agentServer = agentServer
     }
+  }
+
+  deinit {
+    MainActor.assumeIsolated {
+      if let shortcutKeyMonitor {
+        NSEvent.removeMonitor(shortcutKeyMonitor)
+      }
+    }
+  }
+
+  /// ⌘1–⌘9 with no other modifiers, or nil for anything else.
+  static func cameraShortcutDigit(from event: NSEvent) -> Int? {
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      let characters = event.charactersIgnoringModifiers,
+      characters.count == 1,
+      let digit = Int(characters),
+      (1...9).contains(digit)
+    else { return nil }
+    return digit
+  }
+
+  /// Consumes ⌘-digit when it names a tile in the loaded room and the canvas
+  /// owns the screen — never while a sheet is capturing input, and never for
+  /// somebody else's key window (the context menu panel, for one).
+  private func handleCameraShortcut(_ event: NSEvent) -> Bool {
+    guard let digit = Self.cameraShortcutDigit(from: event) else { return false }
+    guard store.workspaceEditor == nil,
+      store.workspaceRename == nil,
+      store.workspaceDelete == nil,
+      !store.isRoomEditorPresented,
+      !store.isRoomSettingsPresented
+    else { return false }
+    guard let keyWindow = NSApp.keyWindow,
+      keyWindow === view.window || keyWindow.contentView is CanvasWorkspaceNSView
+    else { return false }
+    guard store.canvas.nodes.contains(where: { $0.shortcutDigit == digit }) else {
+      return false
+    }
+    store.send(.canvas(.shortcutTriggered(digit: digit)))
+    return true
   }
 
   private func render(phase: AppFeature.State.Phase, tint: MosaicRGBA) {

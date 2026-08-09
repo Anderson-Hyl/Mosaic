@@ -1,0 +1,207 @@
+import AppKit
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import MosaicComponents
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+/// Campus-style camera shortcuts: a tile carries a room-unique ⌘-digit. On the
+/// canvas the chord jumps the camera to the tile; while a fullscreen
+/// presentation is up it maximizes the tile instead — the camera it would move
+/// is not on screen.
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct TileShortcutTests {
+  private func readyStore() async -> TestStoreOf<AppFeature> {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
+  @Test
+  func assigningADigitIsRoomUnique() async throws {
+    let store = await readyStore()
+    let first = try #require(store.state.canvas.nodes.first?.id)
+    let second = try #require(store.state.canvas.nodes.dropFirst().first?.id)
+
+    await store.send(.canvas(.setTileShortcut(first, digit: 3)))
+    #expect(store.state.canvas.nodes[id: first]?.shortcutDigit == 3)
+
+    // The same digit moves; it never points at two tiles.
+    await store.send(.canvas(.setTileShortcut(second, digit: 3)))
+    #expect(store.state.canvas.nodes[id: second]?.shortcutDigit == 3)
+    #expect(store.state.canvas.nodes[id: first]?.shortcutDigit == nil)
+
+    await store.send(.canvas(.setTileShortcut(second, digit: nil)))
+    #expect(store.state.canvas.nodes[id: second]?.shortcutDigit == nil)
+    await store.finish()
+  }
+
+  @Test
+  func chordJumpsTheCameraOnTheCanvas() async throws {
+    let store = await readyStore()
+    let node = try #require(store.state.canvas.nodes.first)
+
+    await store.send(.canvas(.setTileShortcut(node.id, digit: 2)))
+    await store.send(.canvas(.shortcutTriggered(digit: 2)))
+
+    #expect(store.state.canvas.viewport.center == node.frame.center)
+    #expect(store.state.canvas.selection == [node.id])
+    #expect(store.state.canvas.focusedNodeID == node.id)
+    #expect(
+      store.state.canvas.maximizedNodeID == nil,
+      "on the canvas the chord moves the camera, it does not maximize"
+    )
+    await store.finish()
+  }
+
+  @Test
+  func chordMaximizesTheTileWhileFullscreen() async throws {
+    let store = await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let node = try #require(store.state.canvas.nodes.first)
+    let viewportBefore = store.state.canvas.viewport
+
+    await store.send(.canvas(.setTileShortcut(node.id, digit: 4)))
+    await store.send(.canvas(.toggleRegionMaximized(workspaceID)))
+    try #require(store.state.canvas.isPresentingMaximize)
+
+    await store.send(.canvas(.shortcutTriggered(digit: 4)))
+
+    #expect(store.state.canvas.maximizedNodeID == node.id)
+    #expect(store.state.canvas.focusedNodeID == node.id)
+    #expect(
+      store.state.canvas.viewport == viewportBefore,
+      "fullscreen leaves the canvas camera alone"
+    )
+    await store.finish()
+  }
+
+  @Test
+  func aChordNobodyHoldsDoesNothing() async throws {
+    let store = await readyStore()
+    let before = store.state.canvas
+
+    await store.send(.canvas(.shortcutTriggered(digit: 9)))
+    #expect(store.state.canvas == before)
+    await store.finish()
+  }
+
+  /// The assignment is durable tile data, and undo steps back over it like
+  /// any other edit.
+  @Test
+  func assignmentPersistsAndUndoes() async throws {
+    let store = await readyStore()
+    let nodeID = try #require(store.state.canvas.nodes.first?.id)
+
+    await store.send(.canvas(.setTileShortcut(nodeID, digit: 5)))
+    await store.finish()
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(
+      reloaded.nodes.first { $0.id == nodeID }?.shortcutDigit == 5,
+      "the chord survives a reload"
+    )
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes[id: nodeID]?.shortcutDigit == nil)
+    await store.finish()
+  }
+
+  // MARK: - Settings menu content
+
+  @Test
+  func settingsMenuOffersTheNextFreeDigit() throws {
+    let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      currentDigit: nil,
+      usedDigits: [1, 2, 4]
+    )
+    let item = try #require(entries.compactMap(\.item).first)
+    #expect(item.title == "Add ⌘3", "the lowest free digit is offered")
+    #expect(item.id == "mosaic.shortcut.add.3")
+  }
+
+  @Test
+  func settingsMenuOffersRemovalWhenAssigned() throws {
+    let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      currentDigit: 7,
+      usedDigits: []
+    )
+    let item = try #require(entries.compactMap(\.item).first)
+    #expect(item.title == "Remove ⌘7")
+    #expect(item.id == CanvasWorkspaceViewController.shortcutRemoveItemID)
+    #expect(item.isDestructive, "removal reads in the danger color")
+  }
+
+  @Test
+  func settingsMenuDisablesWhenAllDigitsAreTaken() throws {
+    let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      currentDigit: nil,
+      usedDigits: Set(1...9)
+    )
+    let item = try #require(entries.compactMap(\.item).first)
+    #expect(item.isEnabled == false)
+  }
+
+  // MARK: - Key parsing
+
+  private func keyEvent(
+    characters: String,
+    modifiers: NSEvent.ModifierFlags
+  ) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: modifiers,
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: 0,
+      context: nil,
+      characters: characters,
+      charactersIgnoringModifiers: characters,
+      isARepeat: false,
+      keyCode: 0
+    )!
+  }
+
+  @Test
+  func onlyPlainCommandDigitsParseAsShortcuts() {
+    _ = NSApplication.shared
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: .command)
+      ) == 3
+    )
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [.command, .shift])
+      ) == nil,
+      "extra modifiers are somebody else's chord"
+    )
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [])
+      ) == nil,
+      "a bare digit is typing, not a shortcut"
+    )
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "0", modifiers: .command)
+      ) == nil,
+      "only 1 through 9"
+    )
+  }
+}

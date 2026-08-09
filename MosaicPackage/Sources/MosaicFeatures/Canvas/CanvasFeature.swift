@@ -119,6 +119,14 @@ public struct CanvasFeature {
     /// The close button on a tile's title bar — removes just that tile,
     /// regardless of what else is selected.
     case closeNode(CanvasNodeID)
+    /// Assigns (or, with nil, removes) a tile's ⌘-digit camera shortcut.
+    /// One digit maps to one tile per room, so assigning steals the digit
+    /// from whatever tile held it.
+    case setTileShortcut(CanvasNodeID, digit: Int?)
+    /// ⌘-digit pressed. On the canvas the camera jumps to the tile; while a
+    /// fullscreen presentation is up, the tile is maximized instead — the
+    /// camera it would move is not on screen.
+    case shortcutTriggered(digit: Int)
   }
 
   @Dependency(\.uuid) var uuid
@@ -331,6 +339,35 @@ public struct CanvasFeature {
         state.selection.remove(id)
         if state.focusedNodeID == id { state.focusedNodeID = nil }
         if state.maximizedNodeID == id { state.maximizedNodeID = nil }
+        return .none
+
+      case let .setTileShortcut(id, digit):
+        guard state.nodes[id: id] != nil else { return .none }
+        if let digit {
+          // One digit, one tile: the previous holder loses it silently.
+          for node in state.nodes where node.shortcutDigit == digit && node.id != id {
+            state.nodes[id: node.id]?.shortcutDigit = nil
+          }
+        }
+        state.nodes[id: id]?.shortcutDigit = digit
+        return .none
+
+      case let .shortcutTriggered(digit):
+        guard let node = state.nodes.first(where: { $0.shortcutDigit == digit }) else {
+          return .none
+        }
+        // Either way the tile becomes the one being used — same as clicking it.
+        state.selection = [node.id]
+        state.focusedNodeID = node.id
+        if state.isPresentingMaximize {
+          state.maximizedNodeID = node.id
+        } else {
+          state.viewport = CanvasViewport(
+            center: node.frame.center,
+            zoom: state.viewport.zoom
+          )
+          .clamped()
+        }
         return .none
       }
     }

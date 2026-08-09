@@ -151,6 +151,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var width: Double = 220
   public var height: Double = 140
   public var zIndex: Int = 0
+  /// Room-unique ⌘-digit camera shortcut (1–9), or nil.
+  public var shortcutDigit: Int?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -166,6 +168,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     width: Double = 220,
     height: Double = 140,
     zIndex: Int = 0,
+    shortcutDigit: Int? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -180,6 +183,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     self.width = width
     self.height = height
     self.zIndex = zIndex
+    self.shortcutDigit = shortcutDigit
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -207,7 +211,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       kind: kind,
       title: title,
       frame: frame,
-      content: content
+      content: content,
+      shortcutDigit: shortcutDigit
     )
   }
 
@@ -231,6 +236,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       width: node.frame.size.width,
       height: node.frame.size.height,
       zIndex: zIndex,
+      shortcutDigit: node.shortcutDigit,
       createdAt: createdAt,
       updatedAt: updatedAt
     )

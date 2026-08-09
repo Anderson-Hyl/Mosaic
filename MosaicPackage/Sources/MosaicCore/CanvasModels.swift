@@ -34,19 +34,25 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// Plain text body. Deliberately not an archived attributed string: tile
   /// content has to stay legible to the data-layer agent surface.
   public var content: String
+  /// The ⌘-digit camera shortcut assigned to this tile (1–9), or nil. Unique
+  /// within a room: pressing ⌘N jumps the camera to this tile, or maximizes
+  /// it when a fullscreen presentation is already up.
+  public var shortcutDigit: Int?
 
   public init(
     id: CanvasNodeID = CanvasNodeID(),
     kind: CanvasNodeKind = .placeholder,
     title: String,
     frame: CanvasRect,
-    content: String = ""
+    content: String = "",
+    shortcutDigit: Int? = nil
   ) {
     self.id = id
     self.kind = kind
     self.title = title
     self.frame = frame
     self.content = content
+    self.shortcutDigit = shortcutDigit
   }
 }
 

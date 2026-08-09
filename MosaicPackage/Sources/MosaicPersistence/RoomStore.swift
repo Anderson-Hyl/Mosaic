@@ -146,6 +146,7 @@ public enum RoomStore {
           tile.frame = node.frame
           tile.workspaceID = owner
           tile.zIndex = index
+          tile.shortcutDigit = node.shortcutDigit
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)
         } else {

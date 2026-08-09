@@ -52,6 +52,34 @@ Room
 
 ---
 
+## Tile camera shortcuts (Claude Code, 2026-08-09) · Campus's tile-settings chord
+
+196 tests pass. Room-scoped ⌘1–⌘9 chords that jump to a tile.
+
+- **Data.** `CanvasNode.shortcutDigit: Int?` ↔ `Tile.shortcutDigit` via a
+  **new v2 migration** (`ALTER TABLE`), deliberately *not* an edit to v1 —
+  appending migrates in place, so DEBUG's `eraseDatabaseOnSchemaChange` does
+  not wipe local rooms. Room-scoped by construction: tiles belong to rooms.
+- **Feature.** `CanvasFeature.setTileShortcut(id, digit:)` (assigning steals
+  the digit from its previous holder — one chord, one tile per room; nil
+  removes) and `shortcutTriggered(digit:)`: selects + focuses the tile, then
+  centers the camera on it at the current zoom — or, while any fullscreen
+  presentation is up, maximizes the tile instead (the canvas camera is not on
+  screen). Both persist; assignment is undoable.
+- **UI.** Tile title bars (note + terminal) gained a gear `TileTitleBarButton`
+  (settings) ahead of maximize/close, plus a quiet `⌘N` badge so the chord is
+  discoverable. The gear opens a `MosaicContextMenu` ("Camera shortcut" —
+  "Add ⌘N" for the lowest free digit / "Remove ⌘N"), anchored at
+  `NSApp.currentEvent`. Plumbing: content view `onRequestSettings` → factory
+  `onNodeSettingsRequested` → `CanvasSceneCallbacks.nodeSettingsRequested` →
+  `CanvasWorkspaceViewController.presentTileSettingsMenu`.
+- **Keys.** `MosaicRootViewController` installs a local `keyDown` monitor
+  (not `performKeyEquivalent` — the fullscreen presentation lives in its own
+  key window and the chord must work there). Guards: exactly ⌘+digit, no
+  sheet up, key window is ours (main or the `CanvasWorkspaceNSView`
+  fullscreen window — the context-menu panel is not), and the digit is
+  actually assigned; otherwise the event passes through untouched.
+
 ## UI pass 4 (Claude Code, 2026-08-09) · room-switch save loss, resize scaling, undo card, selection border
 
 Second batch of the day (187 tests pass).
