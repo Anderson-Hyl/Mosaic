@@ -27,6 +27,15 @@ public enum NodeRenderTier: Equatable, Sendable {
 }
 
 public struct CanvasNode: Equatable, Identifiable, Sendable {
+  /// The digits a camera shortcut can use — the chord is ⌘ plus one key, so
+  /// ⌘0 is out and there are nine of them. Every producer of a shortcut (the
+  /// tile settings menu, the key monitor, the agent surface) validates here.
+  public static let shortcutDigits: ClosedRange<Int> = 1...9
+
+  /// Smallest a tile may be dragged, scaled or set to. Below this a title bar
+  /// and its buttons stop fitting.
+  public static let minimumSize = CanvasSize(width: 120, height: 80)
+
   public var id: CanvasNodeID
   public var kind: CanvasNodeKind
   public var title: String

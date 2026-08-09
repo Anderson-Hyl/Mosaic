@@ -75,6 +75,33 @@ public struct CanvasRect: Equatable, Hashable, Sendable {
     )
   }
 
+  /// This rectangle re-expressed against a container that moved or resized —
+  /// how a tile follows the workspace region holding it.
+  ///
+  /// Positions scale toward the container's origin and sizes scale with it, so
+  /// a region keeps wrapping what it held instead of shrinking out from under
+  /// its tiles and stranding them outside. The clamp to `minimumSize` can break
+  /// strict proportionality; membership still holds for any real region, since
+  /// centers scale toward the fixed origin.
+  public func mapped(
+    from source: CanvasRect,
+    to target: CanvasRect,
+    minimumSize: CanvasSize
+  ) -> CanvasRect {
+    // A container with no area has no scale to speak of; follow the move.
+    guard source.width > 0, source.height > 0 else {
+      return offset(by: CanvasPoint(x: target.minX - source.minX, y: target.minY - source.minY))
+    }
+    let scaleX = target.width / source.width
+    let scaleY = target.height / source.height
+    return CanvasRect(
+      x: target.minX + (minX - source.minX) * scaleX,
+      y: target.minY + (minY - source.minY) * scaleY,
+      width: max(minimumSize.width, width * scaleX),
+      height: max(minimumSize.height, height * scaleY)
+    )
+  }
+
   public func offset(by delta: CanvasPoint) -> CanvasRect {
     CanvasRect(origin: origin.offset(by: delta), size: size)
   }

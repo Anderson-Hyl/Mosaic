@@ -113,7 +113,7 @@ public final class MosaicRootViewController: NSViewController {
       let characters = event.charactersIgnoringModifiers,
       characters.count == 1,
       let digit = Int(characters),
-      (1...9).contains(digit)
+      CanvasNode.shortcutDigits.contains(digit)
     else { return nil }
     return digit
   }

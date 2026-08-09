@@ -82,7 +82,7 @@ public final class InfiniteCanvasNSView: NSView {
   private var resizeStartWorldPoint: CanvasPoint?
   /// Bottom-right grab area, in world units so it scales with the tile.
   private let resizeHandleSize: Double = 16
-  private let minimumNodeSize = CanvasSize(width: 120, height: 80)
+  private let minimumNodeSize = CanvasNode.minimumSize
 
   /// View-level hooks for sibling chrome inside `CanvasWorkspaceNSView` —
   /// deliberately not part of `callbacks`, which belong to the feature layer.
@@ -690,18 +690,14 @@ public final class InfiniteCanvasNSView: NSView {
       snapshot.workspaces[index].frame = resized
       // The tiles inside scale with the rectangle — the workspace keeps
       // wrapping what it held, instead of shrinking out from under it and
-      // stranding tiles outside. The clamp to the tile minimum can break
-      // strict proportionality; membership still holds for any real region,
-      // since centers scale toward the fixed origin.
-      let scaleX = resized.width / start.width
-      let scaleY = resized.height / start.height
+      // stranding tiles outside. Same rule the agent surface applies when it
+      // resizes a region, so a drag and a tool land in the same place.
       for (nodeID, startFrame) in regionDragTileFrames {
         guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
-        snapshot.nodes[nodeIndex].frame = CanvasRect(
-          x: start.minX + (startFrame.minX - start.minX) * scaleX,
-          y: start.minY + (startFrame.minY - start.minY) * scaleY,
-          width: max(minimumNodeSize.width, startFrame.width * scaleX),
-          height: max(minimumNodeSize.height, startFrame.height * scaleY)
+        snapshot.nodes[nodeIndex].frame = startFrame.mapped(
+          from: start,
+          to: resized,
+          minimumSize: minimumNodeSize
         )
       }
       rebuildSpatialIndex()

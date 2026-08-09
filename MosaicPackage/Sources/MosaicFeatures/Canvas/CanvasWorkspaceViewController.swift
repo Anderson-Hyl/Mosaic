@@ -497,7 +497,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           )
         )
       )
-    } else if let free = (1...9).first(where: { !usedDigits.contains($0) }) {
+    } else if let free = CanvasNode.shortcutDigits.first(where: { !usedDigits.contains($0) }) {
       entries.append(
         .item(
           MosaicContextMenuItem(
