@@ -128,18 +128,29 @@ extension RoomStore {
 
   /// Adds a room with one empty workspace, since a room without one has nothing
   /// to show.
+  ///
+  /// - Parameters:
+  ///   - id, workspaceID: pass them to name what is created up front — the MCP
+  ///     surface does, so a tool can report ids without a round-trip.
+  ///   - frame: where the first workspace sits on the new room's canvas.
+  ///     Defaults to a placed region on the origin, which is where the default
+  ///     viewport looks: a zero frame would leave the room's only workspace in
+  ///     the tree but *invisible* on its canvas.
   public static func createRoom(
+    id: UUID? = nil,
+    workspaceID: UUID? = nil,
     name: String,
     workspaceName: String = "Workspace",
-    directoryPath: String? = nil
+    directoryPath: String? = nil,
+    frame: CanvasRect = Self.defaultRoomWorkspaceFrame
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
-      let roomID = uuid()
-      let workspaceID = uuid()
+      let roomID = id ?? uuid()
+      let workspaceID = workspaceID ?? uuid()
       try db.seed {
         Room(
           id: roomID,
@@ -154,6 +165,10 @@ extension RoomStore {
           roomID: roomID,
           name: workspaceName,
           directoryPath: directoryPath,
+          originX: frame.origin.x,
+          originY: frame.origin.y,
+          width: frame.width,
+          height: frame.height,
           createdAt: now,
           updatedAt: now
         )
@@ -161,6 +176,15 @@ extension RoomStore {
       return try readOutline(db: db)
     }
   }
+
+  /// A new room's first workspace: the standard region size, centered on the
+  /// origin — where `CanvasViewport.default` is already looking.
+  public static let defaultRoomWorkspaceFrame = CanvasRect(
+    x: -320,
+    y: -210,
+    width: 640,
+    height: 420
+  )
 
   /// - Parameters:
   ///   - id: pass one to name the workspace up front — the MCP surface does,
