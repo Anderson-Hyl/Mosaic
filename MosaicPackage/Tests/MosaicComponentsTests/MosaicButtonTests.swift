@@ -137,4 +137,18 @@ struct MosaicButtonTests {
     button.title = "Delete"
     #expect(button.accessibilityLabel() == "Delete")
   }
+
+  /// An icon-only button gets pinned to compact squares (the sidebar's 28pt
+  /// `+`); demanding the full text padding there once crushed the glyph
+  /// invisible while the hover fill stayed, leaving an empty rectangle.
+  @Test func iconOnlyButtonFitsACompactSquare() {
+    let iconOnly = MosaicButton(title: "", systemImage: "plus", style: .plain)
+    let labeled = MosaicButton(title: "Add", systemImage: "plus", style: .plain)
+
+    #expect(
+      iconOnly.intrinsicContentSize.width <= 28,
+      "got \(iconOnly.intrinsicContentSize.width)pt — the 28pt square would clip it"
+    )
+    #expect(iconOnly.intrinsicContentSize.width < labeled.intrinsicContentSize.width)
+  }
 }

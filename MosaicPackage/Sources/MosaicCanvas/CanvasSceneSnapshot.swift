@@ -8,6 +8,12 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   public var viewport: CanvasViewport
   public var selection: Set<CanvasNodeID>
   public var focusedNodeID: CanvasNodeID?
+  /// The one tile presented fullscreen, filling the canvas viewport.
+  public var maximizedNodeID: CanvasNodeID?
+  /// The workspace region presented fullscreen, its tiles reprojected to fill
+  /// the viewport. Like `maximizedNodeID` this is a way of *looking at* the
+  /// workspace, never a change to its canvas geometry.
+  public var maximizedRegionID: UUID?
   public var backgroundStyle: CanvasBackgroundStyle
 
   public init(
@@ -16,6 +22,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     viewport: CanvasViewport = .default,
     selection: Set<CanvasNodeID> = [],
     focusedNodeID: CanvasNodeID? = nil,
+    maximizedNodeID: CanvasNodeID? = nil,
+    maximizedRegionID: UUID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid
   ) {
     self.workspaces = workspaces
@@ -23,11 +31,33 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.viewport = viewport
     self.selection = selection
     self.focusedNodeID = focusedNodeID
+    self.maximizedNodeID = maximizedNodeID
+    self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
   }
 
   public func node(id: CanvasNodeID) -> CanvasNode? {
     nodes.first { $0.id == id }
+  }
+
+  /// The tile to present fullscreen, if the id still resolves to one.
+  public var maximizedNode: CanvasNode? {
+    guard let maximizedNodeID else { return nil }
+    return nodes.first { $0.id == maximizedNodeID }
+  }
+
+  /// The region to present fullscreen. An unplaced region (zero frame) has
+  /// nothing to show, so a lingering id simply resolves to nothing.
+  public var maximizedRegion: CanvasWorkspaceRegion? {
+    guard let maximizedRegionID else { return nil }
+    return workspaces.first {
+      $0.id == maximizedRegionID && $0.frame.width > 0 && $0.frame.height > 0
+    }
+  }
+
+  /// True while a tile or a region takes over the viewport.
+  public var isPresentingMaximize: Bool {
+    maximizedNode != nil || maximizedRegion != nil
   }
 }
 
@@ -57,8 +87,36 @@ public struct CanvasSceneCallbacks: Sendable {
   public var deleteSelectionRequested: @MainActor @Sendable () -> Void
   /// Draw order changed because a tile was brought to the front.
   public var nodesReordered: @MainActor @Sendable ([CanvasNodeID]) -> Void
-  /// Draw order changed because a region was brought to the front.
-  public var regionsReordered: @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void
+  /// The maximize button on a tile's title bar.
+  public var maximizeToggleRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// The close button on a tile's title bar.
+  public var closeNodeRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// The maximize button on a region's title strip, or the header's exit
+  /// button while that region is fullscreen. Toggles, like a tile's.
+  public var regionMaximizeToggleRequested: @MainActor @Sendable (UUID) -> Void
+  /// The layout button on a region's title strip (canvas or fullscreen
+  /// header): quick access to just the layout picker, anchored at the click.
+  public var regionLayoutMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void
+  /// Esc with nothing focused, or the floating canvas preview — leave
+  /// fullscreen entirely, whatever level it is at.
+  public var exitMaximizedRequested: @MainActor @Sendable () -> Void
+  /// A region was moved, resized, or brought to the front.
+  public var regionsChanged: @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void
+  /// A region was clicked — anywhere inside it, not just the title strip.
+  /// Distinct from `regionsChanged`: this is "make it the active workspace,"
+  /// which the sidebar reflects, not a geometry edit. Nil means the click
+  /// landed on open canvas, which releases the active workspace.
+  public var regionSelected: @MainActor @Sendable (UUID?) -> Void
+  /// The canvas view's size changed. The feature layer keeps it so camera
+  /// moves that must *fit* something (a workspace) can compute a zoom.
+  public var viewSizeChanged: @MainActor @Sendable (CanvasSize) -> Void
+  /// The close button on a region's title strip. Closing destroys a
+  /// workspace, so it is a *request* — the app confirms before anything
+  /// happens, and decides what becomes of the tiles inside.
+  public var regionCloseRequested: @MainActor @Sendable (UUID) -> Void
+  /// A ⌘-drag marquee finished over this world rect: the user sketched a new
+  /// workspace and the app should offer the creation sheet for it.
+  public var workspaceDraftRequested: @MainActor @Sendable (CanvasRect) -> Void
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -71,11 +129,29 @@ public struct CanvasSceneCallbacks: Sendable {
     nodeContentChanged: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
     deleteSelectionRequested: @escaping @MainActor @Sendable () -> Void = {},
     nodesReordered: @escaping @MainActor @Sendable ([CanvasNodeID]) -> Void = { _ in },
-    regionsReordered: @escaping @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void = { _ in }
+    regionsChanged: @escaping @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void = { _ in },
+    regionSelected: @escaping @MainActor @Sendable (UUID?) -> Void = { _ in },
+    viewSizeChanged: @escaping @MainActor @Sendable (CanvasSize) -> Void = { _ in },
+    regionCloseRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+    workspaceDraftRequested: @escaping @MainActor @Sendable (CanvasRect) -> Void = { _ in },
+    maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+    regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
+    exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {}
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
     self.nodesReordered = nodesReordered
-    self.regionsReordered = regionsReordered
+    self.regionsChanged = regionsChanged
+    self.regionSelected = regionSelected
+    self.viewSizeChanged = viewSizeChanged
+    self.regionCloseRequested = regionCloseRequested
+    self.workspaceDraftRequested = workspaceDraftRequested
+    self.maximizeToggleRequested = maximizeToggleRequested
+    self.closeNodeRequested = closeNodeRequested
+    self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
+    self.regionLayoutMenuRequested = regionLayoutMenuRequested
+    self.exitMaximizedRequested = exitMaximizedRequested
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved

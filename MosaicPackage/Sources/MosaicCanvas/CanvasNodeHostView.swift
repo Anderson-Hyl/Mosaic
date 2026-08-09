@@ -82,6 +82,22 @@ final class CanvasNodeHostView: NSView {
     contentView.layer?.contentsScale = backing * max(1, zoom)
   }
 
+  /// AppKit hit-testing walks view *frames* and knows nothing of the layer
+  /// transform that scales the content — the content is laid out in world
+  /// units and drawn at `zoom`. Without this mapping, every rect the content
+  /// reasons about (title strip, buttons, carve-outs) is misaligned whenever
+  /// the canvas is not at zoom 1, which made tile buttons dead on a zoomed
+  /// canvas while working fullscreen.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let contentView, zoom > 0 else { return super.hitTest(point) }
+    let local = convert(point, from: superview)
+    guard bounds.contains(local) else { return nil }
+    let scaled = NSPoint(x: local.x / zoom, y: local.y / zoom)
+    // Content that declines the point (a title strip, a resize corner) still
+    // resolves to this host, so the event bubbles to the canvas as before.
+    return contentView.hitTest(scaled) ?? self
+  }
+
   /// Forward right-clicks to the canvas so context menus work over tiles too.
   /// AppKit does not bubble mouse events to the superview automatically.
   override func rightMouseDown(with event: NSEvent) {

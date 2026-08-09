@@ -31,6 +31,7 @@ public final class MosaicButton: NSControl {
     didSet {
       titleLabel.stringValue = title
       setAccessibilityLabel(title)
+      applyContentLayout()
       invalidateIntrinsicContentSize()
     }
   }
@@ -39,6 +40,7 @@ public final class MosaicButton: NSControl {
     didSet {
       guard systemImage != oldValue else { return }
       applySymbol()
+      applyContentLayout()
       invalidateIntrinsicContentSize()
     }
   }
@@ -55,8 +57,15 @@ public final class MosaicButton: NSControl {
   private var isHovered = false
   private var isPressed = false
   private var heightConstraint: NSLayoutConstraint?
+  private var leadingPaddingConstraint: NSLayoutConstraint?
+  private var trailingPaddingConstraint: NSLayoutConstraint?
 
-  private let horizontalPadding: CGFloat = 12
+  /// An icon-only button is typically pinned to a compact square (the sidebar's
+  /// 28pt `+`); demanding the full text padding there leaves the icon no room
+  /// and AutoLayout crushes it invisible.
+  private var horizontalPadding: CGFloat {
+    title.isEmpty && systemImage != nil ? 6 : 12
+  }
 
   public init(
     title: String,
@@ -98,18 +107,22 @@ public final class MosaicButton: NSControl {
 
     let height = heightAnchor.constraint(equalToConstant: theme.controlHeight)
     heightConstraint = height
+    let leadingPadding = stack.leadingAnchor.constraint(
+      greaterThanOrEqualTo: leadingAnchor,
+      constant: horizontalPadding
+    )
+    let trailingPadding = stack.trailingAnchor.constraint(
+      lessThanOrEqualTo: trailingAnchor,
+      constant: -horizontalPadding
+    )
+    leadingPaddingConstraint = leadingPadding
+    trailingPaddingConstraint = trailingPadding
     NSLayoutConstraint.activate([
       height,
       stack.centerXAnchor.constraint(equalTo: centerXAnchor),
       stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-      stack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: leadingAnchor,
-        constant: horizontalPadding
-      ),
-      stack.trailingAnchor.constraint(
-        lessThanOrEqualTo: trailingAnchor,
-        constant: -horizontalPadding
-      ),
+      leadingPadding,
+      trailingPadding,
     ])
 
     addTrackingArea(
@@ -123,7 +136,16 @@ public final class MosaicButton: NSControl {
 
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    applyContentLayout()
     applyTheme()
+  }
+
+  /// A hidden arranged view drops out of the stack, so an icon-only button
+  /// centers its glyph rather than the glyph plus an empty label's spacing.
+  private func applyContentLayout() {
+    titleLabel.isHidden = title.isEmpty
+    leadingPaddingConstraint?.constant = horizontalPadding
+    trailingPaddingConstraint?.constant = -horizontalPadding
   }
 
   private func applySymbol() {

@@ -52,6 +52,148 @@ Room
 
 ---
 
+## UI pass 3 (Claude Code, 2026-08-09) · sidebar rows, menu width, icon button, sidebar toggle
+
+Five owner-reported UI issues, all landed and test-covered (179 tests pass).
+
+- **Free tiles are listed, not counted.** `RoomOutline.freeTiles`
+  (`FreeTileOutline`: id, title, kind) replaces the stored `freeTileCount`
+  (now computed); `readOutline` lists them in `zIndex` order and
+  `outlineWithLiveCounts` rebuilds the list live from canvas geometry. The
+  sidebar shows one row per free tile with its kind's glyph, as a new
+  non-selectable `.info` outline kind (`SidebarID.tile`) — a listing, not a
+  destination.
+- **Sidebar refresh bug.** `MosaicOutlineView` reloaded before rebuilding its
+  item cache, so the data source re-registered rows for items that no longer
+  existed — deleting a middle row left a blank one. The cache is now rebuilt
+  *before* `reloadData()`; regression test drives the real `NSOutlineView`.
+- **Menu labels truncated.** `fittingWidth` only reserved the accessory
+  column for rows that had an accessory, but the row layout always reserves
+  it (a hidden accessory view keeps its constraints) — accessory-less labels
+  like "New Workspace" clipped. The width now always grants the column.
+- **Invisible sidebar `+` icon.** `MosaicButton` demanded 12pt padding per
+  side; inside the sidebar's fixed 28pt width that left 4pt for the glyph and
+  AutoLayout crushed it (hover fill survived → the empty rectangle). Icon-only
+  buttons (empty title + symbol) now use 6pt padding and hide the empty label.
+- **Sidebar toggle on the canvas.** New top-left `CanvasIconButton` pill
+  (`sidebar.leading`, before the chrome pill, same plate as the room pill)
+  toggles the sidebar: `CanvasWorkspaceNSView.onToggleSidebar` →
+  `CanvasWorkspaceViewController` → `MosaicRootViewController.
+  toggleMosaicSidebar` (already reachable via View ▸ Toggle Sidebar, ⌃⌘S).
+  Hidden while fullscreen, like the rest of the canvas chrome.
+
+## UI pass 2 (Claude Code, 2026-08-09) · minimap, room, marquee, delete, undo
+
+Second owner-reported batch, all landed (176 tests pass; the two PTY exit
+tests are marked known-intermittent under *parallel* test load — `forkpty`
+from a many-threaded test runner can deadlock the child pre-exec; they run
+green with `--no-parallel` and in the app).
+
+- **Create snaps into layouts.** `CanvasFeature.createTile` drops the new
+  tile into a free slot when the point lands in a laid-out region — fixes
+  "create in a fullscreen workspace appears outside the arrangement".
+- **Chrome yields to the canvas.** Clicking the canvas floor (outside every
+  region) collapses the chrome card (`InfiniteCanvasNSView.onCanvasFloorClick`
+  — a view-level hook, not a feature callback).
+- **No selection border on workspaces.** The active region's only cue is its
+  title band at full alpha (1.0 vs 0.85); Campus draws no border and the
+  user's chosen color stays the loudest thing. Tiles keep the accent border.
+- **One way out of a fullscreen tile.** The header no longer shows its own
+  exit button in tile mode (`showsExit: false`) — the tile's Restore button
+  sits directly below it and doubled up.
+- **Room pill + settings sheet.** Top-right pill (room name + gear) opens
+  `RoomSettingsViewController` (name + directory, Browse) →
+  `RoomStore.updateRoom`. Members/sharing from the Campus reference is
+  server territory, deliberately absent.
+- **Minimap.** `CanvasMinimapView`, bottom-right: workspaces as blocks of
+  their accent (band sliver on top), tiles as marks, the viewport as a
+  clamped outline. Follows mid-pan frames via
+  `InfiniteCanvasNSView.onSceneUpdated`; hidden while fullscreen (the return
+  thumbnail lives in that corner).
+- **⌘-drag sketches a workspace.** The long-dead `marqueeLayer` finally
+  works: ⌘-drag draws the rect, release opens the new-workspace sheet with
+  that frame (`workspaceDraftRequested` → `WorkspaceEditorTarget.frame`);
+  tiny drags dissolve, small ones grow to the 240×180 minimum. ⌘-drag no
+  longer pans (space-drag still does). Contained tiles join geometrically.
+- **Close = confirmed delete.** The region close button only *asks*
+  (`regionCloseRequested`); `WorkspaceDeleteViewController` (Telegram-style
+  sheet) confirms, with an "also delete N tiles" checkbox. Confirming
+  deletes the workspace row (`RoomStore.deleteWorkspace`), optionally the
+  tiles (terminal sessions closed at the root controller). This also kills
+  the ghost-buttons bug — the region is actually gone, and empty-frame
+  regions no longer hit-test.
+- **Undo/redo.** `AppFeature` keeps a 50-deep memento stack of the durable
+  canvas structure (nodes + workspaces), captured by a Reduce that runs
+  *before* the canvas child on undoable edits (move, create, delete, close,
+  reorder, region edits, layout, accent, rename, workspace delete — never
+  loads: `regionsLoaded` exists precisely to stay out of history).
+  ⌘Z/⇧⌘Z arrive via `MosaicRootViewController.undo/redo(_:)`; an active
+  NSTextView keeps its own typing undo. Each restore is written through —
+  `persistCanvas` now re-creates missing workspace rows, so undoing a
+  workspace deletion is durable. Restores never move the camera.
+- **Sidebar shows free tiles.** Per-room "Free tiles" row
+  (`RoomOutline.freeTileCount`, live geometric count in
+  `outlineWithLiveCounts`), shown only when non-zero. `RoomOutline.tileCount`
+  now includes free tiles.
+- **Two real bugs found by the new tests:** `loadOrCreateActiveRoom` used to
+  *re-seed the demo over the user's data* when `Room.activeWorkspaceID`
+  dangled (exactly what deleting the active workspace produces) — it now
+  falls back to any workspace and backfills a bare one if none remain. And
+  `persistCanvas` required an active workspace id it never used — saving is
+  per-room now, so deletion/deselection/undo still persist.
+- The note text menu test no longer asserts the Font submenu — AppKit
+  includes it based on process-level font-panel state that varies between
+  runs; the view still opts in via `usesFontPanel = true`.
+
+## UI pass (Claude Code, 2026-08-08) · chrome, regions, maximize, colors
+
+Ten owner-reported UI issues, all landed and test-covered (161 tests pass).
+
+- **Canvas chrome collapses.** `CanvasChromeView` is now a small pill
+  (controls glyph + zoom %) by default; clicking expands the full card, a
+  chevron collapses it back. The chrome no longer reserves a 260pt column.
+- **Workspace activation = using it.** Clicking anywhere inside a region
+  (body, not just title strip) makes it the active workspace; clicking open
+  canvas *deselects* (`regionSelected` is now `UUID?`, nil = release focus →
+  `AppFeature.workspaceDeselected`).
+- **Camera rules.** `workspaceSelected` carries a `source`:
+  `.canvas` activates in place (fixes the "sudden zoom" when clicking another
+  workspace's gear), `.sidebar` navigates — centers *and fits* the region
+  (`focusRegion(_, fit:)`). Fit zoom needs the view size, so the canvas
+  reports it via the new `viewSizeChanged` callback into
+  `CanvasFeature.State.viewSize`; fit is padded 48 world-units and capped at
+  1.5× (`CanvasFeature.fitZoom`). "Fit workspace" is also in the region's
+  context menu.
+- **Workspace summary + rename.** `Workspace.summary` column (and
+  `CanvasWorkspaceRegion.summary`); "Rename workspace…" in the region menu
+  opens `WorkspaceRenameViewController` (name + description sheet) →
+  `RoomStore.renameWorkspace(workspaceID:name:summary:)`.
+- **Maximized tile gets the header.** A fullscreen tile now sits below the
+  same 38pt header a fullscreen region uses; it names the containing
+  workspace (name · summary · path, geometric membership) and offers only
+  the way out. Region header also shows the summary now.
+- **Bigger buttons at window scale.** `TileTitleBarButton.setProminent` +
+  24pt sizing on maximized tiles and in the header (18pt on canvas tiles).
+- **Workspace title-strip colors.** `WorkspaceAccent` (blue = brand tint,
+  teal, orange, green, pink, red — Campus's six with purple swapped for our
+  blue), persisted in `Workspace.accentRaw`. The region's title strip is a
+  solid band of it (white label/glyphs), plate fill/stroke follow it, and a
+  "Color" submenu with round swatches (`MosaicContextMenuItem.swatch`) picks
+  it. Colors are deliberately absolute — same in light and dark.
+- **Main menu exists now** (`MosaicApplication.buildMainMenu`): App/Edit/
+  View/Window. Edit gives notes and terminals ⌘C/⌘V/⌘A; View → "Toggle
+  Sidebar" ⌃⌘S hits `MosaicRootViewController.toggleMosaicSidebar` — NOT
+  `toggleSidebar(_:)`, which only works on sidebar-*behavior* split items,
+  and ours is a plain item on purpose.
+- **Snapshot dumps:** `MOSAIC_DUMP_MAXIMIZE=<dir> swift test --filter
+  MaximizeSnapshotDump` renders colored regions + the color submenu and a
+  maximized tile with header, dark and light (same pattern as
+  `MenuSnapshotDump`).
+
+Schema note: `workspaces` gained `summary` and `accentRaw` — the v1 migration
+was edited in place, so DEBUG's `eraseDatabaseOnSchemaChange` wipes and
+re-seeds the local DB on next launch.
+
 ## RESOLVED (Claude Code, 2026-08-07) · RIGHT-CLICK CONTEXT MENU
 
 **Root cause:** `MosaicContextMenuView.init` unconditionally activated constraints

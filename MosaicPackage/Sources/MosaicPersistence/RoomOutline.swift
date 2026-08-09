@@ -27,21 +27,43 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
   }
 }
 
-/// One room and its workspaces. Tiles are counted, never listed — the sidebar
-/// tree stops at the workspace level.
+/// One tile outside every workspace, as the sidebar lists it: free tiles get a
+/// row each, unlike workspace tiles, which are only counted.
+public struct FreeTileOutline: Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var title: String
+  public var kind: CanvasNodeKind
+
+  public init(id: UUID, title: String, kind: CanvasNodeKind) {
+    self.id = id
+    self.title = title
+    self.kind = kind
+  }
+}
+
+/// One room and its workspaces. Workspace tiles are counted, never listed —
+/// the tree stops at the workspace level. Free tiles have no workspace row to
+/// be counted on, so they are listed instead.
 public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var id: UUID
   public var name: String
   public var workspaces: [WorkspaceOutline]
+  /// Tiles on this room's canvas that sit outside every workspace.
+  public var freeTiles: [FreeTileOutline]
 
-  public init(id: UUID, name: String, workspaces: [WorkspaceOutline]) {
+  public init(id: UUID, name: String, workspaces: [WorkspaceOutline], freeTiles: [FreeTileOutline] = []) {
     self.id = id
     self.name = name
     self.workspaces = workspaces
+    self.freeTiles = freeTiles
+  }
+
+  public var freeTileCount: Int {
+    freeTiles.count
   }
 
   public var tileCount: Int {
-    workspaces.reduce(0) { $0 + $1.tileCount }
+    workspaces.reduce(freeTileCount) { $0 + $1.tileCount }
   }
 }
 
@@ -203,9 +225,11 @@ extension RoomStore {
     }
   }
 
+  /// - Parameter summary: pass nil to leave the description untouched.
   public static func renameWorkspace(
     workspaceID: UUID,
-    name: String
+    name: String,
+    summary: String? = nil
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
@@ -214,8 +238,49 @@ extension RoomStore {
         return try readOutline(db: db)
       }
       workspace.name = name
+      if let summary {
+        workspace.summary = summary
+      }
       workspace.updatedAt = now
       try Workspace.upsert { workspace }.execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
+  /// Deletes a workspace, and optionally the tiles that were inside it. The
+  /// tile list is decided by the caller from live canvas geometry — membership
+  /// is geometric, and the database's cached `workspaceID` may lag a drag.
+  public static func deleteWorkspace(
+    workspaceID: UUID,
+    deletingTiles tileIDs: [UUID] = []
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.write { db in
+      try Workspace.find(workspaceID).delete().execute(db)
+      for tileID in tileIDs {
+        try Tile.find(tileID).delete().execute(db)
+      }
+      return try readOutline(db: db)
+    }
+  }
+
+  /// Renames the room and rebinds its project folder — the fallback directory
+  /// free tiles inherit.
+  public static func updateRoom(
+    roomID: UUID,
+    name: String,
+    directoryPath: String?
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      room.name = name
+      room.directoryPath = directoryPath
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
       return try readOutline(db: db)
     }
   }
@@ -225,13 +290,20 @@ extension RoomStore {
   static func readOutline(db: Database) throws -> [RoomOutline] {
     let rooms = try Room.order(by: \.createdAt).fetchAll(db)
     let workspaces = try Workspace.order(by: \.createdAt).fetchAll(db)
-    // One pass over the tile ids rather than a count query per workspace.
-    // Free tiles have no workspace and are simply not counted anywhere.
-    let tiles = try Tile.fetchAll(db)
+    // One pass over the tiles rather than a query per workspace. A tile with
+    // no workspace is free; it is listed on its room instead of counted.
+    // Ordered like the canvas draws, so the sidebar list is stable.
+    let tiles = try Tile.order(by: \.zIndex).fetchAll(db)
     var counts: [UUID: Int] = [:]
+    var freeTiles: [UUID: [FreeTileOutline]] = [:]
     for tile in tiles {
-      guard let workspaceID = tile.workspaceID else { continue }
-      counts[workspaceID, default: 0] += 1
+      if let workspaceID = tile.workspaceID {
+        counts[workspaceID, default: 0] += 1
+      } else {
+        freeTiles[tile.roomID, default: []].append(
+          FreeTileOutline(id: tile.id, title: tile.title, kind: tile.kind)
+        )
+      }
     }
 
     return rooms.map { room in
@@ -248,7 +320,8 @@ extension RoomStore {
               directoryPath: workspace.directoryPath,
               tileCount: counts[workspace.id] ?? 0
             )
-          }
+          },
+        freeTiles: freeTiles[room.id] ?? []
       )
     }
   }

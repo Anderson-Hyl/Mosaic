@@ -64,6 +64,90 @@ struct SidebarTests {
     #expect(workspace.children.isEmpty, "tiles are never listed")
   }
 
+  /// Tiles outside every workspace get one row each after the workspaces, so
+  /// the sidebar shows exactly what the canvas holds.
+  @Test
+  func freeTilesGetOneRowEach() {
+    let roomID = UUID(30)
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(
+        id: roomID,
+        name: "Main Room",
+        workspaces: [
+          WorkspaceOutline(id: UUID(31), roomID: roomID, name: "Project", tileCount: 2)
+        ],
+        freeTiles: [
+          FreeTileOutline(id: UUID(32), title: "Scratch", kind: .note),
+          FreeTileOutline(id: UUID(33), title: "", kind: .terminal),
+        ]
+      )
+    ])
+
+    let children = rows.first?.children ?? []
+    #expect(children.count == 3, "the workspace, then one row per free tile")
+
+    let scratch = children[1]
+    #expect(scratch.title == "Scratch")
+    #expect(scratch.systemImage == "note.text", "the row carries its kind's glyph")
+    #expect(scratch.kind == .info, "a free tile row is a listing, not a destination")
+    #expect(scratch.badge == nil, "a single tile has nothing to count")
+
+    let unnamed = children[2]
+    #expect(unnamed.title == "Untitled Tile")
+    #expect(unnamed.systemImage == "terminal")
+
+    // An empty room shows no free-tile rows.
+    let none = SidebarViewController.outlineItems(for: [
+      RoomOutline(id: roomID, name: "Main Room", workspaces: [])
+    ])
+    #expect(none.first?.children.isEmpty == true)
+  }
+
+  /// The live counts split the same way: geometric members on their
+  /// workspace, the rest on the room's free row.
+  @Test
+  func liveCountsIncludeFreeTiles() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    // The seed: two tiles inside the region, two free.
+    let live = try #require(store.state.outlineWithLiveCounts.first)
+    #expect(live.workspaces.first?.tileCount == 2)
+    #expect(
+      live.freeTiles.map(\.title) == ["Scratch", "Far tile"],
+      "the live outline lists the free tiles themselves, in canvas order"
+    )
+  }
+
+  @Test
+  func roomSettingsRenameAndRebindPersist() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    await store.send(.roomSettingsTapped)
+    #expect(store.state.isRoomSettingsPresented)
+
+    await store.send(.roomSettingsSubmitted(name: "Ship Room", directoryPath: "/tmp"))
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+
+    #expect(store.state.isRoomSettingsPresented == false)
+    #expect(store.state.roomName == "Ship Room")
+    #expect(store.state.roomDirectory == "/tmp")
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.roomName == "Ship Room")
+    #expect(reloaded.roomDirectory == "/tmp")
+  }
+
   @Test
   func emptyNamesFallBackToPlaceholders() {
     let roomID = UUID(20)
@@ -98,7 +182,7 @@ struct SidebarTests {
     let empty = try #require(outline.first?.workspaces.last)
     #expect(empty.id != seededWorkspaceID)
 
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id, source: .sidebar))
 
     #expect(store.state.activeWorkspaceID == empty.id)
     #expect(
@@ -129,7 +213,7 @@ struct SidebarTests {
 
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
     let empty = try #require(outline.first?.workspaces.last)
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id, source: .sidebar))
     await store.finish()
 
     let back = try await RoomStore.activateWorkspace(
@@ -153,11 +237,66 @@ struct SidebarTests {
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let nodesBefore = store.state.canvas.nodes
 
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .sidebar))
     #expect(
       store.state.canvas.nodes == nodesBefore,
       "reselecting must not reload and lose in-flight canvas state"
     )
+  }
+
+  /// A canvas click activates in place: the region is already under the
+  /// cursor, so the camera must hold still. Only sidebar navigation moves it.
+  @Test
+  func canvasSelectionActivatesWithoutMovingTheCamera() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let seeded = try #require(store.state.activeWorkspaceID)
+
+    // A second, placed workspace to click on the canvas.
+    let outline = try await RoomStore.createWorkspace(
+      roomID: roomID,
+      name: "Other",
+      frame: CanvasRect(x: 2_000, y: 2_000, width: 640, height: 420)
+    )
+    let other = try #require(outline.first?.workspaces.last)
+    #expect(other.id != seeded)
+    let regions = try await RoomStore.loadRegions(roomID: roomID)
+    await store.send(.canvas(.regionsChanged(regions)))
+
+    let viewportBefore = store.state.canvas.viewport
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: other.id, source: .canvas)
+    )
+    await store.finish()
+
+    #expect(store.state.activeWorkspaceID == other.id)
+    #expect(
+      store.state.canvas.viewport == viewportBefore,
+      "activating from the canvas must not move the camera"
+    )
+  }
+
+  /// Clicking open canvas releases the active workspace.
+  @Test
+  func deselectingClearsTheActiveWorkspace() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    try #require(store.state.activeWorkspaceID != nil)
+
+    await store.send(.workspaceDeselected)
+
+    #expect(store.state.activeWorkspaceID == nil)
+    #expect(store.state.activeWorkspaceDirectory == nil)
   }
 
   /// "New room" opens a sheet now; the room appears once it is submitted.

@@ -53,6 +53,11 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
     return grid.columns * grid.rows
   }
 
+  /// Strip at the top of a region, left clear for its name. Slots start below
+  /// it, and the canvas uses the same band as the region's drag handle — what
+  /// you grab is exactly the part no tile can occupy.
+  public static let titleInset: Double = 26
+
   /// Slot rectangles in reading order, inset from the region's edges.
   ///
   /// - Parameter titleInset: room left at the top for the region's name.
@@ -60,7 +65,7 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
     in frame: CanvasRect,
     padding: Double = 12,
     gutter: Double = 12,
-    titleInset: Double = 26
+    titleInset: Double = WorkspaceLayout.titleInset
   ) -> [CanvasRect] {
     guard let grid else { return [] }
 
@@ -99,7 +104,7 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
     occupied: [CanvasRect],
     padding: Double = 12,
     gutter: Double = 12,
-    titleInset: Double = 26
+    titleInset: Double = WorkspaceLayout.titleInset
   ) -> CanvasRect? {
     let all = slots(
       in: frame,

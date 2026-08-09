@@ -196,4 +196,56 @@ struct ContextMenuPresentationTests {
     #expect(selected == "note", "clicking the first row should select 'note', got \(String(describing: selected))")
     #expect(menuPanel()?.isVisible != true, "selection should dismiss the menu")
   }
+
+  /// The row layout always reserves the trailing accessory column, so the menu
+  /// width must grant it even for accessory-less items — it once didn't, and
+  /// "New Workspace" rendered with its tail truncated.
+  @Test func accessorylessLabelsAreNotTruncated() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDown(window) }
+
+    let title = "New Workspace"
+    workspace.canvasView.callbacks = CanvasSceneCallbacks(
+      emptyCanvasContextMenu: { _, event in
+        MosaicContextMenu.present(
+          entries: [
+            .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square")),
+            .item(
+              MosaicContextMenuItem(
+                id: "new-workspace",
+                title: title,
+                systemImage: "folder.badge.plus"
+              )
+            ),
+          ],
+          relativeTo: workspace.canvasView,
+          event: event,
+          onSelect: { _ in }
+        )
+      }
+    )
+    window.sendEvent(mouseEvent(.rightMouseDown, at: NSPoint(x: 500, y: 180), in: window))
+
+    let panel = try #require(menuPanel())
+    panel.contentView?.layoutSubtreeIfNeeded()
+
+    let label = try #require(
+      findLabel(title, in: panel.contentView),
+      "the menu should contain the row's title label"
+    )
+    let needed = label.attributedStringValue.size().width
+    #expect(
+      label.frame.width >= needed - 0.5,
+      "label gets \(label.frame.width)pt but needs \(needed)pt — it would truncate"
+    )
+  }
+
+  private func findLabel(_ text: String, in view: NSView?) -> NSTextField? {
+    guard let view else { return nil }
+    if let field = view as? NSTextField, field.stringValue == text { return field }
+    for subview in view.subviews {
+      if let found = findLabel(text, in: subview) { return found }
+    }
+    return nil
+  }
 }

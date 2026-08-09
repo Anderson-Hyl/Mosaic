@@ -33,7 +33,7 @@ struct WorkspaceEditorTests {
     let roomID = try #require(store.state.roomID)
     let before = store.state.outline.first?.workspaces.count
 
-    await store.send(.createWorkspaceTapped(roomID: roomID)) {
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil)) {
       $0.workspaceEditor = WorkspaceEditorTarget(
         roomID: roomID,
         defaultDirectory: $0.activeWorkspaceDirectory
@@ -52,7 +52,7 @@ struct WorkspaceEditorTests {
     let roomID = try #require(store.state.roomID)
     let before = store.state.outline.first?.workspaces.count
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(.workspaceEditorCancelled) {
       $0.workspaceEditor = nil
     }
@@ -65,7 +65,7 @@ struct WorkspaceEditorTests {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "API", directoryPath: "/tmp", opensAsNewRoom: false)
@@ -91,7 +91,7 @@ struct WorkspaceEditorTests {
     let roomID = try #require(store.state.roomID)
     let workspacesBefore = store.state.outline.first?.workspaces.count
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "Side Project", directoryPath: "/tmp", opensAsNewRoom: true)
@@ -114,7 +114,7 @@ struct WorkspaceEditorTests {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "", directoryPath: nil, opensAsNewRoom: false)
@@ -134,7 +134,7 @@ struct WorkspaceEditorTests {
     let seededDirectory = store.state.activeWorkspaceDirectory
     #expect(seededDirectory != nil, "the seeded workspace is bound to a folder")
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "API", directoryPath: "/tmp", opensAsNewRoom: false)
@@ -143,7 +143,7 @@ struct WorkspaceEditorTests {
     await store.receive(\.outlineLoaded)
 
     let created = try #require(store.state.outline.first?.workspaces.last)
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
 
     #expect(
       store.state.activeWorkspaceDirectory == "/tmp",
@@ -157,7 +157,7 @@ struct WorkspaceEditorTests {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
 
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "API", directoryPath: "/tmp", opensAsNewRoom: false)
@@ -165,9 +165,9 @@ struct WorkspaceEditorTests {
     )
     await store.receive(\.outlineLoaded)
     let created = try #require(store.state.outline.first?.workspaces.last)
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
 
-    await store.send(.createWorkspaceTapped(roomID: roomID)) {
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil)) {
       $0.workspaceEditor = WorkspaceEditorTarget(roomID: roomID, defaultDirectory: "/tmp")
     }
   }

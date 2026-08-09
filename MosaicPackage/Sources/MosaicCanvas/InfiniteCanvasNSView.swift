@@ -29,6 +29,17 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  /// The room's current workspace, so its region can draw a border distinct
+  /// from the others. Set from above — `AppFeature` owns this, not the canvas —
+  /// mirroring how `terminalSessions.useWorkingDirectory` is pushed down rather
+  /// than duplicated into `CanvasFeature.State`.
+  public var activeWorkspaceID: UUID? {
+    didSet {
+      guard activeWorkspaceID != oldValue else { return }
+      redrawRegions()
+    }
+  }
+
   private var snapshot = CanvasSceneSnapshot()
   private var transform = CanvasTransform()
   private var spatialGrid = SpatialGrid(cellSize: 512)
@@ -56,6 +67,10 @@ public final class InfiniteCanvasNSView: NSView {
   /// tile, a drag moves it.
   private var pendingActivationNodeID: CanvasNodeID?
   private var mouseDownViewPoint: CGPoint?
+  /// Set when the pending click was a shift-click. Extending a selection must
+  /// never activate the tile: activation collapses the selection to one node,
+  /// which would undo the extension the click just made.
+  private var pendingActivationExtendsSelection = false
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
 
@@ -68,6 +83,127 @@ public final class InfiniteCanvasNSView: NSView {
   /// Bottom-right grab area, in world units so it scales with the tile.
   private let resizeHandleSize: Double = 16
   private let minimumNodeSize = CanvasSize(width: 120, height: 80)
+
+  /// View-level hooks for sibling chrome inside `CanvasWorkspaceNSView` —
+  /// deliberately not part of `callbacks`, which belong to the feature layer.
+  /// A click on the canvas floor (outside every region) collapses the chrome
+  /// card; scene updates keep the minimap in step, including mid-pan frames
+  /// the store never sees.
+  public var onCanvasFloorClick: (() -> Void)?
+  public var onSceneUpdated: ((CanvasSceneSnapshot) -> Void)?
+
+  /// A ⌘-drag in flight: the sketch of a new workspace.
+  private var marqueeStartWorldPoint: CanvasPoint?
+  private var marqueeWorldRect: CanvasRect?
+
+  /// Region being moved or resized. Regions are drawn under the tiles, so they
+  /// only ever get a gesture no tile wanted.
+  private var regionDragID: UUID?
+  private var regionDragStartFrame: CanvasRect?
+  private var regionDragStartWorldPoint: CanvasPoint?
+  private var regionIsResizing = false
+  /// Tiles a region move carries with it, and where each started.
+  private var regionDragTileFrames: [CanvasNodeID: CanvasRect] = [:]
+  /// Bigger than a tile's: a region is bigger, and its corner is easier to miss.
+  private let regionResizeHandleSize: Double = 20
+  private let minimumRegionSize = CanvasSize(width: 240, height: 180)
+
+  /// Height of the header bar a fullscreen workspace draws across the top of
+  /// the viewport, in view points — presentation chrome, not world geometry.
+  private let maximizeHeaderHeight: CGFloat = 38
+  /// Chrome shown only while a maximize presentation is up. Always in the view
+  /// tree, hidden when inactive, and kept above every tile host.
+  private let maximizeHeader = MaximizeHeaderView(frame: .zero)
+  private let canvasPreview = CanvasPreviewView(frame: .zero)
+
+  private let regionButtonSize: Double = 18
+  private let regionButtonGap: Double = 4
+  private let regionButtonTrailingPadding: Double = 8
+
+  /// Strip along the top of a region, which is its drag handle. It is the same
+  /// band `WorkspaceLayout` keeps clear for the name, so grabbing a region never
+  /// competes with a tile inside it.
+  private func regionTitleBarRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    CanvasRect(
+      x: region.frame.minX,
+      y: region.frame.minY,
+      width: region.frame.width,
+      height: min(WorkspaceLayout.titleInset, region.frame.height)
+    )
+  }
+
+  private func regionResizeHandleRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    CanvasRect(
+      x: region.frame.maxX - regionResizeHandleSize,
+      y: region.frame.maxY - regionResizeHandleSize,
+      width: regionResizeHandleSize,
+      height: regionResizeHandleSize
+    )
+  }
+
+  /// Top-right of the title strip, mirroring where a tile's own buttons sit.
+  private func regionCloseButtonRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    CanvasRect(
+      x: region.frame.maxX - regionButtonTrailingPadding - regionButtonSize,
+      y: region.frame.minY + (WorkspaceLayout.titleInset - regionButtonSize) / 2,
+      width: regionButtonSize,
+      height: regionButtonSize
+    )
+  }
+
+  private func regionMaximizeButtonRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    let close = regionCloseButtonRect(of: region)
+    return CanvasRect(
+      x: close.minX - regionButtonGap - regionButtonSize,
+      y: close.minY,
+      width: regionButtonSize,
+      height: regionButtonSize
+    )
+  }
+
+  /// The gear: the region's right-click menu, one click away.
+  private func regionSettingsButtonRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    let maximize = regionMaximizeButtonRect(of: region)
+    return CanvasRect(
+      x: maximize.minX - regionButtonGap - regionButtonSize,
+      y: maximize.minY,
+      width: regionButtonSize,
+      height: regionButtonSize
+    )
+  }
+
+  /// The grid: straight to the layout picker.
+  private func regionLayoutButtonRect(of region: CanvasWorkspaceRegion) -> CanvasRect {
+    let settings = regionSettingsButtonRect(of: region)
+    return CanvasRect(
+      x: settings.minX - regionButtonGap - regionButtonSize,
+      y: settings.minY,
+      width: regionButtonSize,
+      height: regionButtonSize
+    )
+  }
+
+  /// Topmost region whose resize corner contains `worldPoint`. Unplaced
+  /// regions (zero frame) have no presence on the canvas, so they never hit.
+  private func hitTestRegionResizeHandle(at worldPoint: CanvasPoint) -> CanvasWorkspaceRegion? {
+    snapshot.workspaces.last {
+      !$0.frame.isEmpty && regionResizeHandleRect(of: $0).contains(worldPoint)
+    }
+  }
+
+  /// Topmost region whose title strip contains `worldPoint`.
+  private func hitTestRegionTitleBar(at worldPoint: CanvasPoint) -> CanvasWorkspaceRegion? {
+    snapshot.workspaces.last {
+      !$0.frame.isEmpty && regionTitleBarRect(of: $0).contains(worldPoint)
+    }
+  }
+
+  private func hitTestRegionButton(
+    _ rect: (CanvasWorkspaceRegion) -> CanvasRect,
+    at worldPoint: CanvasPoint
+  ) -> CanvasWorkspaceRegion? {
+    snapshot.workspaces.last { !$0.frame.isEmpty && rect($0).contains(worldPoint) }
+  }
 
   /// The tile whose resize handle contains `worldPoint`, topmost first.
   private func hitTestResizeHandle(at worldPoint: CanvasPoint) -> CanvasNode? {
@@ -111,6 +247,14 @@ public final class InfiniteCanvasNSView: NSView {
     marqueeLayer.isHidden = true
     layer?.addSublayer(marqueeLayer)
 
+    maximizeHeader.isHidden = true
+    canvasPreview.isHidden = true
+    addSubview(maximizeHeader)
+    addSubview(canvasPreview)
+    canvasPreview.onActivate = { [weak self] in
+      self?.callbacks.exitMaximizedRequested()
+    }
+
     allowedTouchTypes = [.indirect]
     applyThemeColors()
   }
@@ -121,6 +265,7 @@ public final class InfiniteCanvasNSView: NSView {
       marqueeLayer.fillColor = theme.colors.accentMuted.cgColor
       marqueeLayer.strokeColor = theme.colors.accent.cgColor
     }
+    canvasPreview.apply(theme: theme)
     configureFactory()
   }
 
@@ -148,6 +293,12 @@ public final class InfiniteCanvasNSView: NSView {
       else { return nil }
       return self.snapshot.workspaces.region(containing: node.frame)?.directoryPath
     }
+    factory.onNodeMaximizeToggleRequested = { [weak self] id in
+      self?.callbacks.maximizeToggleRequested(id)
+    }
+    factory.onNodeCloseRequested = { [weak self] id in
+      self?.callbacks.closeNodeRequested(id)
+    }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -171,25 +322,53 @@ public final class InfiniteCanvasNSView: NSView {
     window?.acceptsMouseMovedEvents = true
   }
 
+  /// Last size reported through `viewSizeChanged`, so resizes that don't
+  /// change the size (every `layout()` pass) stay quiet.
+  private var reportedViewSize: CanvasSize?
+
   public override func layout() {
     super.layout()
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     backgroundLayer.frame = bounds
+    if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
+      reportedViewSize = transform.viewSize
+      callbacks.viewSizeChanged(transform.viewSize)
+    }
     redrawBackground()
     redrawRegions()
     syncHostViews()
   }
 
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
+    // Mid-gesture the canvas owns the geometry: the store is one step behind
+    // until the drag ends, so taking its copy would snap whatever is being
+    // dragged back to where it started.
+    let isDraggingGeometry = !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
     let selectionChanged = snapshot.selection != self.snapshot.selection
-    let nodesChanged = snapshot.nodes != self.snapshot.nodes
+    let nodesChanged = !isDraggingGeometry && snapshot.nodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
-    let regionsChanged = snapshot.workspaces != self.snapshot.workspaces
+    let regionsChanged = !isDraggingGeometry && snapshot.workspaces != self.snapshot.workspaces
+    let maximizedChanged =
+      snapshot.maximizedNodeID != self.snapshot.maximizedNodeID
+      || snapshot.maximizedRegionID != self.snapshot.maximizedRegionID
 
-    self.snapshot.nodes = snapshot.nodes
-    self.snapshot.workspaces = snapshot.workspaces
+    // Capture the outgoing canvas for the return thumbnail *before* adopting a
+    // snapshot that enters fullscreen — right now the view still shows exactly
+    // what clicking the thumbnail will go back to. Stepping deeper while
+    // already fullscreen (a tile maximized inside a fullscreen workspace)
+    // keeps the original capture: the thumbnail's promise is the canvas.
+    if snapshot.isPresentingMaximize, !self.snapshot.isPresentingMaximize {
+      canvasPreview.image = captureCanvasImage()
+    }
+
+    if !isDraggingGeometry {
+      self.snapshot.nodes = snapshot.nodes
+      self.snapshot.workspaces = snapshot.workspaces
+    }
     self.snapshot.selection = snapshot.selection
     self.snapshot.focusedNodeID = snapshot.focusedNodeID
+    self.snapshot.maximizedNodeID = snapshot.maximizedNodeID
+    self.snapshot.maximizedRegionID = snapshot.maximizedRegionID
     self.snapshot.backgroundStyle = snapshot.backgroundStyle
 
     if nodesChanged {
@@ -206,7 +385,9 @@ public final class InfiniteCanvasNSView: NSView {
       transform.viewport = snapshot.viewport
     }
 
-    if nodesChanged || selectionChanged || regionsChanged || forceViewport || !isInteracting {
+    if nodesChanged || selectionChanged || regionsChanged || maximizedChanged || forceViewport
+      || !isInteracting
+    {
       syncHostViews()
       redrawBackground()
       redrawRegions()
@@ -216,6 +397,8 @@ public final class InfiniteCanvasNSView: NSView {
       redrawRegions()
       needsDisplay = true
     }
+
+    onSceneUpdated?(currentSnapshot)
   }
 
   public var currentSnapshot: CanvasSceneSnapshot {
@@ -235,54 +418,76 @@ public final class InfiniteCanvasNSView: NSView {
 
     window?.makeFirstResponder(self)
     let viewPoint = convert(event.locationInWindow, from: nil)
+
+    // Fullscreen presentation: the canvas underneath is not on screen. Tiles
+    // stay fully usable through the projection's inverse; only the canvas's
+    // own gestures (pan, region chrome) are gone.
+    if let presentation = maximizePresentation() {
+      maximizedMouseDown(at: viewPoint, presentation: presentation, event: event)
+      return
+    }
+
     let worldPoint = transform.worldPoint(for: viewPoint)
 
-    if spaceKeyDown || event.modifierFlags.contains(.command) {
+    // ⌘-drag sketches a new workspace: a marquee, resolved on mouse-up. It
+    // wins over everything under it — the modifier is the intent.
+    if event.modifierFlags.contains(.command) {
+      beginMarquee(at: worldPoint)
+      return
+    }
+
+    if spaceKeyDown {
       beginPan(at: viewPoint)
       return
     }
 
     // Resize wins over move: the handle sits inside the tile's own bounds.
     if let node = hitTestResizeHandle(at: worldPoint) {
-      resizeNodeID = node.id
-      resizeStartFrame = node.frame
-      resizeStartWorldPoint = worldPoint
-      isInteracting = true
+      armTileResize(node, at: worldPoint)
       return
     }
 
     if let node = hitTestNode(at: worldPoint) {
-      if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
-        endEditing()
-      }
-      // A click activates the tile, but only once we know it was a click and not
-      // the start of a drag — decided in `mouseUp`, so dragging never puts a
-      // caret in a note or steals the keyboard into a shell.
-      pendingActivationNodeID = node.id
-      mouseDownViewPoint = viewPoint
+      armTileGesture(node, at: worldPoint, viewPoint: viewPoint, event: event, limitedTo: nil)
+      return
+    }
 
-      var selection = snapshot.selection
-      if event.modifierFlags.contains(.shift) {
-        if selection.contains(node.id) {
-          selection.remove(node.id)
-        } else {
-          selection.insert(node.id)
-        }
-      } else if !selection.contains(node.id) {
-        selection = [node.id]
-      }
-      updateSelection(selection)
-
-      // Bring the tile to the front so it is not left under its neighbours.
-      raiseToFront(node.id)
-      dragNodeIDs = snapshot.selection.contains(node.id) ? snapshot.selection : [node.id]
-      dragStartWorldPoint = worldPoint
-      dragStartFrames = Dictionary(
-        uniqueKeysWithValues: snapshot.nodes
-          .filter { dragNodeIDs.contains($0.id) }
-          .map { ($0.id, $0.frame) }
-      )
-      isInteracting = true
+    // No tile wanted the click, so the regions get a look. The buttons sit
+    // inside the title strip, so they have to win before the strip's own
+    // move gesture claims the same pixels. Corner resizes, the rest of the
+    // strip moves, and the body still pans — the same split tiles use.
+    if let region = hitTestRegionButton(regionCloseButtonRect, at: worldPoint) {
+      // Closing destroys the workspace, so it only *asks* — the app layer
+      // confirms and decides what happens to the tiles inside.
+      callbacks.regionCloseRequested(region.id)
+      return
+    }
+    if let region = hitTestRegionButton(regionMaximizeButtonRect, at: worldPoint) {
+      // Filling the window with a workspace also makes it the active one,
+      // just as clicking its title strip does.
+      callbacks.regionSelected(region.id)
+      callbacks.regionMaximizeToggleRequested(region.id)
+      return
+    }
+    if let region = hitTestRegionButton(regionSettingsButtonRect, at: worldPoint) {
+      // The gear IS the region's right-click: the same menu, anchored at the
+      // cursor. The world point is the region's centre so that creating a
+      // tile from it lands inside the workspace, not under the title strip.
+      callbacks.regionSelected(region.id)
+      callbacks.emptyCanvasContextMenu(region.frame.center, event)
+      return
+    }
+    if let region = hitTestRegionButton(regionLayoutButtonRect, at: worldPoint) {
+      callbacks.regionSelected(region.id)
+      callbacks.regionLayoutMenuRequested(region.id, event)
+      return
+    }
+    if let region = hitTestRegionResizeHandle(at: worldPoint) {
+      beginRegionDrag(region, at: worldPoint, resizing: true)
+      return
+    }
+    if let region = hitTestRegionTitleBar(at: worldPoint) {
+      beginRegionDrag(region, at: worldPoint, resizing: false)
       return
     }
 
@@ -292,7 +497,537 @@ public final class InfiniteCanvasNSView: NSView {
     if !event.modifierFlags.contains(.shift) {
       updateSelection([])
     }
+    // A workspace is activated by using it, not by aiming at its title strip:
+    // any click inside its rectangle makes it the active one, and a click on
+    // open canvas releases the focus. The gesture itself still pans either
+    // way — activation is a mousedown effect, the drag stays free.
+    let bodyRegion = hitTestRegionBody(at: worldPoint)
+    callbacks.regionSelected(bodyRegion?.id)
+    if bodyRegion == nil {
+      // The canvas floor proper: the chrome card gives the space back.
+      onCanvasFloorClick?()
+    }
     beginPan(at: viewPoint)
+  }
+
+  /// Topmost region whose rectangle contains `worldPoint`.
+  private func hitTestRegionBody(at worldPoint: CanvasPoint) -> CanvasWorkspaceRegion? {
+    snapshot.workspaces.last { !$0.frame.isEmpty && $0.frame.contains(worldPoint) }
+  }
+
+  // MARK: - Workspace marquee (⌘-drag)
+
+  private func beginMarquee(at worldPoint: CanvasPoint) {
+    if snapshot.focusedNodeID != nil {
+      endEditing()
+    }
+    marqueeStartWorldPoint = worldPoint
+    marqueeWorldRect = nil
+    isInteracting = true
+  }
+
+  private func updateMarquee(to worldPoint: CanvasPoint) {
+    guard let start = marqueeStartWorldPoint else { return }
+    let rect = CanvasRect(
+      x: min(start.x, worldPoint.x),
+      y: min(start.y, worldPoint.y),
+      width: abs(worldPoint.x - start.x),
+      height: abs(worldPoint.y - start.y)
+    )
+    marqueeWorldRect = rect
+    marqueeLayer.frame = bounds
+    marqueeLayer.path = CGPath(
+      roundedRect: transform.viewRect(for: rect),
+      cornerWidth: 12,
+      cornerHeight: 12,
+      transform: nil
+    )
+    marqueeLayer.isHidden = false
+  }
+
+  /// Ends the ⌘-drag. A deliberate sketch asks for the creation sheet, sized
+  /// at least to the minimum a region can be; an accidental twitch dissolves.
+  private func finishMarquee() {
+    defer {
+      marqueeStartWorldPoint = nil
+      marqueeWorldRect = nil
+      marqueeLayer.isHidden = true
+      marqueeLayer.path = nil
+      isInteracting = false
+    }
+    guard var rect = marqueeWorldRect else { return }
+    // Threshold in view points so the gesture feels the same at any zoom.
+    let viewRect = transform.viewRect(for: rect)
+    guard viewRect.width >= 8, viewRect.height >= 8 else { return }
+
+    if rect.width < minimumRegionSize.width || rect.height < minimumRegionSize.height {
+      let width = max(rect.width, minimumRegionSize.width)
+      let height = max(rect.height, minimumRegionSize.height)
+      rect = CanvasRect(
+        x: rect.center.x - width / 2,
+        y: rect.center.y - height / 2,
+        width: width,
+        height: height
+      )
+    }
+    callbacks.workspaceDraftRequested(rect)
+  }
+
+  // MARK: - Tile gestures (shared between the canvas and fullscreen)
+
+  private func armTileResize(_ node: CanvasNode, at worldPoint: CanvasPoint) {
+    resizeNodeID = node.id
+    resizeStartFrame = node.frame
+    resizeStartWorldPoint = worldPoint
+    isInteracting = true
+  }
+
+  /// Selection, activation arming, raise, and drag arming for a clicked tile —
+  /// identical on the canvas and in a fullscreen workspace, which is the point:
+  /// fullscreen is the same world through a different projection.
+  ///
+  /// - Parameter members: when non-nil, the drag may only carry these tiles —
+  ///   fullscreen filters out selected tiles that are not presented, so an
+  ///   invisible tile can never be dragged along.
+  private func armTileGesture(
+    _ node: CanvasNode,
+    at worldPoint: CanvasPoint,
+    viewPoint: CGPoint,
+    event: NSEvent,
+    limitedTo members: Set<CanvasNodeID>?
+  ) {
+    if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+      endEditing()
+    }
+    // A click activates the tile, but only once we know it was a click and not
+    // the start of a drag — decided in `mouseUp`, so dragging never puts a
+    // caret in a note or steals the keyboard into a shell.
+    pendingActivationNodeID = node.id
+    mouseDownViewPoint = viewPoint
+    // Read from the mouse-down, not the mouse-up: the user may let go of
+    // shift before releasing the button.
+    pendingActivationExtendsSelection = event.modifierFlags.contains(.shift)
+
+    var selection = snapshot.selection
+    if event.modifierFlags.contains(.shift) {
+      if selection.contains(node.id) {
+        selection.remove(node.id)
+      } else {
+        selection.insert(node.id)
+      }
+    } else if !selection.contains(node.id) {
+      selection = [node.id]
+    }
+    updateSelection(selection)
+
+    // Bring the tile to the front so it is not left under its neighbours.
+    raiseToFront(node.id)
+    var dragging = snapshot.selection.contains(node.id) ? snapshot.selection : [node.id]
+    if let members {
+      dragging = dragging.intersection(members)
+    }
+    dragNodeIDs = dragging
+    dragStartWorldPoint = worldPoint
+    dragStartFrames = Dictionary(
+      uniqueKeysWithValues: snapshot.nodes
+        .filter { dragNodeIDs.contains($0.id) }
+        .map { ($0.id, $0.frame) }
+    )
+    isInteracting = true
+  }
+
+  // MARK: - Region move and resize
+
+  private func beginRegionDrag(
+    _ region: CanvasWorkspaceRegion,
+    at worldPoint: CanvasPoint,
+    resizing: Bool
+  ) {
+    if snapshot.focusedNodeID != nil {
+      endEditing()
+    }
+    updateSelection([])
+    // Same rule as tiles: touching it brings it to the front. For regions that
+    // also decides membership where two of them overlap.
+    raiseRegionToFront(region.id)
+    // A click makes it the active workspace regardless of whether a drag
+    // follows — selection is a mousedown effect, same as it is for tiles.
+    callbacks.regionSelected(region.id)
+
+    guard let current = snapshot.workspaces.first(where: { $0.id == region.id }) else { return }
+    regionDragID = current.id
+    regionDragStartFrame = current.frame
+    regionDragStartWorldPoint = worldPoint
+    regionIsResizing = resizing
+    // A move carries what the region holds. Membership is geometric, so sliding
+    // the rectangle out from under its tiles would silently release every one.
+    regionDragTileFrames =
+      resizing
+      ? [:]
+      : Dictionary(
+        uniqueKeysWithValues: snapshot.nodes
+          .filter { current.contains($0.frame) }
+          .map { ($0.id, $0.frame) }
+      )
+    isInteracting = true
+  }
+
+  private func updateRegionDrag(from start: CanvasRect, by delta: CanvasPoint) {
+    guard let regionDragID,
+      let index = snapshot.workspaces.firstIndex(where: { $0.id == regionDragID })
+    else { return }
+
+    if regionIsResizing {
+      // Bottom-right corner: the origin stays put, only the size follows.
+      snapshot.workspaces[index].frame = CanvasRect(
+        origin: start.origin,
+        size: CanvasSize(
+          width: max(minimumRegionSize.width, start.width + delta.x),
+          height: max(minimumRegionSize.height, start.height + delta.y)
+        )
+      )
+    } else {
+      snapshot.workspaces[index].frame = start.offset(by: delta)
+      for (nodeID, startFrame) in regionDragTileFrames {
+        guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
+        snapshot.nodes[nodeIndex].frame = startFrame.offset(by: delta)
+      }
+      rebuildSpatialIndex()
+    }
+
+    redrawRegions()
+    syncHostViews()
+  }
+
+  private func finishRegionDrag() {
+    guard let regionDragID else { return }
+    var movedNodeIDs = Set(regionDragTileFrames.keys)
+    // A resize moves every slot, so a laid-out region re-flows what it still holds.
+    if regionIsResizing, let region = snapshot.workspaces.first(where: { $0.id == regionDragID }) {
+      movedNodeIDs.formUnion(reflow(region))
+    }
+
+    callbacks.regionsChanged(snapshot.workspaces)
+    let updates = snapshot.nodes
+      .filter { movedNodeIDs.contains($0.id) }
+      .map { CanvasNodeFrameUpdate(id: $0.id, frame: $0.frame) }
+    if !updates.isEmpty {
+      callbacks.nodesMoved(updates)
+    }
+
+    self.regionDragID = nil
+    regionDragStartFrame = nil
+    regionDragStartWorldPoint = nil
+    regionIsResizing = false
+    regionDragTileFrames = [:]
+    isInteracting = false
+    redrawRegions()
+    syncHostViews()
+    window?.invalidateCursorRects(for: self)
+  }
+
+  /// Re-flows a laid-out region's tiles into its current slots.
+  ///
+  /// A tile that fell outside the region — shrinking it can do that — is left
+  /// alone and simply becomes free, which is what geometric membership means.
+  ///
+  /// - Returns: the tiles that actually moved.
+  @discardableResult
+  private func reflow(_ region: CanvasWorkspaceRegion) -> Set<CanvasNodeID> {
+    guard region.layout != .freeform else { return [] }
+    let slots = region.layout.slots(in: region.frame)
+    guard !slots.isEmpty else { return [] }
+
+    var moved: Set<CanvasNodeID> = []
+    var slotIndex = 0
+    for index in snapshot.nodes.indices where region.contains(snapshot.nodes[index].frame) {
+      guard slotIndex < slots.count else { break }
+      if snapshot.nodes[index].frame != slots[slotIndex] {
+        snapshot.nodes[index].frame = slots[slotIndex]
+        moved.insert(snapshot.nodes[index].id)
+      }
+      slotIndex += 1
+    }
+    if !moved.isEmpty {
+      rebuildSpatialIndex()
+    }
+    return moved
+  }
+
+  // MARK: - Maximize presentation
+
+  /// The affine map a fullscreen workspace draws itself with: the region's
+  /// content area (below its title strip) onto the viewport below the header
+  /// bar. It is a bijection, which is what makes fullscreen fully *usable* —
+  /// every world-space gesture works verbatim through its inverse.
+  private struct RegionProjection {
+    var source: CanvasRect
+    var content: CGRect
+    var scaleX: CGFloat
+    var scaleY: CGFloat
+
+    func viewRect(for world: CanvasRect) -> CGRect {
+      CGRect(
+        x: content.minX + CGFloat(world.minX - source.minX) * scaleX,
+        y: content.minY + CGFloat(world.minY - source.minY) * scaleY,
+        width: CGFloat(world.width) * scaleX,
+        height: CGFloat(world.height) * scaleY
+      )
+    }
+
+    func worldPoint(for view: CGPoint) -> CanvasPoint {
+      CanvasPoint(
+        x: source.minX + Double((view.x - content.minX) / scaleX),
+        y: source.minY + Double((view.y - content.minY) / scaleY)
+      )
+    }
+  }
+
+  /// Fullscreen takeover of the canvas viewport: which tiles are on screen and
+  /// the view rect each one fills. The world is only ever *edited* through the
+  /// same gestures and callbacks the canvas uses — the takeover itself never
+  /// touches geometry, which is what makes restore free and exact.
+  private struct MaximizePresentation {
+    /// Non-nil when a whole workspace is presented; drives the header bar.
+    var region: CanvasWorkspaceRegion?
+    /// Non-nil exactly when `region` is: the window ↔ workspace mapping.
+    var projection: RegionProjection?
+    /// Presented tiles in draw order, each with the view rect it fills.
+    var tiles: [(node: CanvasNode, frame: CGRect)]
+
+    func frame(of id: CanvasNodeID) -> CGRect? {
+      tiles.first { $0.node.id == id }?.frame
+    }
+
+    func hitTile(at point: CGPoint) -> CanvasNode? {
+      tiles.last { $0.frame.contains(point) }?.node
+    }
+
+    var memberIDs: Set<CanvasNodeID> {
+      Set(tiles.map(\.node.id))
+    }
+  }
+
+  private func regionProjection(for region: CanvasWorkspaceRegion) -> RegionProjection? {
+    // The band the region keeps clear for its name becomes the header bar, so
+    // it is the *content* area that maps onto the space below it.
+    let source = CanvasRect(
+      x: region.frame.minX,
+      y: region.frame.minY + WorkspaceLayout.titleInset,
+      width: region.frame.width,
+      height: region.frame.height - WorkspaceLayout.titleInset
+    )
+    let content = CGRect(
+      x: 0,
+      y: maximizeHeaderHeight,
+      width: bounds.width,
+      height: bounds.height - maximizeHeaderHeight
+    )
+    guard source.width > 0, source.height > 0, content.width > 0, content.height > 0 else {
+      return nil
+    }
+    return RegionProjection(
+      source: source,
+      content: content,
+      scaleX: content.width / CGFloat(source.width),
+      scaleY: content.height / CGFloat(source.height)
+    )
+  }
+
+  /// Nil when nothing is maximized. A maximized *tile* fills the viewport
+  /// below the header bar; a maximized *region* projects each member tile
+  /// onto that same space — the same arrangement, at window size. The header
+  /// names the workspace either way. Content renders at 1:1, so a terminal
+  /// reflows to more columns instead of showing bigger glyphs.
+  private func maximizePresentation() -> MaximizePresentation? {
+    guard bounds.width > 0, bounds.height > 0 else { return nil }
+
+    // A maximized tile wins over a maximized region: it is the inner level —
+    // maximizing a tile from inside a fullscreen workspace covers it.
+    if let node = snapshot.maximizedNode {
+      let content = CGRect(
+        x: 0,
+        y: maximizeHeaderHeight,
+        width: bounds.width,
+        height: max(0, bounds.height - maximizeHeaderHeight)
+      )
+      return MaximizePresentation(region: nil, projection: nil, tiles: [(node, content)])
+    }
+
+    guard let region = snapshot.maximizedRegion,
+      let projection = regionProjection(for: region)
+    else { return nil }
+    var tiles: [(node: CanvasNode, frame: CGRect)] = []
+    for node in snapshot.nodes where region.contains(node.frame) {
+      tiles.append((node, projection.viewRect(for: node.frame)))
+    }
+    return MaximizePresentation(region: region, projection: projection, tiles: tiles)
+  }
+
+  /// Mouse-down while fullscreen. A fullscreen *workspace* is the canvas
+  /// reprojected, and stays fully usable: the projection's inverse feeds the
+  /// exact same world-space gestures — resize, select, drag, snap — with only
+  /// the canvas-level ones (pan, region chrome) gone, because the canvas
+  /// itself is not on screen. A fullscreen *tile* is the window: clicks can
+  /// only activate it. Leaving is always explicit: buttons, preview, or Esc.
+  private func maximizedMouseDown(
+    at viewPoint: CGPoint,
+    presentation: MaximizePresentation,
+    event: NSEvent
+  ) {
+    guard let projection = presentation.projection else {
+      guard let node = presentation.hitTile(at: viewPoint) else { return }
+      if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+        endEditing()
+      }
+      pendingActivationNodeID = node.id
+      mouseDownViewPoint = viewPoint
+      pendingActivationExtendsSelection = false
+      updateSelection([node.id])
+      return
+    }
+
+    let worldPoint = projection.worldPoint(for: viewPoint)
+    let members = presentation.memberIDs
+
+    // Membership matters: a free tile can overlap the region's world rect
+    // without being presented, and an invisible tile must not catch gestures.
+    if let node = hitTestResizeHandle(at: worldPoint), members.contains(node.id) {
+      armTileResize(node, at: worldPoint)
+      return
+    }
+    if let node = hitTestNode(at: worldPoint), members.contains(node.id) {
+      armTileGesture(node, at: worldPoint, viewPoint: viewPoint, event: event, limitedTo: members)
+      return
+    }
+
+    // The workspace floor: ends editing and clears, like the canvas floor,
+    // but never pans and never leaves fullscreen.
+    if snapshot.focusedNodeID != nil {
+      endEditing()
+    }
+    if !event.modifierFlags.contains(.shift) {
+      updateSelection([])
+    }
+  }
+
+  /// Keeps a fullscreen drag inside the workspace: what leaves the region
+  /// leaves the presentation, and a pane must not be able to push itself off
+  /// its own window. The clamp is applied to the shared delta, so a dragged
+  /// group keeps its arrangement instead of piling up at an edge.
+  private func clampedFullscreenDelta(
+    _ delta: CanvasPoint,
+    projection: RegionProjection
+  ) -> CanvasPoint {
+    let frames = Array(dragStartFrames.values)
+    guard !frames.isEmpty else { return delta }
+    let minX = frames.map(\.minX).min() ?? 0
+    let maxX = frames.map(\.maxX).max() ?? 0
+    let minY = frames.map(\.minY).min() ?? 0
+    let maxY = frames.map(\.maxY).max() ?? 0
+
+    func clamp(_ value: Double, low: Double, high: Double) -> Double {
+      // A tile bigger than the workspace cannot fit; best effort is centering.
+      guard low <= high else { return (low + high) / 2 }
+      return min(max(value, low), high)
+    }
+    return CanvasPoint(
+      x: clamp(delta.x, low: projection.source.minX - minX, high: projection.source.maxX - maxX),
+      y: clamp(delta.y, low: projection.source.minY - minY, high: projection.source.maxY - maxY)
+    )
+  }
+
+  /// The projection mid-gesture, when fullscreen: world-point conversions and
+  /// clamping both go through it instead of the viewport transform.
+  private func activeProjection() -> RegionProjection? {
+    maximizePresentation()?.projection
+  }
+
+  /// The canvas as it looks right now, for the floating return thumbnail.
+  private func captureCanvasImage() -> NSImage? {
+    guard bounds.width > 0, bounds.height > 0,
+      let rep = bitmapImageRepForCachingDisplay(in: bounds)
+    else { return nil }
+    cacheDisplay(in: bounds, to: rep)
+    let image = NSImage(size: bounds.size)
+    image.addRepresentation(rep)
+    return image
+  }
+
+  /// Shows, places, and populates the fullscreen chrome — or hides it. Also
+  /// keeps it above every tile host: hosts are re-added as they come and go,
+  /// so the overlays re-assert their place at the top whenever they are not
+  /// already there.
+  private func syncMaximizeOverlays(_ presentation: MaximizePresentation?) {
+    guard let presentation else {
+      maximizeHeader.isHidden = true
+      canvasPreview.isHidden = true
+      canvasPreview.image = nil
+      return
+    }
+
+    maximizeHeader.isHidden = false
+    maximizeHeader.frame = CGRect(x: 0, y: 0, width: bounds.width, height: maximizeHeaderHeight)
+    if let region = presentation.region {
+      maximizeHeader.apply(
+        name: region.name,
+        summary: region.summary,
+        directoryPath: region.directoryPath,
+        theme: theme
+      )
+      maximizeHeader.onExit = { [weak self] in
+        self?.callbacks.regionMaximizeToggleRequested(region.id)
+      }
+      maximizeHeader.onLayoutMenu = { [weak self] event in
+        self?.callbacks.regionLayoutMenuRequested(region.id, event)
+      }
+      // The same menu the region's right-click offers, creating at the
+      // workspace's centre.
+      maximizeHeader.onSettingsMenu = { [weak self] event in
+        self?.callbacks.emptyCanvasContextMenu(region.frame.center, event)
+      }
+    } else if let node = snapshot.maximizedNode {
+      // A fullscreen tile carries the workspace it belongs to in the header —
+      // membership is geometric, as everywhere else. A free tile shows its own
+      // title. Only the way out is offered: layout and settings act on a
+      // region, and there is none to act on here.
+      let home = snapshot.workspaces.region(containing: node.frame)
+      maximizeHeader.apply(
+        name: home?.name ?? node.title,
+        summary: home?.summary,
+        directoryPath: home?.directoryPath,
+        showsRegionControls: false,
+        // The tile's own Restore button sits right below where this would
+        // be; one way out is enough.
+        showsExit: false,
+        theme: theme
+      )
+      maximizeHeader.onExit = nil
+      maximizeHeader.onLayoutMenu = nil
+      maximizeHeader.onSettingsMenu = nil
+    } else {
+      maximizeHeader.isHidden = true
+    }
+
+    let previewWidth: CGFloat = 220
+    let previewHeight = max(120, min(180, previewWidth * bounds.height / max(1, bounds.width)))
+    canvasPreview.isHidden = false
+    canvasPreview.frame = CGRect(
+      x: bounds.maxX - 16 - previewWidth,
+      y: bounds.maxY - 16 - previewHeight,
+      width: previewWidth,
+      height: previewHeight
+    )
+    canvasPreview.apply(theme: theme)
+
+    if subviews.last !== canvasPreview {
+      if !maximizeHeader.isHidden {
+        maximizeHeader.removeFromSuperview()
+        addSubview(maximizeHeader)
+      }
+      canvasPreview.removeFromSuperview()
+      addSubview(canvasPreview)
+    }
   }
 
   // MARK: - Editing
@@ -321,11 +1056,19 @@ public final class InfiniteCanvasNSView: NSView {
 
   public override func mouseDragged(with event: NSEvent) {
     let viewPoint = convert(event.locationInWindow, from: nil)
+    // Fullscreen drags speak the projection's language; canvas drags speak the
+    // viewport's. Everything downstream is world-space either way.
+    let projection = activeProjection()
+
+    if marqueeStartWorldPoint != nil {
+      updateMarquee(to: transform.worldPoint(for: viewPoint))
+      return
+    }
 
     if let resizeNodeID, let resizeStartFrame, let resizeStartWorldPoint {
-      let worldPoint = transform.worldPoint(for: viewPoint)
+      let worldPoint = projection?.worldPoint(for: viewPoint) ?? transform.worldPoint(for: viewPoint)
       // Bottom-right handle: the origin stays put, only the size follows.
-      let size = CanvasSize(
+      var size = CanvasSize(
         width: max(
           minimumNodeSize.width,
           resizeStartFrame.width + (worldPoint.x - resizeStartWorldPoint.x)
@@ -335,6 +1078,13 @@ public final class InfiniteCanvasNSView: NSView {
           resizeStartFrame.height + (worldPoint.y - resizeStartWorldPoint.y)
         )
       )
+      if let projection {
+        // A fullscreen pane cannot grow past its own window.
+        size = CanvasSize(
+          width: min(size.width, projection.source.maxX - resizeStartFrame.minX),
+          height: min(size.height, projection.source.maxY - resizeStartFrame.minY)
+        )
+      }
       let resized = CanvasRect(origin: resizeStartFrame.origin, size: size)
       snapshot.nodes = snapshot.nodes.map { node in
         guard node.id == resizeNodeID else { return node }
@@ -344,6 +1094,18 @@ public final class InfiniteCanvasNSView: NSView {
       }
       rebuildSpatialIndex()
       syncHostViews()
+      return
+    }
+
+    if let regionDragStartFrame, let regionDragStartWorldPoint {
+      let worldPoint = transform.worldPoint(for: viewPoint)
+      updateRegionDrag(
+        from: regionDragStartFrame,
+        by: CanvasPoint(
+          x: worldPoint.x - regionDragStartWorldPoint.x,
+          y: worldPoint.y - regionDragStartWorldPoint.y
+        )
+      )
       return
     }
 
@@ -362,11 +1124,14 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     if let dragStartWorldPoint, !dragNodeIDs.isEmpty {
-      let worldPoint = transform.worldPoint(for: viewPoint)
-      let delta = CanvasPoint(
+      let worldPoint = projection?.worldPoint(for: viewPoint) ?? transform.worldPoint(for: viewPoint)
+      var delta = CanvasPoint(
         x: worldPoint.x - dragStartWorldPoint.x,
         y: worldPoint.y - dragStartWorldPoint.y
       )
+      if let projection {
+        delta = clampedFullscreenDelta(delta, projection: projection)
+      }
       snapshot.nodes = snapshot.nodes.map { node in
         guard let start = dragStartFrames[node.id] else { return node }
         var updated = node
@@ -392,31 +1157,45 @@ public final class InfiniteCanvasNSView: NSView {
   /// On release, a tile that landed in a laid-out region takes a slot.
   private func snapDroppedTilesIntoLayout() {
     guard !dragNodeIDs.isEmpty else { return }
-    for id in dragNodeIDs {
+    // Draw order rather than `dragNodeIDs`, which is a Set: dropping several
+    // tiles at once has to be deterministic.
+    let dropping = snapshot.nodes.map(\.id).filter { dragNodeIDs.contains($0) }
+    // Slots taken earlier in *this* drop. Without them every tile in the group
+    // measures against the same free set and they all pick the same slot.
+    var claimed: [UUID: [CanvasRect]] = [:]
+
+    for id in dropping {
       guard let index = snapshot.nodes.firstIndex(where: { $0.id == id }),
         let region = snapshot.workspaces.region(containing: snapshot.nodes[index].frame),
         region.layout != .freeform
       else { continue }
 
-      // Slots already taken by tiles that were not part of this drag.
-      let occupied = snapshot.nodes
+      // Slots already taken by tiles that were not part of this drag, plus the
+      // ones this drop has handed out so far.
+      let settled = snapshot.nodes
         .filter { !dragNodeIDs.contains($0.id) && region.contains($0.frame) }
         .map(\.frame)
       guard
         let slot = region.layout.slot(
           forDropAt: snapshot.nodes[index].frame,
           in: region.frame,
-          occupied: occupied
+          occupied: settled + (claimed[region.id] ?? [])
         )
       else { continue }
       snapshot.nodes[index].frame = slot
+      claimed[region.id, default: []].append(slot)
     }
     rebuildSpatialIndex()
   }
 
   public override func mouseUp(with event: NSEvent) {
+    if marqueeStartWorldPoint != nil {
+      finishMarquee()
+      return
+    }
+
     // Resolve click-vs-drag before the drag state is torn down below.
-    if let pendingActivationNodeID, let mouseDownViewPoint {
+    if let pendingActivationNodeID, let mouseDownViewPoint, !pendingActivationExtendsSelection {
       let end = convert(event.locationInWindow, from: nil)
       let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
       if moved <= dragActivationSlop {
@@ -425,6 +1204,7 @@ public final class InfiniteCanvasNSView: NSView {
     }
     pendingActivationNodeID = nil
     mouseDownViewPoint = nil
+    pendingActivationExtendsSelection = false
 
     if let resizeNodeID {
       if let node = snapshot.nodes.first(where: { $0.id == resizeNodeID }) {
@@ -436,6 +1216,11 @@ public final class InfiniteCanvasNSView: NSView {
       resizeStartWorldPoint = nil
       isInteracting = false
       window?.invalidateCursorRects(for: self)
+      return
+    }
+
+    if regionDragID != nil {
+      finishRegionDrag()
       return
     }
 
@@ -470,6 +1255,9 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func scrollWheel(with event: NSEvent) {
+    // Fullscreen has no viewport to pan or zoom; scrolling inside a presented
+    // terminal or note never reaches here — their views take it first.
+    guard maximizePresentation() == nil else { return }
     if event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command) {
       let factor = event.scrollingDeltaY > 0 ? 1.05 : (event.scrollingDeltaY < 0 ? 1 / 1.05 : 1)
       guard factor != 1 else { return }
@@ -487,6 +1275,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func magnify(with event: NSEvent) {
+    guard maximizePresentation() == nil else { return }
     let factor = 1 + event.magnification
     guard factor > 0 else { return }
     let anchor = convert(event.locationInWindow, from: nil)
@@ -505,13 +1294,20 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func presentContextMenu(for event: NSEvent) {
+    let presentation = maximizePresentation()
+    // A fullscreen workspace is still the canvas — through the projection —
+    // so the create menu works and its click lands inside the workspace. A
+    // fullscreen *tile* has no canvas behind it to act on.
+    if let presentation, presentation.projection == nil { return }
     let eventKey = (timestamp: event.timestamp, number: event.eventNumber)
     if let last = lastContextMenuEvent, last == eventKey { return }
     lastContextMenuEvent = eventKey
 
     window?.makeFirstResponder(self)
     let viewPoint = convert(event.locationInWindow, from: nil)
-    let worldPoint = transform.worldPoint(for: viewPoint)
+    let worldPoint =
+      presentation?.projection?.worldPoint(for: viewPoint)
+      ?? transform.worldPoint(for: viewPoint)
 
     canvasMenuLogger.notice(
       """
@@ -537,6 +1333,8 @@ public final class InfiniteCanvasNSView: NSView {
 
   public override func keyDown(with event: NSEvent) {
     if event.keyCode == 49 {
+      // Space-pan has nothing to pan while fullscreen.
+      guard maximizePresentation() == nil else { return }
       spaceKeyDown = true
       NSCursor.openHand.set()
       return
@@ -549,7 +1347,13 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
     if event.keyCode == 53 {  // esc
-      endEditing()
+      // Innermost out: first the editing session, then the presentation. A
+      // second press with nothing focused is what leaves fullscreen.
+      if snapshot.focusedNodeID != nil {
+        endEditing()
+      } else if maximizePresentation() != nil {
+        callbacks.exitMaximizedRequested()
+      }
       return
     }
     super.keyDown(with: event)
@@ -565,14 +1369,62 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func resetCursorRects() {
+    // Fullscreen: the canvas's world-derived rects are meaningless, but the
+    // presented tiles' resize corners are real — project them.
+    if let presentation = maximizePresentation() {
+      addCursorRect(bounds, cursor: .arrow)
+      guard let projection = presentation.projection else { return }
+      let resizeCursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+      for (node, _) in presentation.tiles {
+        let handle = CanvasRect(
+          x: node.frame.maxX - resizeHandleSize,
+          y: node.frame.maxY - resizeHandleSize,
+          width: resizeHandleSize,
+          height: resizeHandleSize
+        )
+        let rect = projection.viewRect(for: handle)
+        if rect.intersects(bounds) {
+          addCursorRect(rect, cursor: resizeCursor)
+        }
+      }
+      return
+    }
     if spaceKeyDown {
       addCursorRect(bounds, cursor: .openHand)
       return
     }
     addCursorRect(bounds, cursor: .arrow)
 
-    // Diagonal resize cursor over each tile's bottom-right handle.
     let resizeCursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
+
+    // Regions first, so the tile rects added below win where they overlap —
+    // a later cursor rect takes precedence, and tiles are drawn on top.
+    for region in snapshot.workspaces {
+      let title = transform.viewRect(for: regionTitleBarRect(of: region))
+      if title.intersects(bounds) {
+        addCursorRect(title, cursor: .openHand)
+      }
+      let handle = transform.viewRect(for: regionResizeHandleRect(of: region))
+      if handle.intersects(bounds) {
+        addCursorRect(handle, cursor: resizeCursor)
+      }
+      // Added after the title strip's `.openHand`, so these small rects
+      // inside it win rather than promising a drag the click won't start.
+      let buttonRects = [
+        regionCloseButtonRect(of: region),
+        regionMaximizeButtonRect(of: region),
+        regionSettingsButtonRect(of: region),
+        regionLayoutButtonRect(of: region),
+      ]
+      for buttonRect in buttonRects {
+        let rect = transform.viewRect(for: buttonRect)
+        if rect.intersects(bounds) {
+          addCursorRect(rect, cursor: .arrow)
+        }
+      }
+    }
+
+    // Diagonal resize cursor over each tile's bottom-right handle.
     for node in snapshot.nodes {
       let handle = CanvasRect(
         x: node.frame.maxX - resizeHandleSize,
@@ -601,6 +1453,9 @@ public final class InfiniteCanvasNSView: NSView {
     redrawBackground()
     redrawRegions()
     syncHostViews()
+    // Mid-gesture frames never reach the store, so the minimap follows from
+    // here.
+    onSceneUpdated?(currentSnapshot)
   }
 
   private func scheduleViewportSettle() {
@@ -647,12 +1502,7 @@ public final class InfiniteCanvasNSView: NSView {
     let region = snapshot.workspaces.remove(at: index)
     snapshot.workspaces.append(region)
     redrawRegions()
-    callbacks.regionsReordered(snapshot.workspaces)
-  }
-
-  /// Called when the sidebar focuses a workspace.
-  public func bringRegionToFront(_ id: UUID) {
-    raiseRegionToFront(id)
+    callbacks.regionsChanged(snapshot.workspaces)
   }
 
   private func hitTestNode(at worldPoint: CanvasPoint) -> CanvasNode? {
@@ -673,11 +1523,23 @@ public final class InfiniteCanvasNSView: NSView {
     guard bounds.width > 0, bounds.height > 0 else { return }
     if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
       factory.selection = snapshot.selection
+      factory.maximizedNodeID = snapshot.maximizedNodeID
     }
 
-    let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
-      .expanded(by: 64)
-    let visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
+    let presentation = maximizePresentation()
+
+    // Fullscreen shows exactly the presented tiles; the canvas shows whatever
+    // the viewport reaches. Everything else loses its host — sessions and
+    // content live above the view layer, so this is the same teardown culling
+    // already does.
+    let visibleIDs: Set<CanvasNodeID>
+    if let presentation {
+      visibleIDs = Set(presentation.tiles.map(\.node.id))
+    } else {
+      let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
+        .expanded(by: 64)
+      visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
+    }
 
     for (id, host) in hostViews where !visibleIDs.contains(id) {
       host.removeFromSuperview()
@@ -690,27 +1552,48 @@ public final class InfiniteCanvasNSView: NSView {
       guard let node = nodesByID[id] else { continue }
       let isSelected = snapshot.selection.contains(id)
       let isFocused = snapshot.focusedNodeID == id
+      let viewRect: CGRect
+      let zoom: Double
+      var layoutNode = node
+      if let presented = presentation?.frame(of: id) {
+        // Presented 1:1: the node is laid out *at* its on-screen size, so its
+        // content reflows to genuinely use the space — a terminal picks up
+        // more rows and columns — rather than being the small tile scaled up.
+        viewRect = presented
+        zoom = 1
+        layoutNode.frame = CanvasRect(
+          x: 0, y: 0,
+          width: presented.width, height: presented.height
+        )
+      } else {
+        viewRect = transform.viewRect(for: node.frame)
+        zoom = transform.zoom
+      }
+      // The tier follows what is on screen: presented tiles are window-sized
+      // at zoom 1, so none of them demote to thumbnails no matter how far the
+      // canvas underneath happens to be zoomed out.
       let tier = NodeRenderTierResolver.tier(
-        for: node,
-        viewport: transform.viewport,
+        for: layoutNode,
+        viewport: presentation == nil ? transform.viewport : CanvasViewport(center: .zero, zoom: 1),
         isSelected: isSelected,
         isFocused: isFocused
       )
-      let viewRect = transform.viewRect(for: node.frame)
 
       if let host = hostViews[id] {
         host.frame = viewRect
-        host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
+        host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
       } else {
-        let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
+        let host = CanvasNodeHostView(node: layoutNode, tier: tier, contentFactory: contentFactory)
         host.frame = viewRect
         // Into the window *before* the update, so content views see a real
         // window and can restore state that only exists there — first responder.
         addSubview(host)
-        host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
+        host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
         hostViews[id] = host
       }
     }
+
+    syncMaximizeOverlays(presentation)
 
     // Tiles moved, so the resize handles did too.
     window?.invalidateCursorRects(for: self)
@@ -720,24 +1603,41 @@ public final class InfiniteCanvasNSView: NSView {
   /// region of the canvas rather than a separate page.
   private func redrawRegions() {
     regionLayer.frame = bounds
-    guard bounds.width > 0, bounds.height > 0 else {
+    // Fullscreen leaves nothing of the canvas on screen; the plates come back
+    // with the next redraw after the presentation ends.
+    let presenting = maximizePresentation() != nil
+    regionLayer.isHidden = presenting
+    guard !presenting, bounds.width > 0, bounds.height > 0 else {
       regionLayer.sublayers = nil
       return
     }
 
     withEffectiveAppearance {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-      let fill = theme.colors.accent.withAlphaComponent(0.06).cgColor
-      let stroke = theme.colors.accent.withAlphaComponent(0.34).cgColor
-      let dropFill = theme.colors.accent.withAlphaComponent(0.18).cgColor
-      let dropStroke = theme.colors.accent.cgColor
-      let labelColor = theme.colors.grayText.cgColor
 
       regionLayer.sublayers = snapshot.workspaces.flatMap { region -> [CALayer] in
+        guard !region.frame.isEmpty else { return [] }
         let rect = transform.viewRect(for: region.frame)
         guard rect.intersects(bounds.insetBy(dx: -200, dy: -200)) else { return [] }
 
+        // Each workspace paints with its own accent, deliberately absolute —
+        // the color is a label the user picked, the same in either appearance.
+        let accent = NSColor(
+          srgbRed: region.accent.rgba.red,
+          green: region.accent.rgba.green,
+          blue: region.accent.rgba.blue,
+          alpha: 1
+        )
+        let fill = accent.withAlphaComponent(0.06).cgColor
+        let stroke = accent.withAlphaComponent(0.34).cgColor
+        let dropFill = accent.withAlphaComponent(0.18).cgColor
+        let dropStroke = accent.cgColor
+        // Name and controls sit on the filled title strip, so they read in
+        // white against the saturated band, whatever the appearance.
+        let onAccent = NSColor.white.withAlphaComponent(0.92).cgColor
+
         let isDropTarget = region.id == dropTargetRegionID
+        let isSelected = region.id == activeWorkspaceID
         let plate = CAShapeLayer()
         plate.frame = bounds
         plate.path = CGPath(
@@ -747,33 +1647,232 @@ public final class InfiniteCanvasNSView: NSView {
           transform: nil
         )
         // A tile dragged over the region lights it up, so the drop is not a
-        // guess.
+        // guess. The *active* workspace deliberately gets no border of its
+        // own (Campus draws none) — its full-strength title band below is the
+        // only cue, so the user's chosen color stays the loudest thing.
         plate.fillColor = isDropTarget ? dropFill : fill
         plate.strokeColor = isDropTarget ? dropStroke : stroke
         plate.lineWidth = isDropTarget ? 2 : 1
         plate.contentsScale = scale
 
+        // The title strip is a solid band of the accent — Campus's colored
+        // workspace header — rounded to hug the plate's own top corners.
+        let band = CAShapeLayer()
+        band.frame = bounds
+        let bandHeight = min(
+          rect.height,
+          CGFloat(WorkspaceLayout.titleInset) * CGFloat(transform.zoom)
+        )
+        band.path = topRoundedRectPath(
+          in: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: bandHeight),
+          cornerRadius: 12
+        )
+        band.fillColor = accent.withAlphaComponent(isDropTarget || isSelected ? 1 : 0.85).cgColor
+        band.contentsScale = scale
+
         let label = CATextLayer()
         label.string = region.name.isEmpty ? "Untitled Workspace" : region.name
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         label.fontSize = 11 * max(0.6, min(1.6, transform.zoom))
-        label.foregroundColor = labelColor
+        label.foregroundColor = onAccent
         label.contentsScale = scale
         label.truncationMode = .end
+        let labelHeight = label.fontSize * 1.4
         label.frame = CGRect(
           x: rect.minX + 10,
-          y: rect.minY + 6,
+          y: rect.minY + max(0, (bandHeight - labelHeight) / 2),
           width: max(0, rect.width - 20),
-          height: label.fontSize * 1.4
+          height: labelHeight
         )
-        return [plate, label]
+
+        // Corner mark for the resize handle: an arc concentric with the plate's
+        // own rounded corner, a little inside it, so it reads as an echo of the
+        // border's curve rather than an unrelated bracket dropped on top.
+        let grip = CAShapeLayer()
+        grip.frame = bounds
+        let gripInset: CGFloat = 2
+        let gripRadius = max(4, min(12, min(rect.width, rect.height) / 4) - gripInset)
+        let cornerCenter = CGPoint(x: rect.maxX - 12, y: rect.maxY - 12)
+        let gripPath = CGMutablePath()
+        gripPath.addArc(
+          center: cornerCenter,
+          radius: gripRadius,
+          startAngle: 0,
+          endAngle: .pi / 2,
+          clockwise: false
+        )
+        grip.path = gripPath
+        grip.fillColor = nil
+        grip.strokeColor = isDropTarget ? dropStroke : stroke
+        grip.lineWidth = 2
+        grip.lineCap = .round
+        grip.contentsScale = scale
+
+        let isMaximized = region.id == snapshot.maximizedRegionID
+        let closeGlyph = closeButtonLayer(
+          rect: transform.viewRect(for: regionCloseButtonRect(of: region)),
+          tint: onAccent,
+          scale: scale
+        )
+        let maximizeGlyph = maximizeButtonLayer(
+          rect: transform.viewRect(for: regionMaximizeButtonRect(of: region)),
+          isMaximized: isMaximized,
+          tint: onAccent,
+          scale: scale
+        )
+        let settingsGlyph = symbolButtonLayer(
+          "gearshape",
+          rect: transform.viewRect(for: regionSettingsButtonRect(of: region)),
+          tint: onAccent,
+          scale: scale
+        )
+        let layoutGlyph = symbolButtonLayer(
+          "square.grid.2x2",
+          rect: transform.viewRect(for: regionLayoutButtonRect(of: region)),
+          tint: onAccent,
+          scale: scale
+        )
+
+        return [plate, band, label, grip, closeGlyph, maximizeGlyph, settingsGlyph, layoutGlyph]
       }
     }
   }
 
+  /// Rounded only at the top: the title band hugs the plate's top corners and
+  /// meets the region body with a straight edge.
+  private func topRoundedRectPath(in rect: CGRect, cornerRadius: CGFloat) -> CGPath {
+    let radius = min(cornerRadius, min(rect.width, rect.height) / 2)
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+    path.addArc(
+      center: CGPoint(x: rect.minX + radius, y: rect.minY + radius),
+      radius: radius,
+      startAngle: .pi,
+      endAngle: .pi * 1.5,
+      clockwise: false
+    )
+    path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
+    path.addArc(
+      center: CGPoint(x: rect.maxX - radius, y: rect.minY + radius),
+      radius: radius,
+      startAngle: .pi * 1.5,
+      endAngle: 0,
+      clockwise: false
+    )
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+    path.closeSubpath()
+    return path
+  }
+
+  /// A small rounded chip with a hand-drawn glyph, matching the grip mark's
+  /// technique rather than pulling in `NSImage` — these are drawn straight into
+  /// a `CALayer`, which has no tinting story for template images as simple as a
+  /// couple of `CAShapeLayer` strokes.
+  private func buttonChip(rect: CGRect, tint: CGColor, scale: CGFloat) -> CAShapeLayer {
+    let chip = CAShapeLayer()
+    chip.frame = bounds
+    chip.path = CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil)
+    chip.fillColor = tint.copy(alpha: 0.12)
+    chip.contentsScale = scale
+    return chip
+  }
+
+  private func closeButtonLayer(rect: CGRect, tint: CGColor, scale: CGFloat) -> CALayer {
+    let container = CALayer()
+    container.frame = bounds
+    container.addSublayer(buttonChip(rect: rect, tint: tint, scale: scale))
+
+    let glyph = CAShapeLayer()
+    glyph.frame = bounds
+    let inset = rect.insetBy(dx: 6, dy: 6)
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: inset.minX, y: inset.minY))
+    path.addLine(to: CGPoint(x: inset.maxX, y: inset.maxY))
+    path.move(to: CGPoint(x: inset.minX, y: inset.maxY))
+    path.addLine(to: CGPoint(x: inset.maxX, y: inset.minY))
+    glyph.path = path
+    glyph.strokeColor = tint
+    glyph.fillColor = nil
+    glyph.lineWidth = 1.4
+    glyph.lineCap = .round
+    glyph.contentsScale = scale
+    container.addSublayer(glyph)
+    return container
+  }
+
+  /// A small square outline; the maximized state shows a second, smaller
+  /// square tucked inside it — the same "two overlapping rects" shorthand
+  /// macOS has used for its own window zoom control.
+  private func maximizeButtonLayer(
+    rect: CGRect,
+    isMaximized: Bool,
+    tint: CGColor,
+    scale: CGFloat
+  ) -> CALayer {
+    let container = CALayer()
+    container.frame = bounds
+    container.addSublayer(buttonChip(rect: rect, tint: tint, scale: scale))
+
+    let glyph = CAShapeLayer()
+    glyph.frame = bounds
+    let path = CGMutablePath()
+    let outer = rect.insetBy(dx: 6, dy: 6)
+    path.addRect(outer)
+    if isMaximized {
+      let inner = outer.insetBy(dx: outer.width * 0.28, dy: outer.height * 0.28)
+      path.addRect(inner)
+    }
+    glyph.path = path
+    glyph.strokeColor = tint
+    glyph.fillColor = nil
+    glyph.lineWidth = 1.4
+    glyph.contentsScale = scale
+    container.addSublayer(glyph)
+    return container
+  }
+
+  /// A chip with an SF Symbol image, tinted by hand — `CALayer.contents` has
+  /// no template-image story, so the tint is baked into a copy. Used for the
+  /// glyphs too fiddly to stroke out of path segments (the gear, the grid).
+  private func symbolButtonLayer(
+    _ symbolName: String,
+    rect: CGRect,
+    tint: CGColor,
+    scale: CGFloat
+  ) -> CALayer {
+    let container = CALayer()
+    container.frame = bounds
+    container.addSublayer(buttonChip(rect: rect, tint: tint, scale: scale))
+
+    guard
+      let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 32, weight: .semibold)),
+      let color = NSColor(cgColor: tint)
+    else { return container }
+    let tinted = NSImage(size: base.size, flipped: false) { drawRect in
+      base.draw(in: drawRect)
+      color.set()
+      drawRect.fill(using: .sourceAtop)
+      return true
+    }
+
+    let glyph = CALayer()
+    glyph.frame = rect.insetBy(dx: 3.5, dy: 3.5)
+    glyph.contents = tinted
+    glyph.contentsGravity = .resizeAspect
+    glyph.contentsScale = scale
+    container.addSublayer(glyph)
+    return container
+  }
+
   private func redrawBackground() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
-    guard bounds.width > 0, bounds.height > 0 else {
+    // The grid or dots are canvas floor; a fullscreen workspace stands on the
+    // plain background colour instead.
+    let presenting = maximizePresentation() != nil
+    backgroundLayer.isHidden = presenting
+    guard !presenting, bounds.width > 0, bounds.height > 0 else {
       backgroundLayer.sublayers = nil
       return
     }

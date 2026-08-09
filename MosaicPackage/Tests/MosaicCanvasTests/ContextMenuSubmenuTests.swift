@@ -5,11 +5,26 @@ import Testing
 
 @testable import MosaicCanvas
 
-/// Layout lives one level down in Campus, so the menu has to nest. It drills
-/// down in place rather than flying a second panel out sideways.
+/// Layout lives one level down, as in Campus. The submenu flies out to the side
+/// on hover — the parent level stays on screen and the pointer walks into the
+/// child, which is what every other macOS menu does.
 @MainActor
 @Suite(.serialized)
 struct ContextMenuSubmenuTests {
+  /// Hover delays are what make a real menu feel unhurried and a test flaky.
+  /// Zero runs the work inline, so these tests never wait on the clock.
+  private func withoutHoverDelay(_ body: () throws -> Void) rethrows {
+    let open = MosaicContextMenu.submenuHoverDelay
+    let close = MosaicContextMenu.submenuCloseDelay
+    MosaicContextMenu.submenuHoverDelay = 0
+    MosaicContextMenu.submenuCloseDelay = 0
+    defer {
+      MosaicContextMenu.submenuHoverDelay = open
+      MosaicContextMenu.submenuCloseDelay = close
+    }
+    try body()
+  }
+
   private func makeHost() -> (NSWindow, CanvasWorkspaceNSView) {
     _ = NSApplication.shared
     let window = NSWindow(
@@ -26,11 +41,14 @@ struct ContextMenuSubmenuTests {
     return (window, workspace)
   }
 
-  private func menuPanel() -> NSWindow? {
+  private func panel(named fragment: String) -> NSWindow? {
     NSApp.windows.first {
-      String(describing: type(of: $0)).contains("MosaicContextMenuPanel")
+      $0.isVisible && String(describing: type(of: $0)).contains(fragment)
     }
   }
+
+  private func rootPanel() -> NSWindow? { panel(named: "MosaicContextMenuPanel") }
+  private func flyoutPanel() -> NSWindow? { panel(named: "MosaicContextSubmenuPanel") }
 
   private func rowTitles(in panel: NSWindow) -> [String] {
     var titles: [String] = []
@@ -102,7 +120,82 @@ struct ContextMenuSubmenuTests {
     #expect(plain.accessory == .none)
   }
 
-  @Test func selectingASubmenuRowDrillsDownInsteadOfFiring() throws {
+  /// The point of the change: hovering opens it, and the parent stays put.
+  @Test func hoveringASubmenuRowFliesItOutBesideTheParent() throws {
+    let (window, workspace) = makeHost()
+    defer {
+      MosaicContextMenu.dismiss()
+      window.orderOut(nil)
+    }
+
+    try withoutHoverDelay {
+      var fired: [String] = []
+      present(in: workspace, window: window) { fired.append($0) }
+      let root = try #require(rootPanel())
+      #expect(MosaicContextMenu.openLevelCountForTesting == 1)
+
+      MosaicContextMenu.hoverForTesting("layout")
+
+      let flyout = try #require(flyoutPanel(), "hovering should have opened a second panel")
+      #expect(fired.isEmpty, "hovering must not fire a selection")
+      #expect(MosaicContextMenu.openLevelCountForTesting == 2)
+      #expect(rowTitles(in: flyout).contains("Quadrants"), "the submenu's rows are showing")
+      #expect(
+        rowTitles(in: root).contains("Note"),
+        "the parent level stays on screen instead of being replaced"
+      )
+      #expect(
+        flyout.frame.minX > root.frame.minX,
+        "the flyout sits beside the parent, not on top of it"
+      )
+    }
+  }
+
+  /// Hovering the row again while its flyout is up must be a no-op, or the panel
+  /// would be torn down and rebuilt under the pointer on every mouse move.
+  @Test func hoveringTheSameRowAgainDoesNotRebuildTheFlyout() throws {
+    let (window, workspace) = makeHost()
+    defer {
+      MosaicContextMenu.dismiss()
+      window.orderOut(nil)
+    }
+
+    try withoutHoverDelay {
+      present(in: workspace, window: window)
+      MosaicContextMenu.hoverForTesting("layout")
+      let first = try #require(flyoutPanel())
+
+      MosaicContextMenu.hoverForTesting("layout")
+
+      #expect(MosaicContextMenu.openLevelCountForTesting == 2)
+      #expect(flyoutPanel() === first, "the same panel should still be up")
+    }
+  }
+
+  /// Moving onto a row that has no submenu takes the flyout away.
+  @Test func hoveringAPlainRowClosesAnOpenFlyout() throws {
+    let (window, workspace) = makeHost()
+    defer {
+      MosaicContextMenu.dismiss()
+      window.orderOut(nil)
+    }
+
+    try withoutHoverDelay {
+      present(in: workspace, window: window)
+      MosaicContextMenu.hoverForTesting("layout")
+      #expect(MosaicContextMenu.openLevelCountForTesting == 2)
+
+      MosaicContextMenu.hoverForTesting("note")
+
+      #expect(MosaicContextMenu.openLevelCountForTesting == 1)
+      #expect(flyoutPanel() == nil, "the flyout should be gone")
+      #expect(rootPanel()?.isVisible == true, "but the menu itself stays")
+    }
+  }
+
+  /// Clicking the parent row opens it too — waiting out a hover delay after a
+  /// deliberate click would read as the menu ignoring you.
+  @Test func clickingASubmenuRowOpensItInsteadOfFiring() throws {
     let (window, workspace) = makeHost()
     defer {
       MosaicContextMenu.dismiss()
@@ -111,38 +204,12 @@ struct ContextMenuSubmenuTests {
 
     var fired: [String] = []
     present(in: workspace, window: window) { fired.append($0) }
-    let panel = try #require(menuPanel())
-    #expect(rowTitles(in: panel).contains("Layout"))
 
     MosaicContextMenu.selectForTesting("layout")
 
-    let afterDrill = try #require(menuPanel())
-    let titles = rowTitles(in: afterDrill)
     #expect(fired.isEmpty, "opening a submenu must not fire a selection")
-    #expect(titles.contains("Quadrants"), "the submenu's rows are showing: \(titles)")
-    #expect(titles.contains("Layout"), "the header names the level you are in")
-    #expect(!titles.contains("Note"), "the parent level was replaced, not stacked beside")
-  }
-
-  @Test func escapeGoesBackOneLevelBeforeClosing() throws {
-    let (window, workspace) = makeHost()
-    defer {
-      MosaicContextMenu.dismiss()
-      window.orderOut(nil)
-    }
-
-    present(in: workspace, window: window)
-    MosaicContextMenu.selectForTesting("layout")
-    #expect(rowTitles(in: try #require(menuPanel())).contains("Quadrants"))
-
-    MosaicContextMenu.goBackForTesting()
-
-    let back = try #require(menuPanel())
-    #expect(back.isVisible, "Esc in a submenu goes back rather than closing")
-    #expect(rowTitles(in: back).contains("Note"), "we are at the root again")
-
-    MosaicContextMenu.goBackForTesting()
-    #expect(menuPanel()?.isVisible != true, "Esc at the root closes")
+    #expect(MosaicContextMenu.openLevelCountForTesting == 2)
+    #expect(flyoutPanel() != nil)
   }
 
   @Test func choosingASubmenuRowFires() throws {
@@ -158,5 +225,27 @@ struct ContextMenuSubmenuTests {
     MosaicContextMenu.selectForTesting("layout.quadrants")
 
     #expect(fired == ["layout.quadrants"])
+  }
+
+  @Test func escapeClosesTheFlyoutBeforeTheMenu() throws {
+    let (window, workspace) = makeHost()
+    defer {
+      MosaicContextMenu.dismiss()
+      window.orderOut(nil)
+    }
+
+    present(in: workspace, window: window)
+    MosaicContextMenu.selectForTesting("layout")
+    #expect(MosaicContextMenu.openLevelCountForTesting == 2)
+
+    MosaicContextMenu.goBackForTesting()
+
+    #expect(MosaicContextMenu.openLevelCountForTesting == 1, "Esc closes the flyout first")
+    #expect(flyoutPanel() == nil)
+    #expect(rootPanel()?.isVisible == true, "the root is still up")
+    #expect(rowTitles(in: try #require(rootPanel())).contains("Note"))
+
+    MosaicContextMenu.goBackForTesting()
+    #expect(rootPanel()?.isVisible != true, "Esc at the root closes the menu")
   }
 }

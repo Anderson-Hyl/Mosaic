@@ -29,6 +29,7 @@ struct AppFeatureTests {
     await store.receive(\.roomLoaded) {
       $0.phase = .ready
       $0.roomID = UUID(0)
+      $0.roomName = "Main Room"
       $0.activeWorkspaceID = UUID(1)
       $0.canvas.nodes = demoNodes(startingAt: 2)
       $0.canvas.workspaces = seededRegions()
@@ -52,6 +53,7 @@ struct AppFeatureTests {
     await store.receive(\.roomLoaded) {
       $0.phase = .ready
       $0.roomID = UUID(0)
+      $0.roomName = "Main Room"
       $0.activeWorkspaceID = UUID(1)
       $0.canvas.nodes = demoNodes(startingAt: 2)
       $0.canvas.workspaces = seededRegions()
@@ -71,6 +73,10 @@ struct AppFeatureTests {
         ])
       )
     ) {
+      // The edit lands in the undo history first, as the state to step back to.
+      $0.undoStack = [
+        CanvasMemento(nodes: demoNodes(startingAt: 2), workspaces: seededRegions())
+      ]
       $0.canvas.nodes[id: noteID]?.frame = moved
     }
 
@@ -97,6 +103,7 @@ struct AppFeatureTests {
     await store.receive(\.roomLoaded) {
       $0.phase = .ready
       $0.roomID = UUID(0)
+      $0.roomName = "Main Room"
       $0.activeWorkspaceID = UUID(1)
       $0.canvas.nodes = demoNodes(startingAt: 2)
       $0.canvas.workspaces = seededRegions()
@@ -117,20 +124,27 @@ struct AppFeatureTests {
     // So within this test, load used 0-6, create uses 7.
 
     let createdID = CanvasNodeID(rawValue: UUID(6))
+    let createdNode = CanvasNode(
+      id: createdID,
+      kind: .note,
+      title: "Note",
+      frame: CanvasRect(x: -120, y: -80, width: 240, height: 160)
+    )
     await store.send(.canvas(.createTile(kind: .note, at: nil))) {
-      $0.canvas.nodes.append(
-        CanvasNode(
-          id: createdID,
-          kind: .note,
-          title: "Note",
-          frame: CanvasRect(x: -120, y: -80, width: 240, height: 160)
-        )
-      )
+      $0.undoStack = [
+        CanvasMemento(nodes: demoNodes(startingAt: 2), workspaces: seededRegions())
+      ]
+      $0.canvas.nodes.append(createdNode)
       $0.canvas.selection = [createdID]
       $0.canvas.focusedNodeID = createdID
     }
 
     await store.send(.canvas(.deleteSelection)) {
+      var afterCreate = demoNodes(startingAt: 2)
+      afterCreate.append(createdNode)
+      $0.undoStack.append(
+        CanvasMemento(nodes: afterCreate, workspaces: seededRegions())
+      )
       $0.canvas.nodes.remove(id: createdID)
       $0.canvas.selection = []
       $0.canvas.focusedNodeID = nil
@@ -183,7 +197,8 @@ private func demoNodes(startingAt index: Int) -> IdentifiedArrayOf<CanvasNode> {
   )
 }
 
-/// The outline right after the default seed: one room, one workspace, five tiles.
+/// The outline right after the default seed: one room, one workspace with two
+/// tiles, and two free tiles listed on the room.
 private func seededOutline() -> [RoomOutline] {
   [
     RoomOutline(
@@ -197,6 +212,10 @@ private func seededOutline() -> [RoomOutline] {
           directoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
           tileCount: 2
         )
+      ],
+      freeTiles: [
+        FreeTileOutline(id: UUID(4), title: "Scratch", kind: .note),
+        FreeTileOutline(id: UUID(5), title: "Far tile", kind: .placeholder),
       ]
     )
   ]

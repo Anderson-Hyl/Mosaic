@@ -11,14 +11,27 @@ import SwiftTerm
 /// and tier changes do — without the shell ever noticing.
 @MainActor
 final class TerminalNodeView: NSView {
+  var onRequestToggleMaximize: (() -> Void)?
+  var onRequestClose: (() -> Void)?
+
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
   private var theme: MosaicTheme
   private var isSelected = false
+  private var isMaximized = false
   private let sessions: TerminalSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let statusLabel = NSTextField(labelWithString: "")
+  private let maximizeButton = TileTitleBarButton(
+    systemImage: "arrow.up.left.and.arrow.down.right",
+    accessibilityLabel: "Maximize"
+  )
+  private let closeButton = TileTitleBarButton(
+    systemImage: "xmark",
+    accessibilityLabel: "Close",
+    hoverTint: NSColor.systemRed
+  )
   /// Borrowed, never owned — the store keeps it alive across rebuilds.
   private weak var attachedTerminal: LocalProcessTerminalView?
   /// Folder this tile's shell should open in, resolved from the workspace
@@ -28,9 +41,18 @@ final class TerminalNodeView: NSView {
   private var wantsTerminal = false
   /// Only the focused tile may launch a shell; merely showing one must not.
   private var mayStartSession = false
+  /// The shell ended. Set so an ordinary re-render — a pan, a selection change —
+  /// does not silently respawn a shell the user deliberately exited.
+  private var shellDidExit = false
+  private var lastExitCode: Int32?
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
+  private let titleBarButtonSize: CGFloat = 18
+  /// At window scale the 18pt buttons read too small; a maximized tile steps
+  /// them up.
+  private let maximizedTitleBarButtonSize: CGFloat = 24
+  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   init(
     node: CanvasNode,
@@ -58,15 +80,38 @@ final class TerminalNodeView: NSView {
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(statusLabel)
 
+    maximizeButton.translatesAutoresizingMaskIntoConstraints = false
+    closeButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(maximizeButton)
+    addSubview(closeButton)
+    maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
+    closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
+
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
+      titleLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: maximizeButton.leadingAnchor,
+        constant: -4
+      ),
 
       statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       statusLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+
+      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
+    titleBarButtonSizeConstraints = [maximizeButton, closeButton].flatMap { button in
+      [
+        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
+        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
+      ]
+    }
+    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -86,13 +131,51 @@ final class TerminalNodeView: NSView {
     }
   }
 
-  func apply(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme, isSelected: Bool) {
+  func apply(
+    node: CanvasNode,
+    tier: NodeRenderTier,
+    theme: MosaicTheme,
+    isSelected: Bool,
+    isMaximized: Bool = false
+  ) {
+    if nodeID != node.id {
+      // Recycled onto a different tile: the previous tile's exit state is not
+      // this one's.
+      shellDidExit = false
+      lastExitCode = nil
+      attachedTerminal = nil
+    }
     self.nodeID = node.id
     self.tier = tier
     self.theme = theme
     self.isSelected = isSelected
+    self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
+    maximizeButton.isHidden = tier == .thumbnail
+    closeButton.isHidden = tier == .thumbnail
+    // A maximized tile is laid out at window size, where the small canvas
+    // buttons read undersized.
+    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
+    for constraint in titleBarButtonSizeConstraints {
+      constraint.constant = buttonSize
+    }
+    maximizeButton.setProminent(isMaximized)
+    closeButton.setProminent(isMaximized)
+    maximizeButton.setSystemImage(
+      isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+      accessibilityLabel: isMaximized ? "Restore" : "Maximize"
+    )
+
+    // A shell that ended while this tile was off screen left a finished session
+    // behind — the delegate is weak, so there was nobody to notice. Reap it here
+    // before the tier below asks whether a session exists, otherwise the tile
+    // attaches a dead terminal and can never start another shell.
+    if sessions.reapFinishedSession(for: node.id) {
+      shellDidExit = true
+      attachedTerminal = nil
+    }
+    updateStatusText()
 
     switch tier {
     case .thumbnail:
@@ -115,19 +198,51 @@ final class TerminalNodeView: NSView {
         wantsTerminal = false
         detachTerminal()
         statusLabel.isHidden = false
-        // TODO: localize once a String Catalog is in place.
-        statusLabel.stringValue = "shell · click to start"
       }
 
     case .live:
-      statusLabel.isHidden = true
-      wantsTerminal = true
-      mayStartSession = true
-      attachTerminalIfSized()
+      if shellDidExit {
+        // Focused, but the user ended this shell. Wait to be asked for another.
+        wantsTerminal = false
+        mayStartSession = false
+        detachTerminal()
+        statusLabel.isHidden = false
+      } else {
+        statusLabel.isHidden = true
+        wantsTerminal = true
+        mayStartSession = true
+        attachTerminalIfSized()
+      }
     }
 
     applyColors()
     restoreFirstResponderIfNeeded()
+  }
+
+  /// Placeholder copy, which doubles as the affordance for starting a shell.
+  private func updateStatusText() {
+    // TODO: localize once a String Catalog is in place.
+    if let lastExitCode {
+      statusLabel.stringValue = "shell exited (\(lastExitCode)) · click to restart"
+    } else if shellDidExit {
+      statusLabel.stringValue = "shell exited · click to restart"
+    } else {
+      statusLabel.stringValue = "shell · click to start"
+    }
+  }
+
+  /// Starts a shell on a tile that has none — after `exit`, or on a tile that
+  /// was never opened.
+  func startFreshSession() {
+    shellDidExit = false
+    lastExitCode = nil
+    wantsTerminal = true
+    mayStartSession = true
+    attachTerminalIfSized()
+    statusLabel.isHidden = attachedTerminal != nil
+    updateStatusText()
+    applyColors()
+    beginEditing()
   }
 
   /// Splits the tile between the shell and the canvas.
@@ -138,9 +253,31 @@ final class TerminalNodeView: NSView {
   /// everything to the shell, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if titleBarRect.contains(local) || resizeHandleRect.contains(local) { return nil }
+    if maximizeButton.frame.contains(local) || closeButton.frame.contains(local) {
+      return super.hitTest(point)
+    }
+    if titleBarRect.contains(local) { return nil }
+    // A maximized tile's own frame is a rendering fiction — the canvas's resize
+    // handle would be grabbing geometry the tile is not actually laid out at, so
+    // the corner belongs to the content instead while maximized.
+    if !isMaximized, resizeHandleRect.contains(local) { return nil }
     guard tier == .live else { return nil }
+    // No shell to hand the click to. Take it here rather than letting the
+    // status label swallow it, so a click can start one.
+    if attachedTerminal == nil {
+      return bounds.contains(local) ? self : nil
+    }
     return super.hitTest(point)
+  }
+
+  /// A click on a focused tile with no running shell starts one. This is the
+  /// way back after `exit`, and it is what the placeholder copy promises.
+  override func mouseDown(with event: NSEvent) {
+    guard tier == .live, attachedTerminal == nil else {
+      super.mouseDown(with: event)
+      return
+    }
+    startFreshSession()
   }
 
   /// Grab area reserved for the canvas: everything above the content.
@@ -286,6 +423,8 @@ final class TerminalNodeView: NSView {
     }
     titleLabel.textColor = theme.colors.text
     statusLabel.textColor = theme.colors.grayText
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
 
     guard let attachedTerminal else { return }
     withEffectiveAppearance {
@@ -321,8 +460,17 @@ extension TerminalNodeView: @preconcurrency LocalProcessTerminalViewDelegate {
   func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
   func processTerminated(source: TerminalView, exitCode: Int32?) {
+    shellDidExit = true
+    lastExitCode = exitCode
+    // Forget the finished session. Left in the store, `hasSession` stays true
+    // for good: the tile would keep re-attaching a dead terminal and could
+    // never start another shell.
+    sessions.reapFinishedSession(for: nodeID)
+    detachTerminal()
+    wantsTerminal = false
+    mayStartSession = false
     statusLabel.isHidden = false
-    // TODO: localize once a String Catalog is in place.
-    statusLabel.stringValue = exitCode.map { "shell exited (\($0))" } ?? "shell exited"
+    updateStatusText()
+    applyColors()
   }
 }

@@ -32,7 +32,8 @@ struct RoomOutlineTests {
       workspace.tileCount == 2,
       "the seed places two tiles inside the region and leaves two free"
     )
-    #expect(room.tileCount == 2)
+    #expect(room.freeTileCount == 2, "the free tiles count on the room itself")
+    #expect(room.tileCount == 4, "the room's total spans workspaces and free tiles")
   }
 
   @Test

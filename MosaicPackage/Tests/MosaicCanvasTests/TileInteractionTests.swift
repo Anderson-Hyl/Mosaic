@@ -44,9 +44,39 @@ struct TileInteractionTests {
     NSPoint(x: 400 + world.x, y: 300 + world.y)
   }
 
+  /// Same window, but with a caller-supplied scene: several tiles, and regions.
+  private func makeCanvas(
+    nodes: [CanvasNode],
+    workspaces: [CanvasWorkspaceRegion] = []
+  ) -> (NSWindow, InfiniteCanvasNSView) {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    window.layoutIfNeeded()
+    canvas.layoutSubtreeIfNeeded()
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: workspaces,
+        nodes: nodes,
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+    return (window, canvas)
+  }
+
   private func mouse(
     _ type: NSEvent.EventType,
     at viewPoint: NSPoint,
+    flags: NSEvent.ModifierFlags = [],
     in canvas: InfiniteCanvasNSView,
     window: NSWindow
   ) -> NSEvent {
@@ -55,7 +85,7 @@ struct TileInteractionTests {
     return NSEvent.mouseEvent(
       with: type,
       location: windowPoint,
-      modifierFlags: [],
+      modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime,
       windowNumber: window.windowNumber,
       context: nil,
@@ -149,5 +179,103 @@ struct TileInteractionTests {
     let frame = moved.first?.frame
     #expect((frame?.width ?? 0) >= 120, "a tile must not collapse to nothing")
     #expect((frame?.height ?? 0) >= 80)
+  }
+
+  /// Shift-click extends the selection, and must not then activate the tile:
+  /// activation collapses the selection to one node, which would silently undo
+  /// the extension the click just made.
+  @Test func shiftClickExtendsTheSelectionInsteadOfActivating() {
+    let a = CanvasNode(
+      kind: .note,
+      title: "A",
+      frame: CanvasRect(x: -300, y: -60, width: 160, height: 120)
+    )
+    let b = CanvasNode(
+      kind: .note,
+      title: "B",
+      frame: CanvasRect(x: 100, y: -60, width: 160, height: 120)
+    )
+    let (window, canvas) = makeCanvas(nodes: [a, b])
+    defer { window.orderOut(nil) }
+
+    var selection: Set<CanvasNodeID> = []
+    var focused: CanvasNodeID??
+    canvas.callbacks = CanvasSceneCallbacks(
+      selectionChanged: { selection = $0 },
+      focusChanged: { focused = $0 }
+    )
+
+    let pointA = viewPoint(a.frame.center)
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: pointA, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: pointA, in: canvas, window: window))
+    #expect(selection == [a.id], "precondition: a plain click selects one tile")
+
+    let pointB = viewPoint(b.frame.center)
+    focused = nil
+    canvas.mouseDown(
+      with: mouse(.leftMouseDown, at: pointB, flags: .shift, in: canvas, window: window)
+    )
+    canvas.mouseUp(
+      with: mouse(.leftMouseUp, at: pointB, flags: .shift, in: canvas, window: window)
+    )
+
+    #expect(selection == [a.id, b.id], "shift-click should extend the selection")
+    // Ending A's editing session is expected here, so focus legitimately goes
+    // to nil. What must not happen is B becoming the active tile, since that
+    // collapses the selection back to one node.
+    #expect(focused != b.id, "extending a selection must not activate the tile")
+  }
+
+  /// Dropping a group into a laid-out region gives each tile its own slot.
+  /// Every tile measures against the same set of free slots, so without
+  /// bookkeeping they all pick the same one and stack invisibly.
+  @Test func droppingSeveralTilesIntoAGridGivesEachItsOwnSlot() {
+    let regionFrame = CanvasRect(x: 0, y: -200, width: 400, height: 400)
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Grid",
+      frame: regionFrame,
+      layout: .quadrants
+    )
+    // Close together, so both land nearest the same quadrant.
+    let a = CanvasNode(
+      kind: .note,
+      title: "A",
+      frame: CanvasRect(x: -350, y: -60, width: 80, height: 60)
+    )
+    let b = CanvasNode(
+      kind: .note,
+      title: "B",
+      frame: CanvasRect(x: -350, y: -30, width: 80, height: 60)
+    )
+    let (window, canvas) = makeCanvas(nodes: [a, b], workspaces: [region])
+    defer { window.orderOut(nil) }
+
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
+
+    // Both selected, then dragged in as a group.
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [a, b],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [a.id, b.id]
+      ),
+      forceViewport: true
+    )
+    let start = viewPoint(a.frame.center)
+    let end = viewPoint(CanvasPoint(x: regionFrame.midX - 60, y: regionFrame.midY - 60))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: start, in: canvas, window: window))
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, at: end, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: end, in: canvas, window: window))
+
+    let slots = WorkspaceLayout.quadrants.slots(in: regionFrame)
+    let frames = moved.map(\.frame)
+    #expect(frames.count == 2, "both tiles should report a new frame")
+    #expect(Set(frames).count == 2, "two tiles landed on the same slot: \(frames)")
+    for frame in frames {
+      #expect(slots.contains(frame), "\(frame) is not one of the region's slots")
+    }
   }
 }

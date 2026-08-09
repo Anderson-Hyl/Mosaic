@@ -11,7 +11,10 @@ public final class MosaicRootViewController: NSViewController {
   private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
   private var workspaceEditor: WorkspaceEditorViewController?
+  private var workspaceRenameEditor: WorkspaceRenameViewController?
+  private var workspaceDeleteConfirm: WorkspaceDeleteViewController?
   private var roomEditor: RoomEditorViewController?
+  private var roomSettingsEditor: RoomSettingsViewController?
   private var launchingView: NSView?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
@@ -51,6 +54,10 @@ public final class MosaicRootViewController: NSViewController {
       // The room's folder is the fallback for tiles outside every region; a
       // tile inside one overrides it per session.
       self.terminalSessions.useWorkingDirectory(self.store.roomDirectory)
+      // Which region draws the "selected" title band — app-level context the
+      // canvas does not track on its own.
+      self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
+      self.canvasController?.roomName = self.store.roomName
       self.presentWorkspaceEditorIfNeeded()
     }
 
@@ -147,10 +154,37 @@ public final class MosaicRootViewController: NSViewController {
       theme: theme,
       terminalSessions: terminalSessions
     )
-    // Right-clicking the canvas offers the same action the sidebar does.
-    canvas.onCreateWorkspace = { [weak self] in
+    // Clicking anywhere in a region makes it the active workspace — the same
+    // effect selecting it in the sidebar has, minus the camera move: the
+    // region is already under the cursor. A click on open canvas releases it.
+    canvas.onRegionSelected = { [weak self] workspaceID in
+      guard let self else { return }
+      guard let workspaceID else {
+        self.store.send(.workspaceDeselected)
+        return
+      }
+      guard let roomID = self.store.roomID else { return }
+      self.store.send(
+        .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+      )
+    }
+    // Right-clicking the canvas offers the same action the sidebar does; a
+    // ⌘-drag marquee arrives here too, carrying the frame it sketched.
+    canvas.onCreateWorkspace = { [weak self] frame in
       guard let roomID = self?.store.roomID else { return }
-      self?.store.send(.createWorkspaceTapped(roomID: roomID))
+      self?.store.send(.createWorkspaceTapped(roomID: roomID, frame: frame))
+    }
+    canvas.onRenameWorkspace = { [weak self] workspaceID in
+      self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
+    }
+    canvas.onCloseWorkspace = { [weak self] workspaceID in
+      self?.store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    }
+    canvas.onRoomSettings = { [weak self] in
+      self?.store.send(.roomSettingsTapped)
+    }
+    canvas.onToggleSidebar = { [weak self] in
+      self?.toggleMosaicSidebar(nil)
     }
 
     let split = NSSplitViewController()
@@ -207,6 +241,76 @@ public final class MosaicRootViewController: NSViewController {
       workspaceEditor = nil
     }
 
+    if let rename = store.workspaceRename, workspaceRenameEditor == nil {
+      let editor = WorkspaceRenameViewController(
+        theme: MosaicTheme(tint: store.tint),
+        name: rename.name,
+        summary: rename.summary,
+        onSubmit: { [weak self] name, summary in
+          self?.store.send(.workspaceRenameSubmitted(name: name, summary: summary))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.workspaceRenameCancelled)
+        }
+      )
+      install(sheet: editor)
+      workspaceRenameEditor = editor
+    } else if store.workspaceRename == nil, let editor = workspaceRenameEditor {
+      dismiss(sheet: editor)
+      workspaceRenameEditor = nil
+    }
+
+    if let target = store.workspaceDelete, workspaceDeleteConfirm == nil {
+      let confirm = WorkspaceDeleteViewController(
+        theme: MosaicTheme(tint: store.tint),
+        workspaceName: target.name,
+        tileCount: target.tileCount,
+        onConfirm: { [weak self] deleteTiles in
+          guard let self else { return }
+          if deleteTiles,
+            let region = self.store.canvas.workspaces.first(where: {
+              $0.id == target.workspaceID
+            })
+          {
+            // Shells die with their tiles — done here because the session
+            // store lives at this level, above the canvas.
+            let doomed = self.store.canvas.nodes
+              .filter { region.contains($0.frame) }
+              .map(\.id)
+            self.terminalSessions.closeSessions(for: Set(doomed))
+          }
+          self.store.send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.workspaceDeleteCancelled)
+        }
+      )
+      install(sheet: confirm)
+      workspaceDeleteConfirm = confirm
+    } else if store.workspaceDelete == nil, let confirm = workspaceDeleteConfirm {
+      dismiss(sheet: confirm)
+      workspaceDeleteConfirm = nil
+    }
+
+    if store.isRoomSettingsPresented, roomSettingsEditor == nil {
+      let editor = RoomSettingsViewController(
+        theme: MosaicTheme(tint: store.tint),
+        name: store.roomName ?? "",
+        directoryPath: store.roomDirectory,
+        onSubmit: { [weak self] name, directoryPath in
+          self?.store.send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.roomSettingsCancelled)
+        }
+      )
+      install(sheet: editor)
+      roomSettingsEditor = editor
+    } else if !store.isRoomSettingsPresented, let editor = roomSettingsEditor {
+      dismiss(sheet: editor)
+      roomSettingsEditor = nil
+    }
+
     if store.isRoomEditorPresented, roomEditor == nil {
       let editor = RoomEditorViewController(
         theme: MosaicTheme(tint: store.tint),
@@ -243,6 +347,35 @@ public final class MosaicRootViewController: NSViewController {
   private func dismiss(sheet: MosaicSheetViewController) {
     sheet.view.removeFromSuperview()
     sheet.removeFromParent()
+  }
+
+  /// Edit ▸ Undo, reached through the responder chain. A text view being
+  /// edited owns ⌘Z for its own typing — its undo manager runs first and the
+  /// canvas history is not touched while a caret is active.
+  @objc public func undo(_ sender: Any?) {
+    if let text = view.window?.firstResponder as? NSTextView {
+      text.undoManager?.undo()
+      return
+    }
+    store.send(.undoRequested)
+  }
+
+  @objc public func redo(_ sender: Any?) {
+    if let text = view.window?.firstResponder as? NSTextView {
+      text.undoManager?.redo()
+      return
+    }
+    store.send(.redoRequested)
+  }
+
+  /// Collapses or reveals the sidebar column. Not `toggleSidebar(_:)` — that
+  /// only acts on an `NSSplitViewItem` with sidebar *behavior*, and ours is a
+  /// plain item on purpose (the system sidebar material showed through as a
+  /// grey frame around the floating panel). Reached from the View menu via
+  /// the responder chain.
+  @objc public func toggleMosaicSidebar(_ sender: Any?) {
+    guard let item = splitController?.splitViewItems.first else { return }
+    item.animator().isCollapsed = !item.isCollapsed
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

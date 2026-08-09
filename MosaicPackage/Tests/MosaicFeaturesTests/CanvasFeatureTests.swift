@@ -134,6 +134,121 @@ func createTileAtWorldPointCentersOnPoint() async {
 
 @MainActor
 @Test
+func focusRegionWithFitCentersAndZoomsToTheRegion() async {
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
+  )
+  let store = TestStore(initialState: CanvasFeature.State(workspaces: [region])) {
+    CanvasFeature()
+  }
+
+  let viewSize = CanvasSize(width: 900, height: 700)
+  await store.send(.viewSizeChanged(viewSize)) {
+    $0.viewSize = viewSize
+  }
+
+  let expectedZoom = CanvasFeature.fitZoom(for: region.frame, in: viewSize, fallback: 1)
+  #expect(expectedZoom > 1, "a region smaller than the view should zoom in to fill it")
+  #expect(expectedZoom <= CanvasFeature.maximumFitZoom)
+  await store.send(.focusRegion(region, fit: true)) {
+    $0.viewport = CanvasViewport(center: region.frame.center, zoom: expectedZoom).clamped()
+  }
+}
+
+/// Fitting a tiny region must not blow the zoom out to the viewport maximum —
+/// "a comfortable size", not "as big as physics allows".
+@MainActor
+@Test
+func fitZoomIsCappedForTinyRegions() {
+  let zoom = CanvasFeature.fitZoom(
+    for: CanvasRect(x: 0, y: 0, width: 240, height: 180),
+    in: CanvasSize(width: 1600, height: 1200),
+    fallback: 1
+  )
+  #expect(zoom == CanvasFeature.maximumFitZoom)
+}
+
+@MainActor
+@Test
+func focusRegionWithoutFitOnlyMovesTheCenter() async {
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      workspaces: [region],
+      viewport: CanvasViewport(center: .zero, zoom: 0.8),
+      viewSize: CanvasSize(width: 900, height: 700)
+    )
+  ) {
+    CanvasFeature()
+  }
+
+  await store.send(.focusRegion(region, fit: false)) {
+    $0.viewport = CanvasViewport(center: region.frame.center, zoom: 0.8)
+  }
+}
+
+@MainActor
+@Test
+func regionAccentChangedRecolorsTheRegion() async {
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
+  )
+  let store = TestStore(initialState: CanvasFeature.State(workspaces: [region])) {
+    CanvasFeature()
+  }
+
+  await store.send(.regionAccentChanged(id: region.id, accent: .green)) {
+    $0.workspaces[0].accent = .green
+  }
+}
+
+/// A tile born inside a laid-out region takes a slot straight away — the same
+/// snap a drop gets. This is what puts a tile created in a fullscreen
+/// workspace *into* the arrangement instead of below it.
+@MainActor
+@Test
+func createTileInsideALaidOutRegionSnapsToASlot() async throws {
+  let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: regionFrame,
+    layout: .halves
+  )
+  let slots = WorkspaceLayout.halves.slots(in: regionFrame)
+  let occupant = CanvasNode(kind: .note, title: "One", frame: try #require(slots.first))
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [occupant],
+      workspaces: [region]
+    )
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+
+  // Click near the left (occupied) slot: the free right slot wins.
+  await store.send(
+    .createTile(kind: .note, at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY))
+  )
+
+  let created = try #require(store.state.nodes.last)
+  #expect(created.id != occupant.id)
+  #expect(created.frame == slots[1], "the new tile takes the free slot")
+}
+
+@MainActor
+@Test
 func deleteSelectionRemovesSelectedNodes() async {
   let keep = CanvasNode(
     id: CanvasNodeID(rawValue: UUID()),

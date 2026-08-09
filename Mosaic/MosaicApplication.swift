@@ -1,5 +1,6 @@
 import AppKit
 import Dependencies
+import MosaicFeatures
 import MosaicPersistence
 
 @main
@@ -14,6 +15,87 @@ enum MosaicApplication {
     let applicationDelegate = MosaicApplicationDelegate()
     application.delegate = applicationDelegate
     application.setActivationPolicy(.regular)
+    application.mainMenu = buildMainMenu()
     application.run()
+  }
+
+  /// Minimal main menu. Without one, none of the standard key equivalents
+  /// exist — no ⌘Q, no ⌘C/⌘V in notes and terminals, no ⌃⌘S for the sidebar.
+  /// Actions are nil-targeted so the responder chain routes them: Edit items
+  /// reach whichever text view or terminal is first responder, and
+  /// `toggleSidebar(_:)` walks up to the split view controller.
+  private static func buildMainMenu() -> NSMenu {
+    let mainMenu = NSMenu()
+
+    let appMenu = NSMenu()
+    appMenu.addItem(
+      withTitle: "About Mosaic",
+      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      keyEquivalent: ""
+    )
+    appMenu.addItem(.separator())
+    appMenu.addItem(
+      withTitle: "Hide Mosaic",
+      action: #selector(NSApplication.hide(_:)),
+      keyEquivalent: "h"
+    )
+    appMenu.addItem(.separator())
+    appMenu.addItem(
+      withTitle: "Quit Mosaic",
+      action: #selector(NSApplication.terminate(_:)),
+      keyEquivalent: "q"
+    )
+    let appItem = NSMenuItem()
+    appItem.submenu = appMenu
+    mainMenu.addItem(appItem)
+
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(
+      withTitle: "Select All",
+      action: #selector(NSText.selectAll(_:)),
+      keyEquivalent: "a"
+    )
+    let editItem = NSMenuItem()
+    editItem.submenu = editMenu
+    mainMenu.addItem(editItem)
+
+    let viewMenu = NSMenu(title: "View")
+    // Our own action rather than `toggleSidebar(_:)`: that one only acts on a
+    // split view item with sidebar *behavior*, and Mosaic's sidebar is a plain
+    // item so it can own its background.
+    let toggleSidebar = NSMenuItem(
+      title: "Toggle Sidebar",
+      action: #selector(MosaicRootViewController.toggleMosaicSidebar(_:)),
+      keyEquivalent: "s"
+    )
+    toggleSidebar.keyEquivalentModifierMask = [.control, .command]
+    viewMenu.addItem(toggleSidebar)
+    let viewItem = NSMenuItem()
+    viewItem.submenu = viewMenu
+    mainMenu.addItem(viewItem)
+
+    let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(
+      withTitle: "Minimize",
+      action: #selector(NSWindow.performMiniaturize(_:)),
+      keyEquivalent: "m"
+    )
+    windowMenu.addItem(
+      withTitle: "Zoom",
+      action: #selector(NSWindow.performZoom(_:)),
+      keyEquivalent: ""
+    )
+    let windowItem = NSMenuItem()
+    windowItem.submenu = windowMenu
+    mainMenu.addItem(windowItem)
+    NSApplication.shared.windowsMenu = windowMenu
+
+    return mainMenu
   }
 }

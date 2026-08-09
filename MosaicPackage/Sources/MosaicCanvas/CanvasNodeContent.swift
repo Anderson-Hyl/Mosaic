@@ -19,6 +19,11 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// Folder a terminal on this node should open in, derived from whichever
   /// workspace region contains it. Nil for a free tile.
   public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
+  /// The tile currently shown large. Threaded through like `selection`, so a
+  /// content view can swap its maximize button for a restore one.
+  public var maximizedNodeID: CanvasNodeID?
+  public var onNodeMaximizeToggleRequested: ((CanvasNodeID) -> Void)?
+  public var onNodeCloseRequested: ((CanvasNodeID) -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -41,6 +46,12 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onEndEditing = { [weak self] id in
         self?.onNoteEndEditing?(id)
       }
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
       return view
     case .terminal:
       let terminal = TerminalNodeView(
@@ -51,6 +62,12 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       )
       terminal.workingDirectory = { [weak self] id in
         self?.workingDirectoryForNode?(id)
+      }
+      terminal.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      terminal.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
       }
       return terminal
     case .web, .agent, .placeholder:
@@ -66,7 +83,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         node: node,
         tier: tier,
         theme: theme,
-        isSelected: selection.contains(node.id)
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
       )
       return
     }
@@ -75,7 +93,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         node: node,
         tier: tier,
         theme: theme,
-        isSelected: selection.contains(node.id)
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
       )
       return
     }

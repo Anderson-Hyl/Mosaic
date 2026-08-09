@@ -14,19 +14,36 @@ import MosaicCore
 final class NoteNodeView: NSView {
   var onContentChange: ((CanvasNodeID, String) -> Void)?
   var onEndEditing: ((CanvasNodeID) -> Void)?
+  var onRequestToggleMaximize: (() -> Void)?
+  var onRequestClose: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
   private var theme: MosaicTheme
   private var isSelected = false
+  private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NoteTextView?
+  private let maximizeButton = TileTitleBarButton(
+    systemImage: "arrow.up.left.and.arrow.down.right",
+    accessibilityLabel: "Maximize"
+  )
+  private let closeButton = TileTitleBarButton(
+    systemImage: "xmark",
+    accessibilityLabel: "Close",
+    hoverTint: NSColor.systemRed
+  )
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
+  private let titleBarButtonSize: CGFloat = 18
+  /// At window scale the 18pt buttons read too small; a maximized tile steps
+  /// them up.
+  private let maximizedTitleBarButtonSize: CGFloat = 24
+  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -48,16 +65,39 @@ final class NoteNodeView: NSView {
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
 
+    maximizeButton.translatesAutoresizingMaskIntoConstraints = false
+    closeButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(maximizeButton)
+    addSubview(closeButton)
+    maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
+    closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
+
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
+      titleLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: maximizeButton.leadingAnchor,
+        constant: -4
+      ),
 
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
       bodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -padding),
+
+      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
+    titleBarButtonSizeConstraints = [maximizeButton, closeButton].flatMap { button in
+      [
+        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
+        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
+      ]
+    }
+    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -77,7 +117,14 @@ final class NoteNodeView: NSView {
   /// everything to the text view, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if titleBarRect.contains(local) || resizeHandleRect.contains(local) { return nil }
+    if maximizeButton.frame.contains(local) || closeButton.frame.contains(local) {
+      return super.hitTest(point)
+    }
+    if titleBarRect.contains(local) { return nil }
+    // A maximized tile's own frame is a rendering fiction — the canvas's resize
+    // handle would be grabbing geometry the tile is not actually laid out at, so
+    // the corner belongs to the content instead while maximized.
+    if !isMaximized, resizeHandleRect.contains(local) { return nil }
     guard tier == .live else { return nil }
     return super.hitTest(point)
   }
@@ -94,14 +141,36 @@ final class NoteNodeView: NSView {
     NSRect(x: bounds.maxX - 16, y: bounds.maxY - 16, width: 16, height: 16)
   }
 
-  func apply(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme, isSelected: Bool) {
+  func apply(
+    node: CanvasNode,
+    tier: NodeRenderTier,
+    theme: MosaicTheme,
+    isSelected: Bool,
+    isMaximized: Bool = false
+  ) {
     self.nodeID = node.id
     self.tier = tier
     self.theme = theme
     self.isSelected = isSelected
+    self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
     titleLabel.isHidden = false
+    // Too small at `.thumbnail` for the buttons to mean anything.
+    maximizeButton.isHidden = tier == .thumbnail
+    closeButton.isHidden = tier == .thumbnail
+    // A maximized tile is laid out at window size, where the small canvas
+    // buttons read undersized.
+    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
+    for constraint in titleBarButtonSizeConstraints {
+      constraint.constant = buttonSize
+    }
+    maximizeButton.setProminent(isMaximized)
+    closeButton.setProminent(isMaximized)
+    maximizeButton.setSystemImage(
+      isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+      accessibilityLabel: isMaximized ? "Restore" : "Maximize"
+    )
 
     switch tier {
     case .thumbnail:
@@ -170,6 +239,11 @@ final class NoteNodeView: NSView {
     // Plain text only: the body has to stay legible to the data layer, so no
     // font/colour attributes get baked into the stored string.
     text.isRichText = false
+    // Explicit, not the default: whether AppKit offers the Font submenu in the
+    // context menu rides on this, and its default has proven unstable across
+    // processes for plain-text views. The system panels stay available even
+    // though storage is plain.
+    text.usesFontPanel = true
     text.allowsUndo = true
     text.drawsBackground = false
     text.isVerticallyResizable = true
@@ -242,6 +316,8 @@ final class NoteNodeView: NSView {
     bodyLabel.textColor = theme.colors.grayText
     textView?.textColor = theme.colors.text
     textView?.insertionPointColor = theme.colors.accent
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
   }
 
   override func viewDidChangeEffectiveAppearance() {

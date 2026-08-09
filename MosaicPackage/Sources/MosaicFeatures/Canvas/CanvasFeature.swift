@@ -14,7 +14,19 @@ public struct CanvasFeature {
     public var viewport: CanvasViewport
     public var selection: Set<CanvasNodeID>
     public var focusedNodeID: CanvasNodeID?
+    /// The one tile presented fullscreen over the canvas viewport. Runtime-only
+    /// — like focus and selection, it does not survive a relaunch — since it is
+    /// a way of looking at the tile, not a change to its position or size.
+    public var maximizedNodeID: CanvasNodeID?
+    /// The workspace region presented fullscreen: its tiles are reprojected to
+    /// fill the viewport at 1:1. Runtime-only for the same reason — nothing
+    /// about the region's canvas geometry changes while it is presented.
+    public var maximizedRegionID: UUID?
     public var backgroundStyle: CanvasBackgroundStyle
+    /// The canvas view's current size, reported by the view layer. Runtime-only
+    /// context for camera moves that must *fit* something on screen — zoom is
+    /// meaningless without knowing how much room there is.
+    public var viewSize: CanvasSize
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -22,14 +34,20 @@ public struct CanvasFeature {
       viewport: CanvasViewport = .default,
       selection: Set<CanvasNodeID> = [],
       focusedNodeID: CanvasNodeID? = nil,
-      backgroundStyle: CanvasBackgroundStyle = .grid
+      maximizedNodeID: CanvasNodeID? = nil,
+      maximizedRegionID: UUID? = nil,
+      backgroundStyle: CanvasBackgroundStyle = .grid,
+      viewSize: CanvasSize = .zero
     ) {
       self.nodes = nodes
       self.workspaces = workspaces
       self.viewport = viewport
       self.selection = selection
       self.focusedNodeID = focusedNodeID
+      self.maximizedNodeID = maximizedNodeID
+      self.maximizedRegionID = maximizedRegionID
       self.backgroundStyle = backgroundStyle
+      self.viewSize = viewSize
     }
 
     public var sceneSnapshot: CanvasSceneSnapshot {
@@ -39,8 +57,24 @@ public struct CanvasFeature {
         viewport: viewport,
         selection: selection,
         focusedNodeID: focusedNodeID,
+        maximizedNodeID: maximizedNodeID,
+        maximizedRegionID: maximizedRegionID,
         backgroundStyle: backgroundStyle
       )
+    }
+
+    /// True while a tile or a workspace is presented fullscreen — the signal
+    /// the window layer uses to move the canvas into its dedicated
+    /// screen-sized window. Ids that no longer resolve (a deleted tile, an
+    /// unplaced region) present nothing.
+    public var isPresentingMaximize: Bool {
+      if let id = maximizedNodeID, nodes[id: id] != nil { return true }
+      if let id = maximizedRegionID,
+        workspaces.contains(where: { $0.id == id && $0.frame.width > 0 && $0.frame.height > 0 })
+      {
+        return true
+      }
+      return false
     }
   }
 
@@ -49,21 +83,62 @@ public struct CanvasFeature {
     case selectionChanged(Set<CanvasNodeID>)
     case nodesMoved([CanvasNodeFrameUpdate])
     case focusNode(CanvasNodeID?)
-    /// Moves the viewport onto a workspace region.
-    case focusRegion(CanvasWorkspaceRegion)
-    /// Regions were placed, moved or resized on the canvas.
+    /// Centers the viewport on a workspace region. With `fit`, also zooms so
+    /// the whole region fills the view — the sidebar's and the settings
+    /// menu's "go to this workspace" gesture.
+    case focusRegion(CanvasWorkspaceRegion, fit: Bool)
+    /// The canvas view was resized; keeps `viewSize` current for `fit`.
+    case viewSizeChanged(CanvasSize)
+    /// Regions were placed, moved or resized on the canvas — a user edit.
     case regionsChanged([CanvasWorkspaceRegion])
+    /// Regions arrived from the store (creation, refresh). Same state change
+    /// as `regionsChanged`, but *not* an edit: it must never enter the undo
+    /// history, or undoing a workspace creation would half-work.
+    case regionsLoaded([CanvasWorkspaceRegion])
     /// Tiles were reordered, which is also their draw order.
     case nodesReordered([CanvasNodeID])
     /// A region's layout was picked from the context menu.
     case regionLayoutChanged(id: UUID, layout: WorkspaceLayout)
+    /// A region's title-strip color was picked from the context menu.
+    case regionAccentChanged(id: UUID, accent: WorkspaceAccent)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil)
     case deleteSelection
+    /// The maximize button on a tile's title bar. Toggles: the same id turns it
+    /// back off.
+    case toggleMaximized(CanvasNodeID)
+    /// The maximize button on a region's title strip, or the fullscreen
+    /// header's exit button. Fullscreen is a way of *looking at* the workspace,
+    /// not an edit to it — nothing about its canvas geometry changes, which is
+    /// what makes restore free and exact.
+    case toggleRegionMaximized(UUID)
+    /// Esc with nothing focused, or the floating canvas preview: back to the
+    /// canvas entirely, from whatever level fullscreen is at.
+    case exitMaximized
+    /// The close button on a tile's title bar — removes just that tile,
+    /// regardless of what else is selected.
+    case closeNode(CanvasNodeID)
   }
 
   @Dependency(\.uuid) var uuid
+
+  /// Breathing room around a fitted region, in world units per side.
+  static let fitPadding: Double = 48
+  /// Fitting never zooms *in* past this — a small region filling a large
+  /// window at 3–4× would be a wall of huge chrome, not "a comfortable size".
+  static let maximumFitZoom: Double = 1.5
+
+  /// The zoom at which `frame` (plus padding) exactly fits `viewSize`.
+  /// Falls back when the view has no size yet — headless, or before layout.
+  static func fitZoom(for frame: CanvasRect, in viewSize: CanvasSize, fallback: Double) -> Double {
+    guard !viewSize.isEmpty, frame.width > 0, frame.height > 0 else { return fallback }
+    let padded = frame.expanded(by: fitPadding)
+    return min(
+      maximumFitZoom,
+      min(viewSize.width / padded.width, viewSize.height / padded.height)
+    )
+  }
 
   public init() {}
 
@@ -87,8 +162,16 @@ public struct CanvasFeature {
         }
         return .none
 
-      case let .regionsChanged(regions):
+      case let .regionsChanged(regions), let .regionsLoaded(regions):
         state.workspaces = regions
+        // The fullscreen region can be unplaced or removed from elsewhere —
+        // its close button, the sidebar. A dangling id would keep presenting
+        // a workspace that no longer exists on the canvas.
+        if let id = state.maximizedRegionID,
+          !regions.contains(where: { $0.id == id && $0.frame.width > 0 && $0.frame.height > 0 })
+        {
+          state.maximizedRegionID = nil
+        }
         return .none
 
       case let .nodesReordered(order):
@@ -102,6 +185,11 @@ public struct CanvasFeature {
           reordered.append(node)
         }
         state.nodes = reordered
+        return .none
+
+      case let .regionAccentChanged(id, accent):
+        guard let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return .none }
+        state.workspaces[index].accent = accent
         return .none
 
       case let .regionLayoutChanged(id, layout):
@@ -120,20 +208,32 @@ public struct CanvasFeature {
         }
         return .none
 
-      case let .focusRegion(region):
+      case let .focusRegion(region, fit):
         // One room, one canvas: focusing a workspace moves the camera, it does
         // not swap what is on the canvas.
         state.viewport = CanvasViewport(
           center: region.frame.center,
-          zoom: state.viewport.zoom
+          zoom: fit
+            ? Self.fitZoom(for: region.frame, in: state.viewSize, fallback: state.viewport.zoom)
+            : state.viewport.zoom
         )
         .clamped()
+        return .none
+
+      case let .viewSizeChanged(size):
+        state.viewSize = size
         return .none
 
       case let .focusNode(id):
         state.focusedNodeID = id
         if let id {
           state.selection = [id]
+        }
+        // Focus moving to a different tile — including to nothing, via Esc or
+        // an empty-canvas click — ends the maximize. It must never follow focus
+        // to whatever tile is clicked next; only its own button opens it.
+        if let maximizedNodeID = state.maximizedNodeID, maximizedNodeID != id {
+          state.maximizedNodeID = nil
         }
         return .none
 
@@ -150,13 +250,31 @@ public struct CanvasFeature {
         let id = CanvasNodeID(rawValue: uuid())
         let size = defaultSize(for: kind)
         let center = point ?? state.viewport.center
-        let frame = CanvasRect(
+        var frame = CanvasRect(
           origin: CanvasPoint(
             x: center.x - size.width / 2,
             y: center.y - size.height / 2
           ),
           size: size
         )
+        // Born inside a laid-out region, a tile takes a slot straight away —
+        // the same snap a drop gets. Without this, creating in a fullscreen
+        // workspace dropped the tile at its natural size wherever the click
+        // was, ignoring the arrangement everything else follows.
+        if let region = state.workspaces.region(containing: frame),
+          region.layout != .freeform
+        {
+          let occupied = state.nodes
+            .filter { region.contains($0.frame) }
+            .map(\.frame)
+          if let slot = region.layout.slot(
+            forDropAt: frame,
+            in: region.frame,
+            occupied: occupied
+          ) {
+            frame = slot
+          }
+        }
         let node = CanvasNode(
           id: id,
           kind: kind,
@@ -175,6 +293,44 @@ public struct CanvasFeature {
         state.nodes.removeAll { removing.contains($0.id) }
         state.selection = []
         state.focusedNodeID = nil
+        if let maximizedNodeID = state.maximizedNodeID, removing.contains(maximizedNodeID) {
+          state.maximizedNodeID = nil
+        }
+        return .none
+
+      case let .toggleMaximized(id):
+        if state.maximizedNodeID == id {
+          // Back out one level: a tile maximized from inside a fullscreen
+          // workspace restores to that workspace, still fullscreen.
+          state.maximizedNodeID = nil
+        } else {
+          state.maximizedNodeID = id
+          state.focusedNodeID = id
+          state.selection = [id]
+        }
+        return .none
+
+      case let .toggleRegionMaximized(id):
+        if state.maximizedRegionID == id {
+          state.maximizedRegionID = nil
+        } else {
+          state.maximizedRegionID = id
+        }
+        // Whichever way it went, any tile-level maximize belonged to the
+        // presentation that just ended.
+        state.maximizedNodeID = nil
+        return .none
+
+      case .exitMaximized:
+        state.maximizedNodeID = nil
+        state.maximizedRegionID = nil
+        return .none
+
+      case let .closeNode(id):
+        state.nodes.remove(id: id)
+        state.selection.remove(id)
+        if state.focusedNodeID == id { state.focusedNodeID = nil }
+        if state.maximizedNodeID == id { state.maximizedNodeID = nil }
         return .none
       }
     }

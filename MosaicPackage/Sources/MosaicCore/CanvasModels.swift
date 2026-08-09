@@ -58,23 +58,32 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
 public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
   public var id: UUID
   public var name: String
+  /// One-line description, shown alongside the name where there is room —
+  /// the fullscreen header, not the canvas title strip.
+  public var summary: String
   public var directoryPath: String?
   public var frame: CanvasRect
   /// How tiles inside this region are arranged.
   public var layout: WorkspaceLayout
+  /// Title-strip fill color.
+  public var accent: WorkspaceAccent
 
   public init(
     id: UUID,
     name: String,
+    summary: String = "",
     directoryPath: String? = nil,
     frame: CanvasRect,
-    layout: WorkspaceLayout = .freeform
+    layout: WorkspaceLayout = .freeform,
+    accent: WorkspaceAccent = .standard
   ) {
     self.id = id
     self.name = name
+    self.summary = summary
     self.directoryPath = directoryPath
     self.frame = frame
     self.layout = layout
+    self.accent = accent
   }
 
   public func contains(_ tileFrame: CanvasRect) -> Bool {

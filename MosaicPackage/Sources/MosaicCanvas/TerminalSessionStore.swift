@@ -121,6 +121,28 @@ public final class TerminalSessionStore {
     return path
   }
 
+  /// True while the session's shell is still running.
+  public func isRunning(_ id: CanvasNodeID) -> Bool {
+    sessions[id]?.process?.running ?? false
+  }
+
+  /// Drops a session whose shell has already exited, so the tile can start a
+  /// fresh one.
+  ///
+  /// Deliberately *not* `closeSession`: that sends SIGTERM, and the pid of a
+  /// process the kernel has already reaped may since have been recycled onto
+  /// something else. A finished session only needs forgetting.
+  ///
+  /// - Returns: true if a finished session was dropped.
+  @discardableResult
+  public func reapFinishedSession(for id: CanvasNodeID) -> Bool {
+    guard let view = sessions[id], !(view.process?.running ?? false) else { return false }
+    view.processDelegate = nil
+    view.removeFromSuperview()
+    sessions.removeValue(forKey: id)
+    return true
+  }
+
   /// Ends a session for good. Called when its tile is deleted.
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }

@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 import os
 
 private let menuLogger = Logger(
@@ -18,6 +19,9 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
   public var id: String
   public var title: String
   public var systemImage: String?
+  /// Round color chip drawn in the icon column — for rows that *are* a color,
+  /// like a workspace's title-strip picker. Wins over `systemImage`.
+  public var swatch: MosaicRGBA?
   public var isEnabled: Bool
   public var accessory: Accessory
   /// Shown with a trailing checkmark, for menus that pick one of several.
@@ -29,6 +33,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     id: String,
     title: String,
     systemImage: String? = nil,
+    swatch: MosaicRGBA? = nil,
     isEnabled: Bool = true,
     accessory: Accessory = .none,
     isChecked: Bool = false,
@@ -37,6 +42,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     self.id = id
     self.title = title
     self.systemImage = systemImage
+    self.swatch = swatch
     self.isEnabled = isEnabled
     // A row that opens a submenu shows a chevron unless told otherwise.
     self.accessory = submenu.isEmpty ? accessory : (accessory == .none ? .chevron : accessory)
@@ -71,6 +77,16 @@ public enum MosaicContextMenuEntry: Equatable, Identifiable, Sendable {
 @MainActor
 public enum MosaicContextMenu {
   private static var active: MosaicContextMenuController?
+
+  /// How long the pointer rests on a row before its submenu flies out.
+  ///
+  /// Opening instantly makes a submenu flicker into view every time the pointer
+  /// crosses the row on its way somewhere else. Tests set this to zero.
+  public static var submenuHoverDelay: TimeInterval = 0.18
+
+  /// How long a submenu stays up after the pointer moves to a row that is not
+  /// its parent, so travelling diagonally into it does not close it first.
+  public static var submenuCloseDelay: TimeInterval = 0.22
 
   public static func present(
     entries: [MosaicContextMenuEntry],
@@ -120,9 +136,21 @@ public enum MosaicContextMenu {
     active?.handleSelection(id)
   }
 
-  /// Drives the Esc behaviour: back one level, or close at the root.
+  /// Drives a hover without synthesising pointer motion. The submenu still opens
+  /// on the usual delay, so a test has to let the run loop turn.
+  public static func hoverForTesting(_ id: String) {
+    active?.handleHover(id)
+  }
+
+  /// Drives the Esc behaviour: close the deepest submenu, or the whole menu at
+  /// the root.
   public static func goBackForTesting() {
     active?.goBackOrClose()
+  }
+
+  /// Panels currently on screen: 1 for the root alone, 2 with one flyout open.
+  public static var openLevelCountForTesting: Int {
+    active?.levelCount ?? 0
   }
 }
 
@@ -136,12 +164,40 @@ private final class MosaicContextMenuPanel: NSPanel {
   override var canBecomeMain: Bool { false }
 }
 
+/// Flyouts deliberately refuse key status. The root panel owns the keyboard for
+/// the whole chain, so clicking a submenu row cannot resign the root's key status
+/// and dismiss everything on the way to firing.
+@MainActor
+private final class MosaicContextSubmenuPanel: NSPanel {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+/// What a key press means to the menu, resolved by the controller rather than by
+/// whichever panel happens to be on screen — only the root panel is key, so all
+/// keyboard input arrives in one place and has to be routed to the open level.
+private enum MenuKeyCommand {
+  case up
+  case down
+  case activate
+  /// Right arrow: into the highlighted row's submenu.
+  case forward
+  /// Left arrow or Esc: out of the deepest submenu, or close at the root.
+  case back
+}
+
 @MainActor
 private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
-  private let panel: NSPanel
-  private var content: MosaicContextMenuView
-  /// Menus the user drilled down from, so Esc can walk back up.
-  private var navigationStack: [(entries: [MosaicContextMenuEntry], title: String?)] = []
+  /// One panel on screen. The root, then one per open submenu, outermost last.
+  private struct Level {
+    let panel: NSPanel
+    let view: MosaicContextMenuView
+    let entries: [MosaicContextMenuEntry]
+    /// Row in the *parent* level that opened this one; nil for the root.
+    let parentItemID: String?
+  }
+
+  private var levels: [Level] = []
   private let theme: MosaicTheme
   private let onSelectItem: (String) -> Void
   private weak var hostWindow: NSWindow?
@@ -151,8 +207,19 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
   private let onDismiss: () -> Void
   private var didDismiss = false
   private let rootEntries: [MosaicContextMenuEntry]
+  private let showsSearch: Bool
+  private let searchPlaceholder: String
   /// Ignore dismiss for the opening click cycle.
   private var acceptsDismissEvents = false
+  /// Pending hover work, so a pointer crossing rows does not open or close
+  /// anything it merely passed over.
+  private var hoverOpenWork: DispatchWorkItem?
+  private var hoverCloseWork: DispatchWorkItem?
+
+  var levelCount: Int { levels.count }
+
+  private var panel: NSPanel { levels[0].panel }
+  private var deepest: Level { levels[levels.count - 1] }
 
   init(
     entries: [MosaicContextMenuEntry],
@@ -168,30 +235,46 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     self.theme = theme
     self.onSelectItem = onSelect
     self.rootEntries = entries
-    self.content = MosaicContextMenuView(
-      entries: entries,
-      showsSearch: showsSearch,
-      searchPlaceholder: searchPlaceholder,
-      theme: theme,
-      onSelect: { _ in },
-      onRequestClose: {}
-    )
-
-    let size = content.preferredSize
-    self.panel = MosaicContextMenuPanel(
-      contentRect: NSRect(origin: .zero, size: size),
-      styleMask: [.borderless],
-      backing: .buffered,
-      defer: false
-    )
+    self.showsSearch = showsSearch
+    self.searchPlaceholder = searchPlaceholder
     super.init()
 
-    content.onSelect = { [weak self] id in
-      self?.handleSelection(id)
-    }
-    content.onRequestClose = { [weak self] in
-      self?.goBackOrClose()
-    }
+    levels = [makeLevel(entries: entries, isRoot: true, parentItemID: nil)]
+  }
+
+  /// Builds a panel and its content view for one level of the chain.
+  private func makeLevel(
+    entries: [MosaicContextMenuEntry],
+    isRoot: Bool,
+    parentItemID: String?
+  ) -> Level {
+    let index = isRoot ? 0 : levels.count
+    let view = MosaicContextMenuView(
+      entries: entries,
+      showsSearch: isRoot && showsSearch,
+      searchPlaceholder: searchPlaceholder,
+      theme: theme,
+      onSelect: { [weak self] id in self?.handleSelection(id) },
+      onHoverItem: { [weak self] id in self?.handleHover(id, atLevel: index) },
+      onPointerEntered: { [weak self] in self?.cancelPendingHoverClose() },
+      onKeyCommand: { [weak self] command in self?.handleKey(command) }
+    )
+
+    let size = view.preferredSize
+    let panel: NSPanel =
+      isRoot
+      ? MosaicContextMenuPanel(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+      )
+      : MosaicContextSubmenuPanel(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+      )
 
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -201,14 +284,20 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     panel.animationBehavior = .none
     panel.becomesKeyOnlyIfNeeded = false
     panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-    panel.delegate = self
-    panel.contentView = content
+    panel.contentView = view
     panel.setContentSize(size)
     panel.isReleasedWhenClosed = false
+    if isRoot {
+      panel.delegate = self
+    }
+
+    return Level(panel: panel, view: view, entries: entries, parentItemID: parentItemID)
   }
 
   func show(relativeTo view: NSView, event: NSEvent) {
     guard let hostWindow else { return }
+    let content = levels[0].view
+    let panel = levels[0].panel
 
     let size = content.preferredSize
     panel.setContentSize(size)
@@ -266,8 +355,8 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
       matching: [.leftMouseDown, .rightMouseDown]
     ) { [weak self] event in
       guard let self, self.acceptsDismissEvents else { return event }
-      // Clicks inside the menu stay; anything else dismisses.
-      if event.window !== self.panel {
+      // Clicks anywhere in the chain stay; anything else dismisses.
+      if !self.owns(event.window) {
         self.close()
       }
       return event
@@ -281,58 +370,196 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     }
   }
 
-  /// A row with a submenu navigates; anything else fires and dismisses.
+  private func owns(_ window: NSWindow?) -> Bool {
+    guard let window else { return false }
+    return levels.contains { $0.panel === window }
+  }
+
+  /// The level a row belongs to, searching outermost first so a duplicated id in
+  /// a parent menu cannot shadow the submenu the pointer is actually in.
+  private func levelIndex(containing id: String) -> Int? {
+    levels.indices.reversed().first { index in
+      levels[index].entries.contains { $0.item?.id == id }
+    }
+  }
+
+  private func item(_ id: String, atLevel index: Int) -> MosaicContextMenuItem? {
+    levels[index].entries.compactMap(\.item).first { $0.id == id }
+  }
+
+  // MARK: - Levels
+
+  /// A row with a submenu opens it; anything else fires and dismisses.
   fileprivate func handleSelection(_ id: String) {
-    let current = navigationStack.last?.entries ?? rootEntries
-    if let item = current.compactMap(\.item).first(where: { $0.id == id }),
-      !item.submenu.isEmpty
-    {
-      navigationStack.append((item.submenu, item.title))
-      rebuildContent()
+    guard let index = levelIndex(containing: id), let item = item(id, atLevel: index) else {
+      onSelectItem(id)
+      return
+    }
+    if !item.submenu.isEmpty {
+      // Clicking the parent row opens the flyout immediately — waiting out the
+      // hover delay after a deliberate click would feel broken.
+      openSubmenu(for: item, atLevel: index)
       return
     }
     onSelectItem(id)
   }
 
-  /// Esc walks back up one level, and only closes at the root.
+  /// Opens `item`'s flyout beside its row, replacing anything deeper.
+  private func openSubmenu(for item: MosaicContextMenuItem, atLevel index: Int) {
+    cancelPendingHover()
+    guard index < levels.count else { return }
+    // Already showing: nothing to do, and rebuilding would drop the highlight.
+    if levels.count > index + 1, levels[index + 1].parentItemID == item.id {
+      return
+    }
+    closeLevels(deeperThan: index)
+
+    let parent = levels[index]
+    guard let rowFrame = parent.view.screenFrame(ofRow: item.id) else { return }
+
+    let level = makeLevel(entries: item.submenu, isRoot: false, parentItemID: item.id)
+    let size = level.view.preferredSize
+    level.panel.setContentSize(size)
+    level.panel.setFrame(
+      NSRect(origin: flyoutOrigin(besideRow: rowFrame, of: parent.panel, size: size), size: size),
+      display: true
+    )
+    // Child of the root panel, so the whole chain travels and orders together.
+    if level.panel.parent == nil {
+      panel.addChildWindow(level.panel, ordered: .above)
+    }
+    level.panel.orderFront(nil)
+    levels.append(level)
+    parent.view.setSubmenuOpen(true, forRow: item.id)
+  }
+
+  /// To the right of the parent, top-aligned with the row, flipping to the left
+  /// when there is no room. The panels overlap by a hair so the pointer can cross
+  /// between them without falling through a gap and closing the flyout.
+  private func flyoutOrigin(besideRow row: NSRect, of parent: NSPanel, size: NSSize) -> NSPoint {
+    var origin = NSPoint(
+      x: parent.frame.maxX - MenuMetrics.flyoutOverlap,
+      y: row.maxY - size.height + MenuMetrics.plateInsetV
+    )
+    guard let screen = parent.screen ?? NSScreen.main else { return origin }
+    let visible = screen.visibleFrame
+    if origin.x + size.width > visible.maxX - 8 {
+      origin.x = parent.frame.minX - size.width + MenuMetrics.flyoutOverlap
+    }
+    origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
+    origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
+    return origin
+  }
+
+  private func closeLevels(deeperThan index: Int) {
+    while levels.count > index + 1 {
+      let level = levels.removeLast()
+      if let parentID = level.parentItemID, levels.count > index {
+        levels[levels.count - 1].view.setSubmenuOpen(false, forRow: parentID)
+      }
+      if level.panel.parent != nil {
+        level.panel.parent?.removeChildWindow(level.panel)
+      }
+      level.panel.orderOut(nil)
+    }
+  }
+
+  // MARK: - Hover
+
+  /// Testing entry point: hover a row without knowing which level it is in.
+  fileprivate func handleHover(_ id: String) {
+    guard let index = levelIndex(containing: id) else { return }
+    handleHover(id, atLevel: index)
+  }
+
+  fileprivate func handleHover(_ id: String, atLevel index: Int) {
+    cancelPendingHover()
+    guard index < levels.count else { return }
+
+    if let item = item(id, atLevel: index), !item.submenu.isEmpty {
+      // Already open for this row: leave it, or hovering it again would flicker.
+      if levels.count > index + 1, levels[index + 1].parentItemID == item.id { return }
+      let work = DispatchWorkItem { [weak self] in
+        self?.openSubmenu(for: item, atLevel: index)
+      }
+      hoverOpenWork = work
+      schedule(work, after: MosaicContextMenu.submenuHoverDelay)
+      return
+    }
+
+    // An ordinary row: whatever is deeper is no longer what the pointer is in,
+    // but give it a moment in case the pointer is on its way there.
+    guard levels.count > index + 1 else { return }
+    let work = DispatchWorkItem { [weak self] in
+      self?.closeLevels(deeperThan: index)
+    }
+    hoverCloseWork = work
+    schedule(work, after: MosaicContextMenu.submenuCloseDelay)
+  }
+
+  /// Zero delay runs inline so a test does not have to turn the run loop.
+  private func schedule(_ work: DispatchWorkItem, after delay: TimeInterval) {
+    if delay <= 0 {
+      work.perform()
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+  }
+
+  fileprivate func cancelPendingHoverClose() {
+    hoverCloseWork?.cancel()
+    hoverCloseWork = nil
+  }
+
+  private func cancelPendingHover() {
+    hoverOpenWork?.cancel()
+    hoverOpenWork = nil
+    cancelPendingHoverClose()
+  }
+
+  // MARK: - Keyboard
+
+  /// Esc / Left closes the deepest flyout, and only closes the menu at the root.
   fileprivate func goBackOrClose() {
-    guard !navigationStack.isEmpty else {
+    cancelPendingHover()
+    guard levels.count > 1 else {
       close()
       return
     }
-    navigationStack.removeLast()
-    rebuildContent()
+    closeLevels(deeperThan: levels.count - 2)
+    levels[levels.count - 1].view.becomeActive()
   }
 
-  private func rebuildContent() {
-    let level = navigationStack.last
-    let next = MosaicContextMenuView(
-      entries: level?.entries ?? rootEntries,
-      showsSearch: false,
-      searchPlaceholder: "",
-      theme: theme,
-      headerTitle: level?.title,
-      showsBackHint: !navigationStack.isEmpty,
-      onSelect: { [weak self] id in self?.handleSelection(id) },
-      onRequestClose: { [weak self] in self?.goBackOrClose() }
-    )
-    content = next
-    let size = next.preferredSize
-    // Grow from the same top-left corner rather than the window origin, so the
-    // menu does not appear to jump when a submenu is taller.
-    let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
-    panel.contentView = next
-    panel.setFrame(
-      NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height),
-      display: true
-    )
-    next.becomeActive()
+  private func handleKey(_ command: MenuKeyCommand) {
+    let active = deepest
+    switch command {
+    case .down:
+      active.view.moveHighlight(delta: 1)
+    case .up:
+      active.view.moveHighlight(delta: -1)
+    case .activate:
+      guard let id = active.view.highlightedItemID else { return }
+      handleSelection(id)
+    case .forward:
+      guard let id = active.view.highlightedItemID,
+        let item = item(id, atLevel: levels.count - 1),
+        !item.submenu.isEmpty
+      else { return }
+      openSubmenu(for: item, atLevel: levels.count - 1)
+      // Land on the first row so the keyboard keeps working without a hover.
+      deepest.view.moveHighlight(delta: 1)
+    case .back:
+      goBackOrClose()
+    }
   }
 
   func close() {
     guard !didDismiss else { return }
     didDismiss = true
     acceptsDismissEvents = false
+    cancelPendingHover()
+    // Flyouts first: they are child windows of the root, which is about to go.
+    closeLevels(deeperThan: 0)
 
     if let localMonitor {
       NSEvent.removeMonitor(localMonitor)
@@ -360,6 +587,9 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
 
   func windowDidResignKey(_ notification: Notification) {
     // Focus moved elsewhere (host window click, another window): menu goes away.
+    // Only the root panel is a delegate *and* key-capable, so a flyout coming or
+    // going never reaches here — that is what keeps clicking a submenu row from
+    // dismissing the chain before it fires.
     guard acceptsDismissEvents else { return }
     close()
   }
@@ -380,6 +610,8 @@ private enum MenuMetrics {
   static let rowTrailing: CGFloat = 10
   static let iconSize: CGFloat = 18
   static let iconPointSize: CGFloat = 13
+  /// Round color chip for swatch rows, sized to sit in the icon column.
+  static let swatchSize: CGFloat = 15
   static let iconToTitle: CGFloat = 10
   static let accessorySize: CGFloat = 12
   static let titleToAccessory: CGFloat = 8
@@ -388,6 +620,9 @@ private enum MenuMetrics {
   static let separatorInset: CGFloat = 9
   static let minWidth: CGFloat = 168
   static let maxWidth: CGFloat = 320
+  /// A flyout overlaps its parent by this much, so the pointer crossing between
+  /// the two panels never passes over a gap that would close the submenu.
+  static let flyoutOverlap: CGFloat = 4
   static let maxListHeight: CGFloat = 400
   static let searchHeight: CGFloat = 28
 
@@ -444,12 +679,18 @@ private struct MenuSurface {
 
 @MainActor
 private final class MosaicContextMenuView: NSView {
-  var onRequestClose: () -> Void
-
   private let theme: MosaicTheme
   private var surface: MenuSurface
   private let allEntries: [MosaicContextMenuEntry]
   var onSelect: (String) -> Void
+  /// The pointer settled on a row. The controller decides whether that opens a
+  /// flyout, closes one, or means nothing.
+  var onHoverItem: (String) -> Void
+  /// The pointer entered this panel at all, which cancels a pending close of it.
+  var onPointerEntered: () -> Void
+  /// Keyboard input. Only the root panel is key, so it is routed rather than
+  /// handled here — the deepest open level is the one that should react.
+  var onKeyCommand: (MenuKeyCommand) -> Void
   private let showsSearch: Bool
 
   private let fillView = NSView(frame: .zero)
@@ -458,10 +699,6 @@ private final class MosaicContextMenuView: NSView {
   private let scrollView = NSScrollView(frame: .zero)
   private let listStack = NSStackView()
 
-  private let headerTitle: String?
-  private let showsBackHint: Bool
-  private let headerLabel = NSTextField(labelWithString: "")
-  private let hintLabel = NSTextField(labelWithString: "")
   private var rowViews: [String: MosaicContextMenuRowView] = [:]
   private var separatorLines: [NSView] = []
   private var sectionLabels: [NSTextField] = []
@@ -477,9 +714,10 @@ private final class MosaicContextMenuView: NSView {
     var widest: CGFloat = 0
     for item in entries.compactMap(\.item) {
       var width = (item.title as NSString).size(withAttributes: attributes).width
-      if item.accessory != .none {
-        width += MenuMetrics.titleToAccessory + MenuMetrics.accessorySize
-      }
+      // The row always reserves the accessory column — a hidden accessory view
+      // keeps its constraints — so the width must always account for it, or
+      // accessory-less labels lay out into space that was never granted.
+      width += MenuMetrics.titleToAccessory + MenuMetrics.accessorySize
       widest = max(widest, width.rounded(.up))
     }
     let chrome =
@@ -498,12 +736,6 @@ private final class MosaicContextMenuView: NSView {
     if showsSearch {
       height += MenuMetrics.searchHeight + 4
     }
-    if headerTitle != nil {
-      height += 20
-    }
-    if showsBackHint {
-      height += 20
-    }
     return NSSize(width: menuWidth, height: max(40, height.rounded(.up)))
   }
 
@@ -512,19 +744,19 @@ private final class MosaicContextMenuView: NSView {
     showsSearch: Bool,
     searchPlaceholder: String,
     theme: MosaicTheme,
-    headerTitle: String? = nil,
-    showsBackHint: Bool = false,
     onSelect: @escaping (String) -> Void,
-    onRequestClose: @escaping () -> Void
+    onHoverItem: @escaping (String) -> Void = { _ in },
+    onPointerEntered: @escaping () -> Void = {},
+    onKeyCommand: @escaping (MenuKeyCommand) -> Void = { _ in }
   ) {
-    self.headerTitle = headerTitle
-    self.showsBackHint = showsBackHint
     self.allEntries = entries
     self.showsSearch = showsSearch
     self.theme = theme
     self.surface = MenuSurface(appearance: NSApp?.effectiveAppearance ?? .currentDrawing())
     self.onSelect = onSelect
-    self.onRequestClose = onRequestClose
+    self.onHoverItem = onHoverItem
+    self.onPointerEntered = onPointerEntered
+    self.onKeyCommand = onKeyCommand
     self.menuWidth = Self.fittingWidth(entries: entries)
     super.init(frame: NSRect(x: 0, y: 0, width: menuWidth, height: 200))
     wantsLayer = true
@@ -578,24 +810,23 @@ private final class MosaicContextMenuView: NSView {
     root.alignment = .leading
     root.spacing = 4
     root.translatesAutoresizingMaskIntoConstraints = false
-    if let headerTitle {
-      headerLabel.stringValue = headerTitle
-      headerLabel.font = MenuMetrics.sectionFont
-      headerLabel.translatesAutoresizingMaskIntoConstraints = false
-      root.addArrangedSubview(headerLabel)
-    }
     if showsSearch {
       root.addArrangedSubview(searchContainer)
     }
     root.addArrangedSubview(scrollView)
-    if showsBackHint {
-      // Mirrors Campus: a submenu says how to go back.
-      hintLabel.stringValue = "↵ Select   ·   Esc Back"
-      hintLabel.font = .systemFont(ofSize: 10, weight: .regular)
-      hintLabel.translatesAutoresizingMaskIntoConstraints = false
-      root.addArrangedSubview(hintLabel)
-    }
     fillView.addSubview(root)
+
+    // Panel-wide tracking: entering a flyout has to cancel the pending close
+    // that hovering off its parent row scheduled, or a diagonal move into the
+    // submenu would shut it on the way.
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
 
     var constraints: [NSLayoutConstraint] = [
       fillView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -647,8 +878,6 @@ private final class MosaicContextMenuView: NSView {
     for label in sectionLabels {
       label.textColor = surface.section
     }
-    headerLabel.textColor = surface.section
-    hintLabel.textColor = surface.section
     for row in rowViews.values {
       row.apply(surface: surface)
     }
@@ -719,6 +948,7 @@ private final class MosaicContextMenuView: NSView {
         }
         row.onHover = { [weak self] id in
           self?.setHighlighted(id)
+          self?.onHoverItem(id)
         }
         row.translatesAutoresizingMaskIntoConstraints = false
         row.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
@@ -802,34 +1032,57 @@ private final class MosaicContextMenuView: NSView {
     }
   }
 
-  private func moveHighlight(delta: Int) {
+  /// The row the keyboard is on, so the controller can act on it.
+  var highlightedItemID: String? {
+    guard let highlightedID,
+      allEntries.compactMap(\.item).first(where: { $0.id == highlightedID })?.isEnabled == true
+    else { return nil }
+    return highlightedID
+  }
+
+  func moveHighlight(delta: Int) {
     guard !filteredItemIDs.isEmpty else { return }
     let current = highlightedID.flatMap { filteredItemIDs.firstIndex(of: $0) } ?? -1
     let next = (current + delta + filteredItemIDs.count) % filteredItemIDs.count
     setHighlighted(filteredItemIDs[next])
   }
 
-  private func activateHighlighted() {
-    guard let highlightedID,
-      let item = allEntries.compactMap(\.item).first(where: { $0.id == highlightedID }),
-      item.isEnabled
-    else { return }
-    onSelect(highlightedID)
+  /// Where a row sits on screen, so a flyout can be aligned with it.
+  func screenFrame(ofRow id: String) -> NSRect? {
+    guard let row = rowViews[id], let window = row.window else { return nil }
+    return window.convertToScreen(row.convert(row.bounds, to: nil))
+  }
+
+  /// A parent row keeps the highlight while its flyout is up, so the chain reads
+  /// as one path rather than the parent going quiet once the pointer leaves it.
+  func setSubmenuOpen(_ open: Bool, forRow id: String) {
+    rowViews[id]?.setSubmenuOpen(open)
+    if open {
+      setHighlighted(id)
+    }
+  }
+
+  private func command(for keyCode: UInt16) -> MenuKeyCommand? {
+    switch keyCode {
+    case 125: .down
+    case 126: .up
+    case 124: .forward
+    case 123, 53: .back
+    case 36, 76: .activate
+    default: nil
+    }
   }
 
   override func keyDown(with event: NSEvent) {
-    switch event.keyCode {
-    case 125:
-      moveHighlight(delta: 1)
-    case 126:
-      moveHighlight(delta: -1)
-    case 36, 76:
-      activateHighlighted()
-    case 53:
-      onRequestClose()
-    default:
+    guard let command = command(for: event.keyCode) else {
       super.keyDown(with: event)
+      return
     }
+    onKeyCommand(command)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    onPointerEntered()
   }
 
   override var acceptsFirstResponder: Bool { true }
@@ -850,19 +1103,23 @@ extension MosaicContextMenuView: NSTextFieldDelegate {
     doCommandBy commandSelector: Selector
   ) -> Bool {
     if commandSelector == #selector(moveDown(_:)) {
-      moveHighlight(delta: 1)
+      onKeyCommand(.down)
       return true
     }
     if commandSelector == #selector(moveUp(_:)) {
-      moveHighlight(delta: -1)
+      onKeyCommand(.up)
+      return true
+    }
+    if commandSelector == #selector(moveRight(_:)) {
+      onKeyCommand(.forward)
       return true
     }
     if commandSelector == #selector(insertNewline(_:)) {
-      activateHighlighted()
+      onKeyCommand(.activate)
       return true
     }
     if commandSelector == #selector(cancelOperation(_:)) {
-      onRequestClose()
+      onKeyCommand(.back)
       return true
     }
     return false
@@ -879,10 +1136,14 @@ private final class MosaicContextMenuRowView: NSView {
 
   private var surface: MenuSurface
   private let iconView = NSImageView(frame: .zero)
+  private let swatchView = NSView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
   private let accessoryView = NSImageView(frame: .zero)
   private var isHighlighted = false
   private var isHovered = false
+  /// This row's flyout is on screen, so it stays lit even once the pointer has
+  /// moved off it and into the submenu.
+  private var isSubmenuOpen = false
 
   init(item: MosaicContextMenuItem, surface: MenuSurface) {
     self.item = item
@@ -891,13 +1152,27 @@ private final class MosaicContextMenuRowView: NSView {
     wantsLayer = true
     layer?.cornerRadius = MenuMetrics.rowCornerRadius
 
-    if let systemImage = item.systemImage {
+    if let swatch = item.swatch {
+      // A color row shows the color itself, not a glyph. Absolute — the
+      // swatch is the same color it will paint, in either appearance.
+      swatchView.wantsLayer = true
+      swatchView.layer?.backgroundColor =
+        NSColor(
+          srgbRed: swatch.red,
+          green: swatch.green,
+          blue: swatch.blue,
+          alpha: swatch.alpha
+        ).cgColor
+      swatchView.layer?.cornerRadius = MenuMetrics.swatchSize / 2
+    } else if let systemImage = item.systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: item.title)
       iconView.symbolConfiguration = .init(
         pointSize: MenuMetrics.iconPointSize,
         weight: .regular
       )
     }
+    swatchView.isHidden = item.swatch == nil
+    swatchView.translatesAutoresizingMaskIntoConstraints = false
     iconView.imageScaling = .scaleProportionallyDown
     iconView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -930,6 +1205,7 @@ private final class MosaicContextMenuRowView: NSView {
     accessoryView.translatesAutoresizingMaskIntoConstraints = false
 
     addSubview(iconView)
+    addSubview(swatchView)
     addSubview(titleLabel)
     addSubview(accessoryView)
 
@@ -940,6 +1216,12 @@ private final class MosaicContextMenuRowView: NSView {
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
       iconView.widthAnchor.constraint(equalToConstant: MenuMetrics.iconSize),
       iconView.heightAnchor.constraint(equalToConstant: MenuMetrics.iconSize),
+
+      // In the icon column, centered where the glyph would be.
+      swatchView.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
+      swatchView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      swatchView.widthAnchor.constraint(equalToConstant: MenuMetrics.swatchSize),
+      swatchView.heightAnchor.constraint(equalToConstant: MenuMetrics.swatchSize),
 
       titleLabel.leadingAnchor.constraint(
         equalTo: iconView.trailingAnchor,
@@ -960,10 +1242,12 @@ private final class MosaicContextMenuRowView: NSView {
       accessoryView.heightAnchor.constraint(equalToConstant: MenuMetrics.accessorySize),
     ])
 
+    // `.activeAlways`, not `.activeInKeyWindow`: flyout panels deliberately never
+    // become key, and hover is how a submenu is opened in the first place.
     addTrackingArea(
       NSTrackingArea(
         rect: .zero,
-        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
         owner: self,
         userInfo: nil
       )
@@ -977,6 +1261,9 @@ private final class MosaicContextMenuRowView: NSView {
     iconView.contentTintColor = item.isEnabled ? surface.icon : surface.disabled
     titleLabel.textColor = item.isEnabled ? surface.title : surface.disabled
     accessoryView.contentTintColor = surface.accessory
+    // A hairline ring keeps light swatches from dissolving into a light plate.
+    swatchView.layer?.borderWidth = 1
+    swatchView.layer?.borderColor = surface.title.withAlphaComponent(0.18).cgColor
     refreshBackground()
   }
 
@@ -990,9 +1277,15 @@ private final class MosaicContextMenuRowView: NSView {
     refreshBackground()
   }
 
+  func setSubmenuOpen(_ open: Bool) {
+    isSubmenuOpen = open
+    refreshBackground()
+  }
+
   private func refreshBackground() {
-    if isHighlighted || isHovered {
-      layer?.backgroundColor = (isHighlighted ? surface.rowActive : surface.rowHover).cgColor
+    if isHighlighted || isSubmenuOpen || isHovered {
+      let active = isHighlighted || isSubmenuOpen
+      layer?.backgroundColor = (active ? surface.rowActive : surface.rowHover).cgColor
     } else {
       layer?.backgroundColor = NSColor.clear.cgColor
     }

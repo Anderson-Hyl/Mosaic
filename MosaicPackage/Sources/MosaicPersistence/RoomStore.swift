@@ -55,19 +55,22 @@ public enum RoomStore {
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
-      if let existing = try fetchActiveRoom(db: db) {
+      if let existing = try fetchActiveRoom(db: db, uuid: uuid, now: now) {
         return existing
       }
       return try seedDefaultRoom(db: db, uuid: uuid, now: now)
     }
   }
 
-  /// Persists viewport, background style, and tile geometry for the active workspace.
+  /// Persists viewport, background style, and tile geometry for the room's
+  /// canvas.
   ///
   /// Selection and focus are intentionally omitted — they are runtime-only.
+  /// `workspaceID` is accepted for call-site continuity but unused: one room
+  /// is one canvas, and the save covers all of it.
   public static func persistCanvas(
     roomID: UUID,
-    workspaceID: UUID,
+    workspaceID: UUID? = nil,
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle,
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -88,18 +91,42 @@ public enum RoomStore {
         return
       }
 
-      // Region geometry is authored on the canvas, so persist it back.
+      // Region geometry is authored on the canvas, so persist it back. A
+      // region with no row is *re-created* — that is what makes undoing a
+      // workspace deletion durable, not just visual.
       for region in workspaces {
-        guard var workspace = try Workspace.find(region.id).fetchOne(db) else { continue }
-        workspace.name = region.name
-        workspace.directoryPath = region.directoryPath
-        workspace.layout = region.layout
-        workspace.originX = region.frame.origin.x
-        workspace.originY = region.frame.origin.y
-        workspace.width = region.frame.size.width
-        workspace.height = region.frame.size.height
-        workspace.updatedAt = now
-        try Workspace.upsert { workspace }.execute(db)
+        if var workspace = try Workspace.find(region.id).fetchOne(db) {
+          workspace.name = region.name
+          workspace.summary = region.summary
+          workspace.directoryPath = region.directoryPath
+          workspace.layout = region.layout
+          workspace.accent = region.accent
+          workspace.originX = region.frame.origin.x
+          workspace.originY = region.frame.origin.y
+          workspace.width = region.frame.size.width
+          workspace.height = region.frame.size.height
+          workspace.updatedAt = now
+          try Workspace.upsert { workspace }.execute(db)
+        } else {
+          try Workspace.insert {
+            Workspace(
+              id: region.id,
+              roomID: roomID,
+              name: region.name,
+              summary: region.summary,
+              directoryPath: region.directoryPath,
+              layoutRaw: region.layout.rawValue,
+              accentRaw: region.accent.rawValue,
+              originX: region.frame.origin.x,
+              originY: region.frame.origin.y,
+              width: region.frame.size.width,
+              height: region.frame.size.height,
+              createdAt: now,
+              updatedAt: now
+            )
+          }
+          .execute(db)
+        }
       }
 
       let existingTiles = try Tile
@@ -142,20 +169,41 @@ public enum RoomStore {
 
   // MARK: - Private
 
-  private static func fetchActiveRoom(db: Database) throws -> RoomSnapshot? {
-    let room = try Room.order(by: \.createdAt).fetchOne(db)
-    guard let room else { return nil }
+  private static func fetchActiveRoom(
+    db: Database,
+    uuid: UUIDGenerator,
+    now: Date
+  ) throws -> RoomSnapshot? {
+    guard var room = try Room.order(by: \.createdAt).fetchOne(db) else { return nil }
 
-    let workspace: Workspace?
-    if let activeWorkspaceID = room.activeWorkspaceID {
-      workspace = try Workspace.find(activeWorkspaceID).fetchOne(db)
-    } else {
-      workspace = try Workspace
+    // The recorded choice can dangle — deleting the active workspace does
+    // exactly that — so fall back to any workspace, and only as a last resort
+    // create a bare one: a room must never be mistaken for "no data yet", or
+    // this loader would re-seed the demo over the user's canvas.
+    var workspace =
+      try room.activeWorkspaceID.flatMap { try Workspace.find($0).fetchOne(db) }
+      ?? Workspace
         .where { $0.roomID.eq(room.id) }
         .order(by: \.createdAt)
         .fetchOne(db)
+    if workspace == nil {
+      let replacement = Workspace(
+        id: uuid(),
+        roomID: room.id,
+        name: "Workspace",
+        directoryPath: room.directoryPath,
+        createdAt: now,
+        updatedAt: now
+      )
+      try Workspace.insert { replacement }.execute(db)
+      workspace = replacement
     }
     guard let workspace else { return nil }
+    if room.activeWorkspaceID != workspace.id {
+      room.activeWorkspaceID = workspace.id
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
+    }
 
     // One room, one canvas: every tile, regardless of region.
     let tiles = try Tile
@@ -219,9 +267,11 @@ public enum RoomStore {
     let seededRegion = CanvasWorkspaceRegion(
       id: workspace.id,
       name: workspace.name,
+      summary: workspace.summary,
       directoryPath: workspace.directoryPath,
       frame: workspace.frame,
-      layout: workspace.layout
+      layout: workspace.layout,
+      accent: workspace.accent
     )
     let tiles = demoNodes.enumerated().map { index, node in
       Tile.from(
@@ -272,6 +322,7 @@ public enum RoomStore {
         CanvasWorkspaceRegion(
           id: workspace.id,
           name: workspace.name,
+          summary: workspace.summary,
           directoryPath: workspace.directoryPath,
           frame: CanvasRect(
             x: workspace.originX,
@@ -279,7 +330,8 @@ public enum RoomStore {
             width: workspace.width,
             height: workspace.height
           ),
-          layout: workspace.layout
+          layout: workspace.layout,
+          accent: workspace.accent
         )
       }
   }

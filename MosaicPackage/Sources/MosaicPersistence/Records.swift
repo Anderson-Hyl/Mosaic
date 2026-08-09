@@ -69,8 +69,11 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public let id: UUID
   public var roomID: Room.ID
   public var name: String = ""
+  /// One-line description shown alongside the name.
+  public var summary: String = ""
   public var directoryPath: String?
   public var layoutRaw: String = WorkspaceLayout.freeform.rawValue
+  public var accentRaw: String = WorkspaceAccent.standard.rawValue
   public var originX: Double = 0
   public var originY: Double = 0
   public var width: Double = 0
@@ -82,8 +85,10 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     id: UUID,
     roomID: Room.ID,
     name: String = "",
+    summary: String = "",
     directoryPath: String? = nil,
     layoutRaw: String = WorkspaceLayout.freeform.rawValue,
+    accentRaw: String = WorkspaceAccent.standard.rawValue,
     originX: Double = 0,
     originY: Double = 0,
     width: Double = 0,
@@ -94,8 +99,10 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     self.id = id
     self.roomID = roomID
     self.name = name
+    self.summary = summary
     self.directoryPath = directoryPath
     self.layoutRaw = layoutRaw
+    self.accentRaw = accentRaw
     self.originX = originX
     self.originY = originY
     self.width = width
@@ -108,6 +115,12 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var layout: WorkspaceLayout {
     get { WorkspaceLayout(rawValue: layoutRaw) ?? .freeform }
     set { layoutRaw = newValue.rawValue }
+  }
+
+  /// Title-strip fill color.
+  public var accent: WorkspaceAccent {
+    get { WorkspaceAccent(rawValue: accentRaw) ?? .standard }
+    set { accentRaw = newValue.rawValue }
   }
 
   public var frame: CanvasRect {

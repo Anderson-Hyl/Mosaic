@@ -5,6 +5,8 @@ public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
   public enum Kind: Equatable, Sendable {
     case group
     case leaf
+    /// Listed for completeness but not a destination — cannot be selected.
+    case info
   }
 
   public var id: String
@@ -45,6 +47,10 @@ public final class MosaicOutlineView: NSView {
   public var items: [MosaicOutlineItem] = [] {
     didSet {
       guard items != oldValue else { return }
+      // The cache must be current *before* reloadData: the data source resolves
+      // children through it, so a stale cache re-registers rows for items that
+      // no longer exist — and they render blank once the cache catches up.
+      rebuildCache()
       outlineView.reloadData()
       expandGroups()
       restoreSelection()
@@ -137,7 +143,6 @@ public final class MosaicOutlineView: NSView {
   }
 
   private func expandGroups() {
-    rebuildCache()
     for item in items where !item.children.isEmpty {
       outlineView.expandItem(item.id)
     }
@@ -204,7 +209,7 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
     MosaicOutlineTableRowView(theme: theme)
   }
 
-  /// Groups are headers, not destinations.
+  /// Groups are headers and info rows are listings; only leaves navigate.
   public func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
     guard let id = item as? String, let model = self.item(for: id) else { return false }
     return model.kind == .leaf
@@ -267,7 +272,7 @@ private final class MosaicOutlineRowView: NSTableCellView {
   private let iconView = NSImageView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
   private let badgeLabel = NSTextField(labelWithString: "")
-  private var isGroup = false
+  private var kind = MosaicOutlineItem.Kind.leaf
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
@@ -311,18 +316,18 @@ private final class MosaicOutlineRowView: NSTableCellView {
   }
 
   func configure(with item: MosaicOutlineItem, theme: MosaicTheme) {
-    isGroup = item.kind == .group
+    kind = item.kind
     textField = titleLabel
 
     titleLabel.stringValue = item.title
     titleLabel.font =
-      isGroup
+      kind == .group
       ? .systemFont(ofSize: 11, weight: .semibold)
       : .systemFont(ofSize: 13, weight: .regular)
 
     if let systemImage = item.systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: item.title)
-      iconView.symbolConfiguration = .init(pointSize: isGroup ? 11 : 13, weight: .regular)
+      iconView.symbolConfiguration = .init(pointSize: kind == .group ? 11 : 13, weight: .regular)
       iconView.isHidden = false
     } else {
       iconView.image = nil
@@ -343,10 +348,14 @@ private final class MosaicOutlineRowView: NSTableCellView {
   private func applyColors(theme: MosaicTheme) {
     // A selected row sits on the solid accent, so its content flips to light.
     let selected = (superview as? NSTableRowView)?.isSelected ?? false
-    let content =
-      selected
-      ? MosaicPalette.color(MosaicPalette.slate50)
-      : (isGroup ? theme.colors.tertiaryText : theme.colors.text)
+    let normal: NSColor =
+      switch kind {
+      case .group: theme.colors.tertiaryText
+      case .leaf: theme.colors.text
+      // Quieter than a destination: the row informs, it does not navigate.
+      case .info: theme.colors.grayText
+      }
+    let content = selected ? MosaicPalette.color(MosaicPalette.slate50) : normal
     titleLabel.textColor = content
     iconView.contentTintColor = selected ? content : theme.colors.grayText
     badgeLabel.textColor = selected ? content : theme.colors.tertiaryText

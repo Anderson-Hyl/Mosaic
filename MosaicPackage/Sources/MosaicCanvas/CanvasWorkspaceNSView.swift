@@ -6,6 +6,31 @@ import MosaicCore
 public final class CanvasWorkspaceNSView: NSView {
   public let canvasView = InfiniteCanvasNSView(frame: .zero)
   public let chromeView = CanvasChromeView(frame: .zero)
+  /// Bottom-right overview of the whole canvas.
+  public let minimapView = CanvasMinimapView(frame: .zero)
+  /// Top-right: the room this canvas belongs to, and its settings.
+  private let roomButton = CanvasRoomButton(frame: .zero)
+  /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
+  /// sidebar lives outside this view, so the action only travels up.
+  let sidebarButton = CanvasIconButton(
+    systemImage: "sidebar.leading",
+    accessibilityLabel: "Toggle Sidebar",
+    toolTip: "Show or hide the sidebar"
+  )
+
+  public var onRoomSettings: (() -> Void)? {
+    didSet { roomButton.onActivate = onRoomSettings }
+  }
+
+  public var onToggleSidebar: (() -> Void)? {
+    didSet { sidebarButton.onActivate = onToggleSidebar }
+  }
+
+  /// Shown on the room button. Pushed down from the app layer — the canvas
+  /// only knows tiles and regions, not which room it is.
+  public var roomName: String? {
+    didSet { roomButton.title = roomName ?? "Room" }
+  }
 
   public var theme: MosaicTheme = .standard {
     didSet { applyTheme() }
@@ -37,8 +62,14 @@ public final class CanvasWorkspaceNSView: NSView {
   private func commonInit() {
     canvasView.translatesAutoresizingMaskIntoConstraints = false
     chromeView.translatesAutoresizingMaskIntoConstraints = false
+    minimapView.translatesAutoresizingMaskIntoConstraints = false
+    roomButton.translatesAutoresizingMaskIntoConstraints = false
+    sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
     addSubview(chromeView)
+    addSubview(minimapView)
+    addSubview(roomButton)
+    addSubview(sidebarButton)
 
     NSLayoutConstraint.activate([
       canvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -46,10 +77,38 @@ public final class CanvasWorkspaceNSView: NSView {
       canvasView.topAnchor.constraint(equalTo: topAnchor),
       canvasView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-      chromeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      sidebarButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      sidebarButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      chromeView.leadingAnchor.constraint(equalTo: sidebarButton.trailingAnchor, constant: 8),
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-      chromeView.widthAnchor.constraint(greaterThanOrEqualToConstant: 260),
+
+      roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      minimapView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      minimapView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+      minimapView.widthAnchor.constraint(equalToConstant: 190),
+      minimapView.heightAnchor.constraint(equalToConstant: 132),
     ])
+
+    // The canvas floor click gives the chrome's space back to the canvas.
+    canvasView.onCanvasFloorClick = { [weak self] in
+      self?.chromeView.setExpanded(false)
+    }
+    // Mid-gesture frames (pans, zooms) never reach the store; the minimap
+    // follows the canvas directly.
+    canvasView.onSceneUpdated = { [weak self] snapshot in
+      guard let self else { return }
+      self.minimapView.apply(
+        snapshot: snapshot,
+        canvasViewSize: CanvasSize(
+          width: self.canvasView.bounds.width,
+          height: self.canvasView.bounds.height
+        ),
+        theme: self.theme
+      )
+    }
 
     applyTheme()
   }
@@ -57,10 +116,18 @@ public final class CanvasWorkspaceNSView: NSView {
   private func applyTheme() {
     canvasView.theme = theme
     chromeView.apply(theme: theme)
+    roomButton.apply(theme: theme)
+    sidebarButton.apply(theme: theme)
   }
 
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
     canvasView.apply(snapshot: snapshot, forceViewport: forceViewport)
+    // The floating canvas chrome has no place over a fullscreen workspace —
+    // and the fullscreen return thumbnail lives where the minimap does.
+    chromeView.isHidden = snapshot.isPresentingMaximize
+    minimapView.isHidden = snapshot.isPresentingMaximize
+    roomButton.isHidden = snapshot.isPresentingMaximize
+    sidebarButton.isHidden = snapshot.isPresentingMaximize
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
       zoom: snapshot.viewport.zoom,
@@ -68,4 +135,225 @@ public final class CanvasWorkspaceNSView: NSView {
       selectionCount: snapshot.selection.count
     )
   }
+}
+
+/// A single-glyph square pill floating on the canvas, built like the room
+/// pill: panel plate, shadow, content that brightens when engaged.
+@MainActor
+final class CanvasIconButton: NSView {
+  var onActivate: (() -> Void)?
+
+  private let iconView = NSImageView(frame: .zero)
+  private var theme = MosaicTheme.standard
+  private var isHovered = false
+  private var isPressed = false
+
+  init(systemImage: String, accessibilityLabel: String, toolTip: String) {
+    super.init(frame: .zero)
+    wantsLayer = true
+
+    iconView.image = NSImage(
+      systemSymbolName: systemImage,
+      accessibilityDescription: accessibilityLabel
+    )
+    iconView.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(iconView)
+
+    NSLayoutConstraint.activate([
+      widthAnchor.constraint(equalToConstant: 28),
+      heightAnchor.constraint(equalToConstant: 28),
+      iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+    ])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(accessibilityLabel)
+    self.toolTip = toolTip
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    refresh()
+  }
+
+  private func refresh() {
+    withEffectiveAppearance {
+      layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      layer?.cornerRadius = 14
+      layer?.shadowColor = NSColor.black.cgColor
+      layer?.shadowOpacity = 0.22
+      layer?.shadowRadius = 10
+      layer?.shadowOffset = CGSize(width: 0, height: -2)
+    }
+    let engaged = isHovered || isPressed
+    iconView.contentTintColor = engaged ? theme.colors.text : theme.colors.grayText
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refresh()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    refresh()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    // Absorbed: a press on the pill must not fall through to the canvas.
+    isPressed = true
+    refresh()
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    refresh()
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      onActivate?()
+    }
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Top-right room pill: the room's name and the way to its settings sheet.
+@MainActor
+private final class CanvasRoomButton: NSView {
+  var onActivate: (() -> Void)?
+  var title: String = "Room" {
+    didSet { titleLabel.stringValue = title }
+  }
+
+  private let iconView = NSImageView(frame: .zero)
+  private let titleLabel = NSTextField(labelWithString: "Room")
+  private var theme = MosaicTheme.standard
+  private var isHovered = false
+  private var isPressed = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+
+    iconView.image = NSImage(
+      systemSymbolName: "gearshape",
+      accessibilityDescription: "Room Settings"
+    )
+    iconView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(iconView)
+
+    titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(titleLabel)
+
+    NSLayoutConstraint.activate([
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
+
+      iconView.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 7),
+      iconView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+      heightAnchor.constraint(equalToConstant: 28),
+    ])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Room Settings")
+    toolTip = "Room settings"
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    refresh()
+  }
+
+  private func refresh() {
+    withEffectiveAppearance {
+      layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      layer?.cornerRadius = 14
+      layer?.shadowColor = NSColor.black.cgColor
+      layer?.shadowOpacity = 0.22
+      layer?.shadowRadius = 10
+      layer?.shadowOffset = CGSize(width: 0, height: -2)
+    }
+    let engaged = isHovered || isPressed
+    titleLabel.textColor = engaged ? theme.colors.text : theme.colors.grayText
+    iconView.contentTintColor = engaged ? theme.colors.text : theme.colors.grayText
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refresh()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    refresh()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    // Absorbed: a press on the pill must not fall through to the canvas.
+    isPressed = true
+    refresh()
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    refresh()
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      onActivate?()
+    }
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

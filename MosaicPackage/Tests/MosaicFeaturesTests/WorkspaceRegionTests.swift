@@ -150,7 +150,7 @@ struct WorkspaceRegionTests {
     let roomID = try #require(store.state.roomID)
 
     await store.send(.canvas(.viewportSettled(CanvasViewport(center: CanvasPoint(x: 900, y: 700), zoom: 1))))
-    await store.send(.createWorkspaceTapped(roomID: roomID))
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
       .workspaceEditorSubmitted(
         WorkspaceDraft(name: "Placed", directoryPath: nil, opensAsNewRoom: false)

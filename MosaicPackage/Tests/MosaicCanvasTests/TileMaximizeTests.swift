@@ -1,0 +1,307 @@
+import AppKit
+import MosaicCore
+import Testing
+
+@testable import MosaicCanvas
+
+/// The maximize button fills the canvas viewport with one tile, laid out at
+/// that size — 1:1, so its content reflows to use the window rather than being
+/// the small tile scaled up; the close button removes a specific tile
+/// regardless of what else is selected. Both are driven through the real
+/// button views, not by calling the callback directly, so the factory →
+/// content-view wiring is actually exercised.
+@MainActor
+@Suite(.serialized)
+struct TileMaximizeTests {
+  private func makeCanvas(nodes: [CanvasNode]) -> (NSWindow, InfiniteCanvasNSView) {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    window.layoutIfNeeded()
+    canvas.layoutSubtreeIfNeeded()
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(nodes: nodes, viewport: CanvasViewport(center: .zero, zoom: 1)),
+      forceViewport: true
+    )
+    return (window, canvas)
+  }
+
+  private func note(_ title: String, frame: CanvasRect) -> CanvasNode {
+    CanvasNode(kind: .note, title: title, frame: frame, content: "body")
+  }
+
+  /// Walks the real view tree to find a tile's title-bar button by its
+  /// accessibility label, the same way VoiceOver would — proof the button is
+  /// actually there, laid out, and reachable, not just present in source.
+  private func titleBarButton(
+    _ label: String,
+    on canvas: InfiniteCanvasNSView,
+    forNode id: CanvasNodeID
+  ) -> TileTitleBarButton? {
+    func walk(_ view: NSView) -> TileTitleBarButton? {
+      if let button = view as? TileTitleBarButton, button.accessibilityLabel() == label {
+        return button
+      }
+      for subview in view.subviews {
+        if let found = walk(subview) { return found }
+      }
+      return nil
+    }
+    guard
+      let host = canvas.subviews.first(where: { ($0 as? CanvasNodeHostView)?.nodeID == id })
+    else { return nil }
+    return walk(host)
+  }
+
+  @Test func maximizingFillsTheViewportAtOneToOne() throws {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let button = try #require(
+      titleBarButton("Maximize", on: canvas, forNode: node.id),
+      "the maximize button should exist on a preview/live tile"
+    )
+    button.onActivate?()
+    #expect(toggled == node.id, "clicking the button should have asked to toggle maximize")
+
+    // The store would normally round-trip this; drive the view directly with
+    // what that round-trip would produce.
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id,
+        maximizedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    let host = try #require(canvas.subviews.first { $0 is CanvasNodeHostView })
+    // The strip across the top is the header naming the tile's workspace; the
+    // tile itself owns everything below it.
+    let headerHeight = host.frame.minY
+    #expect(headerHeight > 0, "a maximized tile leaves room for the header bar")
+    #expect(
+      host.frame
+        == NSRect(
+          x: 0,
+          y: headerHeight,
+          width: canvas.bounds.width,
+          height: canvas.bounds.height - headerHeight
+        ),
+      "one tile takes the whole viewport below the header"
+    )
+    let content = try #require(host.subviews.first)
+    #expect(
+      content.frame.size == host.frame.size,
+      "presented 1:1 — laid out at window size so content reflows, never scaled up"
+    )
+
+    // The button now reads "Restore".
+    #expect(titleBarButton("Restore", on: canvas, forNode: node.id) != nil)
+  }
+
+  /// A click on the maximized tile outside every button and the content itself
+  /// — its title strip — must not fall through and read as an empty-canvas
+  /// click.
+  @Test func clickingTheMaximizedTitleStripIsAbsorbedNotTreatedAsEmptyCanvas() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id,
+        maximizedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    var selection: Set<CanvasNodeID> = [node.id]
+    canvas.callbacks = CanvasSceneCallbacks(selectionChanged: { selection = $0 })
+
+    // On the fullscreen tile's title strip, clear of the corner buttons.
+    let point = NSPoint(x: canvas.bounds.midX, y: 10)
+    let event = NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: canvas.convert(point, to: nil),
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )!
+    canvas.mouseDown(with: event)
+
+    #expect(selection == [node.id], "the click should not have cleared the selection")
+  }
+
+  /// The regression that made tiles "only maximizable inside a fullscreen
+  /// workspace": content is laid out in world units and scaled by a layer
+  /// transform, which AppKit's frame-based hit-testing knows nothing about —
+  /// so at any canvas zoom but 1 the buttons were drawn in one place and hit
+  /// in another. The host maps the point; the button activates on travel, not
+  /// on a frame-based containment re-check.
+  @Test func maximizeButtonWorksOnAZoomedOutCanvas() throws {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    let zoom = 0.5
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: zoom)
+      ),
+      forceViewport: true
+    )
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let button = try #require(titleBarButton("Maximize", on: canvas, forNode: node.id))
+    let host = try #require(
+      canvas.subviews.first { ($0 as? CanvasNodeHostView)?.nodeID == node.id }
+    )
+    // Where the button is *drawn*: its world-unit frame scaled by the zoom,
+    // offset by the host's place on the canvas.
+    let buttonWorldFrame = button.convert(button.bounds, to: host.subviews.first)
+    let visual = NSPoint(
+      x: host.frame.minX + buttonWorldFrame.midX * zoom,
+      y: host.frame.minY + buttonWorldFrame.midY * zoom
+    )
+
+    // The image view inside the button is a fine result too — unhandled
+    // events bubble up the responder chain into the button, which is exactly
+    // how it works at zoom 1.
+    let hit = try #require(host.hitTest(visual))
+    #expect(
+      hit === button || hit.isDescendant(of: button),
+      "the visual button location must hit-test into the button, got \(hit)"
+    )
+
+    let windowPoint = canvas.convert(visual, to: nil)
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: windowPoint,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )!
+    let up = NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: windowPoint,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )!
+    button.mouseDown(with: down)
+    button.mouseUp(with: up)
+
+    #expect(toggled == node.id, "a press that stayed put activates, at any zoom")
+  }
+
+  /// A fullscreen tile IS the window: dragging its title strip must not move
+  /// the world tile behind the presentation — there would be no visual
+  /// feedback, only an invisible edit.
+  @Test func draggingTheMaximizedTitleStripMovesNothing() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        maximizedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
+
+    func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type,
+        location: canvas.convert(point, to: nil),
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 1,
+        pressure: 1
+      )!
+    }
+    let start = NSPoint(x: canvas.bounds.midX, y: 10)
+    canvas.mouseDown(with: event(.leftMouseDown, at: start))
+    canvas.mouseDragged(with: event(.leftMouseDragged, at: NSPoint(x: start.x + 90, y: 60)))
+    canvas.mouseUp(with: event(.leftMouseUp, at: NSPoint(x: start.x + 90, y: 60)))
+
+    #expect(moved.isEmpty)
+    #expect(canvas.currentSnapshot.nodes.first?.frame == node.frame)
+  }
+
+  @Test func closingATileRemovesJustThatOneRegardlessOfSelection() throws {
+    let a = note("A", frame: CanvasRect(x: -200, y: -60, width: 120, height: 90))
+    let b = note("B", frame: CanvasRect(x: 100, y: -60, width: 120, height: 90))
+    let (window, canvas) = makeCanvas(nodes: [a, b])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [a, b],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        // B is selected; A's own close button should still act on A.
+        selection: [b.id]
+      ),
+      forceViewport: true
+    )
+
+    var closed: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(closeNodeRequested: { closed = $0 })
+
+    let button = try #require(titleBarButton("Close", on: canvas, forNode: a.id))
+    button.onActivate?()
+
+    #expect(closed == a.id)
+  }
+}

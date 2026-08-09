@@ -53,7 +53,11 @@ public final class SidebarViewController: NSViewController {
     outlineView.onSelect = { [weak self] id in
       guard let self, let selection = SidebarID.workspace(from: id) else { return }
       self.store.send(
-        .workspaceSelected(roomID: selection.roomID, workspaceID: selection.workspaceID)
+        .workspaceSelected(
+          roomID: selection.roomID,
+          workspaceID: selection.workspaceID,
+          source: .sidebar
+        )
       )
     }
     outlineView.onContextMenu = { [weak self] id, event in
@@ -121,22 +125,47 @@ public final class SidebarViewController: NSViewController {
   /// Maps the persistence outline onto generic tree rows.
   static func outlineItems(for outline: [RoomOutline]) -> [MosaicOutlineItem] {
     outline.map { room in
-      MosaicOutlineItem(
+      var children = room.workspaces.map { workspace in
+        MosaicOutlineItem(
+          id: SidebarID.workspace(roomID: room.id, workspaceID: workspace.id),
+          title: workspace.name.isEmpty ? "Untitled Workspace" : workspace.name,
+          systemImage: "folder",
+          // The tree stops here: tiles are counted, not listed.
+          badge: workspace.tileCount,
+          kind: .leaf
+        )
+      }
+      // Tiles outside every workspace still exist; each gets its own row, or
+      // the sidebar never adds up to what the canvas shows.
+      for tile in room.freeTiles {
+        children.append(
+          MosaicOutlineItem(
+            id: SidebarID.tile(roomID: room.id, tileID: tile.id),
+            // TODO: localize once a String Catalog is in place.
+            title: tile.title.isEmpty ? "Untitled Tile" : tile.title,
+            systemImage: Self.tileSymbol(for: tile.kind),
+            kind: .info
+          )
+        )
+      }
+      return MosaicOutlineItem(
         id: SidebarID.room(roomID: room.id),
         title: room.name.isEmpty ? "Untitled Room" : room.name,
         systemImage: "square.grid.2x2",
         kind: .group,
-        children: room.workspaces.map { workspace in
-          MosaicOutlineItem(
-            id: SidebarID.workspace(roomID: room.id, workspaceID: workspace.id),
-            title: workspace.name.isEmpty ? "Untitled Workspace" : workspace.name,
-            systemImage: "folder",
-            // The tree stops here: tiles are counted, not listed.
-            badge: workspace.tileCount,
-            kind: .leaf
-          )
-        }
+        children: children
       )
+    }
+  }
+
+  /// The same glyphs the canvas create menu uses for these kinds.
+  static func tileSymbol(for kind: CanvasNodeKind) -> String {
+    switch kind {
+    case .note: "note.text"
+    case .terminal: "terminal"
+    case .web: "globe"
+    case .agent: "cpu"
+    case .placeholder: "rectangle.dashed"
     }
   }
 
@@ -169,7 +198,7 @@ public final class SidebarViewController: NSViewController {
           self.store.send(.createRoomTapped)
         case "new-workspace":
           if let roomID {
-            self.store.send(.createWorkspaceTapped(roomID: roomID))
+            self.store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
           }
         default:
           break
@@ -185,6 +214,12 @@ enum SidebarID {
 
   static func workspace(roomID: UUID, workspaceID: UUID) -> String {
     "workspace:\(roomID.uuidString):\(workspaceID.uuidString)"
+  }
+
+  /// A free tile's row. Informational — the row lists a tile that belongs to
+  /// the room rather than to any workspace; it is not a destination.
+  static func tile(roomID: UUID, tileID: UUID) -> String {
+    "tile:\(roomID.uuidString):\(tileID.uuidString)"
   }
 
   /// The room a row belongs to, whether the row is the room or one of its
