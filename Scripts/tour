@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+"""Mosaic product tour — one argument, told in four acts.
+
+The argument is Norbert Kozsir's, and it is the reason Mosaic exists: you
+group by *what you are working on*, not by what kind of thing each piece is.
+Every shot here is in service of that sentence. Features appear because the
+argument needs them, never because the tool list has them.
+
+  Cold open  — one room, one canvas, nothing on it
+  I  · Draw  — ⌘-drag marks out the work; the region gets a name
+  II · Fill  — the plan, the shell, the agent, and another app's window
+  III · Two  — a second piece of work, and what having both looks like
+  Close      — pull back; two clusters, not one pile
+
+    Scripts/tour --list                 running order and rough timings
+    Scripts/tour                        the take
+    Scripts/tour --speed 2              rehearse at double speed
+    Scripts/tour --smoke                no holds; just prove it runs
+    Scripts/tour --keep                 stay in the tour room afterwards
+    Scripts/tour --window Safari        pick the window-stream source
+
+Needs Mosaic running and `swift build --package-path MosaicPackage`. Screen
+Recording is optional: without it the window tile stays unbound and the take
+narrates that instead of failing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHIM = os.path.join(REPO, "MosaicPackage/.build/debug/mosaic-mcp")
+TOUR_ROOM = "Mosaic · Tour"
+FPS = 30.0
+REQUEST_TIMEOUT = 30.0
+# Mosaic clamps the viewport; staying inside it keeps moves predictable.
+MIN_ZOOM, MAX_ZOOM = 0.15, 4.0
+# What the canvas viewport is roughly worth in world units at zoom 1. Only used
+# to frame a rectangle, where both the zoom clamp and the eye are forgiving.
+VIEW_W, VIEW_H = 1200.0, 760.0
+
+
+# ---------------------------------------------------------------- transport
+
+
+class Session:
+    """One MCP conversation with the running app, over the stdio shim."""
+
+    def __init__(self, speed=1.0):
+        if not os.path.exists(SHIM):
+            sys.exit(f"missing {SHIM}\nbuild it: swift build --package-path MosaicPackage")
+        self.speed = max(0.01, speed)
+        # The shim does not launch Mosaic on its own — quitting the app would
+        # otherwise be undone by the next client that reconnects. An unattended
+        # take is exactly the case that wants it started for us.
+        self.proc = subprocess.Popen(
+            [SHIM],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=dict(os.environ, MOSAIC_MCP_LAUNCH="1"),
+        )
+        self.ids = itertools.count(1)
+        self.rpc(
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "tour", "version": "1"},
+            },
+        )
+        self.notify("notifications/initialized")
+
+    def notify(self, method, params=None):
+        self._write({"jsonrpc": "2.0", "method": method, "params": params or {}})
+
+    def rpc(self, method, params=None):
+        mid = next(self.ids)
+        self._write({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}})
+        return self._read_result(mid, method)
+
+    def _write(self, payload):
+        if self.proc.stdin is None or self.proc.stdin.closed:
+            raise RuntimeError("Mosaic MCP stdin is closed — is the app still running?")
+        try:
+            self.proc.stdin.write((json.dumps(payload) + "\n").encode())
+            self.proc.stdin.flush()
+        except BrokenPipeError as exc:
+            raise RuntimeError("Mosaic closed the connection") from exc
+
+    def _read_result(self, mid, method):
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        while True:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"timed out waiting for {method}")
+            line = self.proc.stdout.readline()
+            if not line:
+                stderr = (self.proc.stderr.read() or b"").decode().strip()
+                raise RuntimeError(stderr or f"Mosaic hung up during {method}")
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if message.get("id") != mid:
+                continue
+            if "error" in message:
+                raise RuntimeError(f"{method}: {message['error']}")
+            return message["result"]
+
+    def call(self, tool, args=None):
+        result = self.rpc("tools/call", {"name": tool, "arguments": args or {}})
+        if result.get("isError"):
+            content = result.get("content") or [{}]
+            raise ToolError(f"{tool}: {content[0].get('text', result)}")
+        content = result.get("content") or []
+        if not content:
+            return {}
+        return json.loads(content[0]["text"])
+
+    def hold(self, seconds):
+        """Every pause in the film goes through here, so --speed works."""
+        if seconds > 0:
+            time.sleep(seconds / self.speed)
+
+    def close(self):
+        for step in (
+            lambda: self.proc.stdin and self.proc.stdin.close(),
+            lambda: self.proc.wait(timeout=2),
+            self.proc.terminate,
+            lambda: self.proc.wait(timeout=2),
+            self.proc.kill,
+        ):
+            try:
+                step()
+            except Exception:
+                pass
+
+
+class ToolError(RuntimeError):
+    """A tool said no. Sometimes that is a fact about the machine, not a bug."""
+
+
+# ------------------------------------------------------------------ easing
+
+
+def ease_in_out(t):
+    """Slow out, fast through, slow in — the default for a camera that means it."""
+    return 4 * t * t * t if t < 0.5 else 1 - pow(-2 * t + 2, 3) / 2
+
+
+def ease_out(t):
+    """Fast off the mark, settling gently. For reactions and corrections."""
+    return 1 - pow(1 - t, 4)
+
+
+def ease_in(t):
+    """Creeps, then leaves. For a push that hands off to a cut."""
+    return t * t * t
+
+
+# ------------------------------------------------------------------- camera
+
+
+class Camera:
+    """A moving viewport built out of `mosaic_set_camera` calls.
+
+    Two things make this read as a camera rather than as scrolling: zoom is
+    interpolated in log space, so 0.5→1 feels like 1→2; and long moves can bow
+    sideways, which reads as travelling around the canvas rather than sliding
+    across it.
+    """
+
+    def __init__(self, session):
+        self.session = session
+        self.sync()
+
+    def _apply(self, x, y, zoom, settled=True):
+        self.x, self.y = x, y
+        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        self.session.call(
+            "mosaic_set_camera",
+            {"center_x": self.x, "center_y": self.y, "zoom": self.zoom, "settled": settled},
+        )
+
+    def sync(self):
+        """Re-read after a tool moved the camera for us (focus_*, present)."""
+        view = self.session.call("mosaic_read_canvas")["viewport"]
+        self.x, self.y, self.zoom = view["center_x"], view["center_y"], view["zoom"]
+
+    def cut_to(self, x=None, y=None, zoom=None):
+        """A hard cut. Between acts — constant motion is its own kind of dead."""
+        self._apply(
+            self.x if x is None else x,
+            self.y if y is None else y,
+            self.zoom if zoom is None else zoom,
+        )
+
+    def glide(self, x=None, y=None, zoom=None, seconds=1.6, easing=ease_in_out, bow=0.0):
+        x0, y0, z0 = self.x, self.y, self.zoom
+        x1 = x0 if x is None else x
+        y1 = y0 if y is None else y
+        z1 = z0 if zoom is None else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy) or 1.0
+        px, py = -dy / length, dx / length
+
+        # Paced against the clock, not a frame count: every frame is a round
+        # trip to the app, so sampling the easing by elapsed time keeps a move
+        # the length it was written as, at whatever rate the link sustains.
+        duration = seconds / self.session.speed
+        started = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - started
+            if elapsed >= duration:
+                break
+            t = easing(elapsed / duration)
+            zoom_now = z0 * pow(z1 / z0, t) if z0 > 0 and z1 > 0 else z1
+            swing = math.sin(math.pi * t) * bow * length
+            self._apply(x0 + dx * t + px * swing, y0 + dy * t + py * swing, zoom_now, settled=False)
+            slack = (1.0 / FPS) - (time.monotonic() - started - elapsed)
+            if slack > 0:
+                time.sleep(slack)
+        self._apply(x1, y1, z1)
+
+    def frame_zoom(self, rect, margin=1.6):
+        return min(VIEW_W / (rect["width"] * margin), VIEW_H / (rect["height"] * margin))
+
+    def push_in(self, rect, margin=1.6, seconds=1.4, easing=ease_in_out, bow=0.0):
+        """Fill the shot with one rectangle."""
+        self.glide(
+            rect["x"] + rect["width"] / 2,
+            rect["y"] + rect["height"] / 2,
+            self.frame_zoom(rect, margin),
+            seconds=seconds,
+            easing=easing,
+            bow=bow,
+        )
+
+    def whip_to(self, rect, zoom=None, seconds=0.5):
+        """Fast pan, hard stop. Kills the dead air between two subjects."""
+        self.glide(
+            rect["x"] + rect["width"] / 2,
+            rect["y"] + rect["height"] / 2,
+            zoom,
+            seconds=seconds,
+            easing=ease_out,
+        )
+
+    def drift(self, dx=0.0, dy=0.0, dzoom=1.0, seconds=3.0):
+        """A held shot that is not quite still, so the frame stays alive."""
+        self.glide(self.x + dx, self.y + dy, self.zoom * dzoom, seconds=seconds, easing=ease_in)
+
+
+class Director:
+    """Prints the running order as it happens — usable as a voice-over script."""
+
+    def __init__(self, speed):
+        self.started = time.monotonic()
+        self.speed = speed
+
+    def act(self, label, title):
+        print(f"\n\033[1m{self._stamp()}  {label} · {title}\033[0m", flush=True)
+
+    def beat(self, line):
+        print(f"  {self._stamp()}  {line}", flush=True)
+
+    def note(self, line):
+        print(f"  {self._stamp()}  \033[2m{line}\033[0m", flush=True)
+
+    def _stamp(self):
+        elapsed = time.monotonic() - self.started
+        return f"[{int(elapsed // 60):02d}:{elapsed % 60:04.1f}]"
+
+
+# -------------------------------------------------------------------- stage
+
+# Where each piece of work sits. Two clusters far enough apart that the closing
+# wide shot has to travel, and the point — separate places for separate work —
+# is visible rather than asserted.
+BUILD_REGION = {"x": -520.0, "y": -300.0, "width": 900.0, "height": 620.0}
+REVIEW_REGION = {"x": 640.0, "y": 60.0, "width": 760.0, "height": 520.0}
+
+PLAN_BODY = (
+    "Ship the window tile\n"
+    "\n"
+    "· pick a window, bind it, watch it\n"
+    "· clicking the picture goes to the app\n"
+    "· stop the stream when nobody can see it"
+)
+
+
+def find_room(session, name):
+    for room in session.call("mosaic_overview")["rooms"]:
+        if room["name"] == name:
+            return room
+    return None
+
+
+def stage(session, director):
+    """A clean canvas in a room of its own, reusing one across takes.
+
+    Deliberately reuses `Mosaic · Tour` rather than creating a room per run:
+    the tool surface has no way to delete a room, so a fresh one every take
+    leaves a graveyard behind — there are several in this database already.
+    """
+    overview = session.call("mosaic_overview")
+    home = overview["loaded_room_id"]
+    room = find_room(session, TOUR_ROOM)
+
+    if room is None:
+        director.note(f"creating {TOUR_ROOM}")
+        session.call(
+            "mosaic_create_room",
+            {"name": TOUR_ROOM, "workspace_name": "Scratch", "directory": REPO, "open": True},
+        )
+        room = find_room(session, TOUR_ROOM)
+        if room is None:
+            sys.exit("could not create the tour room")
+    else:
+        director.note(f"reusing {TOUR_ROOM}")
+        session.call(
+            "mosaic_open_room",
+            {"room_id": room["id"], "workspace_id": room["workspaces"][0]["id"]},
+        )
+
+    # Empty it: every take starts on bare canvas, whatever the last one left.
+    canvas = session.call("mosaic_read_canvas")
+    for tile in canvas["tiles"]:
+        session.call("mosaic_delete_tile", {"tile_id": tile["id"]})
+    for workspace in canvas["workspaces"]:
+        session.call("mosaic_delete_workspace", {"workspace_id": workspace["id"]})
+    session.call("mosaic_set_background_style", {"style": "grid"})
+    return home
+
+
+def restore(session, director, home_room_id, keep):
+    if keep or not home_room_id:
+        director.note("staying in the tour room")
+        return
+    room = next(
+        (r for r in session.call("mosaic_overview")["rooms"] if r["id"] == home_room_id), None
+    )
+    if room and room["workspaces"]:
+        session.call(
+            "mosaic_open_room",
+            {"room_id": home_room_id, "workspace_id": room["workspaces"][0]["id"]},
+        )
+        director.note("back in the room you started in")
+
+
+# --------------------------------------------------------------------- acts
+
+
+def cold_open(session, camera, director):
+    director.act("○", "One room, one canvas")
+    # Start too far out to read anything: the canvas is the subject, and there
+    # is deliberately nothing on it yet.
+    camera.cut_to(x=0, y=0, zoom=0.34)
+    session.hold(0.8)
+    director.beat("nothing on it yet")
+    camera.drift(dx=70, dy=-40, dzoom=1.16, seconds=2.6)
+    session.hold(0.5)
+
+
+def act_one_draw(session, camera, director):
+    director.act("I", "Draw the work")
+
+    # Frame the empty ground first, so the marquee happens somewhere the eye is
+    # already looking rather than off in the dark.
+    camera.glide(
+        BUILD_REGION["x"] + BUILD_REGION["width"] / 2,
+        BUILD_REGION["y"] + BUILD_REGION["height"] / 2,
+        camera.frame_zoom(BUILD_REGION, margin=2.1),
+        seconds=1.5,
+        bow=0.16,
+    )
+    session.hold(0.5)
+
+    director.beat("⌘-drag: the work gets an outline")
+    session.call(
+        "mosaic_demo_command_drag_workspace",
+        {
+            "x": BUILD_REGION["x"],
+            "y": BUILD_REGION["y"],
+            "width": BUILD_REGION["width"],
+            "height": BUILD_REGION["height"],
+            "duration": 1.5 / session.speed,
+            "drag_steps": 34,
+        },
+    )
+    # The sheet is up. Let it be read before it is answered.
+    session.hold(1.3)
+    director.beat("name it after the work, not after the tools")
+    session.call(
+        "mosaic_demo_submit_workspace_editor",
+        {"name": "Window tile", "directory": REPO},
+    )
+    session.hold(0.9)
+
+    region = next(
+        w for w in session.call("mosaic_read_canvas")["workspaces"] if w["name"] == "Window tile"
+    )
+    camera.sync()
+    camera.push_in(region["frame"], margin=1.5, seconds=1.3)
+    session.hold(0.6)
+    return region
+
+
+def act_two_fill(session, camera, director, region, window_hint):
+    director.act("II", "Fill it with what the work needs")
+    workspace_id = region["id"]
+
+    def place(kind, title, content=None, line=None):
+        args = {"kind": kind, "title": title, "workspace_id": workspace_id}
+        if content:
+            args["content"] = content
+        tile = session.call("mosaic_create_tile", args)
+        director.beat(line or f"{kind} · {title}")
+        camera.sync()
+        return tile
+
+    # The plan. A note is real text, so the tour puts real text in it.
+    plan = place("note", "Plan", PLAN_BODY, "the plan, written down where the work is")
+    camera.push_in(plan["frame"], margin=1.9, seconds=1.0, easing=ease_out)
+    session.hold(1.4)
+
+    shell = place("terminal", "Build", line="a shell, opened in this workspace's folder")
+    camera.whip_to(shell["frame"], zoom=camera.zoom * 1.05, seconds=0.55)
+    session.hold(0.9)
+
+    agent = place("agent", "Agent", line="an agent, working in the same place you are")
+    camera.whip_to(agent["frame"], seconds=0.5)
+    session.hold(0.9)
+
+    # The newest kind, and the one that needs a beat of its own.
+    director.beat("and a window from another app entirely")
+    window_tile = place("windowStream", "Reference")
+    camera.push_in(window_tile["frame"], margin=1.7, seconds=1.1, easing=ease_out)
+    session.hold(0.7)
+    bind_window(session, director, window_tile["tile_id"], window_hint)
+    session.hold(1.6)
+
+    # Pull out and let the whole group land as one thing.
+    camera.push_in(region["frame"], margin=1.4, seconds=1.4, bow=0.1)
+    director.beat("four kinds of thing, one piece of work")
+    session.hold(1.2)
+    return plan
+
+
+def bind_window(session, director, tile_id, hint):
+    """Point the window tile at something real, or say why it could not."""
+    try:
+        windows = session.call("mosaic_list_windows")["windows"]
+    except ToolError:
+        director.note("Screen Recording not granted — the tile stays unbound")
+        return
+    if not windows:
+        director.note("no other app windows open — the tile stays unbound")
+        return
+
+    chosen = None
+    if hint:
+        chosen = next(
+            (w for w in windows if hint.lower() in f"{w['app']} {w['title']}".lower()), None
+        )
+        if chosen is None:
+            director.note(f"no window matching {hint!r}; taking the first instead")
+    chosen = chosen or windows[0]
+    session.call("mosaic_bind_window", {"tile_id": tile_id, "window_id": chosen["window_id"]})
+    director.beat(f"live: {chosen['app']} — {chosen['title'] or 'untitled'}")
+
+
+def act_three_two(session, camera, director, first_region, plan):
+    director.act("III", "A second piece of work")
+
+    # Travel, rather than cut: the distance between the two is the point.
+    camera.glide(
+        REVIEW_REGION["x"] + REVIEW_REGION["width"] / 2,
+        REVIEW_REGION["y"] + REVIEW_REGION["height"] / 2,
+        camera.frame_zoom(REVIEW_REGION, margin=2.2),
+        seconds=1.9,
+        bow=0.22,
+    )
+    session.hold(0.4)
+
+    director.beat("different work, its own outline")
+    session.call(
+        "mosaic_demo_command_drag_workspace",
+        {
+            "x": REVIEW_REGION["x"],
+            "y": REVIEW_REGION["y"],
+            "width": REVIEW_REGION["width"],
+            "height": REVIEW_REGION["height"],
+            "duration": 1.1 / session.speed,
+            "drag_steps": 26,
+        },
+    )
+    session.hold(1.0)
+    session.call("mosaic_demo_submit_workspace_editor", {"name": "Review", "directory": REPO})
+    session.hold(0.7)
+
+    review = next(
+        w for w in session.call("mosaic_read_canvas")["workspaces"] if w["name"] == "Review"
+    )
+    camera.sync()
+    camera.push_in(review["frame"], margin=1.5, seconds=1.1)
+
+    for kind, title in (("note", "Notes"), ("terminal", "Diff")):
+        session.call(
+            "mosaic_create_tile", {"kind": kind, "title": title, "workspace_id": review["id"]}
+        )
+        session.hold(0.35)
+    director.beat("filled the same way, with what *this* work needs")
+    camera.sync()
+    session.hold(0.8)
+
+    # A tile that belongs to nothing, so the grouping reads as a choice.
+    free = session.call(
+        "mosaic_create_tile",
+        {"kind": "note", "title": "Free thought", "content": "Belongs to neither."},
+    )
+    moved = session.call(
+        "mosaic_move_tile",
+        {"tile_id": free["tile_id"], "x": 150, "y": 470, "raise_to_front": True},
+    )
+    director.beat("and outside every outline, a tile is just free")
+    camera.push_in(moved["frame"], margin=3.4, seconds=1.2, easing=ease_out)
+    session.hold(1.0)
+
+    # Jumping between pieces of work is the everyday move; give it a chord.
+    session.call("mosaic_set_tile_shortcut", {"tile_id": plan["tile_id"], "digit": 1})
+    director.beat("⌘1 — back to the plan, wherever you are")
+    session.call("mosaic_focus_tile", {"tile_id": plan["tile_id"]})
+    camera.sync()
+    session.hold(1.1)
+
+    return review
+
+
+def close(session, camera, director, first_region, review):
+    director.act("IV", "Two clusters, not one pile")
+
+    director.beat("a workspace can fill the window when the work deserves it")
+    session.call("mosaic_present", {"workspace_id": first_region["id"]})
+    session.hold(2.2)
+    session.call("mosaic_present", {})
+    camera.sync()
+    session.hold(0.6)
+
+    # The final wide shot has to contain both regions, so it is computed rather
+    # than guessed: whatever the acts left on the canvas, this frames it.
+    canvas = session.call("mosaic_read_canvas")
+    rects = [w["frame"] for w in canvas["workspaces"]] + [t["frame"] for t in canvas["tiles"]]
+    left = min(r["x"] for r in rects)
+    top = min(r["y"] for r in rects)
+    right = max(r["x"] + r["width"] for r in rects)
+    bottom = max(r["y"] + r["height"] for r in rects)
+    whole = {"x": left, "y": top, "width": right - left, "height": bottom - top}
+
+    camera.push_in(whole, margin=1.25, seconds=2.2, bow=0.14)
+    director.beat("grouped by what you are doing, not by what kind of thing it is")
+    session.hold(1.0)
+    camera.drift(dx=-40, dzoom=0.94, seconds=2.8)
+    session.hold(1.2)
+
+
+# Measured off a --speed 2 take and doubled, not guessed. Camera moves are
+# paced against the clock, so these hold at any speed.
+RUNNING_ORDER = [
+    ("○", "One room, one canvas", 5),
+    ("I", "Draw the work — ⌘-drag, name it", 11),
+    ("II", "Fill it — plan, shell, agent, a live window", 20),
+    ("III", "A second piece of work, a free tile, ⌘1", 20),
+    ("IV", "Fullscreen, then the wide shot", 11),
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--speed", type=float, default=1.0, help="playback rate (2 = twice as fast)")
+    parser.add_argument("--smoke", action="store_true", help="no holds; just prove it runs")
+    parser.add_argument("--keep", action="store_true", help="stay in the tour room afterwards")
+    parser.add_argument("--list", action="store_true", help="print the running order and exit")
+    parser.add_argument("--window", default=None, help="substring of the window to stream")
+    args = parser.parse_args()
+
+    if args.list:
+        total = 0
+        for label, title, seconds in RUNNING_ORDER:
+            print(f"  {label:>3} · {title:<48} ~{seconds:>3}s")
+            total += seconds
+        print(f"\n  about {total}s at --speed 1")
+        return 0
+
+    speed = 12.0 if args.smoke else args.speed
+    session = Session(speed=speed)
+    director = Director(speed)
+    home = None
+    try:
+        home = stage(session, director)
+        camera = Camera(session)
+        cold_open(session, camera, director)
+        region = act_one_draw(session, camera, director)
+        plan = act_two_fill(session, camera, director, region, args.window)
+        review = act_three_two(session, camera, director, region, plan)
+        close(session, camera, director, region, review)
+        director.beat("cut")
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+    except (RuntimeError, StopIteration) as exc:
+        print(f"\ntour failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        try:
+            if home:
+                restore(session, director, home, args.keep or args.smoke)
+        finally:
+            session.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

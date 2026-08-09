@@ -137,7 +137,29 @@ Every mutation flows through the same `AppFeature` reducer as user edits —
 the app stays the single writer, changes appear on screen immediately, and
 ⌘Z steps back over agent edits like any other.
 
-### Product demo video (`Scripts/demo-video`)
+### Product tour (`Scripts/tour`)
+
+The argument the product is built on, in four acts: you group by *what you are
+working on*, not by what kind of thing each piece is. A ⌘-drag marks out the
+work, the region gets a name, and it fills with the plan, a shell, an agent and
+a live window from another app — then a second piece of work, so having both is
+something you can see rather than something the narration claims.
+
+```sh
+Scripts/tour --list              # running order, about 67s at speed 1
+Scripts/tour                     # the take
+Scripts/tour --speed 2           # rehearse
+Scripts/tour --smoke             # no holds; just prove it runs
+Scripts/tour --window Safari     # pick the window-stream source
+Scripts/tour --keep              # stay in the tour room afterwards
+```
+
+It works in one reused room (`Mosaic · Tour`), emptied at the start of every
+take, and returns you to the room you came from. Screen Recording is optional:
+without it the window tile stays unbound and the take says so instead of
+failing.
+
+### Feature checklist demo (`Scripts/demo-video`)
 
 Scripted product tour driven entirely through the MCP surface (stdlib Python;
 requires a running Mosaic and a built `mosaic-mcp` shim).
