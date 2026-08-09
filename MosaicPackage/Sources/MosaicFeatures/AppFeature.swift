@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Foundation
 import IdentifiedCollections
 import IssueReporting
+import MosaicCanvas
 import MosaicCore
 import MosaicPersistence
 
@@ -65,11 +66,61 @@ public struct WorkspaceRenameTarget: Equatable, Sendable {
 /// Ids are chosen by the caller so a tool can name what it created without a
 /// round-trip; commands mutate through the same reducer paths user edits use,
 /// which is what keeps the app the single writer of canvas state.
+/// Ids are chosen by the caller so a tool can name what it created without a
+/// round-trip; commands mutate through the same reducer paths user edits use,
+/// which is what keeps the app the single writer of canvas state.
+///
+/// Two shapes appear below, and the difference decides `isUndoableEdit`:
+/// a command that *forwards* to an existing action (`.canvas(.nodesMoved)`,
+/// `.workspaceDeleteConfirmed`) inherits that action's memento and persistence
+/// and is deliberately absent from the undo list, or one edit would push two.
+/// A command that mutates here is listed there itself.
 public enum AgentCommand: Equatable, Sendable {
-  case createNote(id: CanvasNodeID, workspaceID: UUID?, title: String, content: String)
-  case updateNote(id: CanvasNodeID, title: String?, content: String?)
+  // MARK: Rooms
+  case createRoom(
+    id: UUID, workspaceID: UUID, name: String, workspaceName: String,
+    directoryPath: String?, opens: Bool
+  )
+  case openRoom(roomID: UUID, workspaceID: UUID)
+  case updateRoom(name: String, directoryPath: String?)
+
+  // MARK: Workspaces
   case createWorkspace(id: UUID, roomID: UUID, name: String, directoryPath: String?)
+  case updateWorkspace(
+    id: UUID, name: String?, summary: String?,
+    layout: WorkspaceLayout?, accent: WorkspaceAccent?, frame: CanvasRect?
+  )
+  case deleteWorkspace(id: UUID, deleteTiles: Bool)
   case focusWorkspace(workspaceID: UUID)
+
+  // MARK: Tiles
+  case createTile(
+    id: CanvasNodeID, kind: CanvasNodeKind, workspaceID: UUID?, title: String, content: String
+  )
+  case updateTile(id: CanvasNodeID, title: String?, content: String?)
+  case moveTile(id: CanvasNodeID, frame: CanvasRect?, raise: Bool)
+  case deleteTile(id: CanvasNodeID)
+  /// Points the user's camera at a tile — the tile-level counterpart of
+  /// `focusWorkspace`, so a tool can show what it just wrote.
+  case focusTile(id: CanvasNodeID)
+  /// Assigns (or, with nil, removes) a tile's ⌘-digit camera shortcut.
+  case setTileShortcut(id: CanvasNodeID, digit: Int?)
+
+  // MARK: Presentation
+  /// What the user is looking at: a tile fullscreen, a workspace fullscreen,
+  /// or (nil) the canvas itself.
+  case present(FullscreenTarget?)
+  case selectTiles(ids: Set<CanvasNodeID>)
+  case setCamera(viewport: CanvasViewport)
+  case setBackgroundStyle(CanvasBackgroundStyle)
+  case undo
+  case redo
+}
+
+/// What an agent can put on screen fullscreen.
+public enum FullscreenTarget: Equatable, Sendable {
+  case tile(CanvasNodeID)
+  case workspace(UUID)
 }
 
 /// Where a workspace-activation came from, which decides whether the camera
@@ -366,8 +417,15 @@ public struct AppFeature {
       .workspaceRenameSubmitted,
       .workspaceDeleteConfirmed,
       // Agent edits are edits like any other; ⌘Z must step back over them.
-      .agent(.createNote),
-      .agent(.updateNote):
+      // Only the commands that mutate in place are listed: the ones that
+      // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
+      // as the action they forward to, which is already here. Camera and
+      // presentation commands are deliberately absent — they change what is on
+      // screen, not what is stored — and so is room/workspace creation,
+      // matching the user-side sheets.
+      .agent(.createTile),
+      .agent(.updateTile),
+      .agent(.setTileShortcut):
       return true
     default:
       return false
@@ -831,9 +889,9 @@ public struct AppFeature {
         state.restore(memento)
         return persistCanvasEffect(state: state)
 
-      case let .agent(.createNote(id, workspaceID, title, content)):
+      case let .agent(.createTile(id, kind, workspaceID, title, content)):
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
-        let size = CanvasSize(width: 240, height: 160)
+        let size = defaultSize(for: kind)
         let frame: CanvasRect
         if let workspaceID,
           let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
@@ -875,14 +933,27 @@ public struct AppFeature {
           )
         }
         state.canvas.nodes.append(
-          CanvasNode(id: id, kind: .note, title: title, frame: frame, content: content)
+          CanvasNode(
+            id: id,
+            kind: kind,
+            title: title.isEmpty ? defaultTitle(for: kind) : title,
+            frame: frame,
+            // Only a note has a body; the other kinds are windows onto
+            // something that lives outside the tile.
+            content: kind == .note ? content : ""
+          )
         )
+        // Creating is using: the new tile is what the user is now working on,
+        // exactly as if they had made it from the canvas menu.
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
         return persistCanvasEffect(state: state)
 
-      case let .agent(.updateNote(id, title, content)):
-        guard var node = state.canvas.nodes[id: id], node.kind == .note else { return .none }
+      case let .agent(.updateTile(id, title, content)):
+        guard var node = state.canvas.nodes[id: id] else { return .none }
         if let title { node.title = title }
-        if let content { node.content = content }
+        // Every kind has a title; only a note has a body to rewrite.
+        if let content, node.kind == .note { node.content = content }
         guard node != state.canvas.nodes[id: id] else { return .none }
         state.canvas.nodes[id: id] = node
         return persistCanvasEffect(state: state)
@@ -928,6 +999,188 @@ public struct AppFeature {
         guard let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
         else { return .none }
         return .send(.canvas(.focusRegion(region, fit: true)))
+
+      case let .agent(.focusTile(id)):
+        guard state.canvas.nodes[id: id] != nil else { return .none }
+        return .send(.canvas(.focusTile(id)))
+
+      case let .agent(.setTileShortcut(id, digit)):
+        guard state.canvas.nodes[id: id] != nil else { return .none }
+        guard digit.map(CanvasNode.shortcutDigits.contains) ?? true else { return .none }
+        // Mutated here rather than forwarded to `.canvas(.setTileShortcut)` so
+        // this action alone carries the edit — one memento, one undo step.
+        state.canvas.setShortcut(digit, forNode: id)
+        return persistCanvasEffect(state: state)
+
+      case let .agent(.createRoom(id, workspaceID, name, workspaceName, directoryPath, opens)):
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.createRoom(
+              id: id,
+              workspaceID: workspaceID,
+              name: name,
+              workspaceName: workspaceName,
+              directoryPath: directoryPath
+            )
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+          // A room nobody is looking at is invisible work; opening it is what
+          // makes the creation something the user can see.
+          if opens {
+            await send(.agent(.openRoom(roomID: id, workspaceID: workspaceID)))
+          }
+        }
+
+      case let .agent(.openRoom(roomID, workspaceID)):
+        // Same path the sidebar takes, including the outgoing room's flush.
+        return .send(
+          .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .sidebar)
+        )
+
+      case let .agent(.updateRoom(name, directoryPath)):
+        guard state.roomID != nil else { return .none }
+        return .send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
+
+      case let .agent(.updateWorkspace(id, name, summary, layout, accent, frame)):
+        guard let region = state.canvas.workspaces.first(where: { $0.id == id })
+        else { return .none }
+        var effects: [Effect<Action>] = []
+        // Each aspect travels its own existing path: the layout change re-flows
+        // the tiles inside, the frame change carries them, and the rename
+        // writes through to the sidebar's outline.
+        //
+        // Geometry goes first, for two reasons: `regionsChanged` replaces the
+        // whole array, so a later one would revert the targeted edits below;
+        // and a layout must lay its slots out in the frame the region ends up
+        // with, not the one it started in.
+        if let frame, frame != region.frame,
+          let index = state.canvas.workspaces.firstIndex(where: { $0.id == id })
+        {
+          var regions = state.canvas.workspaces
+          regions[index].frame = frame
+          effects.append(.send(.canvas(.regionsChanged(regions))))
+          // A region carries what it holds — the same rule dragging its corner
+          // follows. Membership is geometric, so moving the rectangle out from
+          // under its tiles would silently strand them outside.
+          let updates = state.canvas.nodes
+            .filter { region.contains($0.frame) }
+            .map { node in
+              CanvasNodeFrameUpdate(
+                id: node.id,
+                frame: node.frame.mapped(
+                  from: region.frame,
+                  to: frame,
+                  minimumSize: CanvasNode.minimumSize
+                )
+              )
+            }
+          if !updates.isEmpty {
+            effects.append(.send(.canvas(.nodesMoved(updates))))
+          }
+        }
+        if let layout, layout != region.layout {
+          effects.append(.send(.canvas(.regionLayoutChanged(id: id, layout: layout))))
+        }
+        if let accent, accent != region.accent {
+          effects.append(.send(.canvas(.regionAccentChanged(id: id, accent: accent))))
+        }
+        if name != nil || summary != nil {
+          state.workspaceRename = WorkspaceRenameTarget(
+            workspaceID: id,
+            name: name ?? region.name,
+            summary: summary ?? region.summary
+          )
+          effects.append(
+            .send(
+              .workspaceRenameSubmitted(
+                name: name ?? region.name,
+                summary: summary ?? region.summary
+              )
+            )
+          )
+        }
+        return .concatenate(effects)
+
+      case let .agent(.deleteWorkspace(id, deleteTiles)):
+        guard let region = state.canvas.workspaces.first(where: { $0.id == id })
+        else { return .none }
+        // The confirmation sheet's own path, filled in as the sheet would have:
+        // the undo card, the tile sweep and the outline refresh all come free.
+        state.workspaceDelete = WorkspaceDeleteTarget(
+          workspaceID: id,
+          name: region.name,
+          tileCount: state.canvas.nodes.filter { region.contains($0.frame) }.count
+        )
+        return .send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
+
+      case let .agent(.moveTile(id, frame, raise)):
+        guard let node = state.canvas.nodes[id: id] else { return .none }
+        var effects: [Effect<Action>] = []
+        if let frame, frame != node.frame {
+          effects.append(.send(.canvas(.nodesMoved([CanvasNodeFrameUpdate(id: id, frame: frame)]))))
+        }
+        // Draw order is the array order, and last is on top — the same raise a
+        // click performs.
+        if raise, state.canvas.nodes.last?.id != id {
+          let order = state.canvas.nodes.map(\.id).filter { $0 != id } + [id]
+          effects.append(.send(.canvas(.nodesReordered(order))))
+        }
+        return .concatenate(effects)
+
+      case let .agent(.deleteTile(id)):
+        guard state.canvas.nodes[id: id] != nil else { return .none }
+        // The tile's own close button: removes exactly this one, and offers the
+        // undo card that every deletion gets.
+        return .send(.canvas(.closeNode(id)))
+
+      case let .agent(.present(target)):
+        switch target {
+        case let .tile(id):
+          guard state.canvas.nodes[id: id] != nil else { return .none }
+          // `toggleMaximized` means "the button was pressed"; an agent asking
+          // for fullscreen must not close it because it happens to be up.
+          guard state.canvas.maximizedNodeID != id else { return .none }
+          return .send(.canvas(.toggleMaximized(id)))
+        case let .workspace(id):
+          guard
+            state.canvas.workspaces.contains(where: {
+              $0.id == id && !$0.frame.isEmpty
+            })
+          else { return .none }
+          guard state.canvas.maximizedRegionID != id || state.canvas.maximizedNodeID != nil
+          else { return .none }
+          if state.canvas.maximizedNodeID != nil {
+            // Drop the tile presentation first, or the workspace would open
+            // underneath the tile still filling the window.
+            return .concatenate(
+              .send(.canvas(.exitMaximized)),
+              .send(.canvas(.toggleRegionMaximized(id)))
+            )
+          }
+          return .send(.canvas(.toggleRegionMaximized(id)))
+        case .none:
+          guard state.canvas.isPresentingMaximize else { return .none }
+          return .send(.canvas(.exitMaximized))
+        }
+
+      case let .agent(.selectTiles(ids)):
+        let known = ids.filter { state.canvas.nodes[id: $0] != nil }
+        return .send(.canvas(.selectionChanged(known)))
+
+      case let .agent(.setCamera(viewport)):
+        return .send(.canvas(.viewportSettled(viewport)))
+
+      case let .agent(.setBackgroundStyle(style)):
+        guard style != state.canvas.backgroundStyle else { return .none }
+        return .send(.canvas(.backgroundStyleChanged(style)))
+
+      case .agent(.undo):
+        return .send(.undoRequested)
+
+      case .agent(.redo):
+        return .send(.redoRequested)
 
       case let .roomLoaded(snapshot):
         state.roomID = snapshot.roomID
@@ -977,7 +1230,8 @@ public struct AppFeature {
         .canvas(.setTileShortcut),
         // The camera jump changes the viewport without a view gesture, so no
         // `viewportSettled` will follow to save it.
-        .canvas(.shortcutTriggered):
+        .canvas(.shortcutTriggered),
+        .canvas(.focusTile):
         return persistCanvasEffect(state: state)
 
       case .canvas(.nodeContentChanged):

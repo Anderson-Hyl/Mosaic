@@ -106,6 +106,7 @@ let package = Package(
         "MosaicFeatures",
         "MosaicCanvas",
         "MosaicCore",
+        "MosaicMCP",
         .product(
           name: "ComposableArchitecture",
           package: "swift-composable-architecture"

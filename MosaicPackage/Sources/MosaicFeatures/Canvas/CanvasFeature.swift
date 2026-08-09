@@ -127,6 +127,9 @@ public struct CanvasFeature {
     /// fullscreen presentation is up, the tile is maximized instead — the
     /// camera it would move is not on screen.
     case shortcutTriggered(digit: Int)
+    /// The same "go to this tile" move, addressed by id instead of by chord —
+    /// how the agent surface points the camera at a tile it just wrote.
+    case focusTile(CanvasNodeID)
   }
 
   @Dependency(\.uuid) var uuid
@@ -342,39 +345,59 @@ public struct CanvasFeature {
         return .none
 
       case let .setTileShortcut(id, digit):
-        guard state.nodes[id: id] != nil else { return .none }
-        if let digit {
-          // One digit, one tile: the previous holder loses it silently.
-          for node in state.nodes where node.shortcutDigit == digit && node.id != id {
-            state.nodes[id: node.id]?.shortcutDigit = nil
-          }
-        }
-        state.nodes[id: id]?.shortcutDigit = digit
+        state.setShortcut(digit, forNode: id)
         return .none
 
       case let .shortcutTriggered(digit):
         guard let node = state.nodes.first(where: { $0.shortcutDigit == digit }) else {
           return .none
         }
-        // Either way the tile becomes the one being used — same as clicking it.
-        state.selection = [node.id]
-        state.focusedNodeID = node.id
-        if state.isPresentingMaximize {
-          state.maximizedNodeID = node.id
-        } else {
-          state.viewport = CanvasViewport(
-            center: node.frame.center,
-            zoom: state.viewport.zoom
-          )
-          .clamped()
-        }
+        state.focusTile(node.id)
+        return .none
+
+      case let .focusTile(id):
+        state.focusTile(id)
         return .none
       }
     }
   }
 }
 
-private func defaultTitle(for kind: CanvasNodeKind) -> String {
+extension CanvasFeature.State {
+  /// Assigns (or, with nil, removes) a tile's ⌘-digit camera shortcut.
+  ///
+  /// Shared by the tile settings menu and the agent surface so the room-unique
+  /// rule has exactly one implementation.
+  mutating func setShortcut(_ digit: Int?, forNode id: CanvasNodeID) {
+    guard nodes[id: id] != nil else { return }
+    if let digit {
+      // One digit, one tile: the previous holder loses it silently.
+      for node in nodes where node.shortcutDigit == digit && node.id != id {
+        nodes[id: node.id]?.shortcutDigit = nil
+      }
+    }
+    nodes[id: id]?.shortcutDigit = digit
+  }
+
+  /// Puts a tile in front of the user: on the canvas the camera centers on it,
+  /// while a fullscreen presentation is up it is maximized instead — the
+  /// camera that would move is not on screen.
+  mutating func focusTile(_ id: CanvasNodeID) {
+    guard let node = nodes[id: id] else { return }
+    // Either way the tile becomes the one being used — same as clicking it.
+    selection = [node.id]
+    focusedNodeID = node.id
+    if isPresentingMaximize {
+      maximizedNodeID = node.id
+    } else {
+      viewport = CanvasViewport(center: node.frame.center, zoom: viewport.zoom).clamped()
+    }
+  }
+}
+
+/// Shared with the agent surface, so an agent-made tile is named and sized
+/// exactly like one made from the canvas menu.
+func defaultTitle(for kind: CanvasNodeKind) -> String {
   switch kind {
   case .note: "Note"
   case .terminal: "Terminal"
@@ -384,7 +407,7 @@ private func defaultTitle(for kind: CanvasNodeKind) -> String {
   }
 }
 
-private func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
+func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   switch kind {
   case .note:
     CanvasSize(width: 240, height: 160)

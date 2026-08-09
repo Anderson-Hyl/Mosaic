@@ -52,9 +52,112 @@ Room
 
 ---
 
+## Agent surface · complete (Claude Code, 2026-08-09) · 21 tools, presentation, socket fix
+
+245 tests pass. An owner trial run found the surface too thin to do the asked
+job — no way to create a room, and only note tiles — so it now covers what the
+app itself can do, including *driving the UI*.
+
+- **Tools: 8 → 21.** Rooms (`create_room` / `open_room` / `update_room`),
+  workspaces (`update_workspace` covering rename, summary, layout, accent and
+  frame; `delete_workspace`), tiles (`create_tile` for every kind,
+  `update_tile`, `move_tile`, `delete_tile`), and a **presentation** group —
+  `present` (fullscreen a tile or workspace, or return), `select_tiles`,
+  `set_camera`, `set_background_style`, `undo`, `redo`. `create_note` /
+  `update_note` are gone, generalized into the tile pair.
+- **The agent had to guess the tile kinds.** It saw three on the canvas; there
+  are five. Closed sets (`CanvasNodeKind`, `WorkspaceLayout`,
+  `WorkspaceAccent`, `CanvasBackgroundStyle`) are now JSON Schema `enum`s
+  built from `allCases`, so the schema is the source of truth and adding a
+  case reaches agents for free.
+- **`read_canvas` reports `presentation`** — what is maximized, focused,
+  selected, the background style, and whether undo/redo have anywhere to go.
+  That is how an agent reads the window without a screenshot.
+- **A new room's workspace was invisible.** `RoomStore.createRoom` seeded it
+  with a zero frame, and "a workspace with a zero frame has never been placed"
+  means it appears in the tree but is never drawn — so *every* room made from
+  the New Room sheet opened onto an empty canvas. It now takes a
+  `frame:` defaulting to `defaultRoomWorkspaceFrame` (640×420 on the origin,
+  where the default viewport already looks), plus caller-chosen ids.
+- **A moved or resized region carries its tiles** through the tool, the same
+  way dragging its corner does. The math moved to
+  `CanvasRect.mapped(from:to:minimumSize:)` in MosaicCore and the canvas drag
+  now calls it too; `CanvasNode.minimumSize` joins `shortcutDigits` there.
+- **`mosaic_present` is not a toggle.** `toggleMaximized` means "the button was
+  pressed"; an agent asking for fullscreen twice must not close what it just
+  opened, and presenting a workspace while a tile fills the window drops the
+  tile first.
+- **Commands that write first now wait.** `create_room` / `open_room` /
+  `create_workspace` land through the database, so the tool polls the store
+  (`waitFor`, 3 s) before returning — otherwise the agent's next call races the
+  room onto the canvas and is told no room is loaded. Everything else mutates
+  synchronously and reads straight back.
+- **Socket bug, found by the surface growing** (`MCPSocketServer`): Darwin
+  hands the accepted socket the listener's `O_NONBLOCK`, and the write loop
+  treated the resulting `EAGAIN` as a dead peer — so any reply past the ~8 KB
+  send buffer was silently truncated mid-line and the agent hung forever.
+  `tools/list` crossed that threshold at 21 tools; a busy `read_canvas` would
+  have too. It now waits for `POLLOUT` (5 s cap).
+  `deliversARepliesLargerThanTheSocketBuffer` fails without the fix.
+- **Verified end to end**, not just in tests: app launched, driven through the
+  real `mosaic-mcp` stdio shim → socket → reducer. Created a room, a workspace,
+  one tile of each of the five kinds with ⌘1–⌘5, and read it all back. Driver
+  and a UI-flow demo script are in this session's scratchpad
+  (`mcp_drive.py`, `mcp_demo.py`).
+
+Undo rule, now explicit in `AgentCommand`'s doc comment: a command that
+*forwards* to an existing action inherits its memento, so it stays out of
+`isUndoableEdit`; only the three that mutate in place (`createTile`,
+`updateTile`, `setTileShortcut`) are listed.
+
+## Agent surface · tiles (Claude Code, 2026-08-09) · read chords, focus a tile, bind a chord
+
+227 tests pass. The chord work above is now reachable from MCP, and the agent
+gained a tile-level counterpart to `mosaic_focus_workspace`.
+
+- **`mosaic_read_canvas` reports `shortcut_digit` per tile** (null when
+  unassigned). An agent reading the canvas sees the whole tile — it could not
+  otherwise tell a bound digit from a free one before binding.
+- **`mosaic_focus_tile`.** `mosaic_focus_workspace` moves the camera to say
+  "look at what I did"; a tile had no such move, so a tool that created a note
+  could only hand back coordinates. New `AgentCommand.focusTile(id:)` →
+  `CanvasFeature.focusTile(_:)`, which is the body `shortcutTriggered(digit:)`
+  used to hold — both now call one `State.focusTile(_:)`, so the chord and the
+  tool cannot drift apart. The payload reports `mode` (`camera` /
+  `maximized`), read *before* sending: while a fullscreen presentation is up
+  the tile is maximized rather than centered, and saying "moved the camera"
+  would be a lie the agent repeats to the user.
+- **`mosaic_set_tile_shortcut`.** Assigns a 1–9 chord, or removes the tile's
+  chord when `digit` is omitted; the payload names `replaced_tile_id` when the
+  digit was taken from another tile (computed pre-send, while the previous
+  holder still has it), so the agent can report the trade instead of silently
+  rebinding keys. Its description tells the agent to prefer asking first —
+  key bindings are the user's.
+- **Undo.** `.agent(.setTileShortcut)` is in `isUndoableEdit`, matching the
+  user-side `.canvas(.setTileShortcut)`; it mutates through the shared
+  `State.setShortcut(_:forNode:)` rather than forwarding to the canvas action,
+  so one command is one memento and one ⌘Z. The two camera moves
+  (`focusWorkspace`, `focusTile`) stay out of history deliberately — they
+  change what is on screen, not what is stored — and so does
+  `createWorkspace`, matching its user-side sheet.
+- **One digit range.** `CanvasNode.shortcutDigits` (1...9) replaces the
+  literal that was repeated in the key monitor, the settings menu, and now the
+  tool. The tool rejects non-chords (0, 10, 2.5, `"3"`) before they reach the
+  store; the reducer guards again.
+- **Tools are now testable.** `MosaicAgentServer.makeTools()` is internal, and
+  `AgentToolTests` drives tool handlers against a live `Store` the way an
+  agent does — the payload shape is the contract, and it had no coverage
+  before. `MosaicFeaturesTests` gained a `MosaicMCP` dependency for it.
+
+Known wart (pre-existing, unchanged): the memento interceptor runs before the
+reducer, so an agent command the reducer *rejects* (unknown id, bad digit) can
+still push an undo step that restores identical state. It applies equally to
+`createNote` / `updateNote`. The tool layer rejects these first, so it takes a
+direct `store.send` to reach.
+
 ## Tile camera shortcuts (Claude Code, 2026-08-09) · Campus's tile-settings chord
 
-196 tests pass. Room-scoped ⌘1–⌘9 chords that jump to a tile.
+216 tests pass. Room-scoped ⌘1–⌘9 chords that jump to a tile.
 
 - **Data.** `CanvasNode.shortcutDigit: Int?` ↔ `Tile.shortcutDigit` via a
   **new v2 migration** (`ALTER TABLE`), deliberately *not* an edit to v1 —
@@ -67,12 +170,18 @@ Room
   presentation is up, maximizes the tile instead (the canvas camera is not on
   screen). Both persist; assignment is undoable.
 - **UI.** Tile title bars (note + terminal) gained a gear `TileTitleBarButton`
-  (settings) ahead of maximize/close, plus a quiet `⌘N` badge so the chord is
-  discoverable. The gear opens a `MosaicContextMenu` ("Camera shortcut" —
-  "Add ⌘N" for the lowest free digit / "Remove ⌘N"), anchored at
+  (settings) ahead of maximize/close. The chord badge sits **right after the
+  title** ("Readme ⌘3"), not in the button cluster — it names the tile, it is
+  not another control; it resists compression, so a long title truncates
+  before the chord does. The gear opens a `MosaicContextMenu` ("Camera
+  shortcut" — "Add ⌘N" for the lowest free digit / "Remove ⌘N"), anchored at
   `NSApp.currentEvent`. Plumbing: content view `onRequestSettings` → factory
   `onNodeSettingsRequested` → `CanvasSceneCallbacks.nodeSettingsRequested` →
   `CanvasWorkspaceViewController.presentTileSettingsMenu`.
+- **Destructive menu rows.** `MosaicContextMenuItem.isDestructive` paints a
+  row's label *and* icon in `MenuSurface.danger` (the same `dangerDark` /
+  `dangerLight` reds `MosaicButton.destructive` uses), so "Remove ⌘N" reads as
+  a removal. Available to every menu, not just this one.
 - **Keys.** `MosaicRootViewController` installs a local `keyDown` monitor
   (not `performKeyEquivalent` — the fullscreen presentation lives in its own
   key window and the chord must work there). Guards: exactly ⌘+digit, no

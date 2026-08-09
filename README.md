@@ -52,15 +52,58 @@ claude mcp add mosaic -- "$(pwd)/MosaicPackage/.build/debug/mosaic-mcp"
 ```
 
 Tools are deliberately small, semantic, and data-oriented (see `AGENTS.md`):
+they carry intent, never UI events. The surface covers what the app itself can
+do — the durable structure, and the *presentation*: what the user is looking at.
+
+**Read**
 
 | Tool | Effect |
 | ---- | ------ |
 | `mosaic_overview` | rooms → workspaces tree with live tile counts and ids |
-| `mosaic_read_canvas` | loaded room: regions, tiles, geometry, note content |
-| `mosaic_create_note` | add a note tile, snapping into a workspace's layout |
-| `mosaic_update_note` | rewrite a note's title/content |
+| `mosaic_read_canvas` | loaded room: regions, tiles, geometry, content, chords, and what is on screen |
+
+**Rooms**
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_create_room` | a whole canvas of its own, with one placed workspace; opens it |
+| `mosaic_open_room` | switch the canvas to another room, flushing this one first |
+| `mosaic_update_room` | rename the loaded room, rebind its project folder |
+
+**Workspaces**
+
+| Tool | Effect |
+| ---- | ------ |
 | `mosaic_create_workspace` | add a workspace, placed on free canvas |
-| `mosaic_focus_workspace` | move the user's camera to a workspace |
+| `mosaic_update_workspace` | rename, re-summarize, arrange (layout), recolor, move/resize |
+| `mosaic_delete_workspace` | remove a region, freeing or deleting the tiles inside |
+| `mosaic_focus_workspace` | move the user's camera to a workspace and fit it |
+
+**Tiles**
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_create_tile` | add a tile of any kind, snapping into a workspace's layout |
+| `mosaic_update_tile` | retitle any tile; rewrite a note's body |
+| `mosaic_move_tile` | move, resize or raise — geometry decides workspace membership |
+| `mosaic_delete_tile` | remove a tile (its shell too, for a terminal) |
+| `mosaic_focus_tile` | move the user's camera to a tile (maximizes it while fullscreen) |
+| `mosaic_set_tile_shortcut` | assign or remove a tile's ⌘-digit camera shortcut |
+
+**Presentation** — what the user is looking at, so an agent can walk somebody
+through a flow instead of only leaving results behind.
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_present` | fill the window with a tile or workspace, or return to the canvas |
+| `mosaic_select_tiles` | set the selection — point at what you are talking about |
+| `mosaic_set_camera` | pan and zoom directly |
+| `mosaic_set_background_style` | grid / dots / blank |
+| `mosaic_undo` · `mosaic_redo` | walk the room's history — the same one ⌘Z walks |
+
+Closed sets (tile kinds, layouts, accents, background styles) are spelled out
+as JSON Schema `enum`s, so an agent never has to guess them from whatever
+happens to be on the canvas.
 
 Every mutation flows through the same `AppFeature` reducer as user edits —
 the app stays the single writer, changes appear on screen immediately, and
