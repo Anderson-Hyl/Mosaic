@@ -303,6 +303,22 @@ PLAN_BODY = (
 )
 
 
+def await_workspace(session, name, timeout=6.0):
+    """Wait for a submitted workspace to reach the canvas.
+
+    Creating one is a database round trip followed by a reload, so reading the
+    canvas once right after submitting races it — invisibly at speed 1, and
+    every time under --smoke.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for workspace in session.call("mosaic_read_canvas")["workspaces"]:
+            if workspace["name"] == name:
+                return workspace
+        time.sleep(0.15)
+    raise RuntimeError(f"workspace {name!r} never appeared on the canvas")
+
+
 def find_room(session, name):
     for room in session.call("mosaic_overview")["rooms"]:
         if room["name"] == name:
@@ -332,6 +348,15 @@ def stage(session, director):
             sys.exit("could not create the tour room")
     else:
         director.note(f"reusing {TOUR_ROOM}")
+        if not room["workspaces"]:
+            # `mosaic_open_room` needs a workspace to activate, and a take that
+            # died between emptying this room and refilling it leaves none —
+            # a room that cannot be opened again. Give it one to land on.
+            session.call(
+                "mosaic_create_workspace",
+                {"name": "Scratch", "room_id": room["id"], "directory": REPO},
+            )
+            room = find_room(session, TOUR_ROOM)
         session.call(
             "mosaic_open_room",
             {"room_id": room["id"], "workspace_id": room["workspaces"][0]["id"]},
@@ -354,6 +379,8 @@ def restore(session, director, home_room_id, keep):
     room = next(
         (r for r in session.call("mosaic_overview")["rooms"] if r["id"] == home_room_id), None
     )
+    # Same rule as above: no workspace, nothing to activate, so stay put rather
+    # than fail on the way out of a take that otherwise worked.
     if room and room["workspaces"]:
         session.call(
             "mosaic_open_room",
@@ -411,9 +438,7 @@ def act_one_draw(session, camera, director):
     )
     session.hold(0.9)
 
-    region = next(
-        w for w in session.call("mosaic_read_canvas")["workspaces"] if w["name"] == "Window tile"
-    )
+    region = await_workspace(session, "Window tile")
     camera.sync()
     camera.push_in(region["frame"], margin=1.5, seconds=1.3)
     session.hold(0.6)
@@ -513,9 +538,7 @@ def act_three_two(session, camera, director, first_region, plan):
     session.call("mosaic_demo_submit_workspace_editor", {"name": "Review", "directory": REPO})
     session.hold(0.7)
 
-    review = next(
-        w for w in session.call("mosaic_read_canvas")["workspaces"] if w["name"] == "Review"
-    )
+    review = await_workspace(session, "Review")
     camera.sync()
     camera.push_in(review["frame"], margin=1.5, seconds=1.1)
 
