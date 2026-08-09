@@ -39,7 +39,8 @@ func connectToSocket(_ path: String) -> Int32? {
 }
 
 /// `open` launches the app when it is not running and is a no-op otherwise;
-/// `-g` keeps it from stealing focus mid-conversation.
+/// `-g` keeps it from stealing focus mid-conversation. Only reached when
+/// `MOSAIC_MCP_LAUNCH=1` asks for it.
 func launchApp() {
   let open = Process()
   open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -73,7 +74,11 @@ func pump(from source: Int32, to destination: Int32) -> Never {
 }
 
 var connection = connectToSocket(socketPath)
-if connection == nil, ProcessInfo.processInfo.environment["MOSAIC_MCP_NO_LAUNCH"] == nil {
+// Opt-in, not opt-out. Launching on demand reads as helpful until you quit
+// Mosaic: the socket dies, this process exits, the agent's client restarts it
+// as a failed server, and the app the user just closed comes straight back.
+// The scripted tour is the case that actually wants it, and it can say so.
+if connection == nil, ProcessInfo.processInfo.environment["MOSAIC_MCP_LAUNCH"] == "1" {
   launchApp()
   let deadline = Date().addingTimeInterval(15)
   while connection == nil, Date() < deadline {
@@ -84,7 +89,13 @@ if connection == nil, ProcessInfo.processInfo.environment["MOSAIC_MCP_NO_LAUNCH"
 
 guard let connection else {
   FileHandle.standardError.write(
-    Data("mosaic-mcp: could not reach Mosaic at \(socketPath). Launch the app and retry.\n".utf8)
+    Data(
+      """
+      mosaic-mcp: could not reach Mosaic at \(socketPath).
+      Open Mosaic, then retry. Set MOSAIC_MCP_LAUNCH=1 to have this launch it.
+
+      """.utf8
+    )
   )
   exit(1)
 }

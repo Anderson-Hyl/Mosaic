@@ -57,12 +57,18 @@ tccutil reset ScreenCapture com.stareraadaspace.mosaic   # start the grant over
 The running app hosts an MCP server on a Unix socket
 (`~/Library/Application Support/Mosaic/mcp.sock`, override with
 `MOSAIC_MCP_SOCKET`). Agents speak ordinary stdio MCP to the bundled shim,
-which proxies to the app — launching it first if needed:
+which proxies to the app:
 
 ```sh
 swift build --package-path MosaicPackage
 claude mcp add mosaic -- "$(pwd)/MosaicPackage/.build/debug/mosaic-mcp"
 ```
+
+Mosaic has to be open; the shim will not start it. Launching on demand sounds
+helpful and is not — quit Mosaic and the socket dies, the shim exits, the
+agent's client restarts it as a failed server, and the app you just closed is
+back. `MOSAIC_MCP_LAUNCH=1` opts into it for unattended runs; that is what the
+demo scripts below do.
 
 Tools are deliberately small, semantic, and data-oriented (see `AGENTS.md`):
 they carry intent, never UI events. The surface covers what the app itself can
