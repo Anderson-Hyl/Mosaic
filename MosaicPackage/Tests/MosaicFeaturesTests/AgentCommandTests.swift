@@ -162,6 +162,37 @@ struct AgentCommandTests {
     #expect(store.state.canvas.viewport.center == region.frame.center)
   }
 
+  /// A settled camera cut is durable; a transient frame is not. Both update
+  /// the live viewport the user (and `read_canvas`) sees.
+  @Test
+  func setCameraPersistsOnlyWhenSettled() async throws {
+    let store = try await makeStore()
+    let roomID = try #require(store.state.roomID)
+    let before = store.state.canvas.viewport
+    let transient = CanvasViewport(center: CanvasPoint(x: 50, y: 60), zoom: 1.4)
+    let settled = CanvasViewport(center: CanvasPoint(x: 70, y: 80), zoom: 1.8)
+
+    await store.send(.agent(.setCamera(viewport: transient, settled: false)))
+    await store.receive(\.canvas.viewportMoved)
+    #expect(store.state.canvas.viewport.center == transient.center)
+    #expect(store.state.canvas.viewport.zoom == transient.zoom)
+    await store.finish()
+
+    let afterTransient = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(afterTransient.roomID == roomID)
+    #expect(afterTransient.viewport.center == before.center)
+    #expect(afterTransient.viewport.zoom == before.zoom)
+
+    await store.send(.agent(.setCamera(viewport: settled, settled: true)))
+    await store.receive(\.canvas.viewportSettled)
+    #expect(store.state.canvas.viewport.center == settled.center)
+    await store.finish()
+
+    let afterSettled = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(afterSettled.viewport.center == settled.center)
+    #expect(afterSettled.viewport.zoom == settled.zoom)
+  }
+
   /// Pointing the camera is not an edit: it shows the user something, it does
   /// not change what is stored, so it must not consume a ⌘Z.
   @Test

@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import MosaicCore
 import SwiftTerm
 
@@ -17,8 +18,19 @@ import SwiftTerm
 ///
 /// Lives above the canvas: `MosaicRootViewController` rebuilds its canvas
 /// controller wholesale, so a store owned by the canvas would die with it.
+///
+/// Runtime I/O for agents (`start` / `send` / `read`) is deliberately bounded
+/// text — not a byte-stream pipe and never persisted to SQLite.
 @MainActor
 public final class TerminalSessionStore {
+  /// Hard cap on a single `sendInput` payload (UTF-8 byte length of `text`
+  /// before an optional trailing CR).
+  public static let maxInputBytes = 16 * 1024
+  /// Default bound for `readScreen`.
+  public static let defaultReadBytes = 16 * 1024
+  /// Absolute ceiling for `readScreen` — callers may not exceed this.
+  public static let maxReadBytes = 64 * 1024
+
   public struct Configuration: Equatable, Sendable {
     public var executable: String
     public var arguments: [String]
@@ -39,6 +51,60 @@ public final class TerminalSessionStore {
     }
   }
 
+  /// Outcome of an idempotent start/reuse for a terminal tile.
+  public struct StartResult: Equatable, Sendable {
+    public var started: Bool
+    public var reused: Bool
+    public var isRunning: Bool
+    public var workingDirectory: String?
+
+    public init(
+      started: Bool,
+      reused: Bool,
+      isRunning: Bool,
+      workingDirectory: String?
+    ) {
+      self.started = started
+      self.reused = reused
+      self.isRunning = isRunning
+      self.workingDirectory = workingDirectory
+    }
+  }
+
+  /// Outcome of a bounded text send into a running session.
+  public struct SendResult: Equatable, Sendable {
+    public var byteCount: Int
+    public var submitted: Bool
+
+    public init(byteCount: Int, submitted: Bool) {
+      self.byteCount = byteCount
+      self.submitted = submitted
+    }
+  }
+
+  /// Bounded visible-screen read. `text` is a UTF-8-safe tail of the active
+  /// screen; it is not a prompt detector.
+  public struct ReadResult: Equatable, Sendable {
+    public var text: String
+    public var isRunning: Bool
+    public var truncated: Bool
+    public var byteCount: Int
+
+    public init(text: String, isRunning: Bool, truncated: Bool, byteCount: Int) {
+      self.text = text
+      self.isRunning = isRunning
+      self.truncated = truncated
+      self.byteCount = byteCount
+    }
+  }
+
+  public enum RuntimeError: Error, Equatable, Sendable {
+    case notStarted
+    case notRunning
+    case inputTooLarge(byteCount: Int, limit: Int)
+    case invalidReadBound(requested: Int, hardMax: Int)
+  }
+
   public var configuration: Configuration
 
   /// Points new shells at the active workspace's project folder.
@@ -55,6 +121,8 @@ public final class TerminalSessionStore {
   }
 
   private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
+  /// Directory used when each session was first started (for tooling metadata).
+  private var sessionDirectories: [CanvasNodeID: String] = [:]
 
   public init(configuration: Configuration = Configuration()) {
     self.configuration = configuration
@@ -95,19 +163,115 @@ public final class TerminalSessionStore {
       return existing
     }
 
+    let directory = resolvedDirectory(workingDirectory)
     let view = LocalProcessTerminalView(
       frame: NSRect(origin: .zero, size: initialSize)
     )
     view.processDelegate = delegate
     sessions[id] = view
+    sessionDirectories[id] = directory
     view.startProcess(
       executable: configuration.executable,
       args: configuration.arguments,
       environment: nil,
       execName: nil,
-      currentDirectory: resolvedDirectory(workingDirectory)
+      currentDirectory: directory
     )
     return view
+  }
+
+  /// Idempotent start/reuse for agent and demo control. Reuses a *running*
+  /// session without restarting its shell; starts one when absent. A session
+  /// whose process has already exited is reaped and replaced with a fresh
+  /// shell rather than returned as `reused` with `is_running: false` forever.
+  @discardableResult
+  public func startOrReuse(
+    for id: CanvasNodeID,
+    workingDirectory: String? = nil,
+    initialSize: CGSize = CGSize(width: 400, height: 240)
+  ) -> StartResult {
+    if let existing = sessions[id] {
+      if existing.process?.running == true {
+        return StartResult(
+          started: false,
+          reused: true,
+          isRunning: true,
+          workingDirectory: sessionDirectories[id] ?? resolvedDirectory(workingDirectory)
+        )
+      }
+      // Finished (or never-running) shell: drop without SIGTERM and start again.
+      _ = reapFinishedSession(for: id)
+    }
+    let directory = resolvedDirectory(workingDirectory)
+    _ = session(
+      for: id,
+      initialSize: initialSize,
+      workingDirectory: workingDirectory,
+      startingIfNeeded: nil
+    )
+    return StartResult(
+      started: true,
+      reused: false,
+      isRunning: isRunning(id),
+      workingDirectory: directory
+    )
+  }
+
+  /// Sends UTF-8 text to a running session. When `submit` is true a CR is
+  /// appended so the shell treats the line as entered. Does not echo the
+  /// payload back through any agent surface — callers must not log it either
+  /// when it may contain secrets.
+  public func sendInput(
+    for id: CanvasNodeID,
+    text: String,
+    submit: Bool
+  ) throws -> SendResult {
+    guard sessions[id] != nil else { throw RuntimeError.notStarted }
+    guard isRunning(id), let view = sessions[id] else { throw RuntimeError.notRunning }
+
+    let inputByteCount = text.utf8.count
+    guard inputByteCount <= Self.maxInputBytes else {
+      throw RuntimeError.inputTooLarge(byteCount: inputByteCount, limit: Self.maxInputBytes)
+    }
+
+    let payload = submit ? text + "\r" : text
+    view.send(txt: payload)
+    return SendResult(byteCount: payload.utf8.count, submitted: submit)
+  }
+
+  /// Reads the visible active screen (not full scrollback), taking a UTF-8-safe
+  /// tail of at most `maxBytes` (clamped to `maxReadBytes`).
+  public func readScreen(
+    for id: CanvasNodeID,
+    maxBytes: Int = TerminalSessionStore.defaultReadBytes
+  ) throws -> ReadResult {
+    guard maxBytes > 0, maxBytes <= Self.maxReadBytes else {
+      throw RuntimeError.invalidReadBound(requested: maxBytes, hardMax: Self.maxReadBytes)
+    }
+    guard let view = sessions[id] else { throw RuntimeError.notStarted }
+
+    let terminal = view.getTerminal()
+    var lines: [String] = []
+    lines.reserveCapacity(terminal.rows)
+    for row in 0..<terminal.rows {
+      if let line = terminal.getLine(row: row) {
+        lines.append(line.translateToString(trimRight: true))
+      } else {
+        lines.append("")
+      }
+    }
+    // Drop trailing empty rows so a mostly-blank screen is not a wall of newlines.
+    while lines.last?.isEmpty == true {
+      lines.removeLast()
+    }
+    let full = lines.joined(separator: "\n")
+    let (text, truncated) = Self.utf8Suffix(full, maxBytes: maxBytes)
+    return ReadResult(
+      text: text,
+      isRunning: isRunning(id),
+      truncated: truncated,
+      byteCount: text.utf8.count
+    )
   }
 
   /// Falls back to the store default when the tile is free or the folder has
@@ -140,12 +304,14 @@ public final class TerminalSessionStore {
     view.processDelegate = nil
     view.removeFromSuperview()
     sessions.removeValue(forKey: id)
+    sessionDirectories.removeValue(forKey: id)
     return true
   }
 
   /// Ends a session for good. Called when its tile is deleted.
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }
+    sessionDirectories.removeValue(forKey: id)
     view.processDelegate = nil
     view.terminate()
     view.removeFromSuperview()
@@ -159,5 +325,20 @@ public final class TerminalSessionStore {
 
   public func closeAll() {
     closeSessions(for: Array(sessions.keys))
+  }
+
+  /// UTF-8-safe suffix of at most `maxBytes`. Trims back to a code-point
+  /// boundary when the cut would land mid-sequence.
+  public static func utf8Suffix(_ string: String, maxBytes: Int) -> (text: String, truncated: Bool) {
+    let data = Data(string.utf8)
+    if data.count <= maxBytes {
+      return (string, false)
+    }
+    var start = data.count - maxBytes
+    while start < data.count && (data[start] & 0xC0) == 0x80 {
+      start += 1
+    }
+    let slice = data.subdata(in: start..<data.count)
+    return (String(data: slice, encoding: .utf8) ?? "", true)
   }
 }

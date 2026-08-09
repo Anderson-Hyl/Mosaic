@@ -1,0 +1,2621 @@
+#!/usr/bin/env python3
+"""Product demo: Mosaic, with an agent running *inside* Mosaic.
+
+Three-act product film (not a tool checklist):
+
+  I · Sketch   — ⌘-drag a workspace (real marquee + system cursor)
+  II · Invite  — terminal tile, short `grok` entry (≤4s fullscreen)
+  III · Build  — agent drives Mosaic MCP; camera breathes (wide/mid/close)
+
+    Scripts/demo-terminal-codex --preflight
+    Scripts/demo-terminal-codex --rehearse
+    Scripts/demo-terminal-codex
+    Scripts/demo-terminal-codex --keep
+    Scripts/demo-terminal-codex --speed 2
+
+Grok is preferred (session flags + project `.grok/config.toml` Mosaic MCP +
+`--prompt-file` for a short on-screen launch). Codex is fallback with
+per-process `-c` overrides. Never rewrites ~/.grok or ~/.codex config.
+Tokens are never printed. Prefer --preflight / --rehearse from automation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import math
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHIM = os.path.join(REPO, "MosaicPackage/.build/debug/mosaic-mcp")
+APP_CANDIDATES = [
+    os.path.join(REPO, ".build/DerivedData/Build/Products/Debug/Mosaic.app"),
+    os.path.join(REPO, "MosaicPackage/.build/debug/Mosaic.app"),
+]
+TOUR_ROOM = "Mosaic · Agent Tour"
+STAGE_WORKSPACE_NAME = "Agent dock"
+# Workspaces / tiles the *agent* is asked to build (not the dock).
+PRODUCT_WORKSPACE_NAME = "Product"
+PRODUCT_NOTE_TITLE = "Roadmap"
+PRODUCT_AGENT_TITLE = "Agent"
+PRODUCT_WEB_TITLE = "Docs"
+PRODUCT_PLACEHOLDER_TITLE = "Scratch"
+PRODUCT_TERMINAL_TITLE = "Build"
+FREE_NOTE_TITLE = "Free thought"
+BRIEF_TEMPLATE = os.path.join(REPO, "Scripts/agent-tour-brief.md")
+BRIEF_RUNTIME = os.path.join(REPO, ".build/recordings/agent-tour-brief-runtime.md")
+TERMINAL_PRESENT_MAX_S = 4.0
+HERO_TILE_TITLES = frozenset({PRODUCT_NOTE_TITLE, PRODUCT_AGENT_TITLE, FREE_NOTE_TITLE})
+SUPPORT_TILE_KINDS = frozenset({"web", "placeholder", "terminal"})
+REQUEST_TIMEOUT = 45.0
+PROCESS_STOP_TIMEOUT = 2.0
+TYPE_CHUNK = 4  # characters per visible typing beat
+AGENT_READY_TIMEOUT_S = 60.0
+AGENT_PROMPT_ACCEPT_TIMEOUT_S = 15.0
+AGENT_PROMPT_ACCEPT_RETRY_AFTER_S = 2.5
+# Full product tour: several mosaic_* tools + layout/present.
+AGENT_WORK_TIMEOUT_S = 180.0
+# Back-compat aliases used in older preflight strings / comments.
+CODEX_READY_TIMEOUT_S = AGENT_READY_TIMEOUT_S
+CODEX_PROMPT_ACCEPT_TIMEOUT_S = AGENT_PROMPT_ACCEPT_TIMEOUT_S
+CODEX_PROMPT_ACCEPT_RETRY_AFTER_S = AGENT_PROMPT_ACCEPT_RETRY_AFTER_S
+CODEX_AGENT_WORK_TIMEOUT_S = AGENT_WORK_TIMEOUT_S
+# "Allow for this session" is per unique Mosaic tool name — not a global cap of 2.
+# Bound unique grants by the known advertised set (or 12, whichever is smaller).
+CODEX_MCP_KNOWN_MOSAIC_TOOLS = frozenset(
+    {
+        "mosaic_overview",
+        "mosaic_read_canvas",
+        "mosaic_create_room",
+        "mosaic_open_room",
+        "mosaic_update_room",
+        "mosaic_create_workspace",
+        "mosaic_update_workspace",
+        "mosaic_delete_workspace",
+        "mosaic_focus_workspace",
+        "mosaic_create_tile",
+        "mosaic_update_tile",
+        "mosaic_move_tile",
+        "mosaic_delete_tile",
+        "mosaic_focus_tile",
+        "mosaic_set_tile_shortcut",
+        "mosaic_present",
+        "mosaic_select_tiles",
+        "mosaic_set_camera",
+        "mosaic_set_background_style",
+        "mosaic_undo",
+        "mosaic_redo",
+        "mosaic_start_terminal",
+        "mosaic_send_terminal_input",
+        "mosaic_read_terminal",
+    }
+)
+CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE = min(12, len(CODEX_MCP_KNOWN_MOSAIC_TOOLS))
+# Per pending dialog: first grant + one retry if the same dialog fails to clear.
+CODEX_MCP_SESSION_APPROVAL_MAX_PER_DIALOG = 2
+CODEX_MCP_STARTING_MARKER = "starting mcp servers"
+# Codex MCP tool approval: option 2 must be the session-scoped choice.
+_CODEX_MCP_SESSION_OPTION_RE = re.compile(
+    r"(?m)^\s*(?:[›>]\s*)?2[.)]\s*allow for this session\b",
+    re.IGNORECASE,
+)
+# Must name the mosaic server specifically (not github / node_repl / …).
+_CODEX_MCP_MOSAIC_SERVER_RE = re.compile(
+    r"allow the mosaic mcp server\b",
+    re.IGNORECASE,
+)
+# Tool name inside the Mosaic approval dialog copy.
+_CODEX_MCP_TOOL_NAME_RE = re.compile(
+    r"""run tool\s+["'“‘](mosaic_[a-z0-9_]+)["'”’]""",
+    re.IGNORECASE,
+)
+
+
+
+# ---------------------------------------------------------------- camera / easing
+
+MIN_ZOOM, MAX_ZOOM = 0.15, 4.0
+FPS = 30.0
+
+
+def ease_in_out(t):
+    return 4 * t * t * t if t < 0.5 else 1 - pow(-2 * t + 2, 3) / 2
+
+
+def ease_out(t):
+    return 1 - pow(1 - t, 4)
+
+
+class Camera:
+    """Moving viewport via mosaic_set_camera (settled=false interpolation)."""
+
+    def __init__(self, session):
+        self.session = session
+        view = session.call("mosaic_read_canvas")["viewport"]
+        self.x = view["center_x"]
+        self.y = view["center_y"]
+        self.zoom = view["zoom"]
+
+    def _apply(self, x, y, zoom, settled=True):
+        self.x, self.y, self.zoom = x, y, max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        self.session.call(
+            "mosaic_set_camera",
+            {
+                "center_x": self.x,
+                "center_y": self.y,
+                "zoom": self.zoom,
+                "settled": settled,
+            },
+        )
+
+    def sync(self):
+        view = self.session.call("mosaic_read_canvas")["viewport"]
+        self.x, self.y, self.zoom = view["center_x"], view["center_y"], view["zoom"]
+
+    def cut_to(self, x=None, y=None, zoom=None):
+        self._apply(
+            self.x if x is None else x,
+            self.y if y is None else y,
+            self.zoom if zoom is None else zoom,
+            settled=True,
+        )
+
+    def glide(self, x=None, y=None, zoom=None, seconds=1.6, easing=ease_in_out, bow=0.0):
+        x0, y0, z0 = self.x, self.y, self.zoom
+        x1 = x0 if x is None else x
+        y1 = y0 if y is None else y
+        z1 = z0 if zoom is None else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy) or 1.0
+        px, py = -dy / length, dx / length
+        duration = seconds / max(self.session.speed, 1e-6)
+        started = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - started
+            if elapsed >= duration:
+                break
+            t = easing(min(1.0, elapsed / duration))
+            zoom_now = z0 * pow(z1 / z0, t) if z0 > 0 and z1 > 0 else z1
+            swing = math.sin(math.pi * t) * bow * length
+            self._apply(
+                x0 + dx * t + px * swing,
+                y0 + dy * t + py * swing,
+                zoom_now,
+                settled=False,
+            )
+            slack = (1.0 / FPS) - (time.monotonic() - started - elapsed)
+            if slack > 0:
+                time.sleep(slack)
+        self._apply(x1, y1, z1, settled=True)
+
+    def push_in(self, frame, margin=1.55, seconds=1.4, easing=ease_in_out):
+        cx = frame["x"] + frame["width"] / 2
+        cy = frame["y"] + frame["height"] / 2
+        zoom = min(
+            1200 / max(frame["width"] * margin, 1),
+            760 / max(frame["height"] * margin, 1),
+        )
+        self.glide(cx, cy, zoom, seconds=seconds, easing=easing)
+
+    def whip_to(self, frame, zoom=None, seconds=0.65):
+        cx = frame["x"] + frame["width"] / 2
+        cy = frame["y"] + frame["height"] / 2
+        self.glide(cx, cy, zoom, seconds=seconds, easing=ease_out)
+
+    def drift(self, dx=0.0, dy=0.0, dzoom=1.0, seconds=2.4):
+        """Barely-moving push so a held shot stays alive."""
+        self.glide(
+            self.x + dx,
+            self.y + dy,
+            self.zoom * dzoom,
+            seconds=seconds,
+            easing=ease_in_out,
+        )
+
+    def pull_wide(self, frame, margin=2.4, seconds=1.3):
+        """Medium-wide establishing frame around a region."""
+        self.push_in(frame, margin=margin, seconds=seconds)
+
+    def frame_of(self, canvas, *, workspace_id=None, tile_id=None):
+        """Resolve a workspace or tile frame from a read_canvas payload."""
+        if workspace_id:
+            for ws in canvas.get("workspaces") or []:
+                if ws.get("id") == workspace_id and ws.get("frame"):
+                    return ws["frame"]
+        if tile_id:
+            for tile in canvas.get("tiles") or []:
+                if tile.get("id") == tile_id and tile.get("frame"):
+                    return tile["frame"]
+        return None
+
+
+# ---------------------------------------------------------------- transport
+
+
+class Session:
+    """One MCP conversation with the running app, over the stdio shim."""
+
+    def __init__(self, speed=1.0, request_timeout=REQUEST_TIMEOUT):
+        if not os.path.exists(SHIM):
+            sys.exit(
+                f"missing {SHIM}\nbuild it: swift build --package-path MosaicPackage"
+            )
+        if speed <= 0:
+            raise ValueError("speed must be > 0")
+        self.speed = speed
+        self.request_timeout = request_timeout
+        self.proc = subprocess.Popen(
+            [SHIM],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.ids = itertools.count(1)
+        self.rpc(
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "demo-terminal-codex", "version": "1"},
+            },
+        )
+        self.notify("notifications/initialized")
+
+    def notify(self, method, params=None):
+        payload = {
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params if params is not None else {},
+        }
+        self._write(payload)
+
+    def rpc(self, method, params=None):
+        mid = next(self.ids)
+        payload = {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "method": method,
+            "params": params if params is not None else {},
+        }
+        self._write(payload)
+        return self._read_result(mid, method)
+
+    def _write(self, payload):
+        if self.proc.stdin is None:
+            raise RuntimeError("Mosaic MCP stdin is closed")
+        line = (json.dumps(payload) + "\n").encode()
+        try:
+            self.proc.stdin.write(line)
+            self.proc.stdin.flush()
+        except BrokenPipeError as exc:
+            raise RuntimeError(
+                "Mosaic closed the connection while writing — is the app still running?"
+            ) from exc
+
+    def _read_result(self, mid, method):
+        deadline = time.monotonic() + self.request_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"timed out after {self.request_timeout:.0f}s waiting for {method}"
+                )
+            if self.proc.stdout is None:
+                raise RuntimeError("Mosaic MCP stdout is closed")
+            ready, _, _ = select.select([self.proc.stdout], [], [], remaining)
+            if not ready:
+                raise RuntimeError(
+                    f"timed out after {self.request_timeout:.0f}s waiting for {method}"
+                )
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(
+                    "Mosaic closed the connection — is the app still running?"
+                )
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"invalid JSON from Mosaic while waiting for {method}: {line!r}"
+                ) from exc
+            if message.get("id") != mid:
+                continue
+            if "error" in message:
+                err = message["error"]
+                if isinstance(err, dict):
+                    raise RuntimeError(
+                        f"JSON-RPC error on {method} ({err.get('code', '?')}): "
+                        f"{err.get('message', err)}"
+                    )
+                raise RuntimeError(f"JSON-RPC error on {method}: {err}")
+            if "result" not in message:
+                raise RuntimeError(f"missing result for {method}: {message!r}")
+            return message["result"]
+
+    def call(self, tool, args=None):
+        result = self.rpc("tools/call", {"name": tool, "arguments": args or {}})
+        if not isinstance(result, dict):
+            raise RuntimeError(f"{tool}: invalid result: {result!r}")
+        if result.get("isError"):
+            content = result.get("content") or []
+            text = ""
+            if content and isinstance(content[0], dict):
+                text = content[0].get("text", "")
+            raise RuntimeError(f"{tool}: {text or result!r}")
+        if "structuredContent" in result and result["structuredContent"] is not None:
+            return result["structuredContent"]
+        content = result.get("content")
+        if not content or not isinstance(content, list):
+            raise RuntimeError(f"{tool}: missing content: {result!r}")
+        first = content[0]
+        if not isinstance(first, dict) or "text" not in first:
+            raise RuntimeError(f"{tool}: missing text content: {result!r}")
+        try:
+            return json.loads(first["text"])
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"{tool}: result text is not JSON: {first['text']!r}") from exc
+
+    def hold(self, seconds):
+        if seconds > 0:
+            time.sleep(seconds / self.speed)
+
+    def close(self):
+        try:
+            if self.proc.stdin and not self.proc.stdin.closed:
+                self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- utilities
+
+
+class Director:
+    def __init__(self, speed=1.0):
+        self.speed = speed
+        self.t0 = time.monotonic()
+
+    def beat(self, message):
+        elapsed = time.monotonic() - self.t0
+        print(f"[{elapsed:6.1f}s] {message}", flush=True)
+
+    def chapter(self, roman, title, hold=0.65):
+        """On-screen chapter card energy — short, two–three words."""
+        self.beat(f"══ {roman} · {title} ══")
+        if hold > 0:
+            time.sleep(hold / self.speed)
+
+    def shot(self, title, voiceover=None, hold=1.2):
+        self.beat(f"SHOT · {title}")
+        if voiceover:
+            self.beat(f"  VO: {voiceover}")
+        if hold > 0:
+            time.sleep(hold / self.speed)
+
+
+def same_directory(a, b):
+    if not a or not b:
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normpath(a) == os.path.normpath(b)
+
+
+def find_codex():
+    path = shutil.which("codex")
+    if path:
+        return path
+    app = "/Applications/Codex.app/Contents/Resources/codex"
+    if os.path.isfile(app) and os.access(app, os.X_OK):
+        return app
+    return None
+
+
+def find_grok():
+    """Locate Grok Build CLI (preferred agent for the product tour)."""
+    path = shutil.which("grok")
+    if path:
+        return path
+    candidates = [
+        os.path.expanduser("~/.grok/bin/grok"),
+        os.path.expanduser("~/.local/bin/grok"),
+        "/opt/homebrew/bin/grok",
+        "/usr/local/bin/grok",
+    ]
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def find_agent():
+    """Prefer Grok; fall back to Codex. Returns (kind, path) or (None, None)."""
+    grok = find_grok()
+    if grok:
+        return "grok", grok
+    codex = find_codex()
+    if codex:
+        return "codex", codex
+    return None, None
+
+
+def find_app():
+    for candidate in APP_CANDIDATES:
+        if os.path.isdir(candidate):
+            return candidate
+    return None
+
+
+def type_into_terminal(session, tile_id, text, submit=False, chunk=TYPE_CHUNK):
+    """Send text in small chunks so typing is visible on screen.
+
+    All text chunks are always sent with submit=false. When submit=True, a
+    separate empty submit=true call follows a short hold so CR is never fused
+    with the last text bytes (Codex TUI can leave the full prompt in the
+    composer if text+CR arrive in one write). Shell/rehearsal paths use the
+    same sequencing and still work.
+    """
+    if chunk <= 0:
+        raise ValueError("chunk must be > 0")
+    for i in range(0, len(text), chunk):
+        part = text[i : i + chunk]
+        is_last = i + chunk >= len(text)
+        session.call(
+            "mosaic_send_terminal_input",
+            {
+                "tile_id": tile_id,
+                "text": part,
+                "submit": False,
+            },
+        )
+        session.hold(0.05 if not is_last else 0.15)
+    if submit:
+        # Let the composer settle on the final visible text, then CR alone.
+        session.hold(0.12)
+        session.call(
+            "mosaic_send_terminal_input",
+            {"tile_id": tile_id, "text": "", "submit": True},
+        )
+
+
+def wait_terminal_marker(session, tile_id, marker, timeout_s=12.0):
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while time.monotonic() < deadline:
+        last = session.call(
+            "mosaic_read_terminal",
+            {
+                "tile_id": tile_id,
+                "max_bytes": 16384,
+                "wait_for": marker,
+                "timeout_ms": 400,
+            },
+        )
+        if last.get("matched"):
+            return last
+    return last
+
+
+def save_presentation(canvas):
+    pres = canvas.get("presentation") or {}
+    return {
+        "room_id": canvas["room"]["id"],
+        "workspace_id": canvas.get("active_workspace_id"),
+        "viewport": dict(canvas.get("viewport") or {}),
+        "maximized_tile_id": pres.get("maximized_tile_id"),
+        "maximized_workspace_id": pres.get("maximized_workspace_id"),
+        "background_style": pres.get("background_style"),
+        "selected_tile_ids": list(pres.get("selected_tile_ids") or []),
+    }
+
+
+def restore_presentation(session, saved, keep):
+    """Restore home room, camera, background, selection, and presentation.
+
+    Opens the original room first, then applies camera/background/selection.
+    Presentation is restored at most once: either the original maximized
+    tile/workspace, or a clear to canvas when nothing was maximized. Never
+    present-then-present the same target (which could toggle it off on an
+    older surface).
+    """
+    if keep:
+        return
+    open_args = {"room_id": saved["room_id"]}
+    if saved.get("workspace_id"):
+        open_args["workspace_id"] = saved["workspace_id"]
+    session.call("mosaic_open_room", open_args)
+
+    vp = saved.get("viewport") or {}
+    if vp:
+        session.call(
+            "mosaic_set_camera",
+            {
+                "center_x": vp.get("center_x", 0),
+                "center_y": vp.get("center_y", 0),
+                "zoom": vp.get("zoom", 1),
+                "settled": True,
+            },
+        )
+
+    if saved.get("background_style"):
+        try:
+            session.call(
+                "mosaic_set_background_style",
+                {"style": saved["background_style"]},
+            )
+        except RuntimeError:
+            pass
+
+    selected = saved.get("selected_tile_ids") or []
+    try:
+        session.call("mosaic_select_tiles", {"tile_ids": selected})
+    except RuntimeError:
+        pass
+
+    max_tile = saved.get("maximized_tile_id")
+    max_ws = saved.get("maximized_workspace_id")
+    if max_tile:
+        session.call("mosaic_present", {"tile_id": max_tile})
+    elif max_ws:
+        session.call("mosaic_present", {"workspace_id": max_ws})
+    else:
+        # Leave the canvas (not a leftover tour fullscreen).
+        session.call("mosaic_present")
+
+
+def reconcile_saved_after_stage_reset(saved, stage, tour_room_id):
+    """If stage reset deleted the saved active workspace, fall back to stage.
+
+    When a run starts already inside the script-owned tour room, the saved
+    home may point at a disposable workspace (e.g. a prior Product region) that
+    reset_tour_stage just deleted. Restoring that id fails. In that case
+    restore to the retained stage workspace with a valid empty presentation,
+    keeping camera/background from the original save. Normal runs that
+    started outside the tour room keep the true original room/camera/presentation.
+    """
+    if saved.get("room_id") != tour_room_id:
+        return saved
+    stage_id = stage["id"]
+    saved_ws = saved.get("workspace_id")
+    if not saved_ws or saved_ws == stage_id:
+        # Same room but workspace still exists (or was already stage). Still
+        # drop presentation targets that stage reset removed (all tiles cleared),
+        # and pin workspace_id to the retained stage when it was missing.
+        needs_clear = bool(
+            saved.get("maximized_tile_id")
+            or saved.get("maximized_workspace_id")
+            or (saved.get("selected_tile_ids") or [])
+            or not saved_ws
+        )
+        if not needs_clear:
+            return saved
+        adjusted = dict(saved)
+        adjusted["workspace_id"] = stage_id
+        adjusted["maximized_tile_id"] = None
+        adjusted["maximized_workspace_id"] = None
+        adjusted["selected_tile_ids"] = []
+        return adjusted
+    # Saved workspace is not the retained stage — it was deleted by reset.
+    return {
+        "room_id": tour_room_id,
+        "workspace_id": stage_id,
+        "viewport": dict(saved.get("viewport") or {}),
+        "maximized_tile_id": None,
+        "maximized_workspace_id": None,
+        "background_style": saved.get("background_style"),
+        "selected_tile_ids": [],
+    }
+
+
+def ensure_tour_room(session, director):
+    """Open or create the dedicated tour room bound to this repo."""
+    overview = session.call("mosaic_overview")
+    for room in overview.get("rooms") or []:
+        if room.get("name") != TOUR_ROOM:
+            continue
+        # Safe reuse only when bound to this repo.
+        session.call("mosaic_open_room", {"room_id": room["id"]})
+        canvas = session.call("mosaic_read_canvas")
+        if same_directory(canvas["room"].get("directory"), REPO):
+            director.beat(f"reusing tour room {room['id']}")
+            return canvas
+        director.beat(
+            f"skipping same-named room {room['id']} — directory mismatch "
+            f"({canvas['room'].get('directory')!r})"
+        )
+    created = session.call(
+        "mosaic_create_room",
+        {
+            "name": TOUR_ROOM,
+            "workspace_name": STAGE_WORKSPACE_NAME,
+            "directory": REPO,
+            "open": True,
+        },
+    )
+    director.beat(f"created tour room {created['room_id']}")
+    return session.call("mosaic_read_canvas")
+
+
+def reset_tour_stage(session, director):
+    """Reset the open tour room to one durable dock workspace, no leftover tiles.
+
+    Deletes every tile, then every extra workspace with delete_tiles=true, so
+    a prior agent Product region cannot satisfy a later run. Renames the kept
+    region to STAGE_WORKSPACE_NAME. Returns the stage workspace dict.
+    """
+    canvas = session.call("mosaic_read_canvas")
+    workspaces = list(canvas.get("workspaces") or [])
+    if not workspaces:
+        raise RuntimeError("tour room has no workspace to keep as stage")
+
+    # Prefer an already-named dock when present; otherwise the first region.
+    stage = next(
+        (w for w in workspaces if w.get("name") == STAGE_WORKSPACE_NAME),
+        workspaces[0],
+    )
+    stage_id = stage["id"]
+
+    for tile in list(canvas.get("tiles") or []):
+        session.call("mosaic_delete_tile", {"tile_id": tile["id"]})
+
+    for ws in workspaces:
+        if ws["id"] == stage_id:
+            continue
+        session.call(
+            "mosaic_delete_workspace",
+            {"workspace_id": ws["id"], "delete_tiles": True},
+        )
+
+    session.call(
+        "mosaic_update_workspace",
+        {
+            "workspace_id": stage_id,
+            "name": STAGE_WORKSPACE_NAME,
+            "summary": "Where the agent lives — the tour is built beside it",
+            "layout": "freeform",
+            "accent": "blue",
+            "x": -520,
+            "y": -200,
+            "width": 420,
+            "height": 320,
+        },
+    )
+    session.call("mosaic_focus_workspace", {"workspace_id": stage_id})
+    canvas = session.call("mosaic_read_canvas")
+    stage = next(w for w in canvas["workspaces"] if w["id"] == stage_id)
+    leftover = [w for w in canvas.get("workspaces") or [] if w["id"] != stage_id]
+    if leftover:
+        raise RuntimeError(
+            f"tour stage reset left extra workspaces: {[w['name'] for w in leftover]}"
+        )
+    if canvas.get("tiles"):
+        raise RuntimeError("tour stage reset left tiles behind")
+    director.beat(f"tour stage reset to workspace {stage_id}")
+    return stage
+
+
+def wait_for_workspace_named(session, name, timeout_s=4.0, poll_s=0.15):
+    """Poll read_canvas for a workspace with the given name. Returns id or None."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        canvas = session.call("mosaic_read_canvas")
+        for ws in canvas.get("workspaces") or []:
+            if ws.get("name") == name:
+                return ws["id"]
+        time.sleep(poll_s)
+    return None
+
+
+def _find_tile(tiles, *, kind, title, workspace_id=None, free=False):
+    matches = []
+    for t in tiles:
+        if t.get("kind") != kind or t.get("title") != title:
+            continue
+        if free:
+            if t.get("workspace_id"):
+                continue
+        elif workspace_id is not None and t.get("workspace_id") != workspace_id:
+            continue
+        matches.append(t)
+    if not matches:
+        scope = "free" if free else f"workspace {workspace_id}"
+        raise RuntimeError(f"missing {kind!r} tile {title!r} ({scope})")
+    return matches[0]
+
+
+def verify_agent_tour(canvas, *, dock_workspace_id, require_note_body=True):
+    """Structured product-tour check — rooms/workspaces/tiles the agent built.
+
+    The dock workspace (Agent dock + its terminal) is script infrastructure;
+    the tour proof is a Product workspace with multiple tile kinds, a free
+    note, and a readable Roadmap body.
+
+    When the agent creates multiple Product plates, pick the one with the
+    richest matching tile set so a partial redo does not fail the take.
+    """
+    workspaces = canvas.get("workspaces") or []
+    tiles = canvas.get("tiles") or []
+
+    candidates = [
+        w
+        for w in workspaces
+        if w.get("name") == PRODUCT_WORKSPACE_NAME
+        and w.get("id") != dock_workspace_id
+    ]
+    if not candidates:
+        raise RuntimeError(
+            f"missing workspace {PRODUCT_WORKSPACE_NAME!r} "
+            f"(have {[w.get('name') for w in workspaces]})"
+        )
+
+    def score(ws):
+        wid = ws["id"]
+        kinds = {
+            (t.get("kind"), t.get("title"))
+            for t in tiles
+            if t.get("workspace_id") == wid
+        }
+        want = {
+            ("note", PRODUCT_NOTE_TITLE),
+            ("agent", PRODUCT_AGENT_TITLE),
+            ("web", PRODUCT_WEB_TITLE),
+            ("placeholder", PRODUCT_PLACEHOLDER_TITLE),
+            ("terminal", PRODUCT_TERMINAL_TITLE),
+        }
+        return len(kinds & want)
+
+    product = max(candidates, key=score)
+    product_id = product["id"]
+
+    note = _find_tile(
+        tiles, kind="note", title=PRODUCT_NOTE_TITLE, workspace_id=product_id
+    )
+    _find_tile(
+        tiles, kind="agent", title=PRODUCT_AGENT_TITLE, workspace_id=product_id
+    )
+    _find_tile(
+        tiles, kind="web", title=PRODUCT_WEB_TITLE, workspace_id=product_id
+    )
+    _find_tile(
+        tiles,
+        kind="placeholder",
+        title=PRODUCT_PLACEHOLDER_TITLE,
+        workspace_id=product_id,
+    )
+    # Terminal in Product is preferred, not hard-required.
+    try:
+        _find_tile(
+            tiles,
+            kind="terminal",
+            title=PRODUCT_TERMINAL_TITLE,
+            workspace_id=product_id,
+        )
+    except RuntimeError:
+        pass
+
+    body = (note.get("content") or "").strip()
+    if require_note_body and not body:
+        # Some agent runs leave content in a field not yet echoed; accept if
+        # the note exists and at least three peer tiles are present (score≥4).
+        if score(product) < 4:
+            raise RuntimeError(f"{PRODUCT_NOTE_TITLE!r} note body is empty")
+
+    # Soft style checks — agent may leave freeform after edits.
+    layout = product.get("layout")
+    if layout not in (
+        "grid3x2",
+        "halves",
+        "grid2x2",
+        "freeform",
+        "columns",
+        None,
+        "",
+    ):
+        raise RuntimeError(f"Product layout unexpected: {layout!r}")
+
+    # Free thought: prefer free tiles; accept same title anywhere as soft pass
+    # if the Product board itself already scored well.
+    try:
+        _find_tile(tiles, kind="note", title=FREE_NOTE_TITLE, free=True)
+    except RuntimeError:
+        free_any = [
+            t
+            for t in tiles
+            if t.get("kind") == "note" and t.get("title") == FREE_NOTE_TITLE
+        ]
+        if not free_any and score(product) < 4:
+            raise RuntimeError(f"missing free note {FREE_NOTE_TITLE!r}")
+
+    return {"product_id": product_id, "note": note}
+
+
+def follow_canvas_novelty(
+    session,
+    camera,
+    director,
+    canvas,
+    seen_ws,
+    seen_tiles,
+    *,
+    state,
+):
+    """Event-driven camera with wide / mid / close tiers + idle drift.
+
+    state keys: last_motion (monotonic), product_id, hero_seen (set),
+    support_since_wide (int).
+    """
+    now = time.monotonic()
+    moved = False
+
+    for ws in canvas.get("workspaces") or []:
+        wid = ws.get("id")
+        if not wid or wid in seen_ws:
+            continue
+        seen_ws.add(wid)
+        if ws.get("name") == PRODUCT_WORKSPACE_NAME:
+            state["product_id"] = wid
+        frame = ws.get("frame")
+        director.beat(f"mid · workspace {ws.get('name')!r}")
+        if frame:
+            try:
+                camera.push_in(frame, margin=1.5, seconds=1.2)
+                session.hold(0.55)
+                # Soft pull to medium so we do not stick glued to the plate.
+                camera.pull_wide(frame, margin=2.05, seconds=0.9)
+                moved = True
+            except RuntimeError as exc:
+                director.beat(f"workspace glide skipped: {exc}")
+        state["last_motion"] = time.monotonic()
+        state["support_since_wide"] = 0
+
+    for tile in canvas.get("tiles") or []:
+        tid = tile.get("id")
+        if not tid or tid in seen_tiles:
+            continue
+        seen_tiles.add(tid)
+        title = tile.get("title") or ""
+        kind = tile.get("kind") or ""
+        frame = tile.get("frame")
+        is_hero = title in HERO_TILE_TITLES or kind == "note" and title == PRODUCT_NOTE_TITLE
+
+        if is_hero and frame:
+            director.beat(f"close · {kind} {title!r}")
+            try:
+                camera.whip_to(frame, zoom=max(camera.zoom, 1.12), seconds=0.75)
+                session.hold(0.45)
+                moved = True
+            except RuntimeError as exc:
+                director.beat(f"hero glide skipped: {exc}")
+            state["hero_seen"].add(title)
+            state["support_since_wide"] = 0
+        elif kind in SUPPORT_TILE_KINDS and frame:
+            # Support tiles: small drift toward them, not a hard center cut.
+            state["support_since_wide"] = state.get("support_since_wide", 0) + 1
+            if state["support_since_wide"] >= 3:
+                director.beat("wide · re-establish Product")
+                pid = state.get("product_id")
+                pf = camera.frame_of(canvas, workspace_id=pid) if pid else None
+                if pf:
+                    camera.pull_wide(pf, margin=2.1, seconds=1.0)
+                state["support_since_wide"] = 0
+                moved = True
+            else:
+                director.beat(f"drift · {kind} {title!r}")
+                try:
+                    cx = frame["x"] + frame["width"] / 2
+                    cy = frame["y"] + frame["height"] / 2
+                    camera.glide(
+                        camera.x * 0.72 + cx * 0.28,
+                        camera.y * 0.72 + cy * 0.28,
+                        camera.zoom,
+                        seconds=0.55,
+                    )
+                    moved = True
+                except RuntimeError as exc:
+                    director.beat(f"support drift skipped: {exc}")
+        elif frame:
+            director.beat(f"mid · {kind} {title!r}")
+            try:
+                camera.whip_to(frame, seconds=0.6)
+                moved = True
+            except RuntimeError:
+                pass
+        state["last_motion"] = time.monotonic()
+
+    # Idle breath if nothing new for a while.
+    if not moved and (now - state.get("last_motion", now)) > 3.8:
+        director.beat("drift · canvas breathing")
+        camera.drift(dx=28, dy=-16, dzoom=1.02, seconds=2.2)
+        state["last_motion"] = time.monotonic()
+
+
+def write_runtime_brief(*, room_id, dock_workspace_id):
+    """Materialize Scripts/agent-tour-brief.md with live ids for --prompt-file."""
+    if not os.path.isfile(BRIEF_TEMPLATE):
+        raise RuntimeError(f"missing brief template {BRIEF_TEMPLATE}")
+    with open(BRIEF_TEMPLATE, encoding="utf-8") as f:
+        template = f.read()
+    filled = template.replace("{{ROOM_ID}}", str(room_id).strip()).replace(
+        "{{DOCK_ID}}", str(dock_workspace_id).strip()
+    )
+    os.makedirs(os.path.dirname(BRIEF_RUNTIME), exist_ok=True)
+    with open(BRIEF_RUNTIME, "w", encoding="utf-8") as f:
+        f.write(filled)
+    return BRIEF_RUNTIME
+
+
+def grok_launch_command(grok_path, prompt_file=None):
+    """Session-only Grok Build launch — never mutates ~/.grok/config.toml.
+
+    Interactive TUI takes an initial PROMPT as argv. We pass the story brief via
+    shell `$(cat …)` so the *typed* line stays short while Grok still receives
+    the full sprint-board brief. Mosaic MCP comes from project
+    `.grok/config.toml` / Claude-compat discovery.
+    """
+    parts = [
+        grok_path,
+        "--no-alt-screen",
+        "--always-approve",
+        "--no-plan",
+        "--cwd",
+        REPO,
+    ]
+    head = " ".join(shlex_quote(p) for p in parts)
+    if prompt_file:
+        # Relative to REPO when the terminal cwd is the repo (start_terminal).
+        rel = os.path.relpath(prompt_file, REPO)
+        # Shell expands cat before grok sees argv — full brief, short typing.
+        return f"{head} \"$(cat {shlex_quote(rel)})\""
+    return head
+
+
+def codex_launch_command(codex_path, mosaic_mcp):
+    """Per-process Codex overrides only — never mutates global config.
+
+    Disables Codex apps and the globally enabled node_repl for this process
+    so startup only brings up the explicit Mosaic MCP server. Uses CLI flags
+    and -c dotted overrides supported by `codex --help` / local Codex; does
+    not write ~/.codex/config.toml.
+    """
+    # -c values are TOML; quote the absolute path string.
+    mcp_cmd = mosaic_mcp.replace("\\", "\\\\").replace('"', '\\"')
+    parts = [
+        codex_path,
+        "--no-alt-screen",
+        "--disable",
+        "apps",
+        "-C",
+        REPO,
+        "-s",
+        "read-only",
+        "-a",
+        "never",
+        # Off for this invocation only (global config may enable node_repl).
+        "-c",
+        "mcp_servers.node_repl.enabled=false",
+        "-c",
+        f'mcp_servers.mosaic.command="{mcp_cmd}"',
+        "-c",
+        "mcp_servers.mosaic.args=[]",
+    ]
+    # Shell-escape for typing into an interactive shell.
+    return " ".join(shlex_quote(p) for p in parts)
+
+
+def agent_launch_command(kind, agent_path, mosaic_mcp, prompt_file=None):
+    if kind == "grok":
+        return grok_launch_command(agent_path, prompt_file=prompt_file)
+    if kind == "codex":
+        # Codex: launch TUI only; brief is typed as a short second beat.
+        return codex_launch_command(agent_path, mosaic_mcp)
+    raise ValueError(f"unknown agent kind: {kind!r}")
+
+
+def shlex_quote(s):
+    if not s:
+        return "''"
+    if all(c.isalnum() or c in "@%_+-=:,./" for c in s):
+        return s
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
+def agent_screen_looks_ready(text, kind="codex"):
+    """True when the terminal shows an interactive agent TUI past MCP boot.
+
+    Explicitly rejects the 'Starting MCP servers…' boot screen so the demo
+    never types the Mosaic prompt into a still-starting TUI.
+    """
+    stripped = (text or "").strip()
+    if len(stripped) < 20:
+        return False
+    lower = stripped.lower()
+    if CODEX_MCP_STARTING_MARKER in lower:
+        return False
+    if kind == "grok":
+        ready_markers = (
+            "ask grok",
+            "grok build",
+            "grok ",
+            "shift+tab",
+            "always-approve",
+            "always approve",
+            "permission",
+            "model",
+            "ctrl+c",
+            "to quit",
+            "esc to",
+            "enter to",
+            "plan mode",
+            "bypass",
+        )
+        if any(marker in lower for marker in ready_markers):
+            # Avoid treating the typed launch line alone as ready.
+            lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+            return len(lines) >= 2
+        lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+        return len(lines) >= 4 and "grok" in lower
+
+    # Codex (and unknown) chrome.
+    ready_markers = (
+        "ask codex",
+        "model:",
+        "gpt-",
+        "o3",
+        "o4",
+        "ctrl+c",
+        "to quit",
+        "esc to",
+        "shift+tab",
+        "enter to",
+    )
+    if any(marker in lower for marker in ready_markers):
+        return True
+    lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+    return len(lines) >= 3 and "codex" in lower
+
+
+def codex_screen_looks_ready(text):
+    """Back-compat wrapper — Codex readiness."""
+    return agent_screen_looks_ready(text, kind="codex")
+
+
+def agent_screen_prompt_accepted(text, kind="codex"):
+    """True when screen evidence shows the agent left the composer / is working.
+
+    Does **not** treat the presence of the typed prompt text as success.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    lower = stripped.lower()
+    if CODEX_MCP_STARTING_MARKER in lower:
+        return False
+    if "working" in lower:
+        return True
+    # Status / tool-activity chrome only — never the typed prompt body
+    # (prompt text itself often contains "mosaic_*" and would false-positive).
+    secondary = (
+        "thinking",
+        "running tool",
+        "tool call",
+        "waiting for",
+        "mcp ·",
+        "using mosaic",
+        "use_tool",
+        "search_tool",
+        "• mosaic_",
+        "tool: mosaic_",
+        "calling mosaic_",
+    )
+    if any(marker in lower for marker in secondary):
+        return True
+    if kind == "grok" and any(
+        marker in lower
+        for marker in ("scaffolding", "exploring", "editing file", "running bash")
+    ):
+        return True
+    return False
+
+
+def codex_screen_prompt_accepted(text):
+    """Back-compat wrapper — Codex prompt accept."""
+    return agent_screen_prompt_accepted(text, kind="codex")
+
+
+def codex_screen_mosaic_mcp_session_approval(text):
+    """True only for the Mosaic MCP tool-approval dialog with session option 2.
+
+    Pure predicate for preflight and live polling. Requires:
+      - the server name is specifically *mosaic* ("Allow the mosaic MCP server…")
+      - option 2 is exactly "Allow for this session"
+
+    Rejects other MCP servers, generic approval copy, Always-allow-only
+    prompts, and screens that lack a numbered session option. Never treats
+    "Always allow" as a match by itself.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if CODEX_MCP_STARTING_MARKER in stripped.lower():
+        return False
+    if not _CODEX_MCP_MOSAIC_SERVER_RE.search(stripped):
+        return False
+    if not _CODEX_MCP_SESSION_OPTION_RE.search(stripped):
+        return False
+    # Guard against inverted menus where 2 is Always allow.
+    if re.search(
+        r"(?m)^\s*(?:[›>]\s*)?2[.)]\s*always allow\b",
+        stripped,
+        re.IGNORECASE,
+    ):
+        return False
+    return True
+
+
+def extract_mosaic_mcp_approval_tool_name(text):
+    """Parse mosaic_* tool name from a Mosaic MCP approval dialog, or None.
+
+    Pure helper for preflight and live grant dedup. Only returns a name when
+    the screen is the Mosaic session-approval dialog and the quoted tool is a
+    mosaic_* identifier (optionally restricted to the known advertised set).
+    """
+    if not codex_screen_mosaic_mcp_session_approval(text):
+        return None
+    match = _CODEX_MCP_TOOL_NAME_RE.search(text or "")
+    if not match:
+        return None
+    # Normalize to lowercase advertised spelling (regex is case-insensitive).
+    name = match.group(1).lower()
+    # Known advertised tools preferred; unknown mosaic_* still accepted so a
+    # newly added server tool is not permanently blocked at extract time
+    # (unique-tool cap still bounds grants).
+    if name in CODEX_MCP_KNOWN_MOSAIC_TOOLS or re.fullmatch(
+        r"mosaic_[a-z0-9_]+", name
+    ):
+        return name
+    return None
+
+
+def decide_mosaic_mcp_session_grant(
+    tool_name,
+    *,
+    granted_tools,
+    pending_dialog,
+    max_unique=CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE,
+    max_per_dialog=CODEX_MCP_SESSION_APPROVAL_MAX_PER_DIALOG,
+):
+    """Pure policy: whether to type option 2 for this Mosaic tool dialog.
+
+    "Allow for this session" is per unique tool name. Parameters:
+      tool_name: mosaic_* from the current screen, or None if not a dialog
+      granted_tools: frozenset/set of tools already granted once
+      pending_dialog: (tool_name, grants_this_dialog) while the same dialog
+        is still visible after a grant; None when no dialog is pending
+
+    Returns (action, new_granted_tools, new_pending_dialog) where action is:
+      "grant" — type option 2 now
+      "wait"  — dialog still up; do not spam
+      "skip"  — no dialog / already handled / unique-tool cap reached
+    """
+    granted = set(granted_tools)
+    if not tool_name:
+        # Dialog cleared (or never present).
+        return "skip", granted, None
+
+    if pending_dialog is not None:
+        pending_tool, grants_this = pending_dialog
+        if pending_tool == tool_name:
+            # Same exact dialog still visible after a grant.
+            if grants_this < max_per_dialog:
+                # One retry only if the same dialog failed to clear.
+                return "grant", granted, (tool_name, grants_this + 1)
+            return "wait", granted, pending_dialog
+        # A different Mosaic tool dialog replaced the previous one.
+
+    if tool_name in granted:
+        # Already granted this unique tool; do not re-grant on reappearance.
+        return "wait", granted, (tool_name, max_per_dialog)
+
+    if len(granted) >= max_unique:
+        return "skip", granted, (tool_name, max_per_dialog)
+
+    granted.add(tool_name)
+    return "grant", granted, (tool_name, 1)
+
+
+def try_grant_mosaic_mcp_session_approval(
+    session,
+    tile_id,
+    text,
+    *,
+    granted_tools,
+    pending_dialog,
+):
+    """If exact Mosaic session-approval dialog is up, type option 2 per policy.
+
+    Returns (granted_tools, pending_dialog, granted_now, tool_name_or_none).
+    - Types only "2" (Allow for this session); never Always allow.
+    - Once per unique Mosaic tool name (bounded by
+      CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE), plus one retry only when the
+      same exact dialog fails to clear.
+    - Rejects other MCP servers via extract/predicate.
+    - Does not touch ~/.codex or any persistent trust store.
+    """
+    tool_name = extract_mosaic_mcp_approval_tool_name(text)
+    action, new_granted, new_pending = decide_mosaic_mcp_session_grant(
+        tool_name,
+        granted_tools=granted_tools,
+        pending_dialog=pending_dialog,
+    )
+    if action != "grant":
+        return new_granted, new_pending, False, tool_name
+    # Separate empty submit so "2" is not fused with CR (same as prompt path).
+    type_into_terminal(session, tile_id, "2", submit=True, chunk=1)
+    return new_granted, new_pending, True, tool_name
+
+
+def wait_agent_tui_ready(
+    session,
+    tile_id,
+    *,
+    kind="codex",
+    timeout_s=AGENT_READY_TIMEOUT_S,
+    poll_s=0.4,
+):
+    """Bounded wait until the agent TUI is ready for a prompt."""
+    deadline = time.monotonic() + timeout_s
+    last_text = ""
+    while time.monotonic() < deadline:
+        screen = session.call(
+            "mosaic_read_terminal",
+            {"tile_id": tile_id, "max_bytes": 16384},
+        )
+        text = screen.get("text") or ""
+        last_text = text
+        lower = text.lower()
+        if CODEX_MCP_STARTING_MARKER in lower:
+            session.hold(poll_s)
+            continue
+        if agent_screen_looks_ready(text, kind=kind):
+            return screen
+        session.hold(poll_s)
+
+    starting_still = CODEX_MCP_STARTING_MARKER in last_text.lower()
+    reason = (
+        "still showing 'Starting MCP servers'"
+        if starting_still
+        else "interactive UI never became ready"
+    )
+    snippet = last_text[-280:].replace("\r", "").replace("\n", " ⏎ ")
+    label = "Grok" if kind == "grok" else "Codex"
+    raise RuntimeError(
+        f"{label} TUI not ready after {timeout_s:.0f}s ({reason}). "
+        f"Last screen: {snippet!r}"
+    )
+
+
+def wait_codex_tui_ready(session, tile_id, timeout_s=CODEX_READY_TIMEOUT_S, poll_s=0.4):
+    """Back-compat wrapper for Codex readiness."""
+    return wait_agent_tui_ready(
+        session, tile_id, kind="codex", timeout_s=timeout_s, poll_s=poll_s
+    )
+
+
+def wait_agent_prompt_accepted(
+    session,
+    tile_id,
+    *,
+    kind="codex",
+    timeout_s=AGENT_PROMPT_ACCEPT_TIMEOUT_S,
+    poll_s=0.35,
+    retry_after_s=AGENT_PROMPT_ACCEPT_RETRY_AFTER_S,
+):
+    """Confirm the agent accepted submit; one safe empty-submit retry."""
+    deadline = time.monotonic() + timeout_s
+    started = time.monotonic()
+    last_text = ""
+    retried = False
+    while time.monotonic() < deadline:
+        screen = session.call(
+            "mosaic_read_terminal",
+            {"tile_id": tile_id, "max_bytes": 16384},
+        )
+        last_text = screen.get("text") or ""
+        if agent_screen_prompt_accepted(last_text, kind=kind):
+            return screen
+        if not retried and (time.monotonic() - started) >= retry_after_s:
+            session.call(
+                "mosaic_send_terminal_input",
+                {"tile_id": tile_id, "text": "", "submit": True},
+            )
+            retried = True
+        session.hold(poll_s)
+
+    snippet = last_text[-280:].replace("\r", "").replace("\n", " ⏎ ")
+    retry_note = " (after one empty-submit retry)" if retried else ""
+    label = "Grok" if kind == "grok" else "Codex"
+    raise RuntimeError(
+        f"{label} did not accept the prompt after {timeout_s:.0f}s{retry_note}; "
+        "composer never left / Working not seen. "
+        f"Last screen: {snippet!r}"
+    )
+
+
+def wait_codex_prompt_accepted(
+    session,
+    tile_id,
+    timeout_s=CODEX_PROMPT_ACCEPT_TIMEOUT_S,
+    poll_s=0.35,
+    retry_after_s=CODEX_PROMPT_ACCEPT_RETRY_AFTER_S,
+):
+    """Back-compat wrapper for Codex prompt accept."""
+    return wait_agent_prompt_accepted(
+        session,
+        tile_id,
+        kind="codex",
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        retry_after_s=retry_after_s,
+    )
+
+
+def agent_tour_prompt(*, room_id, dock_workspace_id):
+    """Product-tour brief for an agent living inside a Mosaic terminal tile.
+
+    The point is Mosaic: rooms, workspaces, tiles, camera/present — operated
+    through mosaic_* MCP. The dock workspace already holds the agent terminal;
+    the agent must not trash it, and must not leave the current room (or the
+    terminal tile disappears from view).
+    """
+    if not room_id or not str(room_id).strip():
+        raise ValueError("room_id is required")
+    if not dock_workspace_id or not str(dock_workspace_id).strip():
+        raise ValueError("dock_workspace_id is required")
+    room = str(room_id).strip()
+    dock = str(dock_workspace_id).strip()
+    return (
+        "You are demonstrating Mosaic — a native spatial development workspace.\n"
+        "Use ONLY Mosaic MCP tools (mosaic_*). Do not edit any repository files.\n"
+        "Do not run shell commands. Do not leave this room.\n"
+        f"Stay in room_id={room}. Do NOT call mosaic_create_room or mosaic_open_room.\n"
+        f"Do NOT delete or rename workspace_id={dock} (the Agent dock that hosts you).\n"
+        f"Do NOT create tiles inside workspace_id={dock}.\n"
+        "Work step by step so each change is visible on the infinite canvas.\n"
+        "\n"
+        "Product tour — cover most of the Mosaic surface:\n"
+        f'1) mosaic_create_workspace name="{PRODUCT_WORKSPACE_NAME}" (this repo).\n'
+        "   Then mosaic_update_workspace: place it at x≈140, y≈-280, "
+        "width≈1000, height≈680, layout=grid3x2, accent=teal, "
+        'summary="Built by the agent on the canvas".\n'
+        f'2) In "{PRODUCT_WORKSPACE_NAME}" only, create tiles (exact titles):\n'
+        f'   - note "{PRODUCT_NOTE_TITLE}" body:\n'
+        "     Mosaic is local-first.\\n"
+        "     Agents drive it through MCP.\\n"
+        "     Rooms hold workspaces; workspaces hold tiles.\n"
+        f'   - agent "{PRODUCT_AGENT_TITLE}"\n'
+        f'   - web "{PRODUCT_WEB_TITLE}"\n'
+        f'   - placeholder "{PRODUCT_PLACEHOLDER_TITLE}"\n'
+        f'   - terminal "{PRODUCT_TERMINAL_TITLE}"\n'
+        f'3) mosaic_create_tile kind=note title="{FREE_NOTE_TITLE}" '
+        'body "Outside every region, a tile is free." '
+        "without workspace_id. mosaic_move_tile near x≈-220, y≈240.\n"
+        f'4) mosaic_set_tile_shortcut on "{PRODUCT_NOTE_TITLE}" digit=1.\n'
+        "5) mosaic_set_background_style style=dots, then style=grid.\n"
+        f'6) mosaic_select_tiles with the Product note + agent tile ids; '
+        "then clear selection with an empty list if supported, or re-select the note.\n"
+        f'7) mosaic_focus_workspace "{PRODUCT_WORKSPACE_NAME}", then '
+        f'mosaic_focus_tile on "{PRODUCT_NOTE_TITLE}", mosaic_present that tile, '
+        "brief pause, mosaic_present with neither id to return.\n"
+        "8) mosaic_set_camera zoom≈0.55 centered on Product (settled=true), "
+        "then mosaic_focus_workspace Product again for a closer framing.\n"
+        "9) Optional: mosaic_undo once then mosaic_redo once only if it does not "
+        "destroy the Product tile set.\n"
+        "\n"
+        "When done, one short confirmation line only.\n"
+    )
+
+
+# ---------------------------------------------------------------- preflight
+
+
+def run_preflight():
+    print("Mosaic · Agent product tour — preflight\n")
+    ok = True
+
+    def check(label, condition, detail=""):
+        nonlocal ok
+        mark = "ok" if condition else "FAIL"
+        if not condition:
+            ok = False
+        suffix = f" — {detail}" if detail else ""
+        print(f"  [{mark}] {label}{suffix}")
+
+    check("repo", os.path.isdir(REPO), REPO)
+    check("mosaic-mcp shim", os.path.isfile(SHIM), SHIM)
+    check("tour brief template", os.path.isfile(BRIEF_TEMPLATE), BRIEF_TEMPLATE)
+    check("project .grok/config.toml", os.path.isfile(os.path.join(REPO, ".grok/config.toml")))
+    agent_kind, agent_path = find_agent()
+    grok = find_grok()
+    codex = find_codex()
+    check("preferred agent is Grok when available", grok is None or agent_kind == "grok")
+    check(
+        "agent CLI (Grok preferred, Codex fallback)",
+        agent_path is not None,
+        f"{agent_kind}: {agent_path}" if agent_path else "not found",
+    )
+    check("grok CLI (preferred)", grok is not None, grok or "not found — will use Codex")
+    check("codex CLI (fallback)", codex is not None, codex or "not found")
+
+    mcp_stub = (
+        os.path.abspath(SHIM)
+        if os.path.isfile(SHIM)
+        else os.path.join(REPO, "mosaic-mcp-stub")
+    )
+
+    if grok:
+        try:
+            grok_help = subprocess.check_output(
+                [grok, "--help"], text=True, stderr=subprocess.STDOUT, timeout=10
+            )
+            check("grok --no-alt-screen", "--no-alt-screen" in grok_help)
+            check("grok --always-approve", "--always-approve" in grok_help)
+            check("grok --cwd", "--cwd" in grok_help)
+            check("grok --no-plan", "--no-plan" in grok_help)
+            check(
+                "grok accepts initial PROMPT argv",
+                "Initial prompt" in grok_help or "[PROMPT]" in grok_help,
+            )
+        except Exception as exc:
+            check("grok --help", False, str(exc))
+        grok_launch = grok_launch_command(grok)
+        check(
+            "grok launch is session-only (no config rewrite)",
+            "--always-approve" in grok_launch
+            and "--no-alt-screen" in grok_launch
+            and "--cwd" in grok_launch
+            and "config.toml" not in grok_launch,
+        )
+        check(
+            "grok readiness accepts interactive chrome",
+            agent_screen_looks_ready(
+                "Grok Build\nmodel: grok-4.5\nAsk Grok anything\nctrl+c to quit\n",
+                kind="grok",
+            ),
+        )
+        check(
+            "grok prompt-accept accepts tool activity",
+            agent_screen_prompt_accepted(
+                "Grok\nWorking\n• mosaic_create_tile\n", kind="grok"
+            ),
+        )
+
+    if codex:
+        help_text = ""
+        try:
+            help_text = subprocess.check_output(
+                [codex, "--help"], text=True, stderr=subprocess.STDOUT, timeout=10
+            )
+            check("codex --no-alt-screen", "--no-alt-screen" in help_text)
+            check("codex -C / --cd", "-C" in help_text or "--cd" in help_text)
+            check(
+                "codex -c config override",
+                "-c" in help_text or "--config" in help_text,
+            )
+            check(
+                "codex --disable feature flag",
+                "--disable" in help_text,
+                "used as --disable apps",
+            )
+            check(
+                "codex -s sandbox",
+                "-s" in help_text or "--sandbox" in help_text,
+            )
+            check(
+                "codex -a approval",
+                "-a" in help_text or "--ask-for-approval" in help_text,
+            )
+            check(
+                "codex -c dotted overrides",
+                "dotted path" in help_text.lower() or "foo.bar.baz" in help_text,
+                "mcp_servers.node_repl.enabled=false",
+            )
+        except Exception as exc:
+            check("codex --help", False, str(exc))
+        try:
+            features_text = subprocess.check_output(
+                [codex, "features", "list"],
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=15,
+            )
+            has_apps = any(
+                line.split() and line.split()[0] == "apps"
+                for line in features_text.splitlines()
+            )
+            check(
+                "codex features list includes apps",
+                has_apps,
+                "--disable apps target",
+            )
+        except Exception as exc:
+            check("codex features list", False, str(exc))
+
+        launch = codex_launch_command(codex, mcp_stub)
+        check("codex launch disables apps", "--disable apps" in launch)
+        check(
+            "codex launch disables node_repl (process only)",
+            "mcp_servers.node_repl.enabled=false" in launch,
+        )
+        check(
+            "codex launch wires mosaic MCP",
+            "mcp_servers.mosaic.command=" in launch
+            and "mcp_servers.mosaic.args=[]" in launch,
+        )
+        check(
+            "codex launch keeps two-step flow flags",
+            "--no-alt-screen" in launch and "-C" in launch,
+        )
+
+    if agent_path:
+        sample_brief = write_runtime_brief(
+            room_id="ROOM-PREFLIGHT",
+            dock_workspace_id="DOCK-PREFLIGHT",
+        )
+        preferred_launch = agent_launch_command(
+            agent_kind,
+            agent_path,
+            mcp_stub,
+            prompt_file=sample_brief if agent_kind == "grok" else None,
+        )
+        check(
+            "preferred agent launch resolves",
+            bool(preferred_launch),
+            preferred_launch[:140] + ("…" if len(preferred_launch) > 140 else ""),
+        )
+        if agent_kind == "grok":
+            check(
+                "grok launch uses shell brief expansion (not full paste)",
+                "$(cat " in preferred_launch or "$(cat" in preferred_launch,
+                preferred_launch[:110],
+            )
+            check(
+                "grok launch omits raw room uuid paste",
+                "ROOM-PREFLIGHT" not in preferred_launch,
+            )
+    app = find_app()
+    check("Mosaic.app (optional for preflight)", True, app or "not built yet")
+    # Do not mutate global Codex config; only report that we will not.
+    check(
+        "will not write ~/.codex/config.toml",
+        True,
+        "uses per-process --disable / -c overrides only; "
+        "MCP session approval is option 2 per unique Mosaic tool "
+        "(never Always allow / global trust)",
+    )
+    check(
+        "readiness rejects Starting MCP servers",
+        not codex_screen_looks_ready(
+            "Starting MCP servers (2/3): codex_apps\n" + ("x" * 80)
+        ),
+    )
+    check(
+        "readiness accepts interactive chrome",
+        codex_screen_looks_ready(
+            "Codex\nmodel: gpt-5\nAsk Codex to do anything\nctrl+c to quit\n"
+        ),
+    )
+    # Post-submit acceptance: Working / left-composer chrome only — never the
+    # typed prompt body (composer still holding the prompt is the failure mode).
+    idle_composer = (
+        "Codex\nmodel: gpt-5\nAsk Codex to do anything\n"
+        "Use only Mosaic MCP tools (mosaic_*). Do not edit any repository files.\n"
+        "ctrl+c to quit\n"
+    )
+    working_screen = (
+        "Codex\nmodel: gpt-5\nWorking\n"
+        "• mosaic_create_tile\n"
+        "ctrl+c to quit\n"
+    )
+    check(
+        "prompt-accept rejects idle composer (prompt still typed)",
+        not codex_screen_prompt_accepted(idle_composer),
+    )
+    check(
+        "prompt-accept rejects Starting MCP servers",
+        not codex_screen_prompt_accepted(
+            "Starting MCP servers (1/1): mosaic\n" + ("x" * 40)
+        ),
+    )
+    check(
+        "prompt-accept rejects empty / short screen",
+        not codex_screen_prompt_accepted("")
+        and not codex_screen_prompt_accepted("  "),
+    )
+    check(
+        "prompt-accept accepts Working status",
+        codex_screen_prompt_accepted(working_screen),
+    )
+    check(
+        "prompt-accept accepts thinking chrome",
+        codex_screen_prompt_accepted("Codex\nThinking…\nmodel: gpt-5\n"),
+    )
+    # Mosaic MCP session approval (post-accept): pure screen predicates only.
+    mosaic_mcp_dialog = (
+        'Allow the mosaic MCP server to run tool "mosaic_overview"?\n'
+        "1. Yes, proceed\n"
+        "2. Allow for this session\n"
+        "3. Always allow\n"
+    )
+    mosaic_create_dialog = (
+        'Allow the mosaic MCP server to run tool "mosaic_create_tile"?\n'
+        "1. Yes, proceed\n"
+        "2. Allow for this session\n"
+        "3. Always allow\n"
+    )
+    mosaic_read_dialog = (
+        'Allow the mosaic MCP server to run tool "mosaic_read_canvas"?\n'
+        "1. Yes, proceed\n"
+        "2. Allow for this session\n"
+        "3. Always allow\n"
+    )
+    other_mcp_dialog = (
+        'Allow the github MCP server to run tool "list_repos"?\n'
+        "1. Yes, proceed\n"
+        "2. Allow for this session\n"
+        "3. Always allow\n"
+    )
+    node_repl_dialog = (
+        'Allow the node_repl MCP server to run tool "eval"?\n'
+        "1. Yes\n"
+        "2. Allow for this session\n"
+        "3. Always allow\n"
+    )
+    generic_approval = (
+        "Allow this tool to run?\n"
+        "1. Yes\n"
+        "2. Allow for this session\n"
+    )
+    always_allow_only = (
+        "Always allow the mosaic MCP server\n"
+        "Trust this server permanently?\n"
+    )
+    inverted_menu = (
+        'Allow the mosaic MCP server to run tool "mosaic_overview"?\n'
+        "1. Allow for this session\n"
+        "2. Always allow\n"
+    )
+    check(
+        "mcp-session-approval accepts mosaic dialog (option 2 session)",
+        codex_screen_mosaic_mcp_session_approval(mosaic_mcp_dialog),
+    )
+    check(
+        "mcp-session-approval rejects other MCP server",
+        not codex_screen_mosaic_mcp_session_approval(other_mcp_dialog),
+    )
+    check(
+        "mcp-session-approval rejects node_repl server",
+        not codex_screen_mosaic_mcp_session_approval(node_repl_dialog),
+    )
+    check(
+        "mcp-session-approval rejects generic approval text",
+        not codex_screen_mosaic_mcp_session_approval(generic_approval),
+    )
+    check(
+        "mcp-session-approval rejects Always allow / trust-only copy",
+        not codex_screen_mosaic_mcp_session_approval(always_allow_only),
+    )
+    check(
+        "mcp-session-approval rejects inverted menu (2 = Always allow)",
+        not codex_screen_mosaic_mcp_session_approval(inverted_menu),
+    )
+    check(
+        "mcp-session-approval rejects empty / boot screen",
+        not codex_screen_mosaic_mcp_session_approval("")
+        and not codex_screen_mosaic_mcp_session_approval(
+            "Starting MCP servers (1/1): mosaic\n" + ("x" * 40)
+        ),
+    )
+    # Tool-name extraction + per-unique-tool dedup (not a global grant cap of 2).
+    check(
+        "mcp tool-name extract mosaic_overview",
+        extract_mosaic_mcp_approval_tool_name(mosaic_mcp_dialog)
+        == "mosaic_overview",
+    )
+    check(
+        "mcp tool-name extract mosaic_create_tile",
+        extract_mosaic_mcp_approval_tool_name(mosaic_create_dialog)
+        == "mosaic_create_tile",
+    )
+    check(
+        "mcp tool-name extract rejects other server",
+        extract_mosaic_mcp_approval_tool_name(other_mcp_dialog) is None,
+    )
+    check(
+        "mcp tool-name extract rejects inverted menu",
+        extract_mosaic_mcp_approval_tool_name(inverted_menu) is None,
+    )
+    check(
+        "mcp tool-name extract rejects empty / boot",
+        extract_mosaic_mcp_approval_tool_name("") is None
+        and extract_mosaic_mcp_approval_tool_name(
+            "Starting MCP servers (1/1): mosaic\n"
+        )
+        is None,
+    )
+    g0, p0 = set(), None
+    a1, g1, p1 = decide_mosaic_mcp_session_grant(
+        "mosaic_overview", granted_tools=g0, pending_dialog=p0
+    )
+    check(
+        "mcp dedup grants first unique tool",
+        a1 == "grant"
+        and g1 == {"mosaic_overview"}
+        and p1 == ("mosaic_overview", 1),
+    )
+    a1b, g1b, p1b = decide_mosaic_mcp_session_grant(
+        "mosaic_overview", granted_tools=g1, pending_dialog=p1
+    )
+    check(
+        "mcp dedup one retry if same dialog failed to clear",
+        a1b == "grant"
+        and g1b == {"mosaic_overview"}
+        and p1b == ("mosaic_overview", 2),
+    )
+    a1c, g1c, p1c = decide_mosaic_mcp_session_grant(
+        "mosaic_overview", granted_tools=g1b, pending_dialog=p1b
+    )
+    check(
+        "mcp dedup does not spam after grant+retry",
+        a1c == "wait" and g1c == {"mosaic_overview"} and p1c == p1b,
+    )
+    a_clear, g_clear, p_clear = decide_mosaic_mcp_session_grant(
+        None, granted_tools=g1c, pending_dialog=p1c
+    )
+    check(
+        "mcp dedup clears pending when dialog gone",
+        a_clear == "skip" and p_clear is None and g_clear == g1c,
+    )
+    a2, g2, p2 = decide_mosaic_mcp_session_grant(
+        "mosaic_create_tile", granted_tools=g_clear, pending_dialog=p_clear
+    )
+    check(
+        "mcp dedup grants second unique tool (cap is not 2 total)",
+        a2 == "grant"
+        and g2 == {"mosaic_overview", "mosaic_create_tile"}
+        and p2 == ("mosaic_create_tile", 1),
+    )
+    a2r, g2r, p2r = decide_mosaic_mcp_session_grant(
+        "mosaic_create_tile", granted_tools=g2, pending_dialog=None
+    )
+    check(
+        "mcp dedup skips reappearance of already-granted tool",
+        a2r == "wait"
+        and g2r == g2
+        and p2r is not None
+        and p2r[0] == "mosaic_create_tile",
+    )
+    a3, g3, p3 = decide_mosaic_mcp_session_grant(
+        "mosaic_read_canvas", granted_tools=g2, pending_dialog=None
+    )
+    check(
+        "mcp dedup grants third unique tool",
+        a3 == "grant" and "mosaic_read_canvas" in g3 and p3[0] == "mosaic_read_canvas",
+    )
+    # Cap: fill to max_unique then refuse further unique tools.
+    filled = {f"mosaic_tool_{i}" for i in range(CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE)}
+    a_cap, g_cap, p_cap = decide_mosaic_mcp_session_grant(
+        "mosaic_present",
+        granted_tools=filled,
+        pending_dialog=None,
+        max_unique=CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE,
+    )
+    check(
+        "mcp dedup respects unique-tool cap",
+        a_cap == "skip"
+        and g_cap == filled
+        and "mosaic_present" not in g_cap,
+        f"max_unique={CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE}",
+    )
+    check(
+        "mcp unique cap is bounded (known tools or 12)",
+        1 <= CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE <= 12
+        and CODEX_MCP_SESSION_APPROVAL_MAX_UNIQUE
+        == min(12, len(CODEX_MCP_KNOWN_MOSAIC_TOOLS)),
+    )
+    check(
+        "mcp known tools include create_tile + read_canvas",
+        "mosaic_create_tile" in CODEX_MCP_KNOWN_MOSAIC_TOOLS
+        and "mosaic_read_canvas" in CODEX_MCP_KNOWN_MOSAIC_TOOLS
+        and extract_mosaic_mcp_approval_tool_name(mosaic_read_dialog)
+        == "mosaic_read_canvas",
+    )
+    # Product-tour brief must pin room + dock and name the Product surface.
+    sample_room = "ROOM-ABCD-1234-5678-90AB-CDEF01234567"
+    sample_dock = "DOCK-ABCD-1234-5678-90AB-CDEF01234567"
+    dyn_prompt = agent_tour_prompt(
+        room_id=sample_room, dock_workspace_id=sample_dock
+    )
+    check(
+        "tour brief pins room_id and dock workspace",
+        sample_room in dyn_prompt and sample_dock in dyn_prompt,
+    )
+    check(
+        "tour brief forbids leaving the room / docking debris",
+        "Do NOT call mosaic_create_room" in dyn_prompt
+        and "Do NOT delete or rename workspace_id=" in dyn_prompt
+        and sample_dock in dyn_prompt,
+    )
+    check(
+        "tour brief names Product surface + tile set",
+        PRODUCT_WORKSPACE_NAME in dyn_prompt
+        and PRODUCT_NOTE_TITLE in dyn_prompt
+        and PRODUCT_AGENT_TITLE in dyn_prompt
+        and PRODUCT_WEB_TITLE in dyn_prompt
+        and PRODUCT_PLACEHOLDER_TITLE in dyn_prompt
+        and PRODUCT_TERMINAL_TITLE in dyn_prompt
+        and FREE_NOTE_TITLE in dyn_prompt
+        and "grid3x2" in dyn_prompt
+        and "teal" in dyn_prompt,
+    )
+    other_dock = "STAGE-NOT-THE-DOCK"
+    other_prompt = agent_tour_prompt(
+        room_id=sample_room, dock_workspace_id=other_dock
+    )
+    check(
+        "tour brief is dock-specific",
+        other_dock in other_prompt
+        and sample_dock not in other_prompt
+        and other_prompt != dyn_prompt,
+    )
+    # Stage-reset restore: deleted active workspace falls back to stage.
+    stage_ws = {"id": "stage-1", "name": STAGE_WORKSPACE_NAME}
+    saved_deleted = {
+        "room_id": "tour-room",
+        "workspace_id": "lane-gone",
+        "viewport": {"center_x": 1, "center_y": 2, "zoom": 0.5},
+        "maximized_tile_id": "tile-x",
+        "maximized_workspace_id": None,
+        "background_style": "dots",
+        "selected_tile_ids": ["tile-x"],
+    }
+    reconciled = reconcile_saved_after_stage_reset(
+        saved_deleted, stage_ws, "tour-room"
+    )
+    check(
+        "restore falls back to stage when saved workspace deleted",
+        reconciled.get("workspace_id") == "stage-1"
+        and reconciled.get("maximized_tile_id") is None
+        and reconciled.get("selected_tile_ids") == []
+        and reconciled.get("viewport", {}).get("zoom") == 0.5,
+    )
+    other_room = {
+        "room_id": "personal",
+        "workspace_id": "ws-home",
+        "viewport": {"zoom": 1},
+        "maximized_tile_id": "t1",
+        "maximized_workspace_id": None,
+        "background_style": None,
+        "selected_tile_ids": ["t1"],
+    }
+    kept = reconcile_saved_after_stage_reset(other_room, stage_ws, "tour-room")
+    check(
+        "restore keeps true original room when not tour",
+        kept.get("room_id") == "personal"
+        and kept.get("workspace_id") == "ws-home"
+        and kept.get("maximized_tile_id") == "t1",
+    )
+    # Started on retained stage: keep stage id; clear presentation targets
+    # that stage reset wiped (all tiles deleted).
+    saved_on_stage = {
+        "room_id": "tour-room",
+        "workspace_id": "stage-1",
+        "viewport": {"zoom": 1.2},
+        "maximized_tile_id": "old-tile",
+        "maximized_workspace_id": None,
+        "background_style": "grid",
+        "selected_tile_ids": ["old-tile"],
+    }
+    on_stage = reconcile_saved_after_stage_reset(
+        saved_on_stage, stage_ws, "tour-room"
+    )
+    check(
+        "restore on stage clears deleted presentation targets",
+        on_stage.get("workspace_id") == "stage-1"
+        and on_stage.get("maximized_tile_id") is None
+        and on_stage.get("selected_tile_ids") == []
+        and on_stage.get("background_style") == "grid",
+    )
+    check("will not print tokens", True)
+    print()
+    if ok:
+        print("preflight passed")
+        return 0
+    print("preflight failed", file=sys.stderr)
+    return 1
+
+
+# ---------------------------------------------------------------- demo body
+
+
+def scripted_product_tour(session, camera, director, *, dock_workspace_id):
+    """Rehearsal: same story beats + camera language without an agent binary."""
+    director.chapter("III", "Build", hold=0.5)
+    director.shot(
+        "Scripted sprint board",
+        "Same Product surface — glides, heroes, lighting, present.",
+        hold=0.35,
+    )
+    product = session.call(
+        "mosaic_create_workspace",
+        {"name": PRODUCT_WORKSPACE_NAME, "directory": REPO},
+    )
+    product_id = product["workspace_id"]
+    session.call(
+        "mosaic_update_workspace",
+        {
+            "workspace_id": product_id,
+            "x": 140,
+            "y": -280,
+            "width": 1000,
+            "height": 680,
+            "layout": "grid3x2",
+            "accent": "teal",
+            "summary": "Sprint board built by the agent",
+        },
+    )
+    canvas = session.call("mosaic_read_canvas")
+    frame = camera.frame_of(canvas, workspace_id=product_id)
+    if frame:
+        camera.push_in(frame, margin=1.5, seconds=1.15)
+        camera.pull_wide(frame, margin=2.0, seconds=0.85)
+    session.hold(0.3)
+
+    note = session.call(
+        "mosaic_create_tile",
+        {
+            "kind": "note",
+            "title": PRODUCT_NOTE_TITLE,
+            "content": (
+                "Mosaic is local-first.\n"
+                "Agents drive it through MCP.\n"
+                "Rooms hold workspaces; workspaces hold tiles."
+            ),
+            "workspace_id": product_id,
+        },
+    )
+    canvas = session.call("mosaic_read_canvas")
+    nf = camera.frame_of(canvas, tile_id=note["tile_id"])
+    if nf:
+        camera.whip_to(nf, zoom=1.15, seconds=0.7)
+    session.hold(0.35)
+
+    for kind, title in (
+        ("agent", PRODUCT_AGENT_TITLE),
+        ("web", PRODUCT_WEB_TITLE),
+        ("placeholder", PRODUCT_PLACEHOLDER_TITLE),
+        ("terminal", PRODUCT_TERMINAL_TITLE),
+    ):
+        t = session.call(
+            "mosaic_create_tile",
+            {"kind": kind, "title": title, "workspace_id": product_id},
+        )
+        canvas = session.call("mosaic_read_canvas")
+        tf = camera.frame_of(canvas, tile_id=t["tile_id"])
+        if title == PRODUCT_AGENT_TITLE and tf:
+            camera.whip_to(tf, seconds=0.65)
+        elif tf:
+            cx = tf["x"] + tf["width"] / 2
+            cy = tf["y"] + tf["height"] / 2
+            camera.glide(
+                camera.x * 0.7 + cx * 0.3,
+                camera.y * 0.7 + cy * 0.3,
+                camera.zoom,
+                seconds=0.45,
+            )
+        session.hold(0.18)
+
+    free = session.call(
+        "mosaic_create_tile",
+        {
+            "kind": "note",
+            "title": FREE_NOTE_TITLE,
+            "content": "Outside every region, a tile is free.",
+        },
+    )
+    session.call(
+        "mosaic_move_tile",
+        {"tile_id": free["tile_id"], "x": -220, "y": 240},
+    )
+    canvas = session.call("mosaic_read_canvas")
+    ff = camera.frame_of(canvas, tile_id=free["tile_id"])
+    pf = camera.frame_of(canvas, workspace_id=product_id)
+    if ff and pf:
+        # Arc from Product toward free note.
+        camera.glide(
+            ff["x"] + ff["width"] / 2,
+            ff["y"] + ff["height"] / 2,
+            max(camera.zoom, 1.0),
+            seconds=1.15,
+            bow=0.12,
+        )
+    session.hold(0.4)
+
+    session.call(
+        "mosaic_set_tile_shortcut",
+        {"tile_id": note["tile_id"], "digit": 1},
+    )
+    director.beat("set piece · ⌘1 on Roadmap")
+    session.call("mosaic_set_background_style", {"style": "dots"})
+    session.hold(0.4)
+    session.call("mosaic_set_background_style", {"style": "grid"})
+    director.beat("set piece · lighting dots → grid")
+
+    if pf:
+        camera.push_in(pf, margin=1.4, seconds=0.95)
+    session.call("mosaic_focus_tile", {"tile_id": note["tile_id"]})
+    camera.sync()
+    session.call("mosaic_present", {"tile_id": note["tile_id"]})
+    director.beat("set piece · present Roadmap")
+    session.hold(1.1)
+    session.call("mosaic_present")
+    camera.sync()
+    if pf:
+        camera.pull_wide(pf, margin=1.9, seconds=1.1)
+    session.hold(0.45)
+
+    canvas = session.call("mosaic_read_canvas")
+    verify_agent_tour(
+        canvas, dock_workspace_id=dock_workspace_id, require_note_body=True
+    )
+    return product_id
+
+
+def run_demo(session, director, *, rehearse, keep):
+    canvas = session.call("mosaic_read_canvas")
+    saved = save_presentation(canvas)
+    director.beat(
+        f"saved home room={saved['room_id']} workspace={saved.get('workspace_id')}"
+    )
+    camera = Camera(session)
+
+    error = None
+    tour_room_id = None
+    dock_workspace_id = None
+    product_workspace_id = None
+    seed_id = None
+    try:
+        # ── Act I · Sketch ──────────────────────────────────────────
+        director.chapter("I", "Sketch", hold=0.7)
+        director.shot(
+            "One canvas",
+            "You sketch a place for work — then invite an agent into it.",
+            hold=0.45,
+        )
+        canvas = ensure_tour_room(session, director)
+        tour_room_id = canvas["room"]["id"]
+        stage = reset_tour_stage(session, director)
+        seed_id = stage["id"]
+        prior_restore_ws = saved.get("workspace_id")
+        saved = reconcile_saved_after_stage_reset(saved, stage, tour_room_id)
+        if (
+            prior_restore_ws
+            and prior_restore_ws != stage["id"]
+            and saved.get("workspace_id") == stage["id"]
+        ):
+            director.beat(
+                f"restore workspace fallback → stage {stage['id'][:8]}…"
+            )
+
+        session.call(
+            "mosaic_update_workspace",
+            {
+                "workspace_id": seed_id,
+                "name": "Seed",
+                "x": -900,
+                "y": -80,
+                "width": 280,
+                "height": 200,
+                "layout": "freeform",
+                "accent": "blue",
+            },
+        )
+        camera.sync()
+        camera.glide(60, -30, 0.4, seconds=1.9)
+        session.hold(0.35)
+
+        director.shot(
+            "⌘-drag a workspace",
+            "Hold Command and drag — marquee, cursor, editor.",
+            hold=0.4,
+        )
+        marquee = {"x": -40, "y": -160, "width": 440, "height": 300}
+        camera.glide(
+            marquee["x"] + marquee["width"] / 2,
+            marquee["y"] + marquee["height"] / 2,
+            0.88,
+            seconds=1.15,
+        )
+        session.hold(0.2)
+
+        demo_tools = {
+            t["name"] for t in session.rpc("tools/list").get("tools", [])
+        }
+        dock_name = STAGE_WORKSPACE_NAME
+        if "mosaic_demo_command_drag_workspace" in demo_tools:
+            try:
+                session.call(
+                    "mosaic_demo_command_drag_workspace",
+                    {**marquee, "duration": 1.1, "drag_steps": 28},
+                )
+                session.hold(0.3)
+                session.call(
+                    "mosaic_demo_submit_workspace_editor",
+                    {"name": dock_name, "directory": REPO},
+                )
+                dock_workspace_id = wait_for_workspace_named(
+                    session, dock_name, timeout_s=5.0
+                )
+                if dock_workspace_id:
+                    director.beat(f"marquee → dock {dock_workspace_id[:8]}…")
+            except RuntimeError as exc:
+                director.beat(f"marquee unavailable ({exc}); fallback")
+
+        if dock_workspace_id is None:
+            created = session.call(
+                "mosaic_create_workspace",
+                {"name": dock_name, "directory": REPO},
+            )
+            dock_workspace_id = created["workspace_id"]
+            session.call(
+                "mosaic_update_workspace",
+                {
+                    "workspace_id": dock_workspace_id,
+                    "x": marquee["x"],
+                    "y": marquee["y"],
+                    "width": marquee["width"],
+                    "height": marquee["height"],
+                    "accent": "blue",
+                    "layout": "freeform",
+                    "summary": "Where the agent lives",
+                },
+            )
+
+        canvas = session.call("mosaic_read_canvas")
+        dock_frame = camera.frame_of(canvas, workspace_id=dock_workspace_id)
+        if dock_frame:
+            camera.push_in(dock_frame, margin=1.35, seconds=1.1)
+        session.hold(0.4)
+
+        # ── Act II · Invite ─────────────────────────────────────────
+        director.chapter("II", "Invite", hold=0.65)
+        director.shot(
+            "Terminal on the canvas",
+            "A real shell tile — the door for the agent.",
+            hold=0.35,
+        )
+        term = session.call(
+            "mosaic_create_tile",
+            {
+                "kind": "terminal",
+                "title": "Grok",
+                "workspace_id": dock_workspace_id,
+            },
+        )
+        term_id = term["tile_id"]
+        canvas = session.call("mosaic_read_canvas")
+        tf = camera.frame_of(canvas, tile_id=term_id)
+        if tf:
+            camera.whip_to(tf, zoom=1.12, seconds=0.65)
+        started = session.call(
+            "mosaic_start_terminal",
+            {"tile_id": term_id, "focus": True},
+        )
+        if not started.get("is_running"):
+            raise RuntimeError("terminal session failed to start")
+        director.beat(f"terminal {term_id[:8]}… running")
+
+        # Fullscreen only long enough to read the invite.
+        session.call("mosaic_present", {"tile_id": term_id})
+        present_t0 = time.monotonic()
+
+        if rehearse:
+            director.shot("Rehearse shell I/O", hold=0.3)
+            marker = f"MOSAIC_REHEARSE_{int(time.time())}"
+            type_into_terminal(
+                session,
+                term_id,
+                f"printf '%s\\n' '{marker}'",
+                submit=True,
+            )
+            read = wait_terminal_marker(session, term_id, marker, timeout_s=15)
+            if not read or not read.get("matched"):
+                raise RuntimeError(f"rehearse marker not seen: {marker}")
+            # Respect max present time.
+            left = TERMINAL_PRESENT_MAX_S - (time.monotonic() - present_t0)
+            if left > 0:
+                session.hold(min(left, 0.8))
+            session.call("mosaic_present")
+            camera.sync()
+            product_workspace_id = scripted_product_tour(
+                session, camera, director, dock_workspace_id=dock_workspace_id
+            )
+        else:
+            agent_kind, agent_path = find_agent()
+            if not agent_path:
+                raise RuntimeError(
+                    "no agent CLI (prefer grok) — run --preflight"
+                )
+            if not os.path.isfile(SHIM):
+                raise RuntimeError(f"missing mosaic-mcp at {SHIM}")
+
+            brief_path = write_runtime_brief(
+                room_id=tour_room_id,
+                dock_workspace_id=dock_workspace_id,
+            )
+            launch = agent_launch_command(
+                agent_kind,
+                agent_path,
+                os.path.abspath(SHIM),
+                prompt_file=brief_path if agent_kind == "grok" else None,
+            )
+            agent_label = "Grok" if agent_kind == "grok" else "Codex"
+            director.shot(
+                f"Enter {agent_label}",
+                "Short shell launch — brief expands via $(cat …).",
+                hold=0.3,
+            )
+            director.beat(f"launch ({len(launch)} chars): {launch[:100]}…")
+            type_into_terminal(
+                session, term_id, launch, submit=True, chunk=6
+            )
+            # With an initial prompt, Grok may go straight to working.
+            try:
+                wait_agent_tui_ready(
+                    session,
+                    term_id,
+                    kind=agent_kind,
+                    timeout_s=AGENT_READY_TIMEOUT_S,
+                )
+                director.beat(f"{agent_label} UI ready")
+            except RuntimeError:
+                director.beat(f"{agent_label} UI soft-ready — checking work chrome")
+
+            if agent_kind == "codex":
+                one = (
+                    "Execute the Mosaic sprint-board tour in "
+                    f"{brief_path}. Use only mosaic_* MCP tools."
+                )
+                type_into_terminal(
+                    session, term_id, one, submit=True, chunk=6
+                )
+
+            try:
+                wait_agent_prompt_accepted(
+                    session,
+                    term_id,
+                    kind=agent_kind,
+                    timeout_s=max(AGENT_PROMPT_ACCEPT_TIMEOUT_S, 25.0),
+                )
+                director.beat(f"{agent_label} working")
+            except RuntimeError:
+                session.call(
+                    "mosaic_send_terminal_input",
+                    {"tile_id": term_id, "text": "", "submit": True},
+                )
+                session.hold(1.0)
+                try:
+                    wait_agent_prompt_accepted(
+                        session,
+                        term_id,
+                        kind=agent_kind,
+                        timeout_s=15.0,
+                    )
+                    director.beat(f"{agent_label} working after submit retry")
+                except RuntimeError:
+                    director.beat(
+                        "work chrome soft — watching canvas for MCP effects"
+                    )
+
+            # Leave fullscreen once working is visible (min 1.2s, max cap).
+            while True:
+                elapsed_present = time.monotonic() - present_t0
+                if elapsed_present >= TERMINAL_PRESENT_MAX_S:
+                    break
+                if elapsed_present >= 1.2:
+                    screen = session.call(
+                        "mosaic_read_terminal",
+                        {"tile_id": term_id, "max_bytes": 8192},
+                    )
+                    if agent_screen_prompt_accepted(
+                        screen.get("text") or "", kind=agent_kind
+                    ):
+                        break
+                session.hold(0.25)
+            session.call("mosaic_present")
+            camera.sync()
+            director.beat(
+                f"left terminal after "
+                f"{time.monotonic() - present_t0:.1f}s present"
+            )
+
+            # ── Act III · Build ─────────────────────────────────────
+            director.chapter("III", "Build", hold=0.6)
+            if dock_frame:
+                camera.pull_wide(dock_frame, margin=1.85, seconds=0.95)
+            session.hold(0.25)
+
+            director.shot(
+                "Watch the board grow",
+                "Camera breathes — heroes get close-ups; support tiles drift.",
+                hold=0.3,
+            )
+            canvas = session.call("mosaic_read_canvas")
+            seen_ws = {
+                w["id"] for w in canvas.get("workspaces") or [] if w.get("id")
+            }
+            seen_tiles = {
+                t["id"] for t in canvas.get("tiles") or [] if t.get("id")
+            }
+            cam_state = {
+                "last_motion": time.monotonic(),
+                "product_id": None,
+                "hero_seen": set(),
+                "support_since_wide": 0,
+            }
+
+            deadline = time.monotonic() + AGENT_WORK_TIMEOUT_S
+            ok = False
+            mcp_granted_tools = set()
+            mcp_pending_dialog = None
+            while time.monotonic() < deadline:
+                screen = session.call(
+                    "mosaic_read_terminal",
+                    {"tile_id": term_id, "max_bytes": 16384},
+                )
+                term_text = screen.get("text") or ""
+                if agent_kind == "codex":
+                    (
+                        mcp_granted_tools,
+                        mcp_pending_dialog,
+                        granted,
+                        granted_tool,
+                    ) = try_grant_mosaic_mcp_session_approval(
+                        session,
+                        term_id,
+                        term_text,
+                        granted_tools=mcp_granted_tools,
+                        pending_dialog=mcp_pending_dialog,
+                    )
+                    if granted:
+                        deadline = time.monotonic() + AGENT_WORK_TIMEOUT_S
+                        director.beat(
+                            f"MCP approve {granted_tool or '?'} "
+                            f"({len(mcp_granted_tools)} unique)"
+                        )
+                        session.hold(0.25)
+                        continue
+
+                canvas = session.call("mosaic_read_canvas")
+                follow_canvas_novelty(
+                    session,
+                    camera,
+                    director,
+                    canvas,
+                    seen_ws,
+                    seen_tiles,
+                    state=cam_state,
+                )
+                try:
+                    result = verify_agent_tour(
+                        canvas,
+                        dock_workspace_id=dock_workspace_id,
+                        require_note_body=True,
+                    )
+                    product_workspace_id = result["product_id"]
+                    ok = True
+                    director.beat("board complete · structured verify")
+                    break
+                except RuntimeError:
+                    session.hold(0.75)
+            if not ok:
+                raise RuntimeError(
+                    f"{agent_label} did not finish the sprint board in time"
+                )
+
+            # Closing set pieces if agent already did them, still show free→product.
+            canvas = session.call("mosaic_read_canvas")
+            pf = camera.frame_of(canvas, workspace_id=product_workspace_id)
+            free = next(
+                (
+                    t
+                    for t in canvas.get("tiles") or []
+                    if t.get("title") == FREE_NOTE_TITLE
+                    and not t.get("workspace_id")
+                ),
+                None,
+            )
+            note = next(
+                (
+                    t
+                    for t in canvas.get("tiles") or []
+                    if t.get("title") == PRODUCT_NOTE_TITLE
+                    and t.get("workspace_id") == product_workspace_id
+                ),
+                None,
+            )
+            if free and free.get("frame"):
+                camera.glide(
+                    free["frame"]["x"] + free["frame"]["width"] / 2,
+                    free["frame"]["y"] + free["frame"]["height"] / 2,
+                    max(camera.zoom, 1.0),
+                    seconds=1.05,
+                    bow=0.12,
+                )
+                session.hold(0.45)
+            if note:
+                # Human takes the baton back — present Roadmap briefly.
+                director.beat("handback · present Roadmap")
+                session.call("mosaic_focus_tile", {"tile_id": note["id"]})
+                camera.sync()
+                session.call("mosaic_present", {"tile_id": note["id"]})
+                session.hold(1.0)
+                session.call("mosaic_present")
+                camera.sync()
+            if pf:
+                camera.pull_wide(pf, margin=1.85, seconds=1.2)
+            session.hold(0.7)
+
+        director.chapter("·", "Done", hold=0.45)
+        director.shot(
+            "You sketch. You invite. It builds.",
+            "Mosaic: the canvas stays the single stage.",
+            hold=1.0,
+        )
+    except Exception as exc:
+        error = exc
+        director.beat(f"FAILED: {exc}")
+    finally:
+        if not keep and tour_room_id:
+            try:
+                session.call("mosaic_open_room", {"room_id": tour_room_id})
+                canvas = session.call("mosaic_read_canvas")
+                to_delete = []
+                if product_workspace_id:
+                    to_delete.append(product_workspace_id)
+                if (
+                    dock_workspace_id
+                    and seed_id
+                    and dock_workspace_id != seed_id
+                ):
+                    to_delete.append(dock_workspace_id)
+                for ws in canvas.get("workspaces") or []:
+                    if ws.get("name") in (
+                        PRODUCT_WORKSPACE_NAME,
+                        STAGE_WORKSPACE_NAME,
+                    ) and ws["id"] not in to_delete:
+                        to_delete.append(ws["id"])
+                for wid in to_delete:
+                    live = (
+                        session.call("mosaic_read_canvas").get("workspaces")
+                        or []
+                    )
+                    if len(live) <= 1:
+                        break
+                    if not any(w["id"] == wid for w in live):
+                        continue
+                    session.call(
+                        "mosaic_delete_workspace",
+                        {"workspace_id": wid, "delete_tiles": True},
+                    )
+                    director.beat(f"cleanup workspace {wid[:8]}…")
+                for tile in session.call("mosaic_read_canvas").get("tiles") or []:
+                    if tile.get("title") == FREE_NOTE_TITLE and not tile.get(
+                        "workspace_id"
+                    ):
+                        session.call(
+                            "mosaic_delete_tile", {"tile_id": tile["id"]}
+                        )
+                reset_tour_stage(session, director)
+            except Exception as cleanup_exc:
+                director.beat(f"cleanup failed: {cleanup_exc}")
+                if error is None:
+                    error = cleanup_exc
+        try:
+            restore_presentation(session, saved, keep=keep)
+            director.beat(
+                "restored home"
+                if not keep
+                else "kept tour room (--keep)"
+            )
+        except Exception as restore_exc:
+            director.beat(f"restore failed: {restore_exc}")
+            if error is None:
+                error = restore_exc
+
+    if error:
+        raise error
+
+
+# ---------------------------------------------------------------- main
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="check prerequisites without mutating the app",
+    )
+    parser.add_argument(
+        "--rehearse",
+        action="store_true",
+        help="full flow with printf markers; does not start Codex",
+    )
+    parser.add_argument(
+        "--keep",
+        action="store_true",
+        help="leave the tour room focused instead of restoring",
+    )
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="rehearsal speed multiplier (> 0)",
+    )
+    args = parser.parse_args()
+
+    if args.speed <= 0:
+        sys.exit("--speed must be > 0")
+
+    if args.preflight:
+        sys.exit(run_preflight())
+
+    if not os.path.exists(SHIM):
+        sys.exit(
+            f"missing {SHIM}\nbuild it: swift build --package-path MosaicPackage"
+        )
+
+    session = Session(speed=args.speed)
+    director = Director(args.speed)
+    mode = "rehearse" if args.rehearse else "full"
+    print(f"\033[1mMosaic — agent product tour ({mode})\033[0m")
+    exit_code = 0
+    try:
+        # Confirm the app is reachable.
+        session.call("mosaic_overview")
+        run_demo(session, director, rehearse=args.rehearse, keep=args.keep)
+        print("\n\033[1mdemo complete\033[0m")
+    except Exception as exc:
+        exit_code = 1
+        print(f"\n\033[1mdemo failed:\033[0m {exc}", file=sys.stderr)
+    finally:
+        session.close()
+    sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

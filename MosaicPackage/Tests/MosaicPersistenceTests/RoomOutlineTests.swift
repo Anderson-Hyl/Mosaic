@@ -74,11 +74,10 @@ struct RoomOutlineTests {
     let outline = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Empty")
     let empty = try #require(outline.first?.workspaces.last)
 
-    let switched = try await RoomStore.activateWorkspace(
+    let snapshot = try await RoomStore.activateWorkspace(
       roomID: seeded.roomID,
       workspaceID: empty.id
     )
-    let snapshot = try #require(switched)
     #expect(snapshot.workspaceID == empty.id)
     #expect(
       snapshot.nodes.count == 4,
@@ -103,24 +102,30 @@ struct RoomOutlineTests {
       workspaceID: seeded.workspaceID
     )
 
-    #expect(back?.nodes.count == 4, "the room's canvas is unchanged either way")
+    #expect(back.nodes.count == 4, "the room's canvas is unchanged either way")
   }
 
   @Test
   func activatingAWorkspaceFromAnotherRoomIsRejected() async throws {
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
     let outline = try await RoomStore.createRoom(name: "Other")
-    let otherWorkspace = try #require(outline.last?.workspaces.first)
+    let other = try #require(outline.last)
+    let otherWorkspace = try #require(other.workspaces.first)
 
-    // The mismatch is reported as an issue, so it has to be caught here.
-    var result: RoomSnapshot?
-    await withKnownIssue {
-      result = try await RoomStore.activateWorkspace(
+    // Typed failure, not an optional nil + known issue: a workspace must not
+    // be activated under the wrong room.
+    await #expect(
+      throws: WorkspaceActivationError.workspaceNotInRoom(
+        workspaceID: otherWorkspace.id,
+        roomID: seeded.roomID,
+        actualRoomID: other.id
+      )
+    ) {
+      _ = try await RoomStore.activateWorkspace(
         roomID: seeded.roomID,
         workspaceID: otherWorkspace.id
       )
     }
-    #expect(result == nil, "a workspace must not be activated under the wrong room")
   }
 
   @Test

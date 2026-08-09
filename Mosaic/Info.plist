@@ -26,5 +26,7 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Mosaic shows a window you choose inside a tile on your canvas.</string>
 </dict>
 </plist>

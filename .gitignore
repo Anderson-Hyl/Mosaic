@@ -1,5 +1,7 @@
 .DS_Store
 .agent/
+.grok/
+__pycache__/
 .build/
 .swiftpm/
 xcuserdata/

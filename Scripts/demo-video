@@ -1,0 +1,1247 @@
+#!/usr/bin/env python3
+"""Drive Mosaic through a scripted product demo, for screen recording.
+
+Everything here goes through the app's MCP surface — the same tools an agent
+uses — so the recording is not a mockup: it is the product operating itself.
+
+    Scripts/demo-video --list          # the shot list, with running times
+    Scripts/demo-video                 # record-ready: full run
+    Scripts/demo-video --chapter 4     # re-shoot one chapter (prepares its stage)
+    Scripts/demo-video --speed 2       # rehearse at double speed
+    Scripts/demo-video --keep          # leave the demo room behind afterwards
+    Scripts/demo-video --smoke         # exercise every MCP tool (app must be running)
+
+The camera is the trick. `mosaic_set_camera` sets the viewport outright, so
+sending one call per frame with an eased interpolation turns it into a moving
+camera: pushes, pull-backs, whip-pans and arcs. Cuts are used deliberately —
+straight to a new framing — so the motion means something when it happens.
+Interpolation frames pass settled=false so they do not thrash the room's
+saved camera; the final frame of each cut or glide settles and persists.
+"""
+
+import argparse
+import itertools
+import json
+import math
+import os
+import select
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHIM = os.path.join(REPO, "MosaicPackage/.build/debug/mosaic-mcp")
+FPS = 30.0
+REQUEST_TIMEOUT = 30.0
+PROCESS_STOP_TIMEOUT = 2.0
+
+# Mosaic clamps the viewport; staying inside it keeps moves predictable.
+MIN_ZOOM, MAX_ZOOM = 0.15, 4.0
+
+
+# ---------------------------------------------------------------- transport
+
+
+class Session:
+    """One MCP conversation with the running app, over the stdio shim."""
+
+    def __init__(self, speed=1.0, request_timeout=REQUEST_TIMEOUT):
+        if not os.path.exists(SHIM):
+            sys.exit(f"missing {SHIM}\nbuild it: swift build --package-path MosaicPackage")
+        if speed <= 0:
+            raise ValueError("speed must be > 0")
+        self.speed = speed
+        self.request_timeout = request_timeout
+        self.proc = subprocess.Popen(
+            [SHIM],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.ids = itertools.count(1)
+        self.rpc(
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "demo-video", "version": "1"},
+            },
+        )
+        # Required by the MCP lifecycle; without it some peers stall tools/list.
+        self.notify("notifications/initialized")
+
+    def notify(self, method, params=None):
+        """Send a JSON-RPC notification (no id, no response expected)."""
+        payload = {
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params if params is not None else {},
+        }
+        self._write(payload)
+
+    def rpc(self, method, params=None):
+        """Send a JSON-RPC request and return its result, or raise."""
+        mid = next(self.ids)
+        payload = {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "method": method,
+            "params": params if params is not None else {},
+        }
+        self._write(payload)
+        return self._read_result(mid, method)
+
+    def _write(self, payload):
+        if self.proc.stdin is None:
+            raise RuntimeError("Mosaic MCP stdin is closed")
+        line = (json.dumps(payload) + "\n").encode()
+        try:
+            self.proc.stdin.write(line)
+            self.proc.stdin.flush()
+        except BrokenPipeError as exc:
+            raise RuntimeError(
+                "Mosaic closed the connection while writing — is the app still running?"
+            ) from exc
+
+    def _read_result(self, mid, method):
+        deadline = time.monotonic() + self.request_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    f"timed out after {self.request_timeout:.0f}s waiting for {method} (id={mid})"
+                )
+            if self.proc.stdout is None:
+                raise RuntimeError("Mosaic MCP stdout is closed")
+            ready, _, _ = select.select([self.proc.stdout], [], [], remaining)
+            if not ready:
+                raise RuntimeError(
+                    f"timed out after {self.request_timeout:.0f}s waiting for {method} (id={mid})"
+                )
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(
+                    "Mosaic closed the connection — is the app still running?"
+                )
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"invalid JSON from Mosaic while waiting for {method}: {line!r}"
+                ) from exc
+            if message.get("id") != mid:
+                # Unsolicited notifications or out-of-order traffic — keep reading.
+                continue
+            if "error" in message:
+                err = message["error"]
+                if isinstance(err, dict):
+                    code = err.get("code", "?")
+                    text = err.get("message", err)
+                    raise RuntimeError(f"JSON-RPC error on {method} ({code}): {text}")
+                raise RuntimeError(f"JSON-RPC error on {method}: {err}")
+            if "result" not in message:
+                raise RuntimeError(
+                    f"missing result for {method} (id={mid}): {message!r}"
+                )
+            return message["result"]
+
+    def call(self, tool, args=None):
+        result = self.rpc("tools/call", {"name": tool, "arguments": args or {}})
+        if not isinstance(result, dict):
+            raise RuntimeError(f"{tool}: invalid result (expected object): {result!r}")
+        if result.get("isError"):
+            content = result.get("content") or []
+            text = ""
+            if content and isinstance(content[0], dict):
+                text = content[0].get("text", "")
+            raise RuntimeError(f"{tool}: {text or result!r}")
+        if "structuredContent" in result and result["structuredContent"] is not None:
+            return result["structuredContent"]
+        content = result.get("content")
+        if not content or not isinstance(content, list):
+            raise RuntimeError(f"{tool}: missing content in result: {result!r}")
+        first = content[0]
+        if not isinstance(first, dict) or "text" not in first:
+            raise RuntimeError(f"{tool}: missing text content in result: {result!r}")
+        try:
+            return json.loads(first["text"])
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"{tool}: result text is not JSON: {first['text']!r}"
+            ) from exc
+
+    def hold(self, seconds):
+        """A beat. Every pause in the film goes through here, so --speed works."""
+        if seconds > 0:
+            time.sleep(seconds / self.speed)
+
+    def close(self):
+        """Close stdin, wait briefly, then terminate / kill if necessary."""
+        try:
+            if self.proc.stdin and not self.proc.stdin.closed:
+                self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=PROCESS_STOP_TIMEOUT)
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------------ easing
+
+
+def ease_in_out(t):
+    """Slow out, fast through, slow in — the default for a camera that means it."""
+    return 4 * t * t * t if t < 0.5 else 1 - pow(-2 * t + 2, 3) / 2
+
+
+def ease_out(t):
+    """Fast off the mark, settling gently. For reactions and small corrections."""
+    return 1 - pow(1 - t, 4)
+
+
+def ease_in(t):
+    """Creeps, then leaves. For a push that hands off to a cut."""
+    return t * t * t
+
+
+# ------------------------------------------------------------------- camera
+
+
+class Camera:
+    """A moving viewport built out of `mosaic_set_camera` calls."""
+
+    def __init__(self, session):
+        self.session = session
+        view = session.call("mosaic_read_canvas")["viewport"]
+        self.x, self.y, self.zoom = view["center_x"], view["center_y"], view["zoom"]
+
+    def _apply(self, x, y, zoom, settled=True):
+        self.x, self.y, self.zoom = x, y, max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        self.session.call(
+            "mosaic_set_camera",
+            {
+                "center_x": self.x,
+                "center_y": self.y,
+                "zoom": self.zoom,
+                "settled": settled,
+            },
+        )
+
+    def sync(self):
+        """Re-read after a tool moved the camera for us (focus_*, create_*)."""
+        view = self.session.call("mosaic_read_canvas")["viewport"]
+        self.x, self.y, self.zoom = view["center_x"], view["center_y"], view["zoom"]
+
+    def cut_to(self, x=None, y=None, zoom=None):
+        """A hard cut. Use it between chapters — motion should not be constant."""
+        self._apply(
+            self.x if x is None else x,
+            self.y if y is None else y,
+            self.zoom if zoom is None else zoom,
+            settled=True,
+        )
+
+    def glide(self, x=None, y=None, zoom=None, seconds=1.6, easing=ease_in_out, bow=0.0):
+        """Interpolate to a new framing, one call per frame.
+
+        `bow` bends the path sideways, which reads as an arc around the subject
+        rather than a slide across it — worth it when the start and end are far
+        apart and a straight line would look like a scroll.
+        """
+        x0, y0, z0 = self.x, self.y, self.zoom
+        x1 = x0 if x is None else x
+        y1 = y0 if y is None else y
+        z1 = z0 if zoom is None else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        # Perpendicular to the travel, so the bow is always sideways.
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy) or 1.0
+        px, py = -dy / length, dx / length
+
+        # Paced against the clock, not against a frame count: every frame is a
+        # round-trip to the app, and a fixed sleep-per-frame made a "2.6s" move
+        # take fifteen. Sampling the easing by elapsed time keeps the move the
+        # length it was written as, at whatever frame rate the link sustains.
+        duration = seconds / self.session.speed
+        started = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - started
+            if elapsed >= duration:
+                break
+            t = easing(elapsed / duration)
+            # Zoom moves in log space: 0.5→1 should feel like 1→2.
+            zoom_now = z0 * pow(z1 / z0, t) if z0 > 0 and z1 > 0 else z1
+            swing = math.sin(math.pi * t) * bow * length
+            self._apply(
+                x0 + dx * t + px * swing,
+                y0 + dy * t + py * swing,
+                zoom_now,
+                settled=False,
+            )
+            # Only sleep if we are running ahead of the frame budget.
+            slack = (1.0 / FPS) - (time.monotonic() - started - elapsed)
+            if slack > 0:
+                time.sleep(slack)
+        self._apply(x1, y1, z1, settled=True)
+
+    def push_in(self, frame, margin=1.7, seconds=1.4, easing=ease_in_out):
+        """Frame one rectangle, filling the shot to `margin` of its size."""
+        cx = frame["x"] + frame["width"] / 2
+        cy = frame["y"] + frame["height"] / 2
+        # 1200×760 is a fair guess at the canvas viewport; the zoom clamp and
+        # the eye both forgive a wide margin here.
+        zoom = min(1200 / (frame["width"] * margin), 760 / (frame["height"] * margin))
+        self.glide(cx, cy, zoom, seconds=seconds, easing=easing)
+
+    def whip_to(self, frame, zoom=None, seconds=0.55):
+        """Fast pan with a hard stop — cuts the dead time between two subjects."""
+        cx = frame["x"] + frame["width"] / 2
+        cy = frame["y"] + frame["height"] / 2
+        self.glide(cx, cy, zoom, seconds=seconds, easing=ease_out)
+
+    def drift(self, dx=0.0, dy=0.0, dzoom=1.0, seconds=3.0):
+        """Barely-moving push, to keep a held shot from going dead."""
+        self.glide(
+            self.x + dx, self.y + dy, self.zoom * dzoom, seconds=seconds, easing=ease_in
+        )
+
+
+# ------------------------------------------------------------------ narration
+
+
+class Director:
+    """Prints the running order as it happens — usable as a voice-over script."""
+
+    def __init__(self, speed):
+        self.started = time.monotonic()
+        self.speed = speed
+
+    def chapter(self, number, title):
+        print(f"\n\033[1m{self._stamp()}  {number}. {title}\033[0m", flush=True)
+
+    def beat(self, line):
+        print(f"  {self._stamp()}  {line}", flush=True)
+
+    def _stamp(self):
+        elapsed = time.monotonic() - self.started
+        return f"[{int(elapsed // 60):02d}:{elapsed % 60:04.1f}]"
+
+
+# -------------------------------------------------------------------- content
+
+WORKSPACE_W, WORKSPACE_H = 980, 660
+DEMO_ROOM = "Mosaic · Tour"
+SMOKE_ROOM = "Mosaic · Smoke"
+
+TILES = [
+    ("note", "Roadmap", "Ship the canvas\nWire the agent surface\nRecord the tour"),
+    ("terminal", "Build", ""),
+    ("note", "Notes", "A tile is a node on the room's one canvas."),
+    ("web", "Docs", ""),
+    ("agent", "Agent", ""),
+    ("placeholder", "Scratch", ""),
+]
+
+
+def same_directory(a, b):
+    """True when both paths resolve to the same directory on disk."""
+    if not a or not b:
+        return False
+    return os.path.realpath(os.path.expanduser(a)) == os.path.realpath(
+        os.path.expanduser(b)
+    )
+
+
+def restore_room(session, room_id, workspace_id=None):
+    """Switch back to a prior room (and preferred workspace when known)."""
+    if not room_id:
+        return
+    open_args = {"room_id": room_id}
+    if workspace_id:
+        open_args["workspace_id"] = workspace_id
+    restored = session.call("mosaic_open_room", open_args)
+    if restored.get("opened") is not True:
+        raise RuntimeError(f"failed to restore room {room_id}: {restored!r}")
+    canvas = session.call("mosaic_read_canvas")
+    if canvas["room"]["id"] != room_id:
+        raise RuntimeError(
+            f"restore left canvas on {canvas['room']['id']}, expected {room_id}"
+        )
+    if workspace_id and canvas.get("active_workspace_id") != workspace_id:
+        raise RuntimeError(
+            f"restore left active workspace {canvas.get('active_workspace_id')}, "
+            f"expected {workspace_id}"
+        )
+
+
+def build_stage(session, director):
+    """Open the room the tour happens in, so every take looks the same.
+
+    An earlier take's room is reused rather than replaced: nothing deletes a
+    room, in the app or on the agent surface, so minting one per take would
+    pile up empty rooms in the sidebar. Reuse only when the room is bound to
+    *this* repository — a same-named user room with another directory is left
+    alone (and the prior room is restored before refusing).
+    """
+    prior = session.call("mosaic_read_canvas")
+    prior_room = prior["room"]["id"]
+    prior_workspace = prior.get("active_workspace_id")
+
+    existing = next(
+        (
+            room
+            for room in session.call("mosaic_overview")["rooms"]
+            if room["name"] == DEMO_ROOM and room["workspaces"]
+        ),
+        None,
+    )
+    if existing:
+        session.call("mosaic_open_room", {"room_id": existing["id"]})
+        canvas = session.call("mosaic_read_canvas")
+        room_dir = canvas["room"].get("directory")
+        if not same_directory(room_dir, REPO):
+            # Do not clear or mutate the mismatched room — hand the canvas back.
+            restore_room(session, prior_room, prior_workspace)
+            raise RuntimeError(
+                f'refusing to clear room “{DEMO_ROOM}” — its directory is '
+                f"{room_dir!r}, not this repository ({REPO}). Rename that room "
+                "or point it at this repo before reusing the tour name."
+            )
+        director.beat("reusing the tour room")
+    else:
+        director.beat("creating a room for the tour")
+        session.call(
+            "mosaic_create_room",
+            {"name": DEMO_ROOM, "workspace_name": "Workspace", "directory": REPO},
+        )
+    return reset_stage(session)
+
+
+def reset_stage(session):
+    """Empty the tour room down to one workspace, and shape it for the tour.
+
+    One workspace always survives: opening a room means activating a workspace
+    in it, so a room emptied of every workspace cannot be opened again until
+    the app restarts and backfills one.
+    """
+    canvas = session.call("mosaic_read_canvas")
+    for tile in canvas["tiles"]:
+        session.call("mosaic_delete_tile", {"tile_id": tile["id"]})
+    for workspace in canvas["workspaces"][1:]:
+        session.call(
+            "mosaic_delete_workspace",
+            {"workspace_id": workspace["id"], "delete_tiles": True},
+        )
+    workspace = canvas["workspaces"][0]["id"]
+    session.call(
+        "mosaic_update_workspace",
+        {
+            "workspace_id": workspace,
+            "name": "Workspace",
+            "summary": "Every kind of tile, in one place",
+            "layout": "grid3x2",
+            "accent": "teal",
+            "x": -WORKSPACE_W / 2,
+            "y": -WORKSPACE_H / 2,
+            "width": WORKSPACE_W,
+            "height": WORKSPACE_H,
+        },
+    )
+    return workspace
+
+
+def seed_tour_tiles(session, workspace_id):
+    """Create the tour's tile set in order, without cinematic camera work."""
+    created = []
+    for kind, title, content in TILES:
+        tile = session.call(
+            "mosaic_create_tile",
+            {
+                "kind": kind,
+                "title": title,
+                "content": content,
+                "workspace_id": workspace_id,
+            },
+        )
+        created.append(tile)
+    return created
+
+
+def prepare_chapter_state(session, director, chapter):
+    """Deterministic stage for --chapter N (does not require a prior --keep)."""
+    workspace = build_stage(session, director)
+    state = {"workspace": workspace, "tiles": []}
+    # Chapter 1 only needs the empty room. Chapter 2 creates tiles as part of
+    # the shot. Chapters 3–8 need the tile set already in place, in TILES order.
+    if chapter >= 3:
+        director.beat(f"preparing tiles for chapter {chapter}")
+        state["tiles"] = seed_tour_tiles(session, workspace)
+    return state
+
+
+def teardown(session, home_room_id):
+    """Empty the set and go back to the room the tour interrupted.
+
+    The room itself stays: nothing deletes a room, in the app or on the agent
+    surface, so `Mosaic · Tour` remains in the sidebar for the next take.
+    """
+    canvas = session.call("mosaic_read_canvas")
+    if canvas["room"]["name"] == DEMO_ROOM:
+        reset_stage(session)
+    if not home_room_id:
+        # A previous take already left us in the tour room, so there is no
+        # "before" to return to; any real room beats an empty stage.
+        home_room_id = next(
+            (
+                room["id"]
+                for room in session.call("mosaic_overview")["rooms"]
+                if room["name"] != DEMO_ROOM
+            ),
+            None,
+        )
+    if home_room_id and home_room_id != canvas["room"]["id"]:
+        session.call("mosaic_open_room", {"room_id": home_room_id})
+
+
+# -------------------------------------------------------------------- chapters
+
+
+def chapter_1_the_room(session, camera, director, state):
+    """Open wide, then settle — establish that this is one infinite canvas."""
+    director.chapter(1, "One room, one canvas")
+    camera.cut_to(0, 0, 0.34)
+    session.hold(0.8)
+    director.beat("wide: the empty room")
+    camera.glide(0, 0, 0.62, seconds=2.6)
+    session.hold(0.5)
+
+    director.beat("a workspace is a rectangle on that canvas, bound to a folder")
+    region = _region(session, state["workspace"])
+    camera.push_in(region, margin=1.35, seconds=2.0)
+    session.hold(0.9)
+
+
+def chapter_2_tiles(session, camera, director, state):
+    """Each tile is created, then visited — the camera does the introducing."""
+    director.chapter(2, "Tiles of every kind")
+    created = []
+    for index, (kind, title, content) in enumerate(TILES):
+        tile = session.call(
+            "mosaic_create_tile",
+            {
+                "kind": kind,
+                "title": title,
+                "content": content,
+                "workspace_id": state["workspace"],
+            },
+        )
+        created.append(tile)
+        director.beat(f"create {kind} · {title}")
+        camera.sync()
+        # Alternate the move so six creations do not read as one mechanical loop.
+        if index % 3 == 0:
+            camera.push_in(tile["frame"], margin=2.1, seconds=0.9, easing=ease_out)
+        elif index % 3 == 1:
+            camera.whip_to(tile["frame"])
+        else:
+            camera.glide(
+                tile["frame"]["x"] + tile["frame"]["width"] / 2,
+                tile["frame"]["y"] + tile["frame"]["height"] / 2,
+                seconds=0.9,
+                bow=0.25,
+            )
+        session.hold(0.35)
+    state["tiles"] = created
+
+    director.beat("pull back: the arrangement is a grid the workspace owns")
+    camera.push_in(_region(session, state["workspace"]), margin=1.3, seconds=1.8)
+    session.hold(0.8)
+
+
+def chapter_3_content(session, camera, director, state):
+    """Typing is the one thing worth watching at close range."""
+    director.chapter(3, "A note is real text")
+    note = state["tiles"][0]
+    camera.push_in(note["frame"], margin=1.25, seconds=1.3)
+    session.hold(0.4)
+
+    lines = [
+        "Ship the canvas",
+        "Ship the canvas\nWire the agent surface",
+        "Ship the canvas\nWire the agent surface\nRecord the tour",
+        "Ship the canvas\nWire the agent surface\nRecord the tour\n\nEverything here is MCP.",
+    ]
+    for body in lines:
+        session.call(
+            "mosaic_update_tile", {"tile_id": note["tile_id"], "content": body}
+        )
+        session.hold(0.55)
+    director.beat("content persists — this is the tile, not an overlay")
+    camera.drift(dx=18, dzoom=1.06, seconds=2.0)
+    session.hold(0.5)
+
+
+def chapter_4_arrangement(session, camera, director, state):
+    """Layouts and region geometry: the workspace arranges what it holds."""
+    director.chapter(4, "The workspace arranges what it holds")
+    region = _region(session, state["workspace"])
+    camera.push_in(region, margin=1.45, seconds=1.4)
+
+    for layout in ["quadrants", "thirds", "grid2x3", "halves", "grid3x2"]:
+        director.beat(f"layout · {layout}")
+        session.call(
+            "mosaic_update_workspace",
+            {"workspace_id": state["workspace"], "layout": layout},
+        )
+        session.hold(0.75)
+
+    director.beat("recolor the title band")
+    for accent in ["orange", "pink", "green", "teal"]:
+        session.call(
+            "mosaic_update_workspace",
+            {"workspace_id": state["workspace"], "accent": accent},
+        )
+        session.hold(0.4)
+
+    director.beat("resize the region — the tiles inside come with it")
+    camera.glide(zoom=camera.zoom * 0.72, seconds=1.0)
+    for scale in [0.78, 0.62, 0.8, 1.0]:
+        session.call(
+            "mosaic_update_workspace",
+            {
+                "workspace_id": state["workspace"],
+                "width": WORKSPACE_W * scale,
+                "height": WORKSPACE_H * scale,
+            },
+        )
+        session.hold(0.6)
+    session.hold(0.6)
+
+
+def chapter_5_shortcuts(session, camera, director, state):
+    """⌘1–⌘9: the camera jump, shown as the camera jump it is."""
+    director.chapter(5, "⌘1–⌘9 jump the camera to a tile")
+    for index, tile in enumerate(state["tiles"][:5], start=1):
+        session.call(
+            "mosaic_set_tile_shortcut", {"tile_id": tile["tile_id"], "digit": index}
+        )
+        session.hold(0.22)
+    director.beat("assigned ⌘1–⌘5 — the badge sits right after each title")
+    camera.push_in(_region(session, state["workspace"]), margin=1.3, seconds=1.2)
+    session.hold(0.8)
+
+    # A tight framing makes the jumps read as jumps rather than small nudges.
+    camera.glide(zoom=1.25, seconds=0.9)
+    for index, tile in enumerate(state["tiles"][:5], start=1):
+        director.beat(f"⌘{index}")
+        session.call("mosaic_focus_tile", {"tile_id": tile["tile_id"]})
+        camera.sync()
+        session.hold(0.65)
+    session.hold(0.4)
+
+
+def chapter_6_fullscreen(session, camera, director, state):
+    """Fullscreen is a way of looking, not an edit — restore is exact."""
+    director.chapter(6, "Fill the window, and come back exactly")
+    before = (camera.x, camera.y, camera.zoom)
+
+    director.beat("the whole workspace, reprojected to fill the window")
+    session.call("mosaic_present", {"workspace_id": state["workspace"]})
+    session.hold(1.8)
+
+    director.beat("the chord still works up here — it maximizes instead of panning")
+    for tile in state["tiles"][:3]:
+        session.call("mosaic_focus_tile", {"tile_id": tile["tile_id"]})
+        session.hold(1.0)
+
+    director.beat("back to the canvas — nothing about the geometry changed")
+    session.call("mosaic_present")
+    camera.cut_to(*before)
+    session.hold(1.0)
+
+
+def chapter_7_history(session, camera, director, state):
+    """One undo history, shared between the user and the agent."""
+    director.chapter(7, "One history, shared")
+    region = _region(session, state["workspace"])
+    camera.push_in(region, margin=1.35, seconds=1.2)
+
+    doomed = state["tiles"][-1]
+    director.beat(f"delete · {doomed['title']}")
+    session.call("mosaic_delete_tile", {"tile_id": doomed["tile_id"]})
+    session.hold(1.4)  # let the undo card land
+
+    director.beat("⌘Z — the agent's edit and the user's are the same history")
+    session.call("mosaic_undo")
+    session.hold(1.2)
+
+    director.beat("and forward again")
+    session.call("mosaic_redo")
+    session.hold(0.9)
+    session.call("mosaic_undo")
+    session.hold(1.0)
+
+
+def chapter_8_canvas(session, camera, director, state):
+    """Free tiles, the background, and the closing wide shot."""
+    director.chapter(8, "Outside every region, a tile is free")
+    region = _region(session, state["workspace"])
+    free = session.call(
+        "mosaic_create_tile", {"kind": "note", "title": "Free tile", "content": "No workspace owns me."}
+    )
+    camera.sync()
+    camera.push_in(free["frame"], margin=2.4, seconds=1.2)
+    session.hold(0.6)
+
+    director.beat("drag it into the region and it belongs to the region")
+    session.call(
+        "mosaic_move_tile",
+        {
+            "tile_id": free["tile_id"],
+            "x": region["x"] + 40,
+            "y": region["y"] + 90,
+            "raise_to_front": True,
+        },
+    )
+    camera.glide(
+        region["x"] + region["width"] / 2,
+        region["y"] + region["height"] / 2,
+        zoom=0.9,
+        seconds=1.4,
+        bow=0.18,
+    )
+    session.hold(0.9)
+
+    director.beat("the canvas itself: grid, dots, blank")
+    for style in ["dots", "blank", "grid"]:
+        session.call("mosaic_set_background_style", {"style": style})
+        session.hold(0.8)
+
+    director.beat("pull back — one room, one canvas, everything on it")
+    camera.glide(0, 0, 0.30, seconds=3.2, easing=ease_in_out, bow=0.12)
+    session.hold(1.6)
+
+
+# Runtimes measured from a real pass, not estimated: camera moves cost as much
+# wall-clock as the pauses do.
+CHAPTERS = [
+    ("One room, one canvas", chapter_1_the_room, 27),
+    ("Tiles of every kind", chapter_2_tiles, 51),
+    ("A note is real text", chapter_3_content, 28),
+    ("The workspace arranges what it holds", chapter_4_arrangement, 31),
+    ("⌘1–⌘9 jump the camera", chapter_5_shortcuts, 29),
+    ("Fill the window, and come back", chapter_6_fullscreen, 8),
+    ("One history, shared", chapter_7_history, 12),
+    ("Free tiles, and the pull-back", chapter_8_canvas, 49),
+]
+
+
+def _region(session, workspace_id):
+    for workspace in session.call("mosaic_read_canvas")["workspaces"]:
+        if workspace["id"] == workspace_id:
+            return workspace["frame"]
+    raise RuntimeError("the demo workspace is gone")
+
+
+# ----------------------------------------------------------------------- smoke
+
+# Canonical surface — one entry per tool. Kept as a sequence so a duplicated
+# name cannot hide behind set semantics.
+SMOKE_TOOLS = (
+    "mosaic_overview",
+    "mosaic_read_canvas",
+    "mosaic_create_room",
+    "mosaic_open_room",
+    "mosaic_update_room",
+    "mosaic_create_workspace",
+    "mosaic_update_workspace",
+    "mosaic_delete_workspace",
+    "mosaic_focus_workspace",
+    "mosaic_create_tile",
+    "mosaic_update_tile",
+    "mosaic_move_tile",
+    "mosaic_delete_tile",
+    "mosaic_focus_tile",
+    "mosaic_set_tile_shortcut",
+    "mosaic_present",
+    "mosaic_select_tiles",
+    "mosaic_set_camera",
+    "mosaic_set_background_style",
+    "mosaic_undo",
+    "mosaic_redo",
+    "mosaic_start_terminal",
+    "mosaic_send_terminal_input",
+    "mosaic_read_terminal",
+)
+
+
+def _assert(condition, message):
+    if not condition:
+        raise RuntimeError(f"smoke assertion failed: {message}")
+
+
+def _tile(canvas, tile_id):
+    for tile in canvas["tiles"]:
+        if tile["id"] == tile_id:
+            return tile
+    return None
+
+
+def run_smoke(session, director):
+    """Exercise every MCP tool with read-backs; always restore the home room.
+
+    Skips cinematic waits. Every run invokes all 24 normal semantic tools,
+    including `mosaic_create_room` via a fresh open=false probe room (rooms
+    cannot be deleted — that residual is unavoidable). Deletable
+    tiles/workspaces are cleaned up on the working smoke room when possible.
+    DEBUG-only demo hooks are not part of this catalog.
+    """
+    _assert(
+        len(SMOKE_TOOLS) == 24 and len(set(SMOKE_TOOLS)) == 24,
+        "SMOKE_TOOLS must list each of the 24 tools exactly once",
+    )
+
+    director.beat("smoke: cataloguing tools")
+    listed = session.rpc("tools/list")
+    advertised = {t["name"] for t in listed.get("tools", [])}
+    missing_ads = set(SMOKE_TOOLS) - advertised
+    _assert(not missing_ads, f"tools/list missing {sorted(missing_ads)}")
+
+    home = session.call("mosaic_read_canvas")
+    home_room_id = home["room"]["id"]
+    home_workspace_id = home.get("active_workspace_id")
+    director.beat(f"smoke: home room {home_room_id}")
+
+    invoked = set()
+
+    def call(tool, args=None):
+        result = session.call(tool, args)
+        invoked.add(tool)
+        return result
+
+    smoke_error = None
+    try:
+        overview = call("mosaic_overview")
+        _assert("rooms" in overview and overview["rooms"], "overview lists rooms")
+
+        # Every smoke run must call create_room. Rooms cannot be deleted, so a
+        # fresh open=false probe is the honest residual; it is also the
+        # unloaded-room target for create_workspace.
+        probe = call(
+            "mosaic_create_room",
+            {
+                "name": f"Mosaic · Smoke Probe {time.time_ns()}",
+                "workspace_name": "Probe",
+                "directory": REPO,
+                "open": False,
+            },
+        )
+        _assert(probe.get("opened") is False, "probe create_room open=false")
+        probe_room_id = probe["room_id"]
+        _assert(
+            call("mosaic_read_canvas")["room"]["id"] == home_room_id,
+            "probe create_room did not steal the canvas",
+        )
+        director.beat(f"smoke: probe room {probe_room_id} (open=false)")
+
+        # Working room: reuse a prior smoke room bound to this repo when safe,
+        # otherwise create and open one. create_room was already exercised.
+        existing = next(
+            (
+                r
+                for r in overview["rooms"]
+                if r["name"] == SMOKE_ROOM and r["workspaces"]
+            ),
+            None,
+        )
+        if existing:
+            room_id = existing["id"]
+            # open_room is required every run; create_room open=true is not a substitute.
+            opened = call("mosaic_open_room", {"room_id": room_id})
+            _assert(opened.get("opened") is True, "open existing smoke room")
+            canvas = call("mosaic_read_canvas")
+            if not same_directory(canvas["room"].get("directory"), REPO):
+                raise RuntimeError(
+                    f'refusing to reuse “{SMOKE_ROOM}” — directory is '
+                    f'{canvas["room"].get("directory")!r}, not {REPO}'
+                )
+            for tile in list(canvas["tiles"]):
+                call("mosaic_delete_tile", {"tile_id": tile["id"]})
+            for workspace in canvas["workspaces"][1:]:
+                call(
+                    "mosaic_delete_workspace",
+                    {"workspace_id": workspace["id"], "delete_tiles": True},
+                )
+            workspace_id = canvas["workspaces"][0]["id"]
+            director.beat("smoke: reusing smoke room")
+        else:
+            # Second create_room (open) for a durable working stage. The probe
+            # already satisfied the "must call create_room" requirement.
+            created = call(
+                "mosaic_create_room",
+                {
+                    "name": SMOKE_ROOM,
+                    "workspace_name": "Smoke",
+                    "directory": REPO,
+                    "open": True,
+                },
+            )
+            _assert(created.get("opened") is True, "create_room opened the smoke room")
+            room_id = created["room_id"]
+            workspace_id = created["workspace_id"]
+            # Still call open_room so the tool is exercised even when create
+            # already switched the canvas (same-room focus is a valid open).
+            opened = call(
+                "mosaic_open_room",
+                {"room_id": room_id, "workspace_id": workspace_id},
+            )
+            _assert(opened.get("opened") is True, "open_room after create")
+            director.beat("smoke: created smoke room")
+
+        # Unloaded-room workspace: land on the per-run probe, not a reused scratch.
+        offscreen = call(
+            "mosaic_create_workspace",
+            {"name": "Offscreen", "room_id": probe_room_id},
+        )
+        _assert(offscreen.get("placed_on_canvas") is False, "unloaded create is unplaced")
+        _assert(offscreen.get("room_id") == probe_room_id, "offscreen room_id")
+
+        updated_room = call(
+            "mosaic_update_room", {"name": SMOKE_ROOM, "directory": REPO}
+        )
+        _assert(updated_room.get("name") == SMOKE_ROOM, "update_room name")
+        canvas = call("mosaic_read_canvas")
+        _assert(canvas["room"]["name"] == SMOKE_ROOM, "read_canvas name after update_room")
+        _assert(
+            same_directory(canvas["room"].get("directory"), REPO),
+            "read_canvas directory after update_room",
+        )
+
+        placed = call("mosaic_create_workspace", {"name": "Temp Region"})
+        _assert(placed.get("placed_on_canvas") is True, "loaded create is placed")
+        temp_ws = placed["workspace_id"]
+
+        shaped = call(
+            "mosaic_update_workspace",
+            {
+                "workspace_id": workspace_id,
+                "summary": "smoke",
+                "layout": "halves",
+                "accent": "teal",
+                "width": 640,
+                "height": 420,
+            },
+        )
+        _assert(shaped.get("layout") == "halves", "update_workspace layout")
+        canvas = call("mosaic_read_canvas")
+        region = next(w for w in canvas["workspaces"] if w["id"] == workspace_id)
+        _assert(region["layout"] == "halves", "read_canvas layout")
+        _assert(region["accent"] == "teal", "read_canvas accent")
+        _assert(region["summary"] == "smoke", "read_canvas summary")
+        _assert(region["frame"]["width"] == 640, "read_canvas workspace width")
+        _assert(region["frame"]["height"] == 420, "read_canvas workspace height")
+
+        focused = call("mosaic_focus_workspace", {"workspace_id": workspace_id})
+        _assert(focused.get("workspace_id") == workspace_id, "focus_workspace id")
+
+        note = call(
+            "mosaic_create_tile",
+            {
+                "kind": "note",
+                "title": "Smoke note",
+                "content": "hello",
+                "workspace_id": workspace_id,
+            },
+        )
+        tile_id = note["tile_id"]
+        _assert(note.get("kind") == "note", "create_tile kind")
+        origin_x = note["frame"]["x"]
+
+        updated = call(
+            "mosaic_update_tile",
+            {"tile_id": tile_id, "title": "Smoke note 2", "content": "hi"},
+        )
+        _assert(updated.get("tile_id") == tile_id, "update_tile id")
+        canvas = call("mosaic_read_canvas")
+        tile = _tile(canvas, tile_id)
+        _assert(tile is not None, "updated tile present")
+        _assert(tile["title"] == "Smoke note 2", "read_canvas title after update_tile")
+        _assert(tile["content"] == "hi", "read_canvas content after update_tile")
+
+        new_x = origin_x + 12
+        moved = call(
+            "mosaic_move_tile",
+            {"tile_id": tile_id, "x": new_x, "raise_to_front": True},
+        )
+        _assert(moved.get("tile_id") == tile_id, "move_tile id")
+        _assert(moved["frame"]["x"] == new_x, "move_tile reports new x")
+        canvas = call("mosaic_read_canvas")
+        tile = _tile(canvas, tile_id)
+        _assert(tile is not None and tile["frame"]["x"] == new_x, "read_canvas x after move")
+
+        shortcut = call(
+            "mosaic_set_tile_shortcut", {"tile_id": tile_id, "digit": 1}
+        )
+        _assert(shortcut.get("shortcut_digit") == 1, "set_tile_shortcut digit")
+        canvas = call("mosaic_read_canvas")
+        tile = _tile(canvas, tile_id)
+        _assert(tile is not None and tile.get("shortcut_digit") == 1, "read_canvas chord")
+
+        focus = call("mosaic_focus_tile", {"tile_id": tile_id})
+        _assert(focus.get("tile_id") == tile_id, "focus_tile id")
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            canvas["presentation"].get("focused_tile_id") == tile_id
+            or tile_id in (canvas["presentation"].get("selected_tile_ids") or []),
+            "focus_tile reflected in presentation",
+        )
+
+        selected = call("mosaic_select_tiles", {"tile_ids": [tile_id]})
+        _assert(selected.get("selected_tile_count") == 1, "select_tiles count")
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            canvas["presentation"]["selected_tile_ids"] == [tile_id],
+            "read_canvas selection",
+        )
+
+        transient = call(
+            "mosaic_set_camera",
+            {"center_x": 40, "center_y": -20, "zoom": 1.2, "settled": False},
+        )
+        _assert(transient.get("settled") is False, "transient settled flag")
+        _assert(transient.get("zoom") == 1.2, "transient zoom payload")
+        canvas = call("mosaic_read_canvas")
+        _assert(canvas["viewport"]["zoom"] == 1.2, "read_canvas zoom after transient")
+        _assert(canvas["viewport"]["center_x"] == 40, "read_canvas center_x transient")
+        _assert(canvas["viewport"]["center_y"] == -20, "read_canvas center_y transient")
+
+        settled = call(
+            "mosaic_set_camera",
+            {"center_x": 0, "center_y": 0, "zoom": 1.0, "settled": True},
+        )
+        _assert(settled.get("settled") is True, "settled flag")
+        canvas = call("mosaic_read_canvas")
+        _assert(canvas["viewport"]["zoom"] == 1.0, "read_canvas zoom after settled")
+        _assert(canvas["viewport"]["center_x"] == 0, "read_canvas center_x settled")
+
+        bg = call("mosaic_set_background_style", {"style": "dots"})
+        _assert(bg.get("style") == "dots", "set_background_style payload")
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            canvas["presentation"]["background_style"] == "dots",
+            "read_canvas background",
+        )
+
+        present = call("mosaic_present", {"tile_id": tile_id})
+        _assert(present.get("maximized_tile_id") == tile_id, "present payload")
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            canvas["presentation"]["maximized_tile_id"] == tile_id,
+            "read_canvas maximized tile",
+        )
+        call("mosaic_present")
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            canvas["presentation"]["maximized_tile_id"] is None,
+            "present() clears maximize",
+        )
+
+        call("mosaic_delete_tile", {"tile_id": tile_id})
+        canvas = call("mosaic_read_canvas")
+        _assert(_tile(canvas, tile_id) is None, "tile gone after delete")
+
+        call("mosaic_undo")
+        canvas = call("mosaic_read_canvas")
+        _assert(_tile(canvas, tile_id) is not None, "undo restored tile")
+
+        call("mosaic_redo")
+        canvas = call("mosaic_read_canvas")
+        _assert(_tile(canvas, tile_id) is None, "redo deleted tile again")
+
+        call(
+            "mosaic_delete_workspace",
+            {"workspace_id": temp_ws, "delete_tiles": True},
+        )
+        canvas = call("mosaic_read_canvas")
+        _assert(
+            all(w["id"] != temp_ws for w in canvas["workspaces"]),
+            "temp workspace deleted",
+        )
+
+        # Terminal runtime (3 tools). Harmless printf only — never Codex.
+        terminal = call(
+            "mosaic_create_tile",
+            {
+                "kind": "terminal",
+                "title": "Smoke shell",
+                "workspace_id": workspace_id,
+            },
+        )
+        term_id = terminal["tile_id"]
+        started = call("mosaic_start_terminal", {"tile_id": term_id, "focus": True})
+        _assert(started.get("is_running") is True, "start_terminal running")
+        _assert(started.get("ready_for_input") is True, "start_terminal ready")
+        marker = f"SMOKE_TERM_{time.time_ns()}"
+        sent = call(
+            "mosaic_send_terminal_input",
+            {
+                "tile_id": term_id,
+                "text": f"printf '%s\\n' '{marker}'",
+                "submit": True,
+            },
+        )
+        _assert(sent.get("submitted") is True, "send_terminal_input submitted")
+        _assert("text" not in sent, "send must not echo input")
+        # Poll a few times; shell output is not instantaneous.
+        matched = False
+        for _ in range(40):
+            read = call(
+                "mosaic_read_terminal",
+                {
+                    "tile_id": term_id,
+                    "max_bytes": 16384,
+                    "wait_for": marker,
+                    "timeout_ms": 250,
+                },
+            )
+            if read.get("matched"):
+                matched = True
+                break
+        _assert(matched, "read_terminal saw printf marker")
+        call("mosaic_delete_tile", {"tile_id": term_id})
+
+        missing_invoked = set(SMOKE_TOOLS) - invoked
+        _assert(
+            not missing_invoked,
+            f"smoke did not invoke every tool: missing {sorted(missing_invoked)}",
+        )
+        director.beat("smoke: all 24 tools exercised")
+    except Exception as exc:
+        smoke_error = exc
+    finally:
+        restore_error = None
+        try:
+            restore_room(session, home_room_id, home_workspace_id)
+            # open_room + read_canvas used by restore_room are not required to
+            # be in `invoked` — restore always runs, including on failure paths.
+            director.beat("smoke: home room restored")
+        except Exception as exc:
+            restore_error = exc
+            print(f"smoke restore failed: {exc}", file=sys.stderr)
+
+    if smoke_error and restore_error:
+        raise RuntimeError(
+            f"smoke failed: {smoke_error}; restore also failed: {restore_error}"
+        ) from restore_error
+    if restore_error:
+        raise RuntimeError(f"smoke restore failed: {restore_error}") from restore_error
+    if smoke_error:
+        raise smoke_error
+
+
+# ------------------------------------------------------------------------ main
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--list", action="store_true", help="print the shot list")
+    parser.add_argument(
+        "--chapter",
+        type=int,
+        help="run one chapter (1–8); prepares required tiles/order deterministically",
+    )
+    parser.add_argument("--speed", type=float, default=1.0, help="rehearsal speed (> 0)")
+    parser.add_argument("--keep", action="store_true", help="leave the demo room behind")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="exercise every MCP tool with read-backs (no cinematic waits)",
+    )
+    args = parser.parse_args()
+
+    # Always reject bad values, including when paired with --list.
+    if args.speed <= 0:
+        sys.exit("--speed must be > 0")
+    if args.chapter is not None and not (1 <= args.chapter <= len(CHAPTERS)):
+        sys.exit(f"--chapter must be 1…{len(CHAPTERS)}")
+
+    if args.list:
+        total = 0
+        print("Shot list — Mosaic tour\n")
+        for index, (title, _, seconds) in enumerate(CHAPTERS, start=1):
+            print(f"  {index}. {title:38} ~{seconds:>3}s")
+            total += seconds
+        print(f"\n  total ~{total // 60}m{total % 60:02d}s at --speed 1")
+        print("\n  Record at 1× and leave 3s of handles at each end.")
+        print("  Hide the sidebar (⌃⌘S) first; the tour is about the canvas.")
+        print("\n  Scripts/demo-video --smoke  # tool surface check (app running)")
+        return
+
+    session = Session(speed=args.speed)
+    director = Director(args.speed)
+    exit_code = 0
+    try:
+        if args.smoke:
+            print("\033[1mMosaic — MCP smoke\033[0m")
+            run_smoke(session, director)
+            print("\n\033[1msmoke passed\033[0m")
+            return
+
+        print("\033[1mMosaic — recording tour\033[0m  (every step is an MCP call)")
+
+        canvas = session.call("mosaic_read_canvas")
+        # Where the user was before the tour took the screen; we hand it back.
+        home_room_id = (
+            None if canvas["room"]["name"] == DEMO_ROOM else canvas["room"]["id"]
+        )
+
+        if args.chapter:
+            state = prepare_chapter_state(session, director, args.chapter)
+        else:
+            state = {"workspace": build_stage(session, director), "tiles": []}
+
+        camera = Camera(session)
+        session.hold(1.2)  # handles: start the screen recorder before this ends
+
+        try:
+            chapters = (
+                [CHAPTERS[args.chapter - 1]] if args.chapter else CHAPTERS
+            )
+            for title, run, _ in chapters:
+                run(session, camera, director, state)
+        except KeyboardInterrupt:
+            print("\n  cut.")
+        finally:
+            session.hold(1.5)
+            if not args.keep and not args.chapter:
+                director.beat("striking the set")
+                try:
+                    teardown(session, home_room_id)
+                except Exception as exc:
+                    print(f"teardown failed: {exc}", file=sys.stderr)
+                    exit_code = 1
+        print("\n\033[1mthat's a wrap\033[0m")
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        exit_code = 1
+    finally:
+        session.close()
+    if exit_code:
+        sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

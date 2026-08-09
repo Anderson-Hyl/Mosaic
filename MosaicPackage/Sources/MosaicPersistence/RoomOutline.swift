@@ -67,6 +67,17 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   }
 }
 
+/// Why `RoomStore.activateWorkspace` refused to load a canvas.
+///
+/// Typed so callers can distinguish a missing id from a room/workspace mismatch
+/// without treating `nil` as both "failed" and "not found". Runtime reporting
+/// stays at the AppFeature boundary via `withErrorReporting`.
+public enum WorkspaceActivationError: Error, Equatable, Sendable {
+  case missingRoom(UUID)
+  case missingWorkspace(UUID)
+  case workspaceNotInRoom(workspaceID: UUID, roomID: UUID, actualRoomID: UUID)
+}
+
 extension RoomStore {
   /// The whole Room → Workspace tree, with tile counts.
   public static func loadOutline() async throws -> [RoomOutline] {
@@ -78,25 +89,29 @@ extension RoomStore {
 
   /// Loads a specific workspace's canvas, and records it as the room's active
   /// one so the choice survives relaunch.
+  ///
+  /// - Throws: `WorkspaceActivationError` when the room or workspace is
+  ///   missing, or when the workspace belongs to a different room.
   public static func activateWorkspace(
     roomID: UUID,
     workspaceID: UUID
-  ) async throws -> RoomSnapshot? {
+  ) async throws -> RoomSnapshot {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
       guard var room = try Room.find(roomID).fetchOne(db) else {
-        reportIssue("Missing room \(roomID) while activating a workspace.")
-        return nil
+        throw WorkspaceActivationError.missingRoom(roomID)
       }
       guard let workspace = try Workspace.find(workspaceID).fetchOne(db) else {
-        reportIssue("Missing workspace \(workspaceID) while activating.")
-        return nil
+        throw WorkspaceActivationError.missingWorkspace(workspaceID)
       }
       guard workspace.roomID == roomID else {
-        reportIssue("Workspace \(workspaceID) does not belong to room \(roomID).")
-        return nil
+        throw WorkspaceActivationError.workspaceNotInRoom(
+          workspaceID: workspaceID,
+          roomID: roomID,
+          actualRoomID: workspace.roomID
+        )
       }
 
       room.activeWorkspaceID = workspaceID

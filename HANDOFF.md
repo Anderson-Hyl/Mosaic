@@ -7,6 +7,192 @@
 
 ---
 
+## Window stream spike (Grok, 2026-08-09) · other apps as tiles
+
+**Full write-up:** `Documentation/Mosaic · Window Stream Investigation.md`  
+**Runnable demo:** `Demos/WindowStreamDemo/` (`./run`)  
+**Source session:** Grok `019fe50b-3ecd-7153-9ec9-0c61bce57b72`  
+(“Beyond Terminal: Other Apps as Tiles Feasibility”)
+
+### Settled findings (do not re-investigate from zero)
+
+1. **True embed of arbitrary third-party windows is impossible** on public
+   macOS APIs. Terminal tiles work because they are **in-process** (PTY +
+   SwiftTerm + `TerminalSessionStore`), not because Terminal.app is nested.
+2. **ScreenCaptureKit can put another app’s pixels into a tile-like preview.**
+   Demo: single-window `SCStream` → IOSurface → `CALayer`, window list +
+   system picker, FPS/stats, Focus Source.
+3. **Click-through is a separate path** (`CGEvent` + live `CGWindow` bounds +
+   letterbox mapping in `InputForwarder`). Needs **Accessibility** as well as
+   Screen Recording. Feasible for left-click; drag/scroll/keyboard are worse.
+   Not the same product class as note/terminal input.
+4. **Signing/TCC landmines** are documented in the investigation doc — use
+   Xcode Automatic signing + team `J24ZKG6Q2X`, real `.app`, not ad-hoc TCC
+   roulette. Demo bundle id: `com.stareraadaspace.mosaic.wsdemo`.
+
+### Superseded by the integration below
+
+The spike's "not done" list (no `CanvasNodeKind`, no usage string, no product
+path) is closed. What is still open is the measurement work: `NOTES.md` is
+still empty, and the frame rates and concurrency cap in the shipped policy are
+guesses.
+
+---
+
+## Window stream integration (Claude, 2026-08-09) · the `windowStream` tile
+
+**Design and rationale:** the "已接入产品的形态" section of
+`Documentation/Mosaic · Window Stream Investigation.md`. Read that before
+changing any of this — every choice below has a reason recorded there.
+
+### What shipped
+
+A `windowStream` tile kind: create it empty, press **Pick a window** in its
+middle, pick a window from Mosaic's own picker, and the tile shows it live.
+Clicking the picture — or the title bar's leading button — brings the real app
+forward. That is the whole interaction: **no click-through**, and Mosaic never
+asks for Accessibility. The empty state follows Campus's tile; the title bar
+deliberately does not, so window tiles still look like Mosaic's other tiles.
+
+An unfocused tile keeps updating (15 fps at `.preview`, 30 at `.live`). It only
+freezes when zoomed down to `.thumbnail` or when it loses a slot to the
+concurrency cap — Campus appears to freeze whenever the tile is inactive.
+
+### Two silent stalls, found by measuring — do not reintroduce
+
+The first cut looked fine and was not: change focus away and back, and the tile
+froze forever while `status` still said `streaming` and no delegate error ever
+arrived. Both causes fail quietly, so both are worth knowing:
+
+1. **Never hand `updateConfiguration` the `SCStreamConfiguration` the stream is
+   already using.** Mutating that object and passing it back leaves the stream
+   alive but delivering nothing. Build a fresh, complete configuration.
+2. **Never hold a `CVPixelBuffer`.** A retained buffer never returns to the
+   capture pool and the stream starves, again silently. The freeze still is now
+   a `CGImage` copied every 1.5s (`stillRefreshInterval`), and `queueDepth` is
+   6, not 3.
+
+The diagnostic that found it is now part of the surface: every window tile in
+`mosaic_read_canvas` carries a monotonic `frame_count`. **Read it twice a second
+apart** — `fps` cannot tell a dead stream from a window that simply is not
+changing, because ScreenCaptureKit only sends frames on change (a static window
+legitimately sits at ~3 fps).
+
+Also: window listing uses `onScreenWindowsOnly: false`. A fullscreen window is
+on its own Space and reads as off-screen, so the on-screen list hides exactly
+the windows most worth watching. `WindowStreamSessionStore.isPickable` is what
+keeps that list clean — a window needs a title, or to be on screen.
+
+| Layer | File |
+| ----- | ---- |
+| Model | `MosaicCore/WindowStream.swift` |
+| Runtime | `MosaicCanvas/WindowStreamSessionStore.swift` |
+| Tile | `MosaicCanvas/WindowStreamNodeView.swift`, `TileActionButton.swift` |
+| Picker | `MosaicFeatures/WindowPickerViewController.swift` |
+| Agent | `MosaicFeatures/Agent/WindowRuntimeClient.swift` + 3 tools |
+
+Also: `NSScreenCaptureUsageDescription` in `project.yml`, and the MCP surface
+is now **27** semantic tools (was 24).
+
+### Three things worth knowing before you touch it
+
+1. **No `CGWindowID` is ever persisted.** The tile stores a
+   `WindowStreamBinding` (bundle id + app name + window title) as JSON in its
+   existing `content` column — no schema change. Re-resolution rules live in
+   `WindowStreamCatalog.resolve` and are tested.
+2. **The lifetime rule is the opposite of `TerminalSessionStore`'s.** A shell
+   must survive culling; a stream must not. Leaving the viewport stops the
+   capture and freezes the tile on its last frame.
+3. **`WindowStreamPolicy`'s numbers are unmeasured.** 6 fps at preview, 30 at
+   live, 4 concurrent streams. Filling `Demos/WindowStreamDemo/NOTES.md` is
+   what should replace them.
+
+### Not done
+
+- `Demos/WindowStreamDemo/NOTES.md` still empty — the cost numbers behind the
+  policy are still guesses
+- A source window resized mid-stream letterboxes rather than reopening the
+  stream at the new size
+- No multi-display regression pass
+- Not visually verified by the author: screenshot access was declined, so the
+  tile's layout has only been reasoned about and unit-tested, not seen
+
+---
+
+## Demo / product optimization (Grok, 2026-08-09) · canvas animation, terminal runtime MCP, Codex demo
+
+Continues reliability hardening. Still uncommitted; preserve in-tree work and
+the untracked `Scripts/demo-video` + new `Scripts/demo-terminal-codex`.
+
+### 1) Snapshot-driven canvas animation
+- Pure `SceneDiff` (`MosaicCanvas`) over node/workspace geometry.
+- `InfiniteCanvasNSView.apply` animates model inserts (fade/scale), removes
+  (departing fade), and retained frame moves (~0.22s ease-in-out). Layout
+  updates animate every moved tile. Workspace plate insert/delete/frame uses a
+  short `regionLayer` CATransition crossfade — not a keyed layer graph.
+- **Never** animates: interactive pan/drag/resize/marquee, `forceViewport` /
+  full scene replace (room load), fullscreen enter/exit, reduced-motion,
+  culling attach/detach, viewport-only frames. Store echo after a local
+  geometry gesture produces an empty diff. Final model geometry stays exact.
+  `sceneAnimationDuration` is injectable (0 for tests).
+
+### 2) Terminal runtime MCP (24 normal semantic tools)
+- `TerminalSessionStore`: `startOrReuse`, `sendInput` (≤16KiB, optional CR),
+  `readScreen` (visible active screen via `getLine`/`translateToString`, default
+  ≤16KiB / hard max 64KiB, UTF-8-safe tail). No SQLite/TCA byte stream.
+- `TerminalRuntimeClient` in MosaicFeatures: `.live(store)` + `.unavailable`.
+- Root wires the same `terminalSessions` into `MosaicAgentServer`.
+- Tools: `mosaic_start_terminal`, `mosaic_send_terminal_input`,
+  `mosaic_read_terminal`. `ready_for_input` = session exists + process running
+  (not prompt detection). Send never echoes input. Delete tile / delete
+  workspace(`delete_tiles=true`) close matching runtimes (MCP path only).
+- DEBUG-only (not in the 24): `mosaic_demo_command_drag_workspace`,
+  `mosaic_demo_submit_workspace_editor` for visible marquee demos.
+
+### 3) `Scripts/demo-terminal-codex`
+- `--preflight`, `--rehearse` (printf only; no Codex), `--keep`, `--speed`, full run.
+- Codex launch uses per-process overrides only:
+  `codex --no-alt-screen -C <repo> -s read-only -a never -c 'mcp_servers.mosaic.command=…' -c 'mcp_servers.mosaic.args=[]'`.
+  Never rewrites `~/.codex/config.toml`, never prints tokens.
+- `Scripts/demo-video --smoke` catalog is now **24** tools (includes terminal trio).
+
+---
+
+## Reliability hardening (Grok, 2026-08-09) · async contracts, transient camera, demo-video, typed activation
+
+Hardening slice on top of the (then) 21-tool agent surface. Uncommitted in the
+working tree (plus the untracked `Scripts/demo-video`). Do not treat a false
+tool success as possible for room/workspace completion any more.
+
+- **Async completion contracts** (`MosaicAgentServer`):
+  - `mosaic_create_room` always waits for the room + workspace in the outline;
+    with `open=true` also waits for `roomID`, `activeWorkspaceID`, and a placed
+    workspace on the canvas. Timeout throws `MCPToolFailure` — never a false
+    success.
+  - `mosaic_open_room` waits for room + target workspace focus (including
+    same-room workspace switches). Timeout is in-band.
+  - `mosaic_create_workspace` waits on the canvas when the room is loaded, and
+    on that room's outline when it is not (no three-second wait for an
+    impossible placement). `placed_on_canvas` matches the path taken.
+- **Transient camera**: `mosaic_set_camera` takes optional `settled` (default
+  true). `settled=false` → `CanvasFeature.viewportMoved` (in-memory only);
+  `settled=true` → existing `viewportSettled` + `persistCanvasEffect`. Demo
+  interpolation frames use false; final cut/glide frames use true.
+- **`Scripts/demo-video`**: hardened transport (`notifications/initialized`,
+  JSON-RPC errors, bounded request timeout, robust `close()`), argument
+  validation, safe reuse of “Mosaic · Tour” only when its directory is this
+  repo, visible teardown failures, deterministic `--chapter` prep, and
+  `--smoke` (all 21 tools + restore home). Python stdlib only; do not run
+  live `--smoke` against a personal DB from an agent session without asking.
+- **Typed workspace activation**: `RoomStore.activateWorkspace` returns
+  nonoptional `RoomSnapshot` and throws `WorkspaceActivationError`
+  (missing room / missing workspace / room-workspace mismatch). AppFeature
+  still reports via `withErrorReporting`. The
+  `activatingAWorkspaceFromAnotherRoomIsRejected` test no longer uses
+  `withKnownIssue` and asserts the exact mismatch error.
+
+---
+
 ## Product / stack
 
 - Native **macOS** spatial workspace (Campus-inspired), **AppKit + SwiftUI**, local-first.
@@ -950,34 +1136,28 @@ xcodegen generate && open Mosaic.xcodeproj
 
 ---
 
-## Suggested next tasks (priority)
+## Suggested next tasks (priority) — HISTORICAL / OUTDATED
 
-1. **Undo.** Still absent, and it gets more expensive with every action added.
-   Deleting a tile is currently irreversible.
-2. Node-specific menu (delete / rename) vs empty-canvas create menu.
-3. Tile title rename (inline, reusing the note editing pattern).
-4. `marqueeLayer` in `InfiniteCanvasNSView` is **dead code** — created, styled
-   and themed, but nothing sets its path or unhides it. There is no rubber-band
-   selection; dragging empty canvas pans, which conflicts with the chrome's own
-   "space-drag pan" hint. Either wire it up or delete the layer.
-5. Terminal tile — the tier system and the world-size/scale content path are now
-   proven, so a PTY at `.live` has somewhere to live.
-6. Keep agent surface data-oriented (MCP later); no UI event mirroring.
+> **Do not treat this list as current guidance.** It dates from early handoff
+> writing and has been overtaken by later work (undo exists, agent surface is
+> complete, note editing and context menus landed, etc.). Prefer the newest
+> sections at the **top** of this file and the docs under `Documentation/`.
+
+1. ~~**Undo.** Still absent…~~ (shipped)
+2. ~~Node-specific menu…~~ (largely shipped)
+3. ~~Tile title rename…~~
+4. `marqueeLayer` in `InfiniteCanvasNSView` may still be dead code — verify
+   before acting.
+5. Terminal tile live PTY polish (sessions exist; product depth is open).
+6. ~~Keep agent surface data-oriented…~~ (MCP surface is live; keep it semantic)
 
 ---
 
-## Claude Code start prompt (paste)
+## Claude Code start prompt (paste) — HISTORICAL
 
 ```text
+# Outdated starter prompt from early handoff. Prefer the newest HANDOFF sections.
 Continue Mosaic at /Users/anderson/Developer/Swift/Mosaic.
-
-Read HANDOFF.md and Agents.md first. Uncommitted work is intentional.
-Right-click create menu is fixed and verified (see RESOLVED section).
-
-Next: node-specific context menu (delete / rename) when right-clicking a tile,
-create menu only on empty canvas. Then note tile text editing.
-
-Use Point-Free patterns already in tree (TCA observe, SQLiteData Room→Workspace→Tile).
-Run Scripts/run after changes (kill any running Mosaic first — `open` won't relaunch).
+Read HANDOFF.md and Agents.md first.
 Don't commit unless I ask.
 ```

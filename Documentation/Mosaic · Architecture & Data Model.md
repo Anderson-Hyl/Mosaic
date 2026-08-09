@@ -30,11 +30,18 @@ SQLiteData 是持久化事实来源，StructuredQueries 负责类型安全的 sc
 ### 不应保存到数据库
 
 - PTY 文件描述符、`Process`、终端输出流
-- `NSWindow`、`NSView`、`NSHostingView` 和 window stream 对象
+- `NSWindow`、`NSView`、`NSHostingView` 和 window stream 对象（`SCStream`、
+  `CVPixelBuffer`、`CGWindowID` 会话句柄等）
 - 高频光标位置、拖动中的每一帧 viewport
 - 实时画面帧、临时缓存和瞬态 UI 状态
 
 这些属于 Runtime 层，由 actor、SessionRegistry、AppKit controller 或缓存管理。数据库只保存可恢复的描述。
+
+Window-stream tile 就是按这条做的：库里只有可恢复的**意图**——
+`WindowStreamBinding`（bundle id + app 名 + 当时的窗口标题），写在 tile 现成的
+`content` 列里（JSON，没有新 schema）。`CGWindowID`、`SCStream`、帧全在
+`WindowStreamSessionStore` 这个 Runtime 层，重启后按 binding 重新找窗口。
+理由见 `Documentation/Mosaic · Window Stream Investigation.md`。
 
 ### 同步原则
 

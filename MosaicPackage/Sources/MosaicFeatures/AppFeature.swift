@@ -48,6 +48,18 @@ public struct CanvasMemento: Equatable, Sendable {
   }
 }
 
+/// The tile a pending window-picker sheet will bind, and what it currently
+/// shows — so the sheet can say what is about to be replaced.
+public struct WindowPickerTarget: Equatable, Sendable {
+  public var nodeID: CanvasNodeID
+  public var binding: WindowStreamBinding?
+
+  public init(nodeID: CanvasNodeID, binding: WindowStreamBinding? = nil) {
+    self.nodeID = nodeID
+    self.binding = binding
+  }
+}
+
 /// The workspace a pending rename sheet edits, with what it currently says.
 public struct WorkspaceRenameTarget: Equatable, Sendable {
   public var workspaceID: UUID
@@ -111,7 +123,11 @@ public enum AgentCommand: Equatable, Sendable {
   /// or (nil) the canvas itself.
   case present(FullscreenTarget?)
   case selectTiles(ids: Set<CanvasNodeID>)
-  case setCamera(viewport: CanvasViewport)
+  /// Moves the canvas camera. `settled` true (the default for a single cut)
+  /// persists the viewport as the room's saved camera; false updates the live
+  /// view only — for high-frequency interpolation frames that must not thrash
+  /// the database.
+  case setCamera(viewport: CanvasViewport, settled: Bool)
   case setBackgroundStyle(CanvasBackgroundStyle)
   case undo
   case redo
@@ -175,6 +191,8 @@ public struct AppFeature {
     public var workspaceRename: WorkspaceRenameTarget?
     /// Non-nil while the delete-workspace confirmation is up.
     public var workspaceDelete: WorkspaceDeleteTarget?
+    /// Non-nil while the window picker is up, naming the tile it will bind.
+    public var windowPicker: WindowPickerTarget?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
     /// True while the room-settings sheet is up.
@@ -199,6 +217,7 @@ public struct AppFeature {
       workspaceEditor: WorkspaceEditorTarget? = nil,
       workspaceRename: WorkspaceRenameTarget? = nil,
       workspaceDelete: WorkspaceDeleteTarget? = nil,
+      windowPicker: WindowPickerTarget? = nil,
       isRoomEditorPresented: Bool = false,
       isRoomSettingsPresented: Bool = false,
       undoStack: [CanvasMemento] = [],
@@ -217,6 +236,7 @@ public struct AppFeature {
       self.workspaceEditor = workspaceEditor
       self.workspaceRename = workspaceRename
       self.workspaceDelete = workspaceDelete
+      self.windowPicker = windowPicker
       self.isRoomEditorPresented = isRoomEditorPresented
       self.isRoomSettingsPresented = isRoomSettingsPresented
       self.undoStack = undoStack
@@ -312,6 +332,17 @@ public struct AppFeature {
     /// that were inside.
     case workspaceDeleteConfirmed(deleteTiles: Bool)
     case workspaceDeleteCancelled
+    /// A window-stream tile asking which window to show — its centre button,
+    /// or "Change window…" in its settings menu.
+    case windowPickerRequested(CanvasNodeID)
+    /// A window was picked. The binding is durable tile state; actually opening
+    /// the stream is the view layer's job, since the window id it needs is a
+    /// runtime handle that never enters the store.
+    case windowPickerSubmitted(nodeID: CanvasNodeID, binding: WindowStreamBinding)
+    case windowPickerCancelled
+    /// "Disconnect" in a window-stream tile's settings menu: forget the window
+    /// and go back to offering the picker.
+    case windowStreamUnbound(CanvasNodeID)
     /// The room pill on the canvas: opens the room-settings sheet.
     case roomSettingsTapped
     case roomSettingsSubmitted(name: String, directoryPath: String?)
@@ -416,6 +447,10 @@ public struct AppFeature {
       .canvas(.setTileShortcut),
       .workspaceRenameSubmitted,
       .workspaceDeleteConfirmed,
+      // Binding a tile to a window rewrites durable tile state, so ⌘Z has to
+      // step back over it like any other tile edit.
+      .windowPickerSubmitted,
+      .windowStreamUnbound,
       // Agent edits are edits like any other; ⌘Z must step back over them.
       // Only the commands that mutate in place are listed: the ones that
       // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
@@ -584,7 +619,7 @@ public struct AppFeature {
             let activated = await withErrorReporting {
               try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
             }
-            if let snapshot = activated ?? nil {
+            if let snapshot = activated {
               await send(.workspaceActivated(snapshot))
             }
             let outline = await withErrorReporting {
@@ -824,6 +859,47 @@ public struct AppFeature {
             }
           }
         )
+
+      case let .windowPickerRequested(nodeID):
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .windowStream else {
+          return .none
+        }
+        state.windowPicker = WindowPickerTarget(
+          nodeID: nodeID,
+          binding: WindowStreamBinding(content: node.content)
+        )
+        return .none
+
+      case .windowPickerCancelled:
+        state.windowPicker = nil
+        return .none
+
+      case let .windowPickerSubmitted(nodeID, binding):
+        state.windowPicker = nil
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .windowStream else {
+          return .none
+        }
+        // A window-stream tile has no body of its own, so the binding lives in
+        // the text column every tile already has.
+        state.canvas.nodes[id: nodeID]?.content = binding.contentValue
+        // A tile still called "Window" takes the source's name, the way a
+        // freshly-created tile would have been named had the window been known.
+        if node.title == defaultTitle(for: .windowStream) || node.title.isEmpty {
+          state.canvas.nodes[id: nodeID]?.title = binding.applicationName.isEmpty
+            ? binding.displayName
+            : binding.applicationName
+        }
+        state.canvas.selection = [nodeID]
+        state.canvas.focusedNodeID = nodeID
+        return persistCanvasEffect(state: state)
+
+      case let .windowStreamUnbound(nodeID):
+        guard let node = state.canvas.nodes[id: nodeID],
+          node.kind == .windowStream,
+          !node.content.isEmpty
+        else { return .none }
+        state.canvas.nodes[id: nodeID]?.content = ""
+        return persistCanvasEffect(state: state)
 
       case .roomSettingsTapped:
         guard state.roomID != nil else { return .none }
@@ -1169,8 +1245,14 @@ public struct AppFeature {
         let known = ids.filter { state.canvas.nodes[id: $0] != nil }
         return .send(.canvas(.selectionChanged(known)))
 
-      case let .agent(.setCamera(viewport)):
-        return .send(.canvas(.viewportSettled(viewport)))
+      case let .agent(.setCamera(viewport, settled)):
+        // Settled frames take the durable path (`viewportSettled` → persist).
+        // Transient frames only move the live camera.
+        return .send(
+          settled
+            ? .canvas(.viewportSettled(viewport))
+            : .canvas(.viewportMoved(viewport))
+        )
 
       case let .agent(.setBackgroundStyle(style)):
         guard style != state.canvas.backgroundStyle else { return .none }
@@ -1246,6 +1328,10 @@ public struct AppFeature {
 
       case .persistContentDebounced:
         return persistCanvasEffect(state: state)
+
+      // High-frequency camera frames: live viewport only, no database write.
+      case .canvas(.viewportMoved):
+        return .none
 
       case .canvas:
         return .none

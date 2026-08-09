@@ -17,6 +17,10 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   case terminal
   case web
   case agent
+  /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
+  /// owns the window, only a picture of it. See
+  /// `Documentation/Mosaic · Window Stream Investigation.md`.
+  case windowStream
   case placeholder
 }
 

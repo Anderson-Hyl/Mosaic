@@ -41,11 +41,22 @@ public final class CanvasWorkspaceNSView: NSView {
     canvasView.terminalSessions
   }
 
-  public convenience init(frame frameRect: NSRect, terminalSessions: TerminalSessionStore) {
+  /// Injected from above for the same reason: a window-stream tile's binding
+  /// and last frame must outlive a canvas rebuild.
+  public var windowStreams: WindowStreamSessionStore {
+    canvasView.windowStreams
+  }
+
+  public convenience init(
+    frame frameRect: NSRect,
+    terminalSessions: TerminalSessionStore,
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
+  ) {
     self.init(frame: frameRect)
     canvasView.contentFactory = DefaultCanvasNodeContentFactory(
       theme: theme,
-      terminalSessions: terminalSessions
+      terminalSessions: terminalSessions,
+      windowStreams: windowStreams
     )
   }
 

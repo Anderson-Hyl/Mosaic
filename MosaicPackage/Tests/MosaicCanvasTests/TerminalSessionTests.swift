@@ -203,6 +203,78 @@ struct TerminalSessionTests {
     .init(executable: "/bin/sh", arguments: ["-i"], workingDirectory: NSTemporaryDirectory())
   }
 
+  /// Runtime control without a live host view: start → send a harmless printf
+  /// marker → read it back. Never runs Codex.
+  @Test func startSendReadMarkerThroughRuntimeAPI() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    defer { sessions.closeAll() }
+    let id = CanvasNodeID()
+
+    let started = sessions.startOrReuse(for: id, workingDirectory: NSTemporaryDirectory())
+    #expect(started.started)
+    #expect(started.isRunning)
+    let reused = sessions.startOrReuse(for: id)
+    #expect(reused.reused)
+    #expect(!reused.started)
+    #expect(reused.isRunning)
+
+    let marker = "MOSAIC_RUNTIME_\(UUID().uuidString.prefix(8))"
+    let sent = try sessions.sendInput(
+      for: id,
+      text: "printf '%s\\n' '\(marker)'",
+      submit: true
+    )
+    #expect(sent.submitted)
+    #expect(sent.byteCount > 0)
+
+    let sawMarker = await wait(upTo: 10) {
+      (try? sessions.readScreen(for: id, maxBytes: 16_384))?.text.contains(marker) == true
+    }
+    #expect(sawMarker, "runtime read should observe the printf marker")
+    let read = try sessions.readScreen(for: id, maxBytes: 16_384)
+    #expect(read.isRunning)
+    #expect(read.text.contains(marker))
+  }
+
+  /// A finished shell is reaped and replaced rather than returned forever as
+  /// `reused` with `is_running: false`.
+  @Test func startOrReuseRestartsAFinishedSession() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    defer { sessions.closeAll() }
+    let id = CanvasNodeID()
+
+    let first = sessions.startOrReuse(for: id, workingDirectory: NSTemporaryDirectory())
+    #expect(first.started)
+    let original = try #require(sessions.session(for: id))
+
+    _ = try sessions.sendInput(for: id, text: "exit", submit: true)
+    let finished = await wait(upTo: 10) { !sessions.isRunning(id) }
+    #expect(finished, "shell should exit after `exit`")
+
+    let second = sessions.startOrReuse(for: id, workingDirectory: NSTemporaryDirectory())
+    #expect(second.started, "finished session must start a fresh shell")
+    #expect(!second.reused)
+    #expect(second.isRunning)
+    #expect(sessions.session(for: id) !== original, "a new terminal view replaces the dead one")
+  }
+
+  /// A detached (no host view) session still accepts send and yields screen
+  /// text — the same path agents use while a tile is off-screen or not yet live.
+  @Test func detachedSessionAcceptsSendAndRead() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    defer { sessions.closeAll() }
+    let id = CanvasNodeID()
+    _ = sessions.startOrReuse(for: id, workingDirectory: NSTemporaryDirectory())
+    #expect(sessions.session(for: id)?.superview == nil)
+
+    let marker = "DETACHED_\(UUID().uuidString.prefix(8))"
+    _ = try sessions.sendInput(for: id, text: "printf '%s\\n' '\(marker)'", submit: true)
+    let saw = await wait(upTo: 10) {
+      (try? sessions.readScreen(for: id))?.text.contains(marker) == true
+    }
+    #expect(saw)
+  }
+
   /// The premise the whole design rests on: a detached terminal must keep
   /// reading its PTY. If it stopped, output produced while the tile was off
   /// screen would be lost and reattaching would show a stale screen.

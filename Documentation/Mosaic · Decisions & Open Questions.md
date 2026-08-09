@@ -3,7 +3,8 @@
 ## 已决定
 - 产品工作名：Mosaic
 - UI：AppKit + SwiftUI
-- 原生第三方窗口：优先 Launchpad，捕获/输入作为后续实验
+- 原生第三方窗口：**看**用 `windowStream` tile（ScreenCaptureKit 画面流，2026-08-09 接入），
+  **操作**回到那个 App 本身（Focus source）；点击穿透不进产品
 - Agent 集成：语义化 CLI/MCP 优先
 - 持久化：SQLiteData + StructuredQueries
 - 同步方向：SQLiteData 的 CloudKit/SyncEngine；不把 SQLite 数据库文件放进 iCloud Drive 同步
@@ -11,6 +12,20 @@
 - 画布策略：AppKit `NSView`/layer 负责热路径，SwiftUI 负责节点卡片和工具界面
 - 组件风格参考：TelegramSwift 的原生 macOS 组件，优先提炼其层次、间距、状态和动效，而不是复制业务代码
 - 组件实现：自建 `MosaicComponents`，不直接依赖 GPL-2.0 的 TGUIKit
+
+## 已验证（Window Stream spike, 2026-08-09）
+
+证据与交接：`Documentation/Mosaic · Window Stream Investigation.md`，demo 在
+`Demos/WindowStreamDemo/`。
+
+- **本进程 tile**（PTY / `NSTextView` / 未来 `WKWebView`）是「真 tile」的正路；terminal
+  的成功模式可推广到 web / agent / 预览，**不能**推广到任意已安装 GUI App。
+- **ScreenCaptureKit 单窗口流** 可把其他 App 的画面显示进类似 tile 的预览（已跑通）。
+- **公开 API 无法真正嵌入** 第三方 `NSWindow`；产品文案不得承诺「任意 App 嵌进画布」。
+- **点击穿透**（坐标映射 + `CGEvent`）技术可行，需 Accessibility，且不是 note/terminal
+  同类交互；默认产品仍是监视/预览，不是深度操作。
+- 本地签名必须以 **Xcode Automatic + Development Team** 打包真实 `.app`，否则 TCC /
+  Gatekeeper 会反复踩坑（见调查文档）。
 
 ## 重要取舍
 - [ ] 复刻 Campus 到什么深度
@@ -21,13 +36,20 @@
 - [ ] 运行时终端会话的恢复策略
 - [ ] CloudKit 冲突处理是否接受默认的字段级 last-write-wins
 - [ ] MosaicComponents 的第一批基础组件和 token
+- [x] Window stream 进入产品：作为**监视 tile**（只看 + Focus source）。点击穿透留在
+      demo 里，理由见 Window Stream Investigation。
+- [ ] `WindowStreamPolicy` 的帧率档位和并发上限该定在多少（现在是 6 / 30 fps、上限 4，
+      凭直觉不是实测）
 
 ## 当前风险
-- macOS 权限：Screen Recording、Accessibility
+- macOS 权限：Screen Recording（window stream 必需，首次授权后通常要重启 App 才生效）；
+  Accessibility 只有点穿才需要，产品里没有用到
 - PTY 和终端会话恢复
-- 多屏、Retina 缩放、窗口坐标
-- 外部应用无法真正嵌入
+- 多屏、Retina 缩放、窗口坐标（点穿与捕获几何）
+- 外部应用无法真正嵌入（已确认，非仅猜测）
+- 多路 live `SCStream` 的 CPU/GPU 成本（未充分压测）
 
 ## 下一次讨论
 - 先完成 Campus Feature Inventory 的第一轮验证
 - 设计第一版 SQLiteData schema 和 TCA feature 边界
+- Web tile vs window-stream 监视 tile 的优先级

@@ -95,6 +95,9 @@ public struct CanvasSceneCallbacks: Sendable {
   /// shortcut). Presentation is the app layer's business; the click's event
   /// is `NSApp.currentEvent` at the moment this fires.
   public var nodeSettingsRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// A window-stream tile wants the window picker. The picker is a sheet over
+  /// the whole window, which is not the canvas's to present.
+  public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
   /// The maximize button on a region's title strip, or the header's exit
   /// button while that region is fullscreen. Toggles, like a tile's.
   public var regionMaximizeToggleRequested: @MainActor @Sendable (UUID) -> Void
@@ -141,6 +144,7 @@ public struct CanvasSceneCallbacks: Sendable {
     maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeSettingsRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    nodeChooseWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {}
@@ -155,6 +159,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.maximizeToggleRequested = maximizeToggleRequested
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested
+    self.nodeChooseWindowRequested = nodeChooseWindowRequested
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
     self.regionLayoutMenuRequested = regionLayoutMenuRequested
     self.exitMaximizedRequested = exitMaximizedRequested

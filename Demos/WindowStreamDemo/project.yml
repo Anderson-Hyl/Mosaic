@@ -1,0 +1,70 @@
+# XcodeGen project — proper Apple Development signing via Automatic + team.
+# Same DEVELOPMENT_TEAM as the main Mosaic app (J24ZKG6Q2X).
+name: WindowStreamDemo
+options:
+  bundleIdPrefix: com.stareraadaspace.mosaic
+  deploymentTarget:
+    macOS: "15.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  defaultConfig: Debug
+configs:
+  Debug: debug
+  Release: release
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    CLANG_ENABLE_MODULES: YES
+    ALWAYS_SEARCH_USER_PATHS: NO
+targets:
+  WindowStreamDemo:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Window Stream Demo
+        CFBundleName: Window Stream Demo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSPrincipalClass: NSApplication
+        NSHighResolutionCapable: true
+        NSScreenCaptureUsageDescription: >-
+          Captures a window you pick so we can validate Campus-style
+          window-stream tiles before wiring them into Mosaic.
+    entitlements:
+      path: WindowStreamDemo.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic.wsdemo
+        PRODUCT_NAME: Window Stream Demo
+        EXECUTABLE_NAME: WindowStreamDemo
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        # Same team as Mosaic (see repo root project.yml).
+        DEVELOPMENT_TEAM: J24ZKG6Q2X
+        CODE_SIGN_IDENTITY: "Apple Development"
+        ENABLE_HARDENED_RUNTIME: YES
+        # Debugger-friendly for local spikes.
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: YES
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: -Onone
+          ONLY_ACTIVE_ARCH: YES
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+schemes:
+  WindowStreamDemo:
+    build:
+      targets:
+        WindowStreamDemo: all
+      parallelizeBuild: true
+    run:
+      config: Debug

@@ -10,6 +10,18 @@ private let menuLogger = Logger(
   category: "ContextMenu"
 )
 
+/// What the tile settings menu needs to know about a window-stream tile: which
+/// wording its picker row takes, and whether there is an app to raise.
+public struct WindowStreamMenuState: Equatable, Sendable {
+  public var isBound: Bool
+  public var canFocusSource: Bool
+
+  public init(isBound: Bool, canFocusSource: Bool) {
+    self.isBound = isBound
+    self.canFocusSource = canFocusSource
+  }
+}
+
 /// Borderless screen-filling window a maximized workspace or tile moves into.
 /// Borderless windows refuse key status by default, and a fullscreen terminal
 /// must be able to take the keyboard.
@@ -26,6 +38,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private var workspaceView: CanvasWorkspaceNSView?
   /// Owned above this controller — terminal sessions outlive it.
   private let terminalSessions: TerminalSessionStore
+  /// Owned above this controller too, so a window-stream tile keeps its binding
+  /// and its last frame across a canvas rebuild.
+  private let windowStreams: WindowStreamSessionStore
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
@@ -40,6 +55,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onRegionSelected: ((UUID?) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
+  /// The window picker is a sheet over the whole window, so like the others it
+  /// is presented above this controller.
+  public var onChooseWindow: ((CanvasNodeID) -> Void)?
+  /// "Disconnect" in a window-stream tile's settings menu. The binding is
+  /// durable tile state, which belongs to the app feature.
+  public var onUnbindWindow: ((CanvasNodeID) -> Void)?
   /// The region's close button — deletion is confirmed above this controller.
   public var onCloseWorkspace: ((UUID) -> Void)?
   /// The room pill on the canvas.
@@ -74,11 +95,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public init(
     store: StoreOf<CanvasFeature>,
     theme: MosaicTheme = .standard,
-    terminalSessions: TerminalSessionStore
+    terminalSessions: TerminalSessionStore,
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
   ) {
     self.store = store
     self.theme = theme
     self.terminalSessions = terminalSessions
+    self.windowStreams = windowStreams
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -88,7 +111,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public override func loadView() {
-    let workspace = CanvasWorkspaceNSView(frame: .zero, terminalSessions: terminalSessions)
+    let workspace = CanvasWorkspaceNSView(
+      frame: .zero,
+      terminalSessions: terminalSessions,
+      windowStreams: windowStreams
+    )
     workspace.theme = theme
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
       viewportSettled: { [weak self] viewport in
@@ -138,6 +165,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       nodeSettingsRequested: { [weak self] id in
         self?.presentTileSettingsMenu(forNode: id)
+      },
+      nodeChooseWindowRequested: { [weak self] id in
+        self?.onChooseWindow?(id)
       },
       regionMaximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleRegionMaximized(id))
@@ -267,6 +297,25 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView?.apply(snapshot: store.sceneSnapshot)
   }
 
+  /// DEBUG/demo: drive the real ⌘-drag marquee on the canvas for the given
+  /// world rect. Returns false when the canvas is not mounted.
+  @discardableResult
+  public func demoSynthesizeCommandDragMarquee(
+    frame: CanvasRect,
+    duration: TimeInterval = 0.9,
+    dragSteps: Int = 22
+  ) async -> Bool {
+    guard let canvas = workspaceView?.canvasView else { return false }
+    let start = CanvasPoint(x: frame.minX, y: frame.minY)
+    let end = CanvasPoint(x: frame.maxX, y: frame.maxY)
+    return await canvas.demoSynthesizeCommandDragMarquee(
+      from: start,
+      to: end,
+      duration: duration,
+      dragSteps: dragSteps
+    )
+  }
+
   /// Ends the sessions of the tiles being removed, then deletes them.
   ///
   /// Deliberately explicit rather than garbage-collecting sessions against the
@@ -274,6 +323,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// not kill anybody's shell.
   private func deleteSelection() {
     terminalSessions.closeSessions(for: store.selection)
+    windowStreams.closeSessions(for: store.selection)
     store.send(.deleteSelection)
   }
 
@@ -281,6 +331,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// else is selected.
   private func closeNode(_ id: CanvasNodeID) {
     terminalSessions.closeSession(for: id)
+    windowStreams.close(id)
     store.send(.closeNode(id))
   }
 
@@ -320,6 +371,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: CanvasNodeKind.web.rawValue,
           title: "Web",
           systemImage: "globe"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.windowStream.rawValue,
+          title: "Window",
+          systemImage: "macwindow.on.rectangle"
         )
       ),
       .separator,
@@ -479,13 +537,52 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// Menu content for a tile's settings gear — the camera shortcut, Campus
   /// style: one ⌘-digit per tile, room-unique, so the menu offers the next
-  /// free digit or removal of the current one.
+  /// free digit or removal of the current one. A window-stream tile also gets
+  /// the actions that belong to its source window.
   // TODO: localize once a String Catalog is in place.
   static func tileSettingsEntries(
     currentDigit: Int?,
-    usedDigits: Set<Int>
+    usedDigits: Set<Int>,
+    windowStream: WindowStreamMenuState? = nil
   ) -> [MosaicContextMenuEntry] {
-    var entries: [MosaicContextMenuEntry] = [.section("Camera shortcut")]
+    var entries: [MosaicContextMenuEntry] = []
+    if let windowStream {
+      entries.append(.section("Window"))
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.chooseWindowItemID,
+            title: windowStream.isBound ? "Change window…" : "Choose window…",
+            systemImage: "macwindow.on.rectangle"
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.focusWindowSourceItemID,
+            title: "Bring app to front",
+            systemImage: "arrow.up.forward.app",
+            isEnabled: windowStream.canFocusSource,
+            accessory: .external
+          )
+        )
+      )
+      if windowStream.isBound {
+        entries.append(
+          .item(
+            MosaicContextMenuItem(
+              id: Self.unbindWindowItemID,
+              title: "Disconnect",
+              systemImage: "xmark.circle",
+              isDestructive: true
+            )
+          )
+        )
+      }
+      entries.append(.separator)
+    }
+    entries.append(.section("Camera shortcut"))
     if let currentDigit {
       entries.append(
         .item(
@@ -532,10 +629,21 @@ public final class CanvasWorkspaceViewController: NSViewController {
     let usedByOthers = Set(
       store.nodes.compactMap { $0.id == id ? nil : $0.shortcutDigit }
     )
+    let windowStream: WindowStreamMenuState? =
+      node.kind == .windowStream
+      ? WindowStreamMenuState(
+        isBound: WindowStreamBinding(content: node.content) != nil,
+        // Only a resolved source has a process to raise; a binding whose window
+        // is not open has nothing to bring forward.
+        canFocusSource: windowStreams.status(for: id) != .unbound
+          && windowStreams.status(for: id) != .sourceMissing
+      )
+      : nil
     MosaicContextMenu.present(
       entries: Self.tileSettingsEntries(
         currentDigit: node.shortcutDigit,
-        usedDigits: usedByOthers
+        usedDigits: usedByOthers,
+        windowStream: windowStream
       ),
       showsSearch: false,
       theme: theme,
@@ -543,9 +651,22 @@ public final class CanvasWorkspaceViewController: NSViewController {
       event: event,
       onSelect: { [weak self] selected in
         guard let self else { return }
-        if selected == Self.shortcutRemoveItemID {
+        switch selected {
+        case Self.chooseWindowItemID:
+          self.onChooseWindow?(id)
+          return
+        case Self.focusWindowSourceItemID:
+          self.windowStreams.focusSource(for: id)
+          return
+        case Self.unbindWindowItemID:
+          self.windowStreams.unbind(id)
+          self.onUnbindWindow?(id)
+          return
+        case Self.shortcutRemoveItemID:
           self.store.send(.setTileShortcut(id, digit: nil))
           return
+        default:
+          break
         }
         if selected.hasPrefix(Self.shortcutAssignPrefix),
           let digit = Int(selected.dropFirst(Self.shortcutAssignPrefix.count))
@@ -586,6 +707,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let accentPrefix = "mosaic.accent."
   static let shortcutAssignPrefix = "mosaic.shortcut.add."
   static let shortcutRemoveItemID = "mosaic.shortcut.remove"
+  static let chooseWindowItemID = "mosaic.window.choose"
+  static let focusWindowSourceItemID = "mosaic.window.focus-source"
+  static let unbindWindowItemID = "mosaic.window.unbind"
   /// Region the open context menu belongs to, so a layout pick knows its target.
   private var contextRegionID: UUID?
 }

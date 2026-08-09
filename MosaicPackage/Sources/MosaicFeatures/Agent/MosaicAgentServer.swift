@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import Foundation
 import IssueReporting
+import MosaicCanvas
 import MosaicCore
 import MosaicMCP
 
@@ -10,17 +11,34 @@ import MosaicMCP
 /// stays the single writer of canvas state and every change is on screen —
 /// and in the undo history — the moment it happens.
 ///
-/// The surface covers what the app itself can do, in three groups: the durable
-/// structure (rooms, workspaces, tiles), and the *presentation* — what the user
-/// is looking at right now. The second group is what lets an agent walk
-/// somebody through a flow rather than only leaving results behind.
+/// The surface covers what the app itself can do: durable structure (rooms,
+/// workspaces, tiles), presentation (camera / fullscreen / selection), and
+/// bounded terminal runtime control. Terminal PTY ownership stays in
+/// `TerminalSessionStore`; tools never see a byte stream and never persist
+/// runtime state.
 @MainActor
 public final class MosaicAgentServer {
   private let store: StoreOf<AppFeature>
+  private let terminalRuntime: TerminalRuntimeClient
+  private let windowRuntime: WindowRuntimeClient
   private var server: MCPSocketServer?
 
-  public init(store: StoreOf<AppFeature>) {
+  /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
+  /// through the real canvas path (async, stepped over multiple main-loop
+  /// turns). Arguments: frame, duration seconds, drag step count.
+  /// Nil outside the live app (or when the canvas is not mounted).
+  /// Not part of the 24 normal semantic tools.
+  public var demoCommandDragWorkspace:
+    (@MainActor (CanvasRect, TimeInterval, Int) async -> Bool)?
+
+  public init(
+    store: StoreOf<AppFeature>,
+    terminalRuntime: TerminalRuntimeClient = .unavailable,
+    windowRuntime: WindowRuntimeClient = .unavailable
+  ) {
     self.store = store
+    self.terminalRuntime = terminalRuntime
+    self.windowRuntime = windowRuntime
   }
 
   public func start(socketPath: String = MCPEndpoint.socketPath()) {
@@ -54,8 +72,12 @@ public final class MosaicAgentServer {
 
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
+  ///
+  /// Canonical count: **28** normal semantic tools (21 structure/presentation
+  /// + 3 terminal runtime + 4 window runtime). DEBUG-only demo hooks, when
+  /// compiled in, are extra and must not be counted as part of that contract.
   func makeTools() -> [MCPTool] {
-    [
+    var tools: [MCPTool] = [
       // Read
       overviewTool(),
       readCanvasTool(),
@@ -82,7 +104,24 @@ public final class MosaicAgentServer {
       setBackgroundStyleTool(),
       undoTool(),
       redoTool(),
+      // Terminal runtime — bounded text I/O, no PTY persistence
+      startTerminalTool(),
+      sendTerminalInputTool(),
+      readTerminalTool(),
+      // Window runtime — bind a tile to another app's window. Pixels and
+      // focus only; nothing here clicks into the captured app.
+      listWindowsTool(),
+      bindWindowTool(),
+      focusWindowSourceTool(),
+      unbindWindowTool(),
     ]
+    #if DEBUG
+      tools.append(contentsOf: [
+        demoCommandDragWorkspaceTool(),
+        demoSubmitWorkspaceEditorTool(),
+      ])
+    #endif
+    return tools
   }
 
   // MARK: Read
@@ -141,10 +180,11 @@ public final class MosaicAgentServer {
         Read the loaded room's canvas: workspace regions with their frames \
         and layouts, every tile with its geometry, content, camera shortcut \
         and the workspace containing it (tiles outside every region are \
-        free), and `presentation` — what the user is looking at right now.
+        free), and `presentation` — what the user is looking at right now. A \
+        windowStream tile also reports the window it is showing.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [store] _ in
+    ) { @MainActor [store, windowRuntime] _ in
       let state = store.state
       guard let roomID = state.roomID else {
         throw MCPToolFailure("No room is loaded yet; try again shortly.")
@@ -194,7 +234,7 @@ public final class MosaicAgentServer {
           ),
           "tiles": .array(
             state.canvas.nodes.map { node in
-              .object([
+              var tile: [String: JSONValue] = [
                 "id": .string(node.id.rawValue.uuidString),
                 "kind": .string(node.kind.rawValue),
                 "title": .string(node.title),
@@ -203,7 +243,27 @@ public final class MosaicAgentServer {
                   .map { .string($0.id.uuidString) } ?? .null,
                 "content": .string(node.content),
                 "shortcut_digit": node.shortcutDigit.map { .number(Double($0)) } ?? .null,
-              ])
+              ]
+              if node.kind == .windowStream {
+                // The binding is stored in `content` as JSON; spelling it out
+                // saves every reader from parsing a string out of a string.
+                let binding = WindowStreamBinding(content: node.content)
+                let stats = windowRuntime.stats(node.id)
+                tile["window"] = .object([
+                  "bound": .bool(binding != nil),
+                  "app": binding.map { .string($0.applicationName) } ?? .null,
+                  "bundle_id": binding.map { .string($0.bundleIdentifier) } ?? .null,
+                  "window_title": binding.map { .string($0.windowTitle) } ?? .null,
+                  "status": .string(windowRuntime.status(node.id).agentDescription),
+                  "fps": .number((stats.framesPerSecond * 10).rounded() / 10),
+                  // Monotonic while the stream runs: read it twice to tell a
+                  // live stream from a frozen one, which a rate cannot.
+                  "frame_count": .number(Double(stats.frameCount)),
+                  "width": .number(Double(stats.width)),
+                  "height": .number(Double(stats.height)),
+                ])
+              }
+              return .object(tile)
             }
           ),
       ])
@@ -250,17 +310,30 @@ public final class MosaicAgentServer {
           )
         )
       )
-      // Creation is a database write, so it lands a beat later — and an agent
-      // whose next call is "put a tile in it" would otherwise race the room
-      // onto the canvas and be told no room is loaded.
-      var opened = false
+      // Creation is a database write, so it lands a beat later. Always wait
+      // until the room is in the outline; when opening, also wait until the
+      // canvas has switched — a false `opened: true` would be a worse lie than
+      // a timeout the agent can react to.
+      try await waitFor("room \(id.uuidString) and its workspace to appear in the outline") {
+        store.state.outline.contains { room in
+          room.id == id && room.workspaces.contains { $0.id == workspaceID }
+        }
+      }
       if opens {
-        opened = await waitFor { store.state.roomID == id }
+        try await waitFor(
+          "room \(id.uuidString) to load with workspace \(workspaceID.uuidString) on the canvas"
+        ) {
+          store.state.roomID == id
+            && store.state.activeWorkspaceID == workspaceID
+            && store.state.canvas.workspaces.contains {
+              $0.id == workspaceID && $0.frame.width > 0 && $0.frame.height > 0
+            }
+        }
       }
       return .object([
         "room_id": .string(id.uuidString),
         "workspace_id": .string(workspaceID.uuidString),
-        "opened": .bool(opened),
+        "opened": .bool(opens),
       ])
     }
   }
@@ -303,11 +376,22 @@ public final class MosaicAgentServer {
       }
 
       store.send(.agent(.openRoom(roomID: roomID, workspaceID: workspaceID)))
-      let opened = await waitFor { store.state.roomID == roomID }
+      // Cross-room activation applies roomID, activeWorkspaceID, and the
+      // canvas snapshot atomically (`workspaceActivated`). Same-room switches
+      // only move focus on an already-loaded canvas. Outline membership is
+      // true *before* a cross-room load and must never make the open look
+      // ready on its own. Unplaced workspaces are filtered out of
+      // canvas.workspaces (zero frames), so readiness is the loaded room and
+      // workspace ids — both correct only after activation has landed.
+      try await waitFor(
+        "room \(roomID.uuidString) with workspace \(workspaceID.uuidString) ready"
+      ) {
+        store.state.roomID == roomID && store.state.activeWorkspaceID == workspaceID
+      }
       return .object([
         "room_id": .string(roomID.uuidString),
         "workspace_id": .string(workspaceID.uuidString),
-        "opened": .bool(opened),
+        "opened": .bool(true),
         "tile_count": .number(Double(store.state.canvas.nodes.count)),
       ])
     }
@@ -386,14 +470,28 @@ public final class MosaicAgentServer {
       }
 
       let id = UUID()
+      // Captured before send: the loaded room is where placement can happen.
+      // Waiting on the canvas for an unloaded room would sit out the full
+      // timeout for a placement that will never appear.
+      let isLoadedRoom = store.state.roomID == roomID
       store.send(
         .agent(.createWorkspace(id: id, roomID: roomID, name: name, directoryPath: directory))
       )
-      let placed = await waitFor { store.state.canvas.workspaces.contains { $0.id == id } }
+      if isLoadedRoom {
+        try await waitFor("workspace \(id.uuidString) to appear on the canvas") {
+          store.state.canvas.workspaces.contains { $0.id == id }
+        }
+      } else {
+        try await waitFor("workspace \(id.uuidString) to appear in the room outline") {
+          store.state.outline
+            .first { $0.id == roomID }?
+            .workspaces.contains { $0.id == id } == true
+        }
+      }
       return .object([
         "workspace_id": .string(id.uuidString),
         "room_id": .string(roomID.uuidString),
-        "placed_on_canvas": .bool(placed),
+        "placed_on_canvas": .bool(isLoadedRoom),
       ])
     }
   }
@@ -488,7 +586,7 @@ public final class MosaicAgentServer {
         ],
         required: ["workspace_id"]
       )
-    ) { @MainActor [store] arguments in
+    ) { @MainActor [store, terminalRuntime, windowRuntime] arguments in
       let id = try parseUUID(arguments["workspace_id"], field: "workspace_id")
       guard let region = store.state.canvas.workspaces.first(where: { $0.id == id }) else {
         throw MCPToolFailure(
@@ -498,7 +596,19 @@ public final class MosaicAgentServer {
       let deleteTiles = arguments["delete_tiles"]?.boolValue ?? false
       // Counted before the command, while the region is still there to contain
       // them — membership is geometric.
-      let contained = store.state.canvas.nodes.filter { region.contains($0.frame) }.count
+      let containedNodes = store.state.canvas.nodes.filter { region.contains($0.frame) }
+      let contained = containedNodes.count
+      if deleteTiles {
+        // Close the runtimes the agent is about to delete. UI-side close paths
+        // are untouched; this only covers the MCP delete_tiles path.
+        for node in containedNodes {
+          switch node.kind {
+          case .terminal: terminalRuntime.close(node.id)
+          case .windowStream: windowRuntime.close(node.id)
+          default: break
+          }
+        }
+      }
       store.send(.agent(.deleteWorkspace(id: id, deleteTiles: deleteTiles)))
       return .object([
         "workspace_id": .string(id.uuidString),
@@ -544,7 +654,8 @@ public final class MosaicAgentServer {
         placed inside that workspace (snapping to its layout); without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
         shell in the folder of whatever contains it; only a note carries \
-        content.
+        content. A windowStream tile arrives empty — point it at a window \
+        with mosaic_bind_window.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -691,7 +802,8 @@ public final class MosaicAgentServer {
       name: "mosaic_delete_tile",
       description: """
         Delete a tile from the loaded canvas. The user gets the usual undo \
-        card, and ⌘Z takes it back. A terminal tile's shell is ended with it.
+        card, and ⌘Z takes it back. A terminal tile's shell is ended with it, \
+        and a windowStream tile's capture is stopped.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -699,10 +811,15 @@ public final class MosaicAgentServer {
         ],
         required: ["tile_id"]
       )
-    ) { @MainActor [store] arguments in
+    ) { @MainActor [store, terminalRuntime, windowRuntime] arguments in
       let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
       guard let node = store.state.canvas.nodes[id: id] else {
         throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+      }
+      switch node.kind {
+      case .terminal: terminalRuntime.close(id)
+      case .windowStream: windowRuntime.close(id)
+      default: break
       }
       store.send(.agent(.deleteTile(id: id)))
       return .object([
@@ -891,7 +1008,9 @@ public final class MosaicAgentServer {
       description: """
         Pan and zoom the canvas directly. Prefer mosaic_focus_tile or \
         mosaic_focus_workspace when you are showing the user something — they \
-        frame it for you. Omitted fields keep their current value.
+        frame it for you. Omitted fields keep their current value. Pass \
+        settled=false for high-frequency motion (interpolation frames); those \
+        update the live viewport without writing the room's saved camera.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -899,6 +1018,10 @@ public final class MosaicAgentServer {
           "center_y": numberProperty("World y the viewport centers on."),
           "zoom": numberProperty(
             "Zoom factor, clamped to \(CanvasViewport.minimumZoom)–\(CanvasViewport.maximumZoom)."
+          ),
+          "settled": booleanProperty(
+            "When true (default), persist the viewport as the room's saved camera. "
+              + "When false, update the live view only — for animation frames."
           ),
         ],
         required: []
@@ -917,12 +1040,14 @@ public final class MosaicAgentServer {
         ),
         zoom: arguments["zoom"]?.numberValue ?? current.zoom
       )
-      store.send(.agent(.setCamera(viewport: viewport)))
-      let settled = store.state.canvas.viewport
+      let settled = arguments["settled"]?.boolValue ?? true
+      store.send(.agent(.setCamera(viewport: viewport, settled: settled)))
+      let applied = store.state.canvas.viewport
       return .object([
-        "center_x": .number(settled.center.x),
-        "center_y": .number(settled.center.y),
-        "zoom": .number(settled.zoom),
+        "center_x": .number(applied.center.x),
+        "center_y": .number(applied.center.y),
+        "zoom": .number(applied.zoom),
+        "settled": .bool(settled),
       ])
     }
   }
@@ -987,6 +1112,545 @@ public final class MosaicAgentServer {
       ])
     }
   }
+
+  // MARK: Terminal runtime
+
+  private func startTerminalTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_start_terminal",
+      description: """
+        Start or reuse the shell for an existing terminal tile. Idempotent: a \
+        second call reuses the running session. With focus=true (default) the \
+        tile is selected and framed the same way mosaic_focus_tile would. \
+        ready_for_input means a session exists and its process is running — it \
+        is NOT prompt detection. Working directory resolves workspace folder → \
+        room folder → the store default.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a terminal tile on the loaded canvas."),
+          "focus": booleanProperty(
+            "Select and frame the tile after starting. Defaults to true."
+          ),
+        ],
+        required: ["tile_id"]
+      )
+    ) { @MainActor [store, terminalRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      let node = try requireTerminalNode(id: id, store: store)
+      let focus = arguments["focus"]?.boolValue ?? true
+
+      let directory = workingDirectory(for: node, store: store)
+      let result = terminalRuntime.start(id, directory)
+
+      var focusMode: String? = nil
+      if focus {
+        focusMode = store.state.canvas.isPresentingMaximize ? "maximized" : "camera"
+        store.send(.agent(.focusTile(id: id)))
+      }
+
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "started": .bool(result.started),
+        "reused": .bool(result.reused),
+        "is_running": .bool(result.isRunning),
+        "ready_for_input": .bool(result.isRunning),
+        "working_directory": result.workingDirectory.map(JSONValue.string) ?? .null,
+        "focus_mode": focusMode.map(JSONValue.string) ?? .null,
+      ])
+    }
+  }
+
+  private func sendTerminalInputTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_send_terminal_input",
+      description: """
+        Send UTF-8 text to a running terminal session. With submit=true a \
+        carriage return is appended so the shell treats the line as entered. \
+        Single input is capped at 16 KiB. The response never echoes the input \
+        content — only the sent byte count.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a terminal tile with a running session."),
+          "text": stringProperty("UTF-8 text to send (not logged back in the response)."),
+          "submit": booleanProperty(
+            "Append a CR after the text so the shell runs the line. Defaults to false."
+          ),
+        ],
+        required: ["tile_id", "text"]
+      )
+    ) { @MainActor [store, terminalRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      _ = try requireTerminalNode(id: id, store: store)
+      guard let text = arguments["text"]?.stringValue else {
+        throw MCPToolFailure("Missing required argument: text")
+      }
+      let submit = arguments["submit"]?.boolValue ?? false
+
+      do {
+        let result = try terminalRuntime.send(id, text, submit)
+        return .object([
+          "tile_id": .string(id.rawValue.uuidString),
+          "byte_count": .number(Double(result.byteCount)),
+          "submitted": .bool(result.submitted),
+        ])
+      } catch let error as TerminalSessionStore.RuntimeError {
+        throw terminalRuntimeFailure(error)
+      }
+    }
+  }
+
+  private func readTerminalTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_read_terminal",
+      description: """
+        Read the visible active screen of a terminal session as a bounded UTF-8 \
+        tail (default 16 KiB, hard max 64 KiB). With wait_for, polls until the \
+        marker appears or timeout_ms elapses (max 10 s). ready_for_input is not \
+        reported here — use mosaic_start_terminal. This is screen text, not a \
+        streaming PTY log.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a terminal tile with a session."),
+          "max_bytes": integerProperty(
+            "Maximum UTF-8 bytes of the screen tail to return (1…65536). Defaults to 16384.",
+            minimum: 1,
+            maximum: TerminalSessionStore.maxReadBytes
+          ),
+          "wait_for": stringProperty(
+            "Optional marker to wait for in the visible screen before returning."
+          ),
+          "timeout_ms": integerProperty(
+            "How long to wait for wait_for, in milliseconds (1…10000). Defaults to 3000.",
+            minimum: 1,
+            maximum: 10_000
+          ),
+        ],
+        required: ["tile_id"]
+      )
+    ) { @MainActor [store, terminalRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      _ = try requireTerminalNode(id: id, store: store)
+
+      let maxBytes = try parseStrictInteger(
+        arguments["max_bytes"],
+        field: "max_bytes",
+        default: TerminalSessionStore.defaultReadBytes,
+        range: 1...TerminalSessionStore.maxReadBytes
+      )
+      let waitFor = arguments["wait_for"]?.stringValue
+      let timeoutMs = try parseStrictInteger(
+        arguments["timeout_ms"],
+        field: "timeout_ms",
+        default: 3_000,
+        range: 1...10_000
+      )
+
+      do {
+        if let marker = waitFor, !marker.isEmpty {
+          let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
+          var last = try terminalRuntime.read(id, maxBytes)
+          var matched = last.text.contains(marker)
+          while !matched, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+            // Yield so MainActor PTY delivery can run between polls.
+            await Task.yield()
+            last = try terminalRuntime.read(id, maxBytes)
+            matched = last.text.contains(marker)
+          }
+          return .object([
+            "tile_id": .string(id.rawValue.uuidString),
+            "text": .string(last.text),
+            "is_running": .bool(last.isRunning),
+            "truncated": .bool(last.truncated),
+            "byte_count": .number(Double(last.byteCount)),
+            "matched": .bool(matched),
+          ])
+        }
+
+        let result = try terminalRuntime.read(id, maxBytes)
+        return .object([
+          "tile_id": .string(id.rawValue.uuidString),
+          "text": .string(result.text),
+          "is_running": .bool(result.isRunning),
+          "truncated": .bool(result.truncated),
+          "byte_count": .number(Double(result.byteCount)),
+          "matched": .null,
+        ])
+      } catch let error as TerminalSessionStore.RuntimeError {
+        throw terminalRuntimeFailure(error)
+      }
+    }
+  }
+
+  // MARK: Window runtime
+
+  private func listWindowsTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_list_windows",
+      description: """
+        List the windows of other apps that a window-stream tile can show. \
+        Window ids are valid for this login session only — bind one straight \
+        away rather than storing it. Fails when macOS Screen Recording \
+        permission has not been granted to Mosaic.
+        """,
+      inputSchema: objectSchema(properties: [:], required: [])
+    ) { @MainActor [windowRuntime] _ in
+      let sources: [WindowStreamSource]
+      do {
+        sources = try await windowRuntime.listSources()
+      } catch {
+        throw MCPToolFailure(
+          """
+          Could not list windows. Mosaic needs Screen Recording permission: \
+          enable it under Privacy & Security → Screen Recording, then quit and \
+          reopen Mosaic.
+          """
+        )
+      }
+      return .object([
+        "windows": .array(
+          sources.map { source in
+            .object([
+              "window_id": .number(Double(source.id)),
+              "app": .string(source.applicationName),
+              "bundle_id": .string(source.bundleIdentifier),
+              "title": .string(source.windowTitle),
+              "width": .number(source.width),
+              "height": .number(source.height),
+            ])
+          }
+        )
+      ])
+    }
+  }
+
+  private func bindWindowTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_bind_window",
+      description: """
+        Point a windowStream tile at one of the windows from \
+        mosaic_list_windows and start showing it. Mosaic only gets the \
+        window's picture — it cannot type or click into the other app. Use \
+        mosaic_present or the tile itself to bring that app forward.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a windowStream tile, from mosaic_read_canvas."),
+          // `CGWindowID` is a 32-bit unsigned handle; the schema says so
+          // rather than leaving the agent to guess at the range.
+          "window_id": integerProperty(
+            "Window to show, from mosaic_list_windows.",
+            minimum: 1,
+            maximum: Int(UInt32.max)
+          ),
+        ],
+        required: ["tile_id", "window_id"]
+      )
+    ) { @MainActor [store, windowRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      guard let node = store.state.canvas.nodes[id: id] else {
+        throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+      }
+      guard node.kind == .windowStream else {
+        throw MCPToolFailure(
+          "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue) tile; only a windowStream "
+            + "tile can show a window."
+        )
+      }
+      let rawWindowID = try requireNumber(arguments["window_id"], field: "window_id")
+      let windowID = UInt32(max(0, rawWindowID))
+
+      let sources: [WindowStreamSource]
+      do {
+        sources = try await windowRuntime.listSources()
+      } catch {
+        throw MCPToolFailure(
+          """
+          Could not list windows. Mosaic needs Screen Recording permission: \
+          enable it under Privacy & Security → Screen Recording, then quit and \
+          reopen Mosaic.
+          """
+        )
+      }
+      guard let source = sources.first(where: { $0.id == windowID }) else {
+        throw MCPToolFailure(
+          "No open window with id \(windowID). Call mosaic_list_windows again — ids change as "
+            + "windows open and close."
+        )
+      }
+
+      // Opening the stream and recording the binding are two halves, the same
+      // way the picker does it: the window id is a runtime handle and never
+      // enters the store.
+      windowRuntime.bind(id, source)
+      store.send(.windowPickerSubmitted(nodeID: id, binding: source.binding))
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "app": .string(source.applicationName),
+        "bundle_id": .string(source.bundleIdentifier),
+        "window_title": .string(source.windowTitle),
+        "status": .string(windowRuntime.status(id).agentDescription),
+      ])
+    }
+  }
+
+  private func focusWindowSourceTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_focus_window_source",
+      description: """
+        Bring the app whose window a windowStream tile is showing to the front \
+        — the tile's own leading title-bar button, and what clicking its \
+        picture does. This is how an agent hands the user over to the real \
+        app, since the tile itself cannot be typed or clicked into. Note that \
+        it takes macOS focus away from Mosaic.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a windowStream tile, from mosaic_read_canvas.")
+        ],
+        required: ["tile_id"]
+      )
+    ) { @MainActor [store, windowRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      guard let node = store.state.canvas.nodes[id: id] else {
+        throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+      }
+      guard node.kind == .windowStream else {
+        throw MCPToolFailure(
+          "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue) tile; it shows no window."
+        )
+      }
+      guard windowRuntime.focusSource(id) else {
+        throw MCPToolFailure(
+          "Nothing to bring forward: this tile has no window open. Call mosaic_read_canvas for "
+            + "its status, and mosaic_bind_window to point it at a window."
+        )
+      }
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "app": .string(WindowStreamBinding(content: node.content)?.applicationName ?? ""),
+      ])
+    }
+  }
+
+  private func unbindWindowTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_unbind_window",
+      description: """
+        Stop showing a window in a windowStream tile. The tile stays on the \
+        canvas and offers its window picker again.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a windowStream tile, from mosaic_read_canvas.")
+        ],
+        required: ["tile_id"]
+      )
+    ) { @MainActor [store, windowRuntime] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      guard let node = store.state.canvas.nodes[id: id] else {
+        throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+      }
+      guard node.kind == .windowStream else {
+        throw MCPToolFailure(
+          "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue) tile; it shows no window."
+        )
+      }
+      windowRuntime.unbind(id)
+      store.send(.windowStreamUnbound(id))
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "status": .string(windowRuntime.status(id).agentDescription),
+      ])
+    }
+  }
+
+  #if DEBUG
+    private func demoCommandDragWorkspaceTool() -> MCPTool {
+      MCPTool(
+        name: "mosaic_demo_command_drag_workspace",
+        description: """
+          DEBUG/demo only: synthesize a visible Command-drag marquee through the \
+          real canvas so the workspace editor opens for the sketched frame. Not \
+          part of the normal 24-tool semantic contract.
+          """,
+        inputSchema: objectSchema(
+          properties: [
+            "x": numberProperty("World left edge of the marquee."),
+            "y": numberProperty("World top edge of the marquee."),
+            "width": numberProperty("World width of the marquee."),
+            "height": numberProperty("World height of the marquee."),
+            "duration": numberProperty(
+              "Optional wall seconds for the visible drag (default ~0.9)."
+            ),
+            "drag_steps": integerProperty(
+              "Optional interpolated drag events (default ~22).",
+              minimum: 1,
+              maximum: 60
+            ),
+          ],
+          required: ["x", "y", "width", "height"]
+        )
+      ) { @MainActor [self] arguments in
+        let x = try requireNumber(arguments["x"], field: "x")
+        let y = try requireNumber(arguments["y"], field: "y")
+        let width = try requireNumber(arguments["width"], field: "width")
+        let height = try requireNumber(arguments["height"], field: "height")
+        guard width > 0, height > 0 else {
+          throw MCPToolFailure("width and height must be positive.")
+        }
+        let duration = max(0, arguments["duration"]?.numberValue ?? 0.9)
+        let dragSteps = max(
+          1,
+          Int(arguments["drag_steps"]?.numberValue ?? 22)
+        )
+        let frame = CanvasRect(x: x, y: y, width: width, height: height)
+        guard let driver = demoCommandDragWorkspace else {
+          throw MCPToolFailure(
+            "Demo marquee driver is unavailable. Command-drag a workspace on the canvas, or run inside the live Mosaic app."
+          )
+        }
+        // Await the stepped drag so the marquee + system cursor are visible
+        // across main-loop turns before the editor opens.
+        let ok = await driver(frame, duration, dragSteps)
+        guard ok else {
+          throw MCPToolFailure("Demo marquee could not be synthesized (canvas not ready).")
+        }
+        return .object([
+          "ok": .bool(true),
+          "frame": frameJSON(frame),
+          "duration": .number(duration),
+          "drag_steps": .number(Double(dragSteps)),
+          "editor_open": .bool(store.state.workspaceEditor != nil),
+        ])
+      }
+    }
+
+    private func demoSubmitWorkspaceEditorTool() -> MCPTool {
+      MCPTool(
+        name: "mosaic_demo_submit_workspace_editor",
+        description: """
+          DEBUG/demo only: submit the open workspace editor through the normal \
+          workspaceEditorSubmitted path. Requires the editor sheet to already \
+          be open (from a real or demo Command-drag).
+          """,
+        inputSchema: objectSchema(
+          properties: [
+            "name": stringProperty("Workspace name."),
+            "directory": stringProperty("Project directory for the workspace."),
+          ],
+          required: ["name"]
+        )
+      ) { @MainActor [store] arguments in
+        guard store.state.workspaceEditor != nil else {
+          throw MCPToolFailure("No workspace editor is open to submit.")
+        }
+        let name = try requireNonEmpty(arguments["name"], field: "name")
+        let directory = arguments["directory"]?.stringValue
+        store.send(
+          .workspaceEditorSubmitted(
+            WorkspaceDraft(
+              name: name,
+              directoryPath: directory,
+              opensAsNewRoom: false
+            )
+          )
+        )
+        return .object([
+          "ok": .bool(true),
+          "name": .string(name),
+        ])
+      }
+    }
+  #endif
+}
+
+// MARK: - Terminal helpers
+
+@MainActor
+private func requireTerminalNode(
+  id: CanvasNodeID,
+  store: StoreOf<AppFeature>
+) throws -> CanvasNode {
+  guard let node = store.state.canvas.nodes[id: id] else {
+    throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+  }
+  guard node.kind == .terminal else {
+    throw MCPToolFailure(
+      "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue); expected a terminal."
+    )
+  }
+  return node
+}
+
+@MainActor
+private func workingDirectory(
+  for node: CanvasNode,
+  store: StoreOf<AppFeature>
+) -> String? {
+  if let region = store.state.canvas.workspaces.region(containing: node.frame),
+    let path = region.directoryPath, !path.isEmpty
+  {
+    return path
+  }
+  if let room = store.state.roomDirectory, !room.isEmpty {
+    return room
+  }
+  return nil
+}
+
+private func terminalRuntimeFailure(_ error: TerminalSessionStore.RuntimeError) -> MCPToolFailure {
+  switch error {
+  case .notStarted:
+    return MCPToolFailure(
+      "No terminal session for this tile. Call mosaic_start_terminal first."
+    )
+  case .notRunning:
+    return MCPToolFailure("The terminal session is not running.")
+  case let .inputTooLarge(byteCount, limit):
+    return MCPToolFailure(
+      "Input is \(byteCount) bytes; the limit is \(limit) bytes."
+    )
+  case let .invalidReadBound(requested, hardMax):
+    return MCPToolFailure(
+      "max_bytes \(requested) is out of range (1…\(hardMax))."
+    )
+  }
+}
+
+private func requireNumber(_ value: JSONValue?, field: String) throws -> Double {
+  guard let number = value?.numberValue else {
+    throw MCPToolFailure("Missing or invalid \(field); expected a number.")
+  }
+  return number
+}
+
+/// Strict finite integer: rejects fractions and non-integers the way
+/// `mosaic_set_tile_shortcut` rejects non-chord digits (`Int(exactly:)`).
+private func parseStrictInteger(
+  _ value: JSONValue?,
+  field: String,
+  default defaultValue: Int? = nil,
+  range: ClosedRange<Int>
+) throws -> Int {
+  guard let value, value != .null else {
+    guard let defaultValue else {
+      throw MCPToolFailure("Missing required argument: \(field)")
+    }
+    return defaultValue
+  }
+  guard let number = value.numberValue,
+    let parsed = Int(exactly: number),
+    range.contains(parsed)
+  else {
+    throw MCPToolFailure(
+      "\(field) must be an integer \(range.lowerBound)–\(range.upperBound)."
+    )
+  }
+  return parsed
 }
 
 // MARK: - Waiting
@@ -996,20 +1660,23 @@ public final class MosaicAgentServer {
 /// Most commands mutate synchronously, but the ones that write first — opening
 /// a room, creating one — land a beat later. An agent's next call would race
 /// them, so the tool waits rather than handing back a room that is not on
-/// screen yet.
+/// screen yet. Timing out throws an in-band `MCPToolFailure`; it must never
+/// look like success.
 @MainActor
 private func waitFor(
+  _ description: String,
   timeout: Duration = .seconds(3),
   _ condition: @MainActor () -> Bool
-) async -> Bool {
+) async throws {
   let step = Duration.milliseconds(20)
   var waited = Duration.zero
   while waited < timeout {
-    if condition() { return true }
-    guard (try? await Task.sleep(for: step)) != nil else { return condition() }
+    if condition() { return }
+    try await Task.sleep(for: step)
     waited += step
   }
-  return condition()
+  if condition() { return }
+  throw MCPToolFailure("Timed out waiting for \(description).")
 }
 
 // MARK: - JSON helpers

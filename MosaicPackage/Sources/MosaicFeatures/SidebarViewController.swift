@@ -165,6 +165,7 @@ public final class SidebarViewController: NSViewController {
     case .terminal: "terminal"
     case .web: "globe"
     case .agent: "cpu"
+    case .windowStream: "macwindow.on.rectangle"
     case .placeholder: "rectangle.dashed"
     }
   }

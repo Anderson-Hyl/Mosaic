@@ -26,16 +26,24 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onNodeCloseRequested: ((CanvasNodeID) -> Void)?
   /// The gear on a tile's title bar: opens the tile-settings menu.
   public var onNodeSettingsRequested: ((CanvasNodeID) -> Void)?
+  /// A window-stream tile asking for the window picker. The picker is a sheet
+  /// over the whole window, so it is presented above the canvas.
+  public var onNodeChooseWindowRequested: ((CanvasNodeID) -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
+  /// Capture sessions for window-stream tiles. Owned above the canvas for the
+  /// same reason, though its lifetime rule is different — see the store.
+  public let windowStreams: WindowStreamSessionStore
 
   public init(
     theme: MosaicTheme = .standard,
-    terminalSessions: TerminalSessionStore = TerminalSessionStore()
+    terminalSessions: TerminalSessionStore = TerminalSessionStore(),
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
   ) {
     self.theme = theme
     self.terminalSessions = terminalSessions
+    self.windowStreams = windowStreams
   }
 
   public func makeContentView(for node: CanvasNode, tier: NodeRenderTier) -> NSView {
@@ -78,6 +86,26 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeSettingsRequested?(node.id)
       }
       return terminal
+    case .windowStream:
+      let stream = WindowStreamNodeView(
+        node: node,
+        tier: tier,
+        theme: theme,
+        sessions: windowStreams
+      )
+      stream.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      stream.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      stream.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      stream.onRequestChooseWindow = { [weak self] in
+        self?.onNodeChooseWindowRequested?(node.id)
+      }
+      return stream
     case .web, .agent, .placeholder:
       let view = PlaceholderNodeView(frame: .zero)
       updateContentView(view, node: node, tier: tier)
@@ -98,6 +126,16 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     }
     if let terminal = view as? TerminalNodeView {
       terminal.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let stream = view as? WindowStreamNodeView {
+      stream.apply(
         node: node,
         tier: tier,
         theme: theme,

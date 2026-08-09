@@ -7,12 +7,15 @@
 - SwiftUI：设置页、Inspector、表单和可复用控件
 
 ## Tile 能力
-- PTY / `Process`：Terminal session
-- `WKWebView`：Web tile
-- `NSTextView`：Markdown/文本编辑
-- `NSWorkspace`：启动 Simulator、Fork、Xcode
-- ScreenCaptureKit：外部窗口捕获
-- Accessibility API：可选的输入转发
+- PTY / `Process`：Terminal session（已落地）
+- `WKWebView`：Web tile（待做；本进程真 tile 优先路径）
+- `NSTextView`：Markdown/文本编辑（Note 已落地）
+- `NSWorkspace` / `NSRunningApplication`：把源 App 拉到前台（window tile 的 Focus source）
+- ScreenCaptureKit：`windowStream` tile（**已落地**）——`SCStream` → `IOSurface` →
+  `CALayer`，选窗器的静帧用 `SCScreenshotManager`。设计与理由见
+  `Documentation/Mosaic · Window Stream Investigation.md`
+- Accessibility API + `CGEvent`：输入转发，**只在 `Demos/WindowStreamDemo/` 里**；
+  产品不引用，也不申请该权限
 
 ## 数据与进程
 - `Codable` 或 SQLite：工作区状态

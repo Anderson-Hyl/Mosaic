@@ -9,12 +9,18 @@
 - [ ] 多屏和窗口恢复
 
 ## Tile 类型
-- [ ] Terminal / PTY
-- [ ] Agent terminal
-- [ ] Note / document
-- [ ] WebView
+- [x] Terminal / PTY — 已在主工程（SwiftTerm + `TerminalSessionStore`）
+- [ ] Agent terminal — kind 已开槽；实现上应复用 terminal 基础设施
+- [x] Note / document — 已在主工程（`NSTextView` 三档 tier）
+- [ ] WebView — 模型有 `web` kind；建议下一本进程 tile（`WKWebView` + session store）
 - [ ] Taskboard
-- [ ] Native app / window stream
+- [x] Native app / window stream — **已接入主工程**（`windowStream` kind）
+  - 真嵌入第三方窗口：**不可行**（公开 API）；tile 里只有像素
+  - 画面流：ScreenCaptureKit，`WindowStreamSessionStore` + `WindowStreamNodeView`
+  - 选窗：自建 `WindowPickerViewController`（缩略图网格），不用系统 picker——
+    系统 picker 拿不到稳定 windowID，重绑和「拉到前台」都做不了
+  - 交互：**只看 + Focus source**；点击穿透**未接入**（仍只在 demo 里）
+  - tier：thumbnail 停流冻结、preview 低帧、live 满帧；同时在跑的流有上限
 - [ ] 自定义 tile / extension
 
 ## Agent & Automation
@@ -32,7 +38,15 @@
 
 ## 证据与待验证
 - 观察：
+  - Note / Terminal / Window stream 已在主工程落地；web / agent / placeholder
+    仅有 kind 槽位。
+  - Window stream 只给画面：真嵌入不可行，详见
+    `Documentation/Mosaic · Window Stream Investigation.md`。
 - 尚未验证：
+  - 多路 live 流的真实成本——代码里已按 `WindowStreamPolicy.maxConcurrentStreams`
+    设了上限，但上限值本身还没有实测支撑（填 `Demos/WindowStreamDemo/NOTES.md`）
+  - 源窗口在流开着时改变大小 / 进入其他 Space / 被遮挡的表现
+  - 点穿在多屏 / 遮挡下的稳定度（仍只在 demo 里）
 
 ## 新参考：AIWorkstation
 

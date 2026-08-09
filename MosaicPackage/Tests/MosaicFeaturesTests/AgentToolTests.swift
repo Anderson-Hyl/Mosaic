@@ -3,6 +3,7 @@ import Dependencies
 import DependenciesTestSupport
 import Foundation
 import IdentifiedCollections
+import MosaicCanvas
 import MosaicCore
 import MosaicMCP
 import MosaicPersistence
@@ -25,6 +26,8 @@ struct AgentToolTests {
   private struct Harness {
     let store: StoreOf<AppFeature>
     let tools: [MCPTool]
+    let fakeTerminal: FakeTerminalRuntime
+    let fakeWindow: FakeWindowRuntime
 
     func tool(_ name: String) throws -> MCPTool {
       try #require(tools.first { $0.name == name })
@@ -32,6 +35,145 @@ struct AgentToolTests {
 
     func call(_ name: String, _ arguments: JSONValue = .object([:])) async throws -> JSONValue {
       try await tool(name).handler(arguments)
+    }
+  }
+
+  /// Pure in-memory window runtime for tool tests. Never opens an `SCStream`,
+  /// and never needs Screen Recording permission.
+  @MainActor
+  final class FakeWindowRuntime {
+    var sources: [WindowStreamSource] = [
+      WindowStreamSource(
+        id: 501,
+        bundleIdentifier: "com.apple.dt.Xcode",
+        applicationName: "Xcode",
+        windowTitle: "Mosaic.xcodeproj",
+        width: 1600,
+        height: 1000,
+        processIdentifier: 4242
+      )
+    ]
+    /// Set to make listing fail the way a refused TCC grant does.
+    var listingFails = false
+    var bound: [CanvasNodeID: WindowStreamSource] = [:]
+    var unbound: [CanvasNodeID] = []
+    var closed: [CanvasNodeID] = []
+
+    func client() -> WindowRuntimeClient {
+      WindowRuntimeClient(
+        listSources: { [self] in
+          if listingFails { throw WindowRuntimeUnavailable() }
+          return sources
+        },
+        bind: { [self] id, source in bound[id] = source },
+        unbind: { [self] id in
+          bound.removeValue(forKey: id)
+          unbound.append(id)
+        },
+        close: { [self] id in
+          bound.removeValue(forKey: id)
+          closed.append(id)
+        },
+        focusSource: { [self] id in bound[id] != nil },
+        status: { [self] id in bound[id] == nil ? .unbound : .streaming }
+      )
+    }
+  }
+
+  /// Pure in-memory terminal runtime for tool tests. Never touches a PTY.
+  @MainActor
+  final class FakeTerminalRuntime {
+    struct Session {
+      var running: Bool = true
+      var screen: String = ""
+      var workingDirectory: String?
+      var startedCount = 0
+    }
+
+    var sessions: [CanvasNodeID: Session] = [:]
+    var lastSent: (id: CanvasNodeID, text: String, submit: Bool)?
+    var closed: [CanvasNodeID] = []
+
+    func client() -> TerminalRuntimeClient {
+      TerminalRuntimeClient(
+        start: { [self] id, directory in
+          if var existing = sessions[id] {
+            existing.startedCount += 1
+            sessions[id] = existing
+            return TerminalSessionStore.StartResult(
+              started: false,
+              reused: true,
+              isRunning: existing.running,
+              workingDirectory: existing.workingDirectory ?? directory
+            )
+          }
+          sessions[id] = Session(workingDirectory: directory, startedCount: 1)
+          return TerminalSessionStore.StartResult(
+            started: true,
+            reused: false,
+            isRunning: true,
+            workingDirectory: directory
+          )
+        },
+        send: { [self] id, text, submit in
+          guard var session = sessions[id] else {
+            throw TerminalSessionStore.RuntimeError.notStarted
+          }
+          guard session.running else {
+            throw TerminalSessionStore.RuntimeError.notRunning
+          }
+          let inputBytes = text.utf8.count
+          guard inputBytes <= TerminalSessionStore.maxInputBytes else {
+            throw TerminalSessionStore.RuntimeError.inputTooLarge(
+              byteCount: inputBytes,
+              limit: TerminalSessionStore.maxInputBytes
+            )
+          }
+          lastSent = (id, text, submit)
+          if submit {
+            session.screen += text + "\n"
+          } else {
+            session.screen += text
+          }
+          sessions[id] = session
+          let payload = submit ? text + "\r" : text
+          return TerminalSessionStore.SendResult(
+            byteCount: payload.utf8.count,
+            submitted: submit
+          )
+        },
+        read: { [self] id, maxBytes in
+          guard maxBytes > 0, maxBytes <= TerminalSessionStore.maxReadBytes else {
+            throw TerminalSessionStore.RuntimeError.invalidReadBound(
+              requested: maxBytes,
+              hardMax: TerminalSessionStore.maxReadBytes
+            )
+          }
+          guard let session = sessions[id] else {
+            throw TerminalSessionStore.RuntimeError.notStarted
+          }
+          let (text, truncated) = TerminalSessionStore.utf8Suffix(
+            session.screen,
+            maxBytes: maxBytes
+          )
+          return TerminalSessionStore.ReadResult(
+            text: text,
+            isRunning: session.running,
+            truncated: truncated,
+            byteCount: text.utf8.count
+          )
+        },
+        close: { [self] id in
+          sessions.removeValue(forKey: id)
+          closed.append(id)
+        },
+        isRunning: { [self] id in
+          sessions[id]?.running ?? false
+        },
+        hasSession: { [self] id in
+          sessions[id] != nil
+        }
+      )
     }
   }
 
@@ -57,7 +199,14 @@ struct AgentToolTests {
     ) {
       AppFeature()
     }
-    return Harness(store: store, tools: MosaicAgentServer(store: store).makeTools())
+    let fake = FakeTerminalRuntime()
+    let fakeWindow = FakeWindowRuntime()
+    let tools = MosaicAgentServer(
+      store: store,
+      terminalRuntime: fake.client(),
+      windowRuntime: fakeWindow.client()
+    ).makeTools()
+    return Harness(store: store, tools: tools, fakeTerminal: fake, fakeWindow: fakeWindow)
   }
 
   // MARK: - mosaic_read_canvas
@@ -277,6 +426,32 @@ struct AgentToolTests {
     #expect(tile["workspace_id"]?.stringValue == workspaceID.uuidString)
   }
 
+  /// Creating without opening still has to wait until the room exists in the
+  /// outline — otherwise the agent cannot open it on the next call.
+  @Test
+  func createRoomWithoutOpeningWaitsForTheOutline() async throws {
+    let harness = try await makeHarness()
+    let before = try #require(harness.store.roomID)
+
+    let payload = try await harness.call(
+      "mosaic_create_room",
+      ["name": "Archive", "open": false]
+    )
+
+    #expect(payload["opened"] == .bool(false))
+    let roomID = try #require(payload["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let workspaceID = try #require(
+      payload["workspace_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+    )
+    #expect(harness.store.roomID == before, "the canvas did not switch")
+    #expect(
+      harness.store.outline.contains { room in
+        room.id == roomID && room.workspaces.contains { $0.id == workspaceID }
+      },
+      "the tool waited until the room was discoverable"
+    )
+  }
+
   @Test
   func openRoomSwitchesTheCanvasBackAndForth() async throws {
     let harness = try await makeHarness()
@@ -295,7 +470,112 @@ struct AgentToolTests {
     #expect(!harness.store.canvas.nodes.isEmpty, "the demo room's tiles came back")
   }
 
+  /// Switching workspaces inside the loaded room is the same tool as opening
+  /// another room — and it has to wait for the focus, not only the room id.
+  @Test
+  func openRoomSwitchesWorkspacesInsideTheLoadedRoom() async throws {
+    let harness = try await makeHarness()
+    let roomID = try #require(harness.store.roomID)
+    let firstWorkspace = try #require(harness.store.activeWorkspaceID)
+    // Defaults to the loaded room — the harness does not ship an outline, so
+    // an explicit room_id would be rejected before the switch is tested.
+    let created = try await harness.call("mosaic_create_workspace", ["name": "Side"])
+    let secondWorkspace = try #require(
+      created["workspace_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+    )
+    try #require(created["placed_on_canvas"] == .bool(true))
+
+    let payload = try await harness.call(
+      "mosaic_open_room",
+      [
+        "room_id": .string(roomID.uuidString),
+        "workspace_id": .string(secondWorkspace.uuidString),
+      ]
+    )
+
+    #expect(payload["opened"] == .bool(true))
+    #expect(payload["workspace_id"]?.stringValue == secondWorkspace.uuidString)
+    #expect(harness.store.roomID == roomID)
+    #expect(harness.store.activeWorkspaceID == secondWorkspace)
+    #expect(harness.store.activeWorkspaceID != firstWorkspace)
+  }
+
+  /// An unplaced workspace never appears in `canvas.workspaces` (zero frames
+  /// are filtered). Opening a room onto one must still succeed once the room
+  /// and active workspace ids land — readiness is not "region on canvas".
+  @Test
+  func openRoomActivatesAnUnplacedWorkspace() async throws {
+    let harness = try await makeHarness()
+    let home = try #require(harness.store.roomID)
+
+    let other = try await harness.call(
+      "mosaic_create_room",
+      ["name": "Unplaced Host", "open": false]
+    )
+    let otherRoom = try #require(other["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let unplaced = try await harness.call(
+      "mosaic_create_workspace",
+      ["name": "Ghost", "room_id": .string(otherRoom.uuidString)]
+    )
+    let workspaceID = try #require(
+      unplaced["workspace_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+    )
+    #expect(unplaced["placed_on_canvas"] == .bool(false))
+    try #require(harness.store.roomID == home)
+
+    let payload = try await harness.call(
+      "mosaic_open_room",
+      [
+        "room_id": .string(otherRoom.uuidString),
+        "workspace_id": .string(workspaceID.uuidString),
+      ]
+    )
+
+    #expect(payload["opened"] == .bool(true))
+    #expect(harness.store.roomID == otherRoom)
+    #expect(harness.store.activeWorkspaceID == workspaceID)
+    #expect(
+      harness.store.canvas.workspaces.contains { $0.id == workspaceID } == false,
+      "unplaced workspaces stay off the canvas"
+    )
+  }
+
   // MARK: - Workspaces
+
+  /// A workspace created in a room that is not on screen joins the outline,
+  /// never the loaded canvas — the tool must not wait three seconds for a
+  /// placement that will never come.
+  @Test
+  func createWorkspaceInAnUnloadedRoomJoinsTheOutlineOnly() async throws {
+    let harness = try await makeHarness()
+    let loaded = try #require(harness.store.roomID)
+    let other = try await harness.call(
+      "mosaic_create_room",
+      ["name": "Elsewhere", "open": false]
+    )
+    let otherRoom = try #require(other["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    try #require(harness.store.roomID == loaded)
+
+    let payload = try await harness.call(
+      "mosaic_create_workspace",
+      [
+        "name": "Offscreen",
+        "room_id": .string(otherRoom.uuidString),
+      ]
+    )
+
+    let workspaceID = try #require(
+      payload["workspace_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+    )
+    #expect(payload["placed_on_canvas"] == .bool(false))
+    #expect(payload["room_id"]?.stringValue == otherRoom.uuidString)
+    #expect(harness.store.canvas.workspaces.contains { $0.id == workspaceID } == false)
+    #expect(
+      harness.store.outline
+        .first { $0.id == otherRoom }?
+        .workspaces.contains { $0.id == workspaceID } == true
+    )
+  }
 
   /// Resizing a region on the canvas carries its tiles; the tool has to do the
   /// same, or an agent shrinking a workspace would strand what was inside it.
@@ -372,6 +652,69 @@ struct AgentToolTests {
     #expect(!harness.store.canvas.isPresentingMaximize)
   }
 
+  /// Interpolation frames update the live camera; only a settled frame writes
+  /// the room's saved viewport. `read_canvas` always reports the latest.
+  @Test
+  func setCameraTransientFramesDoNotPersistButReadCanvasSeesThem() async throws {
+    let harness = try await makeHarness()
+    let roomID = try #require(harness.store.roomID)
+    let workspaceID = try #require(harness.store.activeWorkspaceID)
+    let before = harness.store.canvas.viewport
+
+    let mid = try await harness.call(
+      "mosaic_set_camera",
+      [
+        "center_x": .number(111),
+        "center_y": .number(222),
+        "zoom": .number(1.75),
+        "settled": false,
+      ]
+    )
+    #expect(mid["settled"] == .bool(false))
+    #expect(harness.store.canvas.viewport.center.x == 111)
+    #expect(harness.store.canvas.viewport.center.y == 222)
+    #expect(harness.store.canvas.viewport.zoom == 1.75)
+
+    let live = try await harness.call("mosaic_read_canvas")
+    #expect(live["viewport"]?["center_x"]?.numberValue == 111)
+    #expect(live["viewport"]?["zoom"]?.numberValue == 1.75)
+
+    // Give any accidental persist a moment, then reload: the saved camera
+    // must still be the pre-transient one.
+    try await Task.sleep(for: .milliseconds(150))
+    let reloaded = try await RoomStore.activateWorkspace(
+      roomID: roomID,
+      workspaceID: workspaceID
+    )
+    #expect(reloaded.viewport.center == before.center)
+    #expect(reloaded.viewport.zoom == before.zoom)
+
+    let final = try await harness.call(
+      "mosaic_set_camera",
+      [
+        "center_x": .number(333),
+        "center_y": .number(444),
+        "zoom": .number(2.25),
+        "settled": true,
+      ]
+    )
+    #expect(final["settled"] == .bool(true))
+    var saved: RoomSnapshot?
+    for _ in 0..<50 {
+      try await Task.sleep(for: .milliseconds(20))
+      let snap = try await RoomStore.activateWorkspace(
+        roomID: roomID,
+        workspaceID: workspaceID
+      )
+      if snap.viewport.center.x == 333, snap.viewport.zoom == 2.25 {
+        saved = snap
+        break
+      }
+    }
+    let persisted = try #require(saved, "settled camera should reach the database")
+    #expect(persisted.viewport.center.y == 444)
+  }
+
   @Test
   func presentRefusesTwoTargetsAtOnce() async throws {
     let harness = try await makeHarness()
@@ -408,5 +751,355 @@ struct AgentToolTests {
 
     _ = try await harness.call("mosaic_redo")
     #expect(harness.store.canvas.nodes[id: id] != nil)
+  }
+
+  // MARK: - Terminal runtime tools
+
+  @Test
+  func startTerminalRejectsWrongKind() async throws {
+    let harness = try await makeHarness()
+    let note = try await harness.call("mosaic_create_tile", ["kind": "note", "title": "N"])
+    let id = try #require(note["tile_id"]?.stringValue)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_start_terminal", ["tile_id": .string(id)])
+    }
+  }
+
+  @Test
+  func sendAndReadRequireStartedSession() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let id = try #require(created["tile_id"]?.stringValue)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_send_terminal_input",
+        ["tile_id": .string(id), "text": .string("hi")]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_read_terminal", ["tile_id": .string(id)])
+    }
+  }
+
+  @Test
+  func startTerminalIsIdempotentAndCanFocus() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let idString = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+
+    let first = try await harness.call(
+      "mosaic_start_terminal",
+      ["tile_id": .string(idString), "focus": .bool(true)]
+    )
+    #expect(first["started"] == .bool(true))
+    #expect(first["reused"] == .bool(false))
+    #expect(first["is_running"] == .bool(true))
+    #expect(first["ready_for_input"] == .bool(true))
+    #expect(first["focus_mode"] == .string("camera"))
+    #expect(harness.store.canvas.focusedNodeID == id)
+
+    let second = try await harness.call(
+      "mosaic_start_terminal",
+      ["tile_id": .string(idString), "focus": .bool(false)]
+    )
+    #expect(second["started"] == .bool(false))
+    #expect(second["reused"] == .bool(true))
+    #expect(second["focus_mode"] == .null)
+    #expect(harness.fakeTerminal.sessions[id]?.startedCount == 2)
+  }
+
+  @Test
+  func sendTerminalInputSubmitSemanticsAndSizeCap() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let idString = try #require(created["tile_id"]?.stringValue)
+    _ = try await harness.call("mosaic_start_terminal", ["tile_id": .string(idString)])
+
+    let sent = try await harness.call(
+      "mosaic_send_terminal_input",
+      [
+        "tile_id": .string(idString),
+        "text": .string("echo hi"),
+        "submit": .bool(true),
+      ]
+    )
+    // "echo hi" (7) + CR (1) — never echo the content itself.
+    #expect(sent["byte_count"] == .number(8))
+    #expect(sent["submitted"] == .bool(true))
+    #expect(sent["text"] == nil)
+    #expect(harness.fakeTerminal.lastSent?.text == "echo hi")
+    #expect(harness.fakeTerminal.lastSent?.submit == true)
+
+    let huge = String(repeating: "a", count: TerminalSessionStore.maxInputBytes + 1)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_send_terminal_input",
+        ["tile_id": .string(idString), "text": .string(huge)]
+      )
+    }
+  }
+
+  @Test
+  func readTerminalBoundedTruncatedAndWaitMarker() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let idString = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    _ = try await harness.call("mosaic_start_terminal", ["tile_id": .string(idString)])
+
+    harness.fakeTerminal.sessions[id]?.screen = String(repeating: "x", count: 100)
+    let truncated = try await harness.call(
+      "mosaic_read_terminal",
+      ["tile_id": .string(idString), "max_bytes": .number(16)]
+    )
+    #expect(truncated["truncated"] == .bool(true))
+    #expect(truncated["byte_count"] == .number(16))
+    #expect(truncated["matched"] == .null)
+
+    harness.fakeTerminal.sessions[id]?.screen = "hello MOSAIC_MARKER world"
+    let matched = try await harness.call(
+      "mosaic_read_terminal",
+      [
+        "tile_id": .string(idString),
+        "wait_for": .string("MOSAIC_MARKER"),
+        "timeout_ms": .number(200),
+      ]
+    )
+    #expect(matched["matched"] == .bool(true))
+    #expect(matched["text"]?.stringValue?.contains("MOSAIC_MARKER") == true)
+
+    harness.fakeTerminal.sessions[id]?.screen = "nothing here"
+    let timedOut = try await harness.call(
+      "mosaic_read_terminal",
+      [
+        "tile_id": .string(idString),
+        "wait_for": .string("NEVER_SHOWS"),
+        "timeout_ms": .number(80),
+      ]
+    )
+    #expect(timedOut["matched"] == .bool(false))
+  }
+
+  @Test
+  func readTerminalRejectsFractionalAndOutOfRangeBounds() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let idString = try #require(created["tile_id"]?.stringValue)
+    _ = try await harness.call("mosaic_start_terminal", ["tile_id": .string(idString)])
+
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_read_terminal",
+        ["tile_id": .string(idString), "max_bytes": .number(16.5)]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_read_terminal",
+        ["tile_id": .string(idString), "timeout_ms": .number(100.5)]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_read_terminal",
+        ["tile_id": .string(idString), "max_bytes": .number(0)]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_read_terminal",
+        [
+          "tile_id": .string(idString),
+          "max_bytes": .number(Double(TerminalSessionStore.maxReadBytes + 1)),
+        ]
+      )
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_read_terminal",
+        ["tile_id": .string(idString), "timeout_ms": .number(10_001)]
+      )
+    }
+  }
+
+  @Test
+  func deleteTerminalTileClosesRuntime() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Shell"]
+    )
+    let idString = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    _ = try await harness.call("mosaic_start_terminal", ["tile_id": .string(idString)])
+    #expect(harness.fakeTerminal.sessions[id] != nil)
+
+    _ = try await harness.call("mosaic_delete_tile", ["tile_id": .string(idString)])
+    #expect(harness.fakeTerminal.sessions[id] == nil)
+    #expect(harness.fakeTerminal.closed.contains(id))
+  }
+
+  // MARK: - Window runtime
+
+  /// Creates a windowStream tile the way an agent would, and hands back its id.
+  private func makeWindowTile(_ harness: Harness) async throws -> String {
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "windowStream", "title": "Window"]
+    )
+    return try #require(created["tile_id"]?.stringValue)
+  }
+
+  @Test
+  func listWindowsReportsWhatCanBeShown() async throws {
+    let harness = try await makeHarness()
+    let payload = try await harness.call("mosaic_list_windows")
+    let windows = try #require(payload["windows"]?.arrayValue)
+    #expect(windows.count == 1)
+    #expect(windows.first?["app"]?.stringValue == "Xcode")
+    #expect(windows.first?["window_id"]?.numberValue == 501)
+  }
+
+  @Test
+  func listWindowsSaysWhatToFixWhenPermissionIsMissing() async throws {
+    let harness = try await makeHarness()
+    harness.fakeWindow.listingFails = true
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_list_windows")
+    }
+  }
+
+  @Test
+  func bindingAWindowStoresItOnTheTileAndOpensTheStream() async throws {
+    let harness = try await makeHarness()
+    let idString = try await makeWindowTile(harness)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+
+    let payload = try await harness.call(
+      "mosaic_bind_window",
+      ["tile_id": .string(idString), "window_id": .number(501)]
+    )
+
+    #expect(payload["app"]?.stringValue == "Xcode")
+    #expect(payload["status"]?.stringValue == "streaming")
+    #expect(harness.fakeWindow.bound[id]?.id == 501)
+    let node = try #require(harness.store.canvas.nodes[id: id])
+    #expect(
+      WindowStreamBinding(content: node.content)?.bundleIdentifier == "com.apple.dt.Xcode",
+      "the durable binding has to survive on the tile, not just in the runtime"
+    )
+  }
+
+  @Test
+  func bindingRejectsATileThatIsNotAWindow() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_tile", ["kind": "note", "title": "Note"])
+    let idString = try #require(created["tile_id"]?.stringValue)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_bind_window",
+        ["tile_id": .string(idString), "window_id": .number(501)]
+      )
+    }
+  }
+
+  @Test
+  func bindingRejectsAWindowThatHasSinceClosed() async throws {
+    let harness = try await makeHarness()
+    let idString = try await makeWindowTile(harness)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_bind_window",
+        ["tile_id": .string(idString), "window_id": .number(999)]
+      )
+    }
+  }
+
+  @Test
+  func unbindingClearsTheTileAndStopsTheStream() async throws {
+    let harness = try await makeHarness()
+    let idString = try await makeWindowTile(harness)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    _ = try await harness.call(
+      "mosaic_bind_window",
+      ["tile_id": .string(idString), "window_id": .number(501)]
+    )
+
+    let payload = try await harness.call(
+      "mosaic_unbind_window",
+      ["tile_id": .string(idString)]
+    )
+
+    #expect(payload["status"]?.stringValue == "unbound")
+    #expect(harness.fakeWindow.unbound.contains(id))
+    #expect(harness.store.canvas.nodes[id: id]?.content.isEmpty == true)
+  }
+
+  @Test
+  func readCanvasSpellsOutWhatAWindowTileIsShowing() async throws {
+    let harness = try await makeHarness()
+    let idString = try await makeWindowTile(harness)
+
+    var payload = try await harness.call("mosaic_read_canvas")
+    var tile = try #require(
+      payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == idString }
+    )
+    #expect(tile["window"]?["bound"]?.boolValue == false)
+    #expect(tile["window"]?["status"]?.stringValue == "unbound")
+
+    _ = try await harness.call(
+      "mosaic_bind_window",
+      ["tile_id": .string(idString), "window_id": .number(501)]
+    )
+    payload = try await harness.call("mosaic_read_canvas")
+    tile = try #require(
+      payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == idString }
+    )
+    #expect(tile["window"]?["bound"]?.boolValue == true)
+    #expect(tile["window"]?["app"]?.stringValue == "Xcode")
+    #expect(tile["window"]?["status"]?.stringValue == "streaming")
+  }
+
+  @Test
+  func otherKindsCarryNoWindowBlock() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_tile", ["kind": "note", "title": "Note"])
+    let idString = try #require(created["tile_id"]?.stringValue)
+
+    let payload = try await harness.call("mosaic_read_canvas")
+    let tile = try #require(
+      payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == idString }
+    )
+    #expect(tile["window"] == nil)
+  }
+
+  @Test
+  func deletingAWindowTileStopsItsCapture() async throws {
+    let harness = try await makeHarness()
+    let idString = try await makeWindowTile(harness)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    _ = try await harness.call(
+      "mosaic_bind_window",
+      ["tile_id": .string(idString), "window_id": .number(501)]
+    )
+
+    _ = try await harness.call("mosaic_delete_tile", ["tile_id": .string(idString)])
+    #expect(harness.fakeWindow.closed.contains(id))
   }
 }

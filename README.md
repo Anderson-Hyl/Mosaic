@@ -39,6 +39,19 @@ The code is split along the current architecture boundaries:
   - `MosaicMCP`: dependency-free MCP protocol core and Unix-socket listener
   - `MosaicMCPShim`: the `mosaic-mcp` stdio executable agents connect through
 
+### Screen Recording
+
+A `windowStream` tile shows another app's window, which macOS gates behind
+Screen Recording. Nothing asks for it until a tile is actually pointed at a
+window, and the grant usually only takes effect after the app is relaunched.
+Mosaic never asks for Accessibility: it shows the window and can bring that app
+to the front, but it does not click or type into it. Why it stops there is in
+[`Documentation/Mosaic · Window Stream Investigation.md`](./Documentation/Mosaic%20%C2%B7%20Window%20Stream%20Investigation.md).
+
+```sh
+tccutil reset ScreenCapture com.stareraadaspace.mosaic   # start the grant over
+```
+
 ## Agent integration (MCP)
 
 The running app hosts an MCP server on a Unix socket
@@ -90,6 +103,15 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | `mosaic_focus_tile` | move the user's camera to a tile (maximizes it while fullscreen) |
 | `mosaic_set_tile_shortcut` | assign or remove a tile's ⌘-digit camera shortcut |
 
+**Windows** — a `windowStream` tile shows another app's window. Pixels only:
+nothing here types or clicks into the other app.
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_list_windows` | the windows a tile could show (needs Screen Recording) |
+| `mosaic_bind_window` | point a windowStream tile at one of them and start it |
+| `mosaic_unbind_window` | stop showing it; the tile offers its picker again |
+
 **Presentation** — what the user is looking at, so an agent can walk somebody
 through a flow instead of only leaving results behind.
 
@@ -97,7 +119,7 @@ through a flow instead of only leaving results behind.
 | ---- | ------ |
 | `mosaic_present` | fill the window with a tile or workspace, or return to the canvas |
 | `mosaic_select_tiles` | set the selection — point at what you are talking about |
-| `mosaic_set_camera` | pan and zoom directly |
+| `mosaic_set_camera` | pan and zoom directly (`settled=false` for transient frames) |
 | `mosaic_set_background_style` | grid / dots / blank |
 | `mosaic_undo` · `mosaic_redo` | walk the room's history — the same one ⌘Z walks |
 
@@ -108,6 +130,48 @@ happens to be on the canvas.
 Every mutation flows through the same `AppFeature` reducer as user edits —
 the app stays the single writer, changes appear on screen immediately, and
 ⌘Z steps back over agent edits like any other.
+
+### Product demo video (`Scripts/demo-video`)
+
+Scripted product tour driven entirely through the MCP surface (stdlib Python;
+requires a running Mosaic and a built `mosaic-mcp` shim).
+
+```sh
+swift build --package-path MosaicPackage   # builds mosaic-mcp
+# launch Mosaic.app first, then:
+
+Scripts/demo-video --list                 # shot list with running times
+Scripts/demo-video                        # full record-ready tour
+Scripts/demo-video --chapter 4            # re-shoot one chapter (prepares stage)
+Scripts/demo-video --speed 2              # rehearse faster
+Scripts/demo-video --keep                 # leave the tour room after the take
+Scripts/demo-video --smoke                # exercise the tool surface (no cinema waits)
+```
+
+Recording tips: hide the sidebar (⌃⌘S), record at `--speed 1`, leave a few
+seconds of handles at each end. Chapter mode builds the required tiles and
+order itself — it does not depend on a prior `--keep` run. `--smoke` restores
+the original room and avoids disposable work where the surface allows (rooms
+themselves cannot be deleted today).
+
+### Agent product tour (`Scripts/demo-terminal-codex`)
+
+Three-act product film with an agent **inside** Mosaic:
+
+1. **Sketch** — ⌘-drag a workspace (real marquee + system cursor)
+2. **Invite** — terminal tile, short `grok --prompt-file …` (≤4s fullscreen)
+3. **Build** — agent runs `Scripts/agent-tour-brief.md` via Mosaic MCP; camera
+   breathes (wide / mid / close + idle drift)
+
+Project `.grok/config.toml` wires Mosaic MCP so the launch line stays short.
+Codex remains a fallback. Never rewrites `~/.grok` / `~/.codex`.
+
+```sh
+Scripts/demo-terminal-codex --preflight   # checks only
+Scripts/demo-terminal-codex --rehearse    # scripted tour; no agent binary
+Scripts/demo-terminal-codex               # full take (Grok builds the board)
+Scripts/demo-terminal-codex --keep        # leave the tour room focused
+```
 
 ### Tool workspaces (FlutterFlow Campus)
 

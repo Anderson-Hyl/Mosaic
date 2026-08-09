@@ -43,6 +43,10 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSPrincipalClass: NSApplication
         ITSAppUsesNonExemptEncryption: false
+        # Window-stream tiles capture a window the user picks. Asked for only
+        # when such a tile is bound, never at launch.
+        NSScreenCaptureUsageDescription: >-
+          Mosaic shows a window you choose inside a tile on your canvas.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic

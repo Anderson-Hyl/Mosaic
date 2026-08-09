@@ -220,7 +220,7 @@ struct SidebarTests {
       roomID: roomID,
       workspaceID: originalWorkspaceID
     )
-    let restored = try #require(back?.nodes.first { $0.id == noteID })
+    let restored = try #require(back.nodes.first { $0.id == noteID })
     #expect(restored.frame == moved, "the move survived leaving the workspace")
   }
 
@@ -257,7 +257,7 @@ struct SidebarTests {
     await store.finish()
 
     let back = try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
-    let restored = try #require(back?.nodes.first { $0.id == noteID })
+    let restored = try #require(back.nodes.first { $0.id == noteID })
     #expect(restored.frame == moved, "the outgoing room's edit survived the switch")
   }
 

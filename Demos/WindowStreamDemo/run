@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Build WindowStreamDemo with Xcode automatic signing (same team as Mosaic)
+# and launch the resulting .app.
+#
+# Requires: xcodegen, Xcode, Apple Development identity for team J24ZKG6Q2X
+# (see repo root project.yml DEVELOPMENT_TEAM).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+CONFIGURATION="${CONFIGURATION:-Debug}"
+SCHEME="WindowStreamDemo"
+PROJECT="WindowStreamDemo.xcodeproj"
+DERIVED="${DERIVED_DATA_PATH:-$ROOT/.build/DerivedData}"
+# PRODUCT_NAME is "Window Stream Demo" → .app name has a space.
+APP="$DERIVED/Build/Products/$CONFIGURATION/Window Stream Demo.app"
+BUNDLE_ID="com.stareraadaspace.mosaic.wsdemo"
+TEAM="${DEVELOPMENT_TEAM:-J24ZKG6Q2X}"
+
+if ! command -v xcodegen >/dev/null; then
+  echo "error: xcodegen not found (brew install xcodegen)" >&2
+  exit 1
+fi
+
+if pgrep -x WindowStreamDemo >/dev/null 2>&1; then
+  echo "→ quitting running WindowStreamDemo"
+  pkill -x WindowStreamDemo || true
+  sleep 0.4
+fi
+
+# Drop any old ad-hoc / malware-flagged copies.
+rm -rf "$ROOT/dist" \
+  "$HOME/Applications/Window Stream Demo.app" 2>/dev/null || true
+
+echo "→ xcodegen (team $TEAM)"
+xcodegen generate --spec project.yml
+
+echo "→ xcodebuild ($CONFIGURATION, automatic signing)"
+# -allowProvisioningUpdates lets Xcode create/download a Mac Development
+# profile for com.stareraadaspace.mosaic.wsdemo on first build.
+xcodebuild \
+  -project "$PROJECT" \
+  -scheme "$SCHEME" \
+  -configuration "$CONFIGURATION" \
+  -derivedDataPath "$DERIVED" \
+  -destination 'platform=macOS' \
+  DEVELOPMENT_TEAM="$TEAM" \
+  CODE_SIGN_STYLE=Automatic \
+  build \
+  -allowProvisioningUpdates
+
+if [[ ! -d "$APP" ]]; then
+  echo "error: app not found at $APP" >&2
+  # Common alternate product name if PRODUCT_NAME was overridden.
+  find "$DERIVED/Build/Products/$CONFIGURATION" -name '*.app' -maxdepth 1 2>/dev/null || true
+  exit 1
+fi
+
+echo "→ codesign identity on product"
+codesign -dv --verbose=2 "$APP" 2>&1 | sed -n '1,22p'
+echo
+
+# Strip quarantine so first open is clean (build products are local).
+xattr -cr "$APP" 2>/dev/null || true
+
+echo "Installed (DerivedData): $APP"
+echo "Bundle id: $BUNDLE_ID"
+echo "Team:      $TEAM"
+echo
+echo "→ open (properly Development-signed; should not look like malware)"
+open "$APP"
+
+echo
+echo "If Screen Recording is denied, enable “Window Stream Demo” in"
+echo "System Settings → Privacy & Security → Screen Recording, then:"
+echo "  tccutil reset ScreenCapture $BUNDLE_ID   # optional clean slate"
+echo "  ./run"

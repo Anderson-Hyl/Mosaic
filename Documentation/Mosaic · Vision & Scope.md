@@ -13,7 +13,9 @@ Mosaic（马赛克）：由多个独立工具 tile 组合成一个完整工作�
 - 结构化命令优先，GUI 操作作为 fallback
 
 ## 暂定非目标
-- 第一阶段不承诺真正嵌入任意第三方原生窗口
+- 不承诺真正嵌入任意第三方原生窗口。`windowStream` tile 给的是**画面**：能看、能把
+  那个 App 拉到前台，不能在 tile 里操作它。（2026-08-09 接入；真嵌入公开 API 做不到，
+  见 `Documentation/Mosaic · Window Stream Investigation.md`）
 - 不在没有明确需求时复制多人协作和云同步
 
 ## 待讨论

@@ -20,6 +20,12 @@ public final class InfiniteCanvasNSView: NSView {
     (contentFactory as? DefaultCanvasNodeContentFactory)?.terminalSessions
       ?? TerminalSessionStore()
   }
+
+  /// The capture store backing window-stream tiles, if the factory provides one.
+  public var windowStreams: WindowStreamSessionStore {
+    (contentFactory as? DefaultCanvasNodeContentFactory)?.windowStreams
+      ?? WindowStreamSessionStore()
+  }
   public var theme: MosaicTheme = .standard {
     didSet {
       applyThemeColors()
@@ -46,8 +52,15 @@ public final class InfiniteCanvasNSView: NSView {
   private var spatialIndex = SpatialGrid.Index()
 
   private var hostViews: [CanvasNodeID: CanvasNodeHostView] = [:]
+  /// Hosts fading out after a model delete — kept until the animation ends so
+  /// they are not reaped mid-flight by a later cull pass.
+  private var departingHostViews: [CanvasNodeID: CanvasNodeHostView] = [:]
   private var isInteracting = false
   private var spaceKeyDown = false
+
+  /// Duration for snapshot-driven enter/exit/frame animations. Zero disables
+  /// motion (useful in tests). Interactive gestures never use this path.
+  public var sceneAnimationDuration: TimeInterval = 0.22
 
   private var panStartViewPoint: CGPoint?
   private var panStartViewport: CanvasViewport?
@@ -302,6 +315,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onNodeSettingsRequested = { [weak self] id in
       self?.callbacks.nodeSettingsRequested(id)
     }
+    factory.onNodeChooseWindowRequested = { [weak self] id in
+      self?.callbacks.nodeChooseWindowRequested(id)
+    }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -346,7 +362,9 @@ public final class InfiniteCanvasNSView: NSView {
     // Mid-gesture the canvas owns the geometry: the store is one step behind
     // until the drag ends, so taking its copy would snap whatever is being
     // dragged back to where it started.
-    let isDraggingGeometry = !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
+    let isDraggingGeometry =
+      !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
+      || marqueeStartWorldPoint != nil
     let selectionChanged = snapshot.selection != self.snapshot.selection
     let nodesChanged = !isDraggingGeometry && snapshot.nodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
@@ -354,6 +372,18 @@ public final class InfiniteCanvasNSView: NSView {
     let maximizedChanged =
       snapshot.maximizedNodeID != self.snapshot.maximizedNodeID
       || snapshot.maximizedRegionID != self.snapshot.maximizedRegionID
+
+    // Structure-only diff, computed against the pre-apply model so store echos
+    // of a local drag (identical frames) produce an empty diff.
+    let sceneDiff =
+      (!isDraggingGeometry && (nodesChanged || regionsChanged))
+      ? SceneDiff.diff(
+        from: self.snapshot.nodes,
+        to: snapshot.nodes,
+        fromWorkspaces: self.snapshot.workspaces,
+        toWorkspaces: snapshot.workspaces
+      )
+      : SceneDiff()
 
     // Capture the outgoing canvas for the return thumbnail *before* adopting a
     // snapshot that enters fullscreen — right now the view still shows exactly
@@ -388,12 +418,33 @@ public final class InfiniteCanvasNSView: NSView {
       transform.viewport = snapshot.viewport
     }
 
+    // Snapshot-driven motion is for MCP/demo model changes only. Never animate
+    // interactive geometry, forced viewport/room swaps, fullscreen enter/exit,
+    // reduced-motion, or pure camera frames.
+    let prefersReducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    // Room load/switch replaces the whole node set with no shared ids.
+    let isFullSceneReplace =
+      !sceneDiff.removedNodeIDs.isEmpty
+      && !sceneDiff.insertedNodeIDs.isEmpty
+      && sceneDiff.insertedNodeIDs.isDisjoint(with: sceneDiff.removedNodeIDs)
+      && sceneDiff.movedNodeIDs.isEmpty
+      && sceneDiff.insertedNodeIDs == Set(snapshot.nodes.map(\.id))
+    let shouldAnimate =
+      !forceViewport
+      && !isInteracting
+      && !isDraggingGeometry
+      && !maximizedChanged
+      && !prefersReducedMotion
+      && !isFullSceneReplace
+      && sceneAnimationDuration > 0
+      && !sceneDiff.isEmpty
+
     if nodesChanged || selectionChanged || regionsChanged || maximizedChanged || forceViewport
       || !isInteracting
     {
-      syncHostViews()
+      syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()
-      redrawRegions()
+      redrawRegions(animated: shouldAnimate && sceneDiff.hasWorkspaceGeometryChanges)
       needsDisplay = true
     } else if backgroundChanged {
       redrawBackground()
@@ -574,6 +625,101 @@ public final class InfiniteCanvasNSView: NSView {
       )
     }
     callbacks.workspaceDraftRequested(rect)
+  }
+
+  /// DEBUG / demo: drive the real ⌘-drag marquee path without Accessibility.
+  ///
+  /// Synthesizes `leftMouseDown` → stepped `leftMouseDragged` → `leftMouseUp`
+  /// with `.command` so the marquee is visible across multiple main-loop turns
+  /// and `workspaceDraftRequested` fires exactly as a human Command-drag would.
+  ///
+  /// - Parameters:
+  ///   - duration: wall time for the drag portion. Zero skips sleeps (tests);
+  ///     product demos use ~0.85–1.1s so the marquee and system cursor read on camera.
+  ///   - dragSteps: interpolated drag events between start and end (18–28 for
+  ///     demos; tests may use 2).
+  /// Not part of the normal agent tool surface.
+  @discardableResult
+  public func demoSynthesizeCommandDragMarquee(
+    from startWorld: CanvasPoint,
+    to endWorld: CanvasPoint,
+    duration: TimeInterval = 0.9,
+    dragSteps: Int = 22
+  ) async -> Bool {
+    guard window != nil, bounds.width > 0, bounds.height > 0 else { return false }
+    let steps = max(1, dragSteps)
+    let startView = transform.viewPoint(for: startWorld)
+    let endView = transform.viewPoint(for: endWorld)
+    // Approach the start corner briefly so the system cursor is on-screen
+    // before the marquee begins (reads as a human aiming the pointer).
+    demoWarpSystemCursor(to: startView)
+    if duration > 0 {
+      try? await Task.sleep(for: .milliseconds(180))
+    }
+    guard let down = demoMouseEvent(type: .leftMouseDown, at: startView, command: true)
+    else { return false }
+    mouseDown(with: down)
+
+    let stepDuration = duration > 0 ? duration / Double(steps) : 0
+    for step in 1...steps {
+      let t = CGFloat(step) / CGFloat(steps)
+      let point = CGPoint(
+        x: startView.x + (endView.x - startView.x) * t,
+        y: startView.y + (endView.y - startView.y) * t
+      )
+      guard let drag = demoMouseEvent(type: .leftMouseDragged, at: point, command: true)
+      else { return false }
+      mouseDragged(with: drag)
+      if stepDuration > 0 {
+        try? await Task.sleep(for: .seconds(stepDuration))
+      } else {
+        // Yield so observers can see intermediate marquee state even when the
+        // demo duration is zero (unit tests).
+        await Task.yield()
+      }
+    }
+
+    guard let up = demoMouseEvent(type: .leftMouseUp, at: endView, command: true)
+    else { return false }
+    mouseUp(with: up)
+    return true
+  }
+
+  private func demoMouseEvent(
+    type: NSEvent.EventType,
+    at viewPoint: CGPoint,
+    command: Bool
+  ) -> NSEvent? {
+    guard let window else { return nil }
+    let windowPoint = convert(viewPoint, to: nil)
+    demoWarpSystemCursor(to: viewPoint)
+    return NSEvent.mouseEvent(
+      with: type,
+      location: windowPoint,
+      modifierFlags: command ? .command : [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )
+  }
+
+  /// Move the real system cursor so screen recordings with the pointer on
+  /// capture a human-looking Command-drag (NSEvent synthesis alone does not).
+  private func demoWarpSystemCursor(to viewPoint: CGPoint) {
+    guard let window else { return }
+    let windowPoint = convert(viewPoint, to: nil)
+    let screenPoint = window.convertPoint(toScreen: windowPoint)
+    // Cocoa screen coords are bottom-left; CG global coords are top-left.
+    let cgY: CGFloat
+    if let screen = window.screen ?? NSScreen.main {
+      cgY = screen.frame.maxY - screenPoint.y
+    } else {
+      cgY = screenPoint.y
+    }
+    CGWarpMouseCursorPosition(CGPoint(x: screenPoint.x, y: cgY))
   }
 
   // MARK: - Tile gestures (shared between the canvas and fullscreen)
@@ -1541,7 +1687,7 @@ public final class InfiniteCanvasNSView: NSView {
     spatialIndex = spatialGrid.index(nodes: snapshot.nodes)
   }
 
-  private func syncHostViews() {
+  private func syncHostViews(diff: SceneDiff? = nil) {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     guard bounds.width > 0, bounds.height > 0 else { return }
     if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
@@ -1550,6 +1696,8 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     let presentation = maximizePresentation()
+    let animate = diff != nil
+    let duration = sceneAnimationDuration
 
     // Fullscreen shows exactly the presented tiles; the canvas shows whatever
     // the viewport reaches. Everything else loses its host — sessions and
@@ -1564,12 +1712,20 @@ public final class InfiniteCanvasNSView: NSView {
       visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
     }
 
-    for (id, host) in hostViews where !visibleIDs.contains(id) {
-      host.removeFromSuperview()
-      hostViews.removeValue(forKey: id)
-    }
-
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
+    let removedModelIDs = diff?.removedNodeIDs ?? []
+
+    // Model deletes that still have a host: depart with a fade. Culling a host
+    // whose node still exists is never animated.
+    for (id, host) in hostViews where !visibleIDs.contains(id) || removedModelIDs.contains(id) {
+      hostViews.removeValue(forKey: id)
+      if animate, removedModelIDs.contains(id), duration > 0 {
+        beginDepartingHost(host, id: id, duration: duration)
+      } else {
+        host.removeFromSuperview()
+        departingHostViews.removeValue(forKey: id)
+      }
+    }
 
     for id in visibleIDs {
       guard let node = nodesByID[id] else { continue }
@@ -1602,10 +1758,26 @@ public final class InfiniteCanvasNSView: NSView {
         isFocused: isFocused
       )
 
+      let isModelInsert = diff?.insertedNodeIDs.contains(id) == true
+      let isModelMove = diff?.movedNodeIDs.contains(id) == true
+
       if let host = hostViews[id] {
-        host.frame = viewRect
         host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
+        if animate, isModelMove, duration > 0, host.frame != viewRect {
+          NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            host.animator().frame = viewRect
+          }
+        } else {
+          host.frame = viewRect
+        }
       } else {
+        // Cancel a pending depart if the same id is re-inserted immediately.
+        if let departing = departingHostViews.removeValue(forKey: id) {
+          departing.removeFromSuperview()
+        }
         let host = CanvasNodeHostView(node: layoutNode, tier: tier, contentFactory: contentFactory)
         host.frame = viewRect
         // Into the window *before* the update, so content views see a real
@@ -1613,6 +1785,23 @@ public final class InfiniteCanvasNSView: NSView {
         addSubview(host)
         host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
         hostViews[id] = host
+        // Culling attach (node already in the model) must not fade in — only
+        // a true model insert does.
+        if animate, isModelInsert, duration > 0 {
+          host.alphaValue = 0
+          host.layer?.setAffineTransform(CGAffineTransform(scaleX: 0.96, y: 0.96))
+          NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            host.animator().alphaValue = 1
+          }
+          CATransaction.begin()
+          CATransaction.setAnimationDuration(duration)
+          CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+          host.layer?.setAffineTransform(.identity)
+          CATransaction.commit()
+        }
       }
     }
 
@@ -1622,9 +1811,31 @@ public final class InfiniteCanvasNSView: NSView {
     window?.invalidateCursorRects(for: self)
   }
 
+  private func beginDepartingHost(
+    _ host: CanvasNodeHostView,
+    id: CanvasNodeID,
+    duration: TimeInterval
+  ) {
+    departingHostViews[id] = host
+    NSAnimationContext.runAnimationGroup({ context in
+      context.duration = duration
+      context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      context.allowsImplicitAnimation = true
+      host.animator().alphaValue = 0
+    }, completionHandler: { [weak self, weak host] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if self.departingHostViews[id] === host {
+          host?.removeFromSuperview()
+          self.departingHostViews.removeValue(forKey: id)
+        }
+      }
+    })
+  }
+
   /// Draws each workspace as a labelled plate under the tiles, so it reads as a
   /// region of the canvas rather than a separate page.
-  private func redrawRegions() {
+  private func redrawRegions(animated: Bool = false) {
     regionLayer.frame = bounds
     // Fullscreen leaves nothing of the canvas on screen; the plates come back
     // with the next redraw after the presentation ends.
@@ -1633,6 +1844,14 @@ public final class InfiniteCanvasNSView: NSView {
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
       regionLayer.sublayers = nil
       return
+    }
+
+    if animated, sceneAnimationDuration > 0 {
+      let transition = CATransition()
+      transition.type = .fade
+      transition.duration = sceneAnimationDuration
+      transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      regionLayer.add(transition, forKey: "regionCrossfade")
     }
 
     withEffectiveAppearance {

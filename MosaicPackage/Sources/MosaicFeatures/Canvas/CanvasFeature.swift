@@ -80,6 +80,9 @@ public struct CanvasFeature {
 
   public enum Action {
     case viewportSettled(CanvasViewport)
+    /// Live camera motion that must not be treated as a settled save point —
+    /// high-frequency interpolation frames from the agent surface.
+    case viewportMoved(CanvasViewport)
     case selectionChanged(Set<CanvasNodeID>)
     case nodesMoved([CanvasNodeFrameUpdate])
     case focusNode(CanvasNodeID?)
@@ -157,6 +160,10 @@ public struct CanvasFeature {
     Reduce { state, action in
       switch action {
       case let .viewportSettled(viewport):
+        state.viewport = viewport.clamped()
+        return .none
+
+      case let .viewportMoved(viewport):
         state.viewport = viewport.clamped()
         return .none
 
@@ -403,6 +410,7 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .terminal: "Terminal"
   case .web: "Web"
   case .agent: "Agent"
+  case .windowStream: "Window"
   case .placeholder: "Tile"
   }
 }
@@ -415,6 +423,10 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     CanvasSize(width: 320, height: 200)
   case .web:
     CanvasSize(width: 280, height: 180)
+  case .windowStream:
+    // Wider than the other kinds: it shows somebody else's window, and most
+    // windows are landscape. A 16:10-ish tile letterboxes the least.
+    CanvasSize(width: 360, height: 250)
   case .placeholder:
     CanvasSize(width: 220, height: 140)
   }

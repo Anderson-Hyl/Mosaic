@@ -19,6 +19,18 @@ Read these documents in order:
 Use `Documentation/Mosaic · Telegram Component Reference.md` when working on
 visual language or reusable macOS controls.
 
+When working on **external apps as tiles**, window streaming, ScreenCaptureKit,
+or click-through into other processes, also read:
+
+6. `Documentation/Mosaic · Window Stream Investigation.md`
+7. `Demos/WindowStreamDemo/README.md` (standalone spike; not part of the app target)
+
+Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
+the `windowStream` tile from first principles. Both are settled: single-window
+capture ships in the app, true window reparenting is not available on public
+APIs, and click-through is deliberately left in the demo. The investigation
+document explains why each of those is the way it is.
+
 ## Current technical direction
 
 - UI shell: AppKit with SwiftUI where it provides clear leverage.

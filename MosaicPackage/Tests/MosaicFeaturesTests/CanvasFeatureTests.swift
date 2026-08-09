@@ -21,6 +21,19 @@ func viewportSettledUpdatesState() async {
 
 @MainActor
 @Test
+func viewportMovedUpdatesState() async {
+  let store = TestStore(initialState: CanvasFeature.State(nodes: [], viewport: .default)) {
+    CanvasFeature()
+  }
+
+  let viewport = CanvasViewport(center: CanvasPoint(x: 10, y: 20), zoom: 0.5)
+  await store.send(.viewportMoved(viewport)) {
+    $0.viewport = viewport
+  }
+}
+
+@MainActor
+@Test
 func selectionChangedUpdatesSelection() async {
   let node = CanvasNode(
     title: "Note",

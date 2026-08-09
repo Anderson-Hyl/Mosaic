@@ -16,6 +16,7 @@ public final class MosaicRootViewController: NSViewController {
   private var workspaceDeleteConfirm: WorkspaceDeleteViewController?
   private var roomEditor: RoomEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
+  private var windowPicker: WindowPickerViewController?
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -27,6 +28,9 @@ public final class MosaicRootViewController: NSViewController {
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
+  /// Window captures, owned here for the same reason: a canvas rebuild must not
+  /// drop a tile's binding, and the store is what re-opens the stream.
+  private let windowStreams = WindowStreamSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -92,7 +96,20 @@ public final class MosaicRootViewController: NSViewController {
     // opening sockets.
     @Dependency(\.context) var context
     if context == .live {
-      let agentServer = MosaicAgentServer(store: store)
+      let agentServer = MosaicAgentServer(
+        store: store,
+        terminalRuntime: .live(terminalSessions),
+        windowRuntime: .live(windowStreams)
+      )
+      #if DEBUG
+        agentServer.demoCommandDragWorkspace = { [weak self] frame, duration, dragSteps in
+          await self?.canvasController?.demoSynthesizeCommandDragMarquee(
+            frame: frame,
+            duration: duration,
+            dragSteps: dragSteps
+          ) ?? false
+        }
+      #endif
       agentServer.start()
       self.agentServer = agentServer
     }
@@ -126,6 +143,7 @@ public final class MosaicRootViewController: NSViewController {
     guard store.workspaceEditor == nil,
       store.workspaceRename == nil,
       store.workspaceDelete == nil,
+      store.windowPicker == nil,
       !store.isRoomEditorPresented,
       !store.isRoomSettingsPresented
     else { return false }
@@ -227,7 +245,8 @@ public final class MosaicRootViewController: NSViewController {
     let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
       theme: theme,
-      terminalSessions: terminalSessions
+      terminalSessions: terminalSessions,
+      windowStreams: windowStreams
     )
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
@@ -254,6 +273,12 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onCloseWorkspace = { [weak self] workspaceID in
       self?.store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    }
+    canvas.onChooseWindow = { [weak self] nodeID in
+      self?.store.send(.windowPickerRequested(nodeID))
+    }
+    canvas.onUnbindWindow = { [weak self] nodeID in
+      self?.store.send(.windowStreamUnbound(nodeID))
     }
     canvas.onRoomSettings = { [weak self] in
       self?.store.send(.roomSettingsTapped)
@@ -347,12 +372,15 @@ public final class MosaicRootViewController: NSViewController {
               $0.id == target.workspaceID
             })
           {
-            // Shells die with their tiles — done here because the session
-            // store lives at this level, above the canvas.
-            let doomed = self.store.canvas.nodes
-              .filter { region.contains($0.frame) }
-              .map(\.id)
-            self.terminalSessions.closeSessions(for: Set(doomed))
+            // Shells and captures die with their tiles — done here because the
+            // session stores live at this level, above the canvas.
+            let doomed = Set(
+              self.store.canvas.nodes
+                .filter { region.contains($0.frame) }
+                .map(\.id)
+            )
+            self.terminalSessions.closeSessions(for: doomed)
+            self.windowStreams.closeSessions(for: doomed)
           }
           self.store.send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
         },
@@ -365,6 +393,32 @@ public final class MosaicRootViewController: NSViewController {
     } else if store.workspaceDelete == nil, let confirm = workspaceDeleteConfirm {
       dismiss(sheet: confirm)
       workspaceDeleteConfirm = nil
+    }
+
+    if let target = store.windowPicker, windowPicker == nil {
+      let picker = WindowPickerViewController(
+        theme: MosaicTheme(tint: store.tint),
+        windowStreams: windowStreams,
+        currentBinding: target.binding,
+        onPicked: { [weak self] source in
+          guard let self else { return }
+          // Two halves, deliberately: the window id is a runtime handle that
+          // never enters the store, so the stream is opened here, while the
+          // durable binding goes through the reducer like any other tile edit.
+          self.windowStreams.bind(target.nodeID, to: source)
+          self.store.send(
+            .windowPickerSubmitted(nodeID: target.nodeID, binding: source.binding)
+          )
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.windowPickerCancelled)
+        }
+      )
+      install(sheet: picker)
+      windowPicker = picker
+    } else if store.windowPicker == nil, let picker = windowPicker {
+      dismiss(sheet: picker)
+      windowPicker = nil
     }
 
     if store.isRoomSettingsPresented, roomSettingsEditor == nil {
