@@ -187,6 +187,10 @@ private final class Connection: @unchecked Sendable {
     }
   }
 
+  /// How long a reply waits for a client that is not draining the socket
+  /// before the connection is treated as wedged.
+  private static let writeTimeoutMilliseconds: Int32 = 5_000
+
   private func write(_ text: String) {
     let bytes = Array(text.utf8)
     writeQueue.async { [fd] in
@@ -195,12 +199,25 @@ private final class Connection: @unchecked Sendable {
         let written = bytes[offset...].withUnsafeBytes { raw in
           Darwin.write(fd, raw.baseAddress, raw.count)
         }
-        if written < 0, errno == EINTR { continue }
-        guard written > 0 else {
-          // Peer is gone; the read side will notice and close.
-          return
+        if written > 0 {
+          offset += written
+          continue
         }
-        offset += written
+        if written < 0, errno == EINTR { continue }
+        // Darwin hands the accepted socket the listener's O_NONBLOCK, so any
+        // reply larger than the send buffer — roughly 8 KB, which `tools/list`
+        // and a busy `read_canvas` both pass — comes back EAGAIN part-way
+        // through. Abandoning it there would leave a half-written JSON-RPC
+        // line on the wire and the agent waiting forever for a reply that can
+        // never parse, so wait for room instead.
+        if written < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+          var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+          let ready = poll(&descriptor, 1, Connection.writeTimeoutMilliseconds)
+          if ready > 0 { continue }
+          if ready < 0, errno == EINTR { continue }
+        }
+        // Peer is gone or wedged; the read side will notice and close.
+        return
       }
     }
   }

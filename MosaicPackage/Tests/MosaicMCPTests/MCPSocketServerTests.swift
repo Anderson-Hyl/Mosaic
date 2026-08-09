@@ -73,6 +73,46 @@ struct MCPSocketServerTests {
     #expect(reply["result"] == .object([:]))
   }
 
+  /// A reply bigger than the socket's send buffer must arrive whole.
+  ///
+  /// Darwin gives the accepted socket the listener's O_NONBLOCK, so a long
+  /// reply comes back EAGAIN part-way through; the write loop used to treat
+  /// that as a dead peer and stop, leaving a truncated JSON-RPC line on the
+  /// wire. `tools/list` crossed that threshold the moment the surface grew,
+  /// and every agent saw the connection hang instead of an error.
+  @Test
+  func deliversARepliesLargerThanTheSocketBuffer() throws {
+    let path = NSTemporaryDirectory() + "mosaic-mcp-\(UUID().uuidString.prefix(8)).sock"
+    let filler = String(repeating: "x", count: 4_096)
+    let tools = (0..<16).map { index in
+      MCPTool(
+        name: "tool_\(index)",
+        description: filler,
+        inputSchema: ["type": "object", "properties": [:]]
+      ) { _ in .object([:]) }
+    }
+    let server = MCPSocketServer(
+      socketPath: path,
+      info: MCPServerInfo(name: "Mosaic", version: "0"),
+      tools: tools
+    )
+    try server.start()
+    defer { server.stop() }
+
+    let fd = try #require(connectClient(path))
+    defer { close(fd) }
+
+    let request = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"# + "\n"
+    _ = Array(request.utf8).withUnsafeBytes { raw in
+      write(fd, raw.baseAddress, raw.count)
+    }
+
+    let line = try #require(readReplyLine(from: fd))
+    #expect(line.utf8.count > 64_000, "the reply is well past one buffer's worth")
+    let reply = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+    #expect(reply["result"]?["tools"]?.arrayValue?.count == tools.count)
+  }
+
   @Test
   func replacesAStaleSocketFile() throws {
     let path = NSTemporaryDirectory() + "mosaic-mcp-\(UUID().uuidString.prefix(8)).sock"
