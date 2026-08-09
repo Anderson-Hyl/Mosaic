@@ -18,6 +18,13 @@ argument needs them, never because the tool list has them.
     Scripts/tour --smoke                no holds; just prove it runs
     Scripts/tour --keep                 stay in the tour room afterwards
     Scripts/tour --window Safari        pick the window-stream source
+    Scripts/tour --countdown 8          wait, so you can start ⇧⌘5 recording
+
+To record: put Mosaic in fullscreen, run with --countdown, start a screen
+recording while it counts, and stop with ⌘⌃Esc when it prints "cut". Mosaic
+cannot record itself — a Debug rebuild changes the signature and macOS drops
+its Screen Recording grant, which is the one thing a repeatable take cannot
+depend on.
 
 Needs Mosaic running and `swift build --package-path MosaicPackage`. Screen
 Recording is optional: without it the window tile stays unbound and the take
@@ -589,6 +596,13 @@ def main():
     parser.add_argument("--keep", action="store_true", help="stay in the tour room afterwards")
     parser.add_argument("--list", action="store_true", help="print the running order and exit")
     parser.add_argument("--window", default=None, help="substring of the window to stream")
+    parser.add_argument(
+        "--countdown",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="wait before the first frame, to start a screen recording (⇧⌘5)",
+    )
     args = parser.parse_args()
 
     if args.list:
@@ -606,12 +620,20 @@ def main():
     try:
         home = stage(session, director)
         camera = Camera(session)
+        if args.countdown > 0:
+            # Staging is done and the canvas is empty, so whatever the recorder
+            # catches from here is the film. Counted in real seconds, not
+            # --speed ones: the person reaching for ⇧⌘5 is not sped up.
+            director.note(f"start your recording — first frame in {args.countdown:.0f}s")
+            for remaining in range(int(args.countdown), 0, -1):
+                print(f"    {remaining}…", flush=True)
+                time.sleep(1)
         cold_open(session, camera, director)
         region = act_one_draw(session, camera, director)
         plan = act_two_fill(session, camera, director, region, args.window)
         review = act_three_two(session, camera, director, region, plan)
         close(session, camera, director, region, review)
-        director.beat("cut")
+        director.beat("cut — stop the recording (⌘⌃Esc)")
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         return 130
