@@ -659,16 +659,14 @@ public final class InfiniteCanvasNSView: NSView {
     regionDragStartFrame = current.frame
     regionDragStartWorldPoint = worldPoint
     regionIsResizing = resizing
-    // A move carries what the region holds. Membership is geometric, so sliding
-    // the rectangle out from under its tiles would silently release every one.
-    regionDragTileFrames =
-      resizing
-      ? [:]
-      : Dictionary(
-        uniqueKeysWithValues: snapshot.nodes
-          .filter { current.contains($0.frame) }
-          .map { ($0.id, $0.frame) }
-      )
+    // Both gestures carry what the region holds: a move translates the tiles,
+    // a resize scales them with it. Membership is geometric, so changing the
+    // rectangle out from under its tiles would silently strand or release them.
+    regionDragTileFrames = Dictionary(
+      uniqueKeysWithValues: snapshot.nodes
+        .filter { current.contains($0.frame) }
+        .map { ($0.id, $0.frame) }
+    )
     isInteracting = true
   }
 
@@ -679,13 +677,31 @@ public final class InfiniteCanvasNSView: NSView {
 
     if regionIsResizing {
       // Bottom-right corner: the origin stays put, only the size follows.
-      snapshot.workspaces[index].frame = CanvasRect(
+      let resized = CanvasRect(
         origin: start.origin,
         size: CanvasSize(
           width: max(minimumRegionSize.width, start.width + delta.x),
           height: max(minimumRegionSize.height, start.height + delta.y)
         )
       )
+      snapshot.workspaces[index].frame = resized
+      // The tiles inside scale with the rectangle — the workspace keeps
+      // wrapping what it held, instead of shrinking out from under it and
+      // stranding tiles outside. The clamp to the tile minimum can break
+      // strict proportionality; membership still holds for any real region,
+      // since centers scale toward the fixed origin.
+      let scaleX = resized.width / start.width
+      let scaleY = resized.height / start.height
+      for (nodeID, startFrame) in regionDragTileFrames {
+        guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
+        snapshot.nodes[nodeIndex].frame = CanvasRect(
+          x: start.minX + (startFrame.minX - start.minX) * scaleX,
+          y: start.minY + (startFrame.minY - start.minY) * scaleY,
+          width: max(minimumNodeSize.width, startFrame.width * scaleX),
+          height: max(minimumNodeSize.height, startFrame.height * scaleY)
+        )
+      }
+      rebuildSpatialIndex()
     } else {
       snapshot.workspaces[index].frame = start.offset(by: delta)
       for (nodeID, startFrame) in regionDragTileFrames {
@@ -701,7 +717,15 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func finishRegionDrag() {
     guard let regionDragID else { return }
-    var movedNodeIDs = Set(regionDragTileFrames.keys)
+    // Only the tiles whose frame actually changed — a click on the strip or the
+    // corner that never dragged must not report a move (or push an undo step).
+    var movedNodeIDs = Set(
+      regionDragTileFrames
+        .filter { id, startFrame in
+          snapshot.nodes.first(where: { $0.id == id })?.frame != startFrame
+        }
+        .keys
+    )
     // A resize moves every slot, so a laid-out region re-flows what it still holds.
     if regionIsResizing, let region = snapshot.workspaces.first(where: { $0.id == regionDragID }) {
       movedNodeIDs.formUnion(reflow(region))

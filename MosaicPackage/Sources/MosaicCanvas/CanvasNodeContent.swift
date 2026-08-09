@@ -99,7 +99,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return
     }
     guard let view = view as? PlaceholderNodeView else { return }
-    view.apply(node: node, tier: tier, theme: theme)
+    view.apply(node: node, tier: tier, theme: theme, isSelected: selection.contains(node.id))
   }
 
   /// Hands the keyboard to a focused tile — caret for notes, shell for terminals.
@@ -154,7 +154,7 @@ final class PlaceholderNodeView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func apply(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
+  func apply(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme, isSelected: Bool = false) {
     titleLabel.stringValue = node.title
     titleLabel.textColor = theme.colors.text
     kindLabel.stringValue = node.kind.rawValue.capitalized
@@ -167,16 +167,17 @@ final class PlaceholderNodeView: NSView {
     tierLabel.isHidden = isThumbnail
 
     // Tiles are the raised surface above the canvas floor; every tier stays on
-    // `background` so none of them dissolve into the canvas.
+    // `background` so none of them dissolve into the canvas. Selection is the
+    // accent at full strength on every tier, same as the real tile kinds.
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.background.cgColor
       switch tier {
       case .thumbnail:
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
-        layer?.borderWidth = 1
+        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
+        layer?.borderWidth = isSelected ? 2 : 1
       case .preview:
-        layer?.borderColor = theme.colors.border.cgColor
-        layer?.borderWidth = 1
+        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
+        layer?.borderWidth = isSelected ? 2 : 1
       case .live:
         layer?.borderColor = theme.colors.accent.cgColor
         layer?.borderWidth = 2

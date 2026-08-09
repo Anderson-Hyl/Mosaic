@@ -17,11 +17,21 @@ public final class MosaicRootViewController: NSViewController {
   private var roomEditor: RoomEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
   private var launchingView: NSView?
+  /// The "Deleted … — Undo" card, bottom-center over the canvas.
+  private var undoToastView: MosaicToastView?
+  /// Times the card out; view-level so feature tests never wait on a clock.
+  private var undoToastDismissWork: DispatchWorkItem?
+  /// What the card currently shows — the observe loop refires on unrelated
+  /// state changes, and only a *new* toast may restart the dismissal timer.
+  private var renderedUndoToast: UndoToast?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
+
+  /// How long the undo card stays up before dismissing itself.
+  static let undoToastDuration: TimeInterval = 6
 
   public convenience init() {
     self.init(
@@ -62,6 +72,7 @@ public final class MosaicRootViewController: NSViewController {
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.canvasController?.roomName = self.store.roomName
       self.presentWorkspaceEditorIfNeeded()
+      self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
     }
 
     store.send(.viewAppeared)
@@ -340,6 +351,49 @@ public final class MosaicRootViewController: NSViewController {
       dismiss(sheet: editor)
       roomEditor = nil
     }
+  }
+
+  /// Shows or hides the undo card to match the store. Every *new* toast —
+  /// message or revision — restarts the dismissal timer, so a second deletion
+  /// keeps the card up for a full round.
+  private func renderUndoToast(_ toast: UndoToast?, theme: MosaicTheme) {
+    guard let toast else {
+      renderedUndoToast = nil
+      undoToastDismissWork?.cancel()
+      undoToastDismissWork = nil
+      undoToastView?.removeFromSuperview()
+      undoToastView = nil
+      return
+    }
+
+    let card: MosaicToastView
+    if let existing = undoToastView {
+      card = existing
+      existing.message = toast.message
+    } else {
+      // TODO: localize once a String Catalog is in place.
+      card = MosaicToastView(message: toast.message, actionTitle: "Undo")
+      card.onAction = { [weak self] in
+        self?.store.send(.undoRequested)
+      }
+      card.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+      ])
+      undoToastView = card
+    }
+    card.apply(theme: theme)
+
+    guard toast != renderedUndoToast else { return }
+    renderedUndoToast = toast
+    undoToastDismissWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.store.send(.undoToastDismissed)
+    }
+    undoToastDismissWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoToastDuration, execute: work)
   }
 
   private func install(sheet: MosaicSheetViewController) {

@@ -200,6 +200,71 @@ struct RegionInteractionTests {
     }
   }
 
+  /// Freeform regions have no slots to re-flow into, so resizing scales the
+  /// tiles with the rectangle — the workspace keeps wrapping what it held,
+  /// instead of shrinking out from under its tiles and stranding them outside.
+  @Test func resizingAFreeformRegionScalesItsTiles() {
+    let target = region()
+    let inside = CanvasNode(
+      kind: .note,
+      title: "Inside",
+      frame: CanvasRect(x: -100, y: -50, width: 200, height: 150)
+    )
+    let free = CanvasNode(
+      kind: .note,
+      title: "Free",
+      frame: CanvasRect(x: 300, y: 0, width: 120, height: 80)
+    )
+    let (window, canvas) = makeCanvas(nodes: [inside, free], workspaces: [target])
+    defer { window.orderOut(nil) }
+
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
+
+    // regionFrame is 400×300 at (-200, -150); +200/+150 scales it by 1.5.
+    let start = viewPoint(cornerPoint(of: regionFrame))
+    drag(from: start, to: NSPoint(x: start.x + 200, y: start.y + 150), in: canvas, window: window)
+
+    #expect(moved.count == 1, "only the tile inside the region scales")
+    #expect(moved.first?.id == inside.id)
+    #expect(
+      moved.first?.frame
+        == CanvasRect(x: -50, y: 0, width: 300, height: 225),
+      "the tile scales relative to the region's fixed origin"
+    )
+  }
+
+  /// Shrinking is the case that used to strand tiles: the tile must scale down
+  /// and stay geometrically inside the smaller rectangle.
+  @Test func shrinkingAFreeformRegionKeepsItsTilesInside() throws {
+    let target = region()
+    let inside = CanvasNode(
+      kind: .note,
+      title: "Inside",
+      frame: CanvasRect(x: 20, y: 40, width: 160, height: 100)
+    )
+    let (window, canvas) = makeCanvas(nodes: [inside], workspaces: [target])
+    defer { window.orderOut(nil) }
+
+    var moved: [CanvasNodeFrameUpdate] = []
+    var regions: [CanvasWorkspaceRegion] = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      nodesMoved: { moved = $0 },
+      regionsChanged: { regions = $0 }
+    )
+
+    let start = viewPoint(cornerPoint(of: regionFrame))
+    drag(from: start, to: NSPoint(x: start.x - 100, y: start.y - 60), in: canvas, window: window)
+
+    let resized = try #require(regions.first { $0.id == target.id })
+    let update = try #require(moved.first { $0.id == inside.id })
+    #expect(update.frame.width < inside.frame.width)
+    #expect(
+      resized.frame.contains(update.frame.center),
+      "the scaled tile's centre must stay inside — membership is geometric"
+    )
+  }
+
   /// Regions are drawn under the tiles, and gestures follow the same order: a
   /// tile covering part of the title strip keeps the click for itself.
   @Test func aTileOverTheTitleStripWinsTheGesture() {

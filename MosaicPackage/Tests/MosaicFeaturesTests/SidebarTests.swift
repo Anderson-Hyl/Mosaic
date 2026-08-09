@@ -224,6 +224,43 @@ struct SidebarTests {
     #expect(restored.frame == moved, "the move survived leaving the workspace")
   }
 
+  /// Crossing to a different *room* flushes the outgoing canvas first — and
+  /// that flush must survive the incoming room's own first save. It once
+  /// shared the ordinary save's cancel ID and could be cancelled mid-write,
+  /// which silently dropped the outgoing room's last edits.
+  @Test
+  func switchingRoomsPersistsTheOutgoingRoom() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let noteID = try #require(store.state.canvas.nodes.first?.id)
+
+    // The outgoing room's last edit, then straight into another room.
+    let moved = CanvasRect(x: 750, y: 850, width: 240, height: 160)
+    await store.send(.canvas(.nodesMoved([.init(id: noteID, frame: moved)])))
+
+    let outline = try await RoomStore.createRoom(name: "Second", directoryPath: "/tmp")
+    let second = try #require(outline.last { $0.id != roomID })
+    let secondWorkspace = try #require(second.workspaces.first)
+    await store.send(
+      .workspaceSelected(roomID: second.id, workspaceID: secondWorkspace.id, source: .sidebar)
+    )
+    await store.receive(\.workspaceActivated)
+    // The incoming room's first save — the one that used to cancel the flush.
+    await store.send(.canvas(.backgroundStyleChanged(.dots)))
+    await store.finish()
+
+    let back = try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
+    let restored = try #require(back?.nodes.first { $0.id == noteID })
+    #expect(restored.frame == moved, "the outgoing room's edit survived the switch")
+  }
+
   @Test
   func reselectingTheCurrentWorkspaceIsANoOp() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }

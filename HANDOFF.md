@@ -52,6 +52,38 @@ Room
 
 ---
 
+## UI pass 4 (Claude Code, 2026-08-09) · room-switch save loss, resize scaling, undo card, selection border
+
+Second batch of the day (187 tests pass).
+
+- **Room switching could lose the outgoing room's edits.** The cross-room
+  flush shared `CancelID.persistCanvas` with ordinary saves
+  (`cancelInFlight: true`), so the incoming room's first save cancelled the
+  flush mid-write — the outgoing room's last edits silently never landed, and
+  switching back showed stale layout (the owner's screenshot). Ordinary saves
+  stay cancellable (each carries full state, a newer same-room save
+  supersedes); the switch flush passes `cancellable: false`.
+- **Resizing a workspace scales its tiles.** `beginRegionDrag` now captures
+  contained tiles for resize too, and the resize branch scales each tile
+  relative to the region's fixed origin (clamped to the 120×80 tile minimum),
+  live during the drag. Laid-out regions still re-flow into slots on finish;
+  freeform regions no longer strand tiles outside when shrunk.
+  `finishRegionDrag` only reports tiles whose frame actually changed, so a
+  click on the corner that never drags is not an edit.
+- **Undo card.** Deletions (tile close/delete, workspace delete) set
+  `AppFeature.State.undoToast` — worded from pre-delete state in the memento
+  interceptor, `revision` bumped so identical wording still restarts the
+  timer. `MosaicRootViewController` shows `MosaicToastView` (new component,
+  bottom-center) with an Undo button (`.undoRequested`); dismissal is a
+  view-level 6 s `DispatchWorkItem` (`.undoToastDismissed`), deliberately not
+  a reducer clock so feature tests never wait on it. The card clears on undo
+  and on room switch (different history).
+- **Selection border reads as primary everywhere.** It was already
+  `theme.colors.accent`, but only at `.preview`/`.live` for notes and
+  terminals — thumbnails never showed it and `PlaceholderNodeView` (web,
+  agent, placeholder kinds) ignored selection entirely. Selected is now a 2pt
+  accent border at every tier for every kind.
+
 ## UI pass 3 (Claude Code, 2026-08-09) · sidebar rows, menu width, icon button, sidebar toggle
 
 Five owner-reported UI issues, all landed and test-covered (179 tests pass).

@@ -145,6 +145,7 @@ struct AppFeatureTests {
       $0.undoStack.append(
         CanvasMemento(nodes: afterCreate, workspaces: seededRegions())
       )
+      $0.undoToast = UndoToast(message: "Deleted “Note”")
       $0.canvas.nodes.remove(id: createdID)
       $0.canvas.selection = []
       $0.canvas.focusedNodeID = nil

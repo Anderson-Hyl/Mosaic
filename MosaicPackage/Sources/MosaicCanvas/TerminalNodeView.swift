@@ -409,12 +409,15 @@ final class TerminalNodeView: NSView {
   private func applyColors() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.background.cgColor
+      // Selection is the accent, full strength, at every tier — a selected
+      // tile must read as selected even zoomed out to a thumbnail.
       switch tier {
       case .thumbnail:
-        layer?.borderWidth = 1
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
+        layer?.borderWidth = isSelected ? 2 : 1
+        layer?.borderColor =
+          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
       case .preview:
-        layer?.borderWidth = 1
+        layer?.borderWidth = isSelected ? 2 : 1
         layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
       case .live:
         layer?.borderWidth = 2

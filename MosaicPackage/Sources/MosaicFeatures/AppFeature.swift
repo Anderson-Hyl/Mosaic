@@ -81,6 +81,20 @@ public enum WorkspaceSelectionSource: Equatable, Sendable {
   case canvas
 }
 
+/// The transient "Deleted … — Undo" card shown after a destructive edit.
+/// Runtime-only; the view layer times out its dismissal.
+public struct UndoToast: Equatable, Sendable {
+  public var message: String
+  /// Bumped on every deletion, so two deletions with identical wording still
+  /// read as a fresh card — the dismissal timer restarts.
+  public var revision: Int
+
+  public init(message: String, revision: Int = 1) {
+    self.message = message
+    self.revision = revision
+  }
+}
+
 @Reducer
 public struct AppFeature {
   @ObservableState
@@ -118,6 +132,8 @@ public struct AppFeature {
     /// what undo stepped back over; any fresh edit clears it.
     public var undoStack: [CanvasMemento]
     public var redoStack: [CanvasMemento]
+    /// Non-nil while the post-deletion undo card is up.
+    public var undoToast: UndoToast?
 
     public init(
       phase: Phase = .launching,
@@ -135,7 +151,8 @@ public struct AppFeature {
       isRoomEditorPresented: Bool = false,
       isRoomSettingsPresented: Bool = false,
       undoStack: [CanvasMemento] = [],
-      redoStack: [CanvasMemento] = []
+      redoStack: [CanvasMemento] = [],
+      undoToast: UndoToast? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -153,6 +170,7 @@ public struct AppFeature {
       self.isRoomSettingsPresented = isRoomSettingsPresented
       self.undoStack = undoStack
       self.redoStack = redoStack
+      self.undoToast = undoToast
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -250,6 +268,8 @@ public struct AppFeature {
     /// ⌘Z / ⇧⌘Z on the canvas: step the durable structure back or forward.
     case undoRequested
     case redoRequested
+    /// The undo card timed out or was clicked away without undoing.
+    case undoToastDismissed
     case roomEditorSubmitted(RoomDraft)
     case roomEditorCancelled
     /// A semantic command from the MCP surface.
@@ -353,6 +373,33 @@ public struct AppFeature {
     }
   }
 
+  /// What the undo card should say for a deletion, or nil when the action
+  /// deletes nothing. Read *before* the canvas child reducer runs.
+  // TODO: localize once a String Catalog is in place.
+  static func deletionToastMessage(for action: Action, state: State) -> String? {
+    switch action {
+    case .canvas(.deleteSelection):
+      let doomed = state.canvas.nodes.filter { state.canvas.selection.contains($0.id) }
+      guard let first = doomed.first else { return nil }
+      return doomed.count == 1
+        ? "Deleted “\(displayTitle(of: first))”"
+        : "Deleted \(doomed.count) tiles"
+    case let .canvas(.closeNode(id)):
+      guard let node = state.canvas.nodes[id: id] else { return nil }
+      return "Deleted “\(displayTitle(of: node))”"
+    case .workspaceDeleteConfirmed:
+      guard let target = state.workspaceDelete else { return nil }
+      let name = target.name.isEmpty ? "Untitled Workspace" : target.name
+      return "Deleted workspace “\(name)”"
+    default:
+      return nil
+    }
+  }
+
+  private static func displayTitle(of node: CanvasNode) -> String {
+    node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+  }
+
   @Dependency(\.continuousClock) var clock
 
   public init() {}
@@ -362,6 +409,14 @@ public struct AppFeature {
     // was — the memento an undo will restore.
     Reduce { state, action in
       guard Self.isUndoableEdit(action) else { return .none }
+      // Deletions announce themselves with an undo card, worded from the
+      // pre-delete state — after the child runs, what was deleted is gone.
+      if let message = Self.deletionToastMessage(for: action, state: state) {
+        state.undoToast = UndoToast(
+          message: message,
+          revision: (state.undoToast?.revision ?? 0) + 1
+        )
+      }
       let memento = CanvasMemento(
         nodes: state.canvas.nodes,
         workspaces: state.canvas.workspaces
@@ -460,7 +515,10 @@ public struct AppFeature {
         }
 
         // A different room means a different canvas, so flush this one first.
-        let outgoing = persistCanvasEffect(state: state)
+        // The flush must not share the ordinary save's cancel ID: the new
+        // room's first save would cancel it mid-write, silently dropping the
+        // outgoing room's last edits — switching back then showed stale layout.
+        let outgoing = persistCanvasEffect(state: state, cancellable: false)
         return .concatenate(
           outgoing,
           .run { send in
@@ -501,9 +559,11 @@ public struct AppFeature {
           backgroundStyle: snapshot.backgroundStyle,
           viewSize: state.canvas.viewSize
         )
-        // A different room is a different history.
+        // A different room is a different history — and the undo card offered
+        // a step from the history that just ended.
         state.undoStack = []
         state.redoStack = []
+        state.undoToast = nil
         return .none
 
       case .createRoomTapped:
@@ -736,6 +796,9 @@ public struct AppFeature {
         }
 
       case .undoRequested:
+        // Whatever the card offered to undo is being undone (or there is
+        // nothing to undo) — either way it has no further business on screen.
+        state.undoToast = nil
         let current = CanvasMemento(
           nodes: state.canvas.nodes,
           workspaces: state.canvas.workspaces
@@ -749,6 +812,10 @@ public struct AppFeature {
         state.redoStack.append(current)
         state.restore(memento)
         return persistCanvasEffect(state: state)
+
+      case .undoToastDismissed:
+        state.undoToast = nil
+        return .none
 
       case .redoRequested:
         let current = CanvasMemento(
@@ -929,7 +996,12 @@ public struct AppFeature {
 
   /// One room is one canvas: saving needs the room, not an active workspace —
   /// there may be none (deleted, or deselected by an empty-canvas click).
-  private func persistCanvasEffect(state: State) -> Effect<Action> {
+  ///
+  /// Ordinary saves are cancellable: each one carries the full canvas state,
+  /// so a newer save for the *same* room supersedes an in-flight one. A
+  /// room-switch flush must pass `cancellable: false` — the next save belongs
+  /// to a different room and supersedes nothing.
+  private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {
     guard let roomID = state.roomID else {
       return .none
     }
@@ -939,7 +1011,7 @@ public struct AppFeature {
     let workspaces = state.canvas.workspaces
     let nodes = Array(state.canvas.nodes)
 
-    return .run { _ in
+    let effect: Effect<Action> = .run { _ in
       await withErrorReporting {
         try await RoomStore.persistCanvas(
           roomID: roomID,
@@ -950,6 +1022,7 @@ public struct AppFeature {
         )
       }
     }
-    .cancellable(id: CancelID.persistCanvas, cancelInFlight: true)
+    guard cancellable else { return effect }
+    return effect.cancellable(id: CancelID.persistCanvas, cancelInFlight: true)
   }
 }

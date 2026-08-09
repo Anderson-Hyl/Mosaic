@@ -138,4 +138,62 @@ struct UndoTests {
     #expect(store.state.redoStack.isEmpty, "history is a line, not a tree")
     await store.finish()
   }
+
+  /// A deletion announces itself with the undo card, worded from the state
+  /// before anything was removed; taking the undo clears the card and brings
+  /// the tile back.
+  @Test
+  func deletionShowsTheUndoCardAndUndoTakesIt() async throws {
+    let store = await readyStore()
+    let node = try #require(store.state.canvas.nodes.first)
+
+    await store.send(.canvas(.selectionChanged([node.id])))
+    await store.send(.canvas(.deleteSelection))
+    #expect(store.state.undoToast?.message == "Deleted “\(node.title)”")
+
+    await store.send(.undoRequested)
+    #expect(store.state.undoToast == nil, "undoing consumes the card")
+    #expect(store.state.canvas.nodes[id: node.id] != nil)
+    await store.finish()
+  }
+
+  /// Deleting several tiles counts them, a second deletion bumps the card's
+  /// revision (so its timer restarts), and the timeout clears it.
+  @Test
+  func undoCardCountsRevisesAndTimesOut() async throws {
+    let store = await readyStore()
+    let ids = store.state.canvas.nodes.map(\.id)
+    try #require(ids.count >= 3)
+
+    await store.send(.canvas(.selectionChanged(Set(ids.prefix(2)))))
+    await store.send(.canvas(.deleteSelection))
+    #expect(store.state.undoToast?.message == "Deleted 2 tiles")
+    #expect(store.state.undoToast?.revision == 1)
+
+    await store.send(.canvas(.selectionChanged([ids[2]])))
+    await store.send(.canvas(.deleteSelection))
+    #expect(store.state.undoToast?.revision == 2, "each deletion is a fresh card")
+
+    await store.send(.undoToastDismissed)
+    #expect(store.state.undoToast == nil)
+    await store.finish()
+  }
+
+  /// Deleting a workspace earns the card too — undoing one is exactly the
+  /// path `persistCanvas`'s row re-creation exists for.
+  @Test
+  func workspaceDeletionShowsTheUndoCard() async throws {
+    let store = await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let name = try #require(
+      store.state.canvas.workspaces.first { $0.id == workspaceID }?.name
+    )
+
+    await store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    #expect(store.state.undoToast == nil, "asking is not deleting")
+
+    await store.send(.workspaceDeleteConfirmed(deleteTiles: false))
+    #expect(store.state.undoToast?.message == "Deleted workspace “\(name)”")
+    await store.finish()
+  }
 }
