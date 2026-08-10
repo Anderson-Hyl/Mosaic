@@ -238,34 +238,6 @@ question never appears in frame at all.
   opening and there is no control command for that — a responder-chain
   `toggleMosaicSidebar:` would do it without a new dependency.
 
-### Notes are rich text
-
-`isRichText` is on, and the formatting is stored as RTF in `CanvasNode.richContent`,
-*beside* the plain body rather than instead of it. `content` stays the
-authoritative plain text, so the agent surface, the title-from-first-line rule
-and the `.preview` tier all work unchanged and none of them had to learn what
-RTF is. `NSTextView` reads and writes RTF natively, so there is no parser to
-maintain. A tile written by an older build is simply one with no formatting.
-
-Two things worth knowing before extending it:
-
-- **The theme colour is stripped before storing and repainted on load.**
-  Otherwise this appearance gets baked into the note and text typed in the dark
-  theme stays pale in the light one. Which runs are "unstyled" is remembered as
-  `themeTextColor`, because once a colour is in the text storage it is
-  indistinguishable from one the user chose. A colour the user picked is kept.
-- **No inspector bar, though the tile maximizes and that is where it belongs.**
-  `usesInspectorBar` makes the scroll view claim ~36pt that the maximized layout
-  has not budgeted for, so the tile overflows the viewport it exists to fill
-  exactly — `TileMaximizeTests` catches it. The ruler is fine and is on when
-  maximized. A formatting toolbar the tile lays out itself is the way in, not
-  one AppKit inserts behind the layout's back.
-
-Apple's Markdown API was considered and does not fit: it is parse-only, it
-yields semantic intents rather than anything `NSTextView` can draw (`font` comes
-back `nil`), and it drops every newline. It would suit a Markdown *renderer*
-built on source positions, which is a different feature.
-
 ### Notes name themselves
 
 `CanvasFeature.noteTitle(for:)` gives a note its first line as its title, cut

@@ -101,7 +101,7 @@ public struct CanvasFeature {
     case regionLayoutChanged(id: UUID, layout: WorkspaceLayout)
     /// A region's title-strip color was picked from the context menu.
     case regionAccentChanged(id: UUID, accent: WorkspaceAccent)
-    case nodeContentChanged(CanvasNodeID, String, Data?)
+    case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
     /// Files dragged in from outside the app, dropped at a point on the canvas.
@@ -285,17 +285,9 @@ public struct CanvasFeature {
         }
         return .none
 
-      // The plain body decides whether anything changed. Formatting rides
-      // along, but it is not what a note *is*: re-styling the same words must
-      // not look like an edit to anything reading the text, and the title
-      // still comes from the words.
-      case let .nodeContentChanged(id, content, richContent):
-        let unchanged =
-          state.nodes[id: id]?.content == content
-          && state.nodes[id: id]?.richContent == richContent
-        guard !unchanged else { return .none }
+      case let .nodeContentChanged(id, content):
+        guard state.nodes[id: id]?.content != content else { return .none }
         state.nodes[id: id]?.content = content
-        state.nodes[id: id]?.richContent = richContent
         if state.nodes[id: id]?.kind == .note {
           state.nodes[id: id]?.title = Self.noteTitle(for: content)
         }

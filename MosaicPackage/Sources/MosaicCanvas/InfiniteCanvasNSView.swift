@@ -320,15 +320,14 @@ public final class InfiniteCanvasNSView: NSView {
     guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
     factory.theme = theme
     factory.selection = snapshot.selection
-    factory.onNoteContentChange = { [weak self] id, content, richContent in
+    factory.onNoteContentChange = { [weak self] id, content in
       guard let self else { return }
       // Keep the local snapshot in step so a later re-render doesn't resurrect
       // stale text under the caret.
       if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
         self.snapshot.nodes[index].content = content
-        self.snapshot.nodes[index].richContent = richContent
       }
-      self.callbacks.nodeContentChanged(id, content, richContent)
+      self.callbacks.nodeContentChanged(id, content)
     }
     factory.onNoteEndEditing = { [weak self] _ in
       self?.endEditing()

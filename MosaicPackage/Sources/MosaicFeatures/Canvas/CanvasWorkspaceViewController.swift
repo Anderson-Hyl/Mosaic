@@ -106,8 +106,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
       focusChanged: { [weak self] id in
         self?.store.send(.focusNode(id))
       },
-      nodeContentChanged: { [weak self] id, content, richContent in
-        self?.store.send(.nodeContentChanged(id, content, richContent))
+      nodeContentChanged: { [weak self] id, content in
+        self?.store.send(.nodeContentChanged(id, content))
       },
       deleteSelectionRequested: { [weak self] in
         self?.deleteSelection()

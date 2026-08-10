@@ -132,19 +132,6 @@ extension DependencyValues {
       .execute(db)
     }
 
-    // A note's formatting rides beside its text rather than replacing it, so
-    // `content` stays the plain, authoritative body: nothing that reads a tile
-    // has to learn about RTF, and a tile written by an older build is simply
-    // one with no formatting yet.
-    migrator.registerMigration("Add rich text to tiles v1") { db in
-      try #sql(
-        """
-        ALTER TABLE "tiles" ADD COLUMN "richContent" BLOB
-        """
-      )
-      .execute(db)
-    }
-
     try migrator.migrate(database)
     defaultDatabase = database
   }

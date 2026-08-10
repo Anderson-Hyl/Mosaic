@@ -146,8 +146,6 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var title: String = ""
   /// Plain text so tile bodies stay queryable and agent-legible.
   public var content: String = ""
-  /// The same body with its formatting, as RTF. Nil until a note is formatted.
-  public var richContent: Data?
   public var originX: Double = 0
   public var originY: Double = 0
   public var width: Double = 220
@@ -163,7 +161,6 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     kindRaw: String = CanvasNodeKind.placeholder.rawValue,
     title: String = "",
     content: String = "",
-    richContent: Data? = nil,
     originX: Double = 0,
     originY: Double = 0,
     width: Double = 220,
@@ -178,7 +175,6 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     self.kindRaw = kindRaw
     self.title = title
     self.content = content
-    self.richContent = richContent
     self.originX = originX
     self.originY = originY
     self.width = width
@@ -211,8 +207,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       kind: kind,
       title: title,
       frame: frame,
-      content: content,
-      richContent: richContent
+      content: content
     )
   }
 
@@ -231,7 +226,6 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       kindRaw: node.kind.rawValue,
       title: node.title,
       content: node.content,
-      richContent: node.richContent,
       originX: node.frame.origin.x,
       originY: node.frame.origin.y,
       width: node.frame.size.width,

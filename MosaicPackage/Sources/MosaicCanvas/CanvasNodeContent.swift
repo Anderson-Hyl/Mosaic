@@ -14,7 +14,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// Selection is passed through the factory so content views can style their
   /// own borders without the host view drawing a second one on top.
   public var selection: Set<CanvasNodeID> = []
-  public var onNoteContentChange: ((CanvasNodeID, String, Data?) -> Void)?
+  public var onNoteContentChange: ((CanvasNodeID, String) -> Void)?
   public var onNoteEndEditing: ((CanvasNodeID) -> Void)?
   /// Folder a terminal on this node should open in, derived from whichever
   /// workspace region contains it. Nil for a free tile.
@@ -40,8 +40,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     switch node.kind {
     case .note:
       let view = NoteNodeView(node: node, tier: tier, theme: theme)
-      view.onContentChange = { [weak self] id, content, richContent in
-        self?.onNoteContentChange?(id, content, richContent)
+      view.onContentChange = { [weak self] id, content in
+        self?.onNoteContentChange?(id, content)
       }
       view.onEndEditing = { [weak self] id in
         self?.onNoteEndEditing?(id)

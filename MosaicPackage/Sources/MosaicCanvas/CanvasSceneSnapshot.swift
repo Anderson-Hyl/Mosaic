@@ -82,7 +82,7 @@ public struct CanvasSceneCallbacks: Sendable {
   /// Focus entered or left a node — `nil` means nothing is being edited.
   public var focusChanged: @MainActor @Sendable (CanvasNodeID?) -> Void
   /// A node's editable body changed.
-  public var nodeContentChanged: @MainActor @Sendable (CanvasNodeID, String, Data?) -> Void
+  public var nodeContentChanged: @MainActor @Sendable (CanvasNodeID, String) -> Void
   /// Delete pressed with a selection and nothing being edited.
   public var deleteSelectionRequested: @MainActor @Sendable () -> Void
   /// Draw order changed because a tile was brought to the front.
@@ -128,9 +128,7 @@ public struct CanvasSceneCallbacks: Sendable {
       @escaping @MainActor @Sendable (_ worldPoint: CanvasPoint, _ event: NSEvent) -> Void = { _, _ in
       },
     focusChanged: @escaping @MainActor @Sendable (CanvasNodeID?) -> Void = { _ in },
-    nodeContentChanged: @escaping @MainActor @Sendable (CanvasNodeID, String, Data?) -> Void = {
-      _, _, _ in
-    },
+    nodeContentChanged: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
     deleteSelectionRequested: @escaping @MainActor @Sendable () -> Void = {},
     nodesReordered: @escaping @MainActor @Sendable ([CanvasNodeID]) -> Void = { _ in },
     regionsChanged: @escaping @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void = { _ in },
