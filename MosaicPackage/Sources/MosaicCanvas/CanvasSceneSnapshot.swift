@@ -117,6 +117,8 @@ public struct CanvasSceneCallbacks: Sendable {
   /// A ⌘-drag marquee finished over this world rect: the user sketched a new
   /// workspace and the app should offer the creation sheet for it.
   public var workspaceDraftRequested: @MainActor @Sendable (CanvasRect) -> Void
+  /// Files were dragged in from outside the app and dropped at this point.
+  public var filesDropped: @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -134,6 +136,8 @@ public struct CanvasSceneCallbacks: Sendable {
     viewSizeChanged: @escaping @MainActor @Sendable (CanvasSize) -> Void = { _ in },
     regionCloseRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     workspaceDraftRequested: @escaping @MainActor @Sendable (CanvasRect) -> Void = { _ in },
+    filesDropped: @escaping @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void = { _, _ in
+    },
     maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
@@ -147,6 +151,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.viewSizeChanged = viewSizeChanged
     self.regionCloseRequested = regionCloseRequested
     self.workspaceDraftRequested = workspaceDraftRequested
+    self.filesDropped = filesDropped
     self.maximizeToggleRequested = maximizeToggleRequested
     self.closeNodeRequested = closeNodeRequested
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested

@@ -13,6 +13,8 @@ let package = Package(
     .library(name: "MosaicCore", targets: ["MosaicCore"]),
     .library(name: "MosaicFeatures", targets: ["MosaicFeatures"]),
     .library(name: "MosaicPersistence", targets: ["MosaicPersistence"]),
+    .library(name: "MosaicControl", targets: ["MosaicControl"]),
+    .executable(name: "mosaic", targets: ["mosaic"]),
   ],
   dependencies: [
     .package(
@@ -51,7 +53,16 @@ let package = Package(
         "MosaicCore",
       ]
     ),
+    .target(
+      name: "MosaicControl",
+      dependencies: [
+        "MosaicCanvas",
+        "MosaicComponents",
+        "MosaicCore",
+      ]
+    ),
     .target(name: "MosaicCore"),
+    .executableTarget(name: "mosaic"),
     .target(
       name: "MosaicFeatures",
       dependencies: [
@@ -75,6 +86,15 @@ let package = Package(
           name: "StructuredQueries",
           package: "swift-structured-queries"
         ),
+      ]
+    ),
+    .testTarget(
+      name: "MosaicControlTests",
+      dependencies: [
+        "MosaicControl",
+        "MosaicCanvas",
+        "MosaicComponents",
+        "MosaicCore",
       ]
     ),
     .testTarget(

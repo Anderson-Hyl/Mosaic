@@ -27,6 +27,8 @@ final class CanvasNodeHostView: NSView {
 
   override var isFlipped: Bool { true }
 
+  var terminalText: String? { (contentView as? TerminalNodeView)?.terminalText }
+
   func update(node: CanvasNode, tier: NodeRenderTier, isSelected: Bool, zoom: Double) {
     nodeID = node.id
     self.tier = tier

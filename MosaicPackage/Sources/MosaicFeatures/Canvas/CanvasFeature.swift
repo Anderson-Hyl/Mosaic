@@ -103,7 +103,9 @@ public struct CanvasFeature {
     case regionAccentChanged(id: UUID, accent: WorkspaceAccent)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
-    case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil)
+    case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
+    /// Files dragged in from outside the app, dropped at a point on the canvas.
+    case filesDropped([DroppedFile], at: CanvasPoint)
     case deleteSelection
     /// The maximize button on a tile's title bar. Toggles: the same id turns it
     /// back off.
@@ -128,6 +130,52 @@ public struct CanvasFeature {
   /// Fitting never zooms *in* past this — a small region filling a large
   /// window at 3–4× would be a wall of huge chrome, not "a comfortable size".
   static let maximumFitZoom: Double = 1.5
+
+  /// Offset between tiles when several arrive in one drop, so they land as a
+  /// readable stack rather than exactly on top of each other.
+  static let multiDropCascade: Double = 28
+
+  /// Where a new tile of `size` lands when placed at `center`.
+  ///
+  /// Born inside a laid-out region, it takes a slot straight away — the same
+  /// snap a dragged tile gets on release. Without this, creating in a
+  /// fullscreen workspace dropped the tile at its natural size wherever the
+  /// click was, ignoring the arrangement everything else follows.
+  static func placementFrame(
+    size: CanvasSize,
+    center: CanvasPoint,
+    nodes: some Sequence<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    alsoOccupied: [CanvasRect] = []
+  ) -> CanvasRect {
+    let frame = CanvasRect(
+      origin: CanvasPoint(x: center.x - size.width / 2, y: center.y - size.height / 2),
+      size: size
+    )
+    guard let region = workspaces.region(containing: frame), region.layout != .freeform
+    else { return frame }
+    let occupied =
+      nodes.filter { region.contains($0.frame) }.map(\.frame)
+      + alsoOccupied.filter { region.contains($0) }
+    return region.layout.slot(forDropAt: frame, in: region.frame, occupied: occupied) ?? frame
+  }
+
+  /// A note names itself from its first line, the way a written note is
+  /// referred to by its opening words. Nothing else can name it — there is no
+  /// rename — so this is not overwriting anyone's choice, and it is what keeps
+  /// the sidebar and the thumbnail tier from reading as a stack of `Note`.
+  static func noteTitle(for content: String) -> String {
+    let line =
+      content
+      .split(whereSeparator: \.isNewline)
+      .first?
+      .trimmingCharacters(in: .whitespaces) ?? ""
+    guard !line.isEmpty else { return defaultTitle(for: .note) }
+    guard line.count > noteTitleLimit else { return line }
+    return line.prefix(noteTitleLimit).trimmingCharacters(in: .whitespaces) + "…"
+  }
+
+  private static let noteTitleLimit = 42
 
   /// The zoom at which `frame` (plus padding) exactly fits `viewSize`.
   /// Falls back when the view has no size yet — headless, or before layout.
@@ -240,51 +288,63 @@ public struct CanvasFeature {
       case let .nodeContentChanged(id, content):
         guard state.nodes[id: id]?.content != content else { return .none }
         state.nodes[id: id]?.content = content
+        if state.nodes[id: id]?.kind == .note {
+          state.nodes[id: id]?.title = Self.noteTitle(for: content)
+        }
         return .none
 
       case let .backgroundStyleChanged(style):
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point):
+      case let .createTile(kind, point, agent):
         let id = CanvasNodeID(rawValue: uuid())
-        let size = defaultSize(for: kind)
-        let center = point ?? state.viewport.center
-        var frame = CanvasRect(
-          origin: CanvasPoint(
-            x: center.x - size.width / 2,
-            y: center.y - size.height / 2
-          ),
-          size: size
+        let frame = Self.placementFrame(
+          size: defaultSize(for: kind),
+          center: point ?? state.viewport.center,
+          nodes: state.nodes,
+          workspaces: state.workspaces
         )
-        // Born inside a laid-out region, a tile takes a slot straight away —
-        // the same snap a drop gets. Without this, creating in a fullscreen
-        // workspace dropped the tile at its natural size wherever the click
-        // was, ignoring the arrangement everything else follows.
-        if let region = state.workspaces.region(containing: frame),
-          region.layout != .freeform
-        {
-          let occupied = state.nodes
-            .filter { region.contains($0.frame) }
-            .map(\.frame)
-          if let slot = region.layout.slot(
-            forDropAt: frame,
-            in: region.frame,
-            occupied: occupied
-          ) {
-            frame = slot
-          }
-        }
         let node = CanvasNode(
           id: id,
           kind: kind,
-          title: defaultTitle(for: kind),
+          title: agent?.title ?? defaultTitle(for: kind),
           frame: frame,
-          content: ""
+          content: agent?.rawValue ?? ""
         )
         state.nodes.append(node)
         state.selection = [id]
         state.focusedNodeID = id
+        return .none
+
+      case let .filesDropped(files, point):
+        guard !files.isEmpty else { return .none }
+        var claimed: [CanvasRect] = []
+        var created: [CanvasNodeID] = []
+        for (index, file) in files.enumerated() {
+          let id = CanvasNodeID(rawValue: uuid())
+          let cascade = Double(index) * Self.multiDropCascade
+          let frame = Self.placementFrame(
+            size: file.tileSize(),
+            center: CanvasPoint(x: point.x + cascade, y: point.y + cascade),
+            nodes: state.nodes,
+            workspaces: state.workspaces,
+            alsoOccupied: claimed
+          )
+          claimed.append(frame)
+          created.append(id)
+          state.nodes.append(
+            CanvasNode(
+              id: id,
+              kind: file.kind,
+              title: file.title,
+              frame: frame,
+              content: file.path
+            )
+          )
+        }
+        state.selection = Set(created)
+        state.focusedNodeID = created.last
         return .none
 
       case .deleteSelection:
@@ -343,6 +403,8 @@ private func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .terminal: "Terminal"
   case .web: "Web"
   case .agent: "Agent"
+  case .image: "Image"
+  case .code: "Code"
   case .placeholder: "Tile"
   }
 }
@@ -351,10 +413,16 @@ private func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   switch kind {
   case .note:
     CanvasSize(width: 240, height: 160)
-  case .terminal, .agent:
+  case .terminal:
     CanvasSize(width: 320, height: 200)
+  case .agent:
+    CanvasSize(width: 380, height: 260)
   case .web:
     CanvasSize(width: 280, height: 180)
+  case .image:
+    CanvasSize(width: 320, height: 240)
+  case .code:
+    CanvasSize(width: 420, height: 320)
   case .placeholder:
     CanvasSize(width: 220, height: 140)
   }

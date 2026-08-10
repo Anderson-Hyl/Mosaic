@@ -67,6 +67,8 @@ targets:
         product: MosaicFeatures
       - package: MosaicPackage
         product: MosaicPersistence
+      - package: MosaicPackage
+        product: MosaicControl
 schemes:
   Mosaic:
     build:

@@ -83,11 +83,15 @@ public final class TerminalSessionStore {
   ///   out once and then visibly reflow.
   /// - Parameter workingDirectory: folder for this specific shell, overriding
   ///   the store default. Comes from the workspace region containing the tile.
+  /// - Parameter startupCommand: typed into the new shell as if the user had
+  ///   entered it — how an agent tile enters its agent. Ignored for a session
+  ///   that is already running.
   @discardableResult
   public func session(
     for id: CanvasNodeID,
     initialSize: CGSize = CGSize(width: 400, height: 240),
     workingDirectory: String? = nil,
+    startupCommand: String? = nil,
     startingIfNeeded delegate: (any LocalProcessTerminalViewDelegate)?
   ) -> LocalProcessTerminalView {
     if let existing = sessions[id] {
@@ -107,6 +111,10 @@ public final class TerminalSessionStore {
       execName: nil,
       currentDirectory: resolvedDirectory(workingDirectory)
     )
+    if let startupCommand, !startupCommand.isEmpty {
+      // The tty buffers it until the shell reads, so it survives dotfile startup.
+      view.send(txt: startupCommand + "\n")
+    }
     return view
   }
 

@@ -101,6 +101,68 @@ struct NoteContentTests {
     await store.send(.nodeContentChanged(noteID, "Same"))
   }
 
+  private func canvasStore(
+    kind: CanvasNodeKind,
+    title: String,
+    content: String = ""
+  ) -> TestStoreOf<CanvasFeature> {
+    TestStore(
+      initialState: CanvasFeature.State(
+        nodes: [
+          CanvasNode(
+            id: noteID,
+            kind: kind,
+            title: title,
+            frame: CanvasRect(x: 0, y: 0, width: 240, height: 160),
+            content: content
+          )
+        ]
+      )
+    ) {
+      CanvasFeature()
+    }
+  }
+
+  @Test
+  func aNoteTakesItsTitleFromItsFirstLine() async {
+    let store = canvasStore(kind: .note, title: "Note")
+
+    await store.send(.nodeContentChanged(noteID, "Drop an image.\nAnd it becomes a tile.")) {
+      $0.nodes[id: self.noteID]?.content = "Drop an image.\nAnd it becomes a tile."
+      $0.nodes[id: self.noteID]?.title = "Drop an image."
+    }
+  }
+
+  @Test
+  func aLongFirstLineIsCutRatherThanLetToRunOn() async {
+    let store = canvasStore(kind: .note, title: "Note")
+    let line = "Position is part of your content, and that is the whole argument here."
+
+    await store.send(.nodeContentChanged(noteID, line)) {
+      $0.nodes[id: self.noteID]?.content = line
+      $0.nodes[id: self.noteID]?.title = "Position is part of your content, and that…"
+    }
+  }
+
+  @Test
+  func emptyingANoteGivesItsNameBack() async {
+    let store = canvasStore(kind: .note, title: "Was typed", content: "Was typed")
+
+    await store.send(.nodeContentChanged(noteID, "   \n")) {
+      $0.nodes[id: self.noteID]?.content = "   \n"
+      $0.nodes[id: self.noteID]?.title = "Note"
+    }
+  }
+
+  @Test
+  func onlyNotesAreNamedByTheirContent() async {
+    let store = canvasStore(kind: .terminal, title: "Terminal")
+
+    await store.send(.nodeContentChanged(noteID, "zsh")) {
+      $0.nodes[id: self.noteID]?.content = "zsh"
+    }
+  }
+
   @Test
   func focusingANoteSelectsItAndUnfocusClears() async {
     let store = TestStore(

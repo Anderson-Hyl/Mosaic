@@ -53,7 +53,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeCloseRequested?(node.id)
       }
       return view
-    case .terminal:
+    case .terminal, .agent:
       let terminal = TerminalNodeView(
         node: node,
         tier: tier,
@@ -70,7 +70,25 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeCloseRequested?(node.id)
       }
       return terminal
-    case .web, .agent, .placeholder:
+    case .code:
+      let view = CodeNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      return view
+    case .image:
+      let view = ImageNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      return view
+    case .web, .placeholder:
       let view = PlaceholderNodeView(frame: .zero)
       updateContentView(view, node: node, tier: tier)
       return view
@@ -90,6 +108,26 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     }
     if let terminal = view as? TerminalNodeView {
       terminal.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let code = view as? CodeNodeView {
+      code.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let image = view as? ImageNodeView {
+      image.apply(
         node: node,
         tier: tier,
         theme: theme,

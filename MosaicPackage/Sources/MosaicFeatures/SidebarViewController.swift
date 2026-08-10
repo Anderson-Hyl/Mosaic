@@ -165,6 +165,8 @@ public final class SidebarViewController: NSViewController {
     case .terminal: "terminal"
     case .web: "globe"
     case .agent: "cpu"
+    case .image: "photo"
+    case .code: "curlybraces"
     case .placeholder: "rectangle.dashed"
     }
   }

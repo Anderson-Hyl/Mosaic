@@ -130,6 +130,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       workspaceDraftRequested: { [weak self] frame in
         self?.onCreateWorkspace?(frame)
       },
+      filesDropped: { [weak self] files, point in
+        self?.store.send(.filesDropped(files, at: point))
+      },
       maximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleMaximized(id))
       },
@@ -288,115 +291,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     menuLogger.notice("presentCreateMenu world=(\(worldPoint.x), \(worldPoint.y))")
 
-    // Telegram-style flat list with separators between groups (no section chrome).
-    var entries: [MosaicContextMenuEntry] = [
-      .item(
-        MosaicContextMenuItem(
-          id: CanvasNodeKind.note.rawValue,
-          title: "Note",
-          systemImage: "note.text"
-        )
-      ),
-      .item(
-        MosaicContextMenuItem(
-          id: CanvasNodeKind.terminal.rawValue,
-          title: "Terminal",
-          systemImage: "terminal"
-        )
-      ),
-      .separator,
-      .item(
-        MosaicContextMenuItem(
-          id: CanvasNodeKind.agent.rawValue,
-          title: "Agent",
-          systemImage: "cpu"
-        )
-      ),
-      .item(
-        MosaicContextMenuItem(
-          id: CanvasNodeKind.web.rawValue,
-          title: "Web",
-          systemImage: "globe"
-        )
-      ),
-      .separator,
-      .item(
-        MosaicContextMenuItem(
-          id: CanvasNodeKind.placeholder.rawValue,
-          title: "Placeholder",
-          systemImage: "rectangle.dashed"
-        )
-      ),
-    ]
-
-    // Not a tile: creating a workspace is how the canvas offers the same
-    // action the sidebar does. Not offered fullscreen — its sheet presents in
-    // the main window, which the fullscreen window is covering.
-    if !store.isPresentingMaximize {
-      entries.append(.separator)
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: Self.newWorkspaceItemID,
-            title: "New workspace…",
-            systemImage: "folder.badge.plus"
-          )
-        )
-      )
-    }
-
-    // Right-clicking inside a region also offers that region's own actions,
-    // one level down where they branch, as in Campus.
-    if let region = store.workspaces.region(containing: CanvasRect(
+    let region = store.workspaces.region(containing: CanvasRect(
       x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
-    )) {
-      entries.append(.separator)
-      // Not offered fullscreen: the workspace already fills the window, and
-      // the camera it would move is not on screen.
-      if !store.isPresentingMaximize {
-        entries.append(
-          .item(
-            MosaicContextMenuItem(
-              id: Self.fitWorkspaceItemID,
-              title: "Fit workspace",
-              systemImage: "rectangle.center.inset.filled"
-            )
-          )
-        )
-      }
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: Self.renameWorkspaceItemID,
-            title: "Rename workspace…",
-            systemImage: "pencil"
-          )
-        )
-      )
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: Self.layoutMenuID,
-            title: "Layout",
-            systemImage: "square.grid.2x2",
-            submenu: Self.layoutEntries(current: region.layout)
-          )
-        )
-      )
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: Self.accentMenuID,
-            title: "Color",
-            systemImage: "paintpalette",
-            submenu: Self.accentEntries(current: region.accent)
-          )
-        )
-      )
-      contextRegionID = region.id
-    } else {
-      contextRegionID = nil
-    }
+    ))
+    contextRegionID = region?.id
+    let entries = Self.createMenuEntries(
+      region: region,
+      isPresentingMaximize: store.isPresentingMaximize
+    )
 
     MosaicContextMenu.present(
       entries: entries,
@@ -438,9 +340,145 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.store.send(.regionAccentChanged(id: regionID, accent: accent))
           return
         }
+        if id.hasPrefix(Self.agentPrefix),
+          let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
+        {
+          self.store.send(.createTile(kind: .agent, at: worldPoint, agent: tool))
+          return
+        }
         guard let kind = CanvasNodeKind(rawValue: id) else { return }
         self.store.send(.createTile(kind: kind, at: worldPoint))
       }
+    )
+  }
+
+  /// The right-click create menu: tile kinds first, then the workspace actions
+  /// that apply where the click landed.
+  static func createMenuEntries(
+    region: CanvasWorkspaceRegion?,
+    isPresentingMaximize: Bool
+  ) -> [MosaicContextMenuEntry] {
+    // Telegram-style flat list with separators between groups (no section chrome).
+    var entries: [MosaicContextMenuEntry] = [
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.note.rawValue,
+          title: "Note",
+          systemImage: "note.text"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.terminal.rawValue,
+          title: "Terminal",
+          systemImage: "terminal"
+        )
+      ),
+      .separator,
+    ]
+    entries.append(contentsOf: AgentTool.promoted.map { .item(agentItem($0)) })
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.agentMenuID,
+          title: "Agent",
+          systemImage: "cpu",
+          submenu: AgentTool.allCases.map { .item(agentItem($0)) }
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.web.rawValue,
+          title: "Web",
+          systemImage: "globe"
+        )
+      )
+    )
+    entries.append(.separator)
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.placeholder.rawValue,
+          title: "Placeholder",
+          systemImage: "rectangle.dashed"
+        )
+      )
+    )
+
+    // Not a tile: creating a workspace is how the canvas offers the same
+    // action the sidebar does. Not offered fullscreen — its sheet presents in
+    // the main window, which the fullscreen window is covering.
+    if !isPresentingMaximize {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.newWorkspaceItemID,
+            title: "New workspace…",
+            systemImage: "folder.badge.plus"
+          )
+        )
+      )
+    }
+
+    // Right-clicking inside a region also offers that region's own actions,
+    // one level down where they branch, as in Campus.
+    guard let region else { return entries }
+    entries.append(.separator)
+    // Not offered fullscreen: the workspace already fills the window, and
+    // the camera it would move is not on screen.
+    if !isPresentingMaximize {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.fitWorkspaceItemID,
+            title: "Fit workspace",
+            systemImage: "rectangle.center.inset.filled"
+          )
+        )
+      )
+    }
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.renameWorkspaceItemID,
+          title: "Rename workspace…",
+          systemImage: "pencil"
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.layoutMenuID,
+          title: "Layout",
+          systemImage: "square.grid.2x2",
+          submenu: Self.layoutEntries(current: region.layout)
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.accentMenuID,
+          title: "Color",
+          systemImage: "paintpalette",
+          submenu: Self.accentEntries(current: region.accent)
+        )
+      )
+    )
+    return entries
+  }
+
+  /// Same row wherever an agent is offered: promoted to the top level, and
+  /// again inside the Agent submenu.
+  private static func agentItem(_ tool: AgentTool) -> MosaicContextMenuItem {
+    MosaicContextMenuItem(
+      id: "\(Self.agentPrefix)\(tool.rawValue)",
+      title: tool.title,
+      systemImage: tool.systemImage
     )
   }
 
@@ -502,6 +540,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let layoutPrefix = "mosaic.layout."
   static let accentMenuID = "mosaic.accent"
   static let accentPrefix = "mosaic.accent."
+  static let agentMenuID = "mosaic.agent"
+  static let agentPrefix = "mosaic.agent."
   /// Region the open context menu belongs to, so a layout pick knows its target.
   private var contextRegionID: UUID?
 }
