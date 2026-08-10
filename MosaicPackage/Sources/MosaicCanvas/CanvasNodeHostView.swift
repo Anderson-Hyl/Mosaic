@@ -41,12 +41,10 @@ final class CanvasNodeHostView: NSView {
     // cost notes their keyboard focus.
     if contentView == nil {
       let view = contentFactory.makeContentView(for: node, tier: tier)
-      // Laid out manually, not by constraints: the content is sized in *world*
-      // units and scaled by the layer transform below.
+      // Laid out manually: frame/bounds carry the canvas zoom (see layoutContent).
       view.translatesAutoresizingMaskIntoConstraints = true
       view.autoresizingMask = []
       view.wantsLayer = true
-      view.layer?.anchorPoint = CGPoint(x: 0, y: 0)
       addSubview(view)
       contentView = view
     }
@@ -71,33 +69,25 @@ final class CanvasNodeHostView: NSView {
     layoutContent()
   }
 
-  /// Content lives at world size and is scaled into place, so text renders at
-  /// its true point size and *zooms* rather than reflowing into a smaller box.
+  /// Content is authored in world units and shown at canvas zoom without reflow.
+  ///
+  /// The scale must live in AppKit geometry — `frame` (on-screen size) vs
+  /// `bounds` (world size) — not in a `CATransform3D`. Layer transforms paint
+  /// scaled pixels but leave `convert(_:from:)` and text selection in world
+  /// space, so a drag that starts on a glyph several lines up lands the
+  /// highlight lower on the canvas. Maximize sets `zoom = 1` and never hits
+  /// that path; frame/bounds scaling matches that 1:1 case for every zoom.
   private func layoutContent() {
     guard let contentView, worldSize.width > 0, worldSize.height > 0 else { return }
-    contentView.frame = CGRect(origin: .zero, size: worldSize)
-    contentView.layer?.anchorPoint = CGPoint(x: 0, y: 0)
-    contentView.layer?.position = .zero
-    contentView.layer?.transform = CATransform3DMakeScale(zoom, zoom, 1)
-    // Keep raster output crisp when zoomed in.
+    let viewSize = bounds.size
+    guard viewSize.width > 0, viewSize.height > 0 else { return }
+
+    contentView.layer?.transform = CATransform3DIdentity
+    contentView.frame = CGRect(origin: .zero, size: viewSize)
+    contentView.bounds = CGRect(origin: .zero, size: worldSize)
+
     let backing = window?.backingScaleFactor ?? 2
     contentView.layer?.contentsScale = backing * max(1, zoom)
-  }
-
-  /// AppKit hit-testing walks view *frames* and knows nothing of the layer
-  /// transform that scales the content — the content is laid out in world
-  /// units and drawn at `zoom`. Without this mapping, every rect the content
-  /// reasons about (title strip, buttons, carve-outs) is misaligned whenever
-  /// the canvas is not at zoom 1, which made tile buttons dead on a zoomed
-  /// canvas while working fullscreen.
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard let contentView, zoom > 0 else { return super.hitTest(point) }
-    let local = convert(point, from: superview)
-    guard bounds.contains(local) else { return nil }
-    let scaled = NSPoint(x: local.x / zoom, y: local.y / zoom)
-    // Content that declines the point (a title strip, a resize corner) still
-    // resolves to this host, so the event bubbles to the canvas as before.
-    return contentView.hitTest(scaled) ?? self
   }
 
   /// Forward right-clicks to the canvas so context menus work over tiles too.
