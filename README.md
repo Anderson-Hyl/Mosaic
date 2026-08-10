@@ -79,3 +79,4 @@ file changed. Both scripts target the same fixed DerivedData path
 4. `Mosaic · Architecture & Data Model.md`
 5. `Mosaic · Decisions & Open Questions.md`
 6. `Mosaic · Telegram Component Reference.md`
+7. `Mosaic · Product Tour.md`
