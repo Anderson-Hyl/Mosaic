@@ -172,21 +172,9 @@ public final class SidebarViewController: NSViewController {
   }
 
   private func presentContextMenu(for id: String?, event: NSEvent) {
-    var entries: [MosaicContextMenuEntry] = [
-      .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
-    ]
+    let entries = Self.contextMenuEntries(for: id)
     let roomID = id.flatMap(SidebarID.roomID(from:))
-    if roomID != nil {
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: "new-workspace",
-            title: "New Workspace",
-            systemImage: "folder.badge.plus"
-          )
-        )
-      )
-    }
+    let isRoomRow = id.map { $0.hasPrefix("room:") } ?? false
 
     MosaicContextMenu.present(
       entries: entries,
@@ -202,11 +190,61 @@ public final class SidebarViewController: NSViewController {
           if let roomID {
             self.store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
           }
+        case "room-settings":
+          if let roomID, isRoomRow {
+            self.store.send(.roomSettingsTapped(roomID: roomID))
+          }
+        case "close-room":
+          if let roomID, isRoomRow {
+            self.store.send(.closeRoomTapped(roomID: roomID))
+          }
         default:
           break
         }
       }
     )
+  }
+
+  /// Sidebar context menu: always offers New Room; a room row also gets
+  /// workspace creation, room settings, and close.
+  static func contextMenuEntries(for id: String?) -> [MosaicContextMenuEntry] {
+    var entries: [MosaicContextMenuEntry] = [
+      .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
+    ]
+    guard let id, let roomID = SidebarID.roomID(from: id) else { return entries }
+    _ = roomID
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: "new-workspace",
+          title: "New Workspace",
+          systemImage: "folder.badge.plus"
+        )
+      )
+    )
+    // Room-only rows: settings and close act on the room itself, not a child.
+    if id.hasPrefix("room:") {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "room-settings",
+            title: "Room Settings",
+            systemImage: "gearshape"
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "close-room",
+            title: "Close Room",
+            systemImage: "xmark.circle"
+          )
+        )
+      )
+    }
+    return entries
   }
 }
 

@@ -132,14 +132,15 @@ struct SidebarTests {
     await store.receive(\.roomLoaded)
     await store.receive(\.outlineLoaded)
 
-    await store.send(.roomSettingsTapped)
-    #expect(store.state.isRoomSettingsPresented)
+    let roomID = try #require(store.state.roomID)
+    await store.send(.roomSettingsTapped(roomID: roomID))
+    #expect(store.state.roomSettings?.roomID == roomID)
 
     await store.send(.roomSettingsSubmitted(name: "Ship Room", directoryPath: "/tmp"))
     await store.receive(\.outlineLoaded)
     await store.finish()
 
-    #expect(store.state.isRoomSettingsPresented == false)
+    #expect(store.state.roomSettings == nil)
     #expect(store.state.roomName == "Ship Room")
     #expect(store.state.roomDirectory == "/tmp")
 
@@ -160,6 +161,69 @@ struct SidebarTests {
     ])
     #expect(rows.first?.title == "Untitled Room")
     #expect(rows.first?.children.first?.title == "Untitled Workspace")
+  }
+
+  @Test
+  func roomContextMenuOffersSettingsAndClose() {
+    let roomID = UUID(40)
+    let roomRow = SidebarID.room(roomID: roomID)
+    let ids = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item?.id)
+    #expect(ids.contains("new-room"))
+    #expect(ids.contains("new-workspace"))
+    #expect(ids.contains("room-settings"))
+    #expect(ids.contains("close-room"))
+  }
+
+  @Test
+  func workspaceContextMenuDoesNotCloseTheRoom() {
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.workspace(roomID: UUID(41), workspaceID: UUID(42))
+    ).compactMap(\.item?.id)
+    #expect(ids.contains("new-workspace"))
+    #expect(!ids.contains("room-settings"))
+    #expect(!ids.contains("close-room"))
+  }
+
+  @Test
+  func closeRoomConfirmationCopyNamesWhatIsRemoved() {
+    #expect(
+      RoomCloseViewController.detail(workspaceCount: 2, tileCount: 5)
+        .contains("2 workspaces")
+    )
+    #expect(
+      RoomCloseViewController.detail(workspaceCount: 1, tileCount: 1)
+        .contains("1 tile")
+    )
+  }
+
+  @Test
+  func closeRoomRemovesItFromTheOutline() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    // A second room so closing the first leaves something on screen.
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Other", source: .folder(path: nil)))
+    )
+    await store.receive(\.outlineLoaded)
+    #expect(store.state.outline.count == 2)
+
+    await store.send(.closeRoomTapped(roomID: roomID))
+    #expect(store.state.roomClose?.roomID == roomID)
+
+    await store.send(.roomCloseConfirmed)
+    await store.receive(\.outlineLoaded)
+    await store.receive(\.roomLoaded)
+    await store.finish()
+
+    #expect(store.state.outline.count == 1)
+    #expect(store.state.outline.first?.id != roomID)
+    #expect(store.state.roomClose == nil)
   }
 
   /// One room, one canvas: selecting a workspace moves the camera onto its

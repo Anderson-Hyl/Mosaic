@@ -69,6 +69,36 @@ public enum WorkspaceSelectionSource: Equatable, Sendable {
   case canvas
 }
 
+/// Prefill for the room settings sheet — the canvas pill and the sidebar's
+/// "Room Settings" row both open the same editor, so the target is always
+/// explicit rather than implied by "whatever is active".
+public struct RoomSettingsTarget: Equatable, Sendable {
+  public var roomID: UUID
+  public var name: String
+  public var directoryPath: String?
+
+  public init(roomID: UUID, name: String, directoryPath: String?) {
+    self.roomID = roomID
+    self.name = name
+    self.directoryPath = directoryPath
+  }
+}
+
+/// Prefill for the close-room confirmation: name and sizes for the copy.
+public struct RoomCloseTarget: Equatable, Sendable {
+  public var roomID: UUID
+  public var name: String
+  public var workspaceCount: Int
+  public var tileCount: Int
+
+  public init(roomID: UUID, name: String, workspaceCount: Int, tileCount: Int) {
+    self.roomID = roomID
+    self.name = name
+    self.workspaceCount = workspaceCount
+    self.tileCount = tileCount
+  }
+}
+
 @Reducer
 public struct AppFeature {
   @ObservableState
@@ -100,8 +130,10 @@ public struct AppFeature {
     public var workspaceDelete: WorkspaceDeleteTarget?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
-    /// True while the room-settings sheet is up.
-    public var isRoomSettingsPresented: Bool
+    /// Non-nil while the room-settings sheet is up.
+    public var roomSettings: RoomSettingsTarget?
+    /// Non-nil while the close-room confirmation is up.
+    public var roomClose: RoomCloseTarget?
     /// Undo history of the canvas structure, newest last. `redoStack` holds
     /// what undo stepped back over; any fresh edit clears it.
     public var undoStack: [CanvasMemento]
@@ -121,7 +153,8 @@ public struct AppFeature {
       workspaceRename: WorkspaceRenameTarget? = nil,
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       isRoomEditorPresented: Bool = false,
-      isRoomSettingsPresented: Bool = false,
+      roomSettings: RoomSettingsTarget? = nil,
+      roomClose: RoomCloseTarget? = nil,
       undoStack: [CanvasMemento] = [],
       redoStack: [CanvasMemento] = []
     ) {
@@ -138,7 +171,8 @@ public struct AppFeature {
       self.workspaceRename = workspaceRename
       self.workspaceDelete = workspaceDelete
       self.isRoomEditorPresented = isRoomEditorPresented
-      self.isRoomSettingsPresented = isRoomSettingsPresented
+      self.roomSettings = roomSettings
+      self.roomClose = roomClose
       self.undoStack = undoStack
       self.redoStack = redoStack
     }
@@ -231,10 +265,14 @@ public struct AppFeature {
     /// that were inside.
     case workspaceDeleteConfirmed(deleteTiles: Bool)
     case workspaceDeleteCancelled
-    /// The room pill on the canvas: opens the room-settings sheet.
-    case roomSettingsTapped
+    /// Opens room settings for a specific room — canvas pill or sidebar.
+    case roomSettingsTapped(roomID: UUID)
     case roomSettingsSubmitted(name: String, directoryPath: String?)
     case roomSettingsCancelled
+    /// Sidebar "Close Room": opens the confirmation sheet.
+    case closeRoomTapped(roomID: UUID)
+    case roomCloseConfirmed
+    case roomCloseCancelled
     /// ⌘Z / ⇧⌘Z on the canvas: step the durable structure back or forward.
     case undoRequested
     case redoRequested
@@ -670,22 +708,39 @@ public struct AppFeature {
           }
         )
 
-      case .roomSettingsTapped:
-        guard state.roomID != nil else { return .none }
-        state.isRoomSettingsPresented = true
+      case let .roomSettingsTapped(roomID):
+        // Prefill from the outline so a non-active room can be edited without
+        // loading its canvas first. Fall back to live state for the active one.
+        if let room = state.outline.first(where: { $0.id == roomID }) {
+          state.roomSettings = RoomSettingsTarget(
+            roomID: roomID,
+            name: room.name,
+            directoryPath: room.directoryPath
+          )
+        } else if state.roomID == roomID {
+          state.roomSettings = RoomSettingsTarget(
+            roomID: roomID,
+            name: state.roomName ?? "",
+            directoryPath: state.roomDirectory
+          )
+        }
         return .none
 
       case .roomSettingsCancelled:
-        state.isRoomSettingsPresented = false
+        state.roomSettings = nil
         return .none
 
       case let .roomSettingsSubmitted(name, directoryPath):
-        guard let roomID = state.roomID else { return .none }
-        state.isRoomSettingsPresented = false
-        state.roomName = name
-        // The room's folder is the fallback for free tiles' terminals; the
-        // observe loop pushes it into the session store.
-        state.roomDirectory = directoryPath
+        guard let target = state.roomSettings else { return .none }
+        let roomID = target.roomID
+        state.roomSettings = nil
+        // Live fields only update when the edited room is the one on screen.
+        if state.roomID == roomID {
+          state.roomName = name
+          // The room's folder is the fallback for free tiles' terminals; the
+          // observe loop pushes it into the session store.
+          state.roomDirectory = directoryPath
+        }
         return .run { send in
           let outline = await withErrorReporting {
             try await RoomStore.updateRoom(
@@ -696,6 +751,38 @@ public struct AppFeature {
           }
           if let outline {
             await send(.outlineLoaded(outline))
+          }
+        }
+
+      case let .closeRoomTapped(roomID):
+        guard let room = state.outline.first(where: { $0.id == roomID }) else { return .none }
+        state.roomClose = RoomCloseTarget(
+          roomID: roomID,
+          name: room.name,
+          workspaceCount: room.workspaces.count,
+          tileCount: room.tileCount
+        )
+        return .none
+
+      case .roomCloseCancelled:
+        state.roomClose = nil
+        return .none
+
+      case .roomCloseConfirmed:
+        guard let target = state.roomClose else { return .none }
+        let closedID = target.roomID
+        let wasActive = state.roomID == closedID
+        state.roomClose = nil
+        // Terminal sessions for the active room are closed by the root
+        // controller before this action is sent — the store lives there.
+        return .run { send in
+          let result = await withErrorReporting {
+            try await RoomStore.deleteRoom(roomID: closedID)
+          }
+          guard let result else { return }
+          await send(.outlineLoaded(result.outline))
+          if wasActive {
+            await send(.roomLoaded(result.fallback))
           }
         }
 
@@ -733,6 +820,9 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
+        // A different room is a different history (also when arriving via close).
+        state.undoStack = []
+        state.redoStack = []
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,

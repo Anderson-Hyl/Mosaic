@@ -167,6 +167,39 @@ public enum RoomStore {
     }
   }
 
+  /// Removes a room and everything it owns (workspaces and tiles cascade).
+  /// When the last room goes, a fresh default is seeded so the app always has
+  /// a canvas to show.
+  ///
+  /// - Returns: the updated outline and a snapshot for a remaining room (a
+  ///   sibling, or the newly seeded default) so the UI can leave a deleted
+  ///   active room.
+  public static func deleteRoom(roomID: UUID) async throws -> (
+    outline: [RoomOutline],
+    fallback: RoomSnapshot
+  ) {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+
+    return try await database.write { db in
+      try Room.find(roomID).delete().execute(db)
+
+      var outline = try readOutline(db: db)
+      if outline.isEmpty {
+        _ = try seedDefaultRoom(db: db, uuid: uuid, now: now)
+        outline = try readOutline(db: db)
+      }
+
+      guard let fallback = try fetchActiveRoom(db: db, uuid: uuid, now: now) else {
+        reportIssue("No room left after deleteRoom.")
+        struct NoRoomAfterDelete: Error {}
+        throw NoRoomAfterDelete()
+      }
+      return (outline, fallback)
+    }
+  }
+
   // MARK: - Private
 
   private static func fetchActiveRoom(
