@@ -12,7 +12,7 @@ import MosaicCore
 /// - `.live` — a real `NSTextView`, created only for the focused tile.
 @MainActor
 final class NoteNodeView: NSView {
-  var onContentChange: ((CanvasNodeID, String) -> Void)?
+  var onContentChange: ((CanvasNodeID, String, Data?) -> Void)?
   var onEndEditing: ((CanvasNodeID) -> Void)?
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
@@ -22,6 +22,9 @@ final class NoteNodeView: NSView {
   private var theme: MosaicTheme
   private var isSelected = false
   private var isMaximized = false
+  /// The colour this view last painted onto unstyled runs, which is what tells
+  /// them apart from runs the user coloured deliberately.
+  private var themeTextColor: NSColor?
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
@@ -187,12 +190,77 @@ final class NoteNodeView: NSView {
       makeTextViewIfNeeded()
       // Never clobber what the user is typing.
       if let textView, textView.string != node.content, !textView.isUserEditing {
-        textView.string = node.content
+        load(node, into: textView)
       }
+      // A note at canvas size is mostly note; the ruler and the inspector bar
+      // would leave almost none of a 240×160 tile for text. Maximized it has a
+      // window to spend, so that is where the editing chrome appears.
+      textView?.isRulerVisible = isMaximized
+      // No inspector bar, though this is where it would belong. Turning it on
+      // makes the scroll view claim ~36pt the maximized layout has not budgeted
+      // for, so the tile overflows the viewport it is supposed to fill exactly
+      // (TileMaximizeTests catches it). A formatting toolbar the tile lays out
+      // itself is the way in, not one AppKit inserts behind the layout's back.
     }
 
     applyColors()
     restoreFirstResponderIfNeeded()
+  }
+
+  /// Restores a note into the text view: its formatting when it has any, its
+  /// plain body when it does not. The plain body stays authoritative — a note
+  /// whose RTF fails to decode is still a readable note, never an empty one.
+  private func load(_ node: CanvasNode, into textView: NoteTextView) {
+    guard
+      let data = node.richContent,
+      let restored = NSAttributedString(rtf: data, documentAttributes: nil),
+      restored.string == node.content
+    else {
+      textView.string = node.content
+      applyDefaultTextColor(to: textView)
+      return
+    }
+    textView.textStorage?.setAttributedString(restored)
+    applyDefaultTextColor(to: textView)
+  }
+
+  /// Paints the theme's colour onto every run that never chose one of its own.
+  ///
+  /// Which runs those are is remembered as `themeTextColor` rather than
+  /// inferred: once the colour is in the text storage it is indistinguishable
+  /// from a colour the user picked, so the previous theme colour is what
+  /// identifies them when the appearance changes.
+  private func applyDefaultTextColor(to textView: NoteTextView) {
+    guard let storage = textView.textStorage else { return }
+    let colour = theme.colors.text
+    let whole = NSRange(location: 0, length: storage.length)
+    storage.beginEditing()
+    storage.enumerateAttribute(.foregroundColor, in: whole) { value, range, _ in
+      let existing = value as? NSColor
+      guard existing == nil || existing == themeTextColor else { return }
+      storage.addAttribute(.foregroundColor, value: colour, range: range)
+    }
+    storage.endEditing()
+    themeTextColor = colour
+    textView.typingAttributes[.foregroundColor] = colour
+  }
+
+  /// The note's formatting, with the theme's own colour left out.
+  ///
+  /// Storing it would bake this appearance into the note: text typed in the
+  /// dark theme would stay pale in the light one. A colour the user actually
+  /// chose is theirs and is kept.
+  private func richContent(of textView: NoteTextView) -> Data? {
+    guard let storage = textView.textStorage, storage.length > 0 else { return nil }
+    let copy = NSMutableAttributedString(attributedString: storage)
+    let whole = NSRange(location: 0, length: copy.length)
+    if let themeTextColor {
+      copy.enumerateAttribute(.foregroundColor, in: whole) { value, range, _ in
+        guard let colour = value as? NSColor, colour == themeTextColor else { return }
+        copy.removeAttribute(.foregroundColor, range: range)
+      }
+    }
+    return copy.rtf(from: whole, documentAttributes: [:])
   }
 
   /// Called when the tile takes focus so typing goes straight into the note.
@@ -236,9 +304,11 @@ final class NoteNodeView: NSView {
     let text = NoteTextView(frame: .zero)
     text.isEditable = true
     text.isSelectable = true
-    // Plain text only: the body has to stay legible to the data layer, so no
-    // font/colour attributes get baked into the stored string.
-    text.isRichText = false
+    // Formatting is kept in `richContent` as RTF, beside the plain body rather
+    // than instead of it — so the stored text stays legible to the data layer
+    // and a note still names itself from its first line.
+    text.isRichText = true
+    text.importsGraphics = false
     // Explicit, not the default: whether AppKit offers the Font submenu in the
     // context menu rides on this, and its default has proven unstable across
     // processes for plain-text views. The system panels stay available even
@@ -268,8 +338,8 @@ final class NoteNodeView: NSView {
     text.textContainer?.widthTracksTextView = true
     text.font = .systemFont(ofSize: 12, weight: .regular)
     text.onTextChange = { [weak self] string in
-      guard let self else { return }
-      self.onContentChange?(self.nodeID, string)
+      guard let self, let textView = self.textView else { return }
+      self.onContentChange?(self.nodeID, string, self.richContent(of: textView))
     }
     text.onEndEditing = { [weak self] in
       guard let self else { return }
@@ -314,7 +384,7 @@ final class NoteNodeView: NSView {
     }
     titleLabel.textColor = theme.colors.text
     bodyLabel.textColor = theme.colors.grayText
-    textView?.textColor = theme.colors.text
+    if let textView { applyDefaultTextColor(to: textView) }
     textView?.insertionPointColor = theme.colors.accent
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)

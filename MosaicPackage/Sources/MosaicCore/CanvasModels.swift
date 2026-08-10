@@ -82,21 +82,32 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   public var title: String
   public var frame: CanvasRect
   /// Plain text body. Deliberately not an archived attributed string: tile
-  /// content has to stay legible to the data-layer agent surface.
+  /// content has to stay legible to the data-layer agent surface, and a note
+  /// names itself from the first line of this.
   public var content: String
+
+  /// A note's formatting, as RTF, kept beside `content` rather than replacing
+  /// it. `NSTextView` reads and writes RTF natively, so the round-trip is
+  /// lossless and there is no parser to maintain — and because the plain text
+  /// stays authoritative, everything that reads a note keeps working whether
+  /// or not it knows formatting exists. `nil` for a note that was never
+  /// formatted, and for every other kind of tile.
+  public var richContent: Data?
 
   public init(
     id: CanvasNodeID = CanvasNodeID(),
     kind: CanvasNodeKind = .placeholder,
     title: String,
     frame: CanvasRect,
-    content: String = ""
+    content: String = "",
+    richContent: Data? = nil
   ) {
     self.id = id
     self.kind = kind
     self.title = title
     self.frame = frame
     self.content = content
+    self.richContent = richContent
   }
 
   public var agentTool: AgentTool? {

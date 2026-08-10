@@ -143,6 +143,7 @@ public enum RoomStore {
           tile.kind = node.kind
           tile.title = node.title
           tile.content = node.content
+          tile.richContent = node.richContent
           tile.frame = node.frame
           tile.workspaceID = owner
           tile.zIndex = index

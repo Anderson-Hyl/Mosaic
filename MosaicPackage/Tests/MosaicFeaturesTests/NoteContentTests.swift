@@ -36,7 +36,7 @@ struct NoteContentTests {
     let clock = TestClock()
     let store = await readyStore(clock: clock)
 
-    await store.send(.canvas(.nodeContentChanged(noteID, "Hello"))) {
+    await store.send(.canvas(.nodeContentChanged(noteID, "Hello", nil))) {
       $0.canvas.nodes[id: self.noteID]?.content = "Hello"
     }
 
@@ -61,7 +61,7 @@ struct NoteContentTests {
       .nodes.first { $0.id == noteID }?.content
 
     for keystroke in ["H", "He", "Hel", "Hell", "Hello"] {
-      await store.send(.canvas(.nodeContentChanged(noteID, keystroke)))
+      await store.send(.canvas(.nodeContentChanged(noteID, keystroke, nil)))
       await clock.advance(by: .milliseconds(50))
     }
 
@@ -98,7 +98,7 @@ struct NoteContentTests {
 
     // No state mutation expected: re-sending the same text must be a no-op so
     // idle re-renders can't trigger writes.
-    await store.send(.nodeContentChanged(noteID, "Same"))
+    await store.send(.nodeContentChanged(noteID, "Same", nil))
   }
 
   private func canvasStore(
@@ -127,7 +127,7 @@ struct NoteContentTests {
   func aNoteTakesItsTitleFromItsFirstLine() async {
     let store = canvasStore(kind: .note, title: "Note")
 
-    await store.send(.nodeContentChanged(noteID, "Drop an image.\nAnd it becomes a tile.")) {
+    await store.send(.nodeContentChanged(noteID, "Drop an image.\nAnd it becomes a tile.", nil)) {
       $0.nodes[id: self.noteID]?.content = "Drop an image.\nAnd it becomes a tile."
       $0.nodes[id: self.noteID]?.title = "Drop an image."
     }
@@ -138,7 +138,7 @@ struct NoteContentTests {
     let store = canvasStore(kind: .note, title: "Note")
     let line = "Position is part of your content, and that is the whole argument here."
 
-    await store.send(.nodeContentChanged(noteID, line)) {
+    await store.send(.nodeContentChanged(noteID, line, nil)) {
       $0.nodes[id: self.noteID]?.content = line
       $0.nodes[id: self.noteID]?.title = "Position is part of your content, and that…"
     }
@@ -148,7 +148,7 @@ struct NoteContentTests {
   func emptyingANoteGivesItsNameBack() async {
     let store = canvasStore(kind: .note, title: "Was typed", content: "Was typed")
 
-    await store.send(.nodeContentChanged(noteID, "   \n")) {
+    await store.send(.nodeContentChanged(noteID, "   \n", nil)) {
       $0.nodes[id: self.noteID]?.content = "   \n"
       $0.nodes[id: self.noteID]?.title = "Note"
     }
@@ -158,7 +158,7 @@ struct NoteContentTests {
   func onlyNotesAreNamedByTheirContent() async {
     let store = canvasStore(kind: .terminal, title: "Terminal")
 
-    await store.send(.nodeContentChanged(noteID, "zsh")) {
+    await store.send(.nodeContentChanged(noteID, "zsh", nil)) {
       $0.nodes[id: self.noteID]?.content = "zsh"
     }
   }
