@@ -62,24 +62,33 @@ recorded** — the choreography works and the remaining nine units are the job.
 ### How to run it
 
 ```sh
-# 1. build + launch Debug (the socket only exists in DEBUG)
+# 1. build (the socket only exists in DEBUG)
 xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Debug \
   -derivedDataPath .build/DerivedData -skipMacroValidation build
-.build/DerivedData/Build/Products/Debug/Mosaic.app/Contents/MacOS/Mosaic &
 
-# 2. wipe the canvas for a clean take
-sqlite3 ~/Library/Application\ Support/Mosaic/Mosaic.sqlite \
-  "DELETE FROM tiles; DELETE FROM workspaces; \
-   UPDATE rooms SET name='Tour', directoryPath='$PWD', activeWorkspaceID=NULL, \
-   viewportCenterX=0, viewportCenterY=0, viewportZoom=1;"
-# relaunch after wiping — the app re-reads on load
+# 2. give the take its own room, fresh, touching no other — then launch
+./Scripts/tour-room
+.build/DerivedData/Build/Products/Debug/Mosaic.app/Contents/MacOS/Mosaic &
 
 # 3. check the arithmetic without touching anything
 TOUR_CHECK=1 ./Scripts/tour
 
 # 4. wait until the owner is actually recording, then
-./Scripts/tour
+./Scripts/tour | tee take.log
 ```
+
+**Never wipe `tiles` or `workspaces` outright.** An earlier version of this
+section did, and those tables hold every room's tiles, not the tour's — the
+other rooms on this machine are real work, and at least one global wipe was run
+against them before anybody noticed. `Scripts/tour-room` drops the tour room by
+name instead; tiles and workspaces cascade from it, so the narrow delete is
+also the complete one. The room is recreated rather than emptied so a take
+inherits nothing — no viewport, no background style, no leftover workspace —
+and it is stamped at the epoch because `RoomStore.fetchActiveRoom` simply takes
+the oldest room and the app has no runtime room switch.
+
+The tour script refuses to start on a canvas that already holds tiles, since
+recording over a previous take cannot be undone.
 
 `MosaicPackage/.build/debug/mosaic <command> key=value …` is the client:
 `ping`, `window.size`, `canvas.info`, `canvas.tiles`, `camera.info`,
@@ -139,6 +148,23 @@ wide shot full of blank agent tiles argues the opposite of U3's point.
 everything-at-once shot bounds it, so the stride is the widest that keeps that
 last frame above 0.42. A smaller screen gets a shorter sweep instead of a
 cropped final image. `TOUR_STRIDE` overrides.
+
+### Pace
+
+`TOUR_PACE` scales every camera duration together, leaving the composition
+alone. The durations written into the script are the slow end of what reads
+well; the default of `0.35` takes them to about a third of that — a wide move
+lands near 1.0s and a push-in near 0.8s — which is where they stop feeling like
+waiting. Below roughly 0.4s a move stops reading as travel and starts reading
+as the cut the film exists to argue against, so that is the practical floor
+even though the hard clamp is 0.15s.
+
+Retiming in an editor is the wrong tool for this: the glide is interleaved with
+the note typing and the agents' own output, and those are the product's motion,
+meant to run at human speed. Speeding the clip speeds them too. If a recording
+has to be retimed anyway, `./Scripts/tour | tee take.log` writes an edit list —
+every beat stamped with its offset from the first — so the camera spans can be
+cut without hunting for them.
 
 ### Set the frame, never measure it
 

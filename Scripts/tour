@@ -16,6 +16,17 @@ cards="$root/Design/Tour Cards"
 [[ -x "$mosaic" ]] || swift build --package-path "$root/MosaicPackage" --product mosaic >/dev/null
 "$mosaic" ping >/dev/null || { print -u2 "Mosaic is not running in Debug"; exit 1 }
 
+# A take always begins on an empty canvas, and recording over a previous one
+# cannot be undone — so refuse rather than warn.
+if [[ -z "${TOUR_CHECK:-}" ]]; then
+  standing=$("$mosaic" canvas.tiles \
+    | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["tiles"]))')
+  (( standing == 0 )) || {
+    print -u2 "tour: the canvas already holds $standing tiles — run Scripts/tour-room first"
+    exit 1
+  }
+fi
+
 # The composition is a layout of the canvas, so it is written in WORLD
 # coordinates (`worldX`/`worldY`) and holds however the camera is framed.
 # Each unit is one column, centred on its own world x:
@@ -124,9 +135,28 @@ print(f'FRAME_ZOOM={min(max(fit, 0.36), 1.5):.3f}')
 ")"
 }
 
+# Every beat is stamped with its offset from the first one, so an edit can cut
+# on the camera moves without hunting for them in a scrub bar. Retiming a whole
+# clip is the wrong tool here — it would speed up the typing and the agents'
+# own output along with the camera, and those are the product's motion, meant
+# to run at human speed.
+typeset -F SECONDS
+beat() { printf '%7.2f  %s\n' $SECONDS "$1" }
+
+# All camera durations scale together, so the whole take can be paced from one
+# knob without touching the composition. The written durations are the slow end
+# of what reads well; the default takes them to about a third of that, which is
+# where the moves stop feeling like waiting. Below roughly 0.4s a move stops
+# reading as travel and starts reading as the cut the film is arguing against,
+# so that is the practical floor even though the hard one is lower.
+PACE=${TOUR_PACE:-0.35}
+
 camera() { # worldX worldY zoom [seconds]
-  "$mosaic" camera.to x=$1 y=$2 zoom=$3 seconds=${4:-1.8} >/dev/null
-  sleep 0.5
+  local seconds=$(printf '%.2f' $(( ${4:-1.8} * PACE )))
+  (( seconds < 0.15 )) && seconds=0.15
+  beat "camera → $1,$2 @ $3 over ${seconds}s"
+  "$mosaic" camera.to x=$1 y=$2 zoom=$3 seconds=$seconds >/dev/null
+  sleep $(printf '%.2f' $(( 0.5 * PACE )))
 }
 
 frame_rect() { # x0 y0 x1 y1 [seconds]
@@ -167,12 +197,14 @@ close_in() { # [seconds]
 }
 
 card() { # name [worldX worldY]
+  beat "card    $1"
   "$mosaic" file.drop path="$cards/$1.png" \
     worldX=${2:-$(( COLUMN * STRIDE + CARD_DX ))} worldY=${3:-$CARD_DY} >/dev/null
   sleep 1.2
 }
 
 note() { # text [worldX worldY]
+  beat "note    $1"
   "$mosaic" tile.create kind=note \
     worldX=${2:-$(( COLUMN * STRIDE + NOTE_DX ))} worldY=${3:-$NOTE_DY} >/dev/null
   sleep 0.8
@@ -181,6 +213,7 @@ note() { # text [worldX worldY]
 }
 
 agent() { # name [submenu]
+  beat "agent   $1${2:+ (via submenu)}"
   local where=(worldX=$(( COLUMN * STRIDE + RESULT_DX )) worldY=$RESULT_DY)
   if [[ -n "${2:-}" ]]; then
     "$mosaic" tile.create agent=$1 viaSubmenu=true $where >/dev/null
@@ -218,9 +251,11 @@ ready() { # [seconds]
 }
 
 prompt() {
+  beat "prompt  $1"
   "$mosaic" type text="$1" charactersPerSecond=16 >/dev/null
   sleep 0.8
   "$mosaic" key name=return >/dev/null
+  beat "sent, waiting ${2:-12}s for an answer"
   sleep "${2:-12}"
 }
 
@@ -229,6 +264,7 @@ prompt() {
 # still wrong.
 if [[ -n "${TOUR_CHECK:-}" ]]; then
   print "viewport ${VIEW_W}x${VIEW_H}    column ${COLUMN_W}x${COLUMN_H}    stride $STRIDE"
+  print "pace ${PACE}×    wide 2.8s → $(printf '%.2f' $(( 2.8 * PACE )))s    close-in 2.2s → $(printf '%.2f' $(( 2.2 * PACE )))s"
   print ""
   for index in 0 1 2; do
     printf "U%d  card %5d,%4d   note %5d,%4d   result %5d,%4d\n" $index \
@@ -255,6 +291,7 @@ if [[ -n "${TOUR_CHECK:-}" ]]; then
   exit 0
 fi
 
+SECONDS=0
 print "· U0 — an image dropped in is a tile"
 step 0 1.4
 card "00 Drag and drop to make a tile"

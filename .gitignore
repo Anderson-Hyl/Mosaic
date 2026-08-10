@@ -8,3 +8,4 @@ Mosaic.xcodeproj/
 
 # Coverage droppings from `swift test`
 *.profraw
+take*.log
