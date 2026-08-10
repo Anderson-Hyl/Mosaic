@@ -207,11 +207,34 @@ headless renders one HTML page per card). They carry **no text** — the wording
 belongs to the note tiles, typed on camera in English. File names are the tile
 titles, so they are on screen: keep them presentable and keep the numbering.
 
-### Still to build
+### Driving it as tools
 
-The MCP wrapper over the same commands (`mosaic-mcp`, stdio) so a future
-session can drive the app as tools rather than shelling out. The command set
-above is the surface to expose.
+`mosaic-mcp` is an MCP server over stdio wrapping the same socket, so a session
+can drive the app as tools rather than by shelling out. Register it with:
+
+```sh
+swift build --package-path MosaicPackage --product mosaic-mcp
+claude mcp add mosaic -- "$PWD/MosaicPackage/.build/debug/mosaic-mcp"
+```
+
+Twenty tools, one per command and nothing more. A second, higher-level
+vocabulary on top of the socket would only be somewhere for the two to
+disagree; composition belongs in whatever is calling.
+
+- Tool names carry an underscore where the command carries a dot
+  (`canvas_info` → `canvas.info`), and the mapping is an explicit table in
+  `ToolCatalog` rather than a substitution either end has to guess at. Two are
+  renamed outright for legibility: `type_text` and `key_press`.
+- **The app must be running in Debug.** A call made before that comes back as a
+  *tool* error rather than a protocol error — the app not being up is a fact
+  about the world, not a malformed request, and the caller can act on it.
+- A command that fails in the app is likewise flagged `isError` while still
+  carrying the app's own reply verbatim. What a command returns — a tile list,
+  a terminal's contents — is the answer, not evidence for one.
+- The protocol half lives in `MosaicMCP` with the socket injected, so the whole
+  conversation is tested without a running app (`MosaicMCPTests`); the
+  executable is only transport. Stdout carries nothing but JSON-RPC — every
+  diagnostic goes to stderr, or the transport desynchronises.
 
 ---
 

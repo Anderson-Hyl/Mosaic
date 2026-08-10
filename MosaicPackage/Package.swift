@@ -15,6 +15,7 @@ let package = Package(
     .library(name: "MosaicPersistence", targets: ["MosaicPersistence"]),
     .library(name: "MosaicControl", targets: ["MosaicControl"]),
     .executable(name: "mosaic", targets: ["mosaic"]),
+    .executable(name: "mosaic-mcp", targets: ["mosaic-mcp"]),
   ],
   dependencies: [
     .package(
@@ -61,8 +62,14 @@ let package = Package(
         "MosaicCore",
       ]
     ),
+    .target(name: "MosaicControlClient"),
     .target(name: "MosaicCore"),
-    .executableTarget(name: "mosaic"),
+    .target(name: "MosaicMCP"),
+    .executableTarget(name: "mosaic", dependencies: ["MosaicControlClient"]),
+    .executableTarget(
+      name: "mosaic-mcp",
+      dependencies: ["MosaicControlClient", "MosaicMCP"]
+    ),
     .target(
       name: "MosaicFeatures",
       dependencies: [
@@ -88,6 +95,7 @@ let package = Package(
         ),
       ]
     ),
+    .testTarget(name: "MosaicMCPTests", dependencies: ["MosaicMCP"]),
     .testTarget(
       name: "MosaicControlTests",
       dependencies: [
