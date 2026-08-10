@@ -1,13 +1,17 @@
 import Darwin
 import Foundation
+import MosaicCore
 
 /// One round-trip over the app's local control socket: a JSON line in, a JSON
 /// line out. Shared by every client of the socket, so they all fail the same
 /// way when the app is not running in Debug.
 public enum ControlSocket {
+  /// The debug build's socket, named explicitly rather than following this
+  /// client's own build configuration: only a debug build opens one at all, so
+  /// there is nothing else a client could usefully be pointed at.
   public static var defaultPath: String {
     ProcessInfo.processInfo.environment["MOSAIC_CONTROL_SOCKET"]
-      ?? NSHomeDirectory() + "/Library/Application Support/Mosaic/control.sock"
+      ?? MosaicSupport.path(of: "control.sock", in: MosaicSupport.debugFolderName)
   }
 
   public enum Failure: Error, CustomStringConvertible {

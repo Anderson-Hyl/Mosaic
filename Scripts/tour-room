@@ -14,7 +14,9 @@
 # previous take left behind.
 set -euo pipefail
 
-database="$HOME/Library/Application Support/Mosaic/Mosaic.sqlite"
+# The debug build's database, never the installed app's. They are separate
+# folders precisely so a take cannot reach the copy in /Applications.
+database="$HOME/Library/Application Support/Mosaic Debug/Mosaic.sqlite"
 name=${TOUR_ROOM:-Tour}
 directory=${1:-$PWD}
 

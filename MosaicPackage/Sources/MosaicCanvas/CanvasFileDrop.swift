@@ -20,15 +20,9 @@ public enum CanvasFileDrop {
   public static let maximumTextBytes = 200_000
 
   public static var storageDirectory: URL = {
-    let support = (try? FileManager.default.url(
-      for: .applicationSupportDirectory,
-      in: .userDomainMask,
-      appropriateFor: nil,
-      create: true
-    )) ?? URL(fileURLWithPath: NSTemporaryDirectory())
-    return support
-      .appendingPathComponent("Mosaic", isDirectory: true)
-      .appendingPathComponent("Images", isDirectory: true)
+    let directory =
+      (try? MosaicSupport.directory()) ?? URL(fileURLWithPath: NSTemporaryDirectory())
+    return directory.appendingPathComponent("Images", isDirectory: true)
   }()
 
   public static func canRead(_ pasteboard: NSPasteboard) -> Bool {

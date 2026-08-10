@@ -1,6 +1,7 @@
 import Dependencies
 import Foundation
 import IssueReporting
+import MosaicCore
 import OSLog
 import SQLiteData
 
@@ -140,15 +141,11 @@ private func mosaicDatabasePath() throws -> String {
   @Dependency(\.context) var context
   switch context {
   case .live:
-    let support = try FileManager.default.url(
-      for: .applicationSupportDirectory,
-      in: .userDomainMask,
-      appropriateFor: nil,
-      create: true
-    )
-    let directory = support.appendingPathComponent("Mosaic", isDirectory: true)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory.appendingPathComponent("Mosaic.sqlite").path
+    // A debug build keeps its own database: this one is erased whenever the
+    // schema changes, and doing that to the installed app's rooms would be
+    // destroying someone's actual work.
+    return try MosaicSupport.directory()
+      .appendingPathComponent("Mosaic.sqlite").path
   case .preview, .test:
     return "\(NSTemporaryDirectory())Mosaic-\(UUID().uuidString).sqlite"
   }

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import MosaicCore
 
 /// Local control socket: newline-delimited JSON in, one JSON line out.
 ///
@@ -9,13 +10,8 @@ import Foundation
 @MainActor
 public final class ControlServer {
   public static let defaultSocketPath =
-    (try? FileManager.default.url(
-      for: .applicationSupportDirectory,
-      in: .userDomainMask,
-      appropriateFor: nil,
-      create: true
-    ))
-    .map { $0.appendingPathComponent("Mosaic/control.sock").path }
+    (try? MosaicSupport.directory())
+    .map { $0.appendingPathComponent("control.sock").path }
     ?? "/tmp/mosaic-control.sock"
 
   private let path: String

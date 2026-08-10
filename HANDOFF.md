@@ -87,6 +87,28 @@ inherits nothing — no viewport, no background style, no leftover workspace —
 and it is stamped at the epoch because `RoomStore.fetchActiveRoom` simply takes
 the oldest room and the app has no runtime room switch.
 
+### Debug is a different application
+
+A copy of the Release build lives in `/Applications` and is used for real, so a
+debug build must not be able to reach it. The two are separated by build
+configuration, not by anyone remembering:
+
+| | Debug | Release |
+| --- | --- | --- |
+| identifier | `com.stareraadaspace.mosaic.debug` | `com.stareraadaspace.mosaic` |
+| name in the Dock | Mosaic Debug | Mosaic |
+| data | `Application Support/Mosaic Debug` | `Application Support/Mosaic` |
+
+`MosaicSupport.folderName` is the single source of that split — the database,
+the control socket and the dropped-image store all derive from it, so nothing
+can be separated in one place and shared in another. The socket clients name
+the debug folder outright rather than following their own build configuration:
+only a debug build opens a socket, so there is nothing else to point them at.
+
+This is what makes the rest safe. `eraseDatabaseOnSchemaChange` is on in DEBUG,
+so a schema change wipes the database — previously the *shared* one. Takes
+delete and recreate rooms. Neither can now touch the installed app.
+
 The tour script refuses to start on a canvas that already holds tiles, since
 recording over a previous take cannot be undone.
 

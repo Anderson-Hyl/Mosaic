@@ -62,7 +62,7 @@ let package = Package(
         "MosaicCore",
       ]
     ),
-    .target(name: "MosaicControlClient"),
+    .target(name: "MosaicControlClient", dependencies: ["MosaicCore"]),
     .target(name: "MosaicCore"),
     .target(name: "MosaicMCP"),
     .executableTarget(name: "mosaic", dependencies: ["MosaicControlClient"]),
