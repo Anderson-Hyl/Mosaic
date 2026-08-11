@@ -32,6 +32,9 @@ public final class MosaicRootViewController: NSViewController {
   /// Window captures, owned here for the same reason: a canvas rebuild must not
   /// drop a tile's binding, and the store is what re-opens the stream.
   private let windowStreams = WindowStreamSessionStore()
+  /// Web pages, owned here so a canvas rebuild does not drop scroll position,
+  /// form text, or a half-finished login.
+  private let webSessions = WebSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -248,7 +251,8 @@ public final class MosaicRootViewController: NSViewController {
       store: store.scope(state: \.canvas, action: \.canvas),
       theme: theme,
       terminalSessions: terminalSessions,
-      windowStreams: windowStreams
+      windowStreams: windowStreams,
+      webSessions: webSessions
     )
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
@@ -281,6 +285,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onUnbindWindow = { [weak self] nodeID in
       self?.store.send(.windowStreamUnbound(nodeID))
+    }
+    canvas.onWebAddressSubmitted = { [weak self] nodeID, address in
+      self?.store.send(.webAddressSubmitted(nodeID: nodeID, address: address))
     }
     canvas.onRoomSettings = { [weak self] in
       guard let self, let roomID = self.store.roomID else { return }
@@ -384,6 +391,7 @@ public final class MosaicRootViewController: NSViewController {
             )
             self.terminalSessions.closeSessions(for: doomed)
             self.windowStreams.closeSessions(for: doomed)
+            self.webSessions.closeSessions(for: doomed)
           }
           self.store.send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
         },
@@ -451,9 +459,10 @@ public final class MosaicRootViewController: NSViewController {
         tileCount: target.tileCount,
         onConfirm: { [weak self] in
           guard let self else { return }
-          // Shells for the room on screen die with it.
+          // Shells and pages for the room on screen die with it.
           if self.store.roomID == target.roomID {
             self.terminalSessions.closeAll()
+            self.webSessions.closeAll()
           }
           self.store.send(.roomCloseConfirmed)
         },

@@ -98,6 +98,8 @@ public struct CanvasSceneCallbacks: Sendable {
   /// A window-stream tile wants the window picker. The picker is a sheet over
   /// the whole window, which is not the canvas's to present.
   public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  /// Address-bar Return on a web tile — durable homepage rewrite.
+  public var webAddressSubmitted: @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void
   /// The maximize button on a region's title strip, or the header's exit
   /// button while that region is fullscreen. Toggles, like a tile's.
   public var regionMaximizeToggleRequested: @MainActor @Sendable (UUID) -> Void
@@ -149,6 +151,8 @@ public struct CanvasSceneCallbacks: Sendable {
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeSettingsRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeChooseWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    webAddressSubmitted:
+      @escaping @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void = { _, _ in },
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {}
@@ -165,6 +169,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested
     self.nodeChooseWindowRequested = nodeChooseWindowRequested
+    self.webAddressSubmitted = webAddressSubmitted
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
     self.regionLayoutMenuRequested = regionLayoutMenuRequested
     self.exitMaximizedRequested = exitMaximizedRequested

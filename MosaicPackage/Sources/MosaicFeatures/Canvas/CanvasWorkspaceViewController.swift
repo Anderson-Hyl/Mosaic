@@ -22,6 +22,19 @@ public struct WindowStreamMenuState: Equatable, Sendable {
   }
 }
 
+/// What the tile settings menu needs to know about a web tile.
+public struct WebMenuState: Equatable, Sendable {
+  public var hasPage: Bool
+  public var canGoBack: Bool
+  public var canGoForward: Bool
+
+  public init(hasPage: Bool, canGoBack: Bool, canGoForward: Bool) {
+    self.hasPage = hasPage
+    self.canGoBack = canGoBack
+    self.canGoForward = canGoForward
+  }
+}
+
 /// Borderless screen-filling window a maximized workspace or tile moves into.
 /// Borderless windows refuse key status by default, and a fullscreen terminal
 /// must be able to take the keyboard.
@@ -41,6 +54,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Owned above this controller too, so a window-stream tile keeps its binding
   /// and its last frame across a canvas rebuild.
   private let windowStreams: WindowStreamSessionStore
+  /// Owned above this controller so a web tile's page outlives a rebuild.
+  private let webSessions: WebSessionStore
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
@@ -61,6 +76,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// "Disconnect" in a window-stream tile's settings menu. The binding is
   /// durable tile state, which belongs to the app feature.
   public var onUnbindWindow: ((CanvasNodeID) -> Void)?
+  /// Address-bar Return on a web tile: durable homepage rewrite.
+  public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
   /// The region's close button — deletion is confirmed above this controller.
   public var onCloseWorkspace: ((UUID) -> Void)?
   /// The room pill on the canvas.
@@ -96,12 +113,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     store: StoreOf<CanvasFeature>,
     theme: MosaicTheme = .standard,
     terminalSessions: TerminalSessionStore,
-    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
+    webSessions: WebSessionStore = WebSessionStore()
   ) {
     self.store = store
     self.theme = theme
     self.terminalSessions = terminalSessions
     self.windowStreams = windowStreams
+    self.webSessions = webSessions
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -114,7 +133,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     let workspace = CanvasWorkspaceNSView(
       frame: .zero,
       terminalSessions: terminalSessions,
-      windowStreams: windowStreams
+      windowStreams: windowStreams,
+      webSessions: webSessions
     )
     workspace.theme = theme
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
@@ -171,6 +191,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       nodeChooseWindowRequested: { [weak self] id in
         self?.onChooseWindow?(id)
+      },
+      webAddressSubmitted: { [weak self] id, address in
+        self?.onWebAddressSubmitted?(id, address)
       },
       regionMaximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleRegionMaximized(id))
@@ -327,6 +350,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func deleteSelection() {
     terminalSessions.closeSessions(for: store.selection)
     windowStreams.closeSessions(for: store.selection)
+    webSessions.closeSessions(for: store.selection)
     store.send(.deleteSelection)
   }
 
@@ -335,6 +359,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func closeNode(_ id: CanvasNodeID) {
     terminalSessions.closeSession(for: id)
     windowStreams.close(id)
+    webSessions.close(id)
     store.send(.closeNode(id))
   }
 
@@ -583,7 +608,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static func tileSettingsEntries(
     currentDigit: Int?,
     usedDigits: Set<Int>,
-    windowStream: WindowStreamMenuState? = nil
+    windowStream: WindowStreamMenuState? = nil,
+    web: WebMenuState? = nil
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     if let windowStream {
@@ -620,6 +646,51 @@ public final class CanvasWorkspaceViewController: NSViewController {
           )
         )
       }
+      entries.append(.separator)
+    }
+    if let web {
+      entries.append(.section("Page"))
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.webReloadItemID,
+            title: "Reload",
+            systemImage: "arrow.clockwise",
+            isEnabled: web.hasPage
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.webBackItemID,
+            title: "Back",
+            systemImage: "chevron.left",
+            isEnabled: web.canGoBack
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.webForwardItemID,
+            title: "Forward",
+            systemImage: "chevron.right",
+            isEnabled: web.canGoForward
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.webOpenExternallyItemID,
+            title: "Open in browser",
+            systemImage: "safari",
+            isEnabled: web.hasPage,
+            accessory: .external
+          )
+        )
+      )
       entries.append(.separator)
     }
     entries.append(.section("Camera shortcut"))
@@ -679,11 +750,20 @@ public final class CanvasWorkspaceViewController: NSViewController {
           && windowStreams.status(for: id) != .sourceMissing
       )
       : nil
+    let web: WebMenuState? =
+      node.kind == .web
+      ? WebMenuState(
+        hasPage: webSessions.hasLoadedPage(for: id),
+        canGoBack: webSessions.state(for: id).canGoBack,
+        canGoForward: webSessions.state(for: id).canGoForward
+      )
+      : nil
     MosaicContextMenu.present(
       entries: Self.tileSettingsEntries(
         currentDigit: node.shortcutDigit,
         usedDigits: usedByOthers,
-        windowStream: windowStream
+        windowStream: windowStream,
+        web: web
       ),
       showsSearch: false,
       theme: theme,
@@ -701,6 +781,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
         case Self.unbindWindowItemID:
           self.windowStreams.unbind(id)
           self.onUnbindWindow?(id)
+          return
+        case Self.webReloadItemID:
+          self.webSessions.reload(id)
+          return
+        case Self.webBackItemID:
+          self.webSessions.goBack(id)
+          return
+        case Self.webForwardItemID:
+          self.webSessions.goForward(id)
+          return
+        case Self.webOpenExternallyItemID:
+          _ = self.webSessions.openExternally(id)
           return
         case Self.shortcutRemoveItemID:
           self.store.send(.setTileShortcut(id, digit: nil))
@@ -750,6 +842,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let chooseWindowItemID = "mosaic.window.choose"
   static let focusWindowSourceItemID = "mosaic.window.focus-source"
   static let unbindWindowItemID = "mosaic.window.unbind"
+  static let webReloadItemID = "mosaic.web.reload"
+  static let webBackItemID = "mosaic.web.back"
+  static let webForwardItemID = "mosaic.web.forward"
+  static let webOpenExternallyItemID = "mosaic.web.open-externally"
   static let agentMenuID = "mosaic.agent"
   static let agentPrefix = "mosaic.agent."
   /// Region the open context menu belongs to, so a layout pick knows its target.

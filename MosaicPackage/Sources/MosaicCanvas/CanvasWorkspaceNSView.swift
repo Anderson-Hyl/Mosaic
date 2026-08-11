@@ -47,16 +47,23 @@ public final class CanvasWorkspaceNSView: NSView {
     canvasView.windowStreams
   }
 
+  /// Injected from above so a web tile's page outlives a canvas rebuild.
+  public var webSessions: WebSessionStore {
+    canvasView.webSessions
+  }
+
   public convenience init(
     frame frameRect: NSRect,
     terminalSessions: TerminalSessionStore,
-    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
+    webSessions: WebSessionStore = WebSessionStore()
   ) {
     self.init(frame: frameRect)
     canvasView.contentFactory = DefaultCanvasNodeContentFactory(
       theme: theme,
       terminalSessions: terminalSessions,
-      windowStreams: windowStreams
+      windowStreams: windowStreams,
+      webSessions: webSessions
     )
   }
 

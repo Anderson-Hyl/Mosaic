@@ -29,21 +29,30 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// A window-stream tile asking for the window picker. The picker is a sheet
   /// over the whole window, so it is presented above the canvas.
   public var onNodeChooseWindowRequested: ((CanvasNodeID) -> Void)?
+  /// Address-bar Return on a web tile: durable homepage rewrite.
+  public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
+  /// A web tile handing the keyboard back (Esc from page or address bar).
+  public var onWebEndEditing: ((CanvasNodeID) -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
   /// Capture sessions for window-stream tiles. Owned above the canvas for the
   /// same reason, though its lifetime rule is different — see the store.
   public let windowStreams: WindowStreamSessionStore
+  /// Web pages for web tiles. Same lifetime rule as terminals: the page holds
+  /// scroll position and form state only Mosaic has.
+  public let webSessions: WebSessionStore
 
   public init(
     theme: MosaicTheme = .standard,
     terminalSessions: TerminalSessionStore = TerminalSessionStore(),
-    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore()
+    windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
+    webSessions: WebSessionStore = WebSessionStore()
   ) {
     self.theme = theme
     self.terminalSessions = terminalSessions
     self.windowStreams = windowStreams
+    self.webSessions = webSessions
   }
 
   public func makeContentView(for node: CanvasNode, tier: NodeRenderTier) -> NSView {
@@ -124,9 +133,32 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeChooseWindowRequested?(node.id)
       }
       return stream
+    case .web:
+      let web = WebNodeView(
+        node: node,
+        tier: tier,
+        theme: theme,
+        sessions: webSessions
+      )
+      web.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      web.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      web.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      web.onAddressSubmitted = { [weak self] address in
+        self?.onWebAddressSubmitted?(node.id, address)
+      }
+      web.onEndEditing = { [weak self] in
+        self?.onWebEndEditing?(node.id)
+      }
+      return web
     // `.agent` is a terminal above: an agent tile is a shell with an agent
     // running in it, not a kind of view of its own.
-    case .web, .placeholder:
+    case .placeholder:
       let view = PlaceholderNodeView(frame: .zero)
       updateContentView(view, node: node, tier: tier)
       return view
@@ -184,6 +216,16 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       )
       return
     }
+    if let web = view as? WebNodeView {
+      web.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
     guard let view = view as? PlaceholderNodeView else { return }
     view.apply(node: node, tier: tier, theme: theme, isSelected: selection.contains(node.id))
   }
@@ -192,6 +234,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public func beginEditing(_ view: NSView) {
     (view as? NoteNodeView)?.beginEditing()
     (view as? TerminalNodeView)?.beginEditing()
+    (view as? WebNodeView)?.beginEditing()
   }
 }
 

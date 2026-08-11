@@ -495,7 +495,9 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   case .agent:
     CanvasSize(width: 380, height: 260)
   case .web:
-    CanvasSize(width: 280, height: 180)
+    // Narrower than this and most sites switch to their phone layout, which is
+    // not what anybody put a page on a canvas to look at.
+    CanvasSize(width: 480, height: 360)
   case .image:
     CanvasSize(width: 320, height: 240)
   case .code:

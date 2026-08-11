@@ -26,6 +26,12 @@ public final class InfiniteCanvasNSView: NSView {
     (contentFactory as? DefaultCanvasNodeContentFactory)?.windowStreams
       ?? WindowStreamSessionStore()
   }
+
+  /// The page store backing web tiles, if the factory provides one.
+  public var webSessions: WebSessionStore {
+    (contentFactory as? DefaultCanvasNodeContentFactory)?.webSessions
+      ?? WebSessionStore()
+  }
   public var theme: MosaicTheme = .standard {
     didSet {
       applyThemeColors()
@@ -357,6 +363,24 @@ public final class InfiniteCanvasNSView: NSView {
     }
     factory.onNodeChooseWindowRequested = { [weak self] id in
       self?.callbacks.nodeChooseWindowRequested(id)
+    }
+    factory.onWebAddressSubmitted = { [weak self] id, address in
+      guard let self else { return }
+      // Keep the local snapshot in step so a re-render does not resurrect the
+      // previous homepage under a page that just navigated.
+      if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
+        self.snapshot.nodes[index].content = address.contentValue
+      }
+      self.callbacks.webAddressSubmitted(id, address)
+    }
+    factory.onWebEndEditing = { [weak self] _ in
+      self?.endEditing()
+    }
+    // Esc from a focused WKWebView is swallowed by WebKit; the store's local
+    // monitor surfaces it here so fullscreen and focus exit still work.
+    factory.webSessions.onEscape = { [weak self] id in
+      guard let self, self.snapshot.focusedNodeID == id else { return }
+      self.endEditing()
     }
   }
 

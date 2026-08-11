@@ -394,6 +394,10 @@ public struct AppFeature {
     /// "Disconnect" in a window-stream tile's settings menu: forget the window
     /// and go back to offering the picker.
     case windowStreamUnbound(CanvasNodeID)
+    /// Address-bar Return (or agent) setting a web tile's homepage. Distinct
+    /// from following a link: only this rewrites durable tile state and is
+    /// stepped over by ⌘Z.
+    case webAddressSubmitted(nodeID: CanvasNodeID, address: WebAddress)
     /// Opens room settings for a specific room — canvas pill or sidebar.
     case roomSettingsTapped(roomID: UUID)
     case roomSettingsSubmitted(name: String, directoryPath: String?)
@@ -422,13 +426,15 @@ public struct AppFeature {
   /// What a tile's text column is allowed to hold, by kind.
   ///
   /// A note's body is free text. An agent tile's is not a body at all — it
-  /// names the CLI the tile enters, so anything that is not a known tool is
-  /// dropped rather than stored as a command nobody vetted. Every other kind
-  /// is a window onto something outside the tile and carries nothing.
+  /// names the CLI the tile enters, and a web tile's names the page it opens,
+  /// so anything that is not a known tool or an http(s) address is dropped
+  /// rather than stored as something nobody vetted. Every other kind is a
+  /// window onto something outside the tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
     case .note: content
     case .agent: AgentTool(rawValue: content).map(\.rawValue) ?? ""
+    case .web: WebAddress(content)?.contentValue ?? ""
     default: ""
     }
   }
@@ -521,6 +527,7 @@ public struct AppFeature {
       // step back over it like any other tile edit.
       .windowPickerSubmitted,
       .windowStreamUnbound,
+      .webAddressSubmitted,
       // Agent edits are edits like any other; ⌘Z must step back over them.
       // Only the commands that mutate in place are listed: the ones that
       // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
@@ -984,6 +991,20 @@ public struct AppFeature {
           state.canvas.nodes[id: nodeID]?.title = binding.applicationName.isEmpty
             ? binding.displayName
             : binding.applicationName
+        }
+        state.canvas.selection = [nodeID]
+        state.canvas.focusedNodeID = nodeID
+        return persistCanvasEffect(state: state)
+
+      case let .webAddressSubmitted(nodeID, address):
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .web else {
+          return .none
+        }
+        state.canvas.nodes[id: nodeID]?.content = address.contentValue
+        // A tile still called "Web" takes the host name, the way a freshly
+        // created window-stream tile takes the source app's name.
+        if node.title == defaultTitle(for: .web) || node.title.isEmpty {
+          state.canvas.nodes[id: nodeID]?.title = address.displayName
         }
         state.canvas.selection = [nodeID]
         state.canvas.focusedNodeID = nodeID
