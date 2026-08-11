@@ -89,7 +89,7 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | Tool | Effect |
 | ---- | ------ |
 | `mosaic_create_room` | a whole canvas of its own, with one placed workspace; opens it |
-| `mosaic_open_room` | switch the canvas to another room, flushing this one first |
+| `mosaic_open_room` | switch the canvas to another room, flushing this one first; works with free-tile-only rooms (no workspace) |
 | `mosaic_update_room` | rename the loaded room, rebind its project folder |
 
 **Workspaces**

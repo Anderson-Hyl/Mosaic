@@ -349,13 +349,15 @@ public final class MosaicAgentServer {
       description: """
         Switch the canvas to another room, optionally activating one of its \
         workspaces. The room on screen is saved first. Undo history belongs to \
-        a room, so it does not follow.
+        a room, so it does not follow. A room may have only free tiles and no \
+        workspaces — omit workspace_id (or leave the list empty) and the room \
+        still opens.
         """,
       inputSchema: objectSchema(
         properties: [
           "room_id": stringProperty("Id of the room to open, from mosaic_overview."),
           "workspace_id": stringProperty(
-            "Optional workspace to activate; defaults to the room's first."
+            "Optional workspace to activate; defaults to the room's first, or none when the room has no workspaces."
           ),
         ],
         required: ["room_id"]
@@ -365,7 +367,7 @@ public final class MosaicAgentServer {
       guard let room = store.state.outline.first(where: { $0.id == roomID }) else {
         throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
       }
-      let workspaceID: UUID
+      let workspaceID: UUID?
       if let raw = arguments["workspace_id"]?.stringValue {
         guard let parsed = UUID(uuidString: raw) else {
           throw MCPToolFailure("workspace_id is not a UUID: \(raw)")
@@ -374,10 +376,10 @@ public final class MosaicAgentServer {
           throw MCPToolFailure("Workspace \(raw) is not in room “\(room.name)”.")
         }
         workspaceID = parsed
-      } else if let first = room.workspaces.first?.id {
-        workspaceID = first
       } else {
-        throw MCPToolFailure("Room “\(room.name)” has no workspace to activate.")
+        // Prefer the first workspace when the room has one; free-tile-only
+        // rooms open with no active workspace.
+        workspaceID = room.workspaces.first?.id
       }
 
       store.send(.agent(.openRoom(roomID: roomID, workspaceID: workspaceID)))
@@ -385,17 +387,16 @@ public final class MosaicAgentServer {
       // canvas snapshot atomically (`workspaceActivated`). Same-room switches
       // only move focus on an already-loaded canvas. Outline membership is
       // true *before* a cross-room load and must never make the open look
-      // ready on its own. Unplaced workspaces are filtered out of
-      // canvas.workspaces (zero frames), so readiness is the loaded room and
-      // workspace ids — both correct only after activation has landed.
-      try await waitFor(
-        "room \(roomID.uuidString) with workspace \(workspaceID.uuidString) ready"
-      ) {
+      // ready on its own.
+      let waitLabel =
+        workspaceID.map { "room \(roomID.uuidString) with workspace \($0.uuidString) ready" }
+        ?? "room \(roomID.uuidString) ready (no active workspace)"
+      try await waitFor(waitLabel) {
         store.state.roomID == roomID && store.state.activeWorkspaceID == workspaceID
       }
       return .object([
         "room_id": .string(roomID.uuidString),
-        "workspace_id": .string(workspaceID.uuidString),
+        "workspace_id": workspaceID.map { .string($0.uuidString) } ?? .null,
         "opened": .bool(true),
         "tile_count": .number(Double(store.state.canvas.nodes.count)),
       ])

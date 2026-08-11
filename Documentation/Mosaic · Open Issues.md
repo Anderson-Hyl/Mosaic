@@ -23,7 +23,7 @@ Last updated: 2026-08-11.
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| M1 | `mosaic_open_room` refuses a room with no workspaces | App can load an empty room; tool cannot. Tour works around by creating a landing workspace first. |
+| M1 | `mosaic_open_room` refuses a room with no workspaces | **Fixed 2026-08-11 (C):** rooms may be free-tile-only; `workspaceID` optional on open/activate; no bare workspace invented on load. |
 | M2 | UIDriver window selection is flaky under parallel tests | Uses `NSApp.windows.first { visible && has subviews }`; can drive another suite’s window. Fix candidate: prefer `keyWindow`, but context-menu panels are also key — deliberate non-merge fix. |
 | M3 | Detached-PTY tests flaky under full parallel load | Pre-existing; timeouts under load. Pass in isolation / `--no-parallel`. |
 | M4 | Undo memento can record a no-op when reducer rejects | **Fixed 2026-08-11:** stage pre-edit capture, commit only if nodes/workspaces change. |
@@ -67,6 +67,7 @@ Last updated: 2026-08-11.
 | C6 | Leaving a workspace does not suspend its terminals | Sessions keep running off-canvas by design; end-to-end untested. |
 | C7 | Localization | UI strings marked `// TODO: localize` pending String Catalog. |
 | C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
+| C9 | Tour still pre-creates a workspace before open | `Scripts/tour` workaround for M1 can be simplified now free-tile-only open works. |
 
 ---
 

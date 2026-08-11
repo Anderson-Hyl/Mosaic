@@ -97,12 +97,40 @@ struct RoomOutlineTests {
     let empty = try #require(outline.first?.workspaces.last)
 
     _ = try await RoomStore.activateWorkspace(roomID: seeded.roomID, workspaceID: empty.id)
+    let homeWorkspace = try #require(seeded.workspaceID)
     let back = try await RoomStore.activateWorkspace(
       roomID: seeded.roomID,
-      workspaceID: seeded.workspaceID
+      workspaceID: homeWorkspace
     )
 
     #expect(back.nodes.count == 4, "the room's canvas is unchanged either way")
+  }
+
+  /// A room may hold only free tiles. Activating it with no workspace must
+  /// load the canvas without inventing a region.
+  @Test
+  func activatingARoomWithNoWorkspacesLoadsFreeTilesOnly() async throws {
+    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let regions = try await RoomStore.loadRegions(roomID: seeded.roomID)
+    for region in regions {
+      _ = try await RoomStore.deleteWorkspace(workspaceID: region.id)
+    }
+
+    let opened = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    #expect(opened.workspaceID == nil)
+    #expect(opened.workspaces.isEmpty)
+    #expect(
+      !opened.nodes.isEmpty,
+      "tiles outside regions survive as free tiles on the room canvas"
+    )
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.roomID == seeded.roomID)
+    #expect(reloaded.workspaceID == nil, "must not invent a bare workspace on reload")
+    #expect(reloaded.nodes.count == opened.nodes.count)
   }
 
   @Test
@@ -136,7 +164,7 @@ struct RoomOutlineTests {
     #expect(outline.first?.name == "Studio")
 
     outline = try await RoomStore.renameWorkspace(
-      workspaceID: seeded.workspaceID,
+      workspaceID: try #require(seeded.workspaceID),
       name: "Main"
     )
     #expect(outline.first?.workspaces.first?.name == "Main")

@@ -96,14 +96,19 @@ extension RoomStore {
     }
   }
 
-  /// Loads a specific workspace's canvas, and records it as the room's active
-  /// one so the choice survives relaunch.
+  /// Loads a room's canvas, optionally focusing a workspace.
   ///
-  /// - Throws: `WorkspaceActivationError` when the room or workspace is
-  ///   missing, or when the workspace belongs to a different room.
+  /// One room is one canvas: tiles and regions always come back in full.
+  /// `workspaceID` selects the active workspace for the sidebar and for the
+  /// terminal default folder. Pass `nil` to open a room with no active
+  /// workspace — valid when the room has only free tiles, or when the caller
+  /// is clearing focus.
+  ///
+  /// - Throws: `WorkspaceActivationError` when the room is missing, or when a
+  ///   non-nil workspace id is missing / belongs to another room.
   public static func activateWorkspace(
     roomID: UUID,
-    workspaceID: UUID
+    workspaceID: UUID?
   ) async throws -> RoomSnapshot {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
@@ -112,46 +117,35 @@ extension RoomStore {
       guard var room = try Room.find(roomID).fetchOne(db) else {
         throw WorkspaceActivationError.missingRoom(roomID)
       }
-      guard let workspace = try Workspace.find(workspaceID).fetchOne(db) else {
-        throw WorkspaceActivationError.missingWorkspace(workspaceID)
-      }
-      guard workspace.roomID == roomID else {
-        throw WorkspaceActivationError.workspaceNotInRoom(
-          workspaceID: workspaceID,
-          roomID: roomID,
-          actualRoomID: workspace.roomID
-        )
+
+      let workspace: Workspace?
+      if let workspaceID {
+        guard let found = try Workspace.find(workspaceID).fetchOne(db) else {
+          throw WorkspaceActivationError.missingWorkspace(workspaceID)
+        }
+        guard found.roomID == roomID else {
+          throw WorkspaceActivationError.workspaceNotInRoom(
+            workspaceID: workspaceID,
+            roomID: roomID,
+            actualRoomID: found.roomID
+          )
+        }
+        workspace = found
+      } else {
+        workspace = nil
       }
 
-      room.activeWorkspaceID = workspaceID
+      room.activeWorkspaceID = workspace?.id
       room.updatedAt = now
       try Room.upsert { room }.execute(db)
 
-      // One room, one canvas — focusing a workspace does not change what is on
-      // it, so the whole room's tiles come back either way.
-      let tiles = try Tile
-        .where { $0.roomID.eq(roomID) }
-        .order(by: \.zIndex)
-        .fetchAll(db)
-      let regions = try workspaceRegions(roomID: roomID, db: db)
-
-      return RoomSnapshot(
-        roomID: room.id,
-        workspaceID: workspace.id,
-        roomName: room.name,
-        workspaceName: workspace.name,
-        workspaceDirectory: workspace.directoryPath,
-        roomDirectory: room.directoryPath,
-        workspaces: regions,
-        nodes: tiles.map(\.canvasNode),
-        viewport: room.viewport,
-        backgroundStyle: room.backgroundStyle
-      )
+      return try roomSnapshot(room: room, workspace: workspace, db: db)
     }
   }
 
-  /// Adds a room with one empty workspace, since a room without one has nothing
-  /// to show.
+  /// Adds a room with one starter workspace so a brand-new room has a region
+  /// on the canvas. Callers may later delete every workspace; free tiles alone
+  /// remain a valid room.
   ///
   /// - Parameters:
   ///   - id, workspaceID: pass them to name what is created up front — the MCP

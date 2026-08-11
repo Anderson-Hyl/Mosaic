@@ -51,14 +51,22 @@ public final class SidebarViewController: NSViewController {
     addRoomButton.setAccessibilityLabel("Add room")
 
     outlineView.onSelect = { [weak self] id in
-      guard let self, let selection = SidebarID.workspace(from: id) else { return }
-      self.store.send(
-        .workspaceSelected(
-          roomID: selection.roomID,
-          workspaceID: selection.workspaceID,
-          source: .sidebar
+      guard let self else { return }
+      if let selection = SidebarID.workspace(from: id) {
+        self.store.send(
+          .workspaceSelected(
+            roomID: selection.roomID,
+            workspaceID: selection.workspaceID,
+            source: .sidebar
+          )
         )
-      )
+      } else if let roomID = SidebarID.pureRoomID(from: id) {
+        // Room row: open the room without forcing a workspace — free-tile-only
+        // rooms have no workspace child to click.
+        self.store.send(
+          .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
+        )
+      }
     }
     outlineView.onContextMenu = { [weak self] id, event in
       self?.presentContextMenu(for: id, event: event)
@@ -268,6 +276,13 @@ enum SidebarID {
   static func roomID(from id: String) -> UUID? {
     let parts = id.split(separator: ":")
     guard parts.count >= 2 else { return nil }
+    return UUID(uuidString: String(parts[1]))
+  }
+
+  /// Only the room header row itself (`room:…`), not a workspace or tile child.
+  static func pureRoomID(from id: String) -> UUID? {
+    let parts = id.split(separator: ":")
+    guard parts.count == 2, parts[0] == "room" else { return nil }
     return UUID(uuidString: String(parts[1]))
   }
 

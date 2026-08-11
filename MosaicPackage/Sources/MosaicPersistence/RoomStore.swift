@@ -4,10 +4,15 @@ import IssueReporting
 import MosaicCore
 import SQLiteData
 
-/// Durable room layout: Room → Workspace → Tile.
+/// Durable room layout: Room → (optional) Workspace → Tile.
+///
+/// A room is one canvas. Workspaces are optional regions on that canvas; a
+/// room may hold only free tiles with no workspace at all.
 public struct RoomSnapshot: Equatable, Sendable {
   public var roomID: UUID
-  public var workspaceID: UUID
+  /// The focused workspace, if any. Nil when the room has none, or none is
+  /// active — free tiles still load on the canvas either way.
+  public var workspaceID: UUID?
   public var roomName: String
   public var workspaceName: String
   /// Project folder of the focused workspace, if any.
@@ -23,9 +28,9 @@ public struct RoomSnapshot: Equatable, Sendable {
 
   public init(
     roomID: UUID,
-    workspaceID: UUID,
+    workspaceID: UUID? = nil,
     roomName: String,
-    workspaceName: String,
+    workspaceName: String = "",
     workspaceDirectory: String? = nil,
     roomDirectory: String? = nil,
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -55,7 +60,7 @@ public enum RoomStore {
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
-      if let existing = try fetchActiveRoom(db: db, uuid: uuid, now: now) {
+      if let existing = try fetchActiveRoom(db: db, now: now) {
         return existing
       }
       return try seedDefaultRoom(db: db, uuid: uuid, now: now)
@@ -192,7 +197,7 @@ public enum RoomStore {
         outline = try readOutline(db: db)
       }
 
-      guard let fallback = try fetchActiveRoom(db: db, uuid: uuid, now: now) else {
+      guard let fallback = try fetchActiveRoom(db: db, now: now) else {
         reportIssue("No room left after deleteRoom.")
         struct NoRoomAfterDelete: Error {}
         throw NoRoomAfterDelete()
@@ -205,53 +210,48 @@ public enum RoomStore {
 
   private static func fetchActiveRoom(
     db: Database,
-    uuid: UUIDGenerator,
     now: Date
   ) throws -> RoomSnapshot? {
     guard var room = try Room.order(by: \.createdAt).fetchOne(db) else { return nil }
 
-    // The recorded choice can dangle — deleting the active workspace does
-    // exactly that — so fall back to any workspace, and only as a last resort
-    // create a bare one: a room must never be mistaken for "no data yet", or
-    // this loader would re-seed the demo over the user's canvas.
-    var workspace =
+    // The recorded choice can dangle after deleting the active workspace.
+    // Fall back to any remaining workspace; if the room has none, load it
+    // with no active workspace — free tiles still make a valid canvas. Do
+    // *not* invent a bare workspace: a room of free tiles is intentional.
+    // An empty *database* (no rooms) still seeds a default room elsewhere.
+    let workspace =
       try room.activeWorkspaceID.flatMap { try Workspace.find($0).fetchOne(db) }
       ?? Workspace
         .where { $0.roomID.eq(room.id) }
         .order(by: \.createdAt)
         .fetchOne(db)
-    if workspace == nil {
-      let replacement = Workspace(
-        id: uuid(),
-        roomID: room.id,
-        name: "Workspace",
-        directoryPath: room.directoryPath,
-        createdAt: now,
-        updatedAt: now
-      )
-      try Workspace.insert { replacement }.execute(db)
-      workspace = replacement
-    }
-    guard let workspace else { return nil }
-    if room.activeWorkspaceID != workspace.id {
-      room.activeWorkspaceID = workspace.id
+    if room.activeWorkspaceID != workspace?.id {
+      room.activeWorkspaceID = workspace?.id
       room.updatedAt = now
       try Room.upsert { room }.execute(db)
     }
 
-    // One room, one canvas: every tile, regardless of region.
+    return try roomSnapshot(room: room, workspace: workspace, db: db)
+  }
+
+  /// One room's canvas snapshot: every tile and every region, with an optional
+  /// focused workspace for sidebar / terminal-directory defaults.
+  static func roomSnapshot(
+    room: Room,
+    workspace: Workspace?,
+    db: Database
+  ) throws -> RoomSnapshot {
     let tiles = try Tile
       .where { $0.roomID.eq(room.id) }
       .order(by: \.zIndex)
       .fetchAll(db)
     let regions = try workspaceRegions(roomID: room.id, db: db)
-
     return RoomSnapshot(
       roomID: room.id,
-      workspaceID: workspace.id,
+      workspaceID: workspace?.id,
       roomName: room.name,
-      workspaceName: workspace.name,
-      workspaceDirectory: workspace.directoryPath,
+      workspaceName: workspace?.name ?? "",
+      workspaceDirectory: workspace?.directoryPath,
       roomDirectory: room.directoryPath,
       workspaces: regions,
       nodes: tiles.map(\.canvasNode),

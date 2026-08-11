@@ -609,6 +609,70 @@ struct AgentToolTests {
     )
   }
 
+  /// Free-tile-only rooms are valid. Emptying every workspace must not make
+  /// the room unopenable through the agent surface.
+  @Test
+  func openRoomWorksWhenTheRoomHasOnlyFreeTiles() async throws {
+    let harness = try await makeHarness()
+    let home = try #require(harness.store.roomID)
+    let homeWorkspace = try #require(harness.store.activeWorkspaceID)
+
+    let created = try await harness.call(
+      "mosaic_create_room",
+      ["name": "Free Only", "open": true]
+    )
+    let freeRoom = try #require(created["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let starter = try #require(
+      created["workspace_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+    )
+
+    // Drop a free note, then remove every workspace so only free tiles remain.
+    let note = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "note", "title": "Loose", "content": "no region"]
+    )
+    let noteID = try #require(note["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    // Move outside any region (starter is on the origin).
+    _ = try await harness.call(
+      "mosaic_move_tile",
+      [
+        "tile_id": .string(noteID.uuidString),
+        "x": .number(2_000),
+        "y": .number(2_000),
+      ]
+    )
+    _ = try await harness.call(
+      "mosaic_delete_workspace",
+      ["workspace_id": .string(starter.uuidString), "delete_tiles": false]
+    )
+    #expect(harness.store.canvas.workspaces.isEmpty)
+    #expect(harness.store.canvas.nodes.contains { $0.id.rawValue == noteID })
+
+    // Leave and come back — previously this failed with "no workspace to activate".
+    _ = try await harness.call(
+      "mosaic_open_room",
+      [
+        "room_id": .string(home.uuidString),
+        "workspace_id": .string(homeWorkspace.uuidString),
+      ]
+    )
+    try #require(harness.store.roomID == home)
+
+    let reopened = try await harness.call(
+      "mosaic_open_room",
+      ["room_id": .string(freeRoom.uuidString)]
+    )
+    #expect(reopened["opened"] == .bool(true))
+    #expect(reopened["workspace_id"] == .null)
+    #expect(harness.store.roomID == freeRoom)
+    #expect(harness.store.activeWorkspaceID == nil)
+    #expect(harness.store.canvas.workspaces.isEmpty)
+    #expect(
+      harness.store.canvas.nodes.contains { $0.id.rawValue == noteID },
+      "the free tile is still on the canvas"
+    )
+  }
+
   // MARK: - Workspaces
 
   /// A workspace created in a room that is not on screen joins the outline,

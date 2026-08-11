@@ -99,7 +99,9 @@ public enum AgentCommand: Equatable, Sendable {
     id: UUID, workspaceID: UUID, name: String, workspaceName: String,
     directoryPath: String?, opens: Bool
   )
-  case openRoom(roomID: UUID, workspaceID: UUID)
+  /// `workspaceID` nil opens the room with no active workspace — valid for a
+  /// room that only holds free tiles.
+  case openRoom(roomID: UUID, workspaceID: UUID?)
   case updateRoom(name: String, directoryPath: String?)
 
   // MARK: Workspaces
@@ -356,7 +358,9 @@ public struct AppFeature {
     case persistContentDebounced
     /// A workspace became the active one — from the sidebar (navigate + fit
     /// the camera) or from a click on its canvas region (no camera move).
-    case workspaceSelected(roomID: UUID, workspaceID: UUID, source: WorkspaceSelectionSource)
+    /// `workspaceID` nil focuses the room without an active workspace (free
+    /// tiles only, or an explicit deselect of the region highlight).
+    case workspaceSelected(roomID: UUID, workspaceID: UUID?, source: WorkspaceSelectionSource)
     /// A click on open canvas, outside every region: no workspace is active.
     case workspaceDeselected
     case workspaceActivated(RoomSnapshot)
@@ -619,20 +623,28 @@ public struct AppFeature {
         // navigation, the camera — moves; the tiles are already all here.
         if roomID == state.roomID {
           state.activeWorkspaceID = workspaceID
-          state.activeWorkspaceDirectory =
-            state.outline
-            .first { $0.id == roomID }?
-            .workspaces.first { $0.id == workspaceID }?.directoryPath
+          if let workspaceID {
+            state.activeWorkspaceDirectory =
+              state.outline
+              .first { $0.id == roomID }?
+              .workspaces.first { $0.id == workspaceID }?.directoryPath
+          } else {
+            // No active region: free tiles inherit the room folder.
+            state.activeWorkspaceDirectory = nil
+          }
 
           // A fullscreen workspace follows the sidebar: picking another one
           // swaps what fills the window. A workspace that was never placed on
           // the canvas has nothing to present, so fullscreen ends instead.
+          // Clearing focus (nil) also ends a workspace presentation.
           if state.canvas.maximizedRegionID != nil {
             state.canvas.maximizedNodeID = nil
             state.canvas.maximizedRegionID =
-              state.canvas.workspaces.first {
-                $0.id == workspaceID && $0.frame.width > 0 && $0.frame.height > 0
-              }?.id
+              workspaceID.flatMap { id in
+                state.canvas.workspaces.first {
+                  $0.id == id && $0.frame.width > 0 && $0.frame.height > 0
+                }?.id
+              }
           }
 
           var effects: [Effect<Action>] = [
@@ -651,6 +663,7 @@ public struct AppFeature {
           // under the cursor, and moving the camera would read as a glitch.
           // A workspace that was never placed has nothing to point at.
           if source == .sidebar,
+            let workspaceID,
             let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
           {
             effects.append(.send(.canvas(.focusRegion(region, fit: true))))
@@ -1213,6 +1226,7 @@ public struct AppFeature {
 
       case let .agent(.openRoom(roomID, workspaceID)):
         // Same path the sidebar takes, including the outgoing room's flush.
+        // workspaceID may be nil — a room of free tiles has nothing to activate.
         return .send(
           .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .sidebar)
         )
