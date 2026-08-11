@@ -1,18 +1,17 @@
 # Handoff · Batch B (canvas interaction polish)
 
 **Date:** 2026-08-11  
-**Status:** Batch B **implemented** (B3 / B6 / B7). Batch C remains backlog.  
-**Branch:** `main` (local, may still be ahead of `origin/main`)  
-**Tip commits at original handoff:**
+**Status:** Batch B **shipped** (`1b2b669`). For the next session use [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20C.md).  
+**Branch:** `main`  
+**Shipped tip:**
 
 | SHA | Summary |
 | --- | ------- |
+| `1b2b669` | Ship Batch B: Mission Control maximize, sidebar pin, keyboard zoom |
 | `906ecec` | Polish chrome, cloning, and safe closes for live shells |
 | `313b1f2` | Give web tiles a real page, with a durable homepage |
 
 Do not re-implement web tiles, Batch A, or Batch B.
-
-Read in order when resuming: `Agents.md` → this file → code pointers below. Campus inventory / decisions docs only if Batch C is in scope.
 
 ---
 
@@ -118,18 +117,9 @@ Avoid stealing:
 
 ---
 
-## Batch C — backlog only (after B)
+## Batch C — moved
 
-Not for this handoff’s implementation pass unless B is done and user redirects.
-
-| ID | Campus reference | Notes |
-| -- | ---------------- | ----- |
-| C-files | Files tile @ `$HOME` / area dir | Tree + preview; settings “Root subdirectory” |
-| C-panels | Stacked settings cards on gear | Files config + camera shortcut (+ skip Peer access) |
-| C-sticky | Sticky note | 5 colors, hover swatches; create sheet without Audience/Expires |
-
-Screenshots (user Desktop):  
-`Screenshot 2026-08-11 at 17.20.24.png` (Files), `17.25.47.png` (stacked settings), `17.31.16.png` / `17.32.45.png` (sticky).
+Implementation plan lives in [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20C.md).
 
 ---
 

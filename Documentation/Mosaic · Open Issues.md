@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-11 (Batch B implemented: B3 Mission Control maximize, B6 sidebar pin, B7 keyboard zoom/maximize).
+Last updated: 2026-08-11 (Batch B shipped `1b2b669`; Batch C handoff written).
 
 ---
 
@@ -82,7 +82,17 @@ Full plan: [`Mosaic · Handoff · Batch B.md`](./Mosaic%20%C2%B7%20Handoff%20%C2
 | B6 | Sidebar pin | **Fixed:** pin control on Rooms header (session-only); `canCollapse = false` when pinned; canvas toggle + ⌃⌘S + menu no-op / reflect pin. |
 | B7 | ⌘± zoom + maximize shortcut | **Fixed:** ⌘=/⌘+ zoom in, ⌘- zoom out about selection or active workspace (works while a tile holds focus); ⇧⌘M toggles maximize; keyboard zoom glides via `moveCamera`. |
 
-**After B:** Files tile, stacked settings panels, sticky note (Batch C in the same handoff doc).
+---
+
+## Batch C (next session) — Files, settings cards, sticky
+
+Full plan: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20C.md).
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| C-files | Files tile @ room dir / `$HOME` | Tree + preview; durable root subdirectory. Campus shot `17.20.24`. |
+| C-panels | Stacked settings on gear | Files config + camera shortcut; **skip** Peer access. Shot `17.25.47`. |
+| C-sticky | Sticky note | 5 colors, swatches; create without Audience/Expires. Shots `17.31.16` / `17.32.45`. |
 
 ---
 
@@ -100,6 +110,6 @@ Residual work is M2/M3 quality, not dual-architecture cleanup.
 
 ## Suggested next reviews
 
-1. Canvas / interaction depth (SceneDiff, undo card, shortcuts, file drop, region drag) — current session topic.
+1. Batch C product surface (Files tile, gear panels, sticky) — next implementation topic.
 2. Persistence / room switch edge cases.
 3. Reconcile stale inventory docs with code (X2).
