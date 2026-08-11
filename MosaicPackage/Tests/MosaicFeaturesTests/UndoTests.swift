@@ -196,4 +196,58 @@ struct UndoTests {
     #expect(store.state.undoToast?.message == "Deleted workspace “\(name)”")
     await store.finish()
   }
+
+  /// The pre-edit interceptor used to push before the reducer ran, so a
+  /// rejected agent command still invented a no-op undo step. Capture now
+  /// commits only when structure changes.
+  @Test
+  func rejectedAgentEditDoesNotPushUndoMemento() async throws {
+    let store = await readyStore()
+    #expect(store.state.undoStack.isEmpty)
+
+    let missing = CanvasNodeID(rawValue: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!)
+    await store.send(
+      .agent(.updateTile(id: missing, title: "ghost", content: nil))
+    )
+    #expect(store.state.undoStack.isEmpty, "unknown id must not invent history")
+    #expect(store.state.pendingUndoCapture == nil, "capture is not left staged")
+
+    await store.send(
+      .agent(.setTileShortcut(id: missing, digit: 1))
+    )
+    #expect(store.state.undoStack.isEmpty)
+
+    let existing = try #require(store.state.canvas.nodes.first?.id)
+    await store.send(
+      .agent(.setTileShortcut(id: existing, digit: 0))
+    )
+    #expect(store.state.undoStack.isEmpty, "out-of-range digit is a no-op")
+
+    await store.finish()
+  }
+
+  /// A no-op after a false push used to skip recording the next real edit
+  /// (`memento == stack.last`). Real edits must still land after rejects.
+  @Test
+  func realEditAfterRejectedAgentEditStillRecordsUndo() async throws {
+    let store = await readyStore()
+    let missing = CanvasNodeID(rawValue: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!)
+    await store.send(
+      .agent(.updateTile(id: missing, title: "ghost", content: nil))
+    )
+    #expect(store.state.undoStack.isEmpty)
+
+    let id = CanvasNodeID(rawValue: UUID(100))
+    await store.send(
+      .agent(
+        .createTile(id: id, kind: .note, workspaceID: nil, title: "Plan", content: "")
+      )
+    )
+    #expect(store.state.undoStack.count == 1)
+    #expect(store.state.canvas.nodes[id: id] != nil)
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes[id: id] == nil, "⌘Z removes the real create")
+    await store.finish()
+  }
 }

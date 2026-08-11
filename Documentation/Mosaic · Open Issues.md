@@ -1,0 +1,89 @@
+# Mosaic · Open Issues
+
+Session backlog from reviewing `main` after the 2026-08-11 pull/merge.
+Items are **open product or engineering gaps**, not rejected ideas.
+Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
+stay out of this list unless someone reopens them.
+
+Last updated: 2026-08-11.
+
+---
+
+## Cross-cutting
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| X1 | Debug rebuild drops Screen Recording grant | Affects window-stream tiles **and** any self-recording attempt. Rebuild changes code signature → TCC miss. |
+| X2 | `Campus Feature Inventory` / parts of HANDOFF are stale | e.g. agent tile is real (`TerminalNodeView`); region drag/resize exists in code + `RegionInteractionTests` while an older HANDOFF line still says “cannot”. Prefer code + tests over outdated handoff paragraphs. |
+| X3 | Other machine may still hold unpushed work | This machine’s tree was clean after pull; local-only commits/stashes on the second machine are unknown. |
+
+---
+
+## Agent / MCP
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| M1 | `mosaic_open_room` refuses a room with no workspaces | App can load an empty room; tool cannot. Tour works around by creating a landing workspace first. |
+| M2 | UIDriver window selection is flaky under parallel tests | Uses `NSApp.windows.first { visible && has subviews }`; can drive another suite’s window. Fix candidate: prefer `keyWindow`, but context-menu panels are also key — deliberate non-merge fix. |
+| M3 | Detached-PTY tests flaky under full parallel load | Pre-existing; timeouts under load. Pass in isolation / `--no-parallel`. |
+| M4 | Undo memento can record a no-op when reducer rejects | **Fixed 2026-08-11:** stage pre-edit capture, commit only if nodes/workspaces change. |
+| M5 | Click / drag / type as MCP tools | **Non-goal.** Removed in merge. UI automation stays on DEBUG control socket only. |
+
+---
+
+## Tour / recording
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| T1 | Automatic take recording unsolved | Shell `screencapture`, driving ⇧⌘5, and in-app `SCRecordingOutput` all rejected. Working path: `Scripts/tour --countdown` + human start/stop. |
+| T2 | `Scripts/tour-cards` only scripts U0–U3 | Product Tour doc targets U0–U12. Vocabulary exists; remaining units unwritten. |
+| T3 | No control command for sidebar toggle | App has ⌃⌘S / `toggleMosaicSidebar:`; tour must rely on human or first-party menu. |
+| T4 | Final wide shot vs thumbnail floor | ~13 columns push zoom under ~0.36 and blank terminals; composition or tier policy trade-off. |
+| T5 | Grok trust-dialog timing in UI tour | `wait.text` multi-needle fix written; not fully re-validated on take. Pre-trust repo is an alternative. |
+
+---
+
+## Window stream
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| W1 | `WindowStreamPolicy` numbers unmeasured | Preview/live FPS and `maxConcurrentStreams` still guesses. Fill `Demos/WindowStreamDemo/NOTES.md` then retune. |
+| W2 | Source window resize mid-stream | Letterboxes only; does not reopen stream at new size. |
+| W3 | No multi-display regression pass | |
+| W4 | Click-through | Spike only (`Demos/WindowStreamDemo`); **not** product. Needs Accessibility. |
+| W5 | Author visual pass incomplete | Layout reasoned + unit-tested; Screen Recording was declined in authoring session. |
+
+---
+
+## Canvas / product surface
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| C1 | Web tile still placeholder | Kind exists; `WKWebView` + session store is the natural next in-process tile. |
+| C2 | Git worktree room form disabled | UI visible; Create disabled. Folder path ready. |
+| C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
+| C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
+| C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |
+| C6 | Leaving a workspace does not suspend its terminals | Sessions keep running off-canvas by design; end-to-end untested. |
+| C7 | Localization | UI strings marked `// TODO: localize` pending String Catalog. |
+| C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
+
+---
+
+## Merge residue (two agent surfaces)
+
+Settled on merge (do not re-litigate without new evidence):
+
+- **Semantic MCP** (`MosaicAgentServer` + `mosaic-mcp`) = agent contract.
+- **UI driver** (`MosaicControl` + `mosaic` CLI, DEBUG) = tour / proof-of-UI.
+- Remote’s “click as MCP tools” shell dropped.
+
+Residual work is M2/M3 quality, not dual-architecture cleanup.
+
+---
+
+## Suggested next reviews
+
+1. Canvas / interaction depth (SceneDiff, undo card, shortcuts, file drop, region drag) — current session topic.
+2. Persistence / room switch edge cases.
+3. Reconcile stale inventory docs with code (X2).

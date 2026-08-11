@@ -48,6 +48,15 @@ public struct CanvasMemento: Equatable, Sendable {
   }
 }
 
+/// Pre-edit snapshot staged until the full reducer chain finishes.
+///
+/// Committed only when nodes/workspaces actually change, so a rejected agent
+/// command (unknown id, bad digit, no-op) never invents a no-op undo step.
+struct PendingUndoCapture: Equatable, Sendable {
+  var memento: CanvasMemento
+  var deletionToastMessage: String?
+}
+
 /// The tile a pending window-picker sheet will bind, and what it currently
 /// shows — so the sheet can say what is about to be replaced.
 public struct WindowPickerTarget: Equatable, Sendable {
@@ -232,6 +241,9 @@ public struct AppFeature {
     public var redoStack: [CanvasMemento]
     /// Non-nil while the post-deletion undo card is up.
     public var undoToast: UndoToast?
+    /// Pre-edit snapshot for the action currently running the reducer chain.
+    /// Staged before child reducers; committed only if structure changed.
+    var pendingUndoCapture: PendingUndoCapture?
 
     public init(
       phase: Phase = .launching,
@@ -273,6 +285,7 @@ public struct AppFeature {
       self.undoStack = undoStack
       self.redoStack = redoStack
       self.undoToast = undoToast
+      self.pendingUndoCapture = nil
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -549,30 +562,17 @@ public struct AppFeature {
   public init() {}
 
   public var body: some ReducerOf<Self> {
-    // Runs before the canvas child reducer, so it still sees the state as it
-    // was — the memento an undo will restore.
+    // Stage the pre-edit structure (and deletion card copy) before any child
+    // mutates. Commit happens after the main reducer — only if structure moved.
     Reduce { state, action in
       guard Self.isUndoableEdit(action) else { return .none }
-      // Deletions announce themselves with an undo card, worded from the
-      // pre-delete state — after the child runs, what was deleted is gone.
-      if let message = Self.deletionToastMessage(for: action, state: state) {
-        state.undoToast = UndoToast(
-          message: message,
-          revision: (state.undoToast?.revision ?? 0) + 1
-        )
-      }
-      let memento = CanvasMemento(
-        nodes: state.canvas.nodes,
-        workspaces: state.canvas.workspaces
+      state.pendingUndoCapture = PendingUndoCapture(
+        memento: CanvasMemento(
+          nodes: state.canvas.nodes,
+          workspaces: state.canvas.workspaces
+        ),
+        deletionToastMessage: Self.deletionToastMessage(for: action, state: state)
       )
-      // A no-op "edit" (a raise that changed nothing, a move to the same
-      // spot) must not eat a ⌘Z.
-      guard memento != state.undoStack.last else { return .none }
-      state.undoStack.append(memento)
-      if state.undoStack.count > Self.undoLimit {
-        state.undoStack.removeFirst()
-      }
-      state.redoStack.removeAll()
       return .none
     }
 
@@ -708,6 +708,7 @@ public struct AppFeature {
         state.undoStack = []
         state.redoStack = []
         state.undoToast = nil
+        state.pendingUndoCapture = nil
         return .none
 
       case .createRoomTapped:
@@ -1374,6 +1375,7 @@ public struct AppFeature {
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []
+        state.pendingUndoCapture = nil
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,
@@ -1440,6 +1442,31 @@ public struct AppFeature {
       case .canvas:
         return .none
       }
+    }
+
+    // After canvas + app reducers: keep the staged memento only when structure
+    // actually changed. Rejected or no-op "edits" drop the capture cleanly.
+    Reduce { state, action in
+      guard let capture = state.pendingUndoCapture else { return .none }
+      state.pendingUndoCapture = nil
+      let after = CanvasMemento(
+        nodes: state.canvas.nodes,
+        workspaces: state.canvas.workspaces
+      )
+      guard capture.memento != after else { return .none }
+      guard capture.memento != state.undoStack.last else { return .none }
+      state.undoStack.append(capture.memento)
+      if state.undoStack.count > Self.undoLimit {
+        state.undoStack.removeFirst()
+      }
+      state.redoStack.removeAll()
+      if let message = capture.deletionToastMessage {
+        state.undoToast = UndoToast(
+          message: message,
+          revision: (state.undoToast?.revision ?? 0) + 1
+        )
+      }
+      return .none
     }
   }
 
