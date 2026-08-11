@@ -152,10 +152,6 @@ struct RegionMaximizeTests {
     canvas.subviews.compactMap { $0 as? MaximizeHeaderView }.first
   }
 
-  private func preview(in canvas: InfiniteCanvasNSView) -> CanvasPreviewView? {
-    canvas.subviews.compactMap { $0 as? CanvasPreviewView }.first
-  }
-
   private func expectClose(
     _ actual: CGRect,
     _ expected: CGRect,
@@ -283,8 +279,12 @@ struct RegionMaximizeTests {
     let headerView = try #require(header(in: canvas))
     #expect(!headerView.isHidden)
     #expect(headerView.frame.width == 800)
-    let previewView = try #require(preview(in: canvas))
-    #expect(!previewView.isHidden, "the way back floats over the presentation")
+    // The header's own exit is the way back: a presentation fills the window,
+    // so nothing floats a picture of the canvas over it.
+    #expect(
+      canvas.subviews.allSatisfy { String(describing: type(of: $0)) != "CanvasPreviewView" },
+      "no floating canvas thumbnail over a presentation"
+    )
 
     // The world never moved: presenting is not an edit.
     let current = canvas.currentSnapshot
@@ -323,31 +323,6 @@ struct RegionMaximizeTests {
       "restored tile"
     )
     #expect(header(in: canvas)?.isHidden == true)
-    #expect(preview(in: canvas)?.isHidden == true)
-  }
-
-  @Test func theFloatingCanvasPreviewRequestsTheWayBack() throws {
-    let frame = CanvasRect(x: -200, y: -150, width: 400, height: 300)
-    let target = region(frame: frame)
-    let (window, canvas) = makeCanvas(workspaces: [target])
-    defer { window.orderOut(nil) }
-
-    canvas.apply(
-      snapshot: CanvasSceneSnapshot(
-        workspaces: [target],
-        viewport: CanvasViewport(center: .zero, zoom: 1),
-        maximizedRegionID: target.id
-      ),
-      forceViewport: true
-    )
-
-    var exited = false
-    canvas.callbacks = CanvasSceneCallbacks(exitMaximizedRequested: { exited = true })
-
-    let previewView = try #require(preview(in: canvas))
-    previewView.onActivate?()
-
-    #expect(exited)
   }
 
   @Test func theHeaderExitButtonRestoresTheWorkspace() throws {

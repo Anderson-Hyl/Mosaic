@@ -128,7 +128,6 @@ public final class InfiniteCanvasNSView: NSView {
   /// Chrome shown only while a maximize presentation is up. Always in the view
   /// tree, hidden when inactive, and kept above every tile host.
   private let maximizeHeader = MaximizeHeaderView(frame: .zero)
-  private let canvasPreview = CanvasPreviewView(frame: .zero)
 
   private let regionButtonSize: Double = 18
   private let regionButtonGap: Double = 4
@@ -262,12 +261,7 @@ public final class InfiniteCanvasNSView: NSView {
     layer?.addSublayer(marqueeLayer)
 
     maximizeHeader.isHidden = true
-    canvasPreview.isHidden = true
     addSubview(maximizeHeader)
-    addSubview(canvasPreview)
-    canvasPreview.onActivate = { [weak self] in
-      self?.callbacks.exitMaximizedRequested()
-    }
 
     allowedTouchTypes = [.indirect]
     registerForDraggedTypes(CanvasFileDrop.acceptedTypes)
@@ -325,7 +319,6 @@ public final class InfiniteCanvasNSView: NSView {
       marqueeLayer.fillColor = theme.colors.accentMuted.cgColor
       marqueeLayer.strokeColor = theme.colors.accent.cgColor
     }
-    canvasPreview.apply(theme: theme)
     configureFactory()
   }
 
@@ -567,15 +560,6 @@ public final class InfiniteCanvasNSView: NSView {
         toWorkspaces: snapshot.workspaces
       )
       : SceneDiff()
-
-    // Capture the outgoing canvas for the return thumbnail *before* adopting a
-    // snapshot that enters fullscreen — right now the view still shows exactly
-    // what clicking the thumbnail will go back to. Stepping deeper while
-    // already fullscreen (a tile maximized inside a fullscreen workspace)
-    // keeps the original capture: the thumbnail's promise is the canvas.
-    if snapshot.isPresentingMaximize, !self.snapshot.isPresentingMaximize {
-      canvasPreview.image = captureCanvasImage()
-    }
 
     self.snapshot.nodes = incomingNodes
     self.snapshot.workspaces = incomingRegions
@@ -1293,17 +1277,6 @@ public final class InfiniteCanvasNSView: NSView {
     maximizePresentation()?.projection
   }
 
-  /// The canvas as it looks right now, for the floating return thumbnail.
-  private func captureCanvasImage() -> NSImage? {
-    guard bounds.width > 0, bounds.height > 0,
-      let rep = bitmapImageRepForCachingDisplay(in: bounds)
-    else { return nil }
-    cacheDisplay(in: bounds, to: rep)
-    let image = NSImage(size: bounds.size)
-    image.addRepresentation(rep)
-    return image
-  }
-
   /// Shows, places, and populates the fullscreen chrome — or hides it. Also
   /// keeps it above every tile host: hosts are re-added as they come and go,
   /// so the overlays re-assert their place at the top whenever they are not
@@ -1311,8 +1284,6 @@ public final class InfiniteCanvasNSView: NSView {
   private func syncMaximizeOverlays(_ presentation: MaximizePresentation?) {
     guard let presentation else {
       maximizeHeader.isHidden = true
-      canvasPreview.isHidden = true
-      canvasPreview.image = nil
       return
     }
 
@@ -1359,24 +1330,9 @@ public final class InfiniteCanvasNSView: NSView {
       maximizeHeader.isHidden = true
     }
 
-    let previewWidth: CGFloat = 220
-    let previewHeight = max(120, min(180, previewWidth * bounds.height / max(1, bounds.width)))
-    canvasPreview.isHidden = false
-    canvasPreview.frame = CGRect(
-      x: bounds.maxX - 16 - previewWidth,
-      y: bounds.maxY - 16 - previewHeight,
-      width: previewWidth,
-      height: previewHeight
-    )
-    canvasPreview.apply(theme: theme)
-
-    if subviews.last !== canvasPreview {
-      if !maximizeHeader.isHidden {
-        maximizeHeader.removeFromSuperview()
-        addSubview(maximizeHeader)
-      }
-      canvasPreview.removeFromSuperview()
-      addSubview(canvasPreview)
+    if !maximizeHeader.isHidden, subviews.last !== maximizeHeader {
+      maximizeHeader.removeFromSuperview()
+      addSubview(maximizeHeader)
     }
   }
 
