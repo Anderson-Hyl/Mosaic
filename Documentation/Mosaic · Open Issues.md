@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-11.
+Last updated: 2026-08-11 (Batch A + web tile shipped; Batch B handoff written).
 
 ---
 
@@ -59,7 +59,7 @@ Last updated: 2026-08-11.
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| C1 | Web tile still placeholder | Kind exists; `WKWebView` + session store is the natural next in-process tile. |
+| C1 | Web tile still placeholder | **Fixed 2026-08-11 (`313b1f2`):** real `WKWebView` + `WebSessionStore`; homepage in `content`; embedded address bar. |
 | C2 | Git worktree room form disabled | UI visible; Create disabled. Folder path ready. |
 | C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
 | C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
@@ -69,6 +69,20 @@ Last updated: 2026-08-11.
 | C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
 | C9 | Tour still pre-creates a workspace before open | **Fixed 2026-08-11:** `Scripts/tour` opens free-tile-only rooms without inventing a Scratch workspace. |
 | C10 | Tile chrome swims across the tile while zooming | **Fixed 2026-08-11:** `05c982d` scaled the *content* view by `frame` vs `bounds`; Auto Layout solves against `frame` and writes into `bounds`, so every edge-anchored control sat at `1 / zoom` of its place and a pinch drove that continuously. A dedicated scale view now carries the zoom; content keeps `frame == bounds`. `TileChromeZoomTests`. |
+
+---
+
+## Batch B (next session) — interaction polish
+
+Full plan: [`Mosaic · Handoff · Batch B.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20B.md).
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| B3 | Maximize + Mission Control shows black window + 「Mosaic」 pill | Tile maximize uses borderless `MaximizeWindow`; four-finger Mission Control thumbnail is wrong. Screenshot on Desktop `16.35.23`. |
+| B6 | Sidebar pin | Pin so column cannot collapse; sync canvas toggle / ⌃⌘S. |
+| B7 | ⌘± zoom on selection + maximize shortcut | Anchor camera on selected tile/workspace; do not steal typing first responders. |
+
+**After B:** Files tile, stacked settings panels, sticky note (Batch C in the same handoff doc).
 
 ---
 
