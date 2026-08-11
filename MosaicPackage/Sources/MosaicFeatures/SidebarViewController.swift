@@ -60,6 +60,10 @@ public final class SidebarViewController: NSViewController {
             source: .sidebar
           )
         )
+      } else if let selection = SidebarID.tile(from: id) {
+        self.store.send(
+          .tileSelected(roomID: selection.roomID, tileID: CanvasNodeID(rawValue: selection.tileID))
+        )
       } else if let roomID = SidebarID.pureRoomID(from: id) {
         // Room row: open the room without forcing a workspace — free-tile-only
         // rooms have no workspace child to click.
@@ -152,7 +156,7 @@ public final class SidebarViewController: NSViewController {
             // TODO: localize once a String Catalog is in place.
             title: tile.title.isEmpty ? "Untitled Tile" : tile.title,
             systemImage: Self.tileSymbol(for: tile.kind),
-            kind: .info
+            kind: .leaf
           )
         )
       }
@@ -265,10 +269,19 @@ enum SidebarID {
     "workspace:\(roomID.uuidString):\(workspaceID.uuidString)"
   }
 
-  /// A free tile's row. Informational — the row lists a tile that belongs to
-  /// the room rather than to any workspace; it is not a destination.
+  /// A free tile's row: a tile that belongs to the room rather than to any
+  /// workspace. Picking one points the camera at it.
   static func tile(roomID: UUID, tileID: UUID) -> String {
     "tile:\(roomID.uuidString):\(tileID.uuidString)"
+  }
+
+  static func tile(from id: String) -> (roomID: UUID, tileID: UUID)? {
+    let parts = id.split(separator: ":")
+    guard parts.count == 3, parts[0] == "tile",
+      let roomID = UUID(uuidString: String(parts[1])),
+      let tileID = UUID(uuidString: String(parts[2]))
+    else { return nil }
+    return (roomID, tileID)
   }
 
   /// The room a row belongs to, whether the row is the room or one of its

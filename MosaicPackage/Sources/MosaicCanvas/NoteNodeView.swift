@@ -94,7 +94,7 @@ final class NoteNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-      shortcutBadge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
         constant: -8

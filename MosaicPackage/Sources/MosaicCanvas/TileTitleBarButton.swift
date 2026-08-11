@@ -25,7 +25,7 @@ final class TileTitleBarButton: NSView {
   /// at window scale (a maximized tile, the fullscreen header) rather than on
   /// a small canvas tile.
   private var isProminent = false
-  private var glyphSizeConstraints: [NSLayoutConstraint] = []
+  private var glyphSize: CGFloat { isProminent ? 14 : 11 }
   private var currentSymbolName: String
   private var currentAccessibilityLabel: String
 
@@ -37,19 +37,17 @@ final class TileTitleBarButton: NSView {
     wantsLayer = true
     layer?.cornerRadius = 4
 
-    imageView.imageScaling = .scaleProportionallyDown
-    imageView.translatesAutoresizingMaskIntoConstraints = false
+    // Every glyph fills the same square, so a row of these reads as one set:
+    // `xmark` is 14×13 at the same point size the gear is 16×16, and letting
+    // each keep its natural size makes the cluster look ragged.
+    imageView.imageScaling = .scaleProportionallyUpOrDown
+    // Framed by hand rather than by constraints: Auto Layout centres a view by
+    // its *alignment rect*, and `xmark` is the one symbol whose insets are
+    // vertically asymmetric — centred that way it draws half a point below its
+    // neighbours.
+    imageView.translatesAutoresizingMaskIntoConstraints = true
+    imageView.autoresizingMask = []
     addSubview(imageView)
-    glyphSizeConstraints = [
-      imageView.widthAnchor.constraint(equalToConstant: 11),
-      imageView.heightAnchor.constraint(equalToConstant: 11),
-    ]
-    NSLayoutConstraint.activate(
-      [
-        imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
-        imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      ] + glyphSizeConstraints
-    )
 
     // `.activeAlways`: tiles are small and dense enough on the canvas that
     // requiring key-window status first would make hover feel unreliable.
@@ -82,11 +80,20 @@ final class TileTitleBarButton: NSView {
   func setProminent(_ prominent: Bool) {
     guard prominent != isProminent else { return }
     isProminent = prominent
-    for constraint in glyphSizeConstraints {
-      constraint.constant = prominent ? 14 : 11
-    }
     // Re-render the glyph at the new point size.
     setSystemImage(currentSymbolName, accessibilityLabel: currentAccessibilityLabel)
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let side = min(glyphSize, min(bounds.width, bounds.height))
+    imageView.frame = NSRect(
+      x: ((bounds.width - side) / 2).rounded(),
+      y: ((bounds.height - side) / 2).rounded(),
+      width: side,
+      height: side
+    )
   }
 
   func apply(tint: NSColor) {
@@ -124,11 +131,7 @@ final class TileTitleBarButton: NSView {
     isPressed = false
     refresh()
     guard wasPressed else { return }
-    // Not a containment re-check: on the canvas the tile is scaled by a layer
-    // transform that frame-based conversion knows nothing about, so `bounds`
-    // would be the wrong yardstick at any zoom but 1. Travel distance is
-    // scale-independent — a press that stayed put activates, a drag away
-    // cancels.
+    // A press that stayed put activates; a drag away cancels.
     let travel =
       pressWindowLocation.map {
         hypot(event.locationInWindow.x - $0.x, event.locationInWindow.y - $0.y)

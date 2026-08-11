@@ -37,6 +37,14 @@ public final class WindowStreamSessionStore {
     case paused
     /// Bound, and no live window matches — the app is closed, or the window is.
     case sourceMissing
+    /// The stream opened and never delivered a frame.
+    ///
+    /// What produces this is a source window macOS is not drawing: a natively
+    /// fullscreen app sits on its own Space, and an inactive Space is not
+    /// composited, so there are no pixels to capture. ScreenCaptureKit reports
+    /// no error for it — the stream is healthy and empty — so only a timeout
+    /// tells the two apart.
+    case noFrames
     /// Screen Recording is not granted (or was revoked).
     case denied
     case failed(String)
@@ -99,6 +107,11 @@ public final class WindowStreamSessionStore {
   /// not turn that into a listing storm.
   static let missingSourceRetryInterval: TimeInterval = 8
 
+  /// How long a freshly opened stream may stay empty before the tile says so.
+  /// Long enough to cover a slow first frame on a busy machine, short enough
+  /// that "connecting…" never reads as a hang.
+  static let firstFrameTimeout: TimeInterval = 6
+
   private final class Session {
     var binding: WindowStreamBinding?
     var source: WindowStreamSource?
@@ -127,6 +140,8 @@ public final class WindowStreamSessionStore {
     var lastStillTime: TimeInterval = 0
     var isResolving = false
     var lastResolveAttempt: TimeInterval = 0
+    /// Fires if the stream opens and stays empty. Cancelled by the first frame.
+    var firstFrameWatchdog: Task<Void, Never>?
   }
 
   private var sessions: [CanvasNodeID: Session] = [:]
@@ -616,9 +631,32 @@ public final class WindowStreamSessionStore {
       self.publishState(session)
     }
     capture.start()
+    armFirstFrameWatchdog(session, id: id, capture: capture)
+  }
+
+  /// A stream that opens and never delivers is indistinguishable from one that
+  /// is merely slow, until enough time has passed. This is the only thing that
+  /// ends `connecting` when the window is real, the permission is granted, and
+  /// macOS is simply not drawing it.
+  private func armFirstFrameWatchdog(
+    _ session: Session,
+    id: CanvasNodeID,
+    capture: WindowStreamCapture
+  ) {
+    session.firstFrameWatchdog?.cancel()
+    session.firstFrameWatchdog = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(Self.firstFrameTimeout))
+      guard !Task.isCancelled, let self else { return }
+      guard let session = self.sessions[id], session.capture === capture else { return }
+      guard session.stats.frameCount == 0, session.status == .connecting else { return }
+      session.status = .noFrames
+      self.publishState(session)
+    }
   }
 
   private func stopCapture(_ session: Session) {
+    session.firstFrameWatchdog?.cancel()
+    session.firstFrameWatchdog = nil
     guard let capture = session.capture else { return }
     session.capture = nil
     capture.onFrame = nil
@@ -635,6 +673,8 @@ public final class WindowStreamSessionStore {
 
   private func receive(_ buffer: CVPixelBuffer, for id: CanvasNodeID) {
     guard let session = sessions[id] else { return }
+    session.firstFrameWatchdog?.cancel()
+    session.firstFrameWatchdog = nil
     // Refresh the frozen still now and then, so stopping has something recent
     // to leave on screen without anybody holding a capture buffer hostage.
     let now = CACurrentMediaTime()

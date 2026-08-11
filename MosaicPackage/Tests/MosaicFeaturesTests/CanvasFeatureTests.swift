@@ -289,3 +289,55 @@ func deleteSelectionRemovesSelectedNodes() async {
     $0.focusedNodeID = nil
   }
 }
+
+/// Picking a free tile in the sidebar is the same move as picking a workspace:
+/// point the camera at it *and* size it. An agent asking for focus keeps the
+/// user's zoom instead — it is showing something, not rearranging the desk.
+@MainActor
+@Test
+func focusTileWithFitCentersAndZoomsToTheTile() async {
+  let node = CanvasNode(
+    kind: .note,
+    title: "Scratch",
+    frame: CanvasRect(x: 400, y: 260, width: 240, height: 160)
+  )
+  let store = TestStore(initialState: CanvasFeature.State(nodes: [node])) {
+    CanvasFeature()
+  }
+
+  let viewSize = CanvasSize(width: 900, height: 700)
+  await store.send(.viewSizeChanged(viewSize)) {
+    $0.viewSize = viewSize
+  }
+
+  let expectedZoom = CanvasFeature.fitZoom(for: node.frame, in: viewSize, fallback: 1)
+  await store.send(.focusTile(node.id, fit: true)) {
+    $0.selection = [node.id]
+    $0.focusedNodeID = node.id
+    $0.viewport = CanvasViewport(center: node.frame.center, zoom: expectedZoom).clamped()
+  }
+}
+
+@MainActor
+@Test
+func focusTileWithoutFitLeavesTheZoomAlone() async {
+  let node = CanvasNode(
+    kind: .note,
+    title: "Scratch",
+    frame: CanvasRect(x: 400, y: 260, width: 240, height: 160)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [node],
+      viewport: CanvasViewport(center: .zero, zoom: 0.5)
+    )
+  ) {
+    CanvasFeature()
+  }
+
+  await store.send(.focusTile(node.id, fit: false)) {
+    $0.selection = [node.id]
+    $0.focusedNodeID = node.id
+    $0.viewport = CanvasViewport(center: node.frame.center, zoom: 0.5).clamped()
+  }
+}

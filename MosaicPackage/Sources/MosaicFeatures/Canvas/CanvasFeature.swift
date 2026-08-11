@@ -134,7 +134,7 @@ public struct CanvasFeature {
     case shortcutTriggered(digit: Int)
     /// The same "go to this tile" move, addressed by id instead of by chord —
     /// how the agent surface points the camera at a tile it just wrote.
-    case focusTile(CanvasNodeID)
+    case focusTile(CanvasNodeID, fit: Bool)
   }
 
   @Dependency(\.uuid) var uuid
@@ -422,8 +422,8 @@ public struct CanvasFeature {
         state.focusTile(node.id)
         return .none
 
-      case let .focusTile(id):
-        state.focusTile(id)
+      case let .focusTile(id, fit):
+        state.focusTile(id, fit: fit)
         return .none
       }
     }
@@ -449,7 +449,10 @@ extension CanvasFeature.State {
   /// Puts a tile in front of the user: on the canvas the camera centers on it,
   /// while a fullscreen presentation is up it is maximized instead — the
   /// camera that would move is not on screen.
-  mutating func focusTile(_ id: CanvasNodeID) {
+  ///
+  /// - Parameter fit: also size the camera to the tile, the way the sidebar
+  ///   fits a workspace. An agent asking for focus keeps the user's zoom.
+  mutating func focusTile(_ id: CanvasNodeID, fit: Bool = false) {
     guard let node = nodes[id: id] else { return }
     // Either way the tile becomes the one being used — same as clicking it.
     selection = [node.id]
@@ -457,7 +460,13 @@ extension CanvasFeature.State {
     if isPresentingMaximize {
       maximizedNodeID = node.id
     } else {
-      viewport = CanvasViewport(center: node.frame.center, zoom: viewport.zoom).clamped()
+      viewport = CanvasViewport(
+        center: node.frame.center,
+        zoom: fit
+          ? CanvasFeature.fitZoom(for: node.frame, in: viewSize, fallback: viewport.zoom)
+          : viewport.zoom
+      )
+      .clamped()
     }
   }
 }

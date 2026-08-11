@@ -176,7 +176,7 @@ final class WindowStreamNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-      shortcutBadge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: focusSourceButton.leadingAnchor,
         constant: -8
@@ -394,6 +394,20 @@ final class WindowStreamNodeView: NSView {
       return hasFrame
         ? nil
         : Placeholder(symbol: "macwindow.on.rectangle", message: "Connecting…")
+    case .noFrames:
+      let app = binding?.applicationName ?? "The source app"
+      return hasFrame
+        ? nil
+        : Placeholder(
+          symbol: "rectangle.on.rectangle.slash",
+          message:
+            "macOS is not drawing this window. A fullscreen app sits on its own "
+            + "Space, and only the Space you are looking at gets composited — "
+            + "take \(app) out of fullscreen, then retry.",
+          actionTitle: "Retry",
+          actionSymbol: "arrow.clockwise",
+          action: .retry
+        )
     case .streaming, .frozen, .paused:
       // A slot lost to another tile keeps the last frame; only a tile that
       // never got one needs to explain itself.
@@ -452,6 +466,8 @@ final class WindowStreamNodeView: NSView {
       return "\(binding.displayName) · paused, too many live windows"
     case .connecting:
       return "\(binding.displayName) · connecting…"
+    case .noFrames:
+      return "\(binding.displayName) · not being drawn (fullscreen?)"
     case .sourceMissing:
       return "\(binding.displayName) · not open"
     case .denied:

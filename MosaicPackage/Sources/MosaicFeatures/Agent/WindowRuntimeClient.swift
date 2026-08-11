@@ -79,6 +79,7 @@ extension WindowStreamSessionStore.Status {
     case .streaming: "streaming"
     case .frozen: "frozen"
     case .paused: "paused"
+    case .noFrames: "no_frames"
     case .sourceMissing: "source_missing"
     case .denied: "screen_recording_denied"
     case .failed: "failed"

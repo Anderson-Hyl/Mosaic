@@ -89,7 +89,7 @@ struct SidebarTests {
     let scratch = children[1]
     #expect(scratch.title == "Scratch")
     #expect(scratch.systemImage == "note.text", "the row carries its kind's glyph")
-    #expect(scratch.kind == .info, "a free tile row is a listing, not a destination")
+    #expect(scratch.kind == .leaf, "a free tile row navigates — clicking it points the camera")
     #expect(scratch.badge == nil, "a single tile has nothing to count")
 
     let unnamed = children[2]
@@ -494,4 +494,21 @@ struct SidebarTests {
       "a tile dropped inside the region is counted there straight away"
     )
   }
+}
+
+/// The row id has to survive the round trip, or a click resolves to nothing.
+@Test
+func aFreeTileRowIdentifiesItsRoomAndTile() {
+  let roomID = UUID(40)
+  let tileID = UUID(41)
+  let id = SidebarID.tile(roomID: roomID, tileID: tileID)
+  let parsed = SidebarID.tile(from: id)
+  #expect(parsed?.roomID == roomID)
+  #expect(parsed?.tileID == tileID)
+
+  #expect(
+    SidebarID.tile(from: SidebarID.workspace(roomID: roomID, workspaceID: tileID)) == nil,
+    "a workspace row must not read as a tile row"
+  )
+  #expect(SidebarID.tile(from: SidebarID.room(roomID: roomID)) == nil)
 }

@@ -361,6 +361,9 @@ public struct AppFeature {
     /// `workspaceID` nil focuses the room without an active workspace (free
     /// tiles only, or an explicit deselect of the region highlight).
     case workspaceSelected(roomID: UUID, workspaceID: UUID?, source: WorkspaceSelectionSource)
+    /// A free tile picked in the sidebar: point the camera at it and fit it,
+    /// the same move picking a workspace makes.
+    case tileSelected(roomID: UUID, tileID: CanvasNodeID)
     /// A click on open canvas, outside every region: no workspace is active.
     case workspaceDeselected
     case workspaceActivated(RoomSnapshot)
@@ -692,6 +695,35 @@ public struct AppFeature {
               await send(.outlineLoaded(outline))
             }
           }
+        )
+
+      case let .tileSelected(roomID, tileID):
+        if roomID == state.roomID {
+          guard state.canvas.nodes[id: tileID] != nil else { return .none }
+          return .send(.canvas(.focusTile(tileID, fit: true)))
+        }
+        // The tile is in another room, so the canvas has to be swapped for its
+        // one first — and flushed on the way out, as a room switch always is.
+        // The camera move is a separate step because the tile does not exist in
+        // this state until the new room has landed.
+        let outgoing = persistCanvasEffect(state: state, cancellable: false)
+        return .concatenate(
+          outgoing,
+          .run { send in
+            let activated = await withErrorReporting {
+              try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: nil)
+            }
+            if let snapshot = activated {
+              await send(.workspaceActivated(snapshot))
+            }
+            let outline = await withErrorReporting {
+              try await RoomStore.loadOutline()
+            }
+            if let outline {
+              await send(.outlineLoaded(outline))
+            }
+          },
+          .send(.canvas(.focusTile(tileID, fit: true)))
         )
 
       case .workspaceDeselected:
@@ -1193,7 +1225,7 @@ public struct AppFeature {
 
       case let .agent(.focusTile(id)):
         guard state.canvas.nodes[id: id] != nil else { return .none }
-        return .send(.canvas(.focusTile(id)))
+        return .send(.canvas(.focusTile(id, fit: false)))
 
       case let .agent(.setTileShortcut(id, digit)):
         guard state.canvas.nodes[id: id] != nil else { return .none }
