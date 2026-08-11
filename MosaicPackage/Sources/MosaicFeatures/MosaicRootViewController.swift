@@ -17,6 +17,7 @@ public final class MosaicRootViewController: NSViewController {
   private var roomEditor: RoomEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
   private var windowPicker: WindowPickerViewController?
+  private var roomCloseConfirm: RoomCloseViewController?
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -144,8 +145,9 @@ public final class MosaicRootViewController: NSViewController {
       store.workspaceRename == nil,
       store.workspaceDelete == nil,
       store.windowPicker == nil,
-      !store.isRoomEditorPresented,
-      !store.isRoomSettingsPresented
+      store.roomSettings == nil,
+      store.roomClose == nil,
+      !store.isRoomEditorPresented
     else { return false }
     guard let keyWindow = NSApp.keyWindow,
       keyWindow === view.window || keyWindow.contentView is CanvasWorkspaceNSView
@@ -281,7 +283,8 @@ public final class MosaicRootViewController: NSViewController {
       self?.store.send(.windowStreamUnbound(nodeID))
     }
     canvas.onRoomSettings = { [weak self] in
-      self?.store.send(.roomSettingsTapped)
+      guard let self, let roomID = self.store.roomID else { return }
+      self.store.send(.roomSettingsTapped(roomID: roomID))
     }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
@@ -421,11 +424,11 @@ public final class MosaicRootViewController: NSViewController {
       windowPicker = nil
     }
 
-    if store.isRoomSettingsPresented, roomSettingsEditor == nil {
+    if let target = store.roomSettings, roomSettingsEditor == nil {
       let editor = RoomSettingsViewController(
         theme: MosaicTheme(tint: store.tint),
-        name: store.roomName ?? "",
-        directoryPath: store.roomDirectory,
+        name: target.name,
+        directoryPath: target.directoryPath,
         onSubmit: { [weak self] name, directoryPath in
           self?.store.send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
         },
@@ -435,9 +438,34 @@ public final class MosaicRootViewController: NSViewController {
       )
       install(sheet: editor)
       roomSettingsEditor = editor
-    } else if !store.isRoomSettingsPresented, let editor = roomSettingsEditor {
+    } else if store.roomSettings == nil, let editor = roomSettingsEditor {
       dismiss(sheet: editor)
       roomSettingsEditor = nil
+    }
+
+    if let target = store.roomClose, roomCloseConfirm == nil {
+      let confirm = RoomCloseViewController(
+        theme: MosaicTheme(tint: store.tint),
+        roomName: target.name,
+        workspaceCount: target.workspaceCount,
+        tileCount: target.tileCount,
+        onConfirm: { [weak self] in
+          guard let self else { return }
+          // Shells for the room on screen die with it.
+          if self.store.roomID == target.roomID {
+            self.terminalSessions.closeAll()
+          }
+          self.store.send(.roomCloseConfirmed)
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.roomCloseCancelled)
+        }
+      )
+      install(sheet: confirm)
+      roomCloseConfirm = confirm
+    } else if store.roomClose == nil, let confirm = roomCloseConfirm {
+      dismiss(sheet: confirm)
+      roomCloseConfirm = nil
     }
 
     if store.isRoomEditorPresented, roomEditor == nil {

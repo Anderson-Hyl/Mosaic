@@ -1,0 +1,75 @@
+import ComposableArchitecture
+import Foundation
+import MosaicCanvas
+import MosaicComponents
+import MosaicCore
+import Testing
+
+@testable import MosaicFeatures
+
+/// The create menu offers the two agents used most at the top level, and all of
+/// them one level down — picking any of them opens a terminal already in it.
+@MainActor
+@Suite
+struct AgentMenuTests {
+  private func topLevel() -> [MosaicContextMenuItem] {
+    CanvasWorkspaceViewController
+      .createMenuEntries(region: nil, isPresentingMaximize: false)
+      .compactMap(\.item)
+  }
+
+  @Test func promotedAgentsSitAtTheTopLevel() {
+    let titles = topLevel().map(\.title)
+    #expect(titles.contains("Claude"))
+    #expect(titles.contains("Codex"))
+    #expect(titles.contains("Agent"))
+    #expect(
+      !titles.contains("Grok"),
+      "Grok lives one level down; promoting all three would crowd the root menu"
+    )
+  }
+
+  @Test func theAgentRowOpensAllOfThem() throws {
+    let agentRow = try #require(topLevel().first { $0.id == CanvasWorkspaceViewController.agentMenuID })
+    #expect(agentRow.accessory == .chevron, "a row with a submenu shows where it leads")
+    #expect(agentRow.submenu.compactMap(\.item).map(\.title) == ["Claude", "Codex", "Grok"])
+  }
+
+  @Test func everyAgentRowCarriesItsTool() {
+    let rows = topLevel()
+      .flatMap { [$0] + $0.submenu.compactMap(\.item) }
+      .filter { $0.id.hasPrefix(CanvasWorkspaceViewController.agentPrefix) }
+    #expect(rows.count == AgentTool.promoted.count + AgentTool.allCases.count)
+    for row in rows {
+      let raw = String(row.id.dropFirst(CanvasWorkspaceViewController.agentPrefix.count))
+      #expect(AgentTool(rawValue: raw)?.title == row.title)
+    }
+  }
+
+  /// The old single "agent" row created a tile with no tool, which is exactly
+  /// the placeholder this replaces.
+  @Test func thereIsNoToollessAgentRow() {
+    #expect(!topLevel().contains { $0.id == CanvasNodeKind.agent.rawValue })
+  }
+
+  @Test func creatingFromAnAgentRowCarriesTheToolIntoTheTile() async {
+    let store = TestStore(initialState: CanvasFeature.State(nodes: [], viewport: .default)) {
+      CanvasFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
+    }
+
+    await store.send(.createTile(kind: .agent, at: CanvasPoint(x: 0, y: 0), agent: .grok)) {
+      let node = CanvasNode(
+        id: CanvasNodeID(rawValue: UUID(0)),
+        kind: .agent,
+        title: "Grok",
+        frame: CanvasRect(x: -190, y: -130, width: 380, height: 260),
+        content: "grok"
+      )
+      $0.nodes = [node]
+      $0.selection = [node.id]
+      $0.focusedNodeID = node.id
+    }
+  }
+}

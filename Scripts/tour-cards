@@ -1,0 +1,341 @@
+#!/bin/zsh
+#
+# Records a take by driving the running Debug app through its control socket.
+#
+#   ./Scripts/tour-cards        run a take
+#   TOUR_CHECK=1 ./Scripts/tour-cards  report every position and framing, act on nothing
+#
+# Run the check before every take. A take is expensive to redo and the
+# arithmetic below is easy to get wrong in a way that still parses.
+set -euo pipefail
+
+root="${0:A:h:h}"
+mosaic="$root/MosaicPackage/.build/debug/mosaic"
+cards="$root/Design/Tour Cards"
+
+[[ -x "$mosaic" ]] || swift build --package-path "$root/MosaicPackage" --product mosaic >/dev/null
+"$mosaic" ping >/dev/null || { print -u2 "Mosaic is not running in Debug"; exit 1 }
+
+# A take always begins on an empty canvas, and recording over a previous one
+# cannot be undone — so refuse rather than warn.
+if [[ -z "${TOUR_CHECK:-}" ]]; then
+  standing=$("$mosaic" canvas.tiles \
+    | python3 -c 'import json, sys; print(len(json.load(sys.stdin)["tiles"]))')
+  (( standing == 0 )) || {
+    print -u2 "tour-cards: the canvas already holds $standing tiles — run Scripts/tour-room first"
+    exit 1
+  }
+fi
+
+# The composition is a layout of the canvas, so it is written in WORLD
+# coordinates (`worldX`/`worldY`) and holds however the camera is framed.
+# Each unit is one column, centred on its own world x:
+#
+#          ┌──── card ────┐
+#          └──────────────┘
+#     ┌ note ┐   ┌─ result ─┐
+#     └──────┘   └──────────┘
+#
+# The offsets come from the tiles' own default sizes, so a column is exactly as
+# wide as what lands in it.
+#
+# The frame is set rather than measured. A window opens at its hard-coded
+# content rect and only later gets its autosaved frame back — measured cold, a
+# take composes against a viewport that is about to change underneath it.
+# Anything larger than the screen is clamped to it.
+COLUMN=0
+
+frame=$("$mosaic" window.size width=${TOUR_WIDTH:-1920} height=${TOUR_HEIGHT:-1200})
+
+# The program is fed in on stdin and the JSON comes in on argv, so nothing here
+# is quoted twice. It used to be a `-c` string holding escaped quotes, which the
+# shell passed through as backslashes: Python died at parse time, every constant
+# below came out empty, and a take composed itself at the origin with the camera
+# never moving. Hence `set -u` above, and the check mode below.
+eval "$(python3 - "$frame" <<'PY'
+import json, sys
+
+view = json.loads(sys.argv[1])
+
+CARD = (420, 280)   # a 3:2 card, fitted by DroppedImage.tileSize()
+NOTE = (240, 160)
+RESULT = (380, 260)
+GAP = 40
+
+lower_h = max(NOTE[1], RESULT[1])
+column_w = max(CARD[0], NOTE[0] + GAP + RESULT[0])
+column_h = CARD[1] + GAP + lower_h
+top = -column_h / 2
+left = -column_w / 2
+lower_y = top + CARD[1] + GAP + lower_h / 2
+
+# How far apart the units sit. Wide on purpose — the glide between them is the
+# main thing the camera does, and columns packed shoulder to shoulder turn it
+# into a nudge — but the last shot bounds it: everything at once still has to
+# fit the viewport with room to spare. So the stride is derived from the frame
+# rather than picked, and a smaller screen simply gets a shorter sweep instead
+# of a cropped final image.
+LAST_COLUMN = 2         # must track the number of units the take actually lays down
+FINAL_ZOOM = 0.42       # comfortably clear of the 0.36 thumbnail floor
+strip_top = top - GAP - CARD[1]
+final_w = (view["width"] - 160) / FINAL_ZOOM - column_w
+stride = min(max(final_w / LAST_COLUMN, 700), 1400)
+
+out = {
+    "STRIDE": stride,
+    "VIEW_W": view["width"],
+    "VIEW_H": view["height"],
+    "COLUMN_W": column_w,
+    "COLUMN_H": column_h,
+    "CARD_W": CARD[0],
+    "CARD_H": CARD[1],
+    "GAP": GAP,
+    "CARD_DX": 0,
+    "CARD_DY": top + CARD[1] / 2,
+    "NOTE_DX": left + NOTE[0] / 2,
+    "NOTE_DY": lower_y,
+    "RESULT_DX": left + NOTE[0] + GAP + RESULT[0] / 2,
+    "RESULT_DY": lower_y,
+    "RESULT_HALF_W": RESULT[0] / 2,
+}
+for name, value in out.items():
+    print(f"{name}={value:.0f}")
+PY
+)"
+
+# `set -u` would catch an unset one at first use, deep inside a take. Catch the
+# lot here instead, before anything moves.
+for required in VIEW_W VIEW_H STRIDE COLUMN_W COLUMN_H CARD_H GAP \
+  CARD_DX CARD_DY NOTE_DX NOTE_DY RESULT_DX RESULT_DY RESULT_HALF_W; do
+  [[ -n "${(P)required:-}" ]] || { print -u2 "tour: $required did not compute"; exit 1 }
+done
+STRIDE=${TOUR_STRIDE:-$STRIDE}
+
+# The proposition shot's geometry, needed by the check mode as well as the take.
+PAIR_LEFT=$(( STRIDE + RESULT_DX - RESULT_HALF_W ))
+PAIR_RIGHT=$(( 2 * STRIDE + RESULT_DX + RESULT_HALF_W ))
+PAIR_MID=$(( (PAIR_LEFT + PAIR_RIGHT) / 2 ))
+STRIP_Y=$(( -COLUMN_H / 2 - GAP - CARD_H / 2 ))
+STRIP_TOP=$(( STRIP_Y - CARD_H / 2 - GAP ))
+
+# Fits a world rectangle to the viewport, filling it. A step is only worth
+# making if what it puts down can be read, so every framing is a fit rather
+# than a constant zoom. Two clamps —
+#   floor 0.36  never reach the thumbnail tier, where a terminal stops drawing
+#               altogether and a frame of blank agent tiles would argue the
+#               opposite of the point being made;
+#   ceiling 1.5 a lone column may be larger than life size, but not so large
+#               that the canvas stops reading as a canvas.
+fit_rect() { # x0 y0 x1 y1
+  eval "$(python3 -c "
+fit = min(($VIEW_W - 160) / ($3 - $1), ($VIEW_H - 140) / ($4 - $2))
+print(f'FRAME_X={($1 + $3) / 2:.0f}')
+print(f'FRAME_Y={($2 + $4) / 2:.0f}')
+print(f'FRAME_ZOOM={min(max(fit, 0.36), 1.5):.3f}')
+")"
+}
+
+# Every beat is stamped with its offset from the first one, so an edit can cut
+# on the camera moves without hunting for them in a scrub bar. Retiming a whole
+# clip is the wrong tool here — it would speed up the typing and the agents'
+# own output along with the camera, and those are the product's motion, meant
+# to run at human speed.
+typeset -F SECONDS
+beat() { printf '%7.2f  %s\n' $SECONDS "$1" }
+
+# All camera durations scale together, so the whole take can be paced from one
+# knob without touching the composition. The written durations are the slow end
+# of what reads well; the default takes them to about a third of that, which is
+# where the moves stop feeling like waiting. Below roughly 0.4s a move stops
+# reading as travel and starts reading as the cut the film is arguing against,
+# so that is the practical floor even though the hard one is lower.
+PACE=${TOUR_PACE:-0.35}
+
+camera() { # worldX worldY zoom [seconds]
+  local seconds=$(printf '%.2f' $(( ${4:-1.8} * PACE )))
+  (( seconds < 0.15 )) && seconds=0.15
+  beat "camera → $1,$2 @ $3 over ${seconds}s"
+  "$mosaic" camera.to x=$1 y=$2 zoom=$3 seconds=$seconds >/dev/null
+  sleep $(printf '%.2f' $(( 0.5 * PACE )))
+}
+
+frame_rect() { # x0 y0 x1 y1 [seconds]
+  fit_rect $1 $2 $3 $4
+  camera $FRAME_X $FRAME_Y $FRAME_ZOOM ${5:-2.2}
+}
+
+column_rect() { # first last  → the world rect spanning those columns
+  RECT=(
+    $(( $1 * STRIDE - COLUMN_W / 2 )) $(( -COLUMN_H / 2 ))
+    $(( $2 * STRIDE + COLUMN_W / 2 )) $(( COLUMN_H / 2 ))
+  )
+}
+
+frame_units() { # first last [seconds]
+  column_rect $1 $2
+  frame_rect $RECT[1] $RECT[2] $RECT[3] $RECT[4] ${3:-2.2}
+}
+
+# Every unit is made the same way, in two moves.
+#
+# `step` opens wide on the unit before this one plus the empty ground the new
+# one will occupy, so what lands next lands off to the right — placed into
+# space that was visibly there rather than dropped into the middle of the
+# frame. `close_in` then pushes in to fit it.
+#
+# The wide shot is always exactly two columns, never the whole board so far.
+# An establishing shot that grew with the take would be a postage stamp by the
+# last unit, and the push-in — the beat that says "now look at this" — would
+# flatten out along with it.
+step() { # index [seconds]
+  COLUMN=$1
+  frame_units $(( $1 - 1 )) $1 ${2:-2.8}
+}
+
+close_in() { # [seconds]
+  frame_units $COLUMN $COLUMN ${1:-2.2}
+}
+
+card() { # name [worldX worldY]
+  beat "card    $1"
+  "$mosaic" file.drop path="$cards/$1.png" \
+    worldX=${2:-$(( COLUMN * STRIDE + CARD_DX ))} worldY=${3:-$CARD_DY} >/dev/null
+  sleep 1.2
+}
+
+note() { # text [worldX worldY]
+  beat "note    $1"
+  "$mosaic" tile.create kind=note \
+    worldX=${2:-$(( COLUMN * STRIDE + NOTE_DX ))} worldY=${3:-$NOTE_DY} >/dev/null
+  sleep 0.8
+  "$mosaic" type text="$1" charactersPerSecond=13 >/dev/null
+  sleep 1.4
+}
+
+agent() { # name [submenu]
+  beat "agent   $1${2:+ (via submenu)}"
+  local where=(worldX=$(( COLUMN * STRIDE + RESULT_DX )) worldY=$RESULT_DY)
+  if [[ -n "${2:-}" ]]; then
+    "$mosaic" tile.create agent=$1 viaSubmenu=true $where >/dev/null
+  else
+    "$mosaic" tile.create agent=$1 $where >/dev/null
+  fi
+}
+
+# Waits on what the shell actually printed. A miss is not fatal — the take
+# carries on and shows whatever the tile really did.
+await() { # needle [seconds]
+  "$mosaic" wait.text text="$1" seconds=${2:-30} | grep -q '"found":true'
+}
+
+# Brings a freshly opened agent to the point where it will accept a prompt.
+#
+# Some agents ask to trust the folder on first run in it, and how long that
+# takes to appear depends on how long the agent takes to boot. Waiting on the
+# question alone means choosing between a short timeout that misses a slow one
+# — which is exactly how a take ended up recording Grok's unanswered dialog —
+# and a long one that stalls every take where the folder is already trusted.
+# So wait for the question *or* the prompt, whichever comes, and answer only
+# what was actually asked.
+ready() { # [seconds]
+  local matched
+  matched=$("$mosaic" wait.text texts='["trust","❯"]' seconds=${1:-45} \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin).get("matched", ""))')
+  if [[ "$matched" == "trust" ]]; then
+    sleep 1.2
+    "$mosaic" type text="y" charactersPerSecond=6 >/dev/null
+    "$mosaic" key name=return >/dev/null
+    await "❯" 30 || true
+  fi
+  sleep 1.5
+}
+
+prompt() {
+  beat "prompt  $1"
+  "$mosaic" type text="$1" charactersPerSecond=16 >/dev/null
+  sleep 0.8
+  "$mosaic" key name=return >/dev/null
+  beat "sent, waiting ${2:-12}s for an answer"
+  sleep "${2:-12}"
+}
+
+# Every number the take will use, computed the same way the take computes them,
+# with nothing touched. The one defence against arithmetic that parses and is
+# still wrong.
+if [[ -n "${TOUR_CHECK:-}" ]]; then
+  print "viewport ${VIEW_W}x${VIEW_H}    column ${COLUMN_W}x${COLUMN_H}    stride $STRIDE"
+  print "pace ${PACE}×    wide 2.8s → $(printf '%.2f' $(( 2.8 * PACE )))s    close-in 2.2s → $(printf '%.2f' $(( 2.2 * PACE )))s"
+  print ""
+  for index in 0 1 2; do
+    printf "U%d  card %5d,%4d   note %5d,%4d   result %5d,%4d\n" $index \
+      $(( index * STRIDE + CARD_DX )) $CARD_DY \
+      $(( index * STRIDE + NOTE_DX )) $NOTE_DY \
+      $(( index * STRIDE + RESULT_DX )) $RESULT_DY
+  done
+  printf "U3  card %5d,%4d   note %5d,%4d   (strip above the pair)\n" \
+    $(( PAIR_MID - 150 )) $STRIP_Y $(( PAIR_MID + 200 )) $STRIP_Y
+  print ""
+  for index in 0 1 2; do
+    column_rect $(( index - 1 )) $index
+    fit_rect $RECT[1] $RECT[2] $RECT[3] $RECT[4]
+    printf "U%d  wide     centre %5d,%4d  zoom %s" $index $FRAME_X $FRAME_Y $FRAME_ZOOM
+    column_rect $index $index
+    fit_rect $RECT[1] $RECT[2] $RECT[3] $RECT[4]
+    printf "   →  close  centre %5d,%4d  zoom %s\n" $FRAME_X $FRAME_Y $FRAME_ZOOM
+  done
+  fit_rect $PAIR_LEFT $STRIP_TOP $PAIR_RIGHT $(( COLUMN_H / 2 ))
+  printf "U3  hold     centre %5d,%4d  zoom %s   agent tile %.0fpt wide\n" \
+    $FRAME_X $FRAME_Y $FRAME_ZOOM $(( 380 * FRAME_ZOOM ))
+  fit_rect $(( -COLUMN_W / 2 )) $STRIP_TOP $PAIR_RIGHT $(( COLUMN_H / 2 ))
+  printf "    pull back centre %4d,%4d  zoom %s\n" $FRAME_X $FRAME_Y $FRAME_ZOOM
+  exit 0
+fi
+
+SECONDS=0
+print "· U0 — an image dropped in is a tile"
+step 0 1.4
+card "00 Drag and drop to make a tile"
+close_in
+note "Drop an image and it becomes a tile."
+
+print "· U1 — right-click opens an agent, already in this folder"
+step 1
+card "01 Agent"
+close_in
+note "Right-click opens an agent, already in this folder."
+agent claude
+ready
+prompt "List the tile kinds in MosaicCore in one line." 14
+
+print "· U2 — any of the three, one level down"
+step 2
+card "02 Agent submenu"
+close_in
+agent grok submenu
+ready
+sleep 3
+
+# The proposition shot.
+#
+# Its subject is the pair of agents, so the framing holds exactly those two and
+# nothing else — a third column would shrink both until neither could be read,
+# which is the one thing this unit cannot afford. Its card and note therefore
+# sit in a strip *above* the pair rather than marching one column further
+# right: read top to bottom it is still card, note, and the thing itself.
+#
+# It is also the one unit that opens wide and never pushes in. Every other step
+# earns its close-up; this one cannot take it. What this unit claims is that no
+# transition took place, so the framing is set before the card lands and then
+# nothing moves at all.
+print "· U3 — both are here, nothing to switch to"
+frame_rect $PAIR_LEFT $STRIP_TOP $PAIR_RIGHT $(( COLUMN_H / 2 )) 2.4
+card "03 no need to switch context" $(( PAIR_MID - 150 )) $STRIP_Y
+note "Both are here. Nothing to switch to." $(( PAIR_MID + 200 )) $STRIP_Y
+sleep 8
+
+print "· pull back — everything at once"
+frame_rect $(( -COLUMN_W / 2 )) $STRIP_TOP $PAIR_RIGHT $(( COLUMN_H / 2 )) 3.0
+sleep 3
+
+"$mosaic" canvas.tiles
+print "done"

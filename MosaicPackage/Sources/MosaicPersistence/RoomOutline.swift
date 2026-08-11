@@ -47,13 +47,22 @@ public struct FreeTileOutline: Equatable, Identifiable, Sendable {
 public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var id: UUID
   public var name: String
+  /// Project folder free tiles inherit — also what Room Settings edits.
+  public var directoryPath: String?
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
 
-  public init(id: UUID, name: String, workspaces: [WorkspaceOutline], freeTiles: [FreeTileOutline] = []) {
+  public init(
+    id: UUID,
+    name: String,
+    directoryPath: String? = nil,
+    workspaces: [WorkspaceOutline],
+    freeTiles: [FreeTileOutline] = []
+  ) {
     self.id = id
     self.name = name
+    self.directoryPath = directoryPath
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
@@ -354,6 +363,7 @@ extension RoomStore {
       RoomOutline(
         id: room.id,
         name: room.name,
+        directoryPath: room.directoryPath,
         workspaces: workspaces
           .filter { $0.roomID == room.id }
           .map { workspace in

@@ -56,6 +56,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// they are not reaped mid-flight by a later cull pass.
   private var departingHostViews: [CanvasNodeID: CanvasNodeHostView] = [:]
   private var isInteracting = false
+  private var cameraAnimation: Timer?
   private var spaceKeyDown = false
 
   /// Duration for snapshot-driven enter/exit/frame animations. Zero disables
@@ -269,7 +270,53 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     allowedTouchTypes = [.indirect]
+    registerForDraggedTypes(CanvasFileDrop.acceptedTypes)
     applyThemeColors()
+  }
+
+  // MARK: - Dropping images in from outside
+
+  public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    draggingUpdated(sender)
+  }
+
+  public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    guard CanvasFileDrop.canRead(sender.draggingPasteboard) else { return [] }
+    highlightRegion(under: sender.draggingLocation)
+    return .copy
+  }
+
+  public override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+    clearDropTarget()
+  }
+
+  public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    clearDropTarget()
+    let files = CanvasFileDrop.files(from: sender.draggingPasteboard)
+    guard !files.isEmpty else { return false }
+    dropFiles(files, atViewPoint: convert(sender.draggingLocation, from: nil))
+    return true
+  }
+
+  /// Split out so the drop can be driven without synthesising an AppKit drag.
+  func dropFiles(_ files: [DroppedFile], atViewPoint viewPoint: NSPoint) {
+    callbacks.filesDropped(files, transform.worldPoint(for: viewPoint))
+  }
+
+  private func highlightRegion(under windowPoint: NSPoint) {
+    let world = transform.worldPoint(for: convert(windowPoint, from: nil))
+    let target = snapshot.workspaces.region(
+      containing: CanvasRect(x: world.x, y: world.y, width: 1, height: 1)
+    )?.id
+    guard target != dropTargetRegionID else { return }
+    dropTargetRegionID = target
+    redrawRegions()
+  }
+
+  private func clearDropTarget() {
+    guard dropTargetRegionID != nil else { return }
+    dropTargetRegionID = nil
+    redrawRegions()
   }
 
   private func applyThemeColors() {
@@ -358,17 +405,153 @@ public final class InfiniteCanvasNSView: NSView {
     syncHostViews()
   }
 
+  /// Glides the camera instead of cutting to it.
+  ///
+  /// The same move a pan-and-zoom gesture produces, interpolated: nothing about
+  /// the scene changes, so this is purely how the canvas is being looked at.
+  /// `viewportSettled` fires once at the end, as it does when a gesture stops.
+  public func moveCamera(
+    to target: CanvasViewport,
+    duration: TimeInterval = 0.9,
+    completion: (@MainActor () -> Void)? = nil
+  ) {
+    cameraAnimation?.invalidate()
+    cameraAnimation = nil
+    let start = transform.viewport
+    let clamped = target.clamped()
+    guard duration > 0 else {
+      finishCameraMove(to: clamped, completion: completion)
+      return
+    }
+    let began = Date()
+    isInteracting = true
+    let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let progress = min(1, Date().timeIntervalSince(began) / duration)
+        // Ease in and out, so the move starts and lands softly.
+        let eased = progress < 0.5
+          ? 4 * progress * progress * progress
+          : 1 - pow(-2 * progress + 2, 3) / 2
+        let zoom = start.zoom * pow(clamped.zoom / start.zoom, eased)
+        let center = CanvasPoint(
+          x: start.center.x + (clamped.center.x - start.center.x) * eased,
+          y: start.center.y + (clamped.center.y - start.center.y) * eased
+        )
+        self.transform.viewport = CanvasViewport(center: center, zoom: zoom).clamped()
+        self.snapshot.viewport = self.transform.viewport
+        self.redrawBackground()
+        self.redrawRegions()
+        self.syncHostViews()
+        self.onSceneUpdated?(self.snapshot)
+        if progress >= 1 {
+          self.cameraAnimation?.invalidate()
+          self.cameraAnimation = nil
+          self.finishCameraMove(to: clamped, completion: completion)
+        }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    cameraAnimation = timer
+  }
+
+  private func finishCameraMove(
+    to viewport: CanvasViewport,
+    completion: (@MainActor () -> Void)?
+  ) {
+    isInteracting = false
+    transform.viewport = viewport
+    snapshot.viewport = viewport
+    redrawBackground()
+    redrawRegions()
+    syncHostViews()
+    onSceneUpdated?(snapshot)
+    callbacks.viewportSettled(viewport)
+    completion?()
+  }
+
+  public var cameraViewport: CanvasViewport { transform.viewport }
+
+  /// Where a point on the canvas currently sits on screen. A script composes in
+  /// world coordinates — a layout of the canvas outlives any one framing — and
+  /// converts here at the moment it acts.
+  public func viewPoint(forWorld world: CanvasPoint) -> CGPoint {
+    transform.viewPoint(for: world)
+  }
+
+  /// What a terminal or agent tile is showing, when it has a live shell and is
+  /// rendered. `nil` covers every other case — off screen, thumbnail tier, not
+  /// a terminal, shell not started — so a caller waiting on output keeps
+  /// waiting instead of reading an answer into an empty string.
+  public func terminalText(for id: CanvasNodeID) -> String? {
+    hostViews[id]?.terminalText
+  }
+
+  /// What the canvas currently believes it is showing — the local snapshot the
+  /// store's updates are merged into.
+  var snapshotForTesting: CanvasSceneSnapshot { snapshot }
+
+  /// Drives the drag state without synthesising a mouse-down, so the merge
+  /// rules can be tested without depending on tile geometry.
+  func beginDragForTesting(_ ids: Set<CanvasNodeID>) {
+    dragNodeIDs = ids
+  }
+
+  func moveDragForTesting(byWorldDelta delta: CanvasPoint) {
+    for index in snapshot.nodes.indices where dragNodeIDs.contains(snapshot.nodes[index].id) {
+      snapshot.nodes[index].frame.origin.x += delta.x
+      snapshot.nodes[index].frame.origin.y += delta.y
+    }
+    rebuildSpatialIndex()
+    syncHostViews()
+  }
+
+  /// Incoming tiles, with the frames of the ones being dragged or resized kept
+  /// as the canvas has them.
+  private func adoptingHeldGeometry(from nodes: [CanvasNode]) -> [CanvasNode] {
+    var held = dragNodeIDs
+    if let resizeNodeID { held.insert(resizeNodeID) }
+    guard !held.isEmpty else { return nodes }
+    let local = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) })
+    return nodes.map { node in
+      guard held.contains(node.id), let frame = local[node.id] else { return node }
+      var node = node
+      node.frame = frame
+      return node
+    }
+  }
+
+  /// The same for a region being dragged or resized.
+  private func adoptingHeldGeometry(
+    from regions: [CanvasWorkspaceRegion]
+  ) -> [CanvasWorkspaceRegion] {
+    guard let regionDragID else { return regions }
+    let local = Dictionary(uniqueKeysWithValues: snapshot.workspaces.map { ($0.id, $0.frame) })
+    return regions.map { region in
+      guard region.id == regionDragID, let frame = local[region.id] else { return region }
+      var region = region
+      region.frame = frame
+      return region
+    }
+  }
+
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
-    // Mid-gesture the canvas owns the geometry: the store is one step behind
-    // until the drag ends, so taking its copy would snap whatever is being
-    // dragged back to where it started.
+    // Mid-gesture the canvas owns the geometry of whatever is under the
+    // pointer: the store is one step behind until the drag ends, so taking its
+    // copy would snap that back to where it started. Everything *else* is still
+    // adopted — a tile created while a drag is somehow live must still appear.
+    let incomingNodes = adoptingHeldGeometry(from: snapshot.nodes)
+    let incomingRegions = adoptingHeldGeometry(from: snapshot.workspaces)
+    // Whether *any* geometry gesture is live, which is a coarser question than
+    // which ids are held: it gates the structure diff below, and a marquee that
+    // creates no diff at all still must not animate one.
     let isDraggingGeometry =
       !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
       || marqueeStartWorldPoint != nil
     let selectionChanged = snapshot.selection != self.snapshot.selection
-    let nodesChanged = !isDraggingGeometry && snapshot.nodes != self.snapshot.nodes
+    let nodesChanged = incomingNodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
-    let regionsChanged = !isDraggingGeometry && snapshot.workspaces != self.snapshot.workspaces
+    let regionsChanged = incomingRegions != self.snapshot.workspaces
     let maximizedChanged =
       snapshot.maximizedNodeID != self.snapshot.maximizedNodeID
       || snapshot.maximizedRegionID != self.snapshot.maximizedRegionID
@@ -394,10 +577,8 @@ public final class InfiniteCanvasNSView: NSView {
       canvasPreview.image = captureCanvasImage()
     }
 
-    if !isDraggingGeometry {
-      self.snapshot.nodes = snapshot.nodes
-      self.snapshot.workspaces = snapshot.workspaces
-    }
+    self.snapshot.nodes = incomingNodes
+    self.snapshot.workspaces = incomingRegions
     self.snapshot.selection = snapshot.selection
     self.snapshot.focusedNodeID = snapshot.focusedNodeID
     self.snapshot.maximizedNodeID = snapshot.maximizedNodeID

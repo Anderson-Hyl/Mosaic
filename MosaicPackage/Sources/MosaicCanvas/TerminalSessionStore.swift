@@ -123,9 +123,22 @@ public final class TerminalSessionStore {
   private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
+  /// Rewrites Shift+Enter for every live session. SwiftTerm cannot be
+  /// subclassed for `keyDown`/`doCommand` from outside its module (`public`
+  /// overrides, not `open`), so a local event monitor is the seam.
+  private var shiftEnterMonitor: Any?
 
   public init(configuration: Configuration = Configuration()) {
     self.configuration = configuration
+    installShiftEnterMonitor()
+  }
+
+  deinit {
+    MainActor.assumeIsolated {
+      if let shiftEnterMonitor {
+        NSEvent.removeMonitor(shiftEnterMonitor)
+      }
+    }
   }
 
   /// Terminal views that currently have a running session.
@@ -151,11 +164,15 @@ public final class TerminalSessionStore {
   ///   out once and then visibly reflow.
   /// - Parameter workingDirectory: folder for this specific shell, overriding
   ///   the store default. Comes from the workspace region containing the tile.
+  /// - Parameter startupCommand: typed into the new shell as if the user had
+  ///   entered it — how an agent tile enters its agent. Ignored for a session
+  ///   that is already running.
   @discardableResult
   public func session(
     for id: CanvasNodeID,
     initialSize: CGSize = CGSize(width: 400, height: 240),
     workingDirectory: String? = nil,
+    startupCommand: String? = nil,
     startingIfNeeded delegate: (any LocalProcessTerminalViewDelegate)?
   ) -> LocalProcessTerminalView {
     if let existing = sessions[id] {
@@ -177,6 +194,10 @@ public final class TerminalSessionStore {
       execName: nil,
       currentDirectory: directory
     )
+    if let startupCommand, !startupCommand.isEmpty {
+      // The tty buffers it until the shell reads, so it survives dotfile startup.
+      view.send(txt: startupCommand + "\n")
+    }
     return view
   }
 
@@ -340,5 +361,40 @@ public final class TerminalSessionStore {
     }
     let slice = data.subdata(in: start..<data.count)
     return (String(data: slice, encoding: .utf8) ?? "", true)
+  }
+
+  // MARK: - Shift+Enter
+
+  private func installShiftEnterMonitor() {
+    guard shiftEnterMonitor == nil else { return }
+    // Local monitors run on the main thread. Avoid MainActor.assumeIsolated
+    // around the NSEvent return — NSEvent is not Sendable.
+    shiftEnterMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+      [weak self] event in
+      guard let self else { return event }
+      return self.rewriteShiftEnterIfNeeded(event)
+    }
+  }
+
+  /// When a Mosaic terminal is first responder and the user presses
+  /// Shift+Enter, send the Kitty CSI-u sequence agents expect for newline and
+  /// swallow the event so SwiftTerm does not also emit plain CR.
+  private func rewriteShiftEnterIfNeeded(_ event: NSEvent) -> NSEvent? {
+    guard TerminalKeyEncoding.shouldRewriteAsShiftEnter(
+      keyCode: event.keyCode,
+      modifierFlags: event.modifierFlags
+    ) else { return event }
+
+    guard let terminal = focusedSessionTerminal() else { return event }
+
+    terminal.send(txt: TerminalKeyEncoding.shiftEnter)
+    return nil
+  }
+
+  private func focusedSessionTerminal() -> LocalProcessTerminalView? {
+    guard let responder = NSApp.keyWindow?.firstResponder as? LocalProcessTerminalView
+    else { return nil }
+    guard sessions.values.contains(where: { $0 === responder }) else { return nil }
+    return responder
   }
 }

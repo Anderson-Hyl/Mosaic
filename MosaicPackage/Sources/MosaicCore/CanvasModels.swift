@@ -17,11 +17,61 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   case terminal
   case web
   case agent
+  case image
+  case code
   /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
   /// owns the window, only a picture of it. See
   /// `Documentation/Mosaic · Window Stream Investigation.md`.
   case windowStream
   case placeholder
+}
+
+/// A file on its way onto the canvas, already resolved to a tile kind — and for
+/// images to their natural size — so the feature layer never opens anything.
+///
+/// The tile references the file where it lies; nothing is copied into the app.
+public struct DroppedFile: Equatable, Sendable {
+  public var path: String
+  public var title: String
+  public var kind: CanvasNodeKind
+  /// Images only: what the tile's proportions are derived from.
+  public var pixelSize: CanvasSize?
+
+  public init(path: String, title: String, kind: CanvasNodeKind, pixelSize: CanvasSize? = nil) {
+    self.path = path
+    self.title = title
+    self.kind = kind
+    self.pixelSize = pixelSize
+  }
+
+  public static func image(path: String, title: String, pixelSize: CanvasSize) -> Self {
+    Self(path: path, title: title, kind: .image, pixelSize: pixelSize)
+  }
+
+  public static func code(path: String, title: String) -> Self {
+    Self(path: path, title: title, kind: .code)
+  }
+
+  /// The frame this tile takes on the canvas. An image keeps its own
+  /// proportions, scaled to sit comfortably in view rather than at whatever a
+  /// camera produced; anything else takes a readable default.
+  ///
+  /// A very thin image is widened to stay grabbable — the tile is a frame and
+  /// the image letterboxes inside it, so that never distorts anything.
+  public func tileSize(
+    fittingInto bounds: CanvasSize = CanvasSize(width: 420, height: 320),
+    minimum: Double = 140
+  ) -> CanvasSize {
+    guard let pixelSize, pixelSize.width > 0, pixelSize.height > 0 else { return bounds }
+    let scale = min(
+      bounds.width / pixelSize.width,
+      bounds.height / pixelSize.height
+    )
+    return CanvasSize(
+      width: min(bounds.width, max(minimum, pixelSize.width * scale)),
+      height: min(bounds.height, max(minimum, pixelSize.height * scale))
+    )
+  }
 }
 
 public enum NodeRenderTier: Equatable, Sendable {
@@ -66,6 +116,11 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.frame = frame
     self.content = content
     self.shortcutDigit = shortcutDigit
+  }
+
+  public var agentTool: AgentTool? {
+    guard kind == .agent else { return nil }
+    return AgentTool(rawValue: content)
   }
 }
 

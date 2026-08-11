@@ -37,7 +37,7 @@ targets:
     info:
       path: Mosaic/Info.plist
       properties:
-        CFBundleDisplayName: Mosaic
+        CFBundleDisplayName: $(MOSAIC_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
@@ -49,11 +49,18 @@ targets:
           Mosaic shows a window you choose inside a tile on your canvas.
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
       configs:
+        # A debug build is a separate application from the installed one, not a
+        # newer copy of it: different identifier, different name in the Dock,
+        # and a different folder under Application Support. It erases its
+        # database on a schema change and opens a socket that lets a script
+        # delete and recreate its rooms, none of which may be able to reach the
+        # copy in /Applications that is being used for real.
         Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic.debug
+          MOSAIC_DISPLAY_NAME: Mosaic Debug
           CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Debug.entitlements
           CODE_SIGN_STYLE: Automatic
           DEVELOPMENT_TEAM: J24ZKG6Q2X
@@ -61,6 +68,8 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: -Onone
           ONLY_ACTIVE_ARCH: YES
         Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic
+          MOSAIC_DISPLAY_NAME: Mosaic
           CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Release.entitlements
           CODE_SIGN_STYLE: Automatic
           DEVELOPMENT_TEAM: J24ZKG6Q2X
@@ -71,6 +80,8 @@ targets:
         product: MosaicFeatures
       - package: MosaicPackage
         product: MosaicPersistence
+      - package: MosaicPackage
+        product: MosaicControl
 schemes:
   Mosaic:
     build:

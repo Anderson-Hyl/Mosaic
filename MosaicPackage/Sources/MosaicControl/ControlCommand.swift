@@ -1,0 +1,305 @@
+import AppKit
+import Foundation
+import MosaicCanvas
+import MosaicCore
+
+/// The scripted surface. Every command is an interaction, not a mutation:
+/// `tile.create` opens the real menu and picks a row, `file.drop` runs the
+/// canvas's own drop handlers, `type` puts characters through the responder
+/// chain. What a script does is what a hand could have done.
+@MainActor
+public enum ControlCommand {
+  public static func run(_ request: Data) -> Data {
+    guard
+      let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
+      let name = object["command"] as? String
+    else {
+      return reply(["ok": false, "error": "malformed request"])
+    }
+    let arguments = object["arguments"] as? [String: Any] ?? [:]
+    do {
+      return reply(try perform(name, arguments))
+    } catch {
+      return reply(["ok": false, "error": String(describing: error)])
+    }
+  }
+
+  private static func perform(
+    _ name: String,
+    _ arguments: [String: Any]
+  ) throws -> [String: Any] {
+    func double(_ key: String, _ fallback: Double? = nil) throws -> Double {
+      if let value = arguments[key] as? Double { return value }
+      if let value = arguments[key] as? Int { return Double(value) }
+      if let fallback { return fallback }
+      throw Failure.missing(key)
+    }
+    func string(_ key: String, _ fallback: String? = nil) throws -> String {
+      if let value = arguments[key] as? String { return value }
+      if let fallback { return fallback }
+      throw Failure.missing(key)
+    }
+    /// Where to act, in the canvas view. `worldX`/`worldY` say it in world
+    /// coordinates instead: a composition is a layout of the canvas, and it
+    /// should not have to be restated every time the camera moves.
+    func point(_ xKey: String = "x", _ yKey: String = "y") throws -> (x: Double, y: Double) {
+      let worldX = "world" + xKey.prefix(1).uppercased() + xKey.dropFirst()
+      let worldY = "world" + yKey.prefix(1).uppercased() + yKey.dropFirst()
+      guard arguments[worldX] != nil || arguments[worldY] != nil else {
+        return (try double(xKey), try double(yKey))
+      }
+      let view = try UIDriver.canvas().viewPoint(
+        forWorld: CanvasPoint(x: try double(worldX, 0), y: try double(worldY, 0))
+      )
+      return (view.x, view.y)
+    }
+
+    switch name {
+    case "ping":
+      return ["ok": true, "app": "Mosaic"]
+
+    case "canvas.info":
+      let canvas = try UIDriver.canvas()
+      return [
+        "ok": true,
+        "width": canvas.bounds.width,
+        "height": canvas.bounds.height,
+        "menuLevels": UIDriver.openMenuLevels,
+      ]
+
+    // A take is composed against a frame, so the frame has to be a known size
+    // and the same one every time. Clamped to the screen it is on, and centred
+    // there, so the same script gives the same picture on a different machine.
+    case "window.size":
+      guard let window = UIDriver.window else { throw UIDriver.Failure.noWindow }
+      let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+      let width = min(try double("width", visible.width), visible.width)
+      let height = min(try double("height", visible.height), visible.height)
+      window.setFrame(
+        NSRect(
+          x: visible.midX - width / 2,
+          y: visible.midY - height / 2,
+          width: width,
+          height: height
+        ),
+        display: true,
+        animate: false
+      )
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+      let sized = try UIDriver.canvas()
+      return [
+        "ok": true,
+        "width": sized.bounds.width,
+        "height": sized.bounds.height,
+        "screenWidth": visible.width,
+        "screenHeight": visible.height,
+      ]
+
+    // What actually landed, in world coordinates — the only way a script can
+    // check its own composition instead of trusting the numbers it sent.
+    case "canvas.tiles":
+      let snapshot = try UIDriver.canvas().currentSnapshot
+      return [
+        "ok": true,
+        "tiles": snapshot.nodes.map { node in
+          [
+            "id": node.id.rawValue.uuidString,
+            "kind": node.kind.rawValue,
+            "title": node.title,
+            "x": node.frame.midX,
+            "y": node.frame.midY,
+            "width": node.frame.width,
+            "height": node.frame.height,
+            "focused": node.id == snapshot.focusedNodeID,
+          ] as [String: Any]
+        },
+      ]
+
+    case "tile.text":
+      guard let node = try UIDriver.tile(matching: arguments["title"] as? String) else {
+        throw Failure.noTile
+      }
+      return [
+        "ok": true,
+        "title": node.title,
+        "text": try UIDriver.terminalText(of: node) ?? "",
+      ]
+
+    // Waiting on what the shell printed rather than on a guessed sleep.
+    //
+    // Several needles can be waited on at once, and the reply says which one
+    // arrived. Waiting for one thing at a time forces a choice between a short
+    // timeout that misses a slow agent and a long one that stalls the take
+    // whenever the thing never comes — "the trust prompt, or else the shell
+    // prompt" has neither problem.
+    //
+    // A timeout is not an error: a take should carry on and show whatever the
+    // tile actually did, so the caller reads `found`.
+    case "wait.text":
+      var needles = arguments["texts"] as? [String] ?? []
+      if needles.isEmpty { needles = [try string("text")] }
+      let deadline = Date(timeIntervalSinceNow: try double("seconds", 30))
+      let title = arguments["title"] as? String
+      while Date() < deadline {
+        if let node = try UIDriver.tile(matching: title),
+          let text = try UIDriver.terminalText(of: node),
+          let matched = needles.first(where: {
+            text.range(of: $0, options: .caseInsensitive) != nil
+          })
+        {
+          return ["ok": true, "found": true, "matched": matched]
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+      }
+      return ["ok": true, "found": false, "matched": ""]
+
+    // The camera is how the canvas is looked at, never what it holds: a glide
+    // between steps is the same move a pan-and-zoom gesture makes.
+    case "camera.to":
+      let canvas = try UIDriver.canvas()
+      let current = canvas.cameraViewport
+      let target = CanvasViewport(
+        center: CanvasPoint(
+          x: try double("x", current.center.x),
+          y: try double("y", current.center.y)
+        ),
+        zoom: try double("zoom", current.zoom)
+      )
+      let seconds = try double("seconds", 0.9)
+      canvas.moveCamera(to: target, duration: seconds)
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds + 0.1))
+      return ["ok": true, "zoom": canvas.cameraViewport.zoom]
+
+    case "camera.info":
+      let viewport = try UIDriver.canvas().cameraViewport
+      return [
+        "ok": true,
+        "x": viewport.center.x,
+        "y": viewport.center.y,
+        "zoom": viewport.zoom,
+      ]
+
+    case "click":
+      let at = try point()
+      try UIDriver.click(
+        x: at.x,
+        y: at.y,
+        right: arguments["right"] as? Bool ?? false,
+        modifiers: flags(arguments["modifiers"] as? String)
+      )
+      return ["ok": true]
+
+    case "drag":
+      try UIDriver.drag(
+        from: try point("fromX", "fromY"),
+        to: try point("toX", "toY"),
+        steps: arguments["steps"] as? Int ?? 12,
+        modifiers: flags(arguments["modifiers"] as? String)
+      )
+      return ["ok": true]
+
+    case "scroll":
+      let at = try point()
+      try UIDriver.scroll(
+        x: at.x,
+        y: at.y,
+        deltaY: try double("deltaY"),
+        modifiers: flags(arguments["modifiers"] as? String)
+      )
+      return ["ok": true]
+
+    case "menu.open":
+      let at = try point()
+      try UIDriver.click(x: at.x, y: at.y, right: true)
+      return ["ok": true, "levels": UIDriver.openMenuLevels]
+
+    case "menu.hover":
+      try UIDriver.menuHover(try string("id"))
+      return ["ok": true, "levels": UIDriver.openMenuLevels]
+
+    case "menu.select":
+      try UIDriver.menuSelect(try string("id"))
+      return ["ok": true]
+
+    case "menu.back":
+      try UIDriver.menuBack()
+      return ["ok": true, "levels": UIDriver.openMenuLevels]
+
+    // Opens the create menu where the tile should go, then picks its row —
+    // the same two gestures a person makes.
+    case "tile.create":
+      let at = try point()
+      try UIDriver.click(x: at.x, y: at.y, right: true)
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: try double("dwell", 0.45)))
+      if let agent = arguments["agent"] as? String {
+        if arguments["viaSubmenu"] as? Bool ?? false {
+          try UIDriver.menuHover("mosaic.agent")
+          RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        }
+        try UIDriver.menuSelect("mosaic.agent.\(agent)")
+      } else {
+        try UIDriver.menuSelect(try string("kind"))
+      }
+      return ["ok": true]
+
+    case "file.drop":
+      var paths = arguments["paths"] as? [String] ?? []
+      if paths.isEmpty { paths = [try string("path")] }
+      let at = try point()
+      try UIDriver.dropFiles(paths, x: at.x, y: at.y)
+      return ["ok": true, "count": paths.count]
+
+    case "type":
+      try UIDriver.type(
+        try string("text"),
+        charactersPerSecond: try double("charactersPerSecond", 14)
+      )
+      return ["ok": true]
+
+    case "key":
+      try UIDriver.key(try string("name"), modifiers: flags(arguments["modifiers"] as? String))
+      return ["ok": true]
+
+    case "wait":
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: try double("seconds", 0.5)))
+      return ["ok": true]
+
+    default:
+      throw Failure.unknown(name)
+    }
+  }
+
+  private static func flags(_ text: String?) -> NSEvent.ModifierFlags {
+    guard let text else { return [] }
+    var flags: NSEvent.ModifierFlags = []
+    for part in text.split(separator: "+") {
+      switch part.lowercased() {
+      case "cmd", "command": flags.insert(.command)
+      case "shift": flags.insert(.shift)
+      case "opt", "option", "alt": flags.insert(.option)
+      case "ctrl", "control": flags.insert(.control)
+      default: break
+      }
+    }
+    return flags
+  }
+
+  private static func reply(_ payload: [String: Any]) -> Data {
+    (try? JSONSerialization.data(withJSONObject: payload))
+      ?? Data(#"{"ok":false,"error":"unencodable reply"}"#.utf8)
+  }
+
+  enum Failure: Error, CustomStringConvertible {
+    case missing(String)
+    case unknown(String)
+    case noTile
+
+    var description: String {
+      switch self {
+      case let .missing(key): "missing argument: \(key)"
+      case let .unknown(name): "unknown command: \(name)"
+      case .noTile: "no tile matches"
+      }
+    }
+  }
+}

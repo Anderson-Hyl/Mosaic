@@ -1,8 +1,12 @@
 import AppKit
+import MosaicControl
 
 @MainActor
 final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   private var windowController: MosaicWindowController?
+  #if DEBUG
+    private var control: ControlServer?
+  #endif
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let windowController = MosaicWindowController()
@@ -11,6 +15,15 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     NSApp.activate()
     #if DEBUG
       synthesizeRightClickIfRequested()
+      let control = ControlServer()
+      control.start()
+      self.control = control
+    #endif
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    #if DEBUG
+      control?.stop()
     #endif
   }
 

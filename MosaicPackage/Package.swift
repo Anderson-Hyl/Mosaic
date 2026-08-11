@@ -10,10 +10,15 @@ let package = Package(
   products: [
     .library(name: "MosaicCanvas", targets: ["MosaicCanvas"]),
     .library(name: "MosaicComponents", targets: ["MosaicComponents"]),
+    .library(name: "MosaicControl", targets: ["MosaicControl"]),
     .library(name: "MosaicCore", targets: ["MosaicCore"]),
     .library(name: "MosaicFeatures", targets: ["MosaicFeatures"]),
     .library(name: "MosaicMCP", targets: ["MosaicMCP"]),
     .library(name: "MosaicPersistence", targets: ["MosaicPersistence"]),
+    // Two surfaces, deliberately: `mosaic` drives the *UI* over the Debug
+    // control socket — what a hand could have done — while `mosaic-mcp` is the
+    // stdio shim onto the in-process semantic MCP server an agent talks to.
+    .executable(name: "mosaic", targets: ["mosaic"]),
     .executable(name: "mosaic-mcp", targets: ["MosaicMCPShim"]),
   ],
   dependencies: [
@@ -53,6 +58,15 @@ let package = Package(
         "MosaicCore",
       ]
     ),
+    .target(
+      name: "MosaicControl",
+      dependencies: [
+        "MosaicCanvas",
+        "MosaicComponents",
+        "MosaicCore",
+      ]
+    ),
+    .target(name: "MosaicControlClient", dependencies: ["MosaicCore"]),
     .target(name: "MosaicCore"),
     .target(
       name: "MosaicFeatures",
@@ -68,7 +82,8 @@ let package = Package(
         ),
       ]
     ),
-    .target(name: "MosaicMCP"),
+    .target(name: "MosaicMCP", dependencies: ["MosaicCore"]),
+    .executableTarget(name: "mosaic", dependencies: ["MosaicControlClient"]),
     .executableTarget(
       name: "MosaicMCPShim",
       dependencies: ["MosaicMCP"]
@@ -96,6 +111,15 @@ let package = Package(
     .testTarget(
       name: "MosaicComponentsTests",
       dependencies: [
+        "MosaicComponents",
+        "MosaicCore",
+      ]
+    ),
+    .testTarget(
+      name: "MosaicControlTests",
+      dependencies: [
+        "MosaicControl",
+        "MosaicCanvas",
         "MosaicComponents",
         "MosaicCore",
       ]

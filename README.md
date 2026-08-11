@@ -36,8 +36,10 @@ The code is split along the current architecture boundaries:
   - `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
   - `MosaicCore`: dependency-free domain types
-  - `MosaicMCP`: dependency-free MCP protocol core and Unix-socket listener
+  - `MosaicMCP`: MCP protocol core and Unix-socket listener
   - `MosaicMCPShim`: the `mosaic-mcp` stdio executable agents connect through
+  - `MosaicControl`: DEBUG-only UI driver — real events through the real window
+  - `MosaicControlClient` / `mosaic`: the CLI that talks to that driver
 
 ### Screen Recording
 
@@ -49,15 +51,16 @@ to the front, but it does not click or type into it. Why it stops there is in
 [`Documentation/Mosaic · Window Stream Investigation.md`](./Documentation/Mosaic%20%C2%B7%20Window%20Stream%20Investigation.md).
 
 ```sh
-tccutil reset ScreenCapture com.stareraadaspace.mosaic   # start the grant over
+tccutil reset ScreenCapture com.stareraadaspace.mosaic         # release build
+tccutil reset ScreenCapture com.stareraadaspace.mosaic.debug   # debug build
 ```
 
 ## Agent integration (MCP)
 
 The running app hosts an MCP server on a Unix socket
-(`~/Library/Application Support/Mosaic/mcp.sock`, override with
-`MOSAIC_MCP_SOCKET`). Agents speak ordinary stdio MCP to the bundled shim,
-which proxies to the app:
+(`~/Library/Application Support/Mosaic/mcp.sock` — `Mosaic Debug/` for a Debug
+build, override with `MOSAIC_MCP_SOCKET`). Agents speak ordinary stdio MCP to
+the bundled shim, which proxies to the app:
 
 ```sh
 swift build --package-path MosaicPackage
@@ -137,6 +140,29 @@ Every mutation flows through the same `AppFeature` reducer as user edits —
 the app stays the single writer, changes appear on screen immediately, and
 ⌘Z steps back over agent edits like any other.
 
+### Driving the UI (Debug only)
+
+The MCP surface above is *semantic*: an agent says "create a tile", and the
+command goes through the same reducer a menu click would. That is the right
+surface for doing work, and the wrong one for proving the UI works — it never
+opens a menu, never highlights a drop target, never moves a caret.
+
+So a Debug build also opens a second, separate socket
+(`~/Library/Application Support/Mosaic Debug/control.sock`) with a driver that
+does only interactions: click, drag with intermediate frames, scroll, walk a
+context menu's levels, type through the responder chain, and run the canvas's
+real dragging destination. What a script does through it is what a hand could
+have done.
+
+```sh
+swift build --package-path MosaicPackage --product mosaic
+MosaicPackage/.build/debug/mosaic ping
+```
+
+Never exposed to agents as tools. A coordinate script is the wrong contract for
+an agent — it breaks whenever the UI moves, and it bypasses the single-writer
+path that makes ⌘Z work.
+
 ### Product tour (`Scripts/tour`)
 
 The argument the product is built on, in four acts: you group by *what you are
@@ -181,6 +207,21 @@ seconds of handles at each end. Chapter mode builds the required tiles and
 order itself — it does not depend on a prior `--keep` run. `--smoke` restores
 the original room and avoids disposable work where the surface allows (rooms
 themselves cannot be deleted today).
+
+### Tour cards (`Scripts/tour-cards`)
+
+The other kind of take: a composed frame built out of `Design/Tour Cards`,
+driven through the control socket rather than the MCP surface, so every step is
+a real interaction. Needs a Debug build and an empty canvas.
+
+```sh
+Scripts/tour-room                # a clean room to record in
+TOUR_CHECK=1 Scripts/tour-cards  # report every position and framing, act on nothing
+Scripts/tour-cards               # the take
+```
+
+Run the check before every take: a take is expensive to redo, and the geometry
+is easy to get wrong in a way that still parses.
 
 ### Agent product tour (`Scripts/demo-terminal-codex`)
 
@@ -243,3 +284,4 @@ file changed. Both scripts target the same fixed DerivedData path
 4. `Mosaic · Architecture & Data Model.md`
 5. `Mosaic · Decisions & Open Questions.md`
 6. `Mosaic · Telegram Component Reference.md`
+7. `Mosaic · Product Tour.md`

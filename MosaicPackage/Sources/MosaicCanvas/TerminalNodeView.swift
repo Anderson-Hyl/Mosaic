@@ -44,6 +44,8 @@ final class TerminalNodeView: NSView {
   /// Folder this tile's shell should open in, resolved from the workspace
   /// region containing it. Nil means free, so the store's default is used.
   var workingDirectory: ((CanvasNodeID) -> String?)?
+  /// Command a fresh shell is entered into — the agent an agent tile runs.
+  private var startupCommand: String?
   /// Deferred-attach intent, resolved in `layout()` once the tile has a size.
   private var wantsTerminal = false
   /// Only the focused tile may launch a shell; merely showing one must not.
@@ -173,6 +175,7 @@ final class TerminalNodeView: NSView {
     self.theme = theme
     self.isSelected = isSelected
     self.isMaximized = isMaximized
+    self.startupCommand = node.agentTool?.command
 
     titleLabel.stringValue = node.title
     settingsButton.isHidden = tier == .thumbnail
@@ -249,12 +252,13 @@ final class TerminalNodeView: NSView {
   /// Placeholder copy, which doubles as the affordance for starting a shell.
   private func updateStatusText() {
     // TODO: localize once a String Catalog is in place.
+    let subject = startupCommand ?? "shell"
     if let lastExitCode {
-      statusLabel.stringValue = "shell exited (\(lastExitCode)) · click to restart"
+      statusLabel.stringValue = "\(subject) exited (\(lastExitCode)) · click to restart"
     } else if shellDidExit {
-      statusLabel.stringValue = "shell exited · click to restart"
+      statusLabel.stringValue = "\(subject) exited · click to restart"
     } else {
-      statusLabel.stringValue = "shell · click to start"
+      statusLabel.stringValue = "\(subject) · click to start"
     }
   }
 
@@ -270,6 +274,14 @@ final class TerminalNodeView: NSView {
     updateStatusText()
     applyColors()
     beginEditing()
+  }
+
+  /// What the shell is showing right now. A scripted tour has to wait for a
+  /// prompt rather than guess at a sleep, and this is the only thing on screen
+  /// that says whether the agent is ready or still starting up.
+  var terminalText: String? {
+    guard let terminal = attachedTerminal?.getTerminal() else { return nil }
+    return String(decoding: terminal.getBufferAsData(), as: UTF8.self)
   }
 
   /// Splits the tile between the shell and the canvas.
@@ -380,6 +392,7 @@ final class TerminalNodeView: NSView {
         for: nodeID,
         initialSize: target.size,
         workingDirectory: workingDirectory?(nodeID),
+        startupCommand: startupCommand,
         startingIfNeeded: self
       )
     } else {

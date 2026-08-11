@@ -7,6 +7,66 @@
 
 ---
 
+## Branch merge (Claude Code, 2026-08-11) · two agent surfaces, one product
+
+`main` and `origin/main` had diverged from `34ad667` by 13 and 10 commits, with
+22 files changed on both sides. The two lines had each grown their own way for
+an agent to drive the app, and the merge is the decision about which is which.
+
+**They are two layers, not two candidates.**
+
+- `MosaicAgentServer` (`mosaic_*`, in-process socket + `mosaic-mcp` shim) is the
+  **semantic** surface. An agent says what it wants; the command goes through
+  `AppFeature` like a user edit. This is route A, unchanged — see the MCP
+  decision note.
+- `MosaicControl` (`UIDriver` + `ControlServer`, DEBUG only, `mosaic` CLI) is
+  the **interaction** surface: real events through the real window. It opens
+  the actual context menu, runs the canvas's own dragging destination, types
+  through the responder chain. This is what proves the UI works, and it is the
+  general form of the two `#if DEBUG` demo tools the tour was already using.
+
+**Dropped from the remote line:** `MosaicMCP/Server.swift`, `ToolCatalog.swift`
+and `Sources/mosaic-mcp/` — the shell that exposed `click` / `drag` /
+`type_text` to agents *as MCP tools*. A coordinate script is the wrong contract
+for an agent (it breaks when the UI moves, and it bypasses the single-writer
+path that makes ⌘Z work), and it was also the source of the `mosaic-mcp`
+product-name collision. `mosaic-mcp` remains local's shim.
+
+**Taken from the remote line:** image and code tiles, canvas file drop, the
+agent submenu (`AgentTool`: Claude / Codex / Grok), Shift+Enter → newline in
+terminal tiles, room settings and close, the debug-build separation, and
+`Design/Tour Cards`.
+
+### Three things the merge itself had to decide
+
+1. **An agent tile is a terminal.** Locally `.agent` fell through to
+   `PlaceholderNodeView`; remotely it renders as `TerminalNodeView` and the
+   create menu offers a tool. Remote's is the real feature — kept.
+2. **Content scaling moved to frame/bounds** (remote) from a layer transform
+   (local), and that quietly broke fullscreen: the canvas calls
+   `host.update(node:…)` *before* `host.frame = viewRect`, so on the way into
+   fullscreen the content sized itself against the tile's old on-screen box.
+   `CanvasNodeHostView.setFrameSize` now re-lays out. Three maximize tests
+   caught it; they pass.
+3. **Two builds must not share one socket.** The Debug build moved its data to
+   `Application Support/Mosaic Debug/`, but `MCPEndpoint` still hardcoded
+   `Mosaic/mcp.sock`, so Debug and Release would fight over one path and an
+   agent would drive whichever launched last. It now goes through
+   `MosaicSupport.folderName`.
+
+`Scripts/tour` (Python, MCP-driven, cinematic) and the remote's zsh card take
+both survive; the latter is now `Scripts/tour-cards`, beside `tour-room` and
+`make-tour-cards`.
+
+**Known flaky, inherited, not caused here:** `MosaicControlTests/UIDriverTests`
+and `AgentTileTests.aTerminalTileTypesNothing` read global `NSApp` state (key
+window, first responder), so they fail when other suites run in parallel — one
+run had another suite's typed "Hello" show up in a terminal tile assertion.
+They pass in isolation (`--filter UIDriverTests`). Worth fixing at the source;
+not part of this merge.
+
+---
+
 ## Window stream spike (Grok, 2026-08-09) · other apps as tiles
 
 **Full write-up:** `Documentation/Mosaic · Window Stream Investigation.md`  
@@ -304,6 +364,330 @@ Room
   - `Scripts/run` — xcodegen + build + open  
   - `Scripts/launch` — open existing `.build/DerivedData/.../Mosaic.app` only (stable sandbox)  
   - `Scripts/diff` — Enter-refresh status+diff  
+
+---
+
+## NEXT SESSION · scripted tour (Claude Code, 2026-08-10)
+
+The tour is recorded by **scripting the UI**, not by hand and not by writing
+data. `Scripts/tour` drives the running app through a local control socket;
+every command synthesises what a hand would do. **A clean take of U0–U3 was
+recorded** — the choreography works and the remaining nine units are the job.
+
+### How to run it
+
+```sh
+# 1. build (the socket only exists in DEBUG)
+xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Debug \
+  -derivedDataPath .build/DerivedData -skipMacroValidation build
+
+# 2. give the take its own room, fresh, touching no other — then launch
+./Scripts/tour-room
+.build/DerivedData/Build/Products/Debug/Mosaic.app/Contents/MacOS/Mosaic &
+
+# 3. check the arithmetic without touching anything
+TOUR_CHECK=1 ./Scripts/tour
+
+# 4. wait until the owner is actually recording, then
+./Scripts/tour | tee take.log
+```
+
+**Never wipe `tiles` or `workspaces` outright.** An earlier version of this
+section did, and those tables hold every room's tiles, not the tour's — the
+other rooms on this machine are real work, and at least one global wipe was run
+against them before anybody noticed. `Scripts/tour-room` drops the tour room by
+name instead; tiles and workspaces cascade from it, so the narrow delete is
+also the complete one. The room is recreated rather than emptied so a take
+inherits nothing — no viewport, no background style, no leftover workspace —
+and it is stamped at the epoch because `RoomStore.fetchActiveRoom` simply takes
+the oldest room and the app has no runtime room switch.
+
+### Debug is a different application
+
+A copy of the Release build lives in `/Applications` and is used for real, so a
+debug build must not be able to reach it. The two are separated by build
+configuration, not by anyone remembering:
+
+| | Debug | Release |
+| --- | --- | --- |
+| identifier | `com.stareraadaspace.mosaic.debug` | `com.stareraadaspace.mosaic` |
+| name in the Dock | Mosaic Debug | Mosaic |
+| data | `Application Support/Mosaic Debug` | `Application Support/Mosaic` |
+
+`MosaicSupport.folderName` is the single source of that split — the database,
+the control socket and the dropped-image store all derive from it, so nothing
+can be separated in one place and shared in another. The socket clients name
+the debug folder outright rather than following their own build configuration:
+only a debug build opens a socket, so there is nothing else to point them at.
+
+This is what makes the rest safe. `eraseDatabaseOnSchemaChange` is on in DEBUG,
+so a schema change wipes the database — previously the *shared* one. Takes
+delete and recreate rooms. Neither can now touch the installed app.
+
+The tour script refuses to start on a canvas that already holds tiles, since
+recording over a previous take cannot be undone.
+
+`MosaicPackage/.build/debug/mosaic <command> key=value …` is the client:
+`ping`, `window.size`, `canvas.info`, `canvas.tiles`, `camera.info`,
+`camera.to`, `click`, `drag`, `scroll`, `menu.open|hover|select|back`,
+`tile.create`, `tile.text`, `file.drop`, `type`, `key`, `wait`, `wait.text`.
+Values parse as JSON when they look like it.
+
+### Run the check before every take
+
+`TOUR_CHECK=1` runs the take's own arithmetic — the same functions on the same
+code path — and prints every tile position and every framing without touching
+the app. It exists because a take was lost to a bug that parsed fine: the
+constants block was a `python3 -c '…'` holding `\"` inside single quotes, so
+Python died, `eval` produced nothing, and **every** derived constant was empty.
+`CARD_DX` and `NOTE_DX` both became `0` (note landed on top of the card) and
+every framing divided by zero (no camera command was ever sent). `zsh -n`
+passes such a script, and so does a look-alike snippet retyped in the shell —
+only running the real path catches it. Hence also `set -euo pipefail` and the
+explicit "did every constant compute" loop.
+
+### How a unit is built
+
+Composition is written in **world** coordinates and holds however the camera is
+framed: `file.drop`, `tile.create`, `click`, `drag` and `scroll` all take
+`worldX`/`worldY`, and the driver converts at the moment it acts. The old
+"two coordinate spaces" trap is gone for composition — view coordinates remain
+only for clicking something you can already see.
+
+Each unit is one column, offsets derived from the tiles' own default sizes:
+
+```
+       ┌──── card ────┐          card    (i·stride,       -150)
+       └──────────────┘          note    (i·stride - 210,  160)
+  ┌ note ┐   ┌─ result ─┐        result  (i·stride + 140,  160)
+  └──────┘   └──────────┘
+```
+
+Two moves per unit. `step i` opens wide on the previous unit plus the empty
+ground the new one will occupy, so what lands next lands off to the right —
+placed into space that was visibly there, not dropped into the middle of the
+frame. `close_in` then pushes in to fit. The wide shot is always exactly two
+columns, never the whole board so far: an establishing shot that grew with the
+take would be a postage stamp by U12 and the push-in would flatten out with it.
+
+**U3 is the deliberate exception** — it opens wide on the two agents and never
+pushes in, because its claim is that no transition happened. Its card and note
+sit in a strip *above* the pair rather than marching a column further right;
+framing a third column would shrink both agents below reading size.
+
+Every framing is a **fit** over a world rect, clamped to `[0.36, 1.5]`. The
+floor is not cosmetic: below zoom 0.35 tiles drop to the thumbnail tier, where
+`TerminalNodeView` detaches its terminal and **stops drawing entirely** — a
+wide shot full of blank agent tiles argues the opposite of U3's point.
+
+`STRIDE` is derived from the frame, not picked. The units want to be far apart
+(the glide between them is the main thing the camera does) but the final
+everything-at-once shot bounds it, so the stride is the widest that keeps that
+last frame above 0.42. A smaller screen gets a shorter sweep instead of a
+cropped final image. `TOUR_STRIDE` overrides.
+
+### Pace
+
+`TOUR_PACE` scales every camera duration together, leaving the composition
+alone. The durations written into the script are the slow end of what reads
+well; the default of `0.35` takes them to about a third of that — a wide move
+lands near 1.0s and a push-in near 0.8s — which is where they stop feeling like
+waiting. Below roughly 0.4s a move stops reading as travel and starts reading
+as the cut the film exists to argue against, so that is the practical floor
+even though the hard clamp is 0.15s.
+
+Retiming in an editor is the wrong tool for this: the glide is interleaved with
+the note typing and the agents' own output, and those are the product's motion,
+meant to run at human speed. Speeding the clip speeds them too. If a recording
+has to be retimed anyway, `./Scripts/tour | tee take.log` writes an edit list —
+every beat stamped with its offset from the first — so the camera spans can be
+cut without hunting for them.
+
+### Set the frame, never measure it
+
+`window.size` sets a known content rect, clamped to the screen and centred on
+it. Necessary because the window opens at its hard-coded `1120×760` content
+rect and only *later* gets its autosaved frame back — measured cold, a take
+composes against a viewport that is about to change underneath it. Observed:
+canvas `909×760` for eleven seconds after launch, then `1559×1018`.
+
+Note `canvas.info` reports the canvas **view's** bounds in points — the
+viewport. It is not an extent of the canvas: the canvas is not in an
+`NSScrollView` and `CanvasViewport.clamped()` clamps zoom only, never centre,
+so panning has no boundary to hit.
+
+### Take 3 (the good one)
+
+All nine tiles landed exactly where the check predicted, on the external
+display (canvas 1559×1018, stride 1335).
+
+- **Claude is proven end-to-end.** The prompt was typed on camera, sent, and
+  answered — this was the open unknown and it is closed.
+- **Grok was left sitting on its trust dialog.** The wait was 8s and its TUI
+  had not drawn the question yet, so U2 and U3 recorded a modal instead of a
+  working agent. Fixed but **not yet re-run**: `wait.text` now takes several
+  needles and reports which arrived, and `ready()` waits for *trust or the
+  shell prompt*, answering only what was actually asked. Waiting on one needle
+  forces a choice between a timeout too short for a slow agent and one that
+  stalls every take where the folder is already trusted.
+
+Alternative worth trying: pre-trust the repo once before recording, so the
+question never appears in frame at all.
+
+### Open
+
+- **U4–U12 are unscripted.** Only U0–U3 exist. The vocabulary (`step`,
+  `close_in`, `card`, `note`, `agent`, `ready`, `frame_rect`) should carry
+  them; `LAST_COLUMN` in the constants block must be updated as units are added
+  or the stride will be computed for the wrong span.
+- **The final shot cannot hold 13 units** without going below the 0.36 floor
+  and blanking every terminal. Either the last frame excludes the agents, or
+  the thumbnail tier needs to keep drawing something for terminals.
+- **Claude tile shows an MCP-auth banner** in this environment — noise in the
+  frame. Record from a clean shell env, or accept it.
+- **A one-line note now shows its text twice**, once in the title bar and once
+  in the body, since notes title themselves from their first line.
+- **The sidebar is a fixed fraction of the window**, ~18.8%, not a fixed width:
+  1120→211pt, 1400→264pt, 1700→320pt, 1920→361pt. At recording size it spends
+  361pt on short room names. The tour doc also wants it collapsed for the
+  opening and there is no control command for that — a responder-chain
+  `toggleMosaicSidebar:` would do it without a new dependency.
+
+### Notes name themselves
+
+`CanvasFeature.noteTitle(for:)` gives a note its first line as its title, cut
+at 42 characters. Nothing else can name a note — there is no rename — so this
+overwrites nobody's choice, and it is what stops the sidebar's free-tile list
+and the thumbnail tier from reading as a stack of identical `Note` rows. It
+matters for U7 and U12, where zooming out is supposed to leave a row of
+readable statements rather than a row of the same word. Covered by
+`NoteContentTests`.
+
+### Cards
+
+`Design/Tour Cards/*.png`, regenerated by `Scripts/make-tour-cards` (Chrome
+headless renders one HTML page per card). They carry **no text** — the wording
+belongs to the note tiles, typed on camera in English. File names are the tile
+titles, so they are on screen: keep them presentable and keep the numbering.
+
+### Driving it as tools
+
+`mosaic-mcp` is an MCP server over stdio wrapping the same socket, so a session
+can drive the app as tools rather than by shelling out. Register it with:
+
+```sh
+swift build --package-path MosaicPackage --product mosaic-mcp
+claude mcp add mosaic -- "$PWD/MosaicPackage/.build/debug/mosaic-mcp"
+```
+
+Twenty tools, one per command and nothing more. A second, higher-level
+vocabulary on top of the socket would only be somewhere for the two to
+disagree; composition belongs in whatever is calling.
+
+- Tool names carry an underscore where the command carries a dot
+  (`canvas_info` → `canvas.info`), and the mapping is an explicit table in
+  `ToolCatalog` rather than a substitution either end has to guess at. Two are
+  renamed outright for legibility: `type_text` and `key_press`.
+- **The app must be running in Debug.** A call made before that comes back as a
+  *tool* error rather than a protocol error — the app not being up is a fact
+  about the world, not a malformed request, and the caller can act on it.
+- A command that fails in the app is likewise flagged `isError` while still
+  carrying the app's own reply verbatim. What a command returns — a tile list,
+  a terminal's contents — is the answer, not evidence for one.
+- The protocol half lives in `MosaicMCP` with the socket injected, so the whole
+  conversation is tested without a running app (`MosaicMCPTests`); the
+  executable is only transport. Stdout carries nothing but JSON-RPC — every
+  diagnostic goes to stderr, or the transport desynchronises.
+
+---
+
+## Control socket (Claude Code, 2026-08-10) · scripting the UI
+
+`MosaicControl` is a DEBUG-only listener on
+`~/Library/Application Support/Mosaic/control.sock`, newline-delimited JSON in,
+one JSON line out. It is started from `MosaicApplicationDelegate` and stopped on
+terminate.
+
+**The rule the surface is built on: drive the UI, never the data.** A scripted
+tour has to exercise the same path a hand does or the recording shows something
+the product does not actually do. So `tile.create` opens the real context menu
+with a synthetic right-click and activates the row through
+`MosaicContextMenu.selectForTesting`; `file.drop` builds a pasteboard and runs
+the canvas's own `draggingEntered → draggingUpdated → performDragOperation`,
+highlight and all; `type` sends key events through the responder chain, one
+character at a time at a human rate. Nothing reaches into the store.
+
+This extends the pattern the context-menu investigation left behind — a
+synthetic `.rightMouseDown` through `NSWindow.sendEvent` (see the DEBUG hook in
+`MosaicApplicationDelegate`), which was the only prior art in the repo.
+
+`InfiniteCanvasNSView.moveCamera(to:duration:)` is new and is product code, not
+test scaffolding: an eased glide of the viewport with one `viewportSettled` at
+the end, the same move a pan-and-zoom gesture makes. `camera.to` calls it, and
+"fit workspace" should use it too rather than cutting.
+
+## Tile pass (Claude Code, 2026-08-10) · agent tiles, image drops
+
+Two tile kinds stopped being placeholders (199 tests pass). Both are driven by
+the tour script in `Documentation/Mosaic · Product Tour.md`, which now leads
+with free tiles rather than workspaces.
+
+- **Agent tiles are terminals that type their own command.** `AgentTool`
+  (MosaicCore: claude / codex / grok) carries title, SF Symbol and command.
+  The tile's *kind* stays `.agent` and the tool rides in `Tile.content` — no
+  schema change, so no DEBUG re-seed. `CanvasNodeContent` routes `.agent` to
+  `TerminalNodeView` alongside `.terminal`, and
+  `TerminalSessionStore.session(…startupCommand:)` writes the command into the
+  PTY right after `startProcess`. Type-ahead is deliberate: the tty buffers it
+  until the shell reads, so it survives dotfile startup and the tile keeps the
+  ordinary "exit → click to restart" affordance (restarting re-enters the
+  agent). Status copy names the agent instead of "shell".
+- **Create menu split.** Claude and Codex sit at the top level;
+  `Agent ▸ Claude / Codex / Grok` holds all three. Ids are
+  `mosaic.agent.<tool>` — the same id in both places, which is fine because
+  both fire the same action. The whole entry list moved into
+  `CanvasWorkspaceViewController.createMenuEntries(region:isPresentingMaximize:)`
+  so it can be asserted without presenting a panel.
+- **Images drop onto the canvas.** `InfiniteCanvasNSView` is an
+  `NSDraggingDestination` for `.fileURL`, GIF, PNG and TIFF;
+  `CanvasImageDrop` turns a pasteboard into `DroppedImage` values (path, title,
+  pixel size). Files are referenced where they are; raw image data is written
+  into Application Support/Mosaic/Images — **GIF bytes are written through
+  unchanged**, since re-encoding would kill the animation. Dropping highlights
+  the region under the pointer, same cue as dragging a tile.
+- **`CanvasFeature.imagesDropped`** creates one `.image` node per file, sized by
+  `DroppedImage.tileSize()` (fit into 420×320, thin images widened to stay
+  grabbable — the tile is a frame, the image letterboxes inside it), cascading
+  28pt per extra file. `placementFrame(…)` now holds the layout-slot snapping
+  that `createTile` had inline, so both paths land identically in a laid-out
+  region.
+- **`ImageNodeView`** caches by path, animates GIFs, and stops animating at
+  `.thumbnail` — the tier rule applies to motion, not just pixels. A missing
+  file reads as `image not found · <path>`, never an empty tile.
+- **A drag no longer freezes the whole scene.** `apply(snapshot:)` used to drop
+  *every* node and region change while `dragNodeIDs` / `resizeNodeID` /
+  `regionDragID` was set — so a tile created during a drag (or while a drag
+  state had been left behind) never reached the canvas's local snapshot, never
+  entered the spatial index, and therefore never got a host view. It showed up
+  in the sidebar, which reads the store, and only appeared on the canvas after a
+  relaunch. Found by creating an agent tile in the running app. Now
+  `adoptingHeldGeometry(from:)` merges: the held tiles keep the canvas's frames,
+  everything else — including insertions and deletions — is adopted.
+  `DragAdoptionTests` pins both halves.
+- **An image tile's title used to collapse.** `NSImageView`'s intrinsic size is
+  the picture's pixel size, and at equal compression-resistance priorities the
+  engine was free to give the title zero height to make room for it — so the
+  file name, which is the tour's caption, never showed. The image view now
+  yields (`.defaultLow` both axes) and the title resists (`.required`).
+  `ImageTileLayoutTests` covers the big-picture-small-tile case that lost.
+- **Code files drop in too.** `CanvasFileDrop` classifies each dropped URL by
+  UTType — images first (an SVG is both text and a picture, and is worth more
+  as a picture), then anything conforming to text/sourceCode/script becomes a
+  `.code` tile. `CodeNodeView` is **read-only** on purpose: the tile references
+  a path rather than owning a copy, so editing here would fork the file
+  silently — writing back is a separate decision, not a side effect of dropping
+  something in. Tiers are title / first 40 lines / scrollable text view, and
+  reads are capped at 200 KB so a tile stays a window onto a file.
 
 ---
 

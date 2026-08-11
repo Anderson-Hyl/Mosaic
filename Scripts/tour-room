@@ -1,0 +1,50 @@
+#!/bin/zsh
+#
+# Gives a take its own room, fresh every time, and never touches another one.
+#
+#   ./Scripts/tour-room [directory]
+#
+# What this replaces was `DELETE FROM tiles; DELETE FROM workspaces`, which
+# deletes them for EVERY room rather than the tour's — the other rooms on this
+# machine are real work. Tiles and workspaces cascade from their room, so
+# dropping the tour room by name is both narrower and more complete.
+#
+# The room is recreated rather than emptied because a take should not inherit
+# anything: not a viewport, not a background style, not a workspace that a
+# previous take left behind.
+set -euo pipefail
+
+# The debug build's database, never the installed app's. They are separate
+# folders precisely so a take cannot reach the copy in /Applications.
+database="$HOME/Library/Application Support/Mosaic Debug/Mosaic.sqlite"
+name=${TOUR_ROOM:-Tour}
+directory=${1:-$PWD}
+
+[[ -f "$database" ]] || { print -u2 "no database at $database"; exit 1 }
+
+pkill -f "Mosaic.app/Contents/MacOS/Mosaic" 2>/dev/null || true
+sleep 1
+
+# The app has no runtime room switch: RoomStore.fetchActiveRoom takes the
+# oldest room by createdAt. Stamping the tour room at the epoch is what makes
+# it the one that loads, without disturbing the order of any other room.
+sqlite3 "$database" <<SQL
+DELETE FROM rooms WHERE name = '$name';
+INSERT INTO rooms (
+  id, name, directoryPath, activeWorkspaceID,
+  viewportCenterX, viewportCenterY, viewportZoom,
+  backgroundStyleRaw, createdAt, updatedAt
+) VALUES (
+  '$(uuidgen | tr 'A-Z' 'a-z')', '$name', '$directory', NULL,
+  0, 0, 1,
+  'grid', '1970-01-01 00:00:00.000', '1970-01-01 00:00:00.000'
+);
+SQL
+
+print "room '$name' recreated at $directory"
+print ""
+print "rooms now, oldest first — the first one is what loads:"
+sqlite3 -header -column "$database" \
+  "SELECT r.name, r.directoryPath, count(t.id) AS tiles
+     FROM rooms r LEFT JOIN tiles t ON t.roomID = r.id
+    GROUP BY r.id ORDER BY r.createdAt;"

@@ -205,6 +205,9 @@ private func seededOutline() -> [RoomOutline] {
     RoomOutline(
       id: UUID(0),
       name: "Main Room",
+      // The outline carries the room's folder so room settings can prefill for
+      // a room that is not the loaded one.
+      directoryPath: seededDirectory,
       workspaces: [
         WorkspaceOutline(
           id: UUID(1),

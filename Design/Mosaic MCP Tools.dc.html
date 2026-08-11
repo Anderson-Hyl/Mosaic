@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<style>
+  body { margin:0; background:#15191F; }
+  a { color:#4492F2; text-decoration:none; }
+  a:hover { color:#6FADF7; }
+</style>
+</helmet>
+
+<div style="width:1180px;margin:0 auto;padding:64px 56px 96px;box-sizing:border-box;background:#15191F;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',Helvetica,sans-serif;color:#F2F5FA;-webkit-font-smoothing:antialiased">
+
+  <div style="display:flex;flex-direction:column;gap:14px;max-width:760px">
+    <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#818B99">Mosaic · agent surface</div>
+    <div style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.1">MCP tool reference</div>
+    <div style="font-size:15px;line-height:1.65;color:#A2ABB8;text-wrap:pretty">One room, one infinite canvas. Every tool below operates on canvas data — tiles, workspace regions, the viewport — rather than mirroring UI events, so an agent moves the workspace the same way the user does without simulating a mouse. Each tool carries a diagram of the state change it makes.</div>
+  </div>
+
+  <div style="display:flex;gap:10px;margin-top:28px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:14px;height:9px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></span>tile</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:14px;height:9px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></span>affected</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:14px;height:9px;border-radius:2px;border:1px dashed #626C7A"></span>before / ghost</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:14px;height:9px;border-radius:2px;background:rgba(45,116,204,.10);border:1px solid rgba(68,146,242,.6)"></span>workspace region</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:14px;height:9px;border-radius:2px;border:1px solid rgba(242,245,250,.65)"></span>viewport</div>
+  </div>
+
+  <!-- ── Canvas & viewport ───────────────────────────────── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">Canvas &amp; viewport</div>
+    <div style="font-size:13px;color:#818B99">Reading the room, and moving the camera through it</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column">
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:9px;width:34px;height:22px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:48px;top:9px;width:24px;height:22px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:8px;top:36px;width:64px;height:19px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:80px;top:9px;bottom:9px;width:16px;border-radius:2px;background:rgba(45,116,204,.18);border:1px solid #4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.snapshot</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Returns the whole scene as data: every tile with its frame, kind, title and content, every workspace region, the viewport, and what is selected, focused or maximized.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">→ { nodes, workspaces, viewport, selection, focusedNodeId, maximizedNodeId, maximizedRegionId, backgroundStyle }</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:9px;top:10px;width:20px;height:14px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:34px;top:26px;width:24px;height:16px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:66px;top:14px;width:26px;height:20px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:6px;top:8px;width:40px;height:26px;border-radius:2px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:52px;top:24px;width:44px;height:30px;border-radius:2px;border:1px solid rgba(242,245,250,.65)"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.set_viewport</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Moves the camera. Nothing on the canvas changes — only what is on screen. Zoom is clamped to the canvas's own limits.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">center: { x, y } · zoom: Double</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:26px;top:12px;width:52px;height:40px;border-radius:3px;background:rgba(45,116,204,.10);border:1px solid rgba(68,146,242,.6)"></div>
+        <div style="position:absolute;left:26px;top:12px;width:52px;height:3px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+        <div style="position:absolute;left:31px;top:22px;width:19px;height:24px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:54px;top:22px;width:19px;height:24px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:20px;top:6px;width:64px;height:52px;border-radius:2px;border:1px solid rgba(242,245,250,.65)"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.fit_workspace</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Centres a workspace region and zooms so it fills the view with 48pt of breathing room per side. Never zooms in past 1.5×, so a small region does not become a wall of chrome.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · fit: Bool = true</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:8px;width:26px;height:48px;border-radius:2px;background:repeating-linear-gradient(0deg,#29303A 0 1px,transparent 1px 8px),repeating-linear-gradient(90deg,#29303A 0 1px,transparent 1px 8px);border:1px solid #38404D"></div>
+        <div style="position:absolute;left:39px;top:8px;width:26px;height:48px;border-radius:2px;background:radial-gradient(#38404D 1px,transparent 1.2px) 0 0/8px 8px;border:1px solid #38404D"></div>
+        <div style="position:absolute;left:70px;top:8px;width:26px;height:48px;border-radius:2px;background:#15191F;border:1px solid #4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.set_background</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Switches the canvas floor between grid, dots and blank.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">style: "grid" | "dots" | "blank"</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:9px;top:11px;width:28px;height:20px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:44px;top:11px;width:28px;height:20px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:9px;top:36px;width:28px;height:18px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:44px;top:36px;width:28px;height:18px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.select</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Replaces the selection. A focused tile that falls out of the new selection loses focus rather than staying live in the background.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">tileIds: [UUID]</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:12px;width:26px;height:19px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:8px;top:35px;width:26px;height:19px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:40px;top:12px;width:56px;height:42px;border-radius:2px;background:#1E242B;border:2px solid #2D74CC"></div>
+        <div style="position:absolute;left:46px;top:20px;width:32px;height:2px;background:#4A5361"></div>
+        <div style="position:absolute;left:46px;top:27px;width:42px;height:2px;background:#4A5361"></div>
+        <div style="position:absolute;left:46px;top:34px;width:24px;height:2px;background:#4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">canvas.focus_tile</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Makes one tile live: it gets the real view — a text system for a note, a PTY for a terminal — and the keyboard. Everything else stays at preview or thumbnail tier, which is what keeps a thousand-tile canvas affordable.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">tileId: UUID | null</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Tiles ───────────────────────────────────────────── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">Tiles</div>
+    <div style="font-size:13px;color:#818B99">Notes, terminals, agents, web views and placeholders</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column">
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:10px;width:30px;height:20px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:8px;top:35px;width:30px;height:19px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:46px;top:16px;width:48px;height:32px;border-radius:2px;background:rgba(45,116,204,.25);border:1px dashed #4492F2"></div>
+        <div style="position:absolute;left:66px;top:29px;width:8px;height:2px;background:#4492F2"></div>
+        <div style="position:absolute;left:69px;top:26px;width:2px;height:8px;background:#4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.create</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Adds a tile at a point, or at the viewport centre when no point is given, at that kind's default size. Born inside a laid-out workspace, it snaps straight into a free slot instead of landing loose.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">kind: "note" | "terminal" | "web" | "agent" | "placeholder" · at?: { x, y }</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:9px;top:12px;width:32px;height:22px;border-radius:2px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:52px;top:28px;width:38px;height:26px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:41px;top:23px;width:14px;height:2px;background:#626C7A;transform:rotate(28deg)"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.set_frame</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Moves and resizes tiles in one batch. A tile whose centre lands inside a workspace region joins it and inherits its directory; a tile dragged out becomes free again.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">updates: [{ id, frame: { x, y, width, height } }]</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:14px;top:10px;width:76px;height:44px;border-radius:2px;background:#1E242B;border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:21px;top:18px;width:30px;height:3px;border-radius:2px;background:#818B99"></div>
+        <div style="position:absolute;left:21px;top:28px;width:62px;height:2px;background:#4A5361"></div>
+        <div style="position:absolute;left:21px;top:35px;width:52px;height:2px;background:#4A5361"></div>
+        <div style="position:absolute;left:21px;top:42px;width:38px;height:2px;background:#4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.set_content</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Writes a tile's body. Content is stored as plain text on purpose — no archived attributed string — so it stays legible to the agent surface that reads and writes it.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">tileId: UUID · content: String</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:14px;width:40px;height:28px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:26px;top:22px;width:40px;height:28px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:44px;top:12px;width:44px;height:30px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.reorder</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Sets draw order front to back. Ids left out keep their relative order behind the ones named.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">order: [UUID]</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:12px;width:22px;height:16px;border-radius:2px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:4px;top:4px;right:4px;bottom:4px;border-radius:3px;background:rgba(45,116,204,.18);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:38px;top:26px;width:28px;height:12px;border-radius:2px;background:#1E242B;border:1px solid #4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.set_maximized</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Presents one tile over the whole screen. A way of looking at it, not an edit: the tile's canvas geometry is untouched, which is what makes restore free and exact.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">tileId: UUID · maximized: Bool</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:12px;width:30px;height:20px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:8px;top:36px;width:30px;height:18px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:48px;top:20px;width:44px;height:28px;border-radius:2px;background:rgba(242,109,106,.12);border:1px dashed #F26D6A"></div>
+        <div style="position:absolute;left:64px;top:33px;width:12px;height:2px;background:#F26D6A"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">tile.close</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Removes named tiles and ends the shells behind them. Sessions die with their tiles here and nowhere else — switching room empties the canvas without killing anybody's terminal.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">tileIds: [UUID]</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Workspaces ──────────────────────────────────────── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">Workspaces</div>
+    <div style="font-size:13px;color:#818B99">Regions drawn on the canvas; membership is geometric</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column">
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:10px;width:32px;height:22px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:34px;top:14px;width:56px;height:40px;border-radius:3px;background:rgba(45,116,204,.10);border:1px dashed #4492F2"></div>
+        <div style="position:absolute;left:34px;top:14px;width:56px;height:3px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.create</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Draws a region on the room's canvas and binds it to a project folder. Any tile whose centre falls inside it belongs to it from then on.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">roomId: UUID · name · summary? · directoryPath? · frame?</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:12px;top:12px;width:80px;height:40px;border-radius:3px;background:rgba(45,116,204,.10);border:1px solid rgba(68,146,242,.6)"></div>
+        <div style="position:absolute;left:12px;top:12px;width:80px;height:9px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+        <div style="position:absolute;left:17px;top:15px;width:34px;height:3px;border-radius:2px;background:#F2F5FA"></div>
+        <div style="position:absolute;left:17px;top:29px;width:28px;height:16px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:50px;top:29px;width:28px;height:16px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.rename</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Sets the name shown on the title strip, and the one-line summary shown beside it in the fullscreen header.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · name: String · summary: String</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:12px;width:44px;height:28px;border-radius:3px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:26px;top:20px;width:66px;height:36px;border-radius:3px;background:rgba(45,116,204,.10);border:1px solid rgba(68,146,242,.6)"></div>
+        <div style="position:absolute;left:26px;top:20px;width:66px;height:3px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.set_frame</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Moves or resizes a region. Because membership is decided by geometry, growing a region can adopt loose tiles and shrinking one can release them.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · frame: { x, y, width, height }</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:8px;width:88px;height:48px;border-radius:3px;background:rgba(45,116,204,.10);border:1px solid rgba(68,146,242,.6)"></div>
+        <div style="position:absolute;left:8px;top:8px;width:88px;height:3px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+        <div style="position:absolute;left:13px;top:18px;width:38px;height:15px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:54px;top:18px;width:38px;height:15px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:13px;top:36px;width:38px;height:15px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:54px;top:36px;width:38px;height:15px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.set_layout</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Re-flows the region's tiles into slots — halves, thirds, quadrants, 3×2, 2×3, 3×3 — or back to freeform, which imposes nothing. Slots start below the 26pt title strip, which is also the region's drag handle.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · layout: "freeform" | "halves" | "halvesVertical" | "thirds" | "thirdsVertical" | "quadrants" | "grid3x2" | "grid2x3" | "grid3x3"</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:6px">
+        <div style="width:13px;height:13px;border-radius:50%;background:#2D74CC;box-shadow:0 0 0 2px #15191F,0 0 0 3px #F2F5FA"></div>
+        <div style="width:13px;height:13px;border-radius:50%;background:#3E9294"></div>
+        <div style="width:13px;height:13px;border-radius:50%;background:#D29752"></div>
+        <div style="width:13px;height:13px;border-radius:50%;background:#7CB878"></div>
+        <div style="width:13px;height:13px;border-radius:50%;background:#C98BC4"></div>
+        <div style="width:13px;height:13px;border-radius:50%;background:#D96B66"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.set_accent</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Picks the title-strip colour, and with it the workspace's block on the minimap. Deliberately absolute rather than appearance-adaptive: it looks the same in light and dark, the way a physical label would.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · accent: "blue" | "teal" | "orange" | "green" | "pink" | "red"</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:14px;width:30px;height:20px;border-radius:2px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:4px;top:4px;right:4px;bottom:4px;border-radius:3px;background:rgba(45,116,204,.14);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:4px;top:4px;right:4px;height:5px;background:#2D74CC;border-radius:2px 2px 0 0"></div>
+        <div style="position:absolute;left:11px;top:18px;width:38px;height:32px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:55px;top:18px;width:38px;height:32px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.set_maximized</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Fills the screen with one workspace, its tiles reprojected at 1:1. The view tree moves intact — running terminals, first responders and all — so fullscreen is a re-homing, never a rebuild.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · maximized: Bool</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:10px;top:12px;width:82px;height:40px;border-radius:3px;background:rgba(242,109,106,.10);border:1px dashed #F26D6A"></div>
+        <div style="position:absolute;left:16px;top:22px;width:32px;height:22px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:54px;top:22px;width:32px;height:22px;border-radius:2px;background:#1E242B;border:1px solid #4A5361"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">workspace.delete</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Removes the region. With <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;color:#A2ABB8">deleteTiles</span> false the tiles it held stay on the canvas as free tiles; with it true they go, and their shells with them.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">workspaceId: UUID · deleteTiles: Bool</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Rooms & history ─────────────────────────────────── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">Rooms &amp; history</div>
+    <div style="font-size:13px;color:#818B99">The tree above the canvas, and the undo stack behind it</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column">
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#29303A;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:9px;top:10px;width:44px;height:3px;border-radius:2px;background:#818B99"></div>
+        <div style="position:absolute;left:9px;top:22px;right:9px;height:14px;border-radius:4px;background:#2D74CC"></div>
+        <div style="position:absolute;left:17px;top:27px;width:36px;height:3px;border-radius:2px;background:#F2F5FA"></div>
+        <div style="position:absolute;right:14px;top:27px;width:6px;height:3px;border-radius:2px;background:#F2F5FA"></div>
+        <div style="position:absolute;left:17px;top:43px;width:40px;height:3px;border-radius:2px;background:#A2ABB8"></div>
+        <div style="position:absolute;right:14px;top:43px;width:6px;height:3px;border-radius:2px;background:#818B99"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">room.outline</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">The sidebar tree as data: rooms, their workspaces with live tile counts, and the free tiles that belong to no workspace. The tree stops at workspaces — tiles are counted, not listed.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">→ [{ id, name, workspaces: [{ id, name, tileCount }], freeTiles: [{ id, title, kind }] }]</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:8px;top:10px;width:40px;height:44px;border-radius:3px;background:#1E242B;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:56px;top:10px;width:40px;height:44px;border-radius:3px;background:rgba(45,116,204,.14);border:1px dashed #4492F2"></div>
+        <div style="position:absolute;left:72px;top:31px;width:8px;height:2px;background:#4492F2"></div>
+        <div style="position:absolute;left:75px;top:28px;width:2px;height:8px;background:#4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">room.create</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Opens a new room — its own canvas — bound either to a plain folder or to a git worktree cut from a repository and a base branch.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">name: String · source: { folder: path } | { gitWorktree: { repositoryPath, baseBranch, worktreeName } }</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:12px;top:16px;right:12px;height:14px;border-radius:7px;background:#29303A;border:1px solid #4A5361"></div>
+        <div style="position:absolute;left:20px;top:22px;width:32px;height:3px;border-radius:2px;background:#F2F5FA"></div>
+        <div style="position:absolute;left:12px;top:38px;right:12px;height:3px;border-radius:2px;background:#38404D"></div>
+        <div style="position:absolute;left:12px;top:46px;width:44px;height:3px;border-radius:2px;background:#4492F2"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">room.settings.set</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Renames the room and rebinds its directory. That folder is the working directory for every tile outside a workspace region; a tile inside one overrides it per session.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">name: String · directoryPath: String?</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:28px;align-items:flex-start;padding:22px 0;border-bottom:1px solid #1E242B">
+      <div style="width:104px;height:64px;flex:none;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+        <div style="position:absolute;left:16px;top:14px;width:34px;height:24px;border-radius:2px;background:rgba(45,116,204,.25);border:1px solid #4492F2"></div>
+        <div style="position:absolute;left:52px;top:26px;width:34px;height:24px;border-radius:2px;border:1px dashed #626C7A"></div>
+        <div style="position:absolute;left:34px;top:46px;width:36px;height:2px;background:#4A5361"></div>
+        <div style="position:absolute;left:34px;top:42px;width:2px;height:10px;background:#4A5361"></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:7px;min-width:0">
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:14px;color:#F2F5FA">history.undo · history.redo</div>
+        <div style="font-size:14px;line-height:1.6;color:#A2ABB8">Steps the canvas edit history. Only user edits enter it — geometry arriving from the store on load never does, or undoing a workspace creation would half-work. A tile being typed into owns its own undo stack first.</div>
+        <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:12px;line-height:1.6;color:#818B99">(no parameters)</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div style="margin-top:48px;font-size:12px;line-height:1.7;color:#818B99;max-width:760px">Derived from <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace">CanvasFeature.Action</span> and <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace">AppFeature.Action</span>. Runtime-only state — selection, focus, maximize, viewport size — is exposed for reading and driving, but is not persisted; canvas geometry, content and workspace binding are.</div>
+
+</div>
+</x-dc>
+</body>
+</html>
