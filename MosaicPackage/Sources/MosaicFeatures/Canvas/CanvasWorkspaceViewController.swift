@@ -78,6 +78,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onUnbindWindow: ((CanvasNodeID) -> Void)?
   /// Address-bar Return on a web tile: durable homepage rewrite.
   public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
+  /// Short status for the root toast (e.g. "Copied").
+  public var onStatusMessage: ((String) -> Void)?
   /// The region's close button — deletion is confirmed above this controller.
   public var onCloseWorkspace: ((UUID) -> Void)?
   /// The room pill on the canvas.
@@ -195,6 +197,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       webAddressSubmitted: { [weak self] id, address in
         self?.onWebAddressSubmitted?(id, address)
       },
+      copiedToPasteboard: { [weak self] in
+        // TODO: localize once a String Catalog is in place.
+        self?.onStatusMessage?("Copied")
+      },
       regionMaximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleRegionMaximized(id))
       },
@@ -207,12 +213,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
       self?.store.send(.backgroundStyleChanged(style))
-    }
-    workspace.chromeView.onCreateNote = { [weak self] in
-      self?.store.send(.createTile(kind: .note))
-    }
-    workspace.chromeView.onDeleteSelection = { [weak self] in
-      self?.deleteSelection()
     }
     workspace.onRoomSettings = onRoomSettings
     workspace.onToggleSidebar = onToggleSidebar
@@ -348,19 +348,57 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// current snapshot: switching Room also empties the snapshot, and that must
   /// not kill anybody's shell.
   private func deleteSelection() {
-    terminalSessions.closeSessions(for: store.selection)
-    windowStreams.closeSessions(for: store.selection)
-    webSessions.closeSessions(for: store.selection)
+    let doomed = store.selection
+    guard confirmEndingLiveShells(in: doomed) else { return }
+    terminalSessions.closeSessions(for: doomed)
+    windowStreams.closeSessions(for: doomed)
+    webSessions.closeSessions(for: doomed)
     store.send(.deleteSelection)
   }
 
   /// The title bar's close button — one specific tile, regardless of whatever
   /// else is selected.
   private func closeNode(_ id: CanvasNodeID) {
+    guard confirmEndingLiveShells(in: [id]) else { return }
     terminalSessions.closeSession(for: id)
     windowStreams.close(id)
     webSessions.close(id)
     store.send(.closeNode(id))
+  }
+
+  /// Asks before killing a shell that is still running (including an agent).
+  /// Returns false when the user cancels.
+  private func confirmEndingLiveShells(in ids: some Collection<CanvasNodeID>) -> Bool {
+    let live = ids.filter { terminalSessions.isRunning($0) }
+    guard !live.isEmpty else { return true }
+
+    let agents = live.filter { store.nodes[id: $0]?.kind == .agent }.count
+    let shells = live.count - agents
+    let alert = NSAlert()
+    // TODO: localize once a String Catalog is in place.
+    if live.count == 1, let only = live.first, let node = store.nodes[id: only] {
+      let name = node.title.isEmpty ? defaultTitle(for: node.kind) : node.title
+      alert.messageText = "Close “\(name)”?"
+      alert.informativeText =
+        node.kind == .agent
+        ? "An agent is still running in this tile. Closing it ends the session."
+        : "A terminal is still running in this tile. Closing it ends the session."
+    } else {
+      alert.messageText = "Close \(live.count) tiles with running sessions?"
+      var parts: [String] = []
+      if agents > 0 {
+        parts.append(agents == 1 ? "1 agent" : "\(agents) agents")
+      }
+      if shells > 0 {
+        parts.append(shells == 1 ? "1 terminal" : "\(shells) terminals")
+      }
+      alert.informativeText =
+        "\(parts.joined(separator: " and ")) still running. Closing ends those sessions."
+    }
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "Close")
+    alert.addButton(withTitle: "Cancel")
+    return alert.runModal() == .alertFirstButtonReturn
   }
 
   private func presentCreateMenu(at worldPoint: CanvasPoint, event: NSEvent) {
@@ -693,6 +731,26 @@ public final class CanvasWorkspaceViewController: NSViewController {
       )
       entries.append(.separator)
     }
+    entries.append(.section("Clone"))
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.cloneRightItemID,
+          title: "Clone right",
+          systemImage: "arrow.right.to.line"
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.cloneBottomItemID,
+          title: "Clone below",
+          systemImage: "arrow.down.to.line"
+        )
+      )
+    )
+    entries.append(.separator)
     entries.append(.section("Camera shortcut"))
     if let currentDigit {
       entries.append(
@@ -794,6 +852,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
         case Self.webOpenExternallyItemID:
           _ = self.webSessions.openExternally(id)
           return
+        case Self.cloneRightItemID:
+          self.store.send(.cloneTile(id, edge: .right))
+          return
+        case Self.cloneBottomItemID:
+          self.store.send(.cloneTile(id, edge: .bottom))
+          return
         case Self.shortcutRemoveItemID:
           self.store.send(.setTileShortcut(id, digit: nil))
           return
@@ -846,6 +910,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let webBackItemID = "mosaic.web.back"
   static let webForwardItemID = "mosaic.web.forward"
   static let webOpenExternallyItemID = "mosaic.web.open-externally"
+  static let cloneRightItemID = "mosaic.clone.right"
+  static let cloneBottomItemID = "mosaic.clone.bottom"
   static let agentMenuID = "mosaic.agent"
   static let agentPrefix = "mosaic.agent."
   /// Region the open context menu belongs to, so a layout pick knows its target.

@@ -14,11 +14,16 @@ public final class SidebarViewController: NSViewController {
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let headerLabel = NSTextField(labelWithString: "Rooms")
-  private let addRoomButton = MosaicButton(
-    title: "",
+  private let addRoomButton = MosaicIconButton(
     systemImage: "plus",
-    style: .plain
+    accessibilityLabel: "Add room",
+    toolTip: "New Room"
   )
+  /// Live shell / agent check lives above the sidebar (session stores do).
+  /// Returning a non-nil string means the caller should confirm before delete.
+  public var liveShellWarning: ((CanvasNodeID) -> String?)?
+  /// Ends sessions for a tile about to be removed — only the root owns stores.
+  public var onWillDeleteTile: ((CanvasNodeID) -> Void)?
 
   public init(store: StoreOf<AppFeature>, theme: MosaicTheme = .standard) {
     self.store = store
@@ -48,7 +53,6 @@ public final class SidebarViewController: NSViewController {
     addRoomButton.onActivate = { [weak self] in
       self?.store.send(.createRoomTapped)
     }
-    addRoomButton.setAccessibilityLabel("Add room")
 
     outlineView.onSelect = { [weak self] id in
       guard let self else { return }
@@ -92,7 +96,6 @@ public final class SidebarViewController: NSViewController {
 
       addRoomButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
       addRoomButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-      addRoomButton.widthAnchor.constraint(equalToConstant: 28),
 
       outlineView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 4),
       outlineView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -4),
@@ -187,7 +190,7 @@ public final class SidebarViewController: NSViewController {
   private func presentContextMenu(for id: String?, event: NSEvent) {
     let entries = Self.contextMenuEntries(for: id)
     let roomID = id.flatMap(SidebarID.roomID(from:))
-    let isRoomRow = id.map { $0.hasPrefix("room:") } ?? false
+    let isRoomRow = id.flatMap(SidebarID.pureRoomID(from:)) != nil
 
     MosaicContextMenu.present(
       entries: entries,
@@ -211,6 +214,14 @@ public final class SidebarViewController: NSViewController {
           if let roomID, isRoomRow {
             self.store.send(.closeRoomTapped(roomID: roomID))
           }
+        case "delete-workspace":
+          if let workspace = id.flatMap(SidebarID.workspace(from:)) {
+            self.store.send(.closeWorkspaceTapped(workspaceID: workspace.workspaceID))
+          }
+        case "delete-tile":
+          if let tile = id.flatMap(SidebarID.tile(from:)) {
+            self.requestDeleteTile(CanvasNodeID(rawValue: tile.tileID))
+          }
         default:
           break
         }
@@ -218,25 +229,27 @@ public final class SidebarViewController: NSViewController {
     )
   }
 
-  /// Sidebar context menu: always offers New Room; a room row also gets
-  /// workspace creation, room settings, and close.
+  /// Sidebar context menu: always offers New Room; room / workspace / free-tile
+  /// rows get the actions that apply to that row.
   static func contextMenuEntries(for id: String?) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
     ]
-    guard let id, let roomID = SidebarID.roomID(from: id) else { return entries }
-    _ = roomID
-    entries.append(
-      .item(
-        MosaicContextMenuItem(
-          id: "new-workspace",
-          title: "New Workspace",
-          systemImage: "folder.badge.plus"
+    guard let id else { return entries }
+
+    if SidebarID.roomID(from: id) != nil {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "new-workspace",
+            title: "New Workspace",
+            systemImage: "folder.badge.plus"
+          )
         )
       )
-    )
-    // Room-only rows: settings and close act on the room itself, not a child.
-    if id.hasPrefix("room:") {
+    }
+
+    if SidebarID.pureRoomID(from: id) != nil {
       entries.append(.separator)
       entries.append(
         .item(
@@ -252,12 +265,54 @@ public final class SidebarViewController: NSViewController {
           MosaicContextMenuItem(
             id: "close-room",
             title: "Close Room",
-            systemImage: "xmark.circle"
+            systemImage: "xmark.circle",
+            isDestructive: true
+          )
+        )
+      )
+    } else if SidebarID.workspace(from: id) != nil {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "delete-workspace",
+            title: "Delete Workspace",
+            systemImage: "trash",
+            isDestructive: true
+          )
+        )
+      )
+    } else if SidebarID.tile(from: id) != nil {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: "delete-tile",
+            title: "Delete Tile",
+            systemImage: "trash",
+            isDestructive: true
           )
         )
       )
     }
     return entries
+  }
+
+  private func requestDeleteTile(_ id: CanvasNodeID) {
+    if let warning = liveShellWarning?(id) {
+      let name = store.canvas.nodes[id: id]?.title
+      let display = (name?.isEmpty == false) ? name! : "Untitled Tile"
+      let alert = NSAlert()
+      // TODO: localize once a String Catalog is in place.
+      alert.messageText = "Delete “\(display)”?"
+      alert.informativeText = warning
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: "Delete")
+      alert.addButton(withTitle: "Cancel")
+      guard alert.runModal() == .alertFirstButtonReturn else { return }
+    }
+    onWillDeleteTile?(id)
+    store.send(.canvas(.closeNode(id)))
   }
 }
 

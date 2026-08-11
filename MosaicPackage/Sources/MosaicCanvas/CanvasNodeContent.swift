@@ -33,6 +33,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
   /// A web tile handing the keyboard back (Esc from page or address bar).
   public var onWebEndEditing: ((CanvasNodeID) -> Void)?
+  /// Something was put on the pasteboard from a tile (copy buttons).
+  public var onCopiedToPasteboard: (() -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -64,6 +66,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onEndEditing = { [weak self] id in
         self?.onNoteEndEditing?(id)
+      }
+      view.onCopied = { [weak self] in
+        self?.onCopiedToPasteboard?()
       }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
@@ -102,6 +107,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onRequestClose = { [weak self] in
         self?.onNodeCloseRequested?(node.id)
+      }
+      view.onCopied = { [weak self] in
+        self?.onCopiedToPasteboard?()
       }
       return view
     case .image:

@@ -14,6 +14,7 @@ import MosaicCore
 final class NoteNodeView: NSView {
   var onContentChange: ((CanvasNodeID, String) -> Void)?
   var onEndEditing: ((CanvasNodeID) -> Void)?
+  var onCopied: (() -> Void)?
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
@@ -23,11 +24,17 @@ final class NoteNodeView: NSView {
   private var theme: MosaicTheme
   private var isSelected = false
   private var isMaximized = false
+  /// Last body from the model — used when the live text view is not mounted.
+  private var storedBody = ""
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NoteTextView?
+  private let copyButton = TileTitleBarButton(
+    systemImage: "doc.on.doc",
+    accessibilityLabel: "Copy Note"
+  )
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
     accessibilityLabel: "Tile Settings"
@@ -72,15 +79,18 @@ final class NoteNodeView: NSView {
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
 
+    copyButton.translatesAutoresizingMaskIntoConstraints = false
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(copyButton)
     addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
     addSubview(shortcutBadge)
+    copyButton.onActivate = { [weak self] in self?.copyBody() }
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
@@ -96,7 +106,7 @@ final class NoteNodeView: NSView {
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
-        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        lessThanOrEqualTo: copyButton.leadingAnchor,
         constant: -8
       ),
 
@@ -113,13 +123,17 @@ final class NoteNodeView: NSView {
 
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
+      copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
+    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
+      .flatMap { button in
+        [
+          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
+          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
+        ]
+      }
     NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
@@ -140,7 +154,8 @@ final class NoteNodeView: NSView {
   /// everything to the text view, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+    if copyButton.frame.contains(local) || settingsButton.frame.contains(local)
+      || maximizeButton.frame.contains(local)
       || closeButton.frame.contains(local)
     {
       return super.hitTest(point)
@@ -178,10 +193,12 @@ final class NoteNodeView: NSView {
     self.theme = theme
     self.isSelected = isSelected
     self.isMaximized = isMaximized
+    storedBody = node.content
 
     titleLabel.stringValue = node.title
     titleLabel.isHidden = false
     // Too small at `.thumbnail` for the buttons to mean anything.
+    copyButton.isHidden = tier == .thumbnail
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
@@ -193,6 +210,7 @@ final class NoteNodeView: NSView {
     for constraint in titleBarButtonSizeConstraints {
       constraint.constant = buttonSize
     }
+    copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -325,6 +343,16 @@ final class NoteNodeView: NSView {
     textView = nil
   }
 
+  /// Puts the note body on the pasteboard — whatever is in the live editor,
+  /// or the stored content when the tile is only a preview.
+  private func copyBody() {
+    let text = textView?.string ?? storedBody
+    guard !text.isEmpty else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    onCopied?()
+  }
+
   private func applyColors() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.background.cgColor
@@ -349,6 +377,7 @@ final class NoteNodeView: NSView {
     textView?.textColor = theme.colors.text
     textView?.insertionPointColor = theme.colors.accent
     shortcutBadge.textColor = theme.colors.tertiaryText
+    copyButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)

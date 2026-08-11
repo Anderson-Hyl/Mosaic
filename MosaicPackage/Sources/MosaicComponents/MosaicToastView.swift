@@ -1,10 +1,11 @@
 import AppKit
 
-/// Transient notification card: a short message and one action button, styled
-/// like the rest of the floating chrome (panel plate, shadow, no stroke).
+/// Transient notification card: a short message and an optional action button,
+/// styled like the rest of the floating chrome (panel plate, shadow, no stroke).
 ///
 /// The view is passive — presentation, positioning and the dismissal timer
-/// belong to whoever installs it.
+/// belong to whoever installs it. A status toast (copy succeeded, etc.) uses
+/// a message alone; the undo card pairs a message with an action.
 @MainActor
 public final class MosaicToastView: NSView {
   public var onAction: (() -> Void)?
@@ -14,12 +15,16 @@ public final class MosaicToastView: NSView {
   }
 
   private let messageLabel = NSTextField(labelWithString: "")
-  private let actionButton: MosaicButton
+  private let actionButton: MosaicButton?
   private var theme = MosaicTheme.standard
 
-  public init(message: String, actionTitle: String) {
+  public init(message: String, actionTitle: String? = nil) {
     self.message = message
-    self.actionButton = MosaicButton(title: actionTitle, style: .secondary)
+    if let actionTitle {
+      self.actionButton = MosaicButton(title: actionTitle, style: .secondary)
+    } else {
+      self.actionButton = nil
+    }
     super.init(frame: .zero)
     wantsLayer = true
 
@@ -29,24 +34,33 @@ public final class MosaicToastView: NSView {
     messageLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(messageLabel)
 
-    actionButton.onActivate = { [weak self] in self?.onAction?() }
-    actionButton.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(actionButton)
+    if let actionButton {
+      actionButton.onActivate = { [weak self] in self?.onAction?() }
+      actionButton.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(actionButton)
+      NSLayoutConstraint.activate([
+        messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+        messageLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        messageLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
 
-    NSLayoutConstraint.activate([
-      messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-      messageLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-      messageLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+        actionButton.leadingAnchor.constraint(
+          equalTo: messageLabel.trailingAnchor,
+          constant: 12
+        ),
+        actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+        actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      actionButton.leadingAnchor.constraint(
-        equalTo: messageLabel.trailingAnchor,
-        constant: 12
-      ),
-      actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-      heightAnchor.constraint(equalToConstant: 44),
-    ])
+        heightAnchor.constraint(equalToConstant: 44),
+      ])
+    } else {
+      NSLayoutConstraint.activate([
+        messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+        messageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+        messageLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        messageLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+        heightAnchor.constraint(equalToConstant: 40),
+      ])
+    }
 
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -60,7 +74,7 @@ public final class MosaicToastView: NSView {
 
   public func apply(theme: MosaicTheme) {
     self.theme = theme
-    actionButton.theme = theme
+    actionButton?.theme = theme
     messageLabel.font = theme.fontRegular
     messageLabel.textColor = theme.colors.text
     withEffectiveAppearance {

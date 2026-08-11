@@ -376,6 +376,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onWebEndEditing = { [weak self] _ in
       self?.endEditing()
     }
+    factory.onCopiedToPasteboard = { [weak self] in
+      self?.callbacks.copiedToPasteboard()
+    }
     // Esc from a focused WKWebView is swallowed by WebKit; the store's local
     // monitor surfaces it here so fullscreen and focus exit still work.
     factory.webSessions.onEscape = { [weak self] id in

@@ -130,7 +130,11 @@ struct TileShortcutTests {
       currentDigit: nil,
       usedDigits: [1, 2, 4]
     )
-    let item = try #require(entries.compactMap(\.item).first)
+    let item = try #require(
+      entries.compactMap(\.item).first {
+        $0.id.hasPrefix(CanvasWorkspaceViewController.shortcutAssignPrefix)
+      }
+    )
     #expect(item.title == "Add ⌘3", "the lowest free digit is offered")
     #expect(item.id == "mosaic.shortcut.add.3")
   }
@@ -141,9 +145,12 @@ struct TileShortcutTests {
       currentDigit: 7,
       usedDigits: []
     )
-    let item = try #require(entries.compactMap(\.item).first)
+    let item = try #require(
+      entries.compactMap(\.item).first {
+        $0.id == CanvasWorkspaceViewController.shortcutRemoveItemID
+      }
+    )
     #expect(item.title == "Remove ⌘7")
-    #expect(item.id == CanvasWorkspaceViewController.shortcutRemoveItemID)
     #expect(item.isDestructive, "removal reads in the danger color")
   }
 
@@ -153,8 +160,20 @@ struct TileShortcutTests {
       currentDigit: nil,
       usedDigits: Set(1...9)
     )
-    let item = try #require(entries.compactMap(\.item).first)
+    let item = try #require(
+      entries.compactMap(\.item).first { $0.id == "mosaic.shortcut.full" }
+    )
     #expect(item.isEnabled == false)
+  }
+
+  @Test
+  func settingsMenuOffersCloneDirections() {
+    let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      currentDigit: nil,
+      usedDigits: []
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.cloneRightItemID))
+    #expect(ids.contains(CanvasWorkspaceViewController.cloneBottomItemID))
   }
 
   // MARK: - Key parsing

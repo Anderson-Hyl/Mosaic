@@ -26,6 +26,9 @@ public final class MosaicRootViewController: NSViewController {
   /// What the card currently shows — the observe loop refires on unrelated
   /// state changes, and only a *new* toast may restart the dismissal timer.
   private var renderedUndoToast: UndoToast?
+  /// Short status (e.g. "Copied") — no action button, auto-dismisses.
+  private var statusToastView: MosaicToastView?
+  private var statusToastDismissWork: DispatchWorkItem?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
@@ -247,6 +250,20 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     let sidebar = SidebarViewController(store: store, theme: theme)
+    sidebar.liveShellWarning = { [weak self] id in
+      guard let self, self.terminalSessions.isRunning(id) else { return nil }
+      // TODO: localize once a String Catalog is in place.
+      if self.store.canvas.nodes[id: id]?.kind == .agent {
+        return "An agent is still running in this tile. Deleting it ends the session."
+      }
+      return "A terminal is still running in this tile. Deleting it ends the session."
+    }
+    sidebar.onWillDeleteTile = { [weak self] id in
+      guard let self else { return }
+      self.terminalSessions.closeSession(for: id)
+      self.windowStreams.close(id)
+      self.webSessions.close(id)
+    }
     let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
       theme: theme,
@@ -254,6 +271,10 @@ public final class MosaicRootViewController: NSViewController {
       windowStreams: windowStreams,
       webSessions: webSessions
     )
+    canvas.onStatusMessage = { [weak self] message in
+      guard let self else { return }
+      self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
+    }
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
     // region is already under the cursor. A click on open canvas releases it.
@@ -494,6 +515,36 @@ public final class MosaicRootViewController: NSViewController {
       dismiss(sheet: editor)
       roomEditor = nil
     }
+  }
+
+  /// Brief status without an action (copy succeeded, etc.).
+  private func showStatusToast(_ message: String, theme: MosaicTheme) {
+    statusToastDismissWork?.cancel()
+    if let existing = statusToastView {
+      existing.message = message
+      existing.apply(theme: theme)
+    } else {
+      let card = MosaicToastView(message: message)
+      card.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+      ])
+      card.apply(theme: theme)
+      statusToastView = card
+    }
+    // Lift above the undo card if both are up.
+    if let status = statusToastView {
+      view.addSubview(status, positioned: .above, relativeTo: undoToastView)
+    }
+    let work = DispatchWorkItem { [weak self] in
+      self?.statusToastView?.removeFromSuperview()
+      self?.statusToastView = nil
+      self?.statusToastDismissWork = nil
+    }
+    statusToastDismissWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
   }
 
   /// Shows or hides the undo card to match the store. Every *new* toast —

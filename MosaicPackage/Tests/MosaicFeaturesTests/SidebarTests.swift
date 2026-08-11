@@ -167,21 +167,37 @@ struct SidebarTests {
   func roomContextMenuOffersSettingsAndClose() {
     let roomID = UUID(40)
     let roomRow = SidebarID.room(roomID: roomID)
-    let ids = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item?.id)
+    let items = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item)
+    let ids = items.map(\.id)
     #expect(ids.contains("new-room"))
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("room-settings"))
     #expect(ids.contains("close-room"))
+    #expect(items.first(where: { $0.id == "close-room" })?.isDestructive == true)
   }
 
   @Test
-  func workspaceContextMenuDoesNotCloseTheRoom() {
+  func workspaceContextMenuDeletesTheWorkspaceNotTheRoom() {
     let ids = SidebarViewController.contextMenuEntries(
       for: SidebarID.workspace(roomID: UUID(41), workspaceID: UUID(42))
     ).compactMap(\.item?.id)
     #expect(ids.contains("new-workspace"))
+    #expect(ids.contains("delete-workspace"))
     #expect(!ids.contains("room-settings"))
     #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-tile"))
+  }
+
+  @Test
+  func freeTileContextMenuOffersDelete() {
+    let items = SidebarViewController.contextMenuEntries(
+      for: SidebarID.tile(roomID: UUID(43), tileID: UUID(44))
+    ).compactMap(\.item)
+    let ids = items.map(\.id)
+    #expect(ids.contains("delete-tile"))
+    #expect(items.first(where: { $0.id == "delete-tile" })?.isDestructive == true)
+    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-workspace"))
   }
 
   @Test

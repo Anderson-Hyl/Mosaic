@@ -100,6 +100,8 @@ public struct CanvasSceneCallbacks: Sendable {
   public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
   /// Address-bar Return on a web tile — durable homepage rewrite.
   public var webAddressSubmitted: @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void
+  /// A tile put text on the pasteboard — show a brief status toast.
+  public var copiedToPasteboard: @MainActor @Sendable () -> Void
   /// The maximize button on a region's title strip, or the header's exit
   /// button while that region is fullscreen. Toggles, like a tile's.
   public var regionMaximizeToggleRequested: @MainActor @Sendable (UUID) -> Void
@@ -153,6 +155,7 @@ public struct CanvasSceneCallbacks: Sendable {
     nodeChooseWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     webAddressSubmitted:
       @escaping @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void = { _, _ in },
+    copiedToPasteboard: @escaping @MainActor @Sendable () -> Void = {},
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {}
@@ -170,6 +173,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.nodeSettingsRequested = nodeSettingsRequested
     self.nodeChooseWindowRequested = nodeChooseWindowRequested
     self.webAddressSubmitted = webAddressSubmitted
+    self.copiedToPasteboard = copiedToPasteboard
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
     self.regionLayoutMenuRequested = regionLayoutMenuRequested
     self.exitMaximizedRequested = exitMaximizedRequested

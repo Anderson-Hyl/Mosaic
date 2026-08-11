@@ -107,6 +107,8 @@ public struct CanvasFeature {
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
+    /// Duplicate a tile to the right or below, keeping kind/title/content.
+    case cloneTile(CanvasNodeID, edge: TileCloneEdge)
     /// Files dragged in from outside the app, dropped at a point on the canvas.
     case filesDropped([DroppedFile], at: CanvasPoint)
     case deleteSelection
@@ -335,6 +337,27 @@ public struct CanvasFeature {
         state.focusedNodeID = id
         return .none
 
+      case let .cloneTile(id, edge):
+        guard let source = state.nodes[id: id] else { return .none }
+        let gap = Self.cloneGap
+        let origin: CanvasPoint =
+          switch edge {
+          case .right:
+            CanvasPoint(x: source.frame.maxX + gap, y: source.frame.minY)
+          case .bottom:
+            CanvasPoint(x: source.frame.minX, y: source.frame.maxY + gap)
+          }
+        let cloneID = CanvasNodeID(rawValue: uuid())
+        var clone = source
+        clone.id = cloneID
+        clone.frame = CanvasRect(origin: origin, size: source.frame.size)
+        // A clone is a new tile: it does not inherit the camera chord.
+        clone.shortcutDigit = nil
+        state.nodes.append(clone)
+        state.selection = [cloneID]
+        state.focusedNodeID = cloneID
+        return .none
+
       case let .filesDropped(files, point):
         guard !files.isEmpty else { return .none }
         var claimed: [CanvasRect] = []
@@ -469,6 +492,17 @@ extension CanvasFeature.State {
       .clamped()
     }
   }
+}
+
+/// Where a cloned tile is placed relative to its source.
+public enum TileCloneEdge: Equatable, Sendable {
+  case right
+  case bottom
+}
+
+extension CanvasFeature {
+  /// Gap between a tile and its clone, in world units.
+  static let cloneGap: Double = 16
 }
 
 /// Shared with the agent surface, so an agent-made tile is named and sized

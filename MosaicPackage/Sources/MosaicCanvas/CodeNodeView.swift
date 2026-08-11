@@ -11,6 +11,7 @@ import MosaicCore
 final class CodeNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
+  var onCopied: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -24,6 +25,10 @@ final class CodeNodeView: NSView {
   private let previewLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NSTextView?
+  private let copyButton = TileTitleBarButton(
+    systemImage: "doc.on.doc",
+    accessibilityLabel: "Copy File Contents"
+  )
   private let maximizeButton = TileTitleBarButton(
     systemImage: "arrow.up.left.and.arrow.down.right",
     accessibilityLabel: "Maximize"
@@ -63,10 +68,13 @@ final class CodeNodeView: NSView {
     previewLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(previewLabel)
 
+    copyButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(copyButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
+    copyButton.onActivate = { [weak self] in self?.copyContents() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
@@ -74,7 +82,7 @@ final class CodeNodeView: NSView {
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: maximizeButton.leadingAnchor,
+        lessThanOrEqualTo: copyButton.leadingAnchor,
         constant: -4
       ),
 
@@ -88,8 +96,11 @@ final class CodeNodeView: NSView {
 
       maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      copyButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [maximizeButton, closeButton].flatMap { button in
+    titleBarButtonSizeConstraints = [copyButton, maximizeButton, closeButton].flatMap { button in
       [
         button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
         button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
@@ -121,12 +132,14 @@ final class CodeNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
+    copyButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
     let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
     for constraint in titleBarButtonSizeConstraints {
       constraint.constant = buttonSize
     }
+    copyButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
     maximizeButton.setSystemImage(
@@ -211,9 +224,20 @@ final class CodeNodeView: NSView {
   /// The title bar belongs to the canvas so the tile stays draggable; below it,
   /// only a focused tile takes the pointer, which is what lets a single click
   /// activate one — and what makes scrolling work once it is active.
+  /// Readable file body for the pasteboard — same text the tile shows.
+  private func copyContents() {
+    let text = loadedText() ?? textView?.string ?? ""
+    guard !text.isEmpty else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    onCopied?()
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if maximizeButton.frame.contains(local) || closeButton.frame.contains(local) {
+    if copyButton.frame.contains(local) || maximizeButton.frame.contains(local)
+      || closeButton.frame.contains(local)
+    {
       return super.hitTest(point)
     }
     if titleBarRect.contains(local) { return nil }
@@ -248,6 +272,7 @@ final class CodeNodeView: NSView {
     titleLabel.textColor = theme.colors.text
     previewLabel.textColor = theme.colors.grayText
     textView?.textColor = theme.colors.text
+    copyButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
   }

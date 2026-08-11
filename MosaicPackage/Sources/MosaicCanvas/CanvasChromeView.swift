@@ -7,11 +7,12 @@ import MosaicCore
 /// The full card earns its screen space only while the user is actually
 /// changing something; the rest of the time the canvas belongs to the tiles.
 /// The pill still shows the zoom, which is the one reading worth a glance.
+///
+/// Tile creation and deletion live on the canvas itself (right-click menu,
+/// title-bar close) — this card is only background style and a live readout.
 @MainActor
 public final class CanvasChromeView: NSView {
   public var onBackgroundStyleChange: ((CanvasBackgroundStyle) -> Void)?
-  public var onCreateNote: (() -> Void)?
-  public var onDeleteSelection: (() -> Void)?
 
   private let pill = ChromePillView(frame: .zero)
   private let panel = MosaicPanel(frame: .zero)
@@ -23,19 +24,11 @@ public final class CanvasChromeView: NSView {
   private let statusLabel = NSTextField(labelWithString: "")
   private let hintLabel = NSTextField(wrappingLabelWithString: "")
   private let segmentedControl = MosaicSegmentedControl(frame: .zero)
-  private let actionsStack = NSStackView()
-  private let newNoteButton = MosaicButton(
-    title: "New note",
-    systemImage: "plus",
-    style: .secondary
-  )
-  private let deleteButton = MosaicButton(
-    title: "Delete",
-    systemImage: "trash",
-    style: .destructive
-  )
   private let stack = NSStackView()
   private var theme: MosaicTheme = .standard
+
+  /// Matches the background-style picker: one column, no spare plate.
+  private let contentWidth: CGFloat = 248
 
   public private(set) var isExpanded = false
   private var expandedConstraints: [NSLayoutConstraint] = []
@@ -82,32 +75,13 @@ public final class CanvasChromeView: NSView {
       self?.onBackgroundStyleChange?(style)
     }
     segmentedControl.translatesAutoresizingMaskIntoConstraints = false
-    segmentedControl.widthAnchor.constraint(equalToConstant: 248).isActive = true
-
-    newNoteButton.onActivate = { [weak self] in
-      self?.onCreateNote?()
-    }
-
-    deleteButton.onActivate = { [weak self] in
-      self?.onDeleteSelection?()
-    }
-    deleteButton.isEnabled = false
-
-    actionsStack.orientation = .horizontal
-    actionsStack.alignment = .centerY
-    actionsStack.spacing = 8
-    actionsStack.distribution = .fillEqually
-    actionsStack.addArrangedSubview(newNoteButton)
-    actionsStack.addArrangedSubview(deleteButton)
-    actionsStack.translatesAutoresizingMaskIntoConstraints = false
-    actionsStack.widthAnchor.constraint(equalToConstant: 248).isActive = true
+    segmentedControl.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
 
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(titleLabel)
     stack.addArrangedSubview(segmentedControl)
-    stack.addArrangedSubview(actionsStack)
     stack.addArrangedSubview(statusLabel)
     stack.addArrangedSubview(hintLabel)
 
@@ -118,6 +92,7 @@ public final class CanvasChromeView: NSView {
       stack.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor),
       stack.topAnchor.constraint(equalTo: panel.contentView.topAnchor),
       stack.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor),
+      stack.widthAnchor.constraint(equalToConstant: contentWidth),
 
       collapseButton.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor),
       collapseButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -169,9 +144,6 @@ public final class CanvasChromeView: NSView {
     hintLabel.font = theme.fontCaption
     hintLabel.textColor = theme.colors.tertiaryText
     segmentedControl.theme = theme
-    newNoteButton.theme = theme
-    deleteButton.theme = theme
-    actionsStack.spacing = theme.spacingS
     stack.spacing = theme.spacingS
   }
 
@@ -184,7 +156,6 @@ public final class CanvasChromeView: NSView {
     if let index = CanvasBackgroundStyle.allCases.firstIndex(of: backgroundStyle) {
       segmentedControl.selectedTag = index
     }
-    deleteButton.isEnabled = selectionCount > 0
     let zoomPercent = Int((zoom * 100).rounded())
     statusLabel.stringValue =
       "zoom \(zoomPercent)% · \(nodeCount) tiles · \(selectionCount) selected · \(backgroundStyle.title.lowercased())"

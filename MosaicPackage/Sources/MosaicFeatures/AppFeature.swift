@@ -512,6 +512,7 @@ public struct AppFeature {
   static func isUndoableEdit(_ action: Action) -> Bool {
     switch action {
     case .canvas(.createTile),
+      .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
       .canvas(.closeNode),
@@ -1463,7 +1464,7 @@ public struct AppFeature {
         state.tint = tint
         return .none
 
-      case .canvas(.createTile), .canvas(.filesDropped):
+      case .canvas(.createTile), .canvas(.cloneTile), .canvas(.filesDropped):
         return persistCanvasEffect(state: state)
 
       case .canvas(.deleteSelection),
