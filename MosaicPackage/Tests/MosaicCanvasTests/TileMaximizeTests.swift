@@ -99,7 +99,7 @@ struct TileMaximizeTests {
       forceViewport: true
     )
 
-    let host = try #require(canvas.subviews.first { $0 is CanvasNodeHostView })
+    let host = try #require(canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first)
     // The strip across the top is the header naming the tile's workspace; the
     // tile itself owns everything below it.
     let headerHeight = host.frame.minY
@@ -114,7 +114,7 @@ struct TileMaximizeTests {
         ),
       "one tile takes the whole viewport below the header"
     )
-    let content = try #require(host.subviews.first)
+    let content = try #require(host.contentView)
     #expect(
       content.frame.size == host.frame.size,
       "presented 1:1 — laid out at window size so content reflows, never scaled up"
@@ -189,11 +189,11 @@ struct TileMaximizeTests {
 
     let button = try #require(titleBarButton("Maximize", on: canvas, forNode: node.id))
     let host = try #require(
-      canvas.subviews.first { ($0 as? CanvasNodeHostView)?.nodeID == node.id }
+      canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first { $0.nodeID == node.id }
     )
     // Where the button is *drawn*: its world-unit frame scaled by the zoom,
     // offset by the host's place on the canvas.
-    let buttonWorldFrame = button.convert(button.bounds, to: host.subviews.first)
+    let buttonWorldFrame = button.convert(button.bounds, to: host.contentView)
     let visual = NSPoint(
       x: host.frame.minX + buttonWorldFrame.midX * zoom,
       y: host.frame.minY + buttonWorldFrame.midY * zoom

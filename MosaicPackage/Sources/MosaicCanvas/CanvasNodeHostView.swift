@@ -5,7 +5,8 @@ import MosaicCore
 final class CanvasNodeHostView: NSView {
   private(set) var nodeID: CanvasNodeID
   private(set) var tier: NodeRenderTier
-  private var contentView: NSView?
+  private(set) var contentView: NSView?
+  private let scaleView = FlippedView(frame: .zero)
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
@@ -17,6 +18,10 @@ final class CanvasNodeHostView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = false
+    scaleView.translatesAutoresizingMaskIntoConstraints = true
+    scaleView.autoresizingMask = []
+    scaleView.wantsLayer = true
+    addSubview(scaleView)
     update(node: node, tier: tier, isSelected: false, zoom: 1)
   }
 
@@ -41,11 +46,10 @@ final class CanvasNodeHostView: NSView {
     // cost notes their keyboard focus.
     if contentView == nil {
       let view = contentFactory.makeContentView(for: node, tier: tier)
-      // Laid out manually: frame/bounds carry the canvas zoom (see layoutContent).
       view.translatesAutoresizingMaskIntoConstraints = true
       view.autoresizingMask = []
       view.wantsLayer = true
-      addSubview(view)
+      scaleView.addSubview(view)
       contentView = view
     }
 
@@ -86,16 +90,21 @@ final class CanvasNodeHostView: NSView {
   /// `bounds` (world size) — not in a `CATransform3D`. Layer transforms paint
   /// scaled pixels but leave `convert(_:from:)` and text selection in world
   /// space, so a drag that starts on a glyph several lines up lands the
-  /// highlight lower on the canvas. Maximize sets `zoom = 1` and never hits
-  /// that path; frame/bounds scaling matches that 1:1 case for every zoom.
+  /// highlight lower on the canvas.
+  ///
+  /// It cannot live on the content view itself: Auto Layout solves a view's
+  /// constraints against its `frame` and writes the results into its `bounds`,
+  /// so a scaled content view puts every edge-anchored subview at `1 / zoom` of
+  /// where it belongs. `scaleView` carries the scale and lays out its one
+  /// subview by hand; content always sees `frame == bounds`.
   private func layoutContent() {
     guard let contentView, worldSize.width > 0, worldSize.height > 0 else { return }
     let viewSize = bounds.size
     guard viewSize.width > 0, viewSize.height > 0 else { return }
 
-    contentView.layer?.transform = CATransform3DIdentity
-    contentView.frame = CGRect(origin: .zero, size: viewSize)
-    contentView.bounds = CGRect(origin: .zero, size: worldSize)
+    scaleView.frame = CGRect(origin: .zero, size: viewSize)
+    scaleView.bounds = CGRect(origin: .zero, size: worldSize)
+    contentView.frame = CGRect(origin: .zero, size: scaleView.bounds.size)
 
     let backing = window?.backingScaleFactor ?? 2
     contentView.layer?.contentsScale = backing * max(1, zoom)
@@ -121,4 +130,9 @@ final class CanvasNodeHostView: NSView {
     }
     return nil
   }
+}
+
+@MainActor
+private final class FlippedView: NSView {
+  override var isFlipped: Bool { true }
 }

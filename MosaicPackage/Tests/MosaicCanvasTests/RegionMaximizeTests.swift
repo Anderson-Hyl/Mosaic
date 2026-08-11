@@ -269,7 +269,7 @@ struct RegionMaximizeTests {
       presentedFrame(of: inside.frame, in: frame),
       "member tile"
     )
-    let content = try #require(insideHost.subviews.first)
+    let content = try #require(insideHost.contentView)
     #expect(
       content.frame.size == insideHost.frame.size,
       "presented 1:1 — laid out at window size, not scaled up from world size"

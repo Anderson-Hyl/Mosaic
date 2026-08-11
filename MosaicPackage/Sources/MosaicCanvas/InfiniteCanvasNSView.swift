@@ -1388,7 +1388,7 @@ public final class InfiniteCanvasNSView: NSView {
     snapshot.selection = [id]
     syncHostViews()
     if let host = hostViews[id], let factory = contentFactory as? DefaultCanvasNodeContentFactory,
-      let content = host.subviews.first
+      let content = host.contentView
     {
       factory.beginEditing(content)
     }

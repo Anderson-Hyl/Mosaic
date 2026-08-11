@@ -96,10 +96,14 @@ struct AgentTileRenderTests {
       """
     )
 
-    let terminal = canvas.subviews
-      .flatMap(\.subviews)
-      .contains { String(describing: type(of: $0)).contains("TerminalNodeView") }
-    #expect(terminal, "an agent tile must render as a terminal")
+    func containsTerminal(_ view: NSView) -> Bool {
+      String(describing: type(of: view)).contains("TerminalNodeView")
+        || view.subviews.contains(where: containsTerminal)
+    }
+    #expect(
+      canvas.subviews.contains(where: containsTerminal),
+      "an agent tile must render as a terminal"
+    )
 
     if let id = agent?.id {
       _ = await Task.yield()

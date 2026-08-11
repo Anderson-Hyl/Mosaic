@@ -68,6 +68,7 @@ Last updated: 2026-08-11.
 | C7 | Localization | UI strings marked `// TODO: localize` pending String Catalog. |
 | C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
 | C9 | Tour still pre-creates a workspace before open | **Fixed 2026-08-11:** `Scripts/tour` opens free-tile-only rooms without inventing a Scratch workspace. |
+| C10 | Tile chrome swims across the tile while zooming | **Fixed 2026-08-11:** `05c982d` scaled the *content* view by `frame` vs `bounds`; Auto Layout solves against `frame` and writes into `bounds`, so every edge-anchored control sat at `1 / zoom` of its place and a pinch drove that continuously. A dedicated scale view now carries the zoom; content keeps `frame == bounds`. `TileChromeZoomTests`. |
 
 ---
 
