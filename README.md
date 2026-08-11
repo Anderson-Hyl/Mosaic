@@ -105,7 +105,7 @@ do — the durable structure, and the *presentation*: what the user is looking a
 
 | Tool | Effect |
 | ---- | ------ |
-| `mosaic_create_tile` | add a tile of any kind, snapping into a workspace's layout |
+| `mosaic_create_tile` | add a tile of any kind, snapping into a workspace's layout; `agent` says which CLI an agent tile opens |
 | `mosaic_update_tile` | retitle any tile; rewrite a note's body |
 | `mosaic_move_tile` | move, resize or raise — geometry decides workspace membership |
 | `mosaic_delete_tile` | remove a tile (its shell too, for a terminal) |
@@ -165,25 +165,32 @@ path that makes ⌘Z work.
 
 ### Product tour (`Scripts/tour`)
 
-The argument the product is built on, in four acts: you group by *what you are
+The argument the product is built on, in six beats: you group by *what you are
 working on*, not by what kind of thing each piece is. A ⌘-drag marks out the
-work, the region gets a name, and it fills with the plan, a shell, an agent and
-a live window from another app — then a second piece of work, so having both is
-something you can see rather than something the narration claims.
+work and the region gets a name; it fills with a spec, a shell, an agent tile
+and a live window from another app — landing in a heap, because that is what a
+layout is *for*. One call says how the region sits and the tiles take their
+slots. Then both shells are set going and left running while the film moves on
+to a second piece of work, shaped differently on purpose. Finally the workspace
+fills the window and each tile in turn does the same, so fullscreen reads as a
+way of looking rather than a mode.
 
 ```sh
-Scripts/tour --list              # running order, about 67s at speed 1
+Scripts/tour --list              # running order, about 108s at speed 1
 Scripts/tour                     # the take
 Scripts/tour --speed 2           # rehearse
-Scripts/tour --smoke             # no holds; just prove it runs
+Scripts/tour --smoke             # no holds, no agent; just prove it runs
 Scripts/tour --window Safari     # pick the window-stream source
+Scripts/tour --agent claude      # which CLI the agent tile opens, or `none`
 Scripts/tour --keep              # stay in the tour room afterwards
 ```
 
 It works in one reused room (`Mosaic · Tour`), emptied at the start of every
 take, and returns you to the room you came from. Screen Recording is optional:
 without it the window tile stays unbound and the take says so instead of
-failing.
+failing. An agent CLI is optional the same way — the tile falls back to a shell
+that answers the question itself. The agent is only ever asked a read-only
+question about this repository.
 
 ### Feature checklist demo (`Scripts/demo-video`)
 

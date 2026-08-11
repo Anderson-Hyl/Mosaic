@@ -399,6 +399,20 @@ public struct AppFeature {
     case persistContent
   }
 
+  /// What a tile's text column is allowed to hold, by kind.
+  ///
+  /// A note's body is free text. An agent tile's is not a body at all — it
+  /// names the CLI the tile enters, so anything that is not a known tool is
+  /// dropped rather than stored as a command nobody vetted. Every other kind
+  /// is a window onto something outside the tile and carries nothing.
+  static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
+    switch kind {
+    case .note: content
+    case .agent: AgentTool(rawValue: content).map(\.rawValue) ?? ""
+    default: ""
+    }
+  }
+
   /// Default size of a freshly placed workspace region.
   static let newRegionSize = CanvasSize(width: 640, height: 420)
 
@@ -1100,8 +1114,10 @@ public struct AppFeature {
             title: title.isEmpty ? defaultTitle(for: kind) : title,
             frame: frame,
             // Only a note has a body; the other kinds are windows onto
-            // something that lives outside the tile.
-            content: kind == .note ? content : ""
+            // something that lives outside the tile. An agent tile is the one
+            // exception, and not really a body: it stores which CLI it enters,
+            // so a tool that cannot write it can only make a toolless shell.
+            content: Self.storedContent(for: kind, content)
           )
         )
         // Creating is using: the new tile is what the user is now working on,

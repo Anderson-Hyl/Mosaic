@@ -205,11 +205,16 @@ public final class TerminalSessionStore {
   /// session without restarting its shell; starts one when absent. A session
   /// whose process has already exited is reaped and replaced with a fresh
   /// shell rather than returned as `reused` with `is_running: false` forever.
+  ///
+  /// `startupCommand` is what an agent tile enters — passed on every call and
+  /// used only when a shell is actually started, so reusing a running agent
+  /// never types its own name into it.
   @discardableResult
   public func startOrReuse(
     for id: CanvasNodeID,
     workingDirectory: String? = nil,
-    initialSize: CGSize = CGSize(width: 400, height: 240)
+    initialSize: CGSize = CGSize(width: 400, height: 240),
+    startupCommand: String? = nil
   ) -> StartResult {
     if let existing = sessions[id] {
       if existing.process?.running == true {
@@ -228,6 +233,7 @@ public final class TerminalSessionStore {
       for: id,
       initialSize: initialSize,
       workingDirectory: workingDirectory,
+      startupCommand: startupCommand,
       startingIfNeeded: nil
     )
     return StartResult(

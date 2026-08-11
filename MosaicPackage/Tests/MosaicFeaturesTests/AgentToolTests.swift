@@ -88,6 +88,8 @@ struct AgentToolTests {
       var screen: String = ""
       var workingDirectory: String?
       var startedCount = 0
+      /// What a *fresh* shell was entered into — nil for a plain terminal.
+      var startupCommand: String?
     }
 
     var sessions: [CanvasNodeID: Session] = [:]
@@ -96,7 +98,7 @@ struct AgentToolTests {
 
     func client() -> TerminalRuntimeClient {
       TerminalRuntimeClient(
-        start: { [self] id, directory in
+        start: { [self] id, directory, startupCommand in
           if var existing = sessions[id] {
             existing.startedCount += 1
             sessions[id] = existing
@@ -107,7 +109,11 @@ struct AgentToolTests {
               workingDirectory: existing.workingDirectory ?? directory
             )
           }
-          sessions[id] = Session(workingDirectory: directory, startedCount: 1)
+          sessions[id] = Session(
+            workingDirectory: directory,
+            startedCount: 1,
+            startupCommand: startupCommand
+          )
           return TerminalSessionStore.StartResult(
             started: true,
             reused: false,
@@ -361,6 +367,69 @@ struct AgentToolTests {
       let node = try #require(harness.store.canvas.nodes[id: CanvasNodeID(rawValue: id)])
       #expect(node.kind == kind)
       #expect(!node.title.isEmpty, "an unnamed tile still gets its kind's default title")
+    }
+  }
+
+  /// An agent tile is a terminal that enters a CLI, and which one is the whole
+  /// difference. Without this the surface could only make toolless shells while
+  /// the right-click menu made real ones.
+  @Test
+  func createTileGivesAnAgentTileItsTool() async throws {
+    let harness = try await makeHarness()
+    let schema = try harness.tool("mosaic_create_tile").inputSchema
+    let agentEnum = try #require(schema["properties"]?["agent"]?["enum"]?.arrayValue)
+    #expect(Set(agentEnum.compactMap(\.stringValue)) == Set(AgentTool.allCases.map(\.rawValue)))
+
+    let payload = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "agent", "agent": "claude"]
+    )
+    let id = try #require(payload["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let node = try #require(harness.store.canvas.nodes[id: CanvasNodeID(rawValue: id)])
+    #expect(node.agentTool == .claude)
+
+    let canvas = try await harness.call("mosaic_read_canvas")
+    let tile = try #require(
+      canvas["tiles"]?.arrayValue?
+        .first { $0["id"]?.stringValue == id.uuidString }
+    )
+    #expect(tile["agent"]?.stringValue == "claude", "readable back under the name it was set with")
+  }
+
+  /// The runtime tools have to reach an agent tile too — it is the same view
+  /// and the same PTY, and it is the tile an agent most wants to drive. A
+  /// fresh shell is entered into the CLI; reusing a running one types nothing,
+  /// or every start call would send `claude` into a session already in it.
+  @Test
+  func startTerminalEntersAnAgentTilesCLIOnceAndReportsIt() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "agent", "agent": "grok"]
+    )
+    let tileID = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: tileID)))
+
+    let started = try await harness.call("mosaic_start_terminal", ["tile_id": .string(tileID)])
+    #expect(started["started"]?.boolValue == true)
+    #expect(started["agent"]?.stringValue == "grok")
+    #expect(harness.fakeTerminal.sessions[id]?.startupCommand == "grok")
+
+    let again = try await harness.call("mosaic_start_terminal", ["tile_id": .string(tileID)])
+    #expect(again["reused"]?.boolValue == true)
+    #expect(
+      harness.fakeTerminal.sessions[id]?.startupCommand == "grok",
+      "reuse must not enter the CLI a second time"
+    )
+  }
+
+  /// The tool belongs to agent tiles, and a terminal that quietly accepted one
+  /// would report a tile that runs something it does not run.
+  @Test
+  func createTileRefusesAnAgentToolOnEveryOtherKind() async throws {
+    let harness = try await makeHarness()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_create_tile", ["kind": "terminal", "agent": "claude"])
     }
   }
 

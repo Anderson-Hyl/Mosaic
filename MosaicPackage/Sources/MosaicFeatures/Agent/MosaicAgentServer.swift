@@ -244,6 +244,11 @@ public final class MosaicAgentServer {
                 "content": .string(node.content),
                 "shortcut_digit": node.shortcutDigit.map { .number(Double($0)) } ?? .null,
               ]
+              if node.kind == .agent {
+                // Readable back under the name it was written with, rather
+                // than as a raw string in `content`.
+                tile["agent"] = node.agentTool.map { .string($0.rawValue) } ?? .null
+              }
               if node.kind == .windowStream {
                 // The binding is stored in `content` as JSON; spelling it out
                 // saves every reader from parsing a string out of a string.
@@ -654,8 +659,9 @@ public final class MosaicAgentServer {
         placed inside that workspace (snapping to its layout); without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
         shell in the folder of whatever contains it; only a note carries \
-        content. A windowStream tile arrives empty — point it at a window \
-        with mosaic_bind_window.
+        content. An agent tile is a terminal that enters an agent CLI — pass \
+        `agent` to say which, or it is just a shell. A windowStream tile \
+        arrives empty — point it at a window with mosaic_bind_window.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -665,6 +671,10 @@ public final class MosaicAgentServer {
           ),
           "title": stringProperty("Title shown in the tile's title bar; defaults per kind."),
           "content": stringProperty("Plain-text body. Notes only; ignored for other kinds."),
+          "agent": enumProperty(
+            "Which agent CLI an agent tile enters. Agent tiles only.",
+            values: AgentTool.allCases.map(\.rawValue)
+          ),
           "workspace_id": stringProperty(
             "Optional workspace to place the tile in; must be placed on the canvas."
           ),
@@ -678,7 +688,13 @@ public final class MosaicAgentServer {
         field: "kind"
       )
       let title = arguments["title"]?.stringValue ?? ""
-      let content = arguments["content"]?.stringValue ?? ""
+      let agent = try arguments["agent"].map { try parseCase(AgentTool.self, $0, field: "agent") }
+      if agent != nil, kind != .agent {
+        throw MCPToolFailure("agent applies to an agent tile; this one is a \(kind.rawValue).")
+      }
+      // An agent tile's tool lives in the same text column a note's body does,
+      // which is storage, not contract: callers name it with `agent`.
+      let content = agent?.rawValue ?? arguments["content"]?.stringValue ?? ""
       var workspaceID: UUID?
       if let raw = arguments["workspace_id"]?.stringValue {
         guard let parsed = UUID(uuidString: raw) else {
@@ -1119,16 +1135,18 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_start_terminal",
       description: """
-        Start or reuse the shell for an existing terminal tile. Idempotent: a \
-        second call reuses the running session. With focus=true (default) the \
-        tile is selected and framed the same way mosaic_focus_tile would. \
+        Start or reuse the shell for an existing terminal or agent tile. \
+        Idempotent: a second call reuses the running session. An agent tile's \
+        fresh shell is entered into its CLI, exactly as opening it by hand \
+        would; reusing a running one types nothing. With focus=true (default) \
+        the tile is selected and framed the same way mosaic_focus_tile would. \
         ready_for_input means a session exists and its process is running — it \
         is NOT prompt detection. Working directory resolves workspace folder → \
         room folder → the store default.
         """,
       inputSchema: objectSchema(
         properties: [
-          "tile_id": stringProperty("Id of a terminal tile on the loaded canvas."),
+          "tile_id": stringProperty("Id of a terminal or agent tile on the loaded canvas."),
           "focus": booleanProperty(
             "Select and frame the tile after starting. Defaults to true."
           ),
@@ -1141,7 +1159,7 @@ public final class MosaicAgentServer {
       let focus = arguments["focus"]?.boolValue ?? true
 
       let directory = workingDirectory(for: node, store: store)
-      let result = terminalRuntime.start(id, directory)
+      let result = terminalRuntime.start(id, directory, node.agentTool?.command)
 
       var focusMode: String? = nil
       if focus {
@@ -1157,6 +1175,7 @@ public final class MosaicAgentServer {
         "ready_for_input": .bool(result.isRunning),
         "working_directory": result.workingDirectory.map(JSONValue.string) ?? .null,
         "focus_mode": focusMode.map(JSONValue.string) ?? .null,
+        "agent": node.agentTool.map { .string($0.rawValue) } ?? .null,
       ])
     }
   }
@@ -1578,7 +1597,11 @@ private func requireTerminalNode(
   guard let node = store.state.canvas.nodes[id: id] else {
     throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
   }
-  guard node.kind == .terminal else {
+  // An agent tile *is* a terminal — same view, same PTY; the only difference
+  // is the command it is entered into. Refusing it here would leave the one
+  // kind of tile an agent most wants to drive unreachable from every runtime
+  // tool while the user could type into it perfectly well.
+  guard node.kind == .terminal || node.kind == .agent else {
     throw MCPToolFailure(
       "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue); expected a terminal."
     )

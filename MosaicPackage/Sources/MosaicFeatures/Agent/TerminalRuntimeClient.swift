@@ -11,7 +11,8 @@ import MosaicCore
 @MainActor
 public struct TerminalRuntimeClient {
   public var start:
-    @MainActor (_ id: CanvasNodeID, _ workingDirectory: String?) -> TerminalSessionStore.StartResult
+    @MainActor (_ id: CanvasNodeID, _ workingDirectory: String?, _ startupCommand: String?) ->
+      TerminalSessionStore.StartResult
   public var send:
     @MainActor (_ id: CanvasNodeID, _ text: String, _ submit: Bool) throws
       -> TerminalSessionStore.SendResult
@@ -22,8 +23,9 @@ public struct TerminalRuntimeClient {
   public var hasSession: @MainActor (_ id: CanvasNodeID) -> Bool
 
   public init(
-    start: @escaping @MainActor (_ id: CanvasNodeID, _ workingDirectory: String?) ->
-      TerminalSessionStore.StartResult,
+    start: @escaping @MainActor (
+      _ id: CanvasNodeID, _ workingDirectory: String?, _ startupCommand: String?
+    ) -> TerminalSessionStore.StartResult,
     send: @escaping @MainActor (_ id: CanvasNodeID, _ text: String, _ submit: Bool) throws ->
       TerminalSessionStore.SendResult,
     read: @escaping @MainActor (_ id: CanvasNodeID, _ maxBytes: Int) throws ->
@@ -43,8 +45,12 @@ public struct TerminalRuntimeClient {
   /// Live wiring used by the running app: one shared `TerminalSessionStore`.
   public static func live(_ store: TerminalSessionStore) -> TerminalRuntimeClient {
     TerminalRuntimeClient(
-      start: { id, directory in
-        store.startOrReuse(for: id, workingDirectory: directory)
+      start: { id, directory, startupCommand in
+        store.startOrReuse(
+          for: id,
+          workingDirectory: directory,
+          startupCommand: startupCommand
+        )
       },
       send: { id, text, submit in
         try store.sendInput(for: id, text: text, submit: submit)
@@ -66,7 +72,7 @@ public struct TerminalRuntimeClient {
 
   /// Default for tests/previews: every operation fails closed.
   public static let unavailable = TerminalRuntimeClient(
-    start: { _, _ in
+    start: { _, _, _ in
       TerminalSessionStore.StartResult(
         started: false,
         reused: false,

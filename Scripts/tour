@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-"""Mosaic product tour — one argument, told in four acts.
+"""Mosaic product tour — one argument, told in six beats.
 
 The argument is Norbert Kozsir's, and it is the reason Mosaic exists: you
 group by *what you are working on*, not by what kind of thing each piece is.
 Every shot here is in service of that sentence. Features appear because the
 argument needs them, never because the tool list has them.
 
-  Cold open  — one room, one canvas, nothing on it
-  I  · Draw  — ⌘-drag marks out the work; the region gets a name
-  II · Fill  — the plan, the shell, the agent, and another app's window
-  III · Two  — a second piece of work, and what having both looks like
-  Close      — pull back; two clusters, not one pile
+  Cold open   — one room, one canvas, nothing on it
+  I   · Draw  — ⌘-drag marks out the work; the region gets a name
+  II  · Fill  — a spec, two shells, another app's window; then a layout,
+                because a heap of tiles is not yet a workspace
+  III · Work  — the shell runs, the agent tile opens into its CLI, both left
+                running while the film goes elsewhere
+  IV  · Two   — a second piece of work, shaped differently on purpose
+  V   · Screen— the workspace fills the window, then each tile in turn
+  Close       — pull back; two clusters, not one pile
 
     Scripts/tour --list                 running order and rough timings
     Scripts/tour                        the take
     Scripts/tour --speed 2              rehearse at double speed
-    Scripts/tour --smoke                no holds; just prove it runs
+    Scripts/tour --smoke                no holds, no agent; just prove it runs
     Scripts/tour --keep                 stay in the tour room afterwards
     Scripts/tour --window Safari        pick the window-stream source
+    Scripts/tour --agent claude         which CLI the agent tile opens, or `none`
     Scripts/tour --countdown 8          wait, so you can start ⇧⌘5 recording
 
 To record: put Mosaic in fullscreen, run with --countdown, start a screen
@@ -28,7 +33,10 @@ depend on.
 
 Needs Mosaic running and `swift build --package-path MosaicPackage`. Screen
 Recording is optional: without it the window tile stays unbound and the take
-narrates that instead of failing.
+narrates that instead of failing. An agent CLI is optional the same way.
+
+Nothing here runs against your own work: the take lives in its own room, and
+the agent is only ever asked a read-only question about this repository.
 """
 
 from __future__ import annotations
@@ -38,6 +46,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -294,13 +303,38 @@ class Director:
 BUILD_REGION = {"x": -520.0, "y": -300.0, "width": 900.0, "height": 620.0}
 REVIEW_REGION = {"x": 640.0, "y": 60.0, "width": 760.0, "height": 520.0}
 
-PLAN_BODY = (
+# One mock task, taken off Mosaic's own window-stream work, so that the spec,
+# the question the agent is handed and the tile streaming a real window are all
+# the same story instead of three unrelated demonstrations.
+SPEC_BODY = (
     "Ship the window tile\n"
     "\n"
     "· pick a window, bind it, watch it\n"
     "· clicking the picture goes to the app\n"
-    "· stop the stream when nobody can see it"
+    "· stop the stream when nobody can see it\n"
+    "\n"
+    "Done when a bound tile survives losing focus."
 )
+# Rewritten on camera once the window tile is actually bound, so the spec is a
+# live document rather than a screenshot of one.
+SPEC_BODY_DONE = SPEC_BODY.replace(
+    "· pick a window, bind it, watch it",
+    "✓ pick a window, bind it, watch it",
+)
+# Read-only, answerable from one file, and about the very layout the previous
+# act just used — the agent explains what the camera has already shown.
+AGENT_TASK = "In two lines: what does a workspace layout do to a tile that lands in it?"
+LAYOUT_SOURCE = "MosaicPackage/Sources/MosaicCore/WorkspaceLayout.swift"
+# `--no-pager` is not decoration: a tile is a real PTY, so plain `git log`
+# opens `less` inside it and the shot ends up being a pager.
+SHELL_COMMAND = "git --no-pager log --oneline -6"
+# What the agent tile runs when there is no agent CLI to run: the same answer,
+# found the way you would find it yourself.
+NO_AGENT_COMMAND = f'grep -A6 "slot a tile should take" {LAYOUT_SOURCE}'
+
+# How long to wait — in real seconds, because a TUI starting up is not sped up
+# by --speed — for an agent to reach its prompt before giving up on the beat.
+AGENT_READY_BUDGET = 22.0
 
 
 def await_workspace(session, name, timeout=6.0):
@@ -317,6 +351,30 @@ def await_workspace(session, name, timeout=6.0):
                 return workspace
         time.sleep(0.15)
     raise RuntimeError(f"workspace {name!r} never appeared on the canvas")
+
+
+def await_layout(session, workspace_id, layout, timeout=5.0):
+    """Wait for a layout change to reach the tiles, and return the fresh canvas.
+
+    `mosaic_update_workspace` answers out of state before the re-flow effect
+    has run, so its own reply still carries the old layout. The canvas is where
+    the change shows up — and the tile frames move in the same reducer step, so
+    seeing the layout land means the frames have landed with it.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        canvas = session.call("mosaic_read_canvas")
+        region = next((w for w in canvas["workspaces"] if w["id"] == workspace_id), None)
+        if region and region["layout"] == layout:
+            return canvas
+        time.sleep(0.1)
+    raise RuntimeError(f"layout {layout!r} never reached the canvas")
+
+
+def refresh(session, tiles):
+    """Re-read frames after a layout moved the tiles out from under the camera."""
+    by_id = {tile["id"]: tile for tile in session.call("mosaic_read_canvas")["tiles"]}
+    return {key: by_id.get(tile["id"], tile) for key, tile in tiles.items()}
 
 
 def find_room(session, name):
@@ -389,6 +447,92 @@ def restore(session, director, home_room_id, keep):
         director.note("back in the room you started in")
 
 
+# -------------------------------------------------------------------- shell
+
+# Where each agent CLI hides when it is not on PATH.
+AGENT_FALLBACK_PATHS = {
+    "claude": ("~/.claude/local/claude", "~/.local/bin/claude"),
+    "codex": ("/Applications/Codex.app/Contents/Resources/codex", "~/.local/bin/codex"),
+    "grok": ("~/.grok/bin/grok", "~/.local/bin/grok"),
+}
+
+
+def find_agent(preferred=None):
+    """Which agent CLI is actually installed. Returns its name, or None.
+
+    Only the name: an `agent` tile *is* a terminal that enters a CLI, and the
+    app enters it — the tour does not type a launch line. All this decides is
+    which tool to ask for, because a tile pointed at a CLI that is not there
+    opens on `command not found`, which is a bad first frame.
+    """
+    for kind in [preferred] if preferred else list(AGENT_FALLBACK_PATHS):
+        if shutil.which(kind):
+            return kind
+        for candidate in AGENT_FALLBACK_PATHS.get(kind, ()):
+            candidate = os.path.expanduser(candidate)
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return kind
+    return None
+
+
+def type_line(session, tile_id, text, submit=True, chunk=6, pause=0.045):
+    """Type into a terminal tile so the typing is visible, then send the return.
+
+    The return goes on its own, after a beat. A TUI handed text and CR in one
+    write often keeps the line sitting in its composer, and the same separation
+    costs a plain shell nothing.
+    """
+    for start in range(0, len(text), chunk):
+        session.call(
+            "mosaic_send_terminal_input",
+            {"tile_id": tile_id, "text": text[start : start + chunk], "submit": False},
+        )
+        session.hold(pause)
+    if submit:
+        session.hold(0.12)
+        session.call("mosaic_send_terminal_input", {"tile_id": tile_id, "text": "", "submit": True})
+
+
+# Screen text an agent shows once it is past boot and waiting on you. This is
+# reading the picture, not a protocol — so it is only ever used to decide
+# whether to type one more line, never to decide the take succeeded.
+AGENT_READY_MARKERS = {
+    "claude": ("? for shortcuts", "/help for help", "bypass permissions", "welcome to claude"),
+    "grok": ("ask grok", "always-approve", "shift+tab", "ctrl+c"),
+    "codex": ("ask codex", "model:", "shift+tab", "ctrl+c"),
+}
+
+
+def agent_is_ready(text, kind):
+    lower = (text or "").strip().lower()
+    if len(lower) < 20:
+        return False
+    if "starting mcp servers" in lower:
+        return False
+    if any(marker in lower for marker in AGENT_READY_MARKERS.get(kind, ())):
+        return True
+    # Last resort: the TUI drew *something* substantial and named itself.
+    lines = [line for line in lower.splitlines() if line.strip()]
+    return len(lines) >= 4 and kind in lower
+
+
+def wait_for_agent(session, tile_id, kind, budget=AGENT_READY_BUDGET):
+    """Poll the tile's screen until the agent is waiting on us, or give up.
+
+    Counted in real seconds: --speed makes the film shorter, not the CLI
+    faster. Giving up is a normal outcome and never fails the take.
+    """
+    deadline = time.monotonic() + budget
+    while time.monotonic() < deadline:
+        screen = session.call(
+            "mosaic_read_terminal", {"tile_id": tile_id, "max_bytes": 8192, "timeout_ms": 400}
+        )
+        if agent_is_ready(screen.get("text"), kind):
+            return True
+        time.sleep(0.4)
+    return False
+
+
 # --------------------------------------------------------------------- acts
 
 
@@ -445,45 +589,69 @@ def act_one_draw(session, camera, director):
     return region
 
 
-def act_two_fill(session, camera, director, region, window_hint):
-    director.act("II", "Fill it with what the work needs")
+def act_two_fill(session, camera, director, region, window_hint, agent):
+    """Four tiles, then a shape. The heap in between is the argument for both."""
+    director.act("II", "Fill it, then say how it sits")
     workspace_id = region["id"]
+    tiles = {}
 
-    def place(kind, title, content=None, line=None):
+    def place(key, kind, title, content=None, line=None, agent=None):
         args = {"kind": kind, "title": title, "workspace_id": workspace_id}
         if content:
             args["content"] = content
+        if agent:
+            args["agent"] = agent
         tile = session.call("mosaic_create_tile", args)
+        # `mosaic_create_tile` answers with `tile_id`; `mosaic_read_canvas`
+        # calls the same thing `id`. Normalise once, here, so a tile stays the
+        # same shape whether it was just made or just re-read.
+        tile["id"] = tile["tile_id"]
+        tiles[key] = tile
         director.beat(line or f"{kind} · {title}")
         camera.sync()
         return tile
 
-    # The plan. A note is real text, so the tour puts real text in it.
-    plan = place("note", "Plan", PLAN_BODY, "the plan, written down where the work is")
-    camera.push_in(plan["frame"], margin=1.9, seconds=1.0, easing=ease_out)
-    session.hold(1.4)
-
-    shell = place("terminal", "Build", line="a shell, opened in this workspace's folder")
-    camera.whip_to(shell["frame"], zoom=camera.zoom * 1.05, seconds=0.55)
-    session.hold(0.9)
-
-    agent = place("agent", "Agent", line="an agent, working in the same place you are")
-    camera.whip_to(agent["frame"], seconds=0.5)
-    session.hold(0.9)
-
-    # The newest kind, and the one that needs a beat of its own.
-    director.beat("and a window from another app entirely")
-    window_tile = place("windowStream", "Reference")
-    camera.push_in(window_tile["frame"], margin=1.7, seconds=1.1, easing=ease_out)
-    session.hold(0.7)
-    bind_window(session, director, window_tile["tile_id"], window_hint)
+    # The spec. A note is real text, so the tour puts real text in it — and it
+    # is the same task the rest of the acts are doing.
+    spec = place("spec", "note", "Spec", SPEC_BODY, "what we are shipping, written down here")
+    camera.push_in(spec["frame"], margin=1.9, seconds=1.0, easing=ease_out)
     session.hold(1.6)
 
-    # Pull out and let the whole group land as one thing.
-    camera.push_in(region["frame"], margin=1.4, seconds=1.4, bow=0.1)
-    director.beat("four kinds of thing, one piece of work")
-    session.hold(1.2)
-    return plan
+    # Pull back to the whole region before the rest arrive: the point of the
+    # next three shots is the heap forming, which you cannot see from inside it.
+    camera.push_in(region["frame"], margin=1.45, seconds=1.0)
+    place("shell", "terminal", "Shell", line="a shell, opened in this workspace's folder")
+    session.hold(0.7)
+    if agent:
+        place("agent", "agent", "Agent", line=f"and one that opens straight into {agent}", agent=agent)
+    else:
+        place("agent", "terminal", "Notes", line="and a second shell, for whoever else is on this")
+    session.hold(0.7)
+    director.beat("and a window from another app entirely")
+    window = place("window", "windowStream", "Reference")
+    camera.push_in(window["frame"], margin=1.7, seconds=1.0, easing=ease_out)
+    session.hold(0.5)
+    bound = bind_window(session, director, window["id"], window_hint)
+    session.hold(1.4)
+
+    # Four tiles, dropped where a cascade drops them. This is the state the
+    # feature exists to answer, so it gets a shot of its own before the answer.
+    camera.push_in(region["frame"], margin=1.3, seconds=1.2, bow=0.08)
+    director.beat("four tiles in a heap — a workspace is not a pile")
+    session.hold(1.1)
+
+    session.call("mosaic_update_workspace", {"workspace_id": workspace_id, "layout": "quadrants"})
+    await_layout(session, workspace_id, "quadrants")
+    director.beat("say how the region sits, and every tile takes a slot")
+    tiles = refresh(session, tiles)
+    session.hold(1.9)
+
+    if bound:
+        # The stream was moved, resized and re-slotted between these two lines.
+        # Saying so beside the live picture is cheaper than claiming it later.
+        director.note("the stream did not care that it moved")
+
+    return tiles
 
 
 def bind_window(session, director, tile_id, hint):
@@ -492,10 +660,10 @@ def bind_window(session, director, tile_id, hint):
         windows = session.call("mosaic_list_windows")["windows"]
     except ToolError:
         director.note("Screen Recording not granted — the tile stays unbound")
-        return
+        return False
     if not windows:
         director.note("no other app windows open — the tile stays unbound")
-        return
+        return False
 
     chosen = None
     if hint:
@@ -507,10 +675,55 @@ def bind_window(session, director, tile_id, hint):
     chosen = chosen or windows[0]
     session.call("mosaic_bind_window", {"tile_id": tile_id, "window_id": chosen["window_id"]})
     director.beat(f"live: {chosen['app']} — {chosen['title'] or 'untitled'}")
+    return True
 
 
-def act_three_two(session, camera, director, first_region, plan):
-    director.act("III", "A second piece of work")
+def act_three_work(session, camera, director, tiles, agent):
+    """Both shells do real work. Neither is waited on — that is the point."""
+    director.act("III", "Put it to work")
+
+    shell = tiles["shell"]
+    session.call("mosaic_start_terminal", {"tile_id": shell["id"], "focus": False})
+    camera.push_in(shell["frame"], margin=1.45, seconds=1.1, easing=ease_out)
+    director.beat("a real shell, and it is already in the right folder")
+    type_line(session, shell["id"], SHELL_COMMAND)
+    session.hold(1.5)
+
+    tile = tiles["agent"]
+    camera.whip_to(tile["frame"], seconds=0.55)
+    session.hold(0.3)
+
+    # No launch line is typed here, and that is the shot: an agent tile *is* a
+    # terminal that enters its CLI, so starting it is the whole gesture. The
+    # tour only says which agent when the tile is made.
+    started = session.call("mosaic_start_terminal", {"tile_id": tile["id"], "focus": False})
+    kind = started.get("agent")
+    if kind is None:
+        director.note("no agent CLI found — the tile answers the question itself")
+        type_line(session, tile["id"], NO_AGENT_COMMAND, chunk=8, pause=0.03)
+        session.hold(1.6)
+    else:
+        director.beat(f"the tile opens straight into {kind} — nothing typed to get here")
+        if wait_for_agent(session, tile["id"], kind):
+            session.hold(0.6)
+            director.beat("handed the same question the spec is about")
+            type_line(session, tile["id"], AGENT_TASK, chunk=8, pause=0.03)
+            session.hold(1.4)
+        else:
+            director.note(f"{kind} has not reached its prompt yet — leaving it to start")
+            session.hold(0.8)
+
+    # And now walk away from it. Nothing below waits for either shell; both are
+    # still going when the film gets back to them in act V, which is the whole
+    # reason the work has a place to sit rather than a window to babysit.
+    camera.push_in(tiles["spec"]["frame"], margin=1.7, seconds=1.0, easing=ease_out)
+    session.call("mosaic_update_tile", {"tile_id": tiles["spec"]["id"], "content": SPEC_BODY_DONE})
+    director.beat("tick the line the canvas already did — the spec is live text")
+    session.hold(1.5)
+
+
+def act_four_two(session, camera, director, plan):
+    director.act("IV", "A second piece of work")
 
     # Travel, rather than cut: the distance between the two is the point.
     camera.glide(
@@ -548,8 +761,14 @@ def act_three_two(session, camera, director, first_region, plan):
         )
         session.hold(0.35)
     director.beat("filled the same way, with what *this* work needs")
+
+    # A different shape, chosen for a different job — the layout belongs to the
+    # work, not to the app. Two tiles want halves, not quadrants.
+    session.call("mosaic_update_workspace", {"workspace_id": review["id"], "layout": "halves"})
+    await_layout(session, review["id"], "halves")
+    director.beat("halves here, quadrants there — the shape follows the work")
     camera.sync()
-    session.hold(0.8)
+    session.hold(1.2)
 
     # A tile that belongs to nothing, so the grouping reads as a choice.
     free = session.call(
@@ -565,24 +784,49 @@ def act_three_two(session, camera, director, first_region, plan):
     session.hold(1.0)
 
     # Jumping between pieces of work is the everyday move; give it a chord.
-    session.call("mosaic_set_tile_shortcut", {"tile_id": plan["tile_id"], "digit": 1})
-    director.beat("⌘1 — back to the plan, wherever you are")
-    session.call("mosaic_focus_tile", {"tile_id": plan["tile_id"]})
+    session.call("mosaic_set_tile_shortcut", {"tile_id": plan["id"], "digit": 1})
+    director.beat("⌘1 — back to the spec, wherever you are")
+    session.call("mosaic_focus_tile", {"tile_id": plan["id"]})
     camera.sync()
     session.hold(1.1)
 
     return review
 
 
-def close(session, camera, director, first_region, review):
-    director.act("IV", "Two clusters, not one pile")
+def act_five_screen(session, camera, director, region, tiles):
+    """Fullscreen, one level at a time. Nothing here changes any geometry."""
+    director.act("V", "Fill the window with it")
 
-    director.beat("a workspace can fill the window when the work deserves it")
-    session.call("mosaic_present", {"workspace_id": first_region["id"]})
+    session.call("mosaic_present", {"workspace_id": region["id"]})
+    director.beat("the whole workspace, window-sized — the layout *is* the screen")
     session.hold(2.2)
+
+    # Then one level in. A tile maximized from inside a fullscreen workspace
+    # covers it and restores to it, so this walk never returns to the canvas.
+    walk = (
+        ("spec", "the spec, at reading size"),
+        ("agent", "the agent, still going — a terminal gets columns, not bigger type"),
+        ("shell", "the shell it was sharing the region with"),
+        ("window", "and the other app's window, filling the screen, still live"),
+    )
+    for key, line in walk:
+        tile = tiles.get(key)
+        if tile is None:
+            continue
+        session.call("mosaic_present", {"tile_id": tile["id"]})
+        director.beat(line)
+        session.hold(1.9)
+
+    session.call("mosaic_present", {"workspace_id": region["id"]})
+    director.beat("back out one level, and the workspace is exactly where it was")
+    session.hold(1.4)
     session.call("mosaic_present", {})
     camera.sync()
     session.hold(0.6)
+
+
+def close(session, camera, director):
+    director.act("—", "Two clusters, not one pile")
 
     # The final wide shot has to contain both regions, so it is computed rather
     # than guessed: whatever the acts left on the canvas, this frames it.
@@ -601,24 +845,33 @@ def close(session, camera, director, first_region, review):
     session.hold(1.2)
 
 
-# Measured off a --speed 2 take and doubled, not guessed. Camera moves are
-# paced against the clock, so these hold at any speed.
+# Written against the scripted holds and camera moves, which are paced against
+# the clock and so hold at any --speed. Act III is the exception: waiting for an
+# agent's TUI happens in real seconds, and how many depends on the machine.
 RUNNING_ORDER = [
     ("○", "One room, one canvas", 5),
     ("I", "Draw the work — ⌘-drag, name it", 11),
-    ("II", "Fill it — plan, shell, agent, a live window", 20),
-    ("III", "A second piece of work, a free tile, ⌘1", 20),
-    ("IV", "Fullscreen, then the wide shot", 11),
+    ("II", "Fill it — spec, two shells, a live window; then quadrants", 24),
+    ("III", "Put it to work — a shell runs, an agent tile opens its CLI", 20),
+    ("IV", "A second piece of work, halves, a free tile, ⌘1", 22),
+    ("V", "Fullscreen — the workspace, then each tile in turn", 17),
+    ("—", "The wide shot", 9),
 ]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--speed", type=float, default=1.0, help="playback rate (2 = twice as fast)")
-    parser.add_argument("--smoke", action="store_true", help="no holds; just prove it runs")
+    parser.add_argument("--smoke", action="store_true", help="no holds, no agent; just prove it runs")
     parser.add_argument("--keep", action="store_true", help="stay in the tour room afterwards")
     parser.add_argument("--list", action="store_true", help="print the running order and exit")
     parser.add_argument("--window", default=None, help="substring of the window to stream")
+    parser.add_argument(
+        "--agent",
+        default="auto",
+        choices=("auto", "claude", "codex", "grok", "none"),
+        help="which CLI the agent tile opens, if it is installed",
+    )
     parser.add_argument(
         "--countdown",
         type=float,
@@ -631,12 +884,19 @@ def main():
     if args.list:
         total = 0
         for label, title, seconds in RUNNING_ORDER:
-            print(f"  {label:>3} · {title:<48} ~{seconds:>3}s")
+            print(f"  {label:>3} · {title:<58} ~{seconds:>3}s")
             total += seconds
-        print(f"\n  about {total}s at --speed 1")
+        print(f"\n  about {total}s at --speed 1, plus however long an agent takes to start")
         return 0
 
     speed = 12.0 if args.smoke else args.speed
+    # An agent TUI starts at its own pace whatever --speed says, so a run whose
+    # only job is to prove the script works does not start one.
+    if args.smoke or args.agent == "none":
+        agent = None
+    else:
+        agent = find_agent(None if args.agent == "auto" else args.agent)
+
     session = Session(speed=speed)
     director = Director(speed)
     home = None
@@ -653,9 +913,11 @@ def main():
                 time.sleep(1)
         cold_open(session, camera, director)
         region = act_one_draw(session, camera, director)
-        plan = act_two_fill(session, camera, director, region, args.window)
-        review = act_three_two(session, camera, director, region, plan)
-        close(session, camera, director, region, review)
+        tiles = act_two_fill(session, camera, director, region, args.window, agent)
+        act_three_work(session, camera, director, tiles, agent)
+        act_four_two(session, camera, director, tiles["spec"])
+        act_five_screen(session, camera, director, region, tiles)
+        close(session, camera, director)
         director.beat("cut — stop the recording (⌘⌃Esc)")
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)

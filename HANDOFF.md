@@ -58,12 +58,31 @@ terminal tiles, room settings and close, the debug-build separation, and
 both survive; the latter is now `Scripts/tour-cards`, beside `tour-room` and
 `make-tour-cards`.
 
-**Known flaky, inherited, not caused here:** `MosaicControlTests/UIDriverTests`
-and `AgentTileTests.aTerminalTileTypesNothing` read global `NSApp` state (key
-window, first responder), so they fail when other suites run in parallel — one
-run had another suite's typed "Hello" show up in a terminal tile assertion.
-They pass in isolation (`--filter UIDriverTests`). Worth fixing at the source;
-not part of this merge.
+### Known flaky, inherited, not caused here
+
+Two families, both pre-existing, both passing in isolation. Measured, not
+assumed — every branch was run:
+
+| branch | tests | issues |
+| ------ | ----- | ------ |
+| pre-merge `main` | 334 | 6 (1 real: `outputProducedWhileDetachedSurvivesReattach`) |
+| `origin/main` | 239 | 14 (UIDriverTests ×3 **and** AppFeatureTests ×3) |
+| this merge | 386 | 12 |
+
+1. **`UIDriverTests` is the source, not just a victim.** `UIDriver.window` takes
+   `NSApp.windows.first { visible && has subviews }`, so with suites running in
+   parallel it can find *another suite's* window — and its own typing lands
+   somewhere else. That is where the `"Hello"` in
+   `AgentTileTests.aTerminalTileTypesNothing` comes from. Run the seven suites
+   this merge touched together and `UIDriverTests` is the only one that fails.
+   The fix is in the driver (prefer `NSApp.keyWindow`), not in the tests, and
+   it has a real-app consequence worth thinking about — a context-menu panel is
+   also a key window — so it is deliberately not folded into a merge commit.
+2. **The detached-PTY trio in `TerminalSessionTests`** waits on real shell
+   output with 10s/30s budgets and loses under a loaded full run. Pre-merge
+   `main` fails one of them too.
+
+Note the merge *fixed* three `AppFeatureTests` that fail on `origin/main`.
 
 ---
 
