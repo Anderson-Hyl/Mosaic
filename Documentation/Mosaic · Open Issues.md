@@ -24,7 +24,7 @@ Last updated: 2026-08-11.
 | ID | Issue | Notes |
 | -- | ----- | ----- |
 | M1 | `mosaic_open_room` refuses a room with no workspaces | **Fixed 2026-08-11 (C):** rooms may be free-tile-only; `workspaceID` optional on open/activate; no bare workspace invented on load. |
-| M2 | UIDriver window selection is flaky under parallel tests | Uses `NSApp.windows.first { visible && has subviews }`; can drive another suite’s window. Fix candidate: prefer `keyWindow`, but context-menu panels are also key — deliberate non-merge fix. |
+| M2 | UIDriver window selection is flaky under parallel tests | **Fixed 2026-08-11:** pick among windows that host a canvas; prefer key → main → titled. Menu panels (key, no canvas) are skipped. |
 | M3 | Detached-PTY tests flaky under full parallel load | Pre-existing; timeouts under load. Pass in isolation / `--no-parallel`. |
 | M4 | Undo memento can record a no-op when reducer rejects | **Fixed 2026-08-11:** stage pre-edit capture, commit only if nodes/workspaces change. |
 | M5 | Click / drag / type as MCP tools | **Non-goal.** Removed in merge. UI automation stays on DEBUG control socket only. |

@@ -30,8 +30,32 @@ public enum UIDriver {
     }
   }
 
+  /// When non-nil, every driver call targets this window. Tests pin their host
+  /// so parallel suites cannot steal events; the live app leaves it nil.
+  public static var pinnedWindow: NSWindow?
+
+  /// The window a script should drive.
+  ///
+  /// Must host a canvas — context-menu panels become key while open and must
+  /// never steal clicks or typing. Selection order: pinned → key (if host) →
+  /// main (if host) → frontmost host. A looser "visible + has subviews" filter
+  /// used to pick another suite's window or a menu panel.
   public static var window: NSWindow? {
-    NSApp.windows.first { $0.isVisible && $0.contentView?.subviews.isEmpty == false }
+    if let pinned = pinnedWindow, pinned.isVisible,
+      findCanvas(in: pinned.contentView) != nil
+    {
+      return pinned
+    }
+    let hosts = NSApp.windows.filter {
+      $0.isVisible && findCanvas(in: $0.contentView) != nil
+    }
+    if let key = NSApp.keyWindow, hosts.contains(where: { $0 === key }) {
+      return key
+    }
+    if let main = NSApp.mainWindow, hosts.contains(where: { $0 === main }) {
+      return main
+    }
+    return hosts.first
   }
 
   public static func canvas() throws -> InfiniteCanvasNSView {

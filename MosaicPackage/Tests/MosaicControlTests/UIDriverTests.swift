@@ -11,7 +11,7 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct UIDriverTests {
-  private func makeHost() -> (NSWindow, CanvasWorkspaceNSView) {
+  private func makeHost(pin: Bool = true) -> (NSWindow, CanvasWorkspaceNSView) {
     _ = NSApplication.shared
     let window = NSWindow(
       contentRect: NSRect(x: 100, y: 100, width: 900, height: 700),
@@ -24,7 +24,17 @@ struct UIDriverTests {
     window.contentView = workspace
     window.makeKeyAndOrderFront(nil)
     window.layoutIfNeeded()
+    if pin {
+      UIDriver.pinnedWindow = window
+    }
     return (window, workspace)
+  }
+
+  private func tearDownHost(_ window: NSWindow) {
+    if UIDriver.pinnedWindow === window {
+      UIDriver.pinnedWindow = nil
+    }
+    window.orderOut(nil)
   }
 
   private func writePNG(named name: String) throws -> URL {
@@ -43,8 +53,49 @@ struct UIDriverTests {
 
   @Test func theDriverFindsTheCanvasInTheRealWindow() throws {
     let (window, workspace) = makeHost()
-    defer { window.orderOut(nil) }
+    defer { tearDownHost(window) }
     #expect(try UIDriver.canvas() === workspace.canvasView)
+  }
+
+  /// Parallel suites leave several canvas hosts in `NSApp.windows`. Pinning
+  /// isolates this suite so typing and clicks cannot land in another host —
+  /// the merge-time flake.
+  @Test func theDriverFollowsThePinnedHostWhenSeveralExist() throws {
+    let (other, _) = makeHost(pin: false)
+    let (pinned, workspace) = makeHost(pin: true)
+    defer {
+      tearDownHost(pinned)
+      other.orderOut(nil)
+    }
+    #expect(UIDriver.pinnedWindow === pinned)
+    #expect(try UIDriver.canvas() === workspace.canvasView)
+    #expect(UIDriver.window === pinned)
+  }
+
+  /// Without a pin, a host is chosen only if it contains a canvas — so a
+  /// context-menu panel that becomes key is never the drive target.
+  @Test func theDriverIgnoresWindowsThatHaveNoCanvas() throws {
+    UIDriver.pinnedWindow = nil
+    let (window, workspace) = makeHost(pin: false)
+    defer { tearDownHost(window) }
+    workspace.canvasView.callbacks = CanvasSceneCallbacks(
+      emptyCanvasContextMenu: { _, event in
+        MosaicContextMenu.present(
+          entries: [.item(MosaicContextMenuItem(id: "note", title: "Note"))],
+          relativeTo: workspace.canvasView,
+          event: event,
+          onSelect: { _ in }
+        )
+      }
+    )
+    // Pin for the click so the menu opens on this host, then clear the pin
+    // and require auto-selection to still find the canvas (not the menu panel).
+    UIDriver.pinnedWindow = window
+    try UIDriver.click(x: 400, y: 300, right: true)
+    UIDriver.pinnedWindow = nil
+    #expect(UIDriver.openMenuLevels == 1)
+    #expect(try UIDriver.canvas() === workspace.canvasView)
+    #expect(UIDriver.window === window)
   }
 
   /// A right-click has to travel the responder chain and open the real panel —
@@ -53,7 +104,7 @@ struct UIDriverTests {
     let (window, workspace) = makeHost()
     defer {
       MosaicContextMenu.dismiss()
-      window.orderOut(nil)
+      tearDownHost(window)
     }
     var opened = false
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
@@ -78,7 +129,7 @@ struct UIDriverTests {
     let (window, workspace) = makeHost()
     defer {
       MosaicContextMenu.dismiss()
-      window.orderOut(nil)
+      tearDownHost(window)
     }
     var selected: String?
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
@@ -102,7 +153,7 @@ struct UIDriverTests {
   /// drops lands exactly where a Finder drag would.
   @Test func droppingAFileRunsTheCanvasDropPath() throws {
     let (window, workspace) = makeHost()
-    defer { window.orderOut(nil) }
+    defer { tearDownHost(window) }
     let url = try writePNG(named: "card")
     defer { try? FileManager.default.removeItem(at: url) }
 
@@ -128,7 +179,7 @@ struct UIDriverTests {
 
   @Test func typingGoesThroughTheResponderChain() throws {
     let (window, workspace) = makeHost()
-    defer { window.orderOut(nil) }
+    defer { tearDownHost(window) }
     let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
     workspace.addSubview(text)
     window.makeFirstResponder(text)
