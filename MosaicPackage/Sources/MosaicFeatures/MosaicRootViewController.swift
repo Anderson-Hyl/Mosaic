@@ -44,6 +44,8 @@ public final class MosaicRootViewController: NSViewController {
   /// because the fullscreen presentation lives in its own key window and the
   /// chord must keep working there.
   private var shortcutKeyMonitor: Any?
+  /// Session-only: pinned sidebar cannot collapse. Persistence is a follow-up.
+  private var isSidebarPinned = false
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -92,11 +94,13 @@ public final class MosaicRootViewController: NSViewController {
 
     store.send(.viewAppeared)
 
-    // Local, not view-based: the chord must work from whichever of our
-    // windows is key, including the borderless fullscreen one.
+    // Local, not view-based: chords must work from whichever of our windows
+    // is key, including the maximize window (which is not the split pane).
     shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, self.handleCameraShortcut(event) else { return event }
-      return nil
+      guard let self else { return event }
+      if self.handleCameraShortcut(event) { return nil }
+      if self.handleCanvasKeyboardChrome(event) { return nil }
+      return event
     }
 
     // Only the real app serves agents; previews and tests have no business
@@ -147,6 +151,124 @@ public final class MosaicRootViewController: NSViewController {
   /// somebody else's key window (the context menu panel, for one).
   private func handleCameraShortcut(_ event: NSEvent) -> Bool {
     guard let digit = Self.cameraShortcutDigit(from: event) else { return false }
+    guard canvasKeyboardShortcutsAreAvailable() else { return false }
+    guard store.canvas.nodes.contains(where: { $0.shortcutDigit == digit }) else {
+      return false
+    }
+    store.send(.canvas(.shortcutTriggered(digit: digit)))
+    return true
+  }
+
+  /// ⌘± zoom about selection / active workspace, and ⇧⌘M maximize toggle.
+  /// Same window and sheet gates as camera shortcuts.
+  ///
+  /// Not gated on "is a text field first responder": selecting a tile always
+  /// focuses its note/shell so typing works, and ⌘-chords never insert text.
+  /// Blocking on FR made zoom require clicking the canvas first — wrong.
+  private func handleCanvasKeyboardChrome(_ event: NSEvent) -> Bool {
+    guard canvasKeyboardShortcutsAreAvailable() else { return false }
+    guard let chord = Self.canvasChromeChord(from: event) else { return false }
+    switch chord {
+    case .zoomIn:
+      performKeyboardZoom(factor: CanvasFeature.keyboardZoomFactor)
+    case .zoomOut:
+      performKeyboardZoom(factor: 1 / CanvasFeature.keyboardZoomFactor)
+    case .toggleMaximize:
+      toggleMaximizeFromKeyboard()
+    }
+    return true
+  }
+
+  /// Glides the camera via `moveCamera` (same easing as scripted focus). The
+  /// store learns the final frame through `viewportSettled` when the glide ends.
+  private func performKeyboardZoom(factor: Double) {
+    guard !store.canvas.isPresentingMaximize, factor > 0, factor != 1 else { return }
+    // Live camera so repeated ⌘± during a glide stacks on what is on screen.
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasFeature.viewportAfterKeyboardZoom(
+      current: start,
+      factor: factor,
+      subject: keyboardZoomSubject()
+    )
+    guard target != start else { return }
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+  }
+
+  enum CanvasChromeChord: Equatable {
+    case zoomIn
+    case zoomOut
+    case toggleMaximize
+  }
+
+  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⇧⌘M (maximize). Nil for anything else.
+  static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
+    guard event.type == .keyDown else { return nil }
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    guard let characters = event.charactersIgnoringModifiers,
+      characters.count == 1,
+      let scalar = characters.unicodeScalars.first
+    else { return nil }
+
+    if flags == [.command, .shift], scalar == "m" || scalar == "M" {
+      return .toggleMaximize
+    }
+    guard flags == .command else { return nil }
+    switch scalar {
+    case "=", "+":
+      return .zoomIn
+    case "-", "_":
+      return .zoomOut
+    default:
+      return nil
+    }
+  }
+
+  /// Union of selected tiles, else the active workspace region, else nil
+  /// (zoom about the current camera center).
+  private func keyboardZoomSubject() -> CanvasRect? {
+    if let selection = CanvasFeature.selectionFrame(
+      nodes: store.canvas.nodes,
+      selection: store.canvas.selection
+    ) {
+      return selection
+    }
+    if let workspaceID = store.activeWorkspaceID,
+      let region = store.canvas.workspaces.first(where: { $0.id == workspaceID }),
+      region.frame.width > 0,
+      region.frame.height > 0
+    {
+      return region.frame
+    }
+    return nil
+  }
+
+  /// Matches title-bar maximize: restore if already presenting; otherwise
+  /// maximize the focused/selected tile, or the active workspace region.
+  private func toggleMaximizeFromKeyboard() {
+    if let nodeID = store.canvas.maximizedNodeID {
+      store.send(.canvas(.toggleMaximized(nodeID)))
+      return
+    }
+    if let regionID = store.canvas.maximizedRegionID {
+      store.send(.canvas(.toggleRegionMaximized(regionID)))
+      return
+    }
+    if let nodeID = store.canvas.focusedNodeID
+      ?? store.canvas.selection.first
+    {
+      store.send(.canvas(.toggleMaximized(nodeID)))
+      return
+    }
+    if let regionID = store.activeWorkspaceID {
+      store.send(.canvas(.toggleRegionMaximized(regionID)))
+    }
+  }
+
+  /// Sheets, foreign key windows, and missing canvas block every canvas chord.
+  private func canvasKeyboardShortcutsAreAvailable() -> Bool {
     guard store.workspaceEditor == nil,
       store.workspaceRename == nil,
       store.workspaceDelete == nil,
@@ -158,10 +280,6 @@ public final class MosaicRootViewController: NSViewController {
     guard let keyWindow = NSApp.keyWindow,
       keyWindow === view.window || keyWindow.contentView is CanvasWorkspaceNSView
     else { return false }
-    guard store.canvas.nodes.contains(where: { $0.shortcutDigit == digit }) else {
-      return false
-    }
-    store.send(.canvas(.shortcutTriggered(digit: digit)))
     return true
   }
 
@@ -317,6 +435,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
     }
+    sidebar.onToggleSidebarPin = { [weak self] in
+      self?.toggleSidebarPin()
+    }
 
     let split = NSSplitViewController()
     // A plain split item, not `sidebarWithViewController`: that one installs the
@@ -326,8 +447,11 @@ public final class MosaicRootViewController: NSViewController {
     let sidebarItem = NSSplitViewItem(viewController: sidebar)
     sidebarItem.minimumThickness = 200
     sidebarItem.maximumThickness = 360
-    sidebarItem.canCollapse = true
+    sidebarItem.canCollapse = !isSidebarPinned
     sidebarItem.holdingPriority = .defaultLow
+    if isSidebarPinned {
+      sidebarItem.isCollapsed = false
+    }
     split.addSplitViewItem(sidebarItem)
     split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
     split.splitView.dividerStyle = .thin
@@ -348,6 +472,7 @@ public final class MosaicRootViewController: NSViewController {
     splitController = split
     sidebarController = sidebar
     canvasController = canvas
+    applySidebarPinToChrome()
     applySplitDivider(theme: theme)
   }
 
@@ -632,10 +757,61 @@ public final class MosaicRootViewController: NSViewController {
   /// only acts on an `NSSplitViewItem` with sidebar *behavior*, and ours is a
   /// plain item on purpose (the system sidebar material showed through as a
   /// grey frame around the floating panel). Reached from the View menu via
-  /// the responder chain.
+  /// the responder chain. No-ops while pinned.
   @objc public func toggleMosaicSidebar(_ sender: Any?) {
+    guard !isSidebarPinned else { return }
     guard let item = splitController?.splitViewItems.first else { return }
     item.animator().isCollapsed = !item.isCollapsed
+  }
+
+  public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    switch menuItem.action {
+    case #selector(toggleMosaicSidebar(_:)):
+      // TODO: localize once a String Catalog is in place.
+      menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
+      return !isSidebarPinned
+    case #selector(mosaicZoomIn(_:)), #selector(mosaicZoomOut(_:)):
+      return !store.canvas.isPresentingMaximize
+    case #selector(mosaicToggleMaximize(_:)):
+      return true
+    default:
+      return true
+    }
+  }
+
+  /// Pin / unpin the sidebar for this session. Pinned: column stays open and
+  /// cannot collapse via button, gesture, or menu.
+  @objc public func toggleSidebarPin(_ sender: Any? = nil) {
+    isSidebarPinned.toggle()
+    applySidebarPinToSplit()
+    applySidebarPinToChrome()
+  }
+
+  @objc public func mosaicZoomIn(_ sender: Any?) {
+    performKeyboardZoom(factor: CanvasFeature.keyboardZoomFactor)
+  }
+
+  @objc public func mosaicZoomOut(_ sender: Any?) {
+    performKeyboardZoom(factor: 1 / CanvasFeature.keyboardZoomFactor)
+  }
+
+  @objc public func mosaicToggleMaximize(_ sender: Any?) {
+    toggleMaximizeFromKeyboard()
+  }
+
+  private func applySidebarPinToSplit() {
+    guard let item = splitController?.splitViewItems.first else { return }
+    if isSidebarPinned {
+      item.animator().isCollapsed = false
+      item.canCollapse = false
+    } else {
+      item.canCollapse = true
+    }
+  }
+
+  private func applySidebarPinToChrome() {
+    sidebarController?.isSidebarPinned = isSidebarPinned
+    canvasController?.isSidebarPinned = isSidebarPinned
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

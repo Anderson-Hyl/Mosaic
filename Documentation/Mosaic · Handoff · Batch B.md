@@ -1,15 +1,16 @@
 # Handoff · Batch B (canvas interaction polish)
 
 **Date:** 2026-08-11  
-**Branch:** `main` (local, **ahead of `origin/main` by 10** at handoff)  
-**Tip commits (recent):**
+**Status:** Batch B **implemented** (B3 / B6 / B7). Batch C remains backlog.  
+**Branch:** `main` (local, may still be ahead of `origin/main`)  
+**Tip commits at original handoff:**
 
 | SHA | Summary |
 | --- | ------- |
 | `906ecec` | Polish chrome, cloning, and safe closes for live shells |
 | `313b1f2` | Give web tiles a real page, with a durable homepage |
 
-**Working tree:** clean after `906ecec`. Do not re-implement web tiles or Batch A.
+Do not re-implement web tiles, Batch A, or Batch B.
 
 Read in order when resuming: `Agents.md` → this file → code pointers below. Campus inventory / decisions docs only if Batch C is in scope.
 

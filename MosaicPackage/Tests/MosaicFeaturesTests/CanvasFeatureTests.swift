@@ -341,3 +341,81 @@ func focusTileWithoutFitLeavesTheZoomAlone() async {
     $0.viewport = CanvasViewport(center: node.frame.center, zoom: 0.5).clamped()
   }
 }
+
+@MainActor
+@Test
+func keyboardZoomCentersOnSubjectAndScales() async {
+  let node = CanvasNode(
+    kind: .note,
+    title: "Scratch",
+    frame: CanvasRect(x: 200, y: 100, width: 240, height: 160)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [node],
+      viewport: CanvasViewport(center: .zero, zoom: 1)
+    )
+  ) {
+    CanvasFeature()
+  }
+
+  let expected = CanvasFeature.viewportAfterKeyboardZoom(
+    current: CanvasViewport(center: .zero, zoom: 1),
+    factor: CanvasFeature.keyboardZoomFactor,
+    subject: node.frame
+  )
+  await store.send(.zoomBy(factor: CanvasFeature.keyboardZoomFactor, subject: node.frame)) {
+    $0.viewport = expected
+  }
+  #expect(store.state.viewport.center == node.frame.center)
+  #expect(store.state.viewport.zoom == CanvasFeature.keyboardZoomFactor)
+}
+
+@MainActor
+@Test
+func keyboardZoomIsNoOpWhileMaximized() async {
+  let node = CanvasNode(
+    kind: .note,
+    title: "Scratch",
+    frame: CanvasRect(x: 0, y: 0, width: 200, height: 120)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(
+      nodes: [node],
+      viewport: CanvasViewport(center: .zero, zoom: 1),
+      maximizedNodeID: node.id
+    )
+  ) {
+    CanvasFeature()
+  }
+
+  await store.send(.zoomBy(factor: CanvasFeature.keyboardZoomFactor, subject: node.frame))
+}
+
+@Test
+func viewportAfterKeyboardZoomWithoutSubjectKeepsCenter() {
+  let current = CanvasViewport(center: CanvasPoint(x: 40, y: -10), zoom: 1)
+  let next = CanvasFeature.viewportAfterKeyboardZoom(
+    current: current,
+    factor: 2,
+    subject: nil
+  )
+  #expect(next.center == current.center)
+  #expect(next.zoom == 2)
+}
+
+@Test
+func selectionFrameUnionsSelectedTiles() {
+  let a = CanvasNode(
+    kind: .note,
+    title: "A",
+    frame: CanvasRect(x: 0, y: 0, width: 100, height: 80)
+  )
+  let b = CanvasNode(
+    kind: .note,
+    title: "B",
+    frame: CanvasRect(x: 150, y: 50, width: 100, height: 80)
+  )
+  let frame = CanvasFeature.selectionFrame(nodes: [a, b], selection: [a.id, b.id])
+  #expect(frame == CanvasRect(x: 0, y: 0, width: 250, height: 130))
+}

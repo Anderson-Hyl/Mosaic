@@ -14,6 +14,11 @@ public final class SidebarViewController: NSViewController {
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let headerLabel = NSTextField(labelWithString: "Rooms")
+  private let pinSidebarButton = MosaicIconButton(
+    systemImage: "pin",
+    accessibilityLabel: "Pin sidebar",
+    toolTip: "Keep sidebar open"
+  )
   private let addRoomButton = MosaicIconButton(
     systemImage: "plus",
     accessibilityLabel: "Add room",
@@ -24,6 +29,16 @@ public final class SidebarViewController: NSViewController {
   public var liveShellWarning: ((CanvasNodeID) -> String?)?
   /// Ends sessions for a tile about to be removed — only the root owns stores.
   public var onWillDeleteTile: ((CanvasNodeID) -> Void)?
+  /// Pin lives on the root (split item ownership); the button only signals.
+  public var onToggleSidebarPin: (() -> Void)?
+  /// Session-only pin: when true the pin glyph is filled and the split cannot
+  /// collapse. Pushed down from the root.
+  public var isSidebarPinned: Bool = false {
+    didSet {
+      guard isSidebarPinned != oldValue else { return }
+      refreshPinButton()
+    }
+  }
 
   public init(store: StoreOf<AppFeature>, theme: MosaicTheme = .standard) {
     self.store = store
@@ -47,9 +62,13 @@ public final class SidebarViewController: NSViewController {
     root.addSubview(panel)
 
     headerLabel.translatesAutoresizingMaskIntoConstraints = false
+    pinSidebarButton.translatesAutoresizingMaskIntoConstraints = false
     addRoomButton.translatesAutoresizingMaskIntoConstraints = false
     outlineView.translatesAutoresizingMaskIntoConstraints = false
 
+    pinSidebarButton.onActivate = { [weak self] in
+      self?.onToggleSidebarPin?()
+    }
     addRoomButton.onActivate = { [weak self] in
       self?.store.send(.createRoomTapped)
     }
@@ -81,6 +100,7 @@ public final class SidebarViewController: NSViewController {
     }
 
     panel.addSubview(headerLabel)
+    panel.addSubview(pinSidebarButton)
     panel.addSubview(addRoomButton)
     panel.addSubview(outlineView)
 
@@ -94,8 +114,11 @@ public final class SidebarViewController: NSViewController {
       headerLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
       headerLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
 
+      // Pin sits just left of + so both stay on the Rooms header row.
       addRoomButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
       addRoomButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
+      pinSidebarButton.trailingAnchor.constraint(equalTo: addRoomButton.leadingAnchor, constant: -2),
+      pinSidebarButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
 
       outlineView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 4),
       outlineView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -4),
@@ -104,6 +127,14 @@ public final class SidebarViewController: NSViewController {
     ])
 
     view = root
+    refreshPinButton()
+  }
+
+  private func refreshPinButton() {
+    // TODO: localize once a String Catalog is in place.
+    pinSidebarButton.systemImage = isSidebarPinned ? "pin.fill" : "pin"
+    pinSidebarButton.toolTip = isSidebarPinned ? "Unpin sidebar" : "Keep sidebar open"
+    pinSidebarButton.setAccessibilityLabel(isSidebarPinned ? "Unpin sidebar" : "Pin sidebar")
   }
 
   public override func viewDidLoad() {
@@ -122,6 +153,7 @@ public final class SidebarViewController: NSViewController {
   public func apply(theme: MosaicTheme) {
     self.theme = theme
     outlineView.theme = theme
+    pinSidebarButton.theme = theme
     addRoomButton.theme = theme
     headerLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     headerLabel.textColor = theme.colors.tertiaryText

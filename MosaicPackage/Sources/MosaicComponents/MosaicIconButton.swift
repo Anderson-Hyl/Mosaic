@@ -16,6 +16,13 @@ public final class MosaicIconButton: NSView {
     didSet { applySymbol() }
   }
 
+  public var isEnabled: Bool = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      refresh()
+    }
+  }
+
   private let iconView = NSImageView(frame: .zero)
   private let side: CGFloat
   private var isHovered = false
@@ -80,12 +87,15 @@ public final class MosaicIconButton: NSView {
   private func refresh() {
     withEffectiveAppearance {
       layer?.cornerRadius = side / 2
-      let engaged = isHovered || isPressed
+      let engaged = isEnabled && (isHovered || isPressed)
       layer?.backgroundColor =
         (engaged ? theme.colors.controlSurface : NSColor.clear).cgColor
     }
-    let engaged = isHovered || isPressed
-    iconView.contentTintColor = engaged ? theme.colors.text : theme.colors.grayText
+    let engaged = isEnabled && (isHovered || isPressed)
+    let tint = engaged ? theme.colors.text : theme.colors.grayText
+    iconView.contentTintColor = isEnabled ? tint : tint.withAlphaComponent(0.4)
+    alphaValue = isEnabled ? 1 : 0.55
+    setAccessibilityEnabled(isEnabled)
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -105,6 +115,7 @@ public final class MosaicIconButton: NSView {
   }
 
   public override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
     isPressed = true
     refresh()
   }
@@ -113,7 +124,7 @@ public final class MosaicIconButton: NSView {
     let wasPressed = isPressed
     isPressed = false
     refresh()
-    guard wasPressed else { return }
+    guard isEnabled, wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {
       onActivate?()

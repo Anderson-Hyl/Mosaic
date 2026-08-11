@@ -26,6 +26,22 @@ public final class CanvasWorkspaceNSView: NSView {
     didSet { sidebarButton.onActivate = onToggleSidebar }
   }
 
+  /// When true the canvas sidebar control cannot collapse the column (pin is
+  /// active). Glyph and enablement update so the pin state is visible.
+  public var isSidebarPinned: Bool = false {
+    didSet {
+      guard isSidebarPinned != oldValue else { return }
+      sidebarButton.isEnabled = !isSidebarPinned
+      sidebarButton.setSystemImage(
+        isSidebarPinned ? "pin.fill" : "sidebar.leading",
+        accessibilityLabel: isSidebarPinned ? "Sidebar pinned" : "Toggle Sidebar",
+        toolTip: isSidebarPinned
+          ? "Sidebar is pinned — unpin from the sidebar header"
+          : "Show or hide the sidebar"
+      )
+    }
+  }
+
   /// Shown on the room button. Pushed down from the app layer — the canvas
   /// only knows tiles and regions, not which room it is.
   public var roomName: String? {
@@ -160,23 +176,30 @@ public final class CanvasWorkspaceNSView: NSView {
 @MainActor
 final class CanvasIconButton: NSView {
   var onActivate: (() -> Void)?
+  var isEnabled: Bool = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      refresh()
+    }
+  }
 
   private let iconView = NSImageView(frame: .zero)
   private var theme = MosaicTheme.standard
   private var isHovered = false
   private var isPressed = false
+  private var symbolName: String
+  private var accessibilityName: String
 
   init(systemImage: String, accessibilityLabel: String, toolTip: String) {
+    self.symbolName = systemImage
+    self.accessibilityName = accessibilityLabel
     super.init(frame: .zero)
     wantsLayer = true
 
-    iconView.image = NSImage(
-      systemSymbolName: systemImage,
-      accessibilityDescription: accessibilityLabel
-    )
     iconView.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
     iconView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(iconView)
+    applySymbol()
 
     NSLayoutConstraint.activate([
       widthAnchor.constraint(equalToConstant: 28),
@@ -205,9 +228,24 @@ final class CanvasIconButton: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  func setSystemImage(_ systemImage: String, accessibilityLabel: String, toolTip: String) {
+    symbolName = systemImage
+    accessibilityName = accessibilityLabel
+    setAccessibilityLabel(accessibilityLabel)
+    self.toolTip = toolTip
+    applySymbol()
+  }
+
   func apply(theme: MosaicTheme) {
     self.theme = theme
     refresh()
+  }
+
+  private func applySymbol() {
+    iconView.image = NSImage(
+      systemSymbolName: symbolName,
+      accessibilityDescription: accessibilityName
+    )
   }
 
   private func refresh() {
@@ -215,12 +253,15 @@ final class CanvasIconButton: NSView {
       layer?.backgroundColor = theme.colors.panelBackground.cgColor
       layer?.cornerRadius = 14
       layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = 0.22
+      layer?.shadowOpacity = isEnabled ? 0.22 : 0.1
       layer?.shadowRadius = 10
       layer?.shadowOffset = CGSize(width: 0, height: -2)
     }
-    let engaged = isHovered || isPressed
-    iconView.contentTintColor = engaged ? theme.colors.text : theme.colors.grayText
+    let engaged = isEnabled && (isHovered || isPressed)
+    let tint = engaged ? theme.colors.text : theme.colors.grayText
+    iconView.contentTintColor = isEnabled ? tint : tint.withAlphaComponent(0.45)
+    alphaValue = isEnabled ? 1 : 0.7
+    setAccessibilityEnabled(isEnabled)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -235,11 +276,13 @@ final class CanvasIconButton: NSView {
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
+    isPressed = false
     refresh()
   }
 
   override func mouseDown(with event: NSEvent) {
     // Absorbed: a press on the pill must not fall through to the canvas.
+    guard isEnabled else { return }
     isPressed = true
     refresh()
   }
@@ -248,7 +291,7 @@ final class CanvasIconButton: NSView {
     let wasPressed = isPressed
     isPressed = false
     refresh()
-    guard wasPressed else { return }
+    guard isEnabled, wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {
       onActivate?()

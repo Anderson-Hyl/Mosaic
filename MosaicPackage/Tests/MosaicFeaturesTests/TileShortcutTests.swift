@@ -223,4 +223,40 @@ struct TileShortcutTests {
       "only 1 through 9"
     )
   }
+
+  @Test
+  func canvasChromeChordsParseZoomAndMaximize() {
+    _ = NSApplication.shared
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "=", modifiers: .command)
+      ) == .zoomIn
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "+", modifiers: .command)
+      ) == .zoomIn
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "-", modifiers: .command)
+      ) == .zoomOut
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "m", modifiers: [.command, .shift])
+      ) == .toggleMaximize
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "m", modifiers: .command)
+      ) == nil,
+      "plain ⌘M is system Minimize"
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "=", modifiers: [])
+      ) == nil
+    )
+  }
 }

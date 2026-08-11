@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-11 (Batch A + web tile shipped; Batch B handoff written).
+Last updated: 2026-08-11 (Batch B implemented: B3 Mission Control maximize, B6 sidebar pin, B7 keyboard zoom/maximize).
 
 ---
 
@@ -72,15 +72,15 @@ Last updated: 2026-08-11 (Batch A + web tile shipped; Batch B handoff written).
 
 ---
 
-## Batch B (next session) — interaction polish
+## Batch B (interaction polish) — done 2026-08-11
 
 Full plan: [`Mosaic · Handoff · Batch B.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20B.md).
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| B3 | Maximize + Mission Control shows black window + 「Mosaic」 pill | Tile maximize uses borderless `MaximizeWindow`; four-finger Mission Control thumbnail is wrong. Screenshot on Desktop `16.35.23`. |
-| B6 | Sidebar pin | Pin so column cannot collapse; sync canvas toggle / ⌃⌘S. |
-| B7 | ⌘± zoom on selection + maximize shortcut | Anchor camera on selected tile/workspace; do not steal typing first responders. |
+| B3 | Maximize + Mission Control black thumbnail | **Fixed:** maximize window is titled + `fullSizeContentView` (opaque, Mission Control–snapshottable); host shell `orderOut` while presenting so MC does not show an empty 「Mosaic」 plate. |
+| B6 | Sidebar pin | **Fixed:** pin control on Rooms header (session-only); `canCollapse = false` when pinned; canvas toggle + ⌃⌘S + menu no-op / reflect pin. |
+| B7 | ⌘± zoom + maximize shortcut | **Fixed:** ⌘=/⌘+ zoom in, ⌘- zoom out about selection or active workspace (works while a tile holds focus); ⇧⌘M toggles maximize; keyboard zoom glides via `moveCamera`. |
 
 **After B:** Files tile, stacked settings panels, sticky note (Batch C in the same handoff doc).
 

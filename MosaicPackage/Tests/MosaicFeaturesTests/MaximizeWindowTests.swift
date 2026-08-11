@@ -7,10 +7,10 @@ import Testing
 
 @testable import MosaicFeatures
 
-/// Maximizing re-homes the workspace view into a dedicated borderless window
-/// the size of the screen — deliberately not the system fullscreen Space and
-/// not the zoom button — and hands it back to the split pane on exit. The view
-/// tree moves intact, which is what keeps running terminals alive across it.
+/// Maximizing re-homes the workspace view into a dedicated screen-sized window
+/// — deliberately not the system fullscreen Space and not the zoom button —
+/// and hands it back to the split pane on exit. The view tree moves intact,
+/// which is what keeps running terminals alive across it.
 @MainActor
 @Suite(.serialized)
 struct MaximizeWindowTests {
@@ -34,6 +34,7 @@ struct MaximizeWindowTests {
       backing: .buffered,
       defer: false
     )
+    host.title = "Mosaic"
     host.isReleasedWhenClosed = false
     host.contentViewController = controller
     host.makeKeyAndOrderFront(nil)
@@ -65,7 +66,12 @@ struct MaximizeWindowTests {
       "the workspace should have moved into its own window"
     )
     defer { fullscreen.orderOut(nil) }
-    #expect(fullscreen.styleMask.contains(.borderless))
+    // Titled + transparent chrome so Mission Control can snapshot content;
+    // pure borderless windows render as empty black plates.
+    #expect(fullscreen.styleMask.contains(.titled))
+    #expect(fullscreen.styleMask.contains(.fullSizeContentView))
+    #expect(fullscreen.isOpaque)
+    #expect(!host.isVisible, "empty host shell is hidden from Mission Control")
     let screen = try #require(host.screen ?? NSScreen.main)
     // The whole screen minus the top safe area: on a notched Mac that band
     // belongs to the camera housing and the menu bar, and content placed
@@ -82,6 +88,7 @@ struct MaximizeWindowTests {
     store.send(.exitMaximized)
     try await waitUntil("the workspace returns to the pane") { workspace.window === host }
     #expect(!(fullscreen.contentView is CanvasWorkspaceNSView))
+    #expect(host.isVisible, "host returns when maximize ends")
   }
 
   private func waitUntil(

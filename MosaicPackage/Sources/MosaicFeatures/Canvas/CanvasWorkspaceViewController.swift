@@ -35,13 +35,23 @@ public struct WebMenuState: Equatable, Sendable {
   }
 }
 
-/// Borderless screen-filling window a maximized workspace or tile moves into.
-/// Borderless windows refuse key status by default, and a fullscreen terminal
-/// must be able to take the keyboard.
+/// Screen-filling window a maximized workspace or tile moves into.
+///
+/// Not pure `.borderless`: WindowServer often snapshots those as an empty
+/// black plate with only the window title (Mission Control shows a dark card
+/// and a 「Mosaic」 pill). A titled window with a transparent titlebar still
+/// covers the screen, still takes the keyboard, and still samples content.
 @MainActor
 private final class MaximizeWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+
+  /// Default titled-window constraints keep the frame below the menu bar.
+  /// Maximize deliberately covers that band (menu bar auto-hides) and the
+  /// usable screen only — accept the frame we set.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    frameRect
+  }
 }
 
 @MainActor
@@ -59,6 +69,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
+  /// The split-pane window the workspace came from. Held across maximize so
+  /// exit can restore it after `orderOut` (and so Mission Control does not
+  /// keep showing an empty shell next to the maximize window).
+  private var maximizeHostWindow: NSWindow?
   private var presentationOptionsBeforeMaximize: NSApplication.PresentationOptions?
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
@@ -91,6 +105,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// above this controller.
   public var onToggleSidebar: (() -> Void)? {
     didSet { workspaceView?.onToggleSidebar = onToggleSidebar }
+  }
+
+  /// When the sidebar is pinned, the canvas toggle reflects that and no-ops.
+  public var isSidebarPinned: Bool = false {
+    didSet {
+      guard isSidebarPinned != oldValue else { return }
+      workspaceView?.isSidebarPinned = isSidebarPinned
+    }
   }
 
   /// Shown on the room pill; pushed down from the app feature.
@@ -245,10 +267,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   // MARK: - Fullscreen window
 
-  /// Moves the workspace view into a borderless window covering the whole
-  /// screen while something is maximized, and back into the split pane when it
-  /// ends. The view tree moves intact — running terminals, first responders
-  /// and all — so fullscreen is a re-homing, never a rebuild.
+  /// Moves the workspace view into a screen-filling window while something is
+  /// maximized, and back into the split pane when it ends. The view tree moves
+  /// intact — running terminals, first responders and all — so fullscreen is a
+  /// re-homing, never a rebuild.
   private func updateMaximizeWindow() {
     let presenting = store.isPresentingMaximize
     if presenting, maximizeWindow == nil {
@@ -260,7 +282,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   private func enterMaximizeWindow() {
     guard let workspaceView,
-      let screen = view.window?.screen ?? NSScreen.main
+      let hostWindow = view.window,
+      let screen = hostWindow.screen ?? NSScreen.main
     else { return }
 
     // The size of the screen, deliberately not the system's fullscreen Space
@@ -277,17 +300,44 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
     let window = MaximizeWindow(
       contentRect: contentRect,
-      styleMask: [.borderless],
+      styleMask: [.titled, .fullSizeContentView, .resizable],
       backing: .buffered,
       defer: false
     )
+    window.title = hostWindow.title.isEmpty ? "Mosaic" : hostWindow.title
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
+    window.isMovable = false
+    window.isMovableByWindowBackground = false
     window.isReleasedWhenClosed = false
     window.hasShadow = false
     window.animationBehavior = .none
-    window.collectionBehavior = [.fullScreenAuxiliary]
+    window.isOpaque = true
+    window.backgroundColor = theme.colors.canvasBackground
+    // Managed participation so Mission Control can list and snapshot it;
+    // fullScreenAuxiliary keeps it on this desktop rather than inventing a
+    // system fullscreen Space.
+    window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+    for buttonType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(buttonType)?.isHidden = true
+    }
+    // The initializer treats contentRect as the *content* area and expands the
+    // frame for a titlebar. We want the outer frame to be the usable screen,
+    // with fullSizeContentView drawing under the transparent chrome.
+    window.setFrame(contentRect, display: false)
 
     workspaceView.removeFromSuperview()
+    workspaceView.translatesAutoresizingMaskIntoConstraints = true
+    workspaceView.autoresizingMask = [.width, .height]
     window.contentView = workspaceView
+    workspaceView.frame = window.contentView?.bounds ?? contentRect
+    window.layoutIfNeeded()
+
+    // Hide the empty shell so Mission Control only shows the maximize window
+    // (with real content), not a black plate titled 「Mosaic」.
+    maximizeHostWindow = hostWindow
+    hostWindow.orderOut(nil)
     window.makeKeyAndOrderFront(nil)
 
     // The menu bar and Dock step aside — returning on hover — so the
@@ -314,13 +364,31 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView.autoresizingMask = [.width, .height]
     view.addSubview(workspaceView)
     window.orderOut(nil)
-    view.window?.makeKeyAndOrderFront(nil)
+
+    let host = maximizeHostWindow
+    maximizeHostWindow = nil
+    host?.makeKeyAndOrderFront(nil)
   }
 
   public func apply(theme: MosaicTheme) {
     self.theme = theme
     workspaceView?.theme = theme
     workspaceView?.apply(snapshot: store.sceneSnapshot)
+  }
+
+  /// Live camera, including mid-animation frames. Nil when the canvas is not mounted.
+  public var cameraViewport: CanvasViewport? {
+    workspaceView?.canvasView.cameraViewport
+  }
+
+  /// Animated camera move (keyboard zoom, scripted focus). Settles into the
+  /// store via `viewportSettled` when the glide ends — same path as gestures.
+  public func moveCamera(
+    to target: CanvasViewport,
+    duration: TimeInterval = 0.9,
+    completion: (@MainActor () -> Void)? = nil
+  ) {
+    workspaceView?.canvasView.moveCamera(to: target, duration: duration, completion: completion)
   }
 
   /// DEBUG/demo: drive the real ⌘-drag marquee on the canvas for the given

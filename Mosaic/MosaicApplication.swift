@@ -76,6 +76,28 @@ enum MosaicApplication {
     )
     toggleSidebar.keyEquivalentModifierMask = [.control, .command]
     viewMenu.addItem(toggleSidebar)
+    viewMenu.addItem(.separator())
+    let zoomIn = NSMenuItem(
+      title: "Zoom In",
+      action: #selector(MosaicRootViewController.mosaicZoomIn(_:)),
+      keyEquivalent: "="
+    )
+    zoomIn.keyEquivalentModifierMask = [.command]
+    viewMenu.addItem(zoomIn)
+    let zoomOut = NSMenuItem(
+      title: "Zoom Out",
+      action: #selector(MosaicRootViewController.mosaicZoomOut(_:)),
+      keyEquivalent: "-"
+    )
+    zoomOut.keyEquivalentModifierMask = [.command]
+    viewMenu.addItem(zoomOut)
+    let toggleMaximize = NSMenuItem(
+      title: "Toggle Maximize",
+      action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),
+      keyEquivalent: "m"
+    )
+    toggleMaximize.keyEquivalentModifierMask = [.command, .shift]
+    viewMenu.addItem(toggleMaximize)
     let viewItem = NSMenuItem()
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)
