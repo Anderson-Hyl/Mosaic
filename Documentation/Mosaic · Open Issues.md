@@ -67,7 +67,7 @@ Last updated: 2026-08-11.
 | C6 | Leaving a workspace does not suspend its terminals | Sessions keep running off-canvas by design; end-to-end untested. |
 | C7 | Localization | UI strings marked `// TODO: localize` pending String Catalog. |
 | C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
-| C9 | Tour still pre-creates a workspace before open | `Scripts/tour` workaround for M1 can be simplified now free-tile-only open works. |
+| C9 | Tour still pre-creates a workspace before open | **Fixed 2026-08-11:** `Scripts/tour` opens free-tile-only rooms without inventing a Scratch workspace. |
 
 ---
 

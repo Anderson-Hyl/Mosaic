@@ -406,19 +406,12 @@ def stage(session, director):
             sys.exit("could not create the tour room")
     else:
         director.note(f"reusing {TOUR_ROOM}")
-        if not room["workspaces"]:
-            # `mosaic_open_room` needs a workspace to activate, and a take that
-            # died between emptying this room and refilling it leaves none —
-            # a room that cannot be opened again. Give it one to land on.
-            session.call(
-                "mosaic_create_workspace",
-                {"name": "Scratch", "room_id": room["id"], "directory": REPO},
-            )
-            room = find_room(session, TOUR_ROOM)
-        session.call(
-            "mosaic_open_room",
-            {"room_id": room["id"], "workspace_id": room["workspaces"][0]["id"]},
-        )
+        # Free-tile-only rooms open fine with no workspace_id — a take that
+        # emptied this room last time does not need a landing region first.
+        open_args = {"room_id": room["id"]}
+        if room["workspaces"]:
+            open_args["workspace_id"] = room["workspaces"][0]["id"]
+        session.call("mosaic_open_room", open_args)
 
     # Empty it: every take starts on bare canvas, whatever the last one left.
     canvas = session.call("mosaic_read_canvas")
@@ -437,14 +430,13 @@ def restore(session, director, home_room_id, keep):
     room = next(
         (r for r in session.call("mosaic_overview")["rooms"] if r["id"] == home_room_id), None
     )
-    # Same rule as above: no workspace, nothing to activate, so stay put rather
-    # than fail on the way out of a take that otherwise worked.
-    if room and room["workspaces"]:
-        session.call(
-            "mosaic_open_room",
-            {"room_id": home_room_id, "workspace_id": room["workspaces"][0]["id"]},
-        )
-        director.note("back in the room you started in")
+    if not room:
+        return
+    open_args = {"room_id": home_room_id}
+    if room["workspaces"]:
+        open_args["workspace_id"] = room["workspaces"][0]["id"]
+    session.call("mosaic_open_room", open_args)
+    director.note("back in the room you started in")
 
 
 # -------------------------------------------------------------------- shell
