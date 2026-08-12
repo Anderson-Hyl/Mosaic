@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-11 (Batch B shipped `1b2b669`; Batch C handoff written).
+Last updated: 2026-08-12 (Batch C shipped `21ac76a`; Workflow Recipes design written).
 
 ---
 
@@ -84,15 +84,27 @@ Full plan: [`Mosaic · Handoff · Batch B.md`](./Mosaic%20%C2%B7%20Handoff%20%C2
 
 ---
 
-## Batch C (next session) — Files, settings cards, sticky
+## Batch C — Files, settings cards, sticky — done 2026-08-12
 
-Full plan: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20C.md).
+Full plan + results: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Batch%20C.md). Shipped `21ac76a`.
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| C-files | Files tile @ room dir / `$HOME` | Tree + preview; durable root subdirectory. Campus shot `17.20.24`. |
-| C-panels | Stacked settings on gear | Files config + camera shortcut; **skip** Peer access. Shot `17.25.47`. |
-| C-sticky | Sticky note | 5 colors, swatches; create without Audience/Expires. Shots `17.31.16` / `17.32.45`. |
+| C-files | Files tile @ room dir / `$HOME` | **Fixed:** tree + preview; `FilesTileConfiguration`; folder drop pins root. |
+| C-panels | Stacked settings on gear | **Fixed:** `MosaicCardStack` for Files (config + camera + rename + open space); no Peer. |
+| C-sticky | Sticky note | **Fixed:** kind `sticky`, 5 colors, hover/selected swatches, v3 `stickyColorRaw`. |
+
+---
+
+## Workflow recipes (design) — not implemented
+
+Design: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).
+
+| ID | Issue | Notes |
+| -- | ----- | ----- |
+| R1 | Recipe engine + `prReview` one-click workstation | Semantic bootstrap (room/workspace/slots); menu + MCP; not arbitrary run-script tiles. |
+| R2 | Tile interop / findings | After R1: agent → sticky/note via slot-aware tools; no click-as-MCP. |
+| R3 | Further recipes / user-authored plans | Open; same template as `prReview`. |
 
 ---
 

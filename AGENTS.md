@@ -25,6 +25,11 @@ or click-through into other processes, also read:
 6. `Documentation/Mosaic · Window Stream Investigation.md`
 7. `Demos/WindowStreamDemo/README.md` (standalone spike; not part of the app target)
 
+When working on **workflow recipes** (one-click workstations such as PR review,
+slot layouts, or later tile-to-tile findings), also read:
+
+8. `Documentation/Mosaic · Workflow Recipes.md`
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public
