@@ -528,13 +528,9 @@ public final class InfiniteCanvasNSView: NSView {
     to viewport: CanvasViewport,
     completion: (@MainActor () -> Void)?
   ) {
-    isInteracting = false
-    transform.viewport = viewport
-    snapshot.viewport = viewport
-    clearCameraDecorationTransform(rebuild: true)
-    syncHostViews()
-    flushInteractiveScenePublish()
-    callbacks.viewportSettled(viewport)
+    transform.viewport = viewport.clamped()
+    snapshot.viewport = transform.viewport
+    settleInteractiveCamera()
     completion?()
   }
 
@@ -1900,12 +1896,59 @@ public final class InfiniteCanvasNSView: NSView {
     layer.bounds = CGRect(origin: .zero, size: bounds.size)
   }
 
-  private func clearCameraDecorationTransform(rebuild: Bool) {
+  private func restoreCameraLayerGeometry(_ layer: CALayer) {
+    layer.setAffineTransform(.identity)
+    // Back to AppKit's default frame layout (center anchor).
+    layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+    layer.frame = bounds
+  }
+
+  /// End an interactive camera gesture without a one-frame snap on the x axis.
+  ///
+  /// Hosts sat in decoration-base coordinates under a container affine. Clearing
+  /// that affine before rebaking frames left a frame where tiles were still at
+  /// base positions — a horizontal jolt. Bake the live transform into `frame`
+  /// first, then drop the affine.
+  private func settleInteractiveCamera() {
+    let finalViewport = transform.viewport.clamped()
+    transform.viewport = finalViewport
+    snapshot.viewport = finalViewport
+    transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let live: CGAffineTransform =
+      if let layer = cameraHostContainer.layer {
+        // QuartzCore exposes this as a method in the Swift overlay.
+        layer.affineTransform()
+      } else {
+        CGAffineTransform.identity
+      }
+    for (_, host) in hostViews {
+      let origin = host.frame.origin.applying(live)
+      let size = CGSize(
+        width: host.frame.width * live.a,
+        height: host.frame.height * live.d
+      )
+      host.frame = CGRect(origin: origin, size: size)
+    }
+    restoreCameraLayerGeometry(backgroundLayer)
+    restoreCameraLayerGeometry(regionLayer)
+    if let hostLayer = cameraHostContainer.layer {
+      restoreCameraLayerGeometry(hostLayer)
+    }
     cameraDecorationBaseViewport = nil
-    setCameraWorldTransform(.identity)
-    guard rebuild else { return }
+    CATransaction.commit()
+
     redrawBackground()
     redrawRegions()
+    // Full path: tiers, content scale, cursor rects at the landed camera.
+    syncHostViews()
+    flushInteractiveScenePublish()
+    // Still interacting until the store has this viewport — otherwise a stale
+    // snapshot apply can rewrite the camera and jolt once more on the x axis.
+    callbacks.viewportSettled(finalViewport)
+    isInteracting = false
   }
 
   /// Pin every on-screen host to the decoration-base view coordinate system
@@ -1997,12 +2040,7 @@ public final class InfiniteCanvasNSView: NSView {
     viewportSettleWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
-      self.isInteracting = false
-      // Rasterize decorations and re-tier tiles at the final camera.
-      self.clearCameraDecorationTransform(rebuild: true)
-      self.syncHostViews()
-      self.flushInteractiveScenePublish()
-      self.callbacks.viewportSettled(self.transform.viewport)
+      self.settleInteractiveCamera()
     }
     viewportSettleWorkItem = work
     DispatchQueue.main.asyncAfter(deadline: .now() + viewportSettleDelay, execute: work)
