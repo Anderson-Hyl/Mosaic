@@ -16,6 +16,7 @@ public final class MosaicRootViewController: NSViewController {
   private var tileRenameEditor: TileRenameViewController?
   private var workspaceDeleteConfirm: WorkspaceDeleteViewController?
   private var roomEditor: RoomEditorViewController?
+  private var prReviewEditor: PRReviewEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
   private var windowPicker: WindowPickerViewController?
   private var roomCloseConfirm: RoomCloseViewController?
@@ -300,7 +301,8 @@ public final class MosaicRootViewController: NSViewController {
       store.windowPicker == nil,
       store.roomSettings == nil,
       store.roomClose == nil,
-      !store.isRoomEditorPresented
+      !store.isRoomEditorPresented,
+      !store.isPRReviewEditorPresented
     else { return false }
     guard let keyWindow = NSApp.keyWindow,
       keyWindow === view.window || keyWindow.contentView is CanvasWorkspaceNSView
@@ -711,6 +713,29 @@ public final class MosaicRootViewController: NSViewController {
       roomEditor = nil
     }
 
+    if store.isPRReviewEditorPresented, prReviewEditor == nil {
+      let editor = PRReviewEditorViewController(
+        theme: MosaicTheme(tint: store.tint),
+        defaultDirectory: store.activeWorkspaceDirectory ?? store.roomDirectory,
+        onSubmit: { [weak self] draft in
+          self?.store.send(.prReviewSubmitted(draft))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.prReviewCancelled)
+        }
+      )
+      install(sheet: editor)
+      prReviewEditor = editor
+    } else if store.isPRReviewEditorPresented, let editor = prReviewEditor {
+      if let message = store.prReviewEditorError {
+        editor.presentError(message)
+        store.send(.prReviewErrorConsumed)
+      }
+    } else if !store.isPRReviewEditorPresented, let editor = prReviewEditor {
+      dismiss(sheet: editor)
+      prReviewEditor = nil
+    }
+
     ensureSheetsAreHosted()
   }
 
@@ -825,6 +850,7 @@ public final class MosaicRootViewController: NSViewController {
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,
+      prReviewEditor,
     ]
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
@@ -900,6 +926,10 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicToggleMaximize(_ sender: Any?) {
     toggleMaximizeFromKeyboard()
+  }
+
+  @objc public func mosaicOpenPRReview(_ sender: Any?) {
+    store.send(.prReviewTapped)
   }
 
   @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {

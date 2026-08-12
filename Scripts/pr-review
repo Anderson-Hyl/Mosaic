@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Bootstrap a PR-review workstation in the running Mosaic Debug app (MCP).
 
-This is a *manual* stand-in for the future `prReview` workflow recipe
-(`Documentation/Mosaic · Workflow Recipes.md`): it builds the same shape via
-semantic tools so you can practice a real review without implementing R1 yet.
+Prefer the in-app recipe (File ▸ Open PR Review… / ⇧⌘R) or MCP
+`mosaic_run_workflow` with recipe `prReview`. This script remains a
+step-by-step MCP playbook for debugging layout and human flow notes.
 
+    # Preferred (in-app recipe via MCP):
+    mosaic-mcp tools/call mosaic_run_workflow \\
+      recipe=prReview pr=42 directory_path=/path/to/checkout
+
+    # This script (manual multi-tool layout):
     # Debug Mosaic must be running (or pass --launch).
     swift build --package-path MosaicPackage --product mosaic-mcp
-
     Scripts/pr-review --pr 42
     Scripts/pr-review --pr 42 --directory /path/to/checkout
     Scripts/pr-review --pr-url 'https://github.com/org/repo/pull/42' --agent claude

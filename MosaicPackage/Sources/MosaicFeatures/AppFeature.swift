@@ -139,6 +139,10 @@ public enum AgentCommand: Equatable, Sendable {
   /// Assigns (or, with nil, removes) a tile's ⌘-digit camera shortcut.
   case setTileShortcut(id: CanvasNodeID, digit: Int?)
 
+  // MARK: Workflows
+  /// Bootstrap a `prReview` workstation: new room, Checkout workspace, fixed slots.
+  case runPRReview(PRReviewRunSpec)
+
   // MARK: Presentation
   /// What the user is looking at: a tile fullscreen, a workspace fullscreen,
   /// or (nil) the canvas itself.
@@ -252,6 +256,10 @@ public struct AppFeature {
     public var isRoomEditorPresented: Bool
     /// Worktree (or other) create failure shown on the still-open room sheet.
     public var roomEditorError: String?
+    /// True while the PR Review recipe sheet is up.
+    public var isPRReviewEditorPresented: Bool
+    /// Validation / create failure shown on the still-open PR Review sheet.
+    public var prReviewEditorError: String?
     /// Non-nil while the room-settings sheet is up.
     public var roomSettings: RoomSettingsTarget?
     /// Non-nil while the close-room confirmation is up.
@@ -265,6 +273,8 @@ public struct AppFeature {
     /// Pre-edit snapshot for the action currently running the reducer chain.
     /// Staged before child reducers; committed only if structure changed.
     var pendingUndoCapture: PendingUndoCapture?
+    /// After `runPRReview` creates and opens a room, place tiles once it loads.
+    var pendingPRReviewInstall: PRReviewRunSpec?
 
     public init(
       phase: Phase = .launching,
@@ -284,6 +294,8 @@ public struct AppFeature {
       windowPicker: WindowPickerTarget? = nil,
       isRoomEditorPresented: Bool = false,
       roomEditorError: String? = nil,
+      isPRReviewEditorPresented: Bool = false,
+      prReviewEditorError: String? = nil,
       roomSettings: RoomSettingsTarget? = nil,
       roomClose: RoomCloseTarget? = nil,
       undoStack: [CanvasMemento] = [],
@@ -307,12 +319,15 @@ public struct AppFeature {
       self.windowPicker = windowPicker
       self.isRoomEditorPresented = isRoomEditorPresented
       self.roomEditorError = roomEditorError
+      self.isPRReviewEditorPresented = isPRReviewEditorPresented
+      self.prReviewEditorError = prReviewEditorError
       self.roomSettings = roomSettings
       self.roomClose = roomClose
       self.undoStack = undoStack
       self.redoStack = redoStack
       self.undoToast = undoToast
       self.pendingUndoCapture = nil
+      self.pendingPRReviewInstall = nil
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -475,6 +490,14 @@ public struct AppFeature {
     case roomEditorFailed(String)
     /// Root delivered `roomEditorError` to the sheet — clear so observe does not loop.
     case roomEditorErrorConsumed
+    /// File menu / command: open the PR Review recipe sheet.
+    case prReviewTapped
+    case prReviewSubmitted(PRReviewDraft)
+    case prReviewCancelled
+    /// Recipe bootstrap failed; sheet stays open when it was the entry point.
+    case prReviewFailed(String)
+    /// Root delivered `prReviewEditorError` to the sheet — clear so observe does not loop.
+    case prReviewErrorConsumed
     /// A semantic command from the MCP surface.
     case agent(AgentCommand)
     case canvas(CanvasFeature.Action)
@@ -804,6 +827,12 @@ public struct AppFeature {
         state.redoStack = []
         state.undoToast = nil
         state.pendingUndoCapture = nil
+        if let pending = state.pendingPRReviewInstall, pending.roomID == snapshot.roomID {
+          state.pendingPRReviewInstall = nil
+          state.isPRReviewEditorPresented = false
+          state.prReviewEditorError = nil
+          return installPRReview(state: &state, spec: pending)
+        }
         return .none
 
       case .createRoomTapped:
@@ -866,6 +895,78 @@ public struct AppFeature {
 
       case .roomEditorErrorConsumed:
         state.roomEditorError = nil
+        return .none
+
+      case .prReviewTapped:
+        state.isPRReviewEditorPresented = true
+        state.prReviewEditorError = nil
+        return .none
+
+      case .prReviewCancelled:
+        state.isPRReviewEditorPresented = false
+        state.prReviewEditorError = nil
+        return .none
+
+      case let .prReviewSubmitted(draft):
+        state.prReviewEditorError = nil
+        guard let prNumber = PRReviewRecipe.parsePRNumber(draft.pr) else {
+          state.prReviewEditorError = "Could not parse pull request number."
+          return .none
+        }
+        let directory = (draft.directoryPath as NSString).standardizingPath
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
+          isDirectory.boolValue
+        else {
+          state.prReviewEditorError = "Directory does not exist."
+          return .none
+        }
+        let includeWeb = draft.includeWeb
+        let agent = draft.agent
+        let rawPR = draft.pr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .run { send in
+          let meta = PRReviewGitHub.fetchMeta(pr: prNumber, directory: directory)
+          var url = meta.url
+          if url == nil, rawPR.contains("://") {
+            url = rawPR
+          }
+          let params = PRReviewParams(
+            prNumber: meta.number,
+            prTitle: meta.title,
+            prURL: url,
+            prBody: meta.body,
+            directoryPath: directory,
+            includeWeb: includeWeb,
+            agent: agent
+          )
+          @Dependency(\.uuid) var uuid
+          let plan = PRReviewRecipe.plan(params: params)
+          let roomID = uuid()
+          let workspaceID = uuid()
+          let slotTileIDs = PRReviewRecipe.makeSlotTileIDs(for: plan) { uuid() }
+          await send(
+            .agent(
+              .runPRReview(
+                PRReviewRunSpec(
+                  roomID: roomID,
+                  workspaceID: workspaceID,
+                  params: params,
+                  slotTileIDs: slotTileIDs
+                )
+              )
+            )
+          )
+        }
+
+      case let .prReviewFailed(message):
+        state.pendingPRReviewInstall = nil
+        if state.isPRReviewEditorPresented {
+          state.prReviewEditorError = message
+        }
+        return .none
+
+      case .prReviewErrorConsumed:
+        state.prReviewEditorError = nil
         return .none
 
       case let .createWorkspaceTapped(roomID, frame):
@@ -1410,6 +1511,41 @@ public struct AppFeature {
           }
         }
 
+      case let .agent(.runPRReview(spec)):
+        // Place tiles after the room lands on screen (`workspaceActivated`).
+        state.pendingPRReviewInstall = spec
+        let plan = PRReviewRecipe.plan(params: spec.params)
+        return .run { send in
+          var isDirectory: ObjCBool = false
+          guard FileManager.default.fileExists(
+            atPath: plan.directoryPath,
+            isDirectory: &isDirectory
+          ), isDirectory.boolValue
+          else {
+            await send(.prReviewFailed("Directory does not exist."))
+            return
+          }
+          let outline = await withErrorReporting {
+            try await RoomStore.createRoom(
+              id: spec.roomID,
+              workspaceID: spec.workspaceID,
+              name: plan.roomName,
+              workspaceName: plan.workspaceName,
+              directoryPath: plan.directoryPath,
+              frame: plan.workspaceFrame,
+              includeStarterWorkspace: true
+            )
+          }
+          guard let outline else {
+            await send(.prReviewFailed("Could not create the PR review room."))
+            return
+          }
+          await send(.outlineLoaded(outline))
+          await send(
+            .agent(.openRoom(roomID: spec.roomID, workspaceID: spec.workspaceID))
+          )
+        }
+
       case let .agent(.openRoom(roomID, workspaceID)):
         // Same path the sidebar takes, including the outgoing room's flush.
         // workspaceID may be nil — a room of free tiles has nothing to activate.
@@ -1670,6 +1806,68 @@ public struct AppFeature {
       }
       return .none
     }
+  }
+
+  /// Places every recipe slot on the already-loaded PR review room.
+  private func installPRReview(
+    state: inout State,
+    spec: PRReviewRunSpec
+  ) -> Effect<Action> {
+    guard state.roomID == spec.roomID else { return .none }
+    let plan = PRReviewRecipe.plan(params: spec.params)
+
+    if let index = state.canvas.workspaces.firstIndex(where: { $0.id == spec.workspaceID }) {
+      state.canvas.workspaces[index].name = plan.workspaceName
+      state.canvas.workspaces[index].directoryPath = plan.directoryPath
+      state.canvas.workspaces[index].frame = plan.workspaceFrame
+      state.canvas.workspaces[index].layout = .freeform
+    }
+    state.activeWorkspaceDirectory = plan.directoryPath
+    state.roomDirectory = plan.directoryPath
+    state.roomName = plan.roomName
+
+    for slot in plan.slots {
+      guard let tileID = spec.slotTileIDs[slot.slotId] else { continue }
+      guard state.canvas.nodes[id: tileID] == nil else { continue }
+      let rawContent = slot.agent?.rawValue ?? slot.content
+      let content = Self.storedContent(for: slot.kind, rawContent)
+      let title: String
+      if slot.kind.isSelfTitling {
+        title = CanvasFeature.noteTitle(for: content, kind: slot.kind)
+      } else if !slot.title.isEmpty {
+        title = slot.title
+      } else {
+        title = defaultTitle(for: slot.kind)
+      }
+      state.canvas.nodes.append(
+        CanvasNode(
+          id: tileID,
+          kind: slot.kind,
+          title: title,
+          frame: slot.frame,
+          content: content,
+          shortcutDigit: slot.shortcutDigit,
+          stickyColor: slot.kind == .sticky ? (slot.stickyColor ?? .standard) : nil
+        )
+      )
+    }
+
+    let persist = persistCanvasEffect(state: state)
+    var effects: [Effect<Action>] = [persist]
+    if let region = state.canvas.workspaces.first(where: { $0.id == spec.workspaceID }) {
+      effects.append(.send(.canvas(.focusRegion(region, fit: true))))
+    }
+    effects.append(
+      .run { send in
+        let outline = await withErrorReporting {
+          try await RoomStore.loadOutline()
+        }
+        if let outline {
+          await send(.outlineLoaded(outline))
+        }
+      }
+    )
+    return .concatenate(effects)
   }
 
   /// Inserts a room bound to `directoryPath`. User-created rooms stay free of a

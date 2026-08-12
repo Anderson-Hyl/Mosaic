@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-12 (Git inspect tile; worktree create on C2).
+Last updated: 2026-08-12 (Git inspect tile + R1 `prReview` / `mosaic_run_workflow`).
 
 ---
 
@@ -60,7 +60,7 @@ Last updated: 2026-08-12 (Git inspect tile; worktree create on C2).
 | ID | Issue | Notes |
 | -- | ----- | ----- |
 | C1 | Web tile still placeholder | **Fixed 2026-08-11 (`313b1f2`):** real `WKWebView` + `WebSessionStore`; homepage in `content`; embedded address bar. |
-| C2 | Git worktree room / area | **Mostly fixed 2026-08-12:** New workspace/room sheets create worktrees (`GitWorktree` + area or new room). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir or pins `rootPath` in content JSON. No commit/push/checkout from the tile. |
+| C2 | Git worktree room / area | **Fixed 2026-08-12:** Worktree create on new workspace/room sheets (`a92440f`). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir or pins `rootPath` in content JSON. No commit/push/checkout from the tile. |
 | C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
 | C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
 | C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |
@@ -100,14 +100,14 @@ Full plan + results: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Han
 
 ---
 
-## Workflow recipes (design) — not implemented
+## Workflow recipes
 
 Design: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).  
-Post–Batch C notes: [`Mosaic · Handoff · Post Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Post%20Batch%20C.md).
+Handoff: [`Mosaic · Handoff · Git Inspect & PR Review.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Git%20Inspect%20%26%20PR%20Review.md).
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| R1 | Recipe engine + `prReview` one-click workstation | Semantic bootstrap (room/workspace/slots); menu + MCP; not arbitrary run-script tiles. Stand-in: `Scripts/pr-review` (MCP layout only). |
+| R1 | Recipe engine + `prReview` one-click workstation | **Fixed 2026-08-12:** File ▸ Open PR Review… (⇧⌘R); `mosaic_run_workflow` recipe `prReview`; pure plan + install on room load. `Scripts/pr-review` remains a manual MCP playbook stand-in. |
 | R2 | Tile interop / findings | After R1: agent → sticky/note via slot-aware tools; no click-as-MCP. |
 | R3 | Further recipes / user-authored plans | Open; same template as `prReview`. |
 
@@ -127,6 +127,6 @@ Residual work is M2/M3 quality, not dual-architecture cleanup.
 
 ## Suggested next reviews
 
-1. Batch C product surface (Files tile, gear panels, sticky) — next implementation topic.
-2. Persistence / room switch edge cases.
-3. Reconcile stale inventory docs with code (X2).
+1. R2 findings tools (`mosaic_add_finding` / compile review) once PR rooms are used in anger.
+2. Optional worktree auto-checkout inside `prReview` (C2 create is ready; recipe still wants an existing directory).
+3. Persistence / room switch edge cases; reconcile stale inventory docs (X2).

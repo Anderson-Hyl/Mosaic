@@ -49,6 +49,18 @@ enum MosaicApplication {
     appItem.submenu = appMenu
     mainMenu.addItem(appItem)
 
+    let fileMenu = NSMenu(title: "File")
+    let openPRReview = NSMenuItem(
+      title: "Open PR Review…",
+      action: #selector(MosaicRootViewController.mosaicOpenPRReview(_:)),
+      keyEquivalent: "r"
+    )
+    openPRReview.keyEquivalentModifierMask = [.command, .shift]
+    fileMenu.addItem(openPRReview)
+    let fileItem = NSMenuItem()
+    fileItem.submenu = fileMenu
+    mainMenu.addItem(fileItem)
+
     let editMenu = NSMenu(title: "Edit")
     editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
     editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")

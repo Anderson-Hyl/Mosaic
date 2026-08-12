@@ -1,6 +1,6 @@
 # Mosaic · Workflow Recipes
 
-**Status:** Design (not implemented)  
+**Status:** P0/P1 implemented (`prReview` + `mosaic_run_workflow`); findings (R2) still open  
 **Date:** 2026-08-12  
 **Related:** Vision & Scope · Architecture & Data Model · Batch C handoff (Files / Sticky / Card stack shipped)
 
