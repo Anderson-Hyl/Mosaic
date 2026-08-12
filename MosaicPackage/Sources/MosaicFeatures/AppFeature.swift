@@ -500,6 +500,7 @@ public struct AppFeature {
     // Normalized: garbage decodes to the default configuration, which
     // collapses back to empty content.
     case .files: FilesTileConfiguration.parse(content: content).contentValue
+    case .git: GitTileConfiguration.parse(content: content).contentValue
     default: ""
     }
   }

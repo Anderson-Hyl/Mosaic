@@ -131,6 +131,21 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeSettingsRequested?(node.id)
       }
       return view
+    case .git:
+      let view = GitNodeView(node: node, tier: tier, theme: theme)
+      view.workingDirectory = { [weak self] id in
+        self?.workingDirectoryForNode?(id)
+      }
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      return view
     case .terminal, .agent:
       let terminal = TerminalNodeView(
         node: node,
@@ -253,6 +268,16 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     }
     if let files = view as? FilesNodeView {
       files.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let git = view as? GitNodeView {
+      git.apply(
         node: node,
         tier: tier,
         theme: theme,

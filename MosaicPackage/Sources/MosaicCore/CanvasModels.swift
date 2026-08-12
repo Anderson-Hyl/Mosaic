@@ -24,6 +24,10 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// A directory tree with a side-by-side read-only preview. Configuration
   /// rides in `content` as `FilesTileConfiguration` JSON.
   case files
+  /// Read-only window onto a git checkout: branch, dirty files, recent log.
+  /// Configuration rides in `content` as `GitTileConfiguration` JSON. Never
+  /// mutates the repo (no commit / push / checkout).
+  case git
   /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
   /// owns the window, only a picture of it. See
   /// `Documentation/Mosaic · Window Stream Investigation.md`.

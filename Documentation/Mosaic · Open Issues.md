@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-12 (Git worktree rooms enabled; see C2).
+Last updated: 2026-08-12 (Git inspect tile; worktree create on C2).
 
 ---
 
@@ -60,7 +60,7 @@ Last updated: 2026-08-12 (Git worktree rooms enabled; see C2).
 | ID | Issue | Notes |
 | -- | ----- | ----- |
 | C1 | Web tile still placeholder | **Fixed 2026-08-11 (`313b1f2`):** real `WKWebView` + `WebSessionStore`; homepage in `content`; embedded address bar. |
-| C2 | Git worktree room / area | **In progress 2026-08-12:** New workspace sheet has Folder \| Git worktree (Campus-style area). Worktree → `git worktree add` then place area on canvas, or ☐ Open as new room. New Room worktree path still works. Git *inspect* tile not started. |
+| C2 | Git worktree room / area | **Mostly fixed 2026-08-12:** New workspace/room sheets create worktrees (`GitWorktree` + area or new room). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir or pins `rootPath` in content JSON. No commit/push/checkout from the tile. |
 | C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
 | C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
 | C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |

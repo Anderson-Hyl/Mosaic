@@ -125,6 +125,12 @@ let package = Package(
       ]
     ),
     .testTarget(
+      name: "MosaicCoreTests",
+      dependencies: [
+        "MosaicCore",
+      ]
+    ),
+    .testTarget(
       name: "MosaicFeaturesTests",
       dependencies: [
         "MosaicFeatures",

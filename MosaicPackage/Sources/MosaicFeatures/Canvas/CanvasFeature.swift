@@ -716,6 +716,7 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .image: "Image"
   case .code: "Code"
   case .files: "Files"
+  case .git: "Git"
   case .windowStream: "Window"
   case .placeholder: "Tile"
   }
@@ -743,6 +744,8 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   case .files:
     // Two panes side by side: a tree narrower than this stops being a tree.
     CanvasSize(width: 560, height: 380)
+  case .git:
+    CanvasSize(width: 320, height: 280)
   case .windowStream:
     // Wider than the other kinds: it shows somebody else's window, and most
     // windows are landscape. A 16:10-ish tile letterboxes the least.
