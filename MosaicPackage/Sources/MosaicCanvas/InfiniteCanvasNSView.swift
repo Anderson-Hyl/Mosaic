@@ -253,6 +253,10 @@ public final class InfiniteCanvasNSView: NSView {
   /// Workspace regions live between the background and the tiles.
   private let regionLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
+  /// Hosts for tiles. During interactive camera it carries the same affine as
+  /// `regionLayer` so plates and tiles stay locked; host `frame`s stay in the
+  /// decoration-base coordinate system and are not rewritten every mousemove.
+  private let cameraHostContainer = CameraHostContainerView(frame: .zero)
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -277,6 +281,12 @@ public final class InfiniteCanvasNSView: NSView {
     marqueeLayer.lineDashPattern = [4, 3]
     marqueeLayer.isHidden = true
     layer?.addSublayer(marqueeLayer)
+
+    cameraHostContainer.wantsLayer = true
+    cameraHostContainer.layerUsesCoreImageFilters = false
+    cameraHostContainer.autoresizingMask = [.width, .height]
+    cameraHostContainer.frame = bounds
+    addSubview(cameraHostContainer)
 
     maximizeHeader.isHidden = true
     addSubview(maximizeHeader)
@@ -443,10 +453,26 @@ public final class InfiniteCanvasNSView: NSView {
   public override func layout() {
     super.layout()
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
-    backgroundLayer.frame = bounds
+    cameraHostContainer.frame = bounds
+    if cameraDecorationBaseViewport != nil {
+      // Keep layer geometry pinned while a camera transform is live.
+      pinCameraLayerGeometry(backgroundLayer)
+      pinCameraLayerGeometry(regionLayer)
+      if let hostLayer = cameraHostContainer.layer {
+        pinCameraLayerGeometry(hostLayer)
+      }
+    } else {
+      backgroundLayer.frame = bounds
+      regionLayer.frame = bounds
+    }
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
       callbacks.viewSizeChanged(transform.viewSize)
+    }
+    // A layout pass mid-gesture must not rewrite host frames under an active
+    // camera transform — that was a source of tile-frame jitter.
+    if cameraDecorationBaseViewport != nil {
+      return
     }
     redrawBackground()
     redrawRegions()
@@ -1804,9 +1830,11 @@ public final class InfiniteCanvasNSView: NSView {
   private func applyInteractiveViewport(_ viewport: CanvasViewport) {
     isInteracting = true
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
-    // First frame of a gesture: decorations already match the current camera.
+    cameraHostContainer.frame = bounds
+    // First frame: freeze decorations + host frames in this camera's view space.
     if cameraDecorationBaseViewport == nil {
       cameraDecorationBaseViewport = transform.viewport
+      bakeHostsToDecorationBase()
     }
     let base = cameraDecorationBaseViewport ?? transform.viewport
     let clamped = viewport.clamped()
@@ -1824,67 +1852,89 @@ public final class InfiniteCanvasNSView: NSView {
     // do not run out of pixels under the transform.
     if shouldRebaseCameraDecorations(scale: scale, tx: tx, ty: ty) {
       cameraDecorationBaseViewport = clamped
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      backgroundLayer.setAffineTransform(.identity)
-      regionLayer.setAffineTransform(.identity)
-      CATransaction.commit()
+      setCameraWorldTransform(.identity)
       redrawBackground()
       redrawRegions()
+      bakeHostsToDecorationBase()
+      syncHostsForCamera(baseViewport: clamped)
     } else {
-      applyCameraDecorationTransform(scale: scale, tx: tx, ty: ty)
+      setCameraWorldTransform(
+        CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: tx, ty: ty)
+      )
+      // Cull/attach using the live camera; frames stay in base space.
+      syncHostsForCamera(baseViewport: base)
     }
 
-    // Tiles are NSViews (not in those layers). Move frames only — content
-    // scale follows host bounds vs world size without re-running apply.
-    syncHostsForCamera()
     // Minimap/chrome at ~20 Hz is enough; full rate was pure main-thread tax.
     scheduleInteractiveScenePublish()
   }
 
   private func shouldRebaseCameraDecorations(scale: Double, tx: Double, ty: Double) -> Bool {
-    scale < 0.65 || scale > 1.55
+    // Any zoom step rebases: CALayer affine scales about the layer anchor, which
+    // is not the same origin as `CanvasTransform.viewPoint`. Pure pan is a
+    // translation and stays on the fast path.
+    abs(scale - 1) > 0.001
       || abs(tx) > Double(bounds.width) * 0.9
       || abs(ty) > Double(bounds.height) * 0.9
   }
 
-  /// Affine map from view-space under the decoration base to the live camera
-  /// (same formula as `CanvasTransform.viewPoint`, rearranged).
-  private func applyCameraDecorationTransform(scale: Double, tx: Double, ty: Double) {
-    let transform2D = CGAffineTransform(
-      a: scale, b: 0,
-      c: 0, d: scale,
-      tx: tx, ty: ty
-    )
+  private func setCameraWorldTransform(_ transform2D: CGAffineTransform) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // Top-left anchor so the pan matrix matches `CanvasTransform.viewPoint`
+    // (scale-about-center would drift plates vs tiles).
+    pinCameraLayerGeometry(backgroundLayer)
+    pinCameraLayerGeometry(regionLayer)
+    if let hostLayer = cameraHostContainer.layer {
+      pinCameraLayerGeometry(hostLayer)
+    }
     backgroundLayer.setAffineTransform(transform2D)
     regionLayer.setAffineTransform(transform2D)
+    cameraHostContainer.layer?.setAffineTransform(transform2D)
     CATransaction.commit()
+  }
+
+  private func pinCameraLayerGeometry(_ layer: CALayer) {
+    layer.anchorPoint = .zero
+    layer.position = .zero
+    layer.bounds = CGRect(origin: .zero, size: bounds.size)
   }
 
   private func clearCameraDecorationTransform(rebuild: Bool) {
     cameraDecorationBaseViewport = nil
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    backgroundLayer.setAffineTransform(.identity)
-    regionLayer.setAffineTransform(.identity)
-    CATransaction.commit()
+    setCameraWorldTransform(.identity)
     guard rebuild else { return }
     redrawBackground()
     redrawRegions()
   }
 
-  /// Cull / attach hosts for the live viewport and set frames only. Full
-  /// `syncHostViews` (tier changes, content apply, cursor rects) waits until
-  /// the gesture settles.
-  private func syncHostsForCamera() {
+  /// Pin every on-screen host to the decoration-base view coordinate system
+  /// (no layer transform on the container yet, or after a rebase).
+  private func bakeHostsToDecorationBase() {
+    guard let base = cameraDecorationBaseViewport else { return }
+    transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+    let baseTransform = CanvasTransform(viewport: base, viewSize: transform.viewSize)
+    let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
+    for (id, host) in hostViews {
+      guard let node = nodesByID[id] else { continue }
+      let rect = baseTransform.viewRect(for: node.frame)
+      if host.frame != rect {
+        host.frame = rect
+      }
+    }
+  }
+
+  /// Cull / attach hosts for the *live* viewport. Frames are expressed in the
+  /// decoration-base view space so the container affine can move them with the
+  /// workspace plates without rewriting `frame` every mousemove.
+  private func syncHostsForCamera(baseViewport: CanvasViewport) {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     guard bounds.width > 0, bounds.height > 0 else { return }
     if maximizePresentation() != nil {
       syncHostViews()
       return
     }
+    let baseTransform = CanvasTransform(viewport: baseViewport, viewSize: transform.viewSize)
     let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
       .expanded(by: 64)
     let visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
@@ -1897,16 +1947,18 @@ public final class InfiniteCanvasNSView: NSView {
 
     for id in visibleIDs {
       guard let node = nodesByID[id] else { continue }
-      let viewRect = transform.viewRect(for: node.frame)
+      let baseRect = baseTransform.viewRect(for: node.frame)
       if let host = hostViews[id] {
-        host.frame = viewRect
+        if host.frame != baseRect {
+          host.frame = baseRect
+        }
         continue
       }
       let isSelected = snapshot.selection.contains(id)
       let isFocused = snapshot.focusedNodeID == id
       let tier = NodeRenderTierResolver.tier(
         for: node,
-        viewport: transform.viewport,
+        viewport: baseViewport,
         isSelected: isSelected,
         isFocused: isFocused
       )
@@ -1914,9 +1966,9 @@ public final class InfiniteCanvasNSView: NSView {
         departing.removeFromSuperview()
       }
       let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
-      host.frame = viewRect
-      addSubview(host)
-      host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
+      host.frame = baseRect
+      cameraHostContainer.addSubview(host)
+      host.update(node: node, tier: tier, isSelected: isSelected, zoom: baseViewport.zoom)
       hostViews[id] = host
     }
   }
@@ -1975,7 +2027,7 @@ public final class InfiniteCanvasNSView: NSView {
     if let host = hostViews[id] {
       // AppKit draws later subviews on top.
       host.removeFromSuperview()
-      addSubview(host)
+      cameraHostContainer.addSubview(host)
     }
     callbacks.nodesReordered(snapshot.nodes.map(\.id))
   }
@@ -2100,7 +2152,7 @@ public final class InfiniteCanvasNSView: NSView {
         host.frame = viewRect
         // Into the window *before* the update, so content views see a real
         // window and can restore state that only exists there — first responder.
-        addSubview(host)
+        cameraHostContainer.addSubview(host)
         host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
         hostViews[id] = host
         // Culling attach (node already in the model) must not fade in — only
@@ -2605,4 +2657,11 @@ public final class InfiniteCanvasNSView: NSView {
       y += step
     }
   }
+}
+
+/// Hosts for canvas tiles. Flipped to match the canvas; layer-backed so the
+/// interactive camera can slide the whole set with one affine transform.
+@MainActor
+private final class CameraHostContainerView: NSView {
+  override var isFlipped: Bool { true }
 }
