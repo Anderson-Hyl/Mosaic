@@ -7,7 +7,8 @@ public struct RoomDraft: Equatable, Sendable {
   public enum Source: Equatable, Sendable {
     /// A plain project folder.
     case folder(path: String?)
-    /// A git worktree cut from an existing repository. Not implemented yet.
+    /// A git worktree cut from an existing repository. The room binds to the
+    /// new worktree path after `GitWorktree.add` succeeds — not the main repo.
     case gitWorktree(repositoryPath: String?, baseBranch: String, worktreeName: String)
   }
 
@@ -19,7 +20,9 @@ public struct RoomDraft: Equatable, Sendable {
     self.source = source
   }
 
-  /// The folder the room's workspace binds to, once created.
+  /// The folder the room's workspace binds to for a folder source. For a
+  /// worktree source this is the *repository* path (inputs only); the feature
+  /// layer resolves the worktree path when creating it.
   public var directoryPath: String? {
     switch source {
     case let .folder(path): path
@@ -31,8 +34,8 @@ public struct RoomDraft: Equatable, Sendable {
 /// New-room sheet.
 ///
 /// Two source types, matching Campus: a plain folder, or a git worktree cut from
-/// a repository. Only **folder** is implemented — the worktree side shows its
-/// real fields so the shape is visible, but cannot be submitted yet.
+/// a repository. Worktree create runs `git worktree add` then binds the room to
+/// the new tree (sibling path `<repo>-<name>`).
 @MainActor
 public final class RoomEditorViewController: MosaicSheetViewController {
   private enum SourceKind: Int {
@@ -57,16 +60,19 @@ public final class RoomEditorViewController: MosaicSheetViewController {
   private let gitFolderField = MosaicTextField(frame: .zero)
   private let gitBrowseButton = MosaicButton(title: "Browse", style: .secondary)
   private let baseBranchLabel = NSTextField(labelWithString: "Base branch")
-  private let baseBranchField = MosaicTextField(frame: .zero)
+  private let baseBranchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   private let worktreeNameLabel = NSTextField(labelWithString: "Worktree name")
   private let worktreeNameField = MosaicTextField(frame: .zero)
   private let worktreeNotice = NSTextField(
-    wrappingLabelWithString: "Git worktree rooms are not available yet."
+    wrappingLabelWithString:
+      "Creates a sibling folder <repo>-<name> with a new branch of the same name."
   )
 
   private var kind: SourceKind = .folder
   private var folderViews: [NSView] = []
   private var worktreeViews: [NSView] = []
+  private var isSubmitting = false
+  private var worktreeNoticeIsError = false
 
   private let onSubmit: (RoomDraft) -> Void
   private let onCancelled: () -> Void
@@ -86,8 +92,9 @@ public final class RoomEditorViewController: MosaicSheetViewController {
       width: 520,
       theme: theme
     )
-    directoryField.text =
-      defaultDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+    let start = defaultDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+    directoryField.text = start
+    gitFolderField.text = start
   }
 
   @available(*, unavailable)
@@ -109,7 +116,18 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     nameField.onChange = { [weak self] _ in self?.refreshConfirmState() }
     nameField.onCommit = { [weak self] _ in self?.submit() }
     directoryField.onChange = { [weak self] _ in self?.refreshConfirmState() }
+    gitFolderField.onChange = { [weak self] _ in
+      self?.clearWorktreeError()
+      self?.reloadBaseBranches()
+      self?.refreshConfirmState()
+    }
+    worktreeNameField.onChange = { [weak self] _ in
+      self?.clearWorktreeError()
+      self?.refreshConfirmState()
+    }
+    worktreeNameField.onCommit = { [weak self] _ in self?.submit() }
     applyKind(.folder)
+    reloadBaseBranches()
   }
 
   public override func viewDidAppear() {
@@ -142,14 +160,18 @@ public final class RoomEditorViewController: MosaicSheetViewController {
 
     nameField.placeholder = "Untitled"
     gitFolderField.placeholder = "/Users/you/projects/foo"
-    baseBranchField.text = "Current HEAD"
     worktreeNameField.placeholder = "feature-branch"
 
-    for field in [nameField, directoryField, gitFolderField, baseBranchField, worktreeNameField] {
+    for field in [nameField, directoryField, gitFolderField, worktreeNameField] {
       field.theme = theme
       field.translatesAutoresizingMaskIntoConstraints = false
       contentView.addSubview(field)
     }
+    baseBranchPopup.translatesAutoresizingMaskIntoConstraints = false
+    baseBranchPopup.controlSize = .regular
+    baseBranchPopup.font = .systemFont(ofSize: 13)
+    contentView.addSubview(baseBranchPopup)
+
     for button in [browseButton, newFolderButton, gitBrowseButton] {
       button.theme = theme
       button.translatesAutoresizingMaskIntoConstraints = false
@@ -166,7 +188,7 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     folderViews = [directoryLabel, directoryField, browseButton, newFolderButton]
     worktreeViews = [
       gitFolderLabel, gitFolderField, gitBrowseButton,
-      baseBranchLabel, baseBranchField,
+      baseBranchLabel, baseBranchPopup,
       worktreeNameLabel, worktreeNameField,
       worktreeNotice,
     ]
@@ -219,13 +241,14 @@ public final class RoomEditorViewController: MosaicSheetViewController {
 
       baseBranchLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       baseBranchLabel.topAnchor.constraint(equalTo: gitFolderField.bottomAnchor, constant: 16),
-      baseBranchField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      baseBranchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      baseBranchField.topAnchor.constraint(equalTo: baseBranchLabel.bottomAnchor, constant: 6),
+      baseBranchPopup.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      baseBranchPopup.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      baseBranchPopup.topAnchor.constraint(equalTo: baseBranchLabel.bottomAnchor, constant: 6),
+      baseBranchPopup.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
 
       worktreeNameLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       worktreeNameLabel.topAnchor.constraint(
-        equalTo: baseBranchField.bottomAnchor,
+        equalTo: baseBranchPopup.bottomAnchor,
         constant: 16
       ),
       worktreeNameField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -269,8 +292,32 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     worktreeBottom?.isActive = !showFolder
 
     nameField.placeholder = showFolder ? "Untitled" : "Worktree name"
+    if !showFolder {
+      clearWorktreeError()
+      reloadBaseBranches()
+    }
+    isSubmitting = false
     refreshConfirmState()
     view.needsLayout = true
+  }
+
+  private func reloadBaseBranches() {
+    let previous = baseBranchPopup.titleOfSelectedItem
+    let repo = gitFolderField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let branches = GitWorktree.listBaseBranches(repositoryPath: repo)
+    baseBranchPopup.removeAllItems()
+    baseBranchPopup.addItems(withTitles: branches)
+    if let previous, branches.contains(previous) {
+      baseBranchPopup.selectItem(withTitle: previous)
+    } else {
+      baseBranchPopup.selectItem(at: 0)
+    }
+  }
+
+  private var selectedBaseBranch: String {
+    let title = baseBranchPopup.titleOfSelectedItem ?? GitWorktree.currentHEADTitle
+    if title == GitWorktree.currentHEADTitle { return "" }
+    return title
   }
 
   public override func applyTheme() {
@@ -285,9 +332,10 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     ] {
       label.textColor = theme.colors.grayText
     }
-    worktreeNotice.textColor = theme.colors.danger
+    worktreeNotice.textColor =
+      worktreeNoticeIsError ? theme.colors.danger : theme.colors.grayText
     typeControl.theme = theme
-    for field in [nameField, directoryField, gitFolderField, baseBranchField, worktreeNameField] {
+    for field in [nameField, directoryField, gitFolderField, worktreeNameField] {
       field.theme = theme
     }
     for button in [browseButton, newFolderButton, gitBrowseButton] {
@@ -295,9 +343,14 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     }
   }
 
-  /// Folder rooms need an existing directory; worktree rooms can't be created
-  /// at all yet, which the notice explains.
+  /// Folder: empty path is fine (home fallback later) or an existing directory.
+  /// Worktree: repository folder + non-empty worktree name; Create stays off
+  /// while a git invocation is in flight.
   private func refreshConfirmState() {
+    if isSubmitting {
+      confirmButton?.isEnabled = false
+      return
+    }
     switch kind {
     case .folder:
       let path = directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -308,8 +361,36 @@ public final class RoomEditorViewController: MosaicSheetViewController {
           && isDirectory.boolValue)
       confirmButton?.isEnabled = ok
     case .worktree:
-      confirmButton?.isEnabled = false
+      let repo = gitFolderField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = worktreeNameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      var isDirectory: ObjCBool = false
+      let repoOK =
+        !repo.isEmpty
+        && FileManager.default.fileExists(atPath: repo, isDirectory: &isDirectory)
+        && isDirectory.boolValue
+      let nameOK = !GitWorktree.sanitizeName(name).isEmpty
+      confirmButton?.isEnabled = repoOK && nameOK
     }
+  }
+
+  private func clearWorktreeError() {
+    worktreeNoticeIsError = false
+    worktreeNotice.stringValue =
+      "Creates a sibling folder <repo>-<name> with a new branch of the same name."
+    worktreeNotice.textColor = theme.colors.grayText
+  }
+
+  private func showWorktreeError(_ message: String) {
+    worktreeNoticeIsError = true
+    worktreeNotice.stringValue = message
+    worktreeNotice.textColor = theme.colors.danger
+  }
+
+  /// Surfaces a failure from the feature layer when create did not dismiss the sheet.
+  public func presentWorktreeError(_ message: String) {
+    isSubmitting = false
+    showWorktreeError(message)
+    refreshConfirmState()
   }
 
   private func browse(into field: MosaicTextField?) {
@@ -328,6 +409,10 @@ public final class RoomEditorViewController: MosaicSheetViewController {
       guard response == .OK, let url = panel.url else { return }
       MainActor.assumeIsolated {
         field.text = url.path
+        if field === self?.gitFolderField {
+          self?.clearWorktreeError()
+          self?.reloadBaseBranches()
+        }
         self?.refreshConfirmState()
       }
     }
@@ -354,15 +439,31 @@ public final class RoomEditorViewController: MosaicSheetViewController {
   }
 
   private func submit() {
-    guard confirmButton?.isEnabled ?? false else { return }
+    guard confirmButton?.isEnabled ?? false, !isSubmitting else { return }
     let name = nameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
     switch kind {
     case .folder:
       let path = directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines)
       onSubmit(RoomDraft(name: name, source: .folder(path: path.isEmpty ? nil : path)))
     case .worktree:
-      // Unreachable while the notice keeps Create disabled.
-      break
+      let repo = gitFolderField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let worktreeName = worktreeNameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !repo.isEmpty, !GitWorktree.sanitizeName(worktreeName).isEmpty else { return }
+      clearWorktreeError()
+      isSubmitting = true
+      refreshConfirmState()
+      // Room name defaults to the worktree name when the title field is empty.
+      let resolvedName = name.isEmpty ? worktreeName : name
+      onSubmit(
+        RoomDraft(
+          name: resolvedName,
+          source: .gitWorktree(
+            repositoryPath: repo,
+            baseBranch: selectedBaseBranch,
+            worktreeName: worktreeName
+          )
+        )
+      )
     }
   }
 }

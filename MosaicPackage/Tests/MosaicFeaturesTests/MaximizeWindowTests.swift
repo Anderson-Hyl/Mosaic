@@ -84,11 +84,82 @@ struct MaximizeWindowTests {
       height: screen.frame.height - screen.safeAreaInsets.top
     )
     #expect(fullscreen.frame == expected, "the window covers the screen's usable area")
+    // Content is a chrome container: the workspace fills it, and modal sheets
+    // attach on top so they are not buried in the orderOut'd host shell.
+    let chrome = try #require(controller.sheetPresentationHost)
+    #expect(fullscreen.contentView === chrome)
+    #expect(!(chrome is CanvasWorkspaceNSView))
+    #expect(workspace.superview === chrome)
 
     store.send(.exitMaximized)
     try await waitUntil("the workspace returns to the pane") { workspace.window === host }
     #expect(!(fullscreen.contentView is CanvasWorkspaceNSView))
+    #expect(controller.sheetPresentationHost == nil)
     #expect(host.isVisible, "host returns when maximize ends")
+  }
+
+  @Test func maximizeChromeHostsOverlaySheetsAboveTheWorkspace() async throws {
+    _ = NSApplication.shared
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "API",
+      frame: CanvasRect(x: -200, y: -150, width: 400, height: 300)
+    )
+    let store = Store(initialState: CanvasFeature.State(workspaces: [region])) {
+      CanvasFeature()
+    }
+    let controller = CanvasWorkspaceViewController(
+      store: store,
+      terminalSessions: TerminalSessionStore()
+    )
+    var presentationChanges = 0
+    controller.onMaximizePresentationChanged = { presentationChanges += 1 }
+
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    host.contentViewController = controller
+    host.makeKeyAndOrderFront(nil)
+    defer { host.orderOut(nil) }
+
+    func findWorkspace(in root: NSView) -> CanvasWorkspaceNSView? {
+      if let workspace = root as? CanvasWorkspaceNSView { return workspace }
+      for subview in root.subviews {
+        if let found = findWorkspace(in: subview) { return found }
+      }
+      return nil
+    }
+    let workspace = try #require(findWorkspace(in: controller.view))
+
+    store.send(.toggleRegionMaximized(region.id))
+    try await waitUntil("maximize chrome is ready") {
+      controller.sheetPresentationHost != nil && workspace.window !== host
+    }
+    #expect(presentationChanges == 1)
+
+    let chrome = try #require(controller.sheetPresentationHost)
+    let sheet = NSView(frame: .zero)
+    sheet.translatesAutoresizingMaskIntoConstraints = false
+    chrome.addSubview(sheet)
+    NSLayoutConstraint.activate([
+      sheet.leadingAnchor.constraint(equalTo: chrome.leadingAnchor),
+      sheet.trailingAnchor.constraint(equalTo: chrome.trailingAnchor),
+      sheet.topAnchor.constraint(equalTo: chrome.topAnchor),
+      sheet.bottomAnchor.constraint(equalTo: chrome.bottomAnchor),
+    ])
+    #expect(sheet.window === workspace.window)
+    #expect(chrome.subviews.last === sheet, "sheet sits above the workspace")
+
+    store.send(.exitMaximized)
+    try await waitUntil("workspace returns and chrome clears") {
+      workspace.window === host && controller.sheetPresentationHost == nil
+    }
+    #expect(presentationChanges == 2)
+    #expect(sheet.superview == nil, "exit peels overlays off so root can reattach them")
   }
 
   private func waitUntil(

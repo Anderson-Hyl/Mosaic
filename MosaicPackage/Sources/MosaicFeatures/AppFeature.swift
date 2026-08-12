@@ -238,6 +238,8 @@ public struct AppFeature {
     public var outline: [RoomOutline]
     /// Non-nil while the new-workspace sheet is up; carries the target room.
     public var workspaceEditor: WorkspaceEditorTarget?
+    /// Worktree create failure shown on the still-open workspace sheet.
+    public var workspaceEditorError: String?
     /// Non-nil while the rename-workspace sheet is up.
     public var workspaceRename: WorkspaceRenameTarget?
     /// Non-nil while the rename-tile sheet is up.
@@ -248,6 +250,8 @@ public struct AppFeature {
     public var windowPicker: WindowPickerTarget?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
+    /// Worktree (or other) create failure shown on the still-open room sheet.
+    public var roomEditorError: String?
     /// Non-nil while the room-settings sheet is up.
     public var roomSettings: RoomSettingsTarget?
     /// Non-nil while the close-room confirmation is up.
@@ -273,11 +277,13 @@ public struct AppFeature {
       roomDirectory: String? = nil,
       outline: [RoomOutline] = [],
       workspaceEditor: WorkspaceEditorTarget? = nil,
+      workspaceEditorError: String? = nil,
       workspaceRename: WorkspaceRenameTarget? = nil,
       tileRename: TileRenameTarget? = nil,
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       windowPicker: WindowPickerTarget? = nil,
       isRoomEditorPresented: Bool = false,
+      roomEditorError: String? = nil,
       roomSettings: RoomSettingsTarget? = nil,
       roomClose: RoomCloseTarget? = nil,
       undoStack: [CanvasMemento] = [],
@@ -294,11 +300,13 @@ public struct AppFeature {
       self.roomDirectory = roomDirectory
       self.outline = outline
       self.workspaceEditor = workspaceEditor
+      self.workspaceEditorError = workspaceEditorError
       self.workspaceRename = workspaceRename
       self.tileRename = tileRename
       self.workspaceDelete = workspaceDelete
       self.windowPicker = windowPicker
       self.isRoomEditorPresented = isRoomEditorPresented
+      self.roomEditorError = roomEditorError
       self.roomSettings = roomSettings
       self.roomClose = roomClose
       self.undoStack = undoStack
@@ -406,6 +414,12 @@ public struct AppFeature {
     case createWorkspaceTapped(roomID: UUID, frame: CanvasRect?)
     case workspaceEditorSubmitted(WorkspaceDraft)
     case workspaceEditorCancelled
+    /// Worktree path resolved; place area or room and dismiss the sheet.
+    case workspaceEditorWorktreeReady(
+      name: String, directoryPath: String, opensAsNewRoom: Bool
+    )
+    case workspaceEditorFailed(String)
+    case workspaceEditorErrorConsumed
     /// Opens the rename sheet for a workspace, prefilled from the canvas state.
     case renameWorkspaceTapped(workspaceID: UUID)
     case workspaceRenameSubmitted(name: String, summary: String)
@@ -455,6 +469,12 @@ public struct AppFeature {
     case undoToastDismissed
     case roomEditorSubmitted(RoomDraft)
     case roomEditorCancelled
+    /// Worktree path resolved; room can be created and the sheet dismissed.
+    case roomEditorWorktreeReady(name: String, directoryPath: String)
+    /// Worktree create failed; sheet stays open with the message.
+    case roomEditorFailed(String)
+    /// Root delivered `roomEditorError` to the sheet — clear so observe does not loop.
+    case roomEditorErrorConsumed
     /// A semantic command from the MCP surface.
     case agent(AgentCommand)
     case canvas(CanvasFeature.Action)
@@ -631,10 +651,12 @@ public struct AppFeature {
         return .none
 
       case let .workspaceSelected(roomID, workspaceID, source):
-        // Re-picking the active workspace in the sidebar still navigates to
-        // it — that is what a second click means when the camera has wandered.
-        if workspaceID == state.activeWorkspaceID {
+        // Re-picking the *same* room focus in the sidebar still navigates when
+        // a workspace is active (camera may have wandered). Both ids nil used
+        // to match across *different* free-tile rooms and abort the switch.
+        if roomID == state.roomID, workspaceID == state.activeWorkspaceID {
           guard source == .sidebar,
+            let workspaceID,
             let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
           else { return .none }
           return .send(.canvas(.focusRegion(region, fit: true)))
@@ -786,40 +808,80 @@ public struct AppFeature {
       case .createRoomTapped:
         // Opens the sheet; nothing is created until it is submitted.
         state.isRoomEditorPresented = true
+        state.roomEditorError = nil
         return .none
 
       case .roomEditorCancelled:
         state.isRoomEditorPresented = false
+        state.roomEditorError = nil
         return .none
 
       case let .roomEditorSubmitted(draft):
-        state.isRoomEditorPresented = false
-        let name = draft.name.isEmpty ? "New Room" : draft.name
-        let directory = draft.directoryPath
-        return .run { send in
-          let outline = await withErrorReporting {
-            try await RoomStore.createRoom(
-              name: name,
-              workspaceName: name,
-              directoryPath: directory
-            )
-          }
-          if let outline {
-            await send(.outlineLoaded(outline))
+        state.roomEditorError = nil
+        switch draft.source {
+        case .folder:
+          state.isRoomEditorPresented = false
+          let name = draft.name.isEmpty ? "New Room" : draft.name
+          let directory = draft.directoryPath
+          return Self.createRoomEffect(name: name, directoryPath: directory)
+
+        case let .gitWorktree(repositoryPath, baseBranch, worktreeName):
+          // Keep the sheet up until git finishes so failures can be shown on it.
+          let name = draft.name.isEmpty ? worktreeName : draft.name
+          let repo = repositoryPath
+          return .run { send in
+            do {
+              guard let repo, !repo.isEmpty else {
+                throw GitWorktree.Failure("Choose a git repository folder.")
+              }
+              let path = try GitWorktree.add(
+                repositoryPath: repo,
+                baseBranch: baseBranch,
+                worktreeName: worktreeName
+              )
+              await send(
+                .roomEditorWorktreeReady(
+                  name: name.isEmpty ? "New Room" : name,
+                  directoryPath: path
+                )
+              )
+            } catch {
+              let message =
+                (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+              await send(.roomEditorFailed(message))
+            }
           }
         }
 
+      case let .roomEditorWorktreeReady(name, directoryPath):
+        state.isRoomEditorPresented = false
+        state.roomEditorError = nil
+        return Self.createRoomEffect(name: name, directoryPath: directoryPath)
+
+      case let .roomEditorFailed(message):
+        state.roomEditorError = message
+        return .none
+
+      case .roomEditorErrorConsumed:
+        state.roomEditorError = nil
+        return .none
+
       case let .createWorkspaceTapped(roomID, frame):
         // Opens the sheet; nothing is created until it is submitted.
+        // Prefer the room's project folder (settings) over a focused workspace
+        // so Folder / Git folder fields match what the room is bound to.
         state.workspaceEditor = WorkspaceEditorTarget(
           roomID: roomID,
-          defaultDirectory: state.activeWorkspaceDirectory,
+          defaultDirectory: state.roomDirectory ?? state.activeWorkspaceDirectory,
           frame: frame
         )
+        state.workspaceEditorError = nil
         return .none
 
       case .workspaceEditorCancelled:
         state.workspaceEditor = nil
+        state.workspaceEditorError = nil
         return .none
 
       case let .renameWorkspaceTapped(workspaceID):
@@ -896,51 +958,64 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case let .workspaceEditorSubmitted(draft):
-        guard let target = state.workspaceEditor else { return .none }
-        state.workspaceEditor = nil
-        let roomID = target.roomID
-        // A marquee already chose the spot; otherwise somewhere free rather
-        // than on top of what is already there.
-        let chosenFrame = target.frame
-        let regionFrame =
-          chosenFrame
-          ?? Self.freeRegionFrame(
-            near: state.canvas.viewport.center,
-            avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+        guard state.workspaceEditor != nil else { return .none }
+        state.workspaceEditorError = nil
+        switch draft.source {
+        case .folder:
+          let name = draft.name
+          let path = draft.directoryPath
+          let opensAsNewRoom = draft.opensAsNewRoom
+          return Self.finishWorkspaceEditor(
+            state: &state,
+            name: name,
+            directoryPath: path,
+            opensAsNewRoom: opensAsNewRoom
           )
-        return .run { send in
-          let outline = await withErrorReporting { () -> [RoomOutline] in
-            if draft.opensAsNewRoom {
-              // A room bound to the folder, rather than a workspace in this one.
-              return try await RoomStore.createRoom(
-                name: draft.name.isEmpty ? "New Room" : draft.name,
-                workspaceName: draft.name.isEmpty ? "Workspace" : draft.name,
-                directoryPath: draft.directoryPath
+
+        case let .gitWorktree(repositoryPath, baseBranch, worktreeName):
+          // Keep the sheet up until git finishes so failures can be shown on it.
+          let name = draft.name.isEmpty ? worktreeName : draft.name
+          let opensAsNewRoom = draft.opensAsNewRoom
+          return .run { send in
+            do {
+              let path = try GitWorktree.add(
+                repositoryPath: repositoryPath,
+                baseBranch: baseBranch,
+                worktreeName: worktreeName
               )
-            }
-            return try await RoomStore.createWorkspace(
-              roomID: roomID,
-              name: draft.name.isEmpty ? "New Workspace" : draft.name,
-              directoryPath: draft.directoryPath,
-              frame: regionFrame
-            )
-          }
-          if let outline {
-            await send(.outlineLoaded(outline))
-          }
-          // The new region has to appear on the canvas, not just in the tree.
-          let regions = await withErrorReporting {
-            try await RoomStore.loadRegions(roomID: roomID)
-          }
-          if let regions {
-            await send(.canvas(.regionsLoaded(regions)))
-            // Auto-placement lands away from the centre, so bring the camera.
-            // A marquee is already under the user's eyes — leave it alone.
-            if chosenFrame == nil, let placed = regions.first(where: { $0.frame == regionFrame }) {
-              await send(.canvas(.focusRegion(placed, fit: true)))
+              await send(
+                .workspaceEditorWorktreeReady(
+                  name: name.isEmpty ? "New Workspace" : name,
+                  directoryPath: path,
+                  opensAsNewRoom: opensAsNewRoom
+                )
+              )
+            } catch {
+              let message =
+                (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+              await send(.workspaceEditorFailed(message))
             }
           }
         }
+
+      case let .workspaceEditorWorktreeReady(name, directoryPath, opensAsNewRoom):
+        guard state.workspaceEditor != nil else { return .none }
+        state.workspaceEditorError = nil
+        return Self.finishWorkspaceEditor(
+          state: &state,
+          name: name,
+          directoryPath: directoryPath,
+          opensAsNewRoom: opensAsNewRoom
+        )
+
+      case let .workspaceEditorFailed(message):
+        state.workspaceEditorError = message
+        return .none
+
+      case .workspaceEditorErrorConsumed:
+        state.workspaceEditorError = nil
+        return .none
 
       case let .closeWorkspaceTapped(workspaceID):
         // Only asks. The region and its live tile count are read here so the
@@ -1593,6 +1668,85 @@ public struct AppFeature {
         )
       }
       return .none
+    }
+  }
+
+  /// Inserts a room bound to `directoryPath`. User-created rooms stay free of a
+  /// blank same-named workspace; free tiles inherit the room folder until the
+  /// user adds an area.
+  private static func createRoomEffect(name: String, directoryPath: String?) -> Effect<Action> {
+    .run { send in
+      let outline = await withErrorReporting {
+        try await RoomStore.createRoom(
+          name: name,
+          workspaceName: name,
+          directoryPath: directoryPath,
+          includeStarterWorkspace: false
+        )
+      }
+      if let outline {
+        await send(.outlineLoaded(outline))
+      }
+    }
+  }
+
+  /// Dismisses the workspace sheet and creates either a room or a placed area.
+  private static func finishWorkspaceEditor(
+    state: inout State,
+    name: String,
+    directoryPath: String?,
+    opensAsNewRoom: Bool
+  ) -> Effect<Action> {
+    guard let target = state.workspaceEditor else { return .none }
+    state.workspaceEditor = nil
+    state.workspaceEditorError = nil
+    let roomID = target.roomID
+    let chosenFrame = target.frame
+    let regionFrame =
+      chosenFrame
+      ?? freeRegionFrame(
+        near: state.canvas.viewport.center,
+        avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+      )
+    let resolvedName =
+      name.isEmpty
+      ? (opensAsNewRoom ? "New Room" : "New Workspace")
+      : name
+    return .run { send in
+      let outline = await withErrorReporting { () -> [RoomOutline] in
+        if opensAsNewRoom {
+          // Room only: the worktree/folder is the room project path. A blank
+          // area with the same name is not useful — user adds workspaces later.
+          return try await RoomStore.createRoom(
+            name: resolvedName,
+            workspaceName: resolvedName,
+            directoryPath: directoryPath,
+            includeStarterWorkspace: false
+          )
+        }
+        return try await RoomStore.createWorkspace(
+          roomID: roomID,
+          name: resolvedName,
+          directoryPath: directoryPath,
+          frame: regionFrame
+        )
+      }
+      if let outline {
+        await send(.outlineLoaded(outline))
+      }
+      guard !opensAsNewRoom else { return }
+      // The new region has to appear on the canvas, not just in the tree.
+      let regions = await withErrorReporting {
+        try await RoomStore.loadRegions(roomID: roomID)
+      }
+      if let regions {
+        await send(.canvas(.regionsLoaded(regions)))
+        // Auto-placement lands away from the centre, so bring the camera.
+        // A marquee is already under the user's eyes — leave it alone.
+        if chosenFrame == nil, let placed = regions.first(where: { $0.frame == regionFrame }) {
+          await send(.canvas(.focusRegion(placed, fit: true)))
+        }
+      }
     }
   }
 

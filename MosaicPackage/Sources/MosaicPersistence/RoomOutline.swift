@@ -143,24 +143,27 @@ extension RoomStore {
     }
   }
 
-  /// Adds a room with one starter workspace so a brand-new room has a region
-  /// on the canvas. Callers may later delete every workspace; free tiles alone
-  /// remain a valid room.
+  /// Adds a room. Optionally seeds a starter workspace region on the canvas.
+  ///
+  /// Free-tile-only rooms are valid: pass `includeStarterWorkspace: false` so
+  /// the room is just a canvas + project folder, without a blank same-named
+  /// area. Agents that want a ready-made region leave the default on.
   ///
   /// - Parameters:
   ///   - id, workspaceID: pass them to name what is created up front — the MCP
   ///     surface does, so a tool can report ids without a round-trip.
-  ///   - frame: where the first workspace sits on the new room's canvas.
+  ///   - frame: where the first workspace sits when one is created.
   ///     Defaults to a placed region on the origin, which is where the default
-  ///     viewport looks: a zero frame would leave the room's only workspace in
-  ///     the tree but *invisible* on its canvas.
+  ///     viewport looks.
+  ///   - includeStarterWorkspace: when false, only the room row is written.
   public static func createRoom(
     id: UUID? = nil,
     workspaceID: UUID? = nil,
     name: String,
     workspaceName: String = "Workspace",
     directoryPath: String? = nil,
-    frame: CanvasRect = Self.defaultRoomWorkspaceFrame
+    frame: CanvasRect = Self.defaultRoomWorkspaceFrame,
+    includeStarterWorkspace: Bool = true
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
@@ -168,28 +171,41 @@ extension RoomStore {
 
     return try await database.write { db in
       let roomID = id ?? uuid()
-      let workspaceID = workspaceID ?? uuid()
-      try db.seed {
-        Room(
-          id: roomID,
-          name: name,
-          directoryPath: directoryPath,
-          activeWorkspaceID: workspaceID,
-          createdAt: now,
-          updatedAt: now
-        )
-        Workspace(
-          id: workspaceID,
-          roomID: roomID,
-          name: workspaceName,
-          directoryPath: directoryPath,
-          originX: frame.origin.x,
-          originY: frame.origin.y,
-          width: frame.width,
-          height: frame.height,
-          createdAt: now,
-          updatedAt: now
-        )
+      if includeStarterWorkspace {
+        let workspaceID = workspaceID ?? uuid()
+        try db.seed {
+          Room(
+            id: roomID,
+            name: name,
+            directoryPath: directoryPath,
+            activeWorkspaceID: workspaceID,
+            createdAt: now,
+            updatedAt: now
+          )
+          Workspace(
+            id: workspaceID,
+            roomID: roomID,
+            name: workspaceName,
+            directoryPath: directoryPath,
+            originX: frame.origin.x,
+            originY: frame.origin.y,
+            width: frame.width,
+            height: frame.height,
+            createdAt: now,
+            updatedAt: now
+          )
+        }
+      } else {
+        try db.seed {
+          Room(
+            id: roomID,
+            name: name,
+            directoryPath: directoryPath,
+            activeWorkspaceID: nil,
+            createdAt: now,
+            updatedAt: now
+          )
+        }
       }
       return try readOutline(db: db)
     }

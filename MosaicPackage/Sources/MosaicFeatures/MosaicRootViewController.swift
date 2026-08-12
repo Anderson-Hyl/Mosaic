@@ -446,6 +446,11 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onRenameTile = { [weak self] nodeID in
       self?.store.send(.renameTileTapped(nodeID))
     }
+    // Maximize re-homes the workspace into its own window and orderOut's this
+    // shell; live sheets must move with it or they vanish under the host.
+    canvas.onMaximizePresentationChanged = { [weak self] in
+      self?.ensureSheetsAreHosted()
+    }
     canvas.onFilesConfigurationSubmitted = { [weak self] nodeID, configuration in
       self?.store.send(
         .filesConfigurationSubmitted(nodeID: nodeID, configuration: configuration)
@@ -527,6 +532,11 @@ public final class MosaicRootViewController: NSViewController {
       )
       install(sheet: editor)
       workspaceEditor = editor
+    } else if store.workspaceEditor != nil, let editor = workspaceEditor {
+      if let message = store.workspaceEditorError {
+        editor.presentWorktreeError(message)
+        store.send(.workspaceEditorErrorConsumed)
+      }
     } else if store.workspaceEditor == nil, let editor = workspaceEditor {
       dismiss(sheet: editor)
       workspaceEditor = nil
@@ -681,7 +691,7 @@ public final class MosaicRootViewController: NSViewController {
     if store.isRoomEditorPresented, roomEditor == nil {
       let editor = RoomEditorViewController(
         theme: MosaicTheme(tint: store.tint),
-        defaultDirectory: store.activeWorkspaceDirectory,
+        defaultDirectory: store.roomDirectory ?? store.activeWorkspaceDirectory,
         onSubmit: { [weak self] draft in
           self?.store.send(.roomEditorSubmitted(draft))
         },
@@ -691,10 +701,17 @@ public final class MosaicRootViewController: NSViewController {
       )
       install(sheet: editor)
       roomEditor = editor
+    } else if store.isRoomEditorPresented, let editor = roomEditor {
+      if let message = store.roomEditorError {
+        editor.presentWorktreeError(message)
+        store.send(.roomEditorErrorConsumed)
+      }
     } else if !store.isRoomEditorPresented, let editor = roomEditor {
       dismiss(sheet: editor)
       roomEditor = nil
     }
+
+    ensureSheetsAreHosted()
   }
 
   /// Brief status without an action (copy succeeded, etc.).
@@ -770,18 +787,48 @@ public final class MosaicRootViewController: NSViewController {
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoToastDuration, execute: work)
   }
 
+  /// The visible surface for modals: the maximize chrome while fullscreen,
+  /// otherwise this controller's view. The host shell is orderOut'd during
+  /// maximize, so sheets pinned there never appear.
+  private func hostViewForSheets() -> NSView {
+    canvasController?.sheetPresentationHost ?? view
+  }
+
   private func install(sheet: MosaicSheetViewController) {
     addChild(sheet)
-    sheet.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(sheet.view)
-    NSLayoutConstraint.activate([
-      sheet.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      sheet.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      sheet.view.topAnchor.constraint(equalTo: view.topAnchor),
-      sheet.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-    ])
-    view.window?.makeFirstResponder(sheet)
+    pin(sheet: sheet, to: hostViewForSheets())
     sheet.viewDidAppear()
+  }
+
+  private func pin(sheet: MosaicSheetViewController, to host: NSView) {
+    sheet.view.translatesAutoresizingMaskIntoConstraints = false
+    sheet.view.removeFromSuperview()
+    host.addSubview(sheet.view)
+    NSLayoutConstraint.activate([
+      sheet.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      sheet.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      sheet.view.topAnchor.constraint(equalTo: host.topAnchor),
+      sheet.view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+    ])
+    host.window?.makeFirstResponder(sheet)
+  }
+
+  /// Reattaches any live sheet after the maximize window appears or goes away.
+  private func ensureSheetsAreHosted() {
+    let host = hostViewForSheets()
+    let sheets: [MosaicSheetViewController?] = [
+      workspaceEditor,
+      workspaceRenameEditor,
+      tileRenameEditor,
+      workspaceDeleteConfirm,
+      windowPicker,
+      roomSettingsEditor,
+      roomCloseConfirm,
+      roomEditor,
+    ]
+    for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
+      pin(sheet: sheet, to: host)
+    }
   }
 
   private func dismiss(sheet: MosaicSheetViewController) {

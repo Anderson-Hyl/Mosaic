@@ -158,8 +158,8 @@ public final class SidebarViewController: NSViewController {
     }
   }
 
-  /// Sidebar highlight: a free tile wins when it is the focused (or sole
-  /// selected) tile; otherwise the active workspace row.
+  /// Sidebar highlight: free tile when focused; else active workspace; else
+  /// the room header (free-tile-only rooms have no workspace row to light).
   static func selectedItemID(
     roomID: UUID?,
     activeWorkspaceID: UUID?,
@@ -170,6 +170,9 @@ public final class SidebarViewController: NSViewController {
     }
     if let roomID, let activeWorkspaceID {
       return SidebarID.workspace(roomID: roomID, workspaceID: activeWorkspaceID)
+    }
+    if let roomID {
+      return SidebarID.room(roomID: roomID)
     }
     return nil
   }

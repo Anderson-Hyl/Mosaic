@@ -209,10 +209,14 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
     MosaicOutlineTableRowView(theme: theme)
   }
 
-  /// Groups are headers and info rows are listings; only leaves navigate.
+  /// Leaves and groups navigate (a room header opens the room, including
+  /// free-tile-only rooms with no workspace child). Info rows only list.
   public func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
     guard let id = item as? String, let model = self.item(for: id) else { return false }
-    return model.kind == .leaf
+    switch model.kind {
+    case .leaf, .group: return true
+    case .info: return false
+    }
   }
 
   public func outlineViewSelectionDidChange(_ notification: Notification) {

@@ -106,7 +106,89 @@ struct WorkspaceEditorTests {
     )
     let newRoom = try #require(store.state.outline.last)
     #expect(newRoom.name == "Side Project")
-    #expect(newRoom.workspaces.first?.directoryPath == "/tmp")
+    #expect(
+      newRoom.directoryPath == "/tmp",
+      "the room binds the folder; no blank starter workspace"
+    )
+    #expect(newRoom.workspaces.isEmpty, "open-as-room does not invent a same-named area")
+  }
+
+  @Test
+  func gitWorktreeSourceCreatesAWorkspaceBoundToTheCheckout() async throws {
+    let store = await readyStore()
+    let roomID = try #require(store.state.roomID)
+
+    try await withTemporaryGitRepository { repo in
+      await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+      await store.send(
+        .workspaceEditorSubmitted(
+          WorkspaceDraft(
+            name: "feature-x",
+            source: .gitWorktree(
+              repositoryPath: repo.path,
+              baseBranch: "",
+              worktreeName: "feature-x"
+            ),
+            opensAsNewRoom: false
+          )
+        )
+      )
+      await store.receive(\.workspaceEditorWorktreeReady)
+      await store.receive(\.outlineLoaded)
+      await store.receive(\.canvas.regionsLoaded)
+
+      let expected = try GitWorktree.path(
+        repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
+        worktreeName: "feature-x"
+      )
+      let room = try #require(store.state.outline.first { $0.id == roomID })
+      let created = try #require(room.workspaces.last)
+      #expect(created.name == "feature-x")
+      #expect(created.directoryPath == expected)
+      #expect(FileManager.default.fileExists(atPath: expected))
+
+      _ = try? runGit(["-C", repo.path, "worktree", "remove", "--force", expected])
+    }
+  }
+
+  @Test
+  func gitWorktreeFailureKeepsTheSheetOpen() async throws {
+    let store = await readyStore()
+    let roomID = try #require(store.state.roomID)
+
+    try await withTemporaryGitRepository { repo in
+      let destination = try GitWorktree.path(
+        repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
+        worktreeName: "clash"
+      )
+      try FileManager.default.createDirectory(
+        atPath: destination,
+        withIntermediateDirectories: true
+      )
+      defer { try? FileManager.default.removeItem(atPath: destination) }
+
+      await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+      await store.send(
+        .workspaceEditorSubmitted(
+          WorkspaceDraft(
+            name: "clash",
+            source: .gitWorktree(
+              repositoryPath: repo.path,
+              baseBranch: "",
+              worktreeName: "clash"
+            ),
+            opensAsNewRoom: false
+          )
+        )
+      )
+      await store.receive(\.workspaceEditorFailed)
+      #expect(store.state.workspaceEditor != nil, "sheet stays so the user can fix the form")
+      #expect(store.state.workspaceEditorError != nil)
+
+      await store.send(.workspaceEditorErrorConsumed) {
+        $0.workspaceEditorError = nil
+      }
+    }
   }
 
   @Test
@@ -151,11 +233,13 @@ struct WorkspaceEditorTests {
     )
   }
 
-  /// The sheet defaults to the folder you are already in.
+  /// The sheet defaults to the room project folder (settings), not a focused
+  /// workspace that may differ.
   @Test
-  func theSheetStartsFromTheCurrentWorkspaceFolder() async throws {
+  func theSheetStartsFromTheRoomDirectory() async throws {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
+    let roomDirectory = try #require(store.state.roomDirectory)
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
@@ -166,9 +250,56 @@ struct WorkspaceEditorTests {
     await store.receive(\.outlineLoaded)
     let created = try #require(store.state.outline.first?.workspaces.last)
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
+    #expect(store.state.activeWorkspaceDirectory == "/tmp")
+    #expect(store.state.roomDirectory == roomDirectory)
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil)) {
-      $0.workspaceEditor = WorkspaceEditorTarget(roomID: roomID, defaultDirectory: "/tmp")
+      $0.workspaceEditor = WorkspaceEditorTarget(
+        roomID: roomID,
+        defaultDirectory: roomDirectory
+      )
     }
+  }
+
+  // MARK: - Git helpers
+
+  private func withTemporaryGitRepository(_ body: (URL) async throws -> Void) async throws {
+    let parent = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mosaic-ws-worktree-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: parent) }
+
+    let repo = parent.appendingPathComponent("repo", isDirectory: true)
+    try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+    _ = try runGit(["-C", repo.path, "init"])
+    _ = try runGit(["-C", repo.path, "config", "user.email", "test@example.com"])
+    _ = try runGit(["-C", repo.path, "config", "user.name", "Test"])
+    let readme = repo.appendingPathComponent("README")
+    try "hello\n".write(to: readme, atomically: true, encoding: .utf8)
+    _ = try runGit(["-C", repo.path, "add", "README"])
+    _ = try runGit(["-C", repo.path, "commit", "-m", "init"])
+
+    try await body(repo)
+  }
+
+  @discardableResult
+  private func runGit(_ arguments: [String]) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    process.arguments = arguments
+    let out = Pipe()
+    let err = Pipe()
+    process.standardOutput = out
+    process.standardError = err
+    try process.run()
+    process.waitUntilExit()
+    let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard process.terminationStatus == 0 else {
+      throw GitWorktree.Failure(stderr.isEmpty ? stdout : stderr)
+    }
+    return stdout
   }
 }

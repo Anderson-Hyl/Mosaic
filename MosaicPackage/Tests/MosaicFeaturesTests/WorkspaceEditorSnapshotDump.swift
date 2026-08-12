@@ -30,30 +30,39 @@ struct WorkspaceEditorSnapshotDump {
       window.isReleasedWhenClosed = false
       window.appearance = appearance
 
-      let editor = WorkspaceEditorViewController(
-        theme: MosaicTheme(tint: MosaicBrand.tint),
-        defaultDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
-        onSubmit: { _ in },
-        onCancel: {}
-      )
-      window.contentViewController = editor
-      window.makeKeyAndOrderFront(nil)
-      window.layoutIfNeeded()
-      editor.view.layoutSubtreeIfNeeded()
+      for (mode, configure) in [
+        ("folder", { (_: WorkspaceEditorViewController) in }),
+        ("worktree", { (editor: WorkspaceEditorViewController) in
+          editor.selectWorktreeForPreview()
+        }),
+      ] as [(String, (WorkspaceEditorViewController) -> Void)] {
+        let editor = WorkspaceEditorViewController(
+          theme: MosaicTheme(tint: MosaicBrand.tint),
+          defaultDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
+          onSubmit: { _ in },
+          onCancel: {}
+        )
+        window.contentViewController = editor
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        editor.view.layoutSubtreeIfNeeded()
+        configure(editor)
+        editor.view.layoutSubtreeIfNeeded()
 
-      let image = NSImage(size: size)
-      image.lockFocus()
-      if let rep = editor.view.bitmapImageRepForCachingDisplay(in: editor.view.bounds) {
-        editor.view.cacheDisplay(in: editor.view.bounds, to: rep)
-        rep.draw(in: NSRect(origin: .zero, size: size))
+        let image = NSImage(size: size)
+        image.lockFocus()
+        if let rep = editor.view.bitmapImageRepForCachingDisplay(in: editor.view.bounds) {
+          editor.view.cacheDisplay(in: editor.view.bounds, to: rep)
+          rep.draw(in: NSRect(origin: .zero, size: size))
+        }
+        image.unlockFocus()
+
+        let tiff = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: tiff))
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: "\(directory)/sheet-\(mode)-\(name).png"))
+        print("wrote \(directory)/sheet-\(mode)-\(name).png")
       }
-      image.unlockFocus()
-
-      let tiff = try #require(image.tiffRepresentation)
-      let bitmap = try #require(NSBitmapImageRep(data: tiff))
-      let png = try #require(bitmap.representation(using: .png, properties: [:]))
-      try png.write(to: URL(fileURLWithPath: "\(directory)/sheet-\(name).png"))
-      print("wrote \(directory)/sheet-\(name).png")
 
       window.orderOut(nil)
     }

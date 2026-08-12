@@ -168,7 +168,8 @@ struct SidebarTests {
         roomID: roomID,
         activeWorkspaceID: nil,
         freeTileID: nil
-      ) == nil
+      ) == SidebarID.room(roomID: roomID),
+      "free-tile-only rooms highlight the room header"
     )
   }
 
@@ -302,6 +303,50 @@ struct SidebarTests {
       RoomCloseViewController.detail(workspaceCount: 1, tileCount: 1)
         .contains("1 tile")
     )
+  }
+
+  /// Free-tile rooms have no workspace id. Selecting another one used to match
+  /// `nil == nil` and skip the room switch entirely.
+  @Test
+  func selectingAFreeTileOnlyRoomSwitchesTheCanvas() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let first = try #require(store.state.roomID)
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Blank A", source: .folder(path: "/tmp/a")))
+    )
+    await store.receive(\.outlineLoaded)
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Blank B", source: .folder(path: "/tmp/b")))
+    )
+    await store.receive(\.outlineLoaded)
+
+    let roomA = try #require(store.state.outline.first { $0.name == "Blank A" })
+    let roomB = try #require(store.state.outline.first { $0.name == "Blank B" })
+    #expect(roomA.workspaces.isEmpty)
+    #expect(roomB.workspaces.isEmpty)
+
+    await store.send(
+      .workspaceSelected(roomID: roomA.id, workspaceID: nil, source: .sidebar)
+    )
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomID == roomA.id)
+    #expect(store.state.activeWorkspaceID == nil)
+    #expect(store.state.roomDirectory == "/tmp/a")
+    #expect(store.state.roomID != first)
+
+    await store.send(
+      .workspaceSelected(roomID: roomB.id, workspaceID: nil, source: .sidebar)
+    )
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomID == roomB.id)
+    #expect(store.state.activeWorkspaceID == nil)
+    #expect(store.state.roomDirectory == "/tmp/b")
   }
 
   @Test
@@ -530,10 +575,13 @@ struct SidebarTests {
 
     #expect(store.state.isRoomEditorPresented == false)
     #expect(store.state.outline.count == 2)
-    #expect(store.state.outline.last?.workspaces.count == 1)
     #expect(
-      store.state.outline.last?.workspaces.first?.directoryPath == "/tmp",
-      "the room's workspace binds to the chosen folder"
+      store.state.outline.last?.workspaces.isEmpty == true,
+      "user-created rooms start free-tile-only — no blank same-named workspace"
+    )
+    #expect(
+      store.state.outline.last?.directoryPath == "/tmp",
+      "the room binds the chosen folder for free tiles"
     )
   }
 
@@ -553,8 +601,9 @@ struct SidebarTests {
     #expect(store.state.outline.count == 1)
   }
 
-  /// A worktree draft still reports the repository as the room's folder, which
-  /// is what the folder binding needs once worktrees are implemented.
+  /// Folder drafts expose their path; worktree drafts expose the *repository*
+  /// path as input — the feature layer resolves the sibling worktree path
+  /// when create runs.
   @Test
   func roomDraftReportsItsDirectoryForBothSources() {
     let folder = RoomDraft(name: "A", source: .folder(path: "/tmp/a"))

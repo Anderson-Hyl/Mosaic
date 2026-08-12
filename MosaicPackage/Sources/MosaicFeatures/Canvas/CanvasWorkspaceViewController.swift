@@ -71,6 +71,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
+  /// Container that is the maximize window's content view: the workspace fills
+  /// it, and modal sheets attach on top. Nil while the workspace lives in the
+  /// split pane. Exposed so root-level sheets (rename, picker, …) can present
+  /// on the visible window instead of the orderOut'd host shell.
+  public private(set) var sheetPresentationHost: NSView?
+  /// Fired after the workspace enters or leaves the maximize window — sheets
+  /// that were installed on the other host need to reattach.
+  public var onMaximizePresentationChanged: (() -> Void)?
   /// The split-pane window the workspace came from. Held across maximize so
   /// exit can restore it after `orderOut` (and so Mission Control does not
   /// keep showing an empty shell next to the maximize window).
@@ -340,11 +348,17 @@ public final class CanvasWorkspaceViewController: NSViewController {
     // with fullSizeContentView drawing under the transparent chrome.
     window.setFrame(contentRect, display: false)
 
+    // Container (not the workspace alone) so modal sheets can sit above the
+    // canvas while the host shell is orderOut'd for Mission Control.
+    let chrome = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+    chrome.wantsLayer = true
+    chrome.autoresizingMask = [.width, .height]
     workspaceView.removeFromSuperview()
     workspaceView.translatesAutoresizingMaskIntoConstraints = true
     workspaceView.autoresizingMask = [.width, .height]
-    window.contentView = workspaceView
-    workspaceView.frame = window.contentView?.bounds ?? contentRect
+    workspaceView.frame = chrome.bounds
+    chrome.addSubview(workspaceView)
+    window.contentView = chrome
     window.layoutIfNeeded()
 
     // Hide the empty shell so Mission Control only shows the maximize window
@@ -362,16 +376,29 @@ public final class CanvasWorkspaceViewController: NSViewController {
       NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
     }
     maximizeWindow = window
+    sheetPresentationHost = chrome
+    onMaximizePresentationChanged?()
   }
 
   private func exitMaximizeWindow() {
     guard let window = maximizeWindow, let workspaceView else { return }
     maximizeWindow = nil
+    // Drop the host first so callers that reattach sheets do not pin them
+    // back onto a window that is about to go away.
+    sheetPresentationHost = nil
     if let options = presentationOptionsBeforeMaximize {
       NSApp.presentationOptions = options
       presentationOptionsBeforeMaximize = nil
     }
 
+    // Overlay siblings (sheets) are owned by their view controllers; peel them
+    // off before the chrome is released so they can reattach on the main shell.
+    if let chrome = window.contentView {
+      for subview in chrome.subviews where subview !== workspaceView {
+        subview.removeFromSuperview()
+      }
+    }
+    workspaceView.removeFromSuperview()
     window.contentView = nil
     workspaceView.frame = view.bounds
     workspaceView.autoresizingMask = [.width, .height]
@@ -381,6 +408,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     let host = maximizeHostWindow
     maximizeHostWindow = nil
     host?.makeKeyAndOrderFront(nil)
+    onMaximizePresentationChanged?()
   }
 
   public func apply(theme: MosaicTheme) {
@@ -694,8 +722,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
 
     // Not a tile: creating a workspace is how the canvas offers the same
-    // action the sidebar does. Not offered fullscreen — its sheet presents in
-    // the main window, which the fullscreen window is covering.
+    // action the sidebar does. Not offered fullscreen — a new region needs
+    // the open canvas to place it, and that surface is not on screen.
     if !isPresentingMaximize {
       entries.append(.separator)
       entries.append(
