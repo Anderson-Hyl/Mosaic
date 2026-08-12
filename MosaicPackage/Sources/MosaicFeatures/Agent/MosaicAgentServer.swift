@@ -446,8 +446,9 @@ public final class MosaicAgentServer {
       name: "mosaic_create_workspace",
       description: """
         Create a workspace. In the loaded room it is placed on free canvas \
-        and the camera moves to it; in another room it joins the tree \
-        unplaced. Defaults to the loaded room.
+        and the camera moves to it; in another room it joins the tree with \
+        no geometry yet and is placed automatically when that room is opened. \
+        Defaults to the loaded room.
         """,
       inputSchema: objectSchema(
         properties: [

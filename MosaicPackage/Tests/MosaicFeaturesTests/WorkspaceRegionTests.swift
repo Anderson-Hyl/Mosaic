@@ -166,9 +166,10 @@ struct WorkspaceRegionTests {
     #expect(placed.frame.width > 0 && placed.frame.height > 0, "and it is actually drawable")
   }
 
-  /// A workspace with no geometry is in the tree but not on the canvas.
+  /// A workspace with no geometry is in the tree but not on the canvas until
+  /// the room is opened (or `placeUnplacedWorkspaces` runs).
   @Test
-  func unplacedWorkspacesAreNotDrawn() async throws {
+  func unplacedWorkspacesAreNotDrawnUntilTheRoomIsOpened() async throws {
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
     _ = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Unplaced")
 
@@ -182,6 +183,16 @@ struct WorkspaceRegionTests {
     #expect(
       outline.first?.workspaces.count == 2,
       "but it still appears in the sidebar tree"
+    )
+
+    // Opening / activating the room assigns geometry so the row is usable.
+    let reopened = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: seeded.workspaceID
+    )
+    #expect(
+      reopened.workspaces.contains { $0.name == "Unplaced" && !$0.frame.isEmpty },
+      "ghost workspaces gain a frame when the room loads"
     )
   }
 }

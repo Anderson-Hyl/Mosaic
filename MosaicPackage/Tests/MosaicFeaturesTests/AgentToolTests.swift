@@ -569,11 +569,11 @@ struct AgentToolTests {
     #expect(harness.store.activeWorkspaceID != firstWorkspace)
   }
 
-  /// An unplaced workspace never appears in `canvas.workspaces` (zero frames
-  /// are filtered). Opening a room onto one must still succeed once the room
-  /// and active workspace ids land — readiness is not "region on canvas".
+  /// A workspace created while its room is off-screen starts unplaced (zero
+  /// frame). Opening that room must place it so the sidebar row is navigable
+  /// and can hold tiles.
   @Test
-  func openRoomActivatesAnUnplacedWorkspace() async throws {
+  func openRoomPlacesAPreviouslyUnplacedWorkspace() async throws {
     let harness = try await makeHarness()
     let home = try #require(harness.store.roomID)
 
@@ -603,10 +603,11 @@ struct AgentToolTests {
     #expect(payload["opened"] == .bool(true))
     #expect(harness.store.roomID == otherRoom)
     #expect(harness.store.activeWorkspaceID == workspaceID)
-    #expect(
-      harness.store.canvas.workspaces.contains { $0.id == workspaceID } == false,
-      "unplaced workspaces stay off the canvas"
+    let region = try #require(
+      harness.store.canvas.workspaces.first { $0.id == workspaceID },
+      "opening the room places the ghost so it is on the canvas"
     )
+    #expect(!region.frame.isEmpty)
   }
 
   /// Free-tile-only rooms are valid. Emptying every workspace must not make

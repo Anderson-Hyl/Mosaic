@@ -1267,8 +1267,8 @@ public struct AppFeature {
             near: state.canvas.viewport.center,
             avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
           )
-          // Another room's canvas is not loaded, so there is nothing to place
-          // against; the workspace stays unplaced until that room is opened.
+          // Another room's canvas is not loaded — leave geometry zero. Opening
+          // that room runs `placeUnplacedWorkspaces` so the region is drawable.
           : CanvasRect.zero
         return .run { send in
           let outline = await withErrorReporting {

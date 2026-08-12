@@ -242,6 +242,10 @@ public enum RoomStore {
     workspace: Workspace?,
     db: Database
   ) throws -> RoomSnapshot {
+    // Workspaces created while this room was off-screen land with a zero frame
+    // (outline only). Opening the room is the moment they get geometry — or
+    // they stay forever in the sidebar at 0 tiles and cannot be focused.
+    try placeUnplacedWorkspaces(roomID: room.id, db: db)
     let tiles = try Tile
       .where { $0.roomID.eq(room.id) }
       .order(by: \.zIndex)
@@ -259,6 +263,49 @@ public enum RoomStore {
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle
     )
+  }
+
+  /// Assigns a drawable frame to every zero-geometry workspace in the room.
+  ///
+  /// Agent/MCP can create a workspace in a room that is not loaded; those rows
+  /// stay in the outline with width/height 0 until this runs (on open).
+  static func placeUnplacedWorkspaces(roomID: UUID, db: Database) throws {
+    @Dependency(\.date.now) var now
+    let workspaces = try Workspace
+      .where { $0.roomID.eq(roomID) }
+      .order(by: \.createdAt)
+      .fetchAll(db)
+    var occupied: [CanvasRect] = workspaces.compactMap { workspace in
+      guard workspace.width > 0, workspace.height > 0 else { return nil }
+      return CanvasRect(
+        x: workspace.originX,
+        y: workspace.originY,
+        width: workspace.width,
+        height: workspace.height
+      )
+    }
+    let template = defaultRoomWorkspaceFrame
+    var cascade = 0
+    for var workspace in workspaces where workspace.width <= 0 || workspace.height <= 0 {
+      var frame = template.offset(
+        by: CanvasPoint(x: Double(cascade) * 48, y: Double(cascade) * 48)
+      )
+      while occupied.contains(where: { $0.intersects(frame.expanded(by: 24)) }) {
+        cascade += 1
+        frame = template.offset(
+          by: CanvasPoint(x: Double(cascade) * 48, y: Double(cascade) * 48)
+        )
+        if cascade > 48 { break }
+      }
+      workspace.originX = frame.origin.x
+      workspace.originY = frame.origin.y
+      workspace.width = frame.width
+      workspace.height = frame.height
+      workspace.updatedAt = now
+      try Workspace.upsert { workspace }.execute(db)
+      occupied.append(frame)
+      cascade += 1
+    }
   }
 
   private static func seedDefaultRoom(
