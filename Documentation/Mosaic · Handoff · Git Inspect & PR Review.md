@@ -10,7 +10,7 @@
 | --- | ------- |
 | `a92440f` | Ship git worktree areas and fix free-tile room navigation |
 | `19b6ec8` | Ship git inspect tile for branch and dirty status |
-| *(this commit)* | Ship `prReview` recipe + handoff |
+| `f55fa7f` | Ship `prReview` recipe + this handoff |
 
 Read in order when resuming: `Agents.md` → this file →  
 [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md) →  
