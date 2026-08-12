@@ -86,6 +86,11 @@ public final class InfiniteCanvasNSView: NSView {
   private let viewportSettleDelay: TimeInterval = 0.12
   private var interactiveScenePublishWorkItem: DispatchWorkItem?
   private let interactiveScenePublishInterval: TimeInterval = 1.0 / 20.0
+  /// Zoom at the start of the current camera gesture. Settle only re-runs a
+  /// full host sync when zoom actually changed — a pan-only pause must not
+  /// thrash every tile's Auto Layout (that read as a big jolt when scrolling
+  /// stopped, even with the button still held).
+  private var cameraGestureStartZoom: Double?
 
   /// A control-click can arrive via both `menu(for:)` and `mouseDown`
   /// depending on how the window routes it; present once per event.
@@ -515,6 +520,7 @@ public final class InfiniteCanvasNSView: NSView {
   ) {
     transform.viewport = viewport.clamped()
     snapshot.viewport = transform.viewport
+    cameraGestureStartZoom = nil
     isInteracting = false
     redrawBackground()
     redrawRegions()
@@ -1815,14 +1821,16 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func applyInteractiveViewport(_ viewport: CanvasViewport) {
     isInteracting = true
+    if cameraGestureStartZoom == nil {
+      cameraGestureStartZoom = transform.viewport.zoom
+    }
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     cameraHostContainer.frame = bounds
     transform.viewport = viewport.clamped()
     snapshot.viewport = transform.viewport
 
     // Single coordinate path for tiles + plates: recompute view geometry every
-    // frame with implicit CA actions disabled. Affine tricks on NSView layers
-    // fought AppKit layout and made host frames thrash while dragging.
+    // frame with implicit CA actions disabled.
     redrawBackground()
     redrawRegions()
     syncHostsForCamera()
@@ -1919,11 +1927,23 @@ public final class InfiniteCanvasNSView: NSView {
     viewportSettleWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
+      let startZoom = self.cameraGestureStartZoom
+      self.cameraGestureStartZoom = nil
       // Push the landed camera before dropping the interacting flag so a stale
       // store echo cannot snap the viewport sideways.
       self.callbacks.viewportSettled(self.transform.viewport)
       self.isInteracting = false
-      self.syncHostViews()
+      // Scroll/magnify schedule settle after ~0.12s of *no movement* — not only
+      // on mouse-up. A full syncHostViews here re-applied every tile and looked
+      // like a hard jolt when the finger paused. Pan-only can keep the frames
+      // already set by syncHostsForCamera; zoom still needs a content pass.
+      let zoomChanged =
+        startZoom.map { abs($0 - self.transform.viewport.zoom) > 0.02 } ?? true
+      if zoomChanged {
+        self.syncHostViews()
+      } else {
+        self.window?.invalidateCursorRects(for: self)
+      }
       self.flushInteractiveScenePublish()
     }
     viewportSettleWorkItem = work
@@ -2037,7 +2057,8 @@ public final class InfiniteCanvasNSView: NSView {
           width: presented.width, height: presented.height
         )
       } else {
-        viewRect = transform.viewRect(for: node.frame)
+        let backing = window?.backingScaleFactor ?? 2
+        viewRect = alignedRect(transform.viewRect(for: node.frame), scale: backing)
         zoom = transform.zoom
       }
       // The tier follows what is on screen: presented tiles are window-sized
@@ -2055,14 +2076,14 @@ public final class InfiniteCanvasNSView: NSView {
 
       if let host = hostViews[id] {
         host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
-        if animate, isModelMove, duration > 0, host.frame != viewRect {
+        if animate, isModelMove, duration > 0, !rectsNearlyEqual(host.frame, viewRect) {
           NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             context.allowsImplicitAnimation = true
             host.animator().frame = viewRect
           }
-        } else {
+        } else if !rectsNearlyEqual(host.frame, viewRect) {
           host.frame = viewRect
         }
       } else {
