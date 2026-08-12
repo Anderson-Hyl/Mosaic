@@ -144,6 +144,15 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add sticky color v3") { db in
+      try #sql(
+        """
+        ALTER TABLE "tiles" ADD COLUMN "stickyColorRaw" TEXT
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

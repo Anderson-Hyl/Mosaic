@@ -339,8 +339,8 @@ extension RoomStore {
     let workspaces = try Workspace.order(by: \.createdAt).fetchAll(db)
     // One pass over the tiles rather than a query per workspace. A tile with
     // no workspace is free; it is listed on its room instead of counted.
-    // Ordered like the canvas draws, so the sidebar list is stable.
-    let tiles = try Tile.order(by: \.zIndex).fetchAll(db)
+    // Creation order keeps free-tile rows stable when a click raises zIndex.
+    let tiles = try Tile.order(by: \.createdAt).fetchAll(db)
     var counts: [UUID: Int] = [:]
     var freeTiles: [UUID: [FreeTileOutline]] = [:]
     for tile in tiles {

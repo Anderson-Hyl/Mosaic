@@ -153,6 +153,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var zIndex: Int = 0
   /// Room-unique ⌘-digit camera shortcut (1–9), or nil.
   public var shortcutDigit: Int?
+  /// Sticky tiles only, `StickyColor` raw value; nil elsewhere.
+  public var stickyColorRaw: String?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -169,6 +171,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     height: Double = 140,
     zIndex: Int = 0,
     shortcutDigit: Int? = nil,
+    stickyColorRaw: String? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -184,6 +187,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     self.height = height
     self.zIndex = zIndex
     self.shortcutDigit = shortcutDigit
+    self.stickyColorRaw = stickyColorRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -191,6 +195,11 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var kind: CanvasNodeKind {
     get { CanvasNodeKind(rawValue: kindRaw) ?? .placeholder }
     set { kindRaw = newValue.rawValue }
+  }
+
+  public var stickyColor: StickyColor? {
+    get { stickyColorRaw.flatMap(StickyColor.init(rawValue:)) }
+    set { stickyColorRaw = newValue?.rawValue }
   }
 
   public var frame: CanvasRect {
@@ -212,7 +221,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       title: title,
       frame: frame,
       content: content,
-      shortcutDigit: shortcutDigit
+      shortcutDigit: shortcutDigit,
+      stickyColor: stickyColor
     )
   }
 
@@ -237,6 +247,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       height: node.frame.size.height,
       zIndex: zIndex,
       shortcutDigit: node.shortcutDigit,
+      stickyColorRaw: node.stickyColor?.rawValue,
       createdAt: createdAt,
       updatedAt: updatedAt
     )

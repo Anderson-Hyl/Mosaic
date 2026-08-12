@@ -11,6 +11,7 @@ import MosaicCore
 final class CodeNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
+  var onRequestSettings: (() -> Void)?
   var onCopied: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
@@ -28,6 +29,10 @@ final class CodeNodeView: NSView {
   private let copyButton = TileTitleBarButton(
     systemImage: "doc.on.doc",
     accessibilityLabel: "Copy File Contents"
+  )
+  private let settingsButton = TileTitleBarButton(
+    systemImage: "gearshape",
+    accessibilityLabel: "Tile Settings"
   )
   private let maximizeButton = TileTitleBarButton(
     systemImage: "arrow.up.left.and.arrow.down.right",
@@ -69,12 +74,15 @@ final class CodeNodeView: NSView {
     addSubview(previewLabel)
 
     copyButton.translatesAutoresizingMaskIntoConstraints = false
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(copyButton)
+    addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
     copyButton.onActivate = { [weak self] in self?.copyContents() }
+    settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
@@ -97,15 +105,19 @@ final class CodeNodeView: NSView {
       maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      copyButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
+    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
+      .flatMap { button in
+        [
+          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
+          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
+        ]
+      }
     NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
@@ -133,6 +145,7 @@ final class CodeNodeView: NSView {
 
     titleLabel.stringValue = node.title
     copyButton.isHidden = tier == .thumbnail
+    settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
     let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
@@ -140,6 +153,7 @@ final class CodeNodeView: NSView {
       constraint.constant = buttonSize
     }
     copyButton.setProminent(isMaximized)
+    settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
     maximizeButton.setSystemImage(
@@ -235,8 +249,8 @@ final class CodeNodeView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if copyButton.frame.contains(local) || maximizeButton.frame.contains(local)
-      || closeButton.frame.contains(local)
+    if copyButton.frame.contains(local) || settingsButton.frame.contains(local)
+      || maximizeButton.frame.contains(local) || closeButton.frame.contains(local)
     {
       return super.hitTest(point)
     }
@@ -273,6 +287,7 @@ final class CodeNodeView: NSView {
     previewLabel.textColor = theme.colors.grayText
     textView?.textColor = theme.colors.text
     copyButton.apply(tint: theme.colors.grayText)
+    settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
   }

@@ -187,6 +187,7 @@ struct WindowStreamMenuTests {
   @Test
   func anOrdinaryTileGetsNoWindowActions() {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
       currentDigit: nil,
       usedDigits: []
     )
@@ -196,6 +197,7 @@ struct WindowStreamMenuTests {
   @Test
   func anUnboundWindowTileOffersThePickerButNothingToDisconnect() {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .windowStream,
       currentDigit: nil,
       usedDigits: [],
       windowStream: WindowStreamMenuState(isBound: false, canFocusSource: false)
@@ -212,6 +214,7 @@ struct WindowStreamMenuTests {
   @Test
   func aBoundTileCanBeChangedDisconnectedAndRaised() {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .windowStream,
       currentDigit: 2,
       usedDigits: [2],
       windowStream: WindowStreamMenuState(isBound: true, canFocusSource: true)
@@ -236,6 +239,7 @@ struct WindowStreamMenuTests {
   @Test
   func thereIsNothingToRaiseWhenTheWindowIsNotOpen() {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .windowStream,
       currentDigit: nil,
       usedDigits: [],
       windowStream: WindowStreamMenuState(isBound: true, canFocusSource: false)

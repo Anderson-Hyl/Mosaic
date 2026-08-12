@@ -1,0 +1,62 @@
+import Foundation
+
+/// Durable state of a files tile, riding in its `content` column as JSON —
+/// the `WindowStreamBinding` pattern. An untouched tile keeps empty content:
+/// `contentValue` collapses the default configuration to "" so nothing is
+/// written until the user configures something.
+///
+/// - `rootPath`: absolute override — set when a folder is dropped onto the
+///   canvas, so the tile browses that folder wherever the room points.
+/// - `rootSubdirectory`: relative to the base directory (workspace directory
+///   when placed in a region, else the room's, else home). Empty means the
+///   base itself.
+/// - `selectedPath`: the file the preview pane shows, absolute.
+public struct FilesTileConfiguration: Equatable, Sendable, Codable {
+  public var rootPath: String?
+  public var rootSubdirectory: String
+  public var selectedPath: String?
+
+  public init(
+    rootPath: String? = nil,
+    rootSubdirectory: String = "",
+    selectedPath: String? = nil
+  ) {
+    self.rootPath = rootPath
+    self.rootSubdirectory = rootSubdirectory
+    self.selectedPath = selectedPath
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    rootPath = try container.decodeIfPresent(String.self, forKey: .rootPath)
+    rootSubdirectory = try container.decodeIfPresent(String.self, forKey: .rootSubdirectory) ?? ""
+    selectedPath = try container.decodeIfPresent(String.self, forKey: .selectedPath)
+  }
+
+  /// Never fails: empty or unparseable content is a tile that has not been
+  /// configured, not an error worth surfacing.
+  public static func parse(content: String) -> FilesTileConfiguration {
+    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
+      let configuration = try? JSONDecoder().decode(FilesTileConfiguration.self, from: data)
+    else { return FilesTileConfiguration() }
+    return configuration
+  }
+
+  public var contentValue: String {
+    guard self != FilesTileConfiguration() else { return "" }
+    let encoder = JSONEncoder()
+    // Stable key order so re-encoding an unchanged value never dirties the tile.
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(self) else { return "" }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// The directory the tree lists, given the tile's base directory.
+  public func resolvedRoot(base: String) -> String {
+    let root = rootPath ?? base
+    let sub = rootSubdirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !sub.isEmpty else { return root }
+    return (root as NSString).appendingPathComponent(sub)
+  }
+}

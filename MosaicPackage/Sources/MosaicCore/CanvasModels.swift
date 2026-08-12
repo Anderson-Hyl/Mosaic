@@ -14,16 +14,28 @@ public struct CanvasNodeID: Hashable, Sendable, Codable, RawRepresentable {
 
 public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   case note
+  /// A colored sticky note: a note body on a fixed pastel fill.
+  case sticky
   case terminal
   case web
   case agent
   case image
   case code
+  /// A directory tree with a side-by-side read-only preview. Configuration
+  /// rides in `content` as `FilesTileConfiguration` JSON.
+  case files
   /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
   /// owns the window, only a picture of it. See
   /// `Documentation/Mosaic · Window Stream Investigation.md`.
   case windowStream
   case placeholder
+
+  /// Kinds whose title is derived from their body's first line. They are never
+  /// rename targets — a written title would be overwritten by the next
+  /// keystroke.
+  public var isSelfTitling: Bool {
+    self == .note || self == .sticky
+  }
 }
 
 /// A file on its way onto the canvas, already resolved to a tile kind — and for
@@ -101,6 +113,9 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// within a room: pressing ⌘N jumps the camera to this tile, or maximizes
   /// it when a fullscreen presentation is already up.
   public var shortcutDigit: Int?
+  /// Sticky tiles only; nil reads as `StickyColor.standard`. Its own column
+  /// rather than content JSON so the body stays plain agent-legible text.
+  public var stickyColor: StickyColor?
 
   public init(
     id: CanvasNodeID = CanvasNodeID(),
@@ -108,7 +123,8 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     title: String,
     frame: CanvasRect,
     content: String = "",
-    shortcutDigit: Int? = nil
+    shortcutDigit: Int? = nil,
+    stickyColor: StickyColor? = nil
   ) {
     self.id = id
     self.kind = kind
@@ -116,6 +132,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.frame = frame
     self.content = content
     self.shortcutDigit = shortcutDigit
+    self.stickyColor = stickyColor
   }
 
   public var agentTool: AgentTool? {

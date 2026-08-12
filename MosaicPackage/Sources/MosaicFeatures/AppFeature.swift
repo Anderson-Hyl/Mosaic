@@ -82,6 +82,19 @@ public struct WorkspaceRenameTarget: Equatable, Sendable {
   }
 }
 
+/// The tile a pending rename sheet edits, with what its title bar says now.
+/// Notes are never a target: a note names itself from its first line, and a
+/// written title would be overwritten by the next keystroke.
+public struct TileRenameTarget: Equatable, Sendable {
+  public var nodeID: CanvasNodeID
+  public var title: String
+
+  public init(nodeID: CanvasNodeID, title: String) {
+    self.nodeID = nodeID
+    self.title = title
+  }
+}
+
 /// Semantic operations arriving from the MCP surface (`MosaicAgentServer`).
 ///
 /// Ids are chosen by the caller so a tool can name what it created without a
@@ -227,6 +240,8 @@ public struct AppFeature {
     public var workspaceEditor: WorkspaceEditorTarget?
     /// Non-nil while the rename-workspace sheet is up.
     public var workspaceRename: WorkspaceRenameTarget?
+    /// Non-nil while the rename-tile sheet is up.
+    public var tileRename: TileRenameTarget?
     /// Non-nil while the delete-workspace confirmation is up.
     public var workspaceDelete: WorkspaceDeleteTarget?
     /// Non-nil while the window picker is up, naming the tile it will bind.
@@ -259,6 +274,7 @@ public struct AppFeature {
       outline: [RoomOutline] = [],
       workspaceEditor: WorkspaceEditorTarget? = nil,
       workspaceRename: WorkspaceRenameTarget? = nil,
+      tileRename: TileRenameTarget? = nil,
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       windowPicker: WindowPickerTarget? = nil,
       isRoomEditorPresented: Bool = false,
@@ -279,6 +295,7 @@ public struct AppFeature {
       self.outline = outline
       self.workspaceEditor = workspaceEditor
       self.workspaceRename = workspaceRename
+      self.tileRename = tileRename
       self.workspaceDelete = workspaceDelete
       self.windowPicker = windowPicker
       self.isRoomEditorPresented = isRoomEditorPresented
@@ -296,16 +313,22 @@ public struct AppFeature {
     /// Membership is geometric, so a tile is counted by which region contains
     /// it — dragging a tile in or out moves the number immediately. Only the
     /// loaded room can be counted this way; other rooms keep their stored count.
+    /// Free-tile row order is independent of canvas draw order: raising a tile
+    /// on click must not reshuffle the sidebar.
     public var outlineWithLiveCounts: [RoomOutline] {
       guard let roomID else { return outline }
       let regions = canvas.workspaces
       var counts: [UUID: Int] = [:]
-      var free: [FreeTileOutline] = []
+      var freeByID: [UUID: FreeTileOutline] = [:]
       for node in canvas.nodes {
         if let region = regions.region(containing: node.frame) {
           counts[region.id, default: 0] += 1
         } else {
-          free.append(FreeTileOutline(id: node.id.rawValue, title: node.title, kind: node.kind))
+          freeByID[node.id.rawValue] = FreeTileOutline(
+            id: node.id.rawValue,
+            title: node.title,
+            kind: node.kind
+          )
         }
       }
       return outline.map { room in
@@ -316,6 +339,16 @@ public struct AppFeature {
           workspace.tileCount = counts[workspace.id] ?? 0
           return workspace
         }
+        var free: [FreeTileOutline] = []
+        var remaining = freeByID
+        for prior in room.freeTiles {
+          if let current = remaining.removeValue(forKey: prior.id) {
+            free.append(current)
+          }
+        }
+        free.append(
+          contentsOf: remaining.values.sorted { $0.id.uuidString < $1.id.uuidString }
+        )
         room.freeTiles = free
         return room
       }
@@ -377,6 +410,15 @@ public struct AppFeature {
     case renameWorkspaceTapped(workspaceID: UUID)
     case workspaceRenameSubmitted(name: String, summary: String)
     case workspaceRenameCancelled
+    /// "Rename tile…" in a tile's gear menu or the sidebar's tile row.
+    case renameTileTapped(CanvasNodeID)
+    case tileRenameSubmitted(title: String)
+    case tileRenameCancelled
+    /// Apply / Clear in a files tile's configuration card — durable tile
+    /// state, stepped over by ⌘Z like the web homepage.
+    case filesConfigurationSubmitted(
+      nodeID: CanvasNodeID, configuration: FilesTileConfiguration
+    )
     /// The close button on a region: opens the delete confirmation.
     case closeWorkspaceTapped(workspaceID: UUID)
     /// Confirmed deletion; `deleteTiles` decides what happens to the tiles
@@ -432,9 +474,12 @@ public struct AppFeature {
   /// window onto something outside the tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
-    case .note: content
+    case .note, .sticky: content
     case .agent: AgentTool(rawValue: content).map(\.rawValue) ?? ""
     case .web: WebAddress(content)?.contentValue ?? ""
+    // Normalized: garbage decodes to the default configuration, which
+    // collapses back to empty content.
+    case .files: FilesTileConfiguration.parse(content: content).contentValue
     default: ""
     }
   }
@@ -458,46 +503,7 @@ public struct AppFeature {
     avoiding occupied: [CanvasRect],
     margin: Double = 40
   ) -> CanvasRect {
-    freeFrame(size: newRegionSize, near: center, avoiding: occupied, margin: margin)
-  }
-
-  /// First spot near `center` where a frame of `size` overlaps nothing,
-  /// searched outward in a square spiral. Regions and agent-created tiles
-  /// place through the same search: new work must never bury existing work.
-  static func freeFrame(
-    size: CanvasSize,
-    near center: CanvasPoint,
-    avoiding occupied: [CanvasRect],
-    margin: Double = 40
-  ) -> CanvasRect {
-    func candidate(centeredOn point: CanvasPoint) -> CanvasRect {
-      CanvasRect(
-        x: point.x - size.width / 2,
-        y: point.y - size.height / 2,
-        width: size.width,
-        height: size.height
-      )
-    }
-    let step = size.width + margin
-    let verticalStep = size.height + margin
-    // Ring 0 is the viewport centre itself, so an empty canvas behaves as before.
-    for ring in 0..<12 {
-      for dy in -ring...ring {
-        for dx in -ring...ring where abs(dx) == ring || abs(dy) == ring || ring == 0 {
-          let frame = candidate(
-            centeredOn: CanvasPoint(
-              x: center.x + Double(dx) * step,
-              y: center.y + Double(dy) * verticalStep
-            )
-          )
-          let padded = frame.expanded(by: margin / 2)
-          if !occupied.contains(where: { $0.intersects(padded) }) {
-            return frame
-          }
-        }
-      }
-    }
-    return candidate(centeredOn: center)
+    CanvasFeature.freeFrame(size: newRegionSize, near: center, avoiding: occupied, margin: margin)
   }
 
   /// Typing shouldn't hit SQLite on every keystroke.
@@ -517,12 +523,16 @@ public struct AppFeature {
       .canvas(.deleteSelection),
       .canvas(.closeNode),
       .canvas(.nodesMoved),
+      .canvas(.moveToOpenSpace),
       .canvas(.nodesReordered),
       .canvas(.regionsChanged),
       .canvas(.regionLayoutChanged),
       .canvas(.regionAccentChanged),
       .canvas(.setTileShortcut),
+      .canvas(.stickyColorChanged),
+      .filesConfigurationSubmitted,
       .workspaceRenameSubmitted,
+      .tileRenameSubmitted,
       .workspaceDeleteConfirmed,
       // Binding a tile to a window rewrites durable tile state, so ⌘Z has to
       // step back over it like any other tile edit.
@@ -642,6 +652,15 @@ public struct AppFeature {
           } else {
             // No active region: free tiles inherit the room folder.
             state.activeWorkspaceDirectory = nil
+          }
+
+          // A sidebar room/workspace click owns the outline highlight — drop a
+          // free-tile focus so the workspace row lights up instead.
+          if source == .sidebar, let focused = state.canvas.focusedNodeID,
+            let node = state.canvas.nodes[id: focused],
+            state.canvas.workspaces.region(containing: node.frame) == nil
+          {
+            state.canvas.focusedNodeID = nil
           }
 
           // A fullscreen workspace follows the sidebar: picking another one
@@ -846,6 +865,35 @@ public struct AppFeature {
             }
           }
         )
+
+      case let .renameTileTapped(nodeID):
+        // A self-titling tile names itself from its first line; a written
+        // title would be overwritten by the next keystroke.
+        guard let node = state.canvas.nodes[id: nodeID], !node.kind.isSelfTitling
+        else { return .none }
+        state.tileRename = TileRenameTarget(nodeID: nodeID, title: node.title)
+        return .none
+
+      case .tileRenameCancelled:
+        state.tileRename = nil
+        return .none
+
+      case let .tileRenameSubmitted(title):
+        guard let target = state.tileRename else { return .none }
+        state.tileRename = nil
+        guard let node = state.canvas.nodes[id: target.nodeID] else { return .none }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let renamed = trimmed.isEmpty ? defaultTitle(for: node.kind) : trimmed
+        guard renamed != node.title else { return .none }
+        state.canvas.nodes[id: target.nodeID]?.title = renamed
+        return persistCanvasEffect(state: state)
+
+      case let .filesConfigurationSubmitted(nodeID, configuration):
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .files else { return .none }
+        let content = configuration.contentValue
+        guard content != node.content else { return .none }
+        state.canvas.nodes[id: nodeID]?.content = content
+        return persistCanvasEffect(state: state)
 
       case let .workspaceEditorSubmitted(draft):
         guard let target = state.workspaceEditor else { return .none }
@@ -1169,7 +1217,7 @@ public struct AppFeature {
             )
           }
         } else {
-          frame = Self.freeFrame(
+          frame = CanvasFeature.freeFrame(
             size: size,
             near: state.canvas.viewport.center,
             avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
@@ -1185,7 +1233,8 @@ public struct AppFeature {
             // something that lives outside the tile. An agent tile is the one
             // exception, and not really a body: it stores which CLI it enters,
             // so a tool that cannot write it can only make a toolless shell.
-            content: Self.storedContent(for: kind, content)
+            content: Self.storedContent(for: kind, content),
+            stickyColor: kind == .sticky ? .standard : nil
           )
         )
         // Creating is using: the new tile is what the user is now working on,
@@ -1197,8 +1246,15 @@ public struct AppFeature {
       case let .agent(.updateTile(id, title, content)):
         guard var node = state.canvas.nodes[id: id] else { return .none }
         if let title { node.title = title }
-        // Every kind has a title; only a note has a body to rewrite.
-        if let content, node.kind == .note { node.content = content }
+        // Every kind has a title; only self-titling kinds have a body to
+        // rewrite — and the body brings the derived title with it, or the
+        // next keystroke would overwrite whatever the tool set.
+        if let content, node.kind.isSelfTitling {
+          node.content = content
+          if title == nil {
+            node.title = CanvasFeature.noteTitle(for: content, kind: node.kind)
+          }
+        }
         guard node != state.canvas.nodes[id: id] else { return .none }
         state.canvas.nodes[id: id] = node
         return persistCanvasEffect(state: state)
@@ -1471,6 +1527,7 @@ public struct AppFeature {
         .canvas(.closeNode),
         .canvas(.viewportSettled),
         .canvas(.nodesMoved),
+        .canvas(.moveToOpenSpace),
         .canvas(.backgroundStyleChanged),
         // Region geometry, tile draw order and a layout re-flow are all durable
         // canvas state. Without these the change only ever reached the database
@@ -1484,6 +1541,7 @@ public struct AppFeature {
         .canvas(.regionLayoutChanged),
         .canvas(.regionAccentChanged),
         .canvas(.setTileShortcut),
+        .canvas(.stickyColorChanged),
         // The camera jump changes the viewport without a view gesture, so no
         // `viewportSettled` will follow to save it.
         .canvas(.shortcutTriggered),

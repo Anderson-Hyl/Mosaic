@@ -100,6 +100,8 @@ public struct CanvasSceneCallbacks: Sendable {
   public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
   /// Address-bar Return on a web tile — durable homepage rewrite.
   public var webAddressSubmitted: @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void
+  /// A swatch on a sticky tile was clicked — durable color rewrite.
+  public var stickyColorChanged: @MainActor @Sendable (CanvasNodeID, StickyColor) -> Void
   /// A tile put text on the pasteboard — show a brief status toast.
   public var copiedToPasteboard: @MainActor @Sendable () -> Void
   /// The maximize button on a region's title strip, or the header's exit
@@ -155,6 +157,8 @@ public struct CanvasSceneCallbacks: Sendable {
     nodeChooseWindowRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     webAddressSubmitted:
       @escaping @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void = { _, _ in },
+    stickyColorChanged:
+      @escaping @MainActor @Sendable (CanvasNodeID, StickyColor) -> Void = { _, _ in },
     copiedToPasteboard: @escaping @MainActor @Sendable () -> Void = {},
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
@@ -173,6 +177,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.nodeSettingsRequested = nodeSettingsRequested
     self.nodeChooseWindowRequested = nodeChooseWindowRequested
     self.webAddressSubmitted = webAddressSubmitted
+    self.stickyColorChanged = stickyColorChanged
     self.copiedToPasteboard = copiedToPasteboard
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
     self.regionLayoutMenuRequested = regionLayoutMenuRequested

@@ -152,6 +152,7 @@ public enum RoomStore {
           tile.workspaceID = owner
           tile.zIndex = index
           tile.shortcutDigit = node.shortcutDigit
+          tile.stickyColor = node.stickyColor
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)
         } else {

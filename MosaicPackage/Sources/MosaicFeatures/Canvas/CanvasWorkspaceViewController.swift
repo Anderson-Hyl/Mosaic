@@ -66,6 +66,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private let windowStreams: WindowStreamSessionStore
   /// Owned above this controller so a web tile's page outlives a rebuild.
   private let webSessions: WebSessionStore
+  /// Owned above this controller so a files tile's expansion outlives a rebuild.
+  private let filesSessions: FilesSessionStore
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
@@ -84,6 +86,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onRegionSelected: ((UUID?) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
+  /// Same for a tile's rename sheet — the gear menu only names the tile.
+  public var onRenameTile: ((CanvasNodeID) -> Void)?
+  /// Apply / Clear in a files tile's configuration card — durable tile state,
+  /// which belongs to the app feature.
+  public var onFilesConfigurationSubmitted: ((CanvasNodeID, FilesTileConfiguration) -> Void)?
   /// The window picker is a sheet over the whole window, so like the others it
   /// is presented above this controller.
   public var onChooseWindow: ((CanvasNodeID) -> Void)?
@@ -138,13 +145,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
     theme: MosaicTheme = .standard,
     terminalSessions: TerminalSessionStore,
     windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
-    webSessions: WebSessionStore = WebSessionStore()
+    webSessions: WebSessionStore = WebSessionStore(),
+    filesSessions: FilesSessionStore = FilesSessionStore()
   ) {
     self.store = store
     self.theme = theme
     self.terminalSessions = terminalSessions
     self.windowStreams = windowStreams
     self.webSessions = webSessions
+    self.filesSessions = filesSessions
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -158,7 +167,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
       frame: .zero,
       terminalSessions: terminalSessions,
       windowStreams: windowStreams,
-      webSessions: webSessions
+      webSessions: webSessions,
+      filesSessions: filesSessions
     )
     workspace.theme = theme
     workspace.canvasView.callbacks = CanvasSceneCallbacks(
@@ -218,6 +228,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       webAddressSubmitted: { [weak self] id, address in
         self?.onWebAddressSubmitted?(id, address)
+      },
+      stickyColorChanged: { [weak self] id, color in
+        self?.store.send(.stickyColorChanged(id, color))
       },
       copiedToPasteboard: { [weak self] in
         // TODO: localize once a String Catalog is in place.
@@ -391,6 +404,61 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView?.canvasView.moveCamera(to: target, duration: duration, completion: completion)
   }
 
+  /// The declutter choreography, in three acts: pull back until both the old
+  /// and the new ground are on screen, carry the subject over (the scene's own
+  /// 0.22s glide), then push in on where it landed. Sequenced strictly —
+  /// `moveCamera` holds `isInteracting` for its whole glide, and a model move
+  /// sent during one snaps instead of gliding.
+  static let openSpaceOverviewDuration: TimeInterval = 0.45
+  /// Covers the scene's carry animation plus a beat to read it.
+  static let openSpaceSettleDelay: TimeInterval = 0.5
+  static let openSpaceFitDuration: TimeInterval = 0.5
+  /// The overview never drops below the thumbnail tier's floor (0.35): a wide
+  /// shot of blanked-out terminal tiles reads as broken, not as travel.
+  static let openSpaceMinimumOverviewZoom: Double = 0.36
+
+  public func performMoveToOpenSpace(_ target: OpenSpaceTarget) {
+    guard !store.isPresentingMaximize else { return }
+    guard
+      let relocation = CanvasFeature.openSpaceRelocation(
+        nodes: store.nodes,
+        workspaces: store.workspaces,
+        target: target
+      )
+    else {
+      // TODO: localize once a String Catalog is in place.
+      onStatusMessage?("Already in open space")
+      return
+    }
+    let viewSize = store.viewSize
+    let currentZoom = (cameraViewport ?? store.viewport).zoom
+    let overviewRect = relocation.oldBounds.union(relocation.newBounds)
+    let overview = CanvasViewport(
+      center: overviewRect.center,
+      zoom: max(
+        Self.openSpaceMinimumOverviewZoom,
+        CanvasFeature.fitZoom(for: overviewRect, in: viewSize, fallback: currentZoom)
+      )
+    ).clamped()
+    let settle = CanvasViewport(
+      center: relocation.newBounds.center,
+      zoom: CanvasFeature.fitZoom(for: relocation.newBounds, in: viewSize, fallback: currentZoom)
+    ).clamped()
+
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      store.send(.moveToOpenSpace(target))
+      moveCamera(to: settle, duration: 0)
+      return
+    }
+    moveCamera(to: overview, duration: Self.openSpaceOverviewDuration) { [weak self] in
+      guard let self else { return }
+      self.store.send(.moveToOpenSpace(target))
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.openSpaceSettleDelay) { [weak self] in
+        self?.moveCamera(to: settle, duration: Self.openSpaceFitDuration)
+      }
+    }
+  }
+
   /// DEBUG/demo: drive the real ⌘-drag marquee on the canvas for the given
   /// world rect. Returns false when the canvas is not mounted.
   @discardableResult
@@ -421,6 +489,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     terminalSessions.closeSessions(for: doomed)
     windowStreams.closeSessions(for: doomed)
     webSessions.closeSessions(for: doomed)
+    filesSessions.closeSessions(for: doomed)
     store.send(.deleteSelection)
   }
 
@@ -431,6 +500,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     terminalSessions.closeSession(for: id)
     windowStreams.close(id)
     webSessions.close(id)
+    filesSessions.close(id)
     store.send(.closeNode(id))
   }
 
@@ -511,6 +581,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
           }
           return
         }
+        if id == Self.openSpaceWorkspaceItemID {
+          if let regionID = self.contextRegionID {
+            self.performMoveToOpenSpace(.region(regionID))
+          }
+          return
+        }
         if id.hasPrefix(Self.layoutPrefix),
           let regionID = self.contextRegionID,
           let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
@@ -554,6 +630,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       ),
       .item(
         MosaicContextMenuItem(
+          id: CanvasNodeKind.sticky.rawValue,
+          title: "Sticky note",
+          systemImage: "note"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
           id: CanvasNodeKind.terminal.rawValue,
           title: "Terminal",
           systemImage: "terminal"
@@ -578,6 +661,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: CanvasNodeKind.web.rawValue,
           title: "Web",
           systemImage: "globe"
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.files.rawValue,
+          title: "Files",
+          systemImage: "folder"
         )
       )
     )
@@ -630,6 +722,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
             id: Self.fitWorkspaceItemID,
             title: "Fit workspace",
             systemImage: "rectangle.center.inset.filled"
+          )
+        )
+      )
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.openSpaceWorkspaceItemID,
+            title: "Move to open space",
+            systemImage: "arrow.up.and.down.and.arrow.left.and.right"
           )
         )
       )
@@ -712,12 +813,37 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// the actions that belong to its source window.
   // TODO: localize once a String Catalog is in place.
   static func tileSettingsEntries(
+    kind: CanvasNodeKind,
     currentDigit: Int?,
     usedDigits: Set<Int>,
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
+    entries.append(.section("Tile"))
+    // A self-titling tile names itself from its first line; offering a rename
+    // would write a title the next keystroke overwrites.
+    if !kind.isSelfTitling {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.renameTileItemID,
+            title: "Rename tile…",
+            systemImage: "pencil"
+          )
+        )
+      )
+    }
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.openSpaceTileItemID,
+          title: "Move to open space",
+          systemImage: "arrow.up.and.down.and.arrow.left.and.right"
+        )
+      )
+    )
+    entries.append(.separator)
     if let windowStream {
       entries.append(.section("Window"))
       entries.append(
@@ -863,6 +989,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       let event = NSApp.currentEvent,
       let node = store.nodes[id: id]
     else { return }
+    // A files tile's gear opens Campus-style stacked cards: it is the one
+    // kind with real configuration, and a text field does not fit a menu row.
+    if node.kind == .files {
+      presentFilesSettingsCards(forNode: node, relativeTo: canvasView, event: event)
+      return
+    }
     let usedByOthers = Set(
       store.nodes.compactMap { $0.id == id ? nil : $0.shortcutDigit }
     )
@@ -886,6 +1018,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       : nil
     MosaicContextMenu.present(
       entries: Self.tileSettingsEntries(
+        kind: node.kind,
         currentDigit: node.shortcutDigit,
         usedDigits: usedByOthers,
         windowStream: windowStream,
@@ -920,6 +1053,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
         case Self.webOpenExternallyItemID:
           _ = self.webSessions.openExternally(id)
           return
+        case Self.renameTileItemID:
+          self.onRenameTile?(id)
+          return
+        case Self.openSpaceTileItemID:
+          self.performMoveToOpenSpace(.nodes([id]))
+          return
         case Self.cloneRightItemID:
           self.store.send(.cloneTile(id, edge: .right))
           return
@@ -939,6 +1078,173 @@ public final class CanvasWorkspaceViewController: NSViewController {
         }
       }
     )
+  }
+
+  // MARK: - Files settings cards
+
+  /// The Campus-style gear presentation for a files tile: a Files
+  /// configuration card over the tile-settings card, floating at the click.
+  // TODO: localize once a String Catalog is in place.
+  private func presentFilesSettingsCards(
+    forNode node: CanvasNode,
+    relativeTo view: NSView,
+    event: NSEvent
+  ) {
+    let id = node.id
+    let configuration = FilesTileConfiguration.parse(content: node.content)
+    MosaicCardStack.present(
+      cards: [
+        MosaicCard(
+          title: "Files configuration",
+          content: makeFilesConfigurationContent(nodeID: id, configuration: configuration)
+        ),
+        MosaicCard(
+          title: "Tile settings",
+          content: makeFilesTileSettingsContent(node: node)
+        ),
+      ],
+      theme: theme,
+      relativeTo: view,
+      event: event
+    )
+  }
+
+  private func makeFilesConfigurationContent(
+    nodeID: CanvasNodeID,
+    configuration: FilesTileConfiguration
+  ) -> NSView {
+    let container = NSView()
+
+    let caption = NSTextField(labelWithString: "Root subdirectory")
+    caption.font = .systemFont(ofSize: 12, weight: .medium)
+    caption.textColor = theme.colors.grayText
+
+    let field = MosaicTextField(frame: .zero)
+    field.theme = theme
+    field.placeholder = "src/lib"
+    field.text = configuration.rootSubdirectory
+
+    let helper = NSTextField(
+      wrappingLabelWithString: configuration.rootPath.map {
+        "Relative to this tile's pinned folder (\(($0 as NSString).lastPathComponent)). "
+          + "Leave empty to use the folder itself."
+      }
+        ?? "Relative to the workspace or room directory. "
+        + "Leave empty to use that directory itself."
+    )
+    helper.font = .systemFont(ofSize: 11, weight: .regular)
+    helper.textColor = theme.colors.tertiaryText
+
+    let submit: (String) -> Void = { [weak self] subdirectory in
+      guard let self else { return }
+      var next = FilesTileConfiguration.parse(
+        content: self.store.nodes[id: nodeID]?.content ?? ""
+      )
+      next.rootSubdirectory = subdirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+      // The old selection is somewhere the new root may not reach.
+      next.selectedPath = nil
+      self.onFilesConfigurationSubmitted?(nodeID, next)
+      MosaicCardStack.dismiss()
+    }
+
+    let clear = MosaicButton(title: "Clear", style: .secondary)
+    clear.theme = theme
+    clear.onActivate = { submit("") }
+
+    let apply = MosaicButton(title: "Apply", style: .primary)
+    apply.theme = theme
+    apply.onActivate = { [weak field] in submit(field?.text ?? "") }
+    field.onCommit = { submit($0) }
+
+    let buttons = NSStackView(views: [clear, NSView(), apply])
+    buttons.orientation = .horizontal
+    buttons.distribution = .fill
+    (buttons.views[1]).setContentHuggingPriority(.init(1), for: .horizontal)
+
+    let column = NSStackView(views: [caption, field, helper, buttons])
+    column.orientation = .vertical
+    column.alignment = .leading
+    column.spacing = 6
+    column.setCustomSpacing(10, after: helper)
+    for view in [field, helper, buttons] {
+      view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+    }
+
+    container.addSubview(column)
+    column.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      column.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      column.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      column.topAnchor.constraint(equalTo: container.topAnchor),
+      column.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+    return container
+  }
+
+  private func makeFilesTileSettingsContent(node: CanvasNode) -> NSView {
+    let id = node.id
+    let container = NSView()
+
+    let caption = NSTextField(labelWithString: "Camera shortcut")
+    caption.font = .systemFont(ofSize: 12, weight: .medium)
+    caption.textColor = theme.colors.grayText
+
+    let description = NSTextField(
+      wrappingLabelWithString: "Jump to this tile with a key chord."
+    )
+    description.font = .systemFont(ofSize: 11, weight: .regular)
+    description.textColor = theme.colors.tertiaryText
+
+    let usedByOthers = Set(
+      store.nodes.compactMap { $0.id == id ? nil : $0.shortcutDigit }
+    )
+    let shortcut: MosaicButton
+    if let digit = node.shortcutDigit {
+      shortcut = MosaicButton(title: "Remove ⌘\(digit)", style: .destructive)
+      shortcut.onActivate = { [weak self] in
+        self?.store.send(.setTileShortcut(id, digit: nil))
+        MosaicCardStack.dismiss()
+      }
+    } else if let free = CanvasNode.shortcutDigits.first(where: { !usedByOthers.contains($0) }) {
+      shortcut = MosaicButton(title: "Add ⌘\(free)", style: .secondary)
+      shortcut.onActivate = { [weak self] in
+        self?.store.send(.setTileShortcut(id, digit: free))
+        MosaicCardStack.dismiss()
+      }
+    } else {
+      shortcut = MosaicButton(title: "All shortcuts in use", style: .secondary)
+    }
+    shortcut.theme = theme
+
+    let rename = MosaicButton(title: "Rename tile…", style: .secondary)
+    rename.theme = theme
+    rename.onActivate = { [weak self] in
+      MosaicCardStack.dismiss()
+      self?.onRenameTile?(id)
+    }
+
+    let openSpace = MosaicButton(title: "Move to open space", style: .secondary)
+    openSpace.theme = theme
+    openSpace.onActivate = { [weak self] in
+      MosaicCardStack.dismiss()
+      self?.performMoveToOpenSpace(.nodes([id]))
+    }
+
+    let column = NSStackView(views: [caption, description, shortcut, rename, openSpace])
+    column.orientation = .vertical
+    column.alignment = .leading
+    column.spacing = 6
+    column.setCustomSpacing(10, after: description)
+
+    container.addSubview(column)
+    column.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      column.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      column.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      column.topAnchor.constraint(equalTo: container.topAnchor),
+      column.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+    return container
   }
 
   /// The title strip's layout button: straight to the picker, no create menu
@@ -980,6 +1286,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let webOpenExternallyItemID = "mosaic.web.open-externally"
   static let cloneRightItemID = "mosaic.clone.right"
   static let cloneBottomItemID = "mosaic.clone.bottom"
+  static let renameTileItemID = "mosaic.tile.rename"
+  static let openSpaceTileItemID = "mosaic.tile.open-space"
+  static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"
   static let agentMenuID = "mosaic.agent"
   static let agentPrefix = "mosaic.agent."
   /// Region the open context menu belongs to, so a layout pick knows its target.

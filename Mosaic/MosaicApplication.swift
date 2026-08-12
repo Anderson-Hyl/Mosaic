@@ -98,6 +98,14 @@ enum MosaicApplication {
     )
     toggleMaximize.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(toggleMaximize)
+    viewMenu.addItem(.separator())
+    let moveToOpenSpace = NSMenuItem(
+      title: "Move to Open Space",
+      action: #selector(MosaicRootViewController.mosaicMoveToOpenSpace(_:)),
+      keyEquivalent: "e"
+    )
+    moveToOpenSpace.keyEquivalentModifierMask = [.command, .shift]
+    viewMenu.addItem(moveToOpenSpace)
     let viewItem = NSMenuItem()
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)

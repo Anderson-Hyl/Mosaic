@@ -32,6 +32,12 @@ public final class InfiniteCanvasNSView: NSView {
     (contentFactory as? DefaultCanvasNodeContentFactory)?.webSessions
       ?? WebSessionStore()
   }
+
+  /// The expansion store backing files tiles, if the factory provides one.
+  public var filesSessions: FilesSessionStore {
+    (contentFactory as? DefaultCanvasNodeContentFactory)?.filesSessions
+      ?? FilesSessionStore()
+  }
   public var theme: MosaicTheme = .standard {
     didSet {
       applyThemeColors()
@@ -343,6 +349,22 @@ public final class InfiniteCanvasNSView: NSView {
     }
     factory.onNoteEndEditing = { [weak self] _ in
       self?.endEditing()
+    }
+    factory.onStickyColorChange = { [weak self] id, color in
+      guard let self else { return }
+      // Same echo as note text: the swatch already shows the new color, and a
+      // re-render must not flash the old one back while the store round-trips.
+      if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
+        self.snapshot.nodes[index].stickyColor = color
+      }
+      self.callbacks.stickyColorChanged(id, color)
+    }
+    factory.onFilesStateChange = { [weak self] id, content in
+      guard let self else { return }
+      if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
+        self.snapshot.nodes[index].content = content
+      }
+      self.callbacks.nodeContentChanged(id, content)
     }
     // A terminal opens in the folder of whichever region it sits inside; a free
     // tile gets no folder and falls back to the store's default.

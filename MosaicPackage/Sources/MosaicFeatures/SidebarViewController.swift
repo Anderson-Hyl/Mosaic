@@ -1,12 +1,13 @@
 import AppKit
 import ComposableArchitecture
+import IdentifiedCollections
 import MosaicComponents
 import MosaicCore
 import MosaicPersistence
 
-/// Room → Workspace tree.
+/// Room → Workspace (+ free-tile) tree.
 ///
-/// Tiles are not listed; each workspace carries a count on the right instead.
+/// Workspace tiles are counted on the workspace row; free tiles each get a row.
 @MainActor
 public final class SidebarViewController: NSViewController {
   private let store: StoreOf<AppFeature>
@@ -144,10 +145,46 @@ public final class SidebarViewController: NSViewController {
     observe { [weak self] in
       guard let self else { return }
       self.outlineView.items = Self.outlineItems(for: self.store.outlineWithLiveCounts)
-      self.outlineView.selectedItemID = self.store.activeWorkspaceID.flatMap { workspaceID in
-        self.store.roomID.map { SidebarID.workspace(roomID: $0, workspaceID: workspaceID) }
-      }
+      self.outlineView.selectedItemID = Self.selectedItemID(
+        roomID: self.store.roomID,
+        activeWorkspaceID: self.store.activeWorkspaceID,
+        freeTileID: Self.freeTileHighlightID(
+          nodes: self.store.canvas.nodes,
+          workspaces: self.store.canvas.workspaces,
+          focusedNodeID: self.store.canvas.focusedNodeID,
+          selection: self.store.canvas.selection
+        )
+      )
     }
+  }
+
+  /// Sidebar highlight: a free tile wins when it is the focused (or sole
+  /// selected) tile; otherwise the active workspace row.
+  static func selectedItemID(
+    roomID: UUID?,
+    activeWorkspaceID: UUID?,
+    freeTileID: UUID?
+  ) -> String? {
+    if let roomID, let freeTileID {
+      return SidebarID.tile(roomID: roomID, tileID: freeTileID)
+    }
+    if let roomID, let activeWorkspaceID {
+      return SidebarID.workspace(roomID: roomID, workspaceID: activeWorkspaceID)
+    }
+    return nil
+  }
+
+  /// Which free tile, if any, should light up in the sidebar.
+  static func freeTileHighlightID(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    focusedNodeID: CanvasNodeID?,
+    selection: Set<CanvasNodeID>
+  ) -> UUID? {
+    let candidate = focusedNodeID ?? (selection.count == 1 ? selection.first : nil)
+    guard let candidate, let node = nodes[id: candidate] else { return nil }
+    guard workspaces.region(containing: node.frame) == nil else { return nil }
+    return node.id.rawValue
   }
 
   public func apply(theme: MosaicTheme) {
@@ -209,18 +246,23 @@ public final class SidebarViewController: NSViewController {
   static func tileSymbol(for kind: CanvasNodeKind) -> String {
     switch kind {
     case .note: "note.text"
+    case .sticky: "note"
     case .terminal: "terminal"
     case .web: "globe"
     case .agent: "cpu"
     case .windowStream: "macwindow.on.rectangle"
     case .image: "photo"
     case .code: "curlybraces"
+    case .files: "folder"
     case .placeholder: "rectangle.dashed"
     }
   }
 
   private func presentContextMenu(for id: String?, event: NSEvent) {
-    let entries = Self.contextMenuEntries(for: id)
+    let tileKind = id.flatMap(SidebarID.tile(from:)).flatMap {
+      store.canvas.nodes[id: CanvasNodeID(rawValue: $0.tileID)]?.kind
+    }
+    let entries = Self.contextMenuEntries(for: id, tileKind: tileKind)
     let roomID = id.flatMap(SidebarID.roomID(from:))
     let isRoomRow = id.flatMap(SidebarID.pureRoomID(from:)) != nil
 
@@ -250,6 +292,10 @@ public final class SidebarViewController: NSViewController {
           if let workspace = id.flatMap(SidebarID.workspace(from:)) {
             self.store.send(.closeWorkspaceTapped(workspaceID: workspace.workspaceID))
           }
+        case "rename-tile":
+          if let tile = id.flatMap(SidebarID.tile(from:)) {
+            self.store.send(.renameTileTapped(CanvasNodeID(rawValue: tile.tileID)))
+          }
         case "delete-tile":
           if let tile = id.flatMap(SidebarID.tile(from:)) {
             self.requestDeleteTile(CanvasNodeID(rawValue: tile.tileID))
@@ -262,8 +308,12 @@ public final class SidebarViewController: NSViewController {
   }
 
   /// Sidebar context menu: always offers New Room; room / workspace / free-tile
-  /// rows get the actions that apply to that row.
-  static func contextMenuEntries(for id: String?) -> [MosaicContextMenuEntry] {
+  /// rows get the actions that apply to that row. `tileKind` is resolved by
+  /// the caller for tile rows — a note self-titles, so it gets no rename.
+  static func contextMenuEntries(
+    for id: String?,
+    tileKind: CanvasNodeKind? = nil
+  ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
     ]
@@ -316,6 +366,17 @@ public final class SidebarViewController: NSViewController {
       )
     } else if SidebarID.tile(from: id) != nil {
       entries.append(.separator)
+      if tileKind?.isSelfTitling != true {
+        entries.append(
+          .item(
+            MosaicContextMenuItem(
+              id: "rename-tile",
+              title: "Rename Tile…",
+              systemImage: "pencil"
+            )
+          )
+        )
+      }
       entries.append(
         .item(
           MosaicContextMenuItem(

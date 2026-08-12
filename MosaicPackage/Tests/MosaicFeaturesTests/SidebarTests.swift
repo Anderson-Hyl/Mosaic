@@ -119,7 +119,99 @@ struct SidebarTests {
     #expect(live.workspaces.first?.tileCount == 2)
     #expect(
       live.freeTiles.map(\.title) == ["Scratch", "Far tile"],
-      "the live outline lists the free tiles themselves, in canvas order"
+      "the live outline lists the free tiles themselves, in stable creation order"
+    )
+  }
+
+  /// Raising a free tile (canvas draw order) must not reshuffle sidebar rows.
+  @Test
+  func raisingAFreeTileDoesNotReorderSidebarRows() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let before = try #require(store.state.outlineWithLiveCounts.first).freeTiles.map(\.id)
+    #expect(before.count == 2)
+
+    let firstFree = try #require(before.first)
+    let rest = store.state.canvas.nodes.map(\.id).filter { $0.rawValue != firstFree }
+    await store.send(.canvas(.nodesReordered(rest + [CanvasNodeID(rawValue: firstFree)])))
+
+    let after = try #require(store.state.outlineWithLiveCounts.first).freeTiles.map(\.id)
+    #expect(after == before, "sidebar free-tile order is independent of z-order")
+  }
+
+  @Test
+  func selectedItemIDPrefersAFreeTileOverTheActiveWorkspace() {
+    let roomID = UUID(50)
+    let workspaceID = UUID(51)
+    let tileID = UUID(52)
+    #expect(
+      SidebarViewController.selectedItemID(
+        roomID: roomID,
+        activeWorkspaceID: workspaceID,
+        freeTileID: tileID
+      ) == SidebarID.tile(roomID: roomID, tileID: tileID)
+    )
+    #expect(
+      SidebarViewController.selectedItemID(
+        roomID: roomID,
+        activeWorkspaceID: workspaceID,
+        freeTileID: nil
+      ) == SidebarID.workspace(roomID: roomID, workspaceID: workspaceID)
+    )
+    #expect(
+      SidebarViewController.selectedItemID(
+        roomID: roomID,
+        activeWorkspaceID: nil,
+        freeTileID: nil
+      ) == nil
+    )
+  }
+
+  @Test
+  func freeTileHighlightIgnoresTilesInsideAWorkspace() {
+    let freeID = CanvasNodeID(rawValue: UUID(60))
+    let insideID = CanvasNodeID(rawValue: UUID(61))
+    let region = CanvasWorkspaceRegion(
+      id: UUID(62),
+      name: "Area",
+      frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
+    )
+    let nodes: IdentifiedArrayOf<CanvasNode> = [
+      CanvasNode(
+        id: freeID,
+        kind: .note,
+        title: "Free",
+        frame: CanvasRect(x: 500, y: 0, width: 120, height: 80)
+      ),
+      CanvasNode(
+        id: insideID,
+        kind: .note,
+        title: "Inside",
+        frame: CanvasRect(x: 40, y: 40, width: 120, height: 80)
+      ),
+    ]
+
+    #expect(
+      SidebarViewController.freeTileHighlightID(
+        nodes: nodes,
+        workspaces: [region],
+        focusedNodeID: freeID,
+        selection: [freeID]
+      ) == freeID.rawValue
+    )
+    #expect(
+      SidebarViewController.freeTileHighlightID(
+        nodes: nodes,
+        workspaces: [region],
+        focusedNodeID: insideID,
+        selection: [insideID]
+      ) == nil,
+      "workspace members are not listed as free tiles"
     )
   }
 

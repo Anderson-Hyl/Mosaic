@@ -141,6 +141,12 @@ public struct CanvasFeature {
     /// the view center when provided so a selection stays framed. No-op while
     /// a maximize presentation is up (there is no camera to move).
     case zoomBy(factor: Double, subject: CanvasRect?)
+    /// Carries a tile block or a workspace to the nearest open ground — the
+    /// declutter move. One action, not a forward to `nodesMoved` +
+    /// `regionsChanged`, so one ⌘Z restores everything it moved.
+    case moveToOpenSpace(OpenSpaceTarget)
+    /// A swatch on a sticky tile was clicked.
+    case stickyColorChanged(CanvasNodeID, StickyColor)
   }
 
   @Dependency(\.uuid) var uuid
@@ -184,17 +190,117 @@ public struct CanvasFeature {
     return region.layout.slot(forDropAt: frame, in: region.frame, occupied: occupied) ?? frame
   }
 
+  /// First spot near `center` where a frame of `size` overlaps nothing,
+  /// searched outward in a square spiral. Regions, agent-created tiles and
+  /// the declutter move place through the same search: new work must never
+  /// bury existing work.
+  static func freeFrame(
+    size: CanvasSize,
+    near center: CanvasPoint,
+    avoiding occupied: [CanvasRect],
+    margin: Double = 40
+  ) -> CanvasRect {
+    func candidate(centeredOn point: CanvasPoint) -> CanvasRect {
+      CanvasRect(
+        x: point.x - size.width / 2,
+        y: point.y - size.height / 2,
+        width: size.width,
+        height: size.height
+      )
+    }
+    let step = size.width + margin
+    let verticalStep = size.height + margin
+    // Ring 0 is the viewport centre itself, so an empty canvas behaves as before.
+    for ring in 0..<12 {
+      for dy in -ring...ring {
+        for dx in -ring...ring where abs(dx) == ring || abs(dy) == ring || ring == 0 {
+          let frame = candidate(
+            centeredOn: CanvasPoint(
+              x: center.x + Double(dx) * step,
+              y: center.y + Double(dy) * verticalStep
+            )
+          )
+          let padded = frame.expanded(by: margin / 2)
+          if !occupied.contains(where: { $0.intersects(padded) }) {
+            return frame
+          }
+        }
+      }
+    }
+    return candidate(centeredOn: center)
+  }
+
+  /// Clearance kept around a relocated subject, per side.
+  static let openSpaceMargin: Double = 40
+
+  /// The move that carries `target` to the nearest open ground, or nil when
+  /// there is nothing to do — the subject already sits clear, or the spiral
+  /// found no clear ground within its reach.
+  ///
+  /// A tile block lands outside every workspace: membership is geometric, so
+  /// settling into a region would quietly re-home the tiles instead of
+  /// decluttering them.
+  static func openSpaceRelocation(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    target: OpenSpaceTarget
+  ) -> OpenSpaceRelocation? {
+    let movingIDs: Set<CanvasNodeID>
+    let subject: CanvasRect
+    var regionID: UUID?
+    switch target {
+    case let .nodes(ids):
+      let moving = nodes.filter { ids.contains($0.id) }
+      guard let first = moving.first else { return nil }
+      movingIDs = Set(moving.map(\.id))
+      subject = moving.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+    case let .region(id):
+      guard let region = workspaces.first(where: { $0.id == id }),
+        region.frame.width > 0, region.frame.height > 0
+      else { return nil }
+      regionID = id
+      movingIDs = Set(nodes.filter { region.contains($0.frame) }.map(\.id))
+      subject = region.frame
+    }
+    let occupied =
+      nodes.filter { !movingIDs.contains($0.id) }.map(\.frame)
+      + workspaces
+        .filter { $0.id != regionID && $0.frame.width > 0 && $0.frame.height > 0 }
+        .map(\.frame)
+    let destination = Self.freeFrame(
+      size: subject.size,
+      near: subject.center,
+      avoiding: occupied,
+      margin: openSpaceMargin
+    )
+    guard destination != subject else { return nil }
+    let delta = CanvasPoint(
+      x: destination.minX - subject.minX,
+      y: destination.minY - subject.minY
+    )
+    return OpenSpaceRelocation(
+      oldBounds: subject,
+      newBounds: destination,
+      nodeUpdates: nodes
+        .filter { movingIDs.contains($0.id) }
+        .map { CanvasNodeFrameUpdate(id: $0.id, frame: $0.frame.offset(by: delta)) },
+      regionID: regionID,
+      regionFrame: regionID != nil ? destination : nil
+    )
+  }
+
   /// A note names itself from its first line, the way a written note is
   /// referred to by its opening words. Nothing else can name it — there is no
-  /// rename — so this is not overwriting anyone's choice, and it is what keeps
-  /// the sidebar and the thumbnail tier from reading as a stack of `Note`.
-  static func noteTitle(for content: String) -> String {
+  /// rename for self-titling kinds — so this is not overwriting anyone's
+  /// choice, and it is what keeps the sidebar and the thumbnail tier from
+  /// reading as a stack of `Note`. Stickies follow the same rule.
+  static func noteTitle(for content: String, kind: CanvasNodeKind = .note) -> String {
     let line =
       content
       .split(whereSeparator: \.isNewline)
       .first?
       .trimmingCharacters(in: .whitespaces) ?? ""
-    guard !line.isEmpty else { return defaultTitle(for: .note) }
+    guard !line.isEmpty else { return defaultTitle(for: kind) }
     guard line.count > noteTitleLimit else { return line }
     return line.prefix(noteTitleLimit).trimmingCharacters(in: .whitespaces) + "…"
   }
@@ -342,8 +448,8 @@ public struct CanvasFeature {
       case let .nodeContentChanged(id, content):
         guard state.nodes[id: id]?.content != content else { return .none }
         state.nodes[id: id]?.content = content
-        if state.nodes[id: id]?.kind == .note {
-          state.nodes[id: id]?.title = Self.noteTitle(for: content)
+        if let kind = state.nodes[id: id]?.kind, kind.isSelfTitling {
+          state.nodes[id: id]?.title = Self.noteTitle(for: content, kind: kind)
         }
         return .none
 
@@ -364,7 +470,8 @@ public struct CanvasFeature {
           kind: kind,
           title: agent?.title ?? defaultTitle(for: kind),
           frame: frame,
-          content: agent?.rawValue ?? ""
+          content: agent?.rawValue ?? "",
+          stickyColor: kind == .sticky ? .standard : nil
         )
         state.nodes.append(node)
         state.selection = [id]
@@ -400,7 +507,7 @@ public struct CanvasFeature {
           let id = CanvasNodeID(rawValue: uuid())
           let cascade = Double(index) * Self.multiDropCascade
           let frame = Self.placementFrame(
-            size: file.tileSize(),
+            size: file.kind == .files ? defaultSize(for: .files) : file.tileSize(),
             center: CanvasPoint(x: point.x + cascade, y: point.y + cascade),
             nodes: state.nodes,
             workspaces: state.workspaces,
@@ -414,7 +521,11 @@ public struct CanvasFeature {
               kind: file.kind,
               title: file.title,
               frame: frame,
-              content: file.path
+              // A dropped folder browses itself wherever the room points, so
+              // the tile pins the absolute path rather than referencing it.
+              content: file.kind == .files
+                ? FilesTileConfiguration(rootPath: file.path).contentValue
+                : file.path
             )
           )
         }
@@ -481,6 +592,33 @@ public struct CanvasFeature {
         )
         return .none
 
+      case let .moveToOpenSpace(target):
+        guard
+          let relocation = Self.openSpaceRelocation(
+            nodes: state.nodes,
+            workspaces: state.workspaces,
+            target: target
+          )
+        else { return .none }
+        for update in relocation.nodeUpdates {
+          state.nodes[id: update.id]?.frame = update.frame
+        }
+        if let regionID = relocation.regionID,
+          let frame = relocation.regionFrame,
+          let index = state.workspaces.firstIndex(where: { $0.id == regionID })
+        {
+          state.workspaces[index].frame = frame
+        }
+        if case .nodes = target {
+          state.selection = Set(relocation.nodeUpdates.map(\.id))
+        }
+        return .none
+
+      case let .stickyColorChanged(id, color):
+        guard state.nodes[id: id]?.kind == .sticky else { return .none }
+        state.nodes[id: id]?.stickyColor = color
+        return .none
+
       case let .shortcutTriggered(digit):
         guard let node = state.nodes.first(where: { $0.shortcutDigit == digit }) else {
           return .none
@@ -543,6 +681,24 @@ public enum TileCloneEdge: Equatable, Sendable {
   case bottom
 }
 
+/// What "move to open space" is asked to carry: a set of tiles moving as one
+/// block, or a workspace region with everything it holds.
+public enum OpenSpaceTarget: Equatable, Sendable {
+  case nodes(Set<CanvasNodeID>)
+  case region(UUID)
+}
+
+/// A computed declutter move: where the subject sits now, where it lands, and
+/// every frame that changes on the way. The view layer frames its camera from
+/// the bounds; the reducer applies the updates.
+struct OpenSpaceRelocation: Equatable {
+  var oldBounds: CanvasRect
+  var newBounds: CanvasRect
+  var nodeUpdates: [CanvasNodeFrameUpdate]
+  var regionID: UUID?
+  var regionFrame: CanvasRect?
+}
+
 extension CanvasFeature {
   /// Gap between a tile and its clone, in world units.
   static let cloneGap: Double = 16
@@ -553,11 +709,13 @@ extension CanvasFeature {
 func defaultTitle(for kind: CanvasNodeKind) -> String {
   switch kind {
   case .note: "Note"
+  case .sticky: "Sticky"
   case .terminal: "Terminal"
   case .web: "Web"
   case .agent: "Agent"
   case .image: "Image"
   case .code: "Code"
+  case .files: "Files"
   case .windowStream: "Window"
   case .placeholder: "Tile"
   }
@@ -567,6 +725,9 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   switch kind {
   case .note:
     CanvasSize(width: 240, height: 160)
+  case .sticky:
+    // Wider than a note, like the physical thing it imitates.
+    CanvasSize(width: 260, height: 180)
   case .terminal:
     CanvasSize(width: 320, height: 200)
   case .agent:
@@ -579,6 +740,9 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     CanvasSize(width: 320, height: 240)
   case .code:
     CanvasSize(width: 420, height: 320)
+  case .files:
+    // Two panes side by side: a tree narrower than this stops being a tree.
+    CanvasSize(width: 560, height: 380)
   case .windowStream:
     // Wider than the other kinds: it shows somebody else's window, and most
     // windows are landscape. A 16:10-ish tile letterboxes the least.

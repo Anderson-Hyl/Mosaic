@@ -127,6 +127,7 @@ struct TileShortcutTests {
   @Test
   func settingsMenuOffersTheNextFreeDigit() throws {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
       currentDigit: nil,
       usedDigits: [1, 2, 4]
     )
@@ -142,6 +143,7 @@ struct TileShortcutTests {
   @Test
   func settingsMenuOffersRemovalWhenAssigned() throws {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
       currentDigit: 7,
       usedDigits: []
     )
@@ -157,6 +159,7 @@ struct TileShortcutTests {
   @Test
   func settingsMenuDisablesWhenAllDigitsAreTaken() throws {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
       currentDigit: nil,
       usedDigits: Set(1...9)
     )
@@ -169,6 +172,7 @@ struct TileShortcutTests {
   @Test
   func settingsMenuOffersCloneDirections() {
     let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
       currentDigit: nil,
       usedDigits: []
     ).compactMap(\.item?.id)

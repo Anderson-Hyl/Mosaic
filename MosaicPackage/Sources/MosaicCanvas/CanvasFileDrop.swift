@@ -64,9 +64,16 @@ public enum CanvasFileDrop {
     return ((objects as? [URL]) ?? []).filter { kind(of: $0) != nil }
   }
 
-  /// What a file becomes. Images first: an SVG is both text and an image, and
-  /// it is worth more as a picture.
+  /// What a file becomes. Directories first — they have no useful UTType from
+  /// their (usually absent) extension — then images: an SVG is both text and
+  /// an image, and it is worth more as a picture.
   static func kind(of url: URL) -> CanvasNodeKind? {
+    var isDirectory: ObjCBool = false
+    if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    {
+      return .files
+    }
     guard let type = UTType(filenameExtension: url.pathExtension) else { return nil }
     if type.conforms(to: .image) { return .image }
     if type.conforms(to: .text) || type.conforms(to: .sourceCode) || type.conforms(to: .script) {
@@ -87,6 +94,8 @@ public enum CanvasFileDrop {
     case .code:
       // The extension stays in a code tile's title: `.swift` is information.
       return .code(path: url.path, title: url.lastPathComponent)
+    case .files:
+      return DroppedFile(path: url.path, title: url.lastPathComponent, kind: .files)
     default:
       return nil
     }

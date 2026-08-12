@@ -11,6 +11,7 @@ import MosaicCore
 final class ImageNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
+  var onRequestSettings: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -22,6 +23,10 @@ final class ImageNodeView: NSView {
   private let titleLabel = NSTextField(labelWithString: "")
   private let statusLabel = NSTextField(labelWithString: "")
   private let imageView = NSImageView()
+  private let settingsButton = TileTitleBarButton(
+    systemImage: "gearshape",
+    accessibilityLabel: "Tile Settings"
+  )
   private let maximizeButton = TileTitleBarButton(
     systemImage: "arrow.up.left.and.arrow.down.right",
     accessibilityLabel: "Maximize"
@@ -74,10 +79,13 @@ final class ImageNodeView: NSView {
     imageView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(imageView)
 
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
+    settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
@@ -85,7 +93,7 @@ final class ImageNodeView: NSView {
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: maximizeButton.leadingAnchor,
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
         constant: -4
       ),
 
@@ -103,8 +111,11 @@ final class ImageNodeView: NSView {
 
       maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [maximizeButton, closeButton].flatMap { button in
+    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
       [
         button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
         button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
@@ -139,12 +150,14 @@ final class ImageNodeView: NSView {
 
     titleLabel.stringValue = node.title
     titleLabel.isHidden = tier == .thumbnail
+    settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
     let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
     for constraint in titleBarButtonSizeConstraints {
       constraint.constant = buttonSize
     }
+    settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
     maximizeButton.setSystemImage(
@@ -180,7 +193,9 @@ final class ImageNodeView: NSView {
   /// does the image: there is nothing inside to interact with.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if maximizeButton.frame.contains(local) || closeButton.frame.contains(local) {
+    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+      || closeButton.frame.contains(local)
+    {
       return super.hitTest(point)
     }
     return nil
@@ -203,6 +218,7 @@ final class ImageNodeView: NSView {
     }
     titleLabel.textColor = theme.colors.text
     statusLabel.textColor = theme.colors.grayText
+    settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
   }

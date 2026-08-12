@@ -10,6 +10,7 @@ final class CanvasNodeHostView: NSView {
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
+  private var isHovered = false
 
   init(node: CanvasNode, tier: NodeRenderTier, contentFactory: CanvasNodeContentFactory) {
     self.nodeID = node.id
@@ -22,6 +23,16 @@ final class CanvasNodeHostView: NSView {
     scaleView.autoresizingMask = []
     scaleView.wantsLayer = true
     addSubview(scaleView)
+    // Host-level hover: content views often return nil from hitTest so the
+    // canvas owns the click, but stickies still need hover for their swatches.
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
     update(node: node, tier: tier, isSelected: false, zoom: 1)
   }
 
@@ -66,6 +77,21 @@ final class CanvasNodeHostView: NSView {
     layer?.shadowRadius = isSelected ? 10 : 4
     layer?.shadowOffset = CGSize(width: 0, height: -1)
     layer?.shadowColor = NSColor.black.cgColor
+    pushHoverToContent()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    pushHoverToContent()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    pushHoverToContent()
+  }
+
+  private func pushHoverToContent() {
+    (contentView as? StickyNodeView)?.setHovered(isHovered)
   }
 
   override func layout() {

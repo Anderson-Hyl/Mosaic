@@ -16,6 +16,11 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var selection: Set<CanvasNodeID> = []
   public var onNoteContentChange: ((CanvasNodeID, String) -> Void)?
   public var onNoteEndEditing: ((CanvasNodeID) -> Void)?
+  /// A swatch on a sticky tile was clicked.
+  public var onStickyColorChange: ((CanvasNodeID, StickyColor) -> Void)?
+  /// A files tile rewrote its configuration (selected a file). Content JSON,
+  /// on the same debounced path a note's typing takes.
+  public var onFilesStateChange: ((CanvasNodeID, String) -> Void)?
   /// Folder a terminal on this node should open in, derived from whichever
   /// workspace region contains it. Nil for a free tile.
   public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
@@ -44,17 +49,21 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// Web pages for web tiles. Same lifetime rule as terminals: the page holds
   /// scroll position and form state only Mosaic has.
   public let webSessions: WebSessionStore
+  /// Expansion state for files tiles, which must survive a canvas rebuild.
+  public let filesSessions: FilesSessionStore
 
   public init(
     theme: MosaicTheme = .standard,
     terminalSessions: TerminalSessionStore = TerminalSessionStore(),
     windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
-    webSessions: WebSessionStore = WebSessionStore()
+    webSessions: WebSessionStore = WebSessionStore(),
+    filesSessions: FilesSessionStore = FilesSessionStore()
   ) {
     self.theme = theme
     self.terminalSessions = terminalSessions
     self.windowStreams = windowStreams
     self.webSessions = webSessions
+    self.filesSessions = filesSessions
   }
 
   public func makeContentView(for node: CanvasNode, tier: NodeRenderTier) -> NSView {
@@ -69,6 +78,48 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onCopied = { [weak self] in
         self?.onCopiedToPasteboard?()
+      }
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      return view
+    case .sticky:
+      let view = StickyNodeView(node: node, tier: tier, theme: theme)
+      view.onContentChange = { [weak self] id, content in
+        self?.onNoteContentChange?(id, content)
+      }
+      view.onEndEditing = { [weak self] id in
+        self?.onNoteEndEditing?(id)
+      }
+      view.onColorChange = { [weak self] id, color in
+        self?.onStickyColorChange?(id, color)
+      }
+      view.onCopied = { [weak self] in
+        self?.onCopiedToPasteboard?()
+      }
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      return view
+    case .files:
+      let view = FilesNodeView(node: node, tier: tier, theme: theme, sessions: filesSessions)
+      view.workingDirectory = { [weak self] id in
+        self?.workingDirectoryForNode?(id)
+      }
+      view.onStateChange = { [weak self] id, content in
+        self?.onFilesStateChange?(id, content)
       }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
@@ -108,6 +159,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onRequestClose = { [weak self] in
         self?.onNodeCloseRequested?(node.id)
       }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
       view.onCopied = { [weak self] in
         self?.onCopiedToPasteboard?()
       }
@@ -119,6 +173,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onRequestClose = { [weak self] in
         self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
       }
       return view
     case .windowStream:
@@ -184,6 +241,26 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       )
       return
     }
+    if let sticky = view as? StickyNodeView {
+      sticky.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let files = view as? FilesNodeView {
+      files.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
     if let terminal = view as? TerminalNodeView {
       terminal.apply(
         node: node,
@@ -241,6 +318,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// Hands the keyboard to a focused tile — caret for notes, shell for terminals.
   public func beginEditing(_ view: NSView) {
     (view as? NoteNodeView)?.beginEditing()
+    (view as? StickyNodeView)?.beginEditing()
     (view as? TerminalNodeView)?.beginEditing()
     (view as? WebNodeView)?.beginEditing()
   }

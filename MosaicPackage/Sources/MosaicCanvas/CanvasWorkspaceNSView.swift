@@ -68,18 +68,25 @@ public final class CanvasWorkspaceNSView: NSView {
     canvasView.webSessions
   }
 
+  /// Injected from above so a files tile's expansion outlives a canvas rebuild.
+  public var filesSessions: FilesSessionStore {
+    canvasView.filesSessions
+  }
+
   public convenience init(
     frame frameRect: NSRect,
     terminalSessions: TerminalSessionStore,
     windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
-    webSessions: WebSessionStore = WebSessionStore()
+    webSessions: WebSessionStore = WebSessionStore(),
+    filesSessions: FilesSessionStore = FilesSessionStore()
   ) {
     self.init(frame: frameRect)
     canvasView.contentFactory = DefaultCanvasNodeContentFactory(
       theme: theme,
       terminalSessions: terminalSessions,
       windowStreams: windowStreams,
-      webSessions: webSessions
+      webSessions: webSessions,
+      filesSessions: filesSessions
     )
   }
 

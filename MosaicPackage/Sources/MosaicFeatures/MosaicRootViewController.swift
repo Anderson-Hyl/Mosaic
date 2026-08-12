@@ -13,6 +13,7 @@ public final class MosaicRootViewController: NSViewController {
   private var canvasController: CanvasWorkspaceViewController?
   private var workspaceEditor: WorkspaceEditorViewController?
   private var workspaceRenameEditor: WorkspaceRenameViewController?
+  private var tileRenameEditor: TileRenameViewController?
   private var workspaceDeleteConfirm: WorkspaceDeleteViewController?
   private var roomEditor: RoomEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
@@ -38,6 +39,8 @@ public final class MosaicRootViewController: NSViewController {
   /// Web pages, owned here so a canvas rebuild does not drop scroll position,
   /// form text, or a half-finished login.
   private let webSessions = WebSessionStore()
+  /// Files-tile expansion state, owned here for the same reason.
+  private let filesSessions = FilesSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -84,6 +87,7 @@ public final class MosaicRootViewController: NSViewController {
       // The room's folder is the fallback for tiles outside every region; a
       // tile inside one overrides it per session.
       self.terminalSessions.useWorkingDirectory(self.store.roomDirectory)
+      self.filesSessions.defaultDirectory = self.store.roomDirectory
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
@@ -175,8 +179,23 @@ public final class MosaicRootViewController: NSViewController {
       performKeyboardZoom(factor: 1 / CanvasFeature.keyboardZoomFactor)
     case .toggleMaximize:
       toggleMaximizeFromKeyboard()
+    case .moveToOpenSpace:
+      performMoveToOpenSpaceFromKeyboard()
     }
     return true
+  }
+
+  /// ⇧⌘E: carry the selected tiles — or, with nothing selected, the active
+  /// workspace — to the nearest open ground, with the declutter choreography.
+  private func performMoveToOpenSpaceFromKeyboard() {
+    guard !store.canvas.isPresentingMaximize else { return }
+    if !store.canvas.selection.isEmpty {
+      canvasController?.performMoveToOpenSpace(.nodes(store.canvas.selection))
+      return
+    }
+    if let regionID = store.activeWorkspaceID {
+      canvasController?.performMoveToOpenSpace(.region(regionID))
+    }
   }
 
   /// Glides the camera via `moveCamera` (same easing as scripted focus). The
@@ -201,9 +220,11 @@ public final class MosaicRootViewController: NSViewController {
     case zoomIn
     case zoomOut
     case toggleMaximize
+    case moveToOpenSpace
   }
 
-  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⇧⌘M (maximize). Nil for anything else.
+  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⇧⌘M (maximize), ⇧⌘E (move to
+  /// open space). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -214,6 +235,9 @@ public final class MosaicRootViewController: NSViewController {
 
     if flags == [.command, .shift], scalar == "m" || scalar == "M" {
       return .toggleMaximize
+    }
+    if flags == [.command, .shift], scalar == "e" || scalar == "E" {
+      return .moveToOpenSpace
     }
     guard flags == .command else { return nil }
     switch scalar {
@@ -271,6 +295,7 @@ public final class MosaicRootViewController: NSViewController {
   private func canvasKeyboardShortcutsAreAvailable() -> Bool {
     guard store.workspaceEditor == nil,
       store.workspaceRename == nil,
+      store.tileRename == nil,
       store.workspaceDelete == nil,
       store.windowPicker == nil,
       store.roomSettings == nil,
@@ -381,13 +406,15 @@ public final class MosaicRootViewController: NSViewController {
       self.terminalSessions.closeSession(for: id)
       self.windowStreams.close(id)
       self.webSessions.close(id)
+      self.filesSessions.close(id)
     }
     let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
       theme: theme,
       terminalSessions: terminalSessions,
       windowStreams: windowStreams,
-      webSessions: webSessions
+      webSessions: webSessions,
+      filesSessions: filesSessions
     )
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
@@ -415,6 +442,14 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onRenameWorkspace = { [weak self] workspaceID in
       self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
+    }
+    canvas.onRenameTile = { [weak self] nodeID in
+      self?.store.send(.renameTileTapped(nodeID))
+    }
+    canvas.onFilesConfigurationSubmitted = { [weak self] nodeID, configuration in
+      self?.store.send(
+        .filesConfigurationSubmitted(nodeID: nodeID, configuration: configuration)
+      )
     }
     canvas.onCloseWorkspace = { [weak self] workspaceID in
       self?.store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
@@ -516,6 +551,24 @@ public final class MosaicRootViewController: NSViewController {
       workspaceRenameEditor = nil
     }
 
+    if let rename = store.tileRename, tileRenameEditor == nil {
+      let editor = TileRenameViewController(
+        theme: MosaicTheme(tint: store.tint),
+        title: rename.title,
+        onSubmit: { [weak self] title in
+          self?.store.send(.tileRenameSubmitted(title: title))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.tileRenameCancelled)
+        }
+      )
+      install(sheet: editor)
+      tileRenameEditor = editor
+    } else if store.tileRename == nil, let editor = tileRenameEditor {
+      dismiss(sheet: editor)
+      tileRenameEditor = nil
+    }
+
     if let target = store.workspaceDelete, workspaceDeleteConfirm == nil {
       let confirm = WorkspaceDeleteViewController(
         theme: MosaicTheme(tint: store.tint),
@@ -538,6 +591,7 @@ public final class MosaicRootViewController: NSViewController {
             self.terminalSessions.closeSessions(for: doomed)
             self.windowStreams.closeSessions(for: doomed)
             self.webSessions.closeSessions(for: doomed)
+            self.filesSessions.closeSessions(for: doomed)
           }
           self.store.send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
         },
@@ -609,6 +663,7 @@ public final class MosaicRootViewController: NSViewController {
           if self.store.roomID == target.roomID {
             self.terminalSessions.closeAll()
             self.webSessions.closeAll()
+            self.filesSessions.closeAll()
           }
           self.store.send(.roomCloseConfirmed)
         },
@@ -770,7 +825,8 @@ public final class MosaicRootViewController: NSViewController {
       // TODO: localize once a String Catalog is in place.
       menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
       return !isSidebarPinned
-    case #selector(mosaicZoomIn(_:)), #selector(mosaicZoomOut(_:)):
+    case #selector(mosaicZoomIn(_:)), #selector(mosaicZoomOut(_:)),
+      #selector(mosaicMoveToOpenSpace(_:)):
       return !store.canvas.isPresentingMaximize
     case #selector(mosaicToggleMaximize(_:)):
       return true
@@ -797,6 +853,10 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicToggleMaximize(_ sender: Any?) {
     toggleMaximizeFromKeyboard()
+  }
+
+  @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {
+    performMoveToOpenSpaceFromKeyboard()
   }
 
   private func applySidebarPinToSplit() {
