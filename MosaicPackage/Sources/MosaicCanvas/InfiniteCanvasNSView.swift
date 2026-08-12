@@ -84,6 +84,12 @@ public final class InfiniteCanvasNSView: NSView {
 
   private var viewportSettleWorkItem: DispatchWorkItem?
   private let viewportSettleDelay: TimeInterval = 0.12
+  /// Viewport at which background/region layers were last fully rasterized.
+  /// While set, pan/zoom moves those layers with an affine transform instead of
+  /// rebuilding paths every mousemove (the main cost in a dense room).
+  private var cameraDecorationBaseViewport: CanvasViewport?
+  private var interactiveScenePublishWorkItem: DispatchWorkItem?
+  private let interactiveScenePublishInterval: TimeInterval = 1.0 / 20.0
 
   /// A control-click can arrive via both `menu(for:)` and `mouseDown`
   /// depending on how the window routes it; present once per event.
@@ -480,12 +486,7 @@ public final class InfiniteCanvasNSView: NSView {
           x: start.center.x + (clamped.center.x - start.center.x) * eased,
           y: start.center.y + (clamped.center.y - start.center.y) * eased
         )
-        self.transform.viewport = CanvasViewport(center: center, zoom: zoom).clamped()
-        self.snapshot.viewport = self.transform.viewport
-        self.redrawBackground()
-        self.redrawRegions()
-        self.syncHostViews()
-        self.onSceneUpdated?(self.snapshot)
+        self.applyInteractiveViewport(CanvasViewport(center: center, zoom: zoom))
         if progress >= 1 {
           self.cameraAnimation?.invalidate()
           self.cameraAnimation = nil
@@ -504,10 +505,9 @@ public final class InfiniteCanvasNSView: NSView {
     isInteracting = false
     transform.viewport = viewport
     snapshot.viewport = viewport
-    redrawBackground()
-    redrawRegions()
+    clearCameraDecorationTransform(rebuild: true)
     syncHostViews()
-    onSceneUpdated?(snapshot)
+    flushInteractiveScenePublish()
     callbacks.viewportSettled(viewport)
     completion?()
   }
@@ -1803,38 +1803,142 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func applyInteractiveViewport(_ viewport: CanvasViewport) {
     isInteracting = true
-    let previousZoom = transform.viewport.zoom
-    transform.viewport = viewport.clamped()
-    snapshot.viewport = transform.viewport
-    redrawBackground()
-    redrawRegions()
-    // Pan only moves host frames; a full content reconfigure every mousemove
-    // is what makes a dense room (Files + shells + notes) feel sticky. Zoom
-    // still needs the full path — tier and scale content depend on it.
-    if abs(previousZoom - transform.viewport.zoom) > 0.000_1 {
-      syncHostViews()
-    } else {
-      repositionHostFramesForCamera()
+    transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+    // First frame of a gesture: decorations already match the current camera.
+    if cameraDecorationBaseViewport == nil {
+      cameraDecorationBaseViewport = transform.viewport
     }
-    // Mid-gesture frames never reach the store, so the minimap follows from
-    // here.
-    onSceneUpdated?(currentSnapshot)
+    let base = cameraDecorationBaseViewport ?? transform.viewport
+    let clamped = viewport.clamped()
+    transform.viewport = clamped
+    snapshot.viewport = clamped
+
+    let size = transform.viewSize
+    let vis0 = base.visibleWorldRect(viewSize: size)
+    let vis1 = clamped.visibleWorldRect(viewSize: size)
+    let scale = clamped.zoom / max(base.zoom, 0.000_1)
+    let tx = (vis0.minX - vis1.minX) * clamped.zoom
+    let ty = (vis0.minY - vis1.minY) * clamped.zoom
+
+    // Far pans / big zooms: re-rasterize so the grid and off-screen regions
+    // do not run out of pixels under the transform.
+    if shouldRebaseCameraDecorations(scale: scale, tx: tx, ty: ty) {
+      cameraDecorationBaseViewport = clamped
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      backgroundLayer.setAffineTransform(.identity)
+      regionLayer.setAffineTransform(.identity)
+      CATransaction.commit()
+      redrawBackground()
+      redrawRegions()
+    } else {
+      applyCameraDecorationTransform(scale: scale, tx: tx, ty: ty)
+    }
+
+    // Tiles are NSViews (not in those layers). Move frames only — content
+    // scale follows host bounds vs world size without re-running apply.
+    syncHostsForCamera()
+    // Minimap/chrome at ~20 Hz is enough; full rate was pure main-thread tax.
+    scheduleInteractiveScenePublish()
   }
 
-  /// Repositions existing tile hosts for a camera pan without re-running content
-  /// `apply` / Auto Layout. Fullscreen still needs the full sync path.
-  private func repositionHostFramesForCamera() {
+  private func shouldRebaseCameraDecorations(scale: Double, tx: Double, ty: Double) -> Bool {
+    scale < 0.65 || scale > 1.55
+      || abs(tx) > Double(bounds.width) * 0.9
+      || abs(ty) > Double(bounds.height) * 0.9
+  }
+
+  /// Affine map from view-space under the decoration base to the live camera
+  /// (same formula as `CanvasTransform.viewPoint`, rearranged).
+  private func applyCameraDecorationTransform(scale: Double, tx: Double, ty: Double) {
+    let transform2D = CGAffineTransform(
+      a: scale, b: 0,
+      c: 0, d: scale,
+      tx: tx, ty: ty
+    )
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    backgroundLayer.setAffineTransform(transform2D)
+    regionLayer.setAffineTransform(transform2D)
+    CATransaction.commit()
+  }
+
+  private func clearCameraDecorationTransform(rebuild: Bool) {
+    cameraDecorationBaseViewport = nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    backgroundLayer.setAffineTransform(.identity)
+    regionLayer.setAffineTransform(.identity)
+    CATransaction.commit()
+    guard rebuild else { return }
+    redrawBackground()
+    redrawRegions()
+  }
+
+  /// Cull / attach hosts for the live viewport and set frames only. Full
+  /// `syncHostViews` (tier changes, content apply, cursor rects) waits until
+  /// the gesture settles.
+  private func syncHostsForCamera() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     guard bounds.width > 0, bounds.height > 0 else { return }
     if maximizePresentation() != nil {
       syncHostViews()
       return
     }
+    let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
+      .expanded(by: 64)
+    let visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
-    for (id, host) in hostViews {
-      guard let node = nodesByID[id] else { continue }
-      host.frame = transform.viewRect(for: node.frame)
+
+    for (id, host) in hostViews where !visibleIDs.contains(id) {
+      hostViews.removeValue(forKey: id)
+      host.removeFromSuperview()
     }
+
+    for id in visibleIDs {
+      guard let node = nodesByID[id] else { continue }
+      let viewRect = transform.viewRect(for: node.frame)
+      if let host = hostViews[id] {
+        host.frame = viewRect
+        continue
+      }
+      let isSelected = snapshot.selection.contains(id)
+      let isFocused = snapshot.focusedNodeID == id
+      let tier = NodeRenderTierResolver.tier(
+        for: node,
+        viewport: transform.viewport,
+        isSelected: isSelected,
+        isFocused: isFocused
+      )
+      if let departing = departingHostViews.removeValue(forKey: id) {
+        departing.removeFromSuperview()
+      }
+      let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
+      host.frame = viewRect
+      addSubview(host)
+      host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
+      hostViews[id] = host
+    }
+  }
+
+  private func scheduleInteractiveScenePublish() {
+    guard interactiveScenePublishWorkItem == nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.interactiveScenePublishWorkItem = nil
+      self.onSceneUpdated?(self.currentSnapshot)
+    }
+    interactiveScenePublishWorkItem = work
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + interactiveScenePublishInterval,
+      execute: work
+    )
+  }
+
+  private func flushInteractiveScenePublish() {
+    interactiveScenePublishWorkItem?.cancel()
+    interactiveScenePublishWorkItem = nil
+    onSceneUpdated?(currentSnapshot)
   }
 
   private func scheduleViewportSettle() {
@@ -1842,6 +1946,10 @@ public final class InfiniteCanvasNSView: NSView {
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.isInteracting = false
+      // Rasterize decorations and re-tier tiles at the final camera.
+      self.clearCameraDecorationTransform(rebuild: true)
+      self.syncHostViews()
+      self.flushInteractiveScenePublish()
       self.callbacks.viewportSettled(self.transform.viewport)
     }
     viewportSettleWorkItem = work
@@ -2076,10 +2184,12 @@ public final class InfiniteCanvasNSView: NSView {
     withEffectiveAppearance {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
+      // Do not cull by the live viewport: interactive camera slides these
+      // layers with an affine transform, so plates just off-screen still need
+      // to exist or they pop in on settle only.
       let layers = snapshot.workspaces.flatMap { region -> [CALayer] in
         guard !region.frame.isEmpty else { return [] }
         let rect = transform.viewRect(for: region.frame)
-        guard rect.intersects(bounds.insetBy(dx: -200, dy: -200)) else { return [] }
 
         // Each workspace paints with its own accent, deliberately absolute —
         // the color is a label the user picked, the same in either appearance.
