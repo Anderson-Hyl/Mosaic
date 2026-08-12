@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-12 (Batch C shipped `21ac76a`; Workflow Recipes design written).
+Last updated: 2026-08-12 (Post–Batch C polish; see Handoff · Post Batch C).
 
 ---
 
@@ -69,6 +69,10 @@ Last updated: 2026-08-12 (Batch C shipped `21ac76a`; Workflow Recipes design wri
 | C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
 | C9 | Tour still pre-creates a workspace before open | **Fixed 2026-08-11:** `Scripts/tour` opens free-tile-only rooms without inventing a Scratch workspace. |
 | C10 | Tile chrome swims across the tile while zooming | **Fixed 2026-08-11:** `05c982d` scaled the *content* view by `frame` vs `bounds`; Auto Layout solves against `frame` and writes into `bounds`, so every edge-anchored control sat at `1 / zoom` of its place and a pinch drove that continuously. A dedicated scale view now carries the zoom; content keeps `frame == bounds`. `TileChromeZoomTests`. |
+| C11 | Free-tile sidebar order jumps on activate; no selection pill | **Fixed 2026-08-12:** free list stable (not z-order); selection prefers free tile focus. |
+| C12 | Sticky swatches only when focused / hard to pick | **Fixed 2026-08-12:** hover/selected/live; host tracking; optimistic recolor. |
+| C13 | Ghost workspace (0 tiles, unfocusable) in sidebar | **Fixed 2026-08-12:** `placeUnplacedWorkspaces` on room open (`8586e19`). |
+| C14 | Dense-room pan/zoom jank, title-band ghost, settle jolt | **Mitigated 2026-08-12:** CA actions off; no NSView affine camera; pan-only settle skips full host sync. Policy in Post Batch C handoff. |
 
 ---
 
@@ -98,11 +102,12 @@ Full plan + results: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Han
 
 ## Workflow recipes (design) — not implemented
 
-Design: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).
+Design: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).  
+Post–Batch C notes: [`Mosaic · Handoff · Post Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Post%20Batch%20C.md).
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| R1 | Recipe engine + `prReview` one-click workstation | Semantic bootstrap (room/workspace/slots); menu + MCP; not arbitrary run-script tiles. |
+| R1 | Recipe engine + `prReview` one-click workstation | Semantic bootstrap (room/workspace/slots); menu + MCP; not arbitrary run-script tiles. Stand-in: `Scripts/pr-review` (MCP layout only). |
 | R2 | Tile interop / findings | After R1: agent → sticky/note via slot-aware tools; no click-as-MCP. |
 | R3 | Further recipes / user-authored plans | Open; same template as `prReview`. |
 

@@ -262,13 +262,15 @@ pixel-verified (no screenshot access this session).
   like a note (`noteTitle(for:kind:)`); agents may write sticky bodies
   (`mosaic_update_tile` guard now keys on `isSelfTitling`, and a body write
   re-derives the title so the next keystroke doesn't undo the tool).
-- Swatch pill floats over the body's top-right at `.live` only; recoloring is
-  `.canvas(.stickyColorChanged)` — undoable, persisted, snapshot-echoed.
+- Swatch pill floats over the body's top-right; **post-ship polish (2026-08-12)**
+  shows it on hover / selected / live (host tracking + hit-test), not only at
+  `.live`. Recoloring is `.canvas(.stickyColorChanged)` — undoable, persisted,
+  snapshot-echoed, with optimistic fill on pick.
 - No author footer, no Audience/Expires, folded corner skipped.
 
 ### Open after this session
 
-- Sticky folded-corner polish; swatches could show on hover at `.preview`.
+- Sticky folded-corner polish.
 - Files tile: no directory *watching* — refresh is manual; a dropped-folder
   pin has no UI to unpin (clear it by editing content via agent, or delete
   the tile); `selectedPath` under a renamed folder just shows "file not
@@ -279,3 +281,7 @@ pixel-verified (no screenshot access this session).
 - The two new kinds appear in agents' `mosaic_create_tile` enum
   automatically; `Scripts/demo-video --smoke` still passes 27 tools (no new
   tools were added).
+
+### Follow-up session (2026-08-12)
+
+See [`Mosaic · Handoff · Post Batch C.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Post%20Batch%20C.md): sidebar free-tile order/selection, sticky hover, ghost workspaces, workflow-recipes design, `Scripts/pr-review`, camera settle jank.

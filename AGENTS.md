@@ -29,6 +29,7 @@ When working on **workflow recipes** (one-click workstations such as PR review,
 slot layouts, or later tile-to-tile findings), also read:
 
 8. `Documentation/Mosaic · Workflow Recipes.md`
+9. `Documentation/Mosaic · Handoff · Post Batch C.md` (practice script, camera policy)
 
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
