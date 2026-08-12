@@ -1803,14 +1803,38 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func applyInteractiveViewport(_ viewport: CanvasViewport) {
     isInteracting = true
+    let previousZoom = transform.viewport.zoom
     transform.viewport = viewport.clamped()
     snapshot.viewport = transform.viewport
     redrawBackground()
     redrawRegions()
-    syncHostViews()
+    // Pan only moves host frames; a full content reconfigure every mousemove
+    // is what makes a dense room (Files + shells + notes) feel sticky. Zoom
+    // still needs the full path — tier and scale content depend on it.
+    if abs(previousZoom - transform.viewport.zoom) > 0.000_1 {
+      syncHostViews()
+    } else {
+      repositionHostFramesForCamera()
+    }
     // Mid-gesture frames never reach the store, so the minimap follows from
     // here.
     onSceneUpdated?(currentSnapshot)
+  }
+
+  /// Repositions existing tile hosts for a camera pan without re-running content
+  /// `apply` / Auto Layout. Fullscreen still needs the full sync path.
+  private func repositionHostFramesForCamera() {
+    transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    if maximizePresentation() != nil {
+      syncHostViews()
+      return
+    }
+    let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
+    for (id, host) in hostViews {
+      guard let node = nodesByID[id] else { continue }
+      host.frame = transform.viewRect(for: node.frame)
+    }
   }
 
   private func scheduleViewportSettle() {
@@ -2028,22 +2052,31 @@ public final class InfiniteCanvasNSView: NSView {
     let presenting = maximizePresentation() != nil
     regionLayer.isHidden = presenting
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       regionLayer.sublayers = nil
+      CATransaction.commit()
       return
     }
 
-    if animated, sceneAnimationDuration > 0 {
+    // Explicit crossfade only for model-driven layout changes. Pan/zoom rebuilds
+    // these layers every frame; Core Animation's default implicit fade is what
+    // left a second accent band ghosting over the title strip.
+    let useCrossfade = animated && sceneAnimationDuration > 0
+    if useCrossfade {
       let transition = CATransition()
       transition.type = .fade
       transition.duration = sceneAnimationDuration
       transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       regionLayer.add(transition, forKey: "regionCrossfade")
+    } else {
+      regionLayer.removeAnimation(forKey: "regionCrossfade")
     }
 
     withEffectiveAppearance {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
-      regionLayer.sublayers = snapshot.workspaces.flatMap { region -> [CALayer] in
+      let layers = snapshot.workspaces.flatMap { region -> [CALayer] in
         guard !region.frame.isEmpty else { return [] }
         let rect = transform.viewRect(for: region.frame)
         guard rect.intersects(bounds.insetBy(dx: -200, dy: -200)) else { return [] }
@@ -2162,6 +2195,15 @@ public final class InfiniteCanvasNSView: NSView {
         )
 
         return [plate, band, label, grip, closeGlyph, maximizeGlyph, settingsGlyph, layoutGlyph]
+      }
+
+      if useCrossfade {
+        regionLayer.sublayers = layers
+      } else {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        regionLayer.sublayers = layers
+        CATransaction.commit()
       }
     }
   }
@@ -2301,19 +2343,26 @@ public final class InfiniteCanvasNSView: NSView {
     let presenting = maximizePresentation() != nil
     backgroundLayer.isHidden = presenting
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       backgroundLayer.sublayers = nil
+      CATransaction.commit()
       return
     }
 
     withEffectiveAppearance {
-      switch snapshot.backgroundStyle {
-      case .blank:
-        backgroundLayer.sublayers = nil
-      case .grid:
-        backgroundLayer.sublayers = [makeGridShapeLayer()]
-      case .dots:
-        backgroundLayer.sublayers = [makeDotsShapeLayer()]
-      }
+      let next: [CALayer]? =
+        switch snapshot.backgroundStyle {
+        case .blank: nil
+        case .grid: [makeGridShapeLayer()]
+        case .dots: [makeDotsShapeLayer()]
+        }
+      // Same as regions: pan/zoom replaces these every frame — implicit
+      // actions would smear the grid under the plates.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      backgroundLayer.sublayers = next
+      CATransaction.commit()
     }
   }
 
