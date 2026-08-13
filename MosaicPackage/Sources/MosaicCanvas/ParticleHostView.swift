@@ -1,6 +1,7 @@
 import AppKit
 import QuartzCore
 
+@MainActor
 public final class ParticleHostView: NSView {
   public enum Effect: Equatable, Sendable {
     case rain
@@ -11,6 +12,7 @@ public final class ParticleHostView: NSView {
 
   private var effect: Effect
   private var wantsAnimation = true
+  private let rainView = WeatherRainView()
   private let emitter = CAEmitterLayer()
   private var lastSize: CGSize = .zero
 
@@ -22,6 +24,15 @@ public final class ParticleHostView: NSView {
     layer?.masksToBounds = true
     emitter.masksToBounds = true
     layer?.addSublayer(emitter)
+    rainView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(rainView)
+    NSLayoutConstraint.activate([
+      rainView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      rainView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      rainView.topAnchor.constraint(equalTo: topAnchor),
+      rainView.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+    applyVisibility()
   }
 
   @available(*, unavailable)
@@ -58,7 +69,8 @@ public final class ParticleHostView: NSView {
   private func refresh() {
     let shouldRun = wantsAnimation && window != nil && !isHiddenOrHasHiddenAncestor
     isAnimating = shouldRun
-    if shouldRun {
+    rainView.setAnimating(shouldRun && effect == .rain)
+    if effect == .fire, shouldRun {
       layoutEmitter()
     } else {
       emitter.birthRate = 0
@@ -71,22 +83,24 @@ public final class ParticleHostView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     emitter.frame = bounds
-    if size != lastSize || emitter.emitterCells == nil {
+    applyVisibility()
+    if effect == .fire, size != lastSize || emitter.emitterCells == nil {
       lastSize = size
       applyEffect(in: size)
     }
-    emitter.birthRate = isAnimating ? 1 : 0
+    emitter.birthRate = (effect == .fire && isAnimating) ? 1 : 0
     CATransaction.commit()
+  }
+
+  private func applyVisibility() {
+    rainView.isHidden = effect != .rain
+    emitter.isHidden = effect != .fire
   }
 
   private func applyEffect(in size: CGSize) {
     switch effect {
     case .rain:
-      emitter.emitterShape = .line
-      emitter.emitterMode = .outline
-      emitter.emitterPosition = CGPoint(x: size.width / 2, y: -8)
-      emitter.emitterSize = CGSize(width: size.width + 40, height: 1)
-      emitter.emitterCells = [rainCell(), splashCell()]
+      break
     case .fire:
       emitter.emitterShape = .line
       emitter.emitterMode = .outline
@@ -94,45 +108,6 @@ public final class ParticleHostView: NSView {
       emitter.emitterSize = CGSize(width: size.width * 0.45, height: 1)
       emitter.emitterCells = [fireCell(), emberCell()]
     }
-  }
-
-  private func rainCell() -> CAEmitterCell {
-    let cell = CAEmitterCell()
-    cell.contents = ParticleImages.streak
-    cell.birthRate = 70
-    cell.lifetime = 1.8
-    cell.lifetimeRange = 0.4
-    cell.velocity = 520
-    cell.velocityRange = 160
-    cell.yAcceleration = 280
-    cell.emissionLongitude = .pi
-    cell.emissionRange = 0.04
-    cell.scale = 0.35
-    cell.scaleRange = 0.18
-    cell.color = NSColor(srgbRed: 0.72, green: 0.82, blue: 1, alpha: 0.55).cgColor
-    cell.alphaRange = 0.15
-    return cell
-  }
-
-  private func splashCell() -> CAEmitterCell {
-    let cell = CAEmitterCell()
-    cell.contents = ParticleImages.softDot
-    cell.birthRate = 18
-    cell.lifetime = 0.28
-    cell.lifetimeRange = 0.08
-    cell.velocity = 40
-    cell.velocityRange = 20
-    cell.yAcceleration = 80
-    cell.emissionLongitude = .pi
-    cell.emissionRange = 0.8
-    cell.scale = 0.08
-    cell.scaleRange = 0.04
-    cell.scaleSpeed = -0.15
-    cell.alphaSpeed = -1.8
-    cell.color = NSColor(srgbRed: 0.8, green: 0.88, blue: 1, alpha: 0.45).cgColor
-    cell.emitterCells = nil
-    cell.beginTime = 0
-    return cell
   }
 
   private func fireCell() -> CAEmitterCell {
@@ -177,24 +152,8 @@ public final class ParticleHostView: NSView {
 }
 
 private enum ParticleImages {
-  static let streak: CGImage = makeStreak()
   static let softDot: CGImage = makeSoftDot()
 
-  private static func makeStreak() -> CGImage {
-    let width = 4
-    let height = 28
-    let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
-      NSGradient(
-        colors: [
-          NSColor.white.withAlphaComponent(0),
-          NSColor.white.withAlphaComponent(0.95),
-          NSColor.white.withAlphaComponent(0),
-        ]
-      )?.draw(in: rect, angle: 90)
-      return true
-    }
-    return cgImage(from: image)
-  }
 
   private static func makeSoftDot() -> CGImage {
     let size = 32
