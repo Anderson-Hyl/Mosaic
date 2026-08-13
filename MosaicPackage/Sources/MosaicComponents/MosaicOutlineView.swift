@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 
 /// One row of the sidebar tree.
 public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
@@ -14,6 +15,7 @@ public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
   public var systemImage: String?
   /// Shown right-aligned. The sidebar counts children rather than listing them.
   public var badge: Int?
+  public var tint: MosaicRGBA?
   public var kind: Kind
   public var children: [MosaicOutlineItem]
 
@@ -22,6 +24,7 @@ public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
     title: String,
     systemImage: String? = nil,
     badge: Int? = nil,
+    tint: MosaicRGBA? = nil,
     kind: Kind = .leaf,
     children: [MosaicOutlineItem] = []
   ) {
@@ -29,6 +32,7 @@ public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
     self.title = title
     self.systemImage = systemImage
     self.badge = badge
+    self.tint = tint
     self.kind = kind
     self.children = children
   }
@@ -74,6 +78,7 @@ public final class MosaicOutlineView: NSView {
   private let scrollView = NSScrollView(frame: .zero)
   private let outlineView = SidebarOutlineView()
   private var flatCache: [String: MosaicOutlineItem] = [:]
+  private var collapsedItemIDs: Set<String> = []
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -148,7 +153,12 @@ public final class MosaicOutlineView: NSView {
 
   private func expandGroups() {
     for item in items where !item.children.isEmpty {
-      outlineView.expandItem(item.id)
+      let live = liveItem(matching: item.id) ?? item.id
+      if collapsedItemIDs.contains(item.id) {
+        outlineView.collapseItem(live)
+      } else {
+        outlineView.expandItem(live)
+      }
     }
   }
 
@@ -159,6 +169,7 @@ public final class MosaicOutlineView: NSView {
       item.children.forEach(visit)
     }
     items.forEach(visit)
+    collapsedItemIDs = collapsedItemIDs.intersection(flatCache.keys)
   }
 
   private var isApplyingSelection = false
@@ -182,6 +193,26 @@ public final class MosaicOutlineView: NSView {
 
   private func item(for id: String) -> MosaicOutlineItem? {
     flatCache[id]
+  }
+
+  private func liveItem(matching id: String) -> Any? {
+    for row in 0..<outlineView.numberOfRows {
+      if outlineView.item(atRow: row) as? String == id {
+        return outlineView.item(atRow: row)
+      }
+    }
+    return nil
+  }
+
+  private func recordExpansion() {
+    for item in items where !item.children.isEmpty {
+      let live = liveItem(matching: item.id) ?? item.id
+      if outlineView.isItemExpanded(live) {
+        collapsedItemIDs.remove(item.id)
+      } else {
+        collapsedItemIDs.insert(item.id)
+      }
+    }
   }
 }
 
@@ -213,8 +244,20 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
     let view =
       outlineView.makeView(withIdentifier: identifier, owner: self) as? MosaicOutlineRowView
       ?? MosaicOutlineRowView(identifier: identifier)
-    view.configure(with: model, theme: theme)
+    view.configure(
+      with: model,
+      theme: theme,
+      isExpandable: !model.children.isEmpty
+    )
     return view
+  }
+
+  public func outlineViewItemDidExpand(_ notification: Notification) {
+    recordExpansion()
+  }
+
+  public func outlineViewItemDidCollapse(_ notification: Notification) {
+    recordExpansion()
   }
 
   public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -247,6 +290,16 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
 @MainActor
 private final class SidebarOutlineView: NSOutlineView {
   var onContextMenu: ((Int?, NSEvent) -> Void)?
+
+  override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+    guard
+      let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? MosaicOutlineRowView,
+      let slot = cell.disclosureSlotFrame(in: self)
+    else {
+      return super.frameOfOutlineCell(atRow: row)
+    }
+    return slot
+  }
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let point = convert(event.locationInWindow, from: nil)
@@ -288,9 +341,13 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
 private final class MosaicOutlineRowView: NSTableCellView {
   private let iconView = NSImageView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
+  private let disclosureSlot = NSView(frame: .zero)
   private let badgeLabel = NSTextField(labelWithString: "")
   private var kind = MosaicOutlineItem.Kind.leaf
   private var theme: MosaicTheme = .standard
+  private var tint: MosaicRGBA?
+  private var titleToDisclosure: NSLayoutConstraint!
+  private var disclosureWidth: NSLayoutConstraint!
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
@@ -301,14 +358,24 @@ private final class MosaicOutlineRowView: NSTableCellView {
     addSubview(iconView)
 
     titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
+
+    disclosureSlot.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(disclosureSlot)
 
     badgeLabel.alignment = .right
     badgeLabel.translatesAutoresizingMaskIntoConstraints = false
     badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
     badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(badgeLabel)
+
+    titleToDisclosure = disclosureSlot.leadingAnchor.constraint(
+      equalTo: titleLabel.trailingAnchor,
+      constant: 2
+    )
+    disclosureWidth = disclosureSlot.widthAnchor.constraint(equalToConstant: 14)
 
     NSLayoutConstraint.activate([
       iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
@@ -319,8 +386,13 @@ private final class MosaicOutlineRowView: NSTableCellView {
       titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
       titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
+      titleToDisclosure,
+      disclosureSlot.centerYAnchor.constraint(equalTo: centerYAnchor),
+      disclosureWidth,
+      disclosureSlot.heightAnchor.constraint(equalToConstant: 14),
+
       badgeLabel.leadingAnchor.constraint(
-        greaterThanOrEqualTo: titleLabel.trailingAnchor,
+        greaterThanOrEqualTo: disclosureSlot.trailingAnchor,
         constant: 8
       ),
       badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
@@ -333,9 +405,14 @@ private final class MosaicOutlineRowView: NSTableCellView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func configure(with item: MosaicOutlineItem, theme: MosaicTheme) {
+  func configure(
+    with item: MosaicOutlineItem,
+    theme: MosaicTheme,
+    isExpandable: Bool
+  ) {
     self.theme = theme
     kind = item.kind
+    tint = item.tint
     textField = titleLabel
 
     titleLabel.stringValue = item.title
@@ -353,6 +430,14 @@ private final class MosaicOutlineRowView: NSTableCellView {
       iconView.isHidden = true
     }
 
+    if isExpandable {
+      disclosureWidth.constant = 14
+      titleToDisclosure.constant = 2
+    } else {
+      disclosureWidth.constant = 0
+      titleToDisclosure.constant = 0
+    }
+
     if let badge = item.badge {
       badgeLabel.stringValue = "\(badge)"
       badgeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -362,6 +447,12 @@ private final class MosaicOutlineRowView: NSTableCellView {
     }
 
     applyColors(theme: theme)
+  }
+
+  func disclosureSlotFrame(in outline: NSView) -> NSRect? {
+    guard disclosureWidth.constant > 0 else { return nil }
+    layoutSubtreeIfNeeded()
+    return convert(disclosureSlot.frame, to: outline)
   }
 
   private func applyColors(theme: MosaicTheme) {
@@ -375,7 +466,20 @@ private final class MosaicOutlineRowView: NSTableCellView {
       }
     let content = selected ? MosaicPalette.color(MosaicPalette.slate50) : normal
     titleLabel.textColor = content
-    iconView.contentTintColor = selected ? content : theme.colors.grayText
+    let iconColor: NSColor
+    if selected {
+      iconColor = content
+    } else if let tint {
+      iconColor = NSColor(
+        srgbRed: tint.red,
+        green: tint.green,
+        blue: tint.blue,
+        alpha: tint.alpha
+      )
+    } else {
+      iconColor = theme.colors.grayText
+    }
+    iconView.contentTintColor = iconColor
     badgeLabel.textColor = selected ? content : theme.colors.tertiaryText
   }
 

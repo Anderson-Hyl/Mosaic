@@ -243,6 +243,34 @@ struct SidebarTests {
   }
 
   @Test
+  func pinningARoomPersistsAndSortsTheOutline() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Daily", source: .folder(path: "/tmp/daily")))
+    )
+    await store.receive(\.outlineLoaded)
+    let daily = try #require(store.state.outline.first { $0.name == "Daily" })
+
+    await store.send(.roomPinChanged(roomID: daily.id, tint: .teal))
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+
+    #expect(store.state.outline.first?.id == daily.id)
+    #expect(store.state.outline.first?.tint == .teal)
+    #expect(store.state.outline.first?.isPinned == true)
+
+    let outline = try await RoomStore.loadOutline()
+    #expect(outline.first?.id == daily.id)
+    #expect(outline.first?.tint == .teal)
+  }
+
+  @Test
   func emptyNamesFallBackToPlaceholders() {
     let roomID = UUID(20)
     let rows = SidebarViewController.outlineItems(for: [
@@ -254,10 +282,28 @@ struct SidebarTests {
     ])
     #expect(rows.first?.title == "Untitled Room")
     #expect(rows.first?.children.first?.title == "Untitled Workspace")
+    #expect(rows.first?.systemImage == "square.grid.2x2")
+    #expect(rows.first?.tint == nil)
   }
 
   @Test
-  func roomContextMenuOffersSettingsAndClose() {
+  func aPinnedRoomUsesATintedPin() {
+    let roomID = UUID(22)
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(
+        id: roomID,
+        name: "Daily",
+        pinnedAt: Date(timeIntervalSince1970: 1),
+        tint: .orange,
+        workspaces: []
+      )
+    ])
+    #expect(rows.first?.systemImage == "pin.fill")
+    #expect(rows.first?.tint == WorkspaceAccent.orange.rgba)
+  }
+
+  @Test
+  func roomContextMenuOffersSettingsAndClose() throws {
     let roomID = UUID(40)
     let roomRow = SidebarID.room(roomID: roomID)
     let items = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item)
@@ -266,7 +312,29 @@ struct SidebarTests {
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("room-settings"))
     #expect(ids.contains("close-room"))
+    #expect(ids.contains("pin-room"))
+    #expect(!ids.contains("unpin-room"))
     #expect(items.first(where: { $0.id == "close-room" })?.isDestructive == true)
+    let pin = try #require(items.first(where: { $0.id == "pin-room" }))
+    #expect(pin.submenu.compactMap(\.item?.id) == WorkspaceAccent.allCases.map {
+      SidebarViewController.pinTintPrefix + $0.rawValue
+    })
+  }
+
+  @Test
+  func pinnedRoomContextMenuOffersUnpinAndColor() throws {
+    let items = SidebarViewController.contextMenuEntries(
+      for: SidebarID.room(roomID: UUID(45)),
+      roomTint: .pink
+    ).compactMap(\.item)
+    let ids = items.map(\.id)
+    #expect(ids.contains("unpin-room"))
+    #expect(ids.contains("room-color"))
+    #expect(!ids.contains("pin-room"))
+    let color = try #require(items.first(where: { $0.id == "room-color" }))
+    #expect(
+      color.submenu.compactMap(\.item).first { $0.id.hasSuffix("pink") }?.isChecked == true
+    )
   }
 
   @Test

@@ -148,6 +148,8 @@ public final class MosaicAgentServer {
               .object([
                 "id": .string(room.id.uuidString),
                 "name": .string(room.name),
+                "pinned": .bool(room.isPinned),
+                "tint": room.tint.map { .string($0.rawValue) } ?? .null,
                 "workspaces": .array(
                   room.workspaces.map { workspace in
                     .object([
@@ -412,33 +414,88 @@ public final class MosaicAgentServer {
       name: "mosaic_update_room",
       description: """
         Rename the loaded room or rebind its project folder — the folder free \
-        tiles' terminals start in. Omitted fields are left alone; pass an \
-        empty directory to unbind it.
+        tiles' terminals start in. Pin or unpin any room by id (omit \
+        room_id for the loaded one): tint is a pin color, or "none" to unpin. \
+        Omitted fields are left alone; pass an empty directory to unbind it.
         """,
       inputSchema: objectSchema(
         properties: [
+          "room_id": stringProperty("Room to pin or unpin; defaults to the loaded room."),
           "name": stringProperty("New room name; omit to keep the current one."),
           "directory": stringProperty("New project folder; empty string unbinds it."),
+          "tint": enumProperty(
+            "Pin color, or none to unpin.",
+            values: WorkspaceAccent.allCases.map(\.rawValue) + ["none"]
+          ),
         ],
         required: []
       )
     ) { @MainActor [store] arguments in
-      guard let roomID = store.state.roomID else {
+      let loadedID = store.state.roomID
+      let roomID: UUID
+      if arguments["room_id"] != nil {
+        roomID = try parseUUID(arguments["room_id"], field: "room_id")
+        guard store.state.outline.contains(where: { $0.id == roomID }) else {
+          throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
+        }
+      } else if let loadedID {
+        roomID = loadedID
+      } else {
         throw MCPToolFailure("No room is loaded yet; try again shortly.")
       }
-      let name = arguments["name"]?.stringValue ?? store.state.roomName ?? ""
-      var directory = store.state.roomDirectory
-      if let raw = arguments["directory"]?.stringValue {
+
+      let hasName = arguments["name"] != nil
+      let hasDirectory = arguments["directory"] != nil
+      let hasTint = arguments["tint"] != nil
+      guard hasName || hasDirectory || hasTint else {
+        throw MCPToolFailure("Nothing to change: pass name, directory, and/or tint.")
+      }
+
+      if hasName || hasDirectory {
+        guard loadedID == roomID else {
+          throw MCPToolFailure("name and directory apply to the loaded room only.")
+        }
+        let name = arguments["name"]?.stringValue ?? store.state.roomName ?? ""
+        var directory = store.state.roomDirectory
+        if let raw = arguments["directory"]?.stringValue {
+          directory = raw.isEmpty ? nil : raw
+        }
+        store.send(.agent(.updateRoom(name: name, directoryPath: directory)))
+      }
+
+      if let raw = arguments["tint"] {
+        let tint: WorkspaceAccent?
+        if raw.stringValue == "none" {
+          tint = nil
+        } else {
+          tint = try parseCase(WorkspaceAccent.self, raw, field: "tint")
+        }
+        store.send(.agent(.pinRoom(roomID: roomID, tint: tint)))
+        try await waitFor("room \(roomID.uuidString) pin to match") {
+          let room = store.state.outline.first { $0.id == roomID }
+          return room?.tint == tint && room?.isPinned == (tint != nil)
+        }
+      }
+
+      let room = store.state.outline.first { $0.id == roomID }
+      let name =
+        hasName
+        ? (arguments["name"]?.stringValue ?? store.state.roomName ?? "")
+        : (room?.name ?? store.state.roomName ?? "")
+      let directory: String?
+      if hasDirectory {
+        let raw = arguments["directory"]?.stringValue ?? ""
         directory = raw.isEmpty ? nil : raw
+      } else {
+        directory = room?.directoryPath ?? (loadedID == roomID ? store.state.roomDirectory : nil)
       }
-      guard arguments["name"] != nil || arguments["directory"] != nil else {
-        throw MCPToolFailure("Nothing to change: pass name and/or directory.")
-      }
-      store.send(.agent(.updateRoom(name: name, directoryPath: directory)))
+
       return .object([
         "room_id": .string(roomID.uuidString),
         "name": .string(name),
         "directory": directory.map(JSONValue.string) ?? .null,
+        "pinned": .bool(room?.isPinned ?? false),
+        "tint": room?.tint.map { .string($0.rawValue) } ?? .null,
       ])
     }
   }

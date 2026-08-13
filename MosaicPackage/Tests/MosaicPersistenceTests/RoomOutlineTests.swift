@@ -399,6 +399,72 @@ struct RoomOutlineTests {
   }
 
   @Test
+  func pinningALaterRoomLiftsItAboveUnpinnedOnes() async throws {
+    _ = try await RoomStore.loadOrCreateActiveRoom()
+    let outline = try await RoomStore.createRoom(name: "Daily")
+    let daily = try #require(outline.last)
+    #expect(outline.map(\.name) == ["Main Room", "Daily"])
+
+    let pinned = try await RoomStore.setRoomPin(roomID: daily.id, tint: .orange)
+    #expect(pinned.map(\.name) == ["Daily", "Main Room"])
+    #expect(pinned.first?.isPinned == true)
+    #expect(pinned.first?.tint == .orange)
+    #expect(pinned.last?.isPinned == false)
+
+    let recolored = try await RoomStore.setRoomPin(roomID: daily.id, tint: .pink)
+    #expect(recolored.map(\.name) == ["Daily", "Main Room"])
+    #expect(recolored.first?.tint == .pink)
+
+    let unpinned = try await RoomStore.setRoomPin(roomID: daily.id, tint: nil)
+    #expect(unpinned.map(\.name) == ["Main Room", "Daily"])
+    #expect(unpinned.last?.isPinned == false)
+    #expect(unpinned.last?.tint == nil)
+  }
+
+  @Test
+  func firstPinStaysAboveALaterPin() async throws {
+    try await withDependencies {
+      let tick = DateTicker(Date(timeIntervalSince1970: 1_700_000_000))
+      $0.date = .init { tick.next() }
+    } operation: {
+      _ = try await RoomStore.loadOrCreateActiveRoom()
+      var outline = try await RoomStore.createRoom(name: "Daily")
+      outline = try await RoomStore.createRoom(name: "Review")
+      let daily = try #require(outline.first { $0.name == "Daily" })
+      let review = try #require(outline.first { $0.name == "Review" })
+      let main = try #require(outline.first { $0.name == "Main Room" })
+
+      _ = try await RoomStore.setRoomPin(roomID: review.id, tint: .teal)
+      outline = try await RoomStore.setRoomPin(roomID: daily.id, tint: .green)
+      #expect(outline.map(\.name) == ["Review", "Daily", "Main Room"])
+
+      outline = try await RoomStore.setRoomPin(roomID: review.id, tint: .red)
+      #expect(
+        outline.map(\.name) == ["Review", "Daily", "Main Room"],
+        "recoloring must not reshuffle pin order"
+      )
+      #expect(outline.first?.tint == .red)
+
+      outline = try await RoomStore.setRoomPin(roomID: main.id, tint: .blue)
+      #expect(outline.map(\.name) == ["Review", "Daily", "Main Room"])
+    }
+  }
+
+  @Test
+  func renamingARoomKeepsItsPin() async throws {
+    _ = try await RoomStore.loadOrCreateActiveRoom()
+    let outline = try await RoomStore.createRoom(name: "Daily")
+    let daily = try #require(outline.last)
+    _ = try await RoomStore.setRoomPin(roomID: daily.id, tint: .teal)
+    let renamed = try await RoomStore.renameRoom(roomID: daily.id, name: "Today")
+    let room = try #require(renamed.first { $0.id == daily.id })
+    #expect(room.name == "Today")
+    #expect(room.isPinned)
+    #expect(room.tint == .teal)
+    #expect(renamed.first?.id == daily.id)
+  }
+
+  @Test
   func movingToTheSameRoomIsANoOp() async throws {
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
     let workspaceID = try #require(seeded.workspaceID)
@@ -408,5 +474,14 @@ struct RoomOutlineTests {
     )
     #expect(outline.first?.workspaces.first?.id == workspaceID)
     #expect(outline.first?.tileCount == 4)
+  }
+}
+
+private final class DateTicker: @unchecked Sendable {
+  private var now: Date
+  init(_ start: Date) { now = start }
+  func next() -> Date {
+    now += 1
+    return now
   }
 }

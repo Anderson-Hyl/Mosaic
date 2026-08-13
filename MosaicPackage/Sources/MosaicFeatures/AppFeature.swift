@@ -116,6 +116,7 @@ public enum AgentCommand: Equatable, Sendable {
   /// room that only holds free tiles.
   case openRoom(roomID: UUID, workspaceID: UUID?)
   case updateRoom(name: String, directoryPath: String?)
+  case pinRoom(roomID: UUID, tint: WorkspaceAccent?)
 
   // MARK: Workspaces
   case createWorkspace(id: UUID, roomID: UUID, name: String, directoryPath: String?)
@@ -491,6 +492,7 @@ public struct AppFeature {
     case roomSettingsTapped(roomID: UUID)
     case roomSettingsSubmitted(name: String, directoryPath: String?)
     case roomSettingsCancelled
+    case roomPinChanged(roomID: UUID, tint: WorkspaceAccent?)
     /// Sidebar "Close Room": opens the confirmation sheet.
     case closeRoomTapped(roomID: UUID)
     case roomCloseConfirmed
@@ -1409,6 +1411,16 @@ public struct AppFeature {
         state.roomSettings = nil
         return .none
 
+      case let .roomPinChanged(roomID, tint):
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.setRoomPin(roomID: roomID, tint: tint)
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+        }
+
       case let .roomSettingsSubmitted(name, directoryPath):
         guard let target = state.roomSettings else { return .none }
         let roomID = target.roomID
@@ -1699,6 +1711,9 @@ public struct AppFeature {
       case let .agent(.updateRoom(name, directoryPath)):
         guard state.roomID != nil else { return .none }
         return .send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
+
+      case let .agent(.pinRoom(roomID, tint)):
+        return .send(.roomPinChanged(roomID: roomID, tint: tint))
 
       case let .agent(.updateWorkspace(id, name, summary, layout, accent, frame)):
         guard let region = state.canvas.workspaces.first(where: { $0.id == id })

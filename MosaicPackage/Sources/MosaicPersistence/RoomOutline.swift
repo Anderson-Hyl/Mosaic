@@ -49,6 +49,8 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var name: String
   /// Project folder free tiles inherit — also what Room Settings edits.
   public var directoryPath: String?
+  public var pinnedAt: Date?
+  public var tint: WorkspaceAccent?
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
@@ -57,15 +59,21 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     id: UUID,
     name: String,
     directoryPath: String? = nil,
+    pinnedAt: Date? = nil,
+    tint: WorkspaceAccent? = nil,
     workspaces: [WorkspaceOutline],
     freeTiles: [FreeTileOutline] = []
   ) {
     self.id = id
     self.name = name
     self.directoryPath = directoryPath
+    self.pinnedAt = pinnedAt
+    self.tint = tint
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
+
+  public var isPinned: Bool { pinnedAt != nil }
 
   public var freeTileCount: Int {
     freeTiles.count
@@ -540,6 +548,31 @@ extension RoomStore {
     }
   }
 
+  public static func setRoomPin(
+    roomID: UUID,
+    tint: WorkspaceAccent?
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      if let tint {
+        if room.pinnedAt == nil {
+          room.pinnedAt = now
+        }
+        room.tint = tint
+      } else {
+        room.pinnedAt = nil
+        room.tint = nil
+      }
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
   // MARK: - Private
 
   static func readOutline(db: Database) throws -> [RoomOutline] {
@@ -561,24 +594,42 @@ extension RoomStore {
       }
     }
 
-    return rooms.map { room in
-      RoomOutline(
-        id: room.id,
-        name: room.name,
-        directoryPath: room.directoryPath,
-        workspaces: workspaces
-          .filter { $0.roomID == room.id }
-          .map { workspace in
-            WorkspaceOutline(
-              id: workspace.id,
-              roomID: room.id,
-              name: workspace.name,
-              directoryPath: workspace.directoryPath,
-              tileCount: counts[workspace.id] ?? 0
-            )
-          },
-        freeTiles: freeTiles[room.id] ?? []
-      )
+    return rooms
+      .sorted(by: sidebarOrder)
+      .map { room in
+        RoomOutline(
+          id: room.id,
+          name: room.name,
+          directoryPath: room.directoryPath,
+          pinnedAt: room.pinnedAt,
+          tint: room.pinnedAt == nil ? nil : (room.tint ?? .standard),
+          workspaces: workspaces
+            .filter { $0.roomID == room.id }
+            .map { workspace in
+              WorkspaceOutline(
+                id: workspace.id,
+                roomID: room.id,
+                name: workspace.name,
+                directoryPath: workspace.directoryPath,
+                tileCount: counts[workspace.id] ?? 0
+              )
+            },
+          freeTiles: freeTiles[room.id] ?? []
+        )
+      }
+  }
+
+  static func sidebarOrder(_ lhs: Room, _ rhs: Room) -> Bool {
+    switch (lhs.pinnedAt, rhs.pinnedAt) {
+    case let (a?, b?) where a != b:
+      return a < b
+    case (_?, nil):
+      return true
+    case (nil, _?):
+      return false
+    default:
+      if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+      return lhs.id.uuidString < rhs.id.uuidString
     }
   }
 }

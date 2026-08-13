@@ -1245,4 +1245,24 @@ struct AgentToolTests {
     _ = try await harness.call("mosaic_delete_tile", ["tile_id": .string(idString)])
     #expect(harness.fakeWindow.closed.contains(id))
   }
+
+  @Test
+  func updateRoomPinsAndOverviewReportsIt() async throws {
+    let harness = try await makeHarness()
+    let roomID = try #require(harness.store.roomID)
+    let payload = try await harness.call("mosaic_update_room", ["tint": "orange"])
+    #expect(payload["room_id"]?.stringValue == roomID.uuidString)
+    #expect(payload["pinned"] == .bool(true))
+    #expect(payload["tint"] == .string("orange"))
+
+    let overview = try await harness.call("mosaic_overview")
+    let rooms = try #require(overview["rooms"]?.arrayValue)
+    let room = try #require(rooms.first)
+    #expect(room["pinned"] == .bool(true))
+    #expect(room["tint"] == .string("orange"))
+
+    let cleared = try await harness.call("mosaic_update_room", ["tint": "none"])
+    #expect(cleared["pinned"] == .bool(false))
+    #expect(cleared["tint"] == .null)
+  }
 }

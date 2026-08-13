@@ -46,4 +46,60 @@ struct MosaicOutlineViewTests {
       )
     }
   }
+
+  @Test func aGroupShowsItsDisclosureAfterTheTitle() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = items(["Child"])
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    let cell = try #require(list.view(atColumn: 0, row: 0, makeIfNecessary: true))
+    cell.layoutSubtreeIfNeeded()
+    let title = try #require(
+      cell.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Room" }
+    )
+    let titleInOutline = cell.convert(title.frame, to: list)
+    let disclosure = list.frameOfOutlineCell(atRow: 0)
+    #expect(!disclosure.isEmpty)
+    #expect(disclosure.minX >= titleInOutline.maxX - 1)
+
+    #expect(list.frameOfOutlineCell(atRow: 1).isEmpty)
+  }
+
+  @Test func collapsingAGroupSurvivesAReload() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = items(["First", "Second"])
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    #expect(list.numberOfRows == 3)
+    let item = try #require(list.item(atRow: 0))
+    #expect(list.isItemExpanded(item))
+    list.collapseItem(item)
+    #expect(list.numberOfRows == 1)
+
+    view.items = items(["First", "Third"])
+    view.layoutSubtreeIfNeeded()
+    #expect(list.numberOfRows == 1)
+  }
 }

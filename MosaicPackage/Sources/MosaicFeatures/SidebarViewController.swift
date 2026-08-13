@@ -238,7 +238,8 @@ public final class SidebarViewController: NSViewController {
       return MosaicOutlineItem(
         id: SidebarID.room(roomID: room.id),
         title: room.name.isEmpty ? "Untitled Room" : room.name,
-        systemImage: "square.grid.2x2",
+        systemImage: room.isPinned ? "pin.fill" : "square.grid.2x2",
+        tint: room.tint?.rgba,
         kind: .group,
         children: children
       )
@@ -269,11 +270,15 @@ public final class SidebarViewController: NSViewController {
     }
     let roomID = id.flatMap(SidebarID.roomID(from:))
     let isRoomRow = id.flatMap(SidebarID.pureRoomID(from:)) != nil
+    let roomTint = id.flatMap(SidebarID.pureRoomID(from:)).flatMap { id in
+      store.outline.first(where: { $0.id == id })?.tint
+    }
     let destinations = Self.moveDestinations(from: store.outline, excluding: roomID)
     let entries = Self.contextMenuEntries(
       for: id,
       tileKind: tileKind,
-      destinations: destinations
+      destinations: destinations,
+      roomTint: roomTint
     )
 
     MosaicContextMenu.present(
@@ -298,6 +303,10 @@ public final class SidebarViewController: NSViewController {
           if let roomID, isRoomRow {
             self.store.send(.closeRoomTapped(roomID: roomID))
           }
+        case "unpin-room":
+          if let roomID, isRoomRow {
+            self.store.send(.roomPinChanged(roomID: roomID, tint: nil))
+          }
         case "delete-workspace":
           if let workspace = id.flatMap(SidebarID.workspace(from:)) {
             self.store.send(.closeWorkspaceTapped(workspaceID: workspace.workspaceID))
@@ -311,7 +320,9 @@ public final class SidebarViewController: NSViewController {
             self.requestDeleteTile(CanvasNodeID(rawValue: tile.tileID))
           }
         default:
-          if let destination = CanvasWorkspaceViewController.moveDestination(from: selected) {
+          if let accent = Self.pinTint(from: selected), let roomID, isRoomRow {
+            self.store.send(.roomPinChanged(roomID: roomID, tint: accent))
+          } else if let destination = CanvasWorkspaceViewController.moveDestination(from: selected) {
             if let workspace = id.flatMap(SidebarID.workspace(from:)) {
               self.store.send(
                 .moveWorkspaceToRoom(
@@ -346,10 +357,18 @@ public final class SidebarViewController: NSViewController {
     }
   }
 
+  static let pinTintPrefix = "pin-room:"
+
+  static func pinTint(from id: String) -> WorkspaceAccent? {
+    guard id.hasPrefix(pinTintPrefix) else { return nil }
+    return WorkspaceAccent(rawValue: String(id.dropFirst(pinTintPrefix.count)))
+  }
+
   static func contextMenuEntries(
     for id: String?,
     tileKind: CanvasNodeKind? = nil,
-    destinations: [(id: UUID, name: String)] = []
+    destinations: [(id: UUID, name: String)] = [],
+    roomTint: WorkspaceAccent? = nil
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
@@ -370,6 +389,7 @@ public final class SidebarViewController: NSViewController {
 
     if SidebarID.pureRoomID(from: id) != nil {
       entries.append(.separator)
+      entries.append(contentsOf: pinMenuEntries(current: roomTint))
       entries.append(
         .item(
           MosaicContextMenuItem(
@@ -432,6 +452,47 @@ public final class SidebarViewController: NSViewController {
       )
     }
     return entries
+  }
+
+  static func pinMenuEntries(current: WorkspaceAccent?) -> [MosaicContextMenuEntry] {
+    let swatches = WorkspaceAccent.allCases.map { accent in
+      MosaicContextMenuEntry.item(
+        MosaicContextMenuItem(
+          id: "\(pinTintPrefix)\(accent.rawValue)",
+          title: accent.title,
+          swatch: accent.rgba,
+          isChecked: accent == current
+        )
+      )
+    }
+    if current == nil {
+      return [
+        .item(
+          MosaicContextMenuItem(
+            id: "pin-room",
+            title: "Pin Room",
+            systemImage: "pin",
+            submenu: swatches
+          )
+        )
+      ]
+    }
+    return [
+      .item(
+        MosaicContextMenuItem(
+          id: "unpin-room",
+          title: "Unpin Room",
+          systemImage: "pin.slash"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: "room-color",
+          title: "Color",
+          submenu: swatches
+        )
+      ),
+    ]
   }
 
   private func requestDeleteTile(_ id: CanvasNodeID) {

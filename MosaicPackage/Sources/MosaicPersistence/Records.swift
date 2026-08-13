@@ -14,6 +14,9 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   public var viewportCenterY: Double = 0
   public var viewportZoom: Double = 1
   public var backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue
+  /// Nil unless pinned; also the sidebar order among pinned rooms.
+  public var pinnedAt: Date?
+  public var tintRaw: String?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -26,6 +29,8 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     viewportCenterY: Double = 0,
     viewportZoom: Double = 1,
     backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue,
+    pinnedAt: Date? = nil,
+    tintRaw: String? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -37,6 +42,8 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     self.viewportCenterY = viewportCenterY
     self.viewportZoom = viewportZoom
     self.backgroundStyleRaw = backgroundStyleRaw
+    self.pinnedAt = pinnedAt
+    self.tintRaw = tintRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -60,6 +67,13 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   public var backgroundStyle: CanvasBackgroundStyle {
     get { CanvasBackgroundStyle(rawValue: backgroundStyleRaw) ?? .grid }
     set { backgroundStyleRaw = newValue.rawValue }
+  }
+
+  public var isPinned: Bool { pinnedAt != nil }
+
+  public var tint: WorkspaceAccent? {
+    get { tintRaw.flatMap(WorkspaceAccent.init(rawValue:)) }
+    set { tintRaw = newValue?.rawValue }
   }
 }
 

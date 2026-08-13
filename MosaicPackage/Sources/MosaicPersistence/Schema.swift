@@ -163,6 +163,21 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add room pin and tint v5") { db in
+      try #sql(
+        """
+        ALTER TABLE "rooms" ADD COLUMN "pinnedAt" TEXT
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        ALTER TABLE "rooms" ADD COLUMN "tintRaw" TEXT
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }
