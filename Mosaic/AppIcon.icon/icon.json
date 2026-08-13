@@ -157,47 +157,6 @@
         "enabled" : false,
         "value" : 0.5
       }
-    },
-    {
-      "layers" : [
-        {
-          "fill-specializations" : [
-            {
-              "appearance" : "dark",
-              "value" : {
-                "linear-gradient" : [
-                  "srgb:0.05490,0.10196,0.17647,1.00000",
-                  "srgb:0.03137,0.06275,0.11765,1.00000"
-                ],
-                "orientation" : {
-                  "start" : { "x" : 0.18, "y" : 0.0 },
-                  "stop" : { "x" : 0.82, "y" : 1.0 }
-                }
-              }
-            }
-          ],
-          "glass" : false,
-          "image-name" : "1-background.svg",
-          "name" : "Background",
-          "opacity-specializations" : [
-            { "appearance" : "tinted", "value" : 0 }
-          ],
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [0, 0]
-          }
-        }
-      ],
-      "name" : "Background",
-      "shadow" : {
-        "kind" : "none",
-        "opacity" : 0
-      },
-      "specular" : false,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
     }
   ],
   "supported-platforms" : {

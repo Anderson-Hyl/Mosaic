@@ -9,13 +9,6 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   #endif
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    applyAppearanceIcon()
-    DistributedNotificationCenter.default.addObserver(
-      self,
-      selector: #selector(applyAppearanceIcon),
-      name: Notification.Name("AppleInterfaceThemeChangedNotification"),
-      object: nil
-    )
     let windowController = MosaicWindowController()
     self.windowController = windowController
     windowController.showWindow(nil)
@@ -100,15 +93,6 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc func showAbout(_ sender: Any?) {
-    applyAppearanceIcon()
-    var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
-    if let icon = NSImage(named: "AppIconPreview") {
-      options[.applicationIcon] = icon
-    }
-    NSApp.orderFrontStandardAboutPanel(options: options)
-  }
-
-  @objc private func applyAppearanceIcon() {
-    NSApp.applicationIconImage = NSImage(named: "AppIconPreview")
+    NSApp.orderFrontStandardAboutPanel(options: [:])
   }
 }
