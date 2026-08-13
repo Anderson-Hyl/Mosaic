@@ -9,8 +9,7 @@ import Testing
 @testable import MosaicFeatures
 
 /// Renaming a tile writes the name its title bar and sidebar row show.
-/// Notes are excluded everywhere: a note names itself from its first line,
-/// and a written title would be overwritten by the next keystroke.
+/// Stickies still name themselves from the first line.
 @Suite(
   .dependencies {
     $0.uuid = .incrementing
@@ -74,13 +73,22 @@ struct TileRenameTests {
   }
 
   @Test
+  func aNoteCanBeRenamed() async throws {
+    let store = await readyStore()
+    let nodeID = try await createTile(.note, in: store)
+    await store.send(.renameTileTapped(nodeID))
+    #expect(store.state.tileRename?.nodeID == nodeID)
+    await store.send(.tileRenameSubmitted(title: "Standup"))
+    #expect(store.state.canvas.nodes[id: nodeID]?.title == "Standup")
+    await store.finish()
+  }
+
+  @Test
   func selfTitlingTilesAreNeverRenameTargets() async throws {
     let store = await readyStore()
-    for kind in [CanvasNodeKind.note, .sticky] {
-      let nodeID = try await createTile(kind, in: store)
-      await store.send(.renameTileTapped(nodeID))
-      #expect(store.state.tileRename == nil, "\(kind) names itself from its first line")
-    }
+    let nodeID = try await createTile(.sticky, in: store)
+    await store.send(.renameTileTapped(nodeID))
+    #expect(store.state.tileRename == nil, "a sticky names itself from its first line")
     await store.finish()
   }
 
@@ -122,10 +130,11 @@ struct TileRenameTests {
     #expect(terminalIDs.contains("rename-tile"))
     #expect(terminalIDs.contains("delete-tile"), "delete stays alongside rename")
 
-    for kind in [CanvasNodeKind.note, .sticky] {
-      let ids = SidebarViewController.contextMenuEntries(for: rowID, tileKind: kind)
-        .compactMap(\.item?.id)
-      #expect(ids.contains("rename-tile") == false, "\(kind)")
-    }
+    let noteIDs = SidebarViewController.contextMenuEntries(for: rowID, tileKind: .note)
+      .compactMap(\.item?.id)
+    #expect(noteIDs.contains("rename-tile"))
+    let stickyIDs = SidebarViewController.contextMenuEntries(for: rowID, tileKind: .sticky)
+      .compactMap(\.item?.id)
+    #expect(stickyIDs.contains("rename-tile") == false)
   }
 }

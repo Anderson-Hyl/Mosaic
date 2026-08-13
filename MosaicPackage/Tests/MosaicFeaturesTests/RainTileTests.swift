@@ -8,12 +8,13 @@ import Testing
 @MainActor
 struct RainTileTests {
   @Test
-  func theCreateMenuOffersARainTile() {
+  func theCreateMenuOffersWallpaperInsteadOfARainTile() {
     let ids = CanvasWorkspaceViewController.createMenuEntries(
       region: nil,
       isPresentingMaximize: false
     ).compactMap(\.item?.id)
-    #expect(ids.contains(CanvasNodeKind.rain.rawValue))
+    #expect(ids.contains(CanvasWorkspaceViewController.wallpaperItemID))
+    #expect(ids.contains(CanvasNodeKind.rain.rawValue) == false)
   }
 
   @Test

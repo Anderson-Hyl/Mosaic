@@ -133,6 +133,13 @@ enum MosaicApplication {
     )
     moveToOpenSpace.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(moveToOpenSpace)
+    viewMenu.addItem(.separator())
+    let wallpaper = NSMenuItem(
+      title: "Wallpaper…",
+      action: #selector(MosaicRootViewController.mosaicWallpaper(_:)),
+      keyEquivalent: ""
+    )
+    viewMenu.addItem(wallpaper)
     let viewItem = NSMenuItem()
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)

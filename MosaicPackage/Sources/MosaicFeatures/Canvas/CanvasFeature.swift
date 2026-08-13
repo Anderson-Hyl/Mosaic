@@ -289,11 +289,7 @@ public struct CanvasFeature {
     )
   }
 
-  /// A note names itself from its first line, the way a written note is
-  /// referred to by its opening words. Nothing else can name it — there is no
-  /// rename for self-titling kinds — so this is not overwriting anyone's
-  /// choice, and it is what keeps the sidebar and the thumbnail tier from
-  /// reading as a stack of `Note`. Stickies follow the same rule.
+  /// A sticky names itself from its first line. Notes have a real title.
   static func noteTitle(for content: String, kind: CanvasNodeKind = .note) -> String {
     let line =
       content
@@ -746,7 +742,7 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     // Two panes side by side: a tree narrower than this stops being a tree.
     CanvasSize(width: 560, height: 380)
   case .git:
-    CanvasSize(width: 320, height: 280)
+    CanvasSize(width: 420, height: 320)
   case .rain:
     CanvasSize(width: 320, height: 240)
   case .windowStream:

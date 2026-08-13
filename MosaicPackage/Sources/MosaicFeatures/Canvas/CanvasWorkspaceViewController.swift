@@ -118,6 +118,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
+  public var onWallpaperRequested: (() -> Void)?
 
   /// Other rooms a tile or workspace can be carried to. Empty hides the item.
   public var moveDestinations: [(id: UUID, name: String)] = []
@@ -598,6 +599,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       event: event,
       onSelect: { [weak self] id in
         guard let self else { return }
+        if id == Self.wallpaperItemID {
+          self.onWallpaperRequested?()
+          return
+        }
         if id == Self.newWorkspaceItemID {
           self.onCreateWorkspace?(nil)
           return
@@ -727,9 +732,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: CanvasNodeKind.rain.rawValue,
-          title: "Rain",
-          systemImage: "cloud.heavyrain"
+          id: Self.wallpaperItemID,
+          title: "Wallpaper…",
+          systemImage: "photo"
         )
       )
     )
@@ -1398,6 +1403,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let fitTileItemID = "mosaic.fit-tile"
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"
+  static let wallpaperItemID = "mosaic.wallpaper"
   static let moveToRoomMenuID = "mosaic.move-room"
   static let moveToRoomPrefix = "mosaic.move-room."
 

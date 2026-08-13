@@ -78,6 +78,10 @@ public struct GitSnapshot: Equatable, Sendable {
     error == nil && statusLines.isEmpty
   }
 
+  public var statusEntries: [GitStatusEntry] {
+    GitInspect.statusEntries(from: statusLines)
+  }
+
   public var dirtyCount: Int {
     statusLines.count
   }
@@ -105,7 +109,7 @@ public struct GitSnapshot: Equatable, Sendable {
 /// Best-effort read-only git queries for the inspect tile.
 public enum GitInspect: Sendable {
   public static let maxStatusLines = 80
-  public static let maxCommits = 8
+  public static let maxCommits = 16
 
   public static func snapshot(probePath: String) -> GitSnapshot {
     let trimmed = probePath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,7 +233,10 @@ public enum GitInspect: Sendable {
     return Int(text[capture])
   }
 
-  private static func runGit(arguments: [String]) throws -> String {
+  fileprivate static func runGit(
+    arguments: [String],
+    allowedStatuses: Set<Int32> = [0]
+  ) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
     process.arguments = arguments
@@ -255,11 +262,70 @@ public enum GitInspect: Sendable {
       String(data: errData, encoding: .utf8)?
       .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-    guard process.terminationStatus == 0 else {
+    guard allowedStatuses.contains(process.terminationStatus) else {
       let detail = err.isEmpty ? (out.isEmpty ? "exit \(process.terminationStatus)" : out) : err
       throw GitInspectError(detail)
     }
     return out
+  }
+}
+
+public struct GitStatusEntry: Equatable, Sendable {
+  public var code: String
+  public var path: String
+
+  public init(code: String, path: String) {
+    self.code = code
+    self.path = path
+  }
+
+  public var isUntracked: Bool {
+    code.contains("?")
+  }
+}
+
+extension GitInspect {
+  public static func statusEntries(from lines: [String]) -> [GitStatusEntry] {
+    lines.compactMap(parseStatusLine)
+  }
+
+  public static func parseStatusLine(_ line: String) -> GitStatusEntry? {
+    guard line.count >= 4 else { return nil }
+    let code = String(line.prefix(2)).trimmingCharacters(in: .whitespaces)
+    var path = String(line.dropFirst(min(3, line.count)))
+    if let arrow = path.range(of: " -> ") {
+      path = String(path[arrow.upperBound...])
+    }
+    path = path.trimmingCharacters(in: .whitespaces)
+    guard !path.isEmpty else { return nil }
+    return GitStatusEntry(code: code.isEmpty ? "M" : code, path: path)
+  }
+
+  public static func diff(
+    repositoryRoot: String,
+    path: String,
+    untracked: Bool
+  ) -> String {
+    let root = (repositoryRoot as NSString).standardizingPath
+    if untracked {
+      if let output = try? runGit(
+        arguments: ["-C", root, "diff", "--no-color", "--no-index", "--", "/dev/null", path],
+        allowedStatuses: [0, 1]
+      ), !output.isEmpty {
+        return output
+      }
+      if let data = FileManager.default.contents(atPath: (root as NSString).appendingPathComponent(path)),
+        let text = String(data: data, encoding: .utf8)
+      {
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return lines.prefix(80).map { "+\($0)" }.joined(separator: "\n")
+      }
+      return "Untracked file"
+    }
+    return (try? runGit(
+      arguments: ["-C", root, "diff", "--no-color", "--", path],
+      allowedStatuses: [0, 1]
+    )) ?? ""
   }
 }
 

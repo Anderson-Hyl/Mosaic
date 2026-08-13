@@ -38,8 +38,13 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
 
   /// Kinds whose title is derived from their body's first line. They are never
   /// rename targets — a written title would be overwritten by the next
-  /// keystroke.
+  /// keystroke. Notes keep a real title (and a rename) so the sidebar can
+  /// name them independently of the body.
   public var isSelfTitling: Bool {
+    self == .sticky
+  }
+
+  public var hasEditableBody: Bool {
     self == .note || self == .sticky
   }
 }

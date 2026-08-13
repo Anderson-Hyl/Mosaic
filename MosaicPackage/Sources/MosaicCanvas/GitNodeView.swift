@@ -236,14 +236,7 @@ final class GitNodeView: NSView {
       summaryLabel.isHidden = true
       previewLabel.isHidden = true
       bodyScroll.isHidden = true
-    case .preview:
-      branchLabel.isHidden = false
-      pathLabel.isHidden = false
-      summaryLabel.isHidden = false
-      previewLabel.isHidden = false
-      bodyScroll.isHidden = true
-      previewLabel.stringValue = previewBody()
-    case .live:
+    case .preview, .live:
       branchLabel.isHidden = false
       pathLabel.isHidden = false
       summaryLabel.isHidden = false
@@ -264,9 +257,7 @@ final class GitNodeView: NSView {
     lastProbePath = probe
     snapshot = GitInspect.snapshot(probePath: probe)
     renderHeaders()
-    if tier == .preview {
-      previewLabel.stringValue = previewBody()
-    } else if tier == .live {
+    if tier != .thumbnail {
       bodyText.string = fullBody()
     }
   }
@@ -297,42 +288,49 @@ final class GitNodeView: NSView {
     summaryLabel.stringValue = snapshot.headline
   }
 
-  private func previewBody() -> String {
-    guard let snapshot else { return "" }
-    if let error = snapshot.error { return error }
-    var lines: [String] = []
-    if snapshot.statusLines.isEmpty {
-      lines.append("clean working tree")
-    } else {
-      lines.append(contentsOf: snapshot.statusLines.prefix(12))
-      if snapshot.statusLines.count > 12 {
-        lines.append("… \(snapshot.statusLines.count - 12) more")
-      }
-    }
-    return lines.joined(separator: "\n")
-  }
-
   private func fullBody() -> String {
     guard let snapshot else { return "" }
     if let error = snapshot.error { return error }
 
     var sections: [String] = []
+    let files = snapshot.statusEntries
+    let untracked = files.filter(\.isUntracked)
+    let changed = files.filter { !$0.isUntracked }
 
-    if snapshot.statusLines.isEmpty {
-      sections.append("## Status\n\nclean working tree")
-    } else {
-      var status = "## Status (\(snapshot.statusLines.count))\n\n"
-      status += snapshot.statusLines.joined(separator: "\n")
-      if snapshot.statusLines.count >= GitInspect.maxStatusLines {
-        status += "\n… truncated"
-      }
-      sections.append(status)
+    if !untracked.isEmpty {
+      var block = "Untracked (\(untracked.count))\n"
+      block += untracked.prefix(24).map { "?? \($0.path)" }.joined(separator: "\n")
+      if untracked.count > 24 { block += "\n… \(untracked.count - 24) more" }
+      sections.append(block)
+    }
+
+    if !changed.isEmpty {
+      var block = "On this branch (\(changed.count))\n"
+      block += changed.prefix(32).map { "\($0.code) \($0.path)" }.joined(separator: "\n")
+      if changed.count > 32 { block += "\n… \(changed.count - 32) more" }
+      sections.append(block)
+    }
+
+    if files.isEmpty {
+      sections.append("clean working tree")
     }
 
     if !snapshot.recentCommits.isEmpty {
-      var log = "## Recent\n\n"
+      var log = "Recent\n"
       log += snapshot.recentCommits.joined(separator: "\n")
       sections.append(log)
+    }
+
+    if let first = files.first {
+      let diff = GitInspect.diff(
+        repositoryRoot: snapshot.repositoryRoot,
+        path: first.path,
+        untracked: first.isUntracked
+      )
+      if !diff.isEmpty {
+        let clipped = diff.split(whereSeparator: \.isNewline).prefix(60)
+        sections.append("\(first.path)\n" + clipped.joined(separator: "\n"))
+      }
     }
 
     return sections.joined(separator: "\n\n")

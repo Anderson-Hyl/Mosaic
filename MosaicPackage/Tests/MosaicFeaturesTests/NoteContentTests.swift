@@ -124,18 +124,28 @@ struct NoteContentTests {
   }
 
   @Test
-  func aNoteTakesItsTitleFromItsFirstLine() async {
-    let store = canvasStore(kind: .note, title: "Note")
+  func aNoteKeepsItsTitleWhenTheBodyChanges() async {
+    let store = canvasStore(kind: .note, title: "Standup")
 
     await store.send(.nodeContentChanged(noteID, "Drop an image.\nAnd it becomes a tile.")) {
       $0.nodes[id: self.noteID]?.content = "Drop an image.\nAnd it becomes a tile."
-      $0.nodes[id: self.noteID]?.title = "Drop an image."
+    }
+    #expect(store.state.nodes[id: noteID]?.title == "Standup")
+  }
+
+  @Test
+  func aStickyTakesItsTitleFromItsFirstLine() async {
+    let store = canvasStore(kind: .sticky, title: "Sticky")
+
+    await store.send(.nodeContentChanged(noteID, "Buy milk.\nAnd bread.")) {
+      $0.nodes[id: self.noteID]?.content = "Buy milk.\nAnd bread."
+      $0.nodes[id: self.noteID]?.title = "Buy milk."
     }
   }
 
   @Test
-  func aLongFirstLineIsCutRatherThanLetToRunOn() async {
-    let store = canvasStore(kind: .note, title: "Note")
+  func aLongStickyFirstLineIsCutRatherThanLetToRunOn() async {
+    let store = canvasStore(kind: .sticky, title: "Sticky")
     let line = "Position is part of your content, and that is the whole argument here."
 
     await store.send(.nodeContentChanged(noteID, line)) {
@@ -145,12 +155,12 @@ struct NoteContentTests {
   }
 
   @Test
-  func emptyingANoteGivesItsNameBack() async {
-    let store = canvasStore(kind: .note, title: "Was typed", content: "Was typed")
+  func emptyingAStickyGivesItsNameBack() async {
+    let store = canvasStore(kind: .sticky, title: "Was typed", content: "Was typed")
 
     await store.send(.nodeContentChanged(noteID, "   \n")) {
       $0.nodes[id: self.noteID]?.content = "   \n"
-      $0.nodes[id: self.noteID]?.title = "Note"
+      $0.nodes[id: self.noteID]?.title = "Sticky"
     }
   }
 

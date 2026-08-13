@@ -889,7 +889,7 @@ public final class MosaicAgentServer {
       guard let node = store.state.canvas.nodes[id: id] else {
         throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
       }
-      if content != nil, !node.kind.isSelfTitling {
+      if content != nil, !node.kind.hasEditableBody {
         throw MCPToolFailure(
           "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue); "
             + "only a note or sticky has a body."

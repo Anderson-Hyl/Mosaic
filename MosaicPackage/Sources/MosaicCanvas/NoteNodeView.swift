@@ -76,6 +76,9 @@ final class NoteNodeView: NSView {
 
     bodyLabel.font = .systemFont(ofSize: 12, weight: .regular)
     bodyLabel.lineBreakMode = .byWordWrapping
+    bodyLabel.maximumNumberOfLines = 0
+    bodyLabel.cell?.truncatesLastVisibleLine = true
+    bodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
 
@@ -113,7 +116,7 @@ final class NoteNodeView: NSView {
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
-      bodyLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -padding),
+      bodyLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
 
       closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),

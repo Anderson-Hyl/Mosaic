@@ -75,6 +75,17 @@ struct GitPorcelainParseTests {
     #expect(snapshot.isClean)
     #expect(snapshot.headline.contains("clean"))
   }
+
+  @Test
+  func statusLinesParseIntoEntries() {
+    let entries = GitInspect.statusEntries(from: [
+      " M foo.swift",
+      "?? bar.swift",
+      "R  old.swift -> new.swift",
+    ])
+    #expect(entries.map(\.path) == ["foo.swift", "bar.swift", "new.swift"])
+    #expect(entries[1].isUntracked)
+  }
 }
 
 @Suite

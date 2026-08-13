@@ -290,6 +290,7 @@ private final class MosaicOutlineRowView: NSTableCellView {
   private let titleLabel = NSTextField(labelWithString: "")
   private let badgeLabel = NSTextField(labelWithString: "")
   private var kind = MosaicOutlineItem.Kind.leaf
+  private var theme: MosaicTheme = .standard
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
@@ -333,6 +334,7 @@ private final class MosaicOutlineRowView: NSTableCellView {
   }
 
   func configure(with item: MosaicOutlineItem, theme: MosaicTheme) {
+    self.theme = theme
     kind = item.kind
     textField = titleLabel
 
@@ -363,13 +365,12 @@ private final class MosaicOutlineRowView: NSTableCellView {
   }
 
   private func applyColors(theme: MosaicTheme) {
-    // A selected row sits on the solid accent, so its content flips to light.
-    let selected = (superview as? NSTableRowView)?.isSelected ?? false
+    let selected = backgroundStyle == .emphasized
+      || (superview as? NSTableRowView)?.isSelected == true
     let normal: NSColor =
       switch kind {
       case .group: theme.colors.tertiaryText
       case .leaf: theme.colors.text
-      // Quieter than a destination: the row informs, it does not navigate.
       case .info: theme.colors.grayText
       }
     let content = selected ? MosaicPalette.color(MosaicPalette.slate50) : normal
@@ -379,6 +380,6 @@ private final class MosaicOutlineRowView: NSTableCellView {
   }
 
   override var backgroundStyle: NSView.BackgroundStyle {
-    didSet { needsDisplay = true }
+    didSet { applyColors(theme: theme) }
   }
 }

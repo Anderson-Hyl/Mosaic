@@ -256,6 +256,7 @@ public final class InfiniteCanvasNSView: NSView {
   private let guideLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
   private var alignmentGuides: [AlignmentGuide] = []
+  private let rainBackground = DigitalRainView(seed: 21)
   /// Parent for tile hosts (keeps z-order above the region CALayer stack).
   private let cameraHostContainer = CameraHostContainerView(frame: .zero)
 
@@ -274,7 +275,12 @@ public final class InfiniteCanvasNSView: NSView {
     layerUsesCoreImageFilters = false
 
     backgroundLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+    backgroundLayer.zPosition = -1
     layer?.addSublayer(backgroundLayer)
+    rainBackground.translatesAutoresizingMaskIntoConstraints = false
+    rainBackground.isHidden = true
+    rainBackground.layer?.zPosition = -2
+    addSubview(rainBackground, positioned: .below, relativeTo: nil)
     regionLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     layer?.addSublayer(regionLayer)
     guideLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -462,6 +468,7 @@ public final class InfiniteCanvasNSView: NSView {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     cameraHostContainer.frame = bounds
     backgroundLayer.frame = bounds
+    rainBackground.frame = bounds
     regionLayer.frame = bounds
     guideLayer.frame = bounds
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
@@ -2574,6 +2581,10 @@ public final class InfiniteCanvasNSView: NSView {
     // plain background colour instead.
     let presenting = maximizePresentation() != nil
     backgroundLayer.isHidden = presenting
+    let showRain = !presenting && snapshot.backgroundStyle == .rain
+    rainBackground.isHidden = !showRain
+    rainBackground.setAnimating(showRain)
+    rainBackground.frame = bounds
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -2585,7 +2596,7 @@ public final class InfiniteCanvasNSView: NSView {
     withEffectiveAppearance {
       let next: [CALayer]? =
         switch snapshot.backgroundStyle {
-        case .blank: nil
+        case .blank, .rain: nil
         case .grid: [makeGridShapeLayer()]
         case .dots: [makeDotsShapeLayer()]
         }

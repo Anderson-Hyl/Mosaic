@@ -1490,9 +1490,9 @@ public struct AppFeature {
         // Every kind has a title; only self-titling kinds have a body to
         // rewrite — and the body brings the derived title with it, or the
         // next keystroke would overwrite whatever the tool set.
-        if let content, node.kind.isSelfTitling {
+        if let content, node.kind.hasEditableBody {
           node.content = content
-          if title == nil {
+          if title == nil, node.kind.isSelfTitling {
             node.title = CanvasFeature.noteTitle(for: content, kind: node.kind)
           }
         }

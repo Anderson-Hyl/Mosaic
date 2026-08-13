@@ -20,6 +20,7 @@ public final class MosaicRootViewController: NSViewController {
   private var roomSettingsEditor: RoomSettingsViewController?
   private var windowPicker: WindowPickerViewController?
   private var roomCloseConfirm: RoomCloseViewController?
+  private var wallpaperSheet: WallpaperSheetViewController?
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -484,6 +485,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onMoveTilesToRoom = { [weak self] tileIDs, roomID in
       self?.store.send(.moveTilesToRoom(tileIDs: tileIDs, destinationRoomID: roomID))
     }
+    canvas.onWallpaperRequested = { [weak self] in
+      self?.presentWallpaperSheet()
+    }
     // Maximize re-homes the workspace into its own window and orderOut's this
     // shell; live sheets must move with it or they vanish under the host.
     canvas.onMaximizePresentationChanged = { [weak self] in
@@ -887,6 +891,7 @@ public final class MosaicRootViewController: NSViewController {
       roomCloseConfirm,
       roomEditor,
       prReviewEditor,
+      wallpaperSheet,
     ]
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
@@ -974,6 +979,36 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicFit(_ sender: Any?) {
     performFitFromKeyboard()
+  }
+
+  @objc public func mosaicWallpaper(_ sender: Any?) {
+    presentWallpaperSheet()
+  }
+
+  private func presentWallpaperSheet() {
+    guard wallpaperSheet == nil else { return }
+    let sheet = WallpaperSheetViewController(
+      theme: MosaicTheme(tint: store.tint),
+      current: store.canvas.backgroundStyle,
+      onSubmit: { [weak self] style, lock in
+        guard let self else { return }
+        self.store.send(.canvas(.backgroundStyleChanged(style)))
+        if let open = self.wallpaperSheet {
+          self.dismiss(sheet: open)
+        }
+        self.wallpaperSheet = nil
+        if lock {
+          self.mosaicLock(nil)
+        }
+      },
+      onCancel: { [weak self] in
+        guard let self, let open = self.wallpaperSheet else { return }
+        self.dismiss(sheet: open)
+        self.wallpaperSheet = nil
+      }
+    )
+    install(sheet: sheet)
+    wallpaperSheet = sheet
   }
 
   @objc public func mosaicLock(_ sender: Any?) {

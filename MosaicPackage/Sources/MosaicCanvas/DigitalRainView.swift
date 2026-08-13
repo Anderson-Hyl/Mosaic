@@ -40,6 +40,7 @@ public final class DigitalRainView: NSView {
 
   public override var isFlipped: Bool { true }
   public override var isOpaque: Bool { true }
+  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   public override func draw(_ dirtyRect: NSRect) {
     NSColor.black.setFill()
