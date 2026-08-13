@@ -1,8 +1,7 @@
 # Handoff · Alignment guides & digital rain
 
 > **Session 2026-08-13.** After using the Release install, the owner listed
-> five follow-ups. 1–3 are done or in the tree (see below). **4 and 5 are the
-> next product work** — designed here, not implemented.
+> five follow-ups. 1–5 are implemented (guides + rain + explicit Mosaic lock).
 
 **Branch:** `main`  
 **Read in order when resuming:** `Agents.md` → this file →
@@ -140,10 +139,15 @@ or lock Mosaic with Touch ID.
 ## Suggested order
 
 1. Commit the uncommitted move-to-room + sidebar-focus work if it is still
-   dirty when you start.
-2. Alignment guides (daily drag, small surface, no product forks).
-3. Rain tile (new kind + culling).
-4. Lock overlay only after (3) looks right.
+   dirty when you start. **Done.**
+2. Alignment guides — **shipped.** `AlignmentGuides` + mid-drag paint in
+   `InfiniteCanvasNSView`. Slot-snap on release unchanged.
+3. Rain tile — **shipped.** `CanvasNodeKind.rain`; `DigitalRainSimulation`
+   reimplements the junebash algorithm (no dependency). Thumbnail / off-window
+   pauses the display link.
+4. Lock overlay — **shipped, explicit only.** Mosaic menu **Lock Mosaic**
+   (⌃⌘L). Rain covers visible Mosaic windows; Touch ID / password via
+   `LAContext`. No idle timer.
 
 ---
 

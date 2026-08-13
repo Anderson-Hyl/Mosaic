@@ -253,7 +253,9 @@ public final class InfiniteCanvasNSView: NSView {
   private let backgroundLayer = CALayer()
   /// Workspace regions live between the background and the tiles.
   private let regionLayer = CALayer()
+  private let guideLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
+  private var alignmentGuides: [AlignmentGuide] = []
   /// Parent for tile hosts (keeps z-order above the region CALayer stack).
   private let cameraHostContainer = CameraHostContainerView(frame: .zero)
 
@@ -275,6 +277,9 @@ public final class InfiniteCanvasNSView: NSView {
     layer?.addSublayer(backgroundLayer)
     regionLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     layer?.addSublayer(regionLayer)
+    guideLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+    guideLayer.zPosition = 1
+    layer?.addSublayer(guideLayer)
 
     marqueeLayer.lineWidth = 1
     marqueeLayer.lineDashPattern = [4, 3]
@@ -458,6 +463,7 @@ public final class InfiniteCanvasNSView: NSView {
     cameraHostContainer.frame = bounds
     backgroundLayer.frame = bounds
     regionLayer.frame = bounds
+    guideLayer.frame = bounds
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
       callbacks.viewSizeChanged(transform.viewSize)
@@ -1081,13 +1087,26 @@ public final class InfiniteCanvasNSView: NSView {
           minimumSize: minimumNodeSize
         )
       }
+      clearAlignmentGuides()
       rebuildSpatialIndex()
     } else {
-      snapshot.workspaces[index].frame = start.offset(by: delta)
+      let unconstrained = start.offset(by: delta)
+      let match = alignmentMatch(
+        moving: unconstrained,
+        excludingNodeIDs: Set(regionDragTileFrames.keys),
+        excludingRegionIDs: [regionDragID]
+      )
+      let extra = CanvasPoint(
+        x: match.origin.x - unconstrained.origin.x,
+        y: match.origin.y - unconstrained.origin.y
+      )
+      let snappedDelta = CanvasPoint(x: delta.x + extra.x, y: delta.y + extra.y)
+      snapshot.workspaces[index].frame = start.offset(by: snappedDelta)
       for (nodeID, startFrame) in regionDragTileFrames {
         guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
-        snapshot.nodes[nodeIndex].frame = startFrame.offset(by: delta)
+        snapshot.nodes[nodeIndex].frame = startFrame.offset(by: snappedDelta)
       }
+      showAlignmentGuides(match.guides)
       rebuildSpatialIndex()
     }
 
@@ -1125,6 +1144,7 @@ public final class InfiniteCanvasNSView: NSView {
     regionIsResizing = false
     regionDragTileFrames = [:]
     isInteracting = false
+    clearAlignmentGuides()
     redrawRegions()
     syncHostViews()
     window?.invalidateCursorRects(for: self)
@@ -1508,6 +1528,22 @@ public final class InfiniteCanvasNSView: NSView {
       if let projection {
         delta = clampedFullscreenDelta(delta, projection: projection)
       }
+      var unconstrained: [CanvasRect] = []
+      unconstrained.reserveCapacity(dragStartFrames.count)
+      for start in dragStartFrames.values {
+        unconstrained.append(start.offset(by: delta))
+      }
+      var guides: [AlignmentGuide] = []
+      if let moving = unconstrained.dropFirst().reduce(unconstrained.first, { $0?.union($1) }) {
+        let match = alignmentMatch(
+          moving: moving,
+          excludingNodeIDs: dragNodeIDs,
+          excludingRegionIDs: []
+        )
+        delta.x += match.origin.x - moving.origin.x
+        delta.y += match.origin.y - moving.origin.y
+        guides = match.guides
+      }
       snapshot.nodes = snapshot.nodes.map { node in
         guard let start = dragStartFrames[node.id] else { return node }
         var updated = node
@@ -1516,9 +1552,95 @@ public final class InfiniteCanvasNSView: NSView {
       }
       rebuildSpatialIndex()
       updateDropTarget()
+      showAlignmentGuides(guides)
       syncHostViews()
       return
     }
+  }
+
+  private func alignmentMatch(
+    moving: CanvasRect,
+    excludingNodeIDs: Set<CanvasNodeID>,
+    excludingRegionIDs: Set<UUID>
+  ) -> AlignmentMatch {
+    var others: [CanvasRect] = []
+    for node in snapshot.nodes where !excludingNodeIDs.contains(node.id) {
+      others.append(node.frame)
+    }
+    for region in snapshot.workspaces where !excludingRegionIDs.contains(region.id) {
+      others.append(region.frame)
+    }
+    return AlignmentGuides.match(moving: moving, against: others)
+  }
+
+  private func showAlignmentGuides(_ guides: [AlignmentGuide]) {
+    alignmentGuides = guides
+    paintAlignmentGuides()
+  }
+
+  private func clearAlignmentGuides() {
+    guard !alignmentGuides.isEmpty || !(guideLayer.sublayers ?? []).isEmpty else { return }
+    alignmentGuides = []
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    guideLayer.sublayers = nil
+    CATransaction.commit()
+  }
+
+  private func paintAlignmentGuides() {
+    guideLayer.frame = bounds
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard !alignmentGuides.isEmpty else {
+      guideLayer.sublayers = nil
+      return
+    }
+    let color = alignmentGuideColor()
+    var layers: [CALayer] = []
+    for guide in alignmentGuides {
+      let start: CanvasPoint
+      let end: CanvasPoint
+      switch guide.axis {
+      case .vertical:
+        start = CanvasPoint(x: guide.position, y: guide.extentMin)
+        end = CanvasPoint(x: guide.position, y: guide.extentMax)
+      case .horizontal:
+        start = CanvasPoint(x: guide.extentMin, y: guide.position)
+        end = CanvasPoint(x: guide.extentMax, y: guide.position)
+      }
+      let path = CGMutablePath()
+      path.move(to: transform.viewPoint(for: start))
+      path.addLine(to: transform.viewPoint(for: end))
+      let stroke = CAShapeLayer()
+      stroke.frame = bounds
+      stroke.path = path
+      stroke.fillColor = nil
+      stroke.strokeColor = color
+      stroke.lineWidth = 1.5
+      stroke.lineCap = .round
+      layers.append(stroke)
+    }
+    guideLayer.sublayers = layers
+  }
+
+  private func alignmentGuideColor() -> CGColor {
+    let accent: MosaicRGBA
+    if let regionDragID, let region = snapshot.workspaces.first(where: { $0.id == regionDragID }) {
+      accent = region.accent.rgba
+    } else if let dropTargetRegionID,
+      let region = snapshot.workspaces.first(where: { $0.id == dropTargetRegionID })
+    {
+      accent = region.accent.rgba
+    } else if let first = snapshot.nodes.first(where: { dragNodeIDs.contains($0.id) }),
+      let region = snapshot.workspaces.region(containing: first.frame)
+    {
+      accent = region.accent.rgba
+    } else {
+      accent = MosaicBrand.tint
+    }
+    return NSColor(srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 0.92)
+      .cgColor
   }
 
   /// Highlights the region the dragged tiles would land in.
@@ -1591,6 +1713,7 @@ public final class InfiniteCanvasNSView: NSView {
       resizeStartFrame = nil
       resizeStartWorldPoint = nil
       isInteracting = false
+      clearAlignmentGuides()
       window?.invalidateCursorRects(for: self)
       return
     }
@@ -1607,6 +1730,7 @@ public final class InfiniteCanvasNSView: NSView {
       dragStartFrames = [:]
       dragNodeIDs = []
       isInteracting = false
+      clearAlignmentGuides()
     }
 
     if !dragStartFrames.isEmpty {

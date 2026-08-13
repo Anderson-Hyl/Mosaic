@@ -28,6 +28,8 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// Configuration rides in `content` as `GitTileConfiguration` JSON. Never
   /// mutates the repo (no commit / push / checkout).
   case git
+  /// First-party toy tile: Matrix-style digital rain. No durable content.
+  case rain
   /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
   /// owns the window, only a picture of it. See
   /// `Documentation/Mosaic · Window Stream Investigation.md`.

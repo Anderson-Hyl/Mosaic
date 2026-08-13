@@ -727,6 +727,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
+          id: CanvasNodeKind.rain.rawValue,
+          title: "Rain",
+          systemImage: "cloud.heavyrain"
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
           id: CanvasNodeKind.windowStream.rawValue,
           title: "Window",
           systemImage: "macwindow.on.rectangle"

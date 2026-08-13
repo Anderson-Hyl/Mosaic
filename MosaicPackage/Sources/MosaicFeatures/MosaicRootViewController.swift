@@ -50,6 +50,7 @@ public final class MosaicRootViewController: NSViewController {
   private var shortcutKeyMonitor: Any?
   /// Session-only: pinned sidebar cannot collapse. Persistence is a follow-up.
   private var isSidebarPinned = false
+  private var lockOverlays: [MosaicLockOverlay] = []
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -973,6 +974,36 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicFit(_ sender: Any?) {
     performFitFromKeyboard()
+  }
+
+  @objc public func mosaicLock(_ sender: Any?) {
+    guard lockOverlays.isEmpty else { return }
+    let hosts = NSApp.windows.compactMap { window -> NSView? in
+      guard window.isVisible, let content = window.contentView else { return nil }
+      return content
+    }
+    let targets = hosts.isEmpty ? [view] : hosts
+    for host in targets {
+      let overlay = MosaicLockOverlay(frame: host.bounds)
+      overlay.translatesAutoresizingMaskIntoConstraints = false
+      overlay.onUnlock = { [weak self] in self?.dismissLock() }
+      host.addSubview(overlay)
+      NSLayoutConstraint.activate([
+        overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+        overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+        overlay.topAnchor.constraint(equalTo: host.topAnchor),
+        overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+      ])
+      lockOverlays.append(overlay)
+    }
+    lockOverlays.first?.authenticate()
+  }
+
+  private func dismissLock() {
+    for overlay in lockOverlays {
+      overlay.removeFromSuperview()
+    }
+    lockOverlays = []
   }
 
   private func applySidebarPinToSplit() {

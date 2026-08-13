@@ -40,6 +40,14 @@ enum MosaicApplication {
       keyEquivalent: "h"
     )
     appMenu.addItem(.separator())
+    let lock = NSMenuItem(
+      title: "Lock Mosaic",
+      action: #selector(MosaicRootViewController.mosaicLock(_:)),
+      keyEquivalent: "l"
+    )
+    lock.keyEquivalentModifierMask = [.control, .command]
+    appMenu.addItem(lock)
+    appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Quit Mosaic",
       action: #selector(NSApplication.terminate(_:)),
