@@ -81,6 +81,10 @@ public final class InfiniteCanvasNSView: NSView {
 
   var departingHostCount: Int { departingHostViews.count }
 
+  func syncCameraHostsForTesting() {
+    syncHostsForCamera()
+  }
+
   private var panStartViewPoint: CGPoint?
   private var panStartViewport: CanvasViewport?
 
@@ -2009,6 +2013,10 @@ public final class InfiniteCanvasNSView: NSView {
     for (id, host) in hostViews where !visibleIDs.contains(id) {
       hostViews.removeValue(forKey: id)
       host.removeFromSuperview()
+    }
+    for (id, host) in departingHostViews {
+      host.removeFromSuperview()
+      departingHostViews.removeValue(forKey: id)
     }
 
     let backing = window?.backingScaleFactor ?? 2

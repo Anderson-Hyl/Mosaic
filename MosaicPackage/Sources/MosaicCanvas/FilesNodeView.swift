@@ -129,6 +129,7 @@ final class FilesNodeView: NSView {
     outline.autoresizesOutlineColumn = false
     outline.selectionHighlightStyle = .regular
     outline.backgroundColor = .clear
+    outline.floatsGroupRows = false
     outline.dataSource = self
     outline.delegate = self
 
