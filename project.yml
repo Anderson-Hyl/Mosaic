@@ -34,6 +34,10 @@ targets:
       - path: Mosaic
         excludes:
           - "**/*.entitlements"
+          - "AppIcon.icon"
+      - path: Mosaic/AppIcon.icon
+        type: file
+        buildPhase: resources
     info:
       path: Mosaic/Info.plist
       properties:

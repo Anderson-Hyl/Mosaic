@@ -1,0 +1,68 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.03922,0.05490,0.08235,1.00000"
+  },
+  "groups" : [
+    {
+      "blur-material" : 0.18,
+      "layers" : [
+        {
+          "fill" : {
+            "linear-gradient" : [
+              "srgb:0.21961,0.46667,0.98431,1.00000",
+              "srgb:0.13333,0.33333,0.86667,1.00000"
+            ],
+            "orientation" : {
+              "start" : { "x" : 0.5, "y" : 0.15 },
+              "stop" : { "x" : 0.5, "y" : 0.95 }
+            }
+          },
+          "glass" : true,
+          "image-name" : "focus.svg",
+          "name" : "Focus",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [0, 0]
+          }
+        }
+      ],
+      "lighting" : "individual",
+      "name" : "Focus",
+      "shadow" : {
+        "kind" : "layer-color",
+        "opacity" : 0.55
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.35
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "tiles.svg",
+          "name" : "Tiles",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [0, 0]
+          }
+        }
+      ],
+      "name" : "Tiles",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.25
+      },
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
