@@ -15,7 +15,7 @@ enum MosaicApplication {
     let applicationDelegate = MosaicApplicationDelegate()
     application.delegate = applicationDelegate
     application.setActivationPolicy(.regular)
-    application.mainMenu = buildMainMenu()
+    application.mainMenu = buildMainMenu(delegate: applicationDelegate)
     application.run()
   }
 
@@ -24,15 +24,17 @@ enum MosaicApplication {
   /// Actions are nil-targeted so the responder chain routes them: Edit items
   /// reach whichever text view or terminal is first responder, and
   /// `toggleSidebar(_:)` walks up to the split view controller.
-  private static func buildMainMenu() -> NSMenu {
+  private static func buildMainMenu(delegate: MosaicApplicationDelegate) -> NSMenu {
     let mainMenu = NSMenu()
 
     let appMenu = NSMenu()
-    appMenu.addItem(
-      withTitle: "About Mosaic",
-      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+    let about = NSMenuItem(
+      title: "About Mosaic",
+      action: #selector(MosaicApplicationDelegate.showAbout(_:)),
       keyEquivalent: ""
     )
+    about.target = delegate
+    appMenu.addItem(about)
     appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Hide Mosaic",

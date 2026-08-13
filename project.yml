@@ -55,6 +55,7 @@ targets:
       base:
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         # A debug build is a separate application from the installed one, not a
         # newer copy of it: different identifier, different name in the Dock,
