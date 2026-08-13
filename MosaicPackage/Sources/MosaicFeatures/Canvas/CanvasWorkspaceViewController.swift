@@ -68,6 +68,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private let webSessions: WebSessionStore
   /// Owned above this controller so a files tile's expansion outlives a rebuild.
   private let filesSessions: FilesSessionStore
+  /// Owned above this controller so white noise keeps playing off-screen.
+  private let noiseSessions: NoiseSessionStore
   /// The dedicated window a maximize moves the workspace view into. Nil while
   /// the workspace lives in its normal split pane.
   private var maximizeWindow: NSWindow?
@@ -122,7 +124,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
-  public var onLockMosaic: (() -> Void)?
+  public var onLockMosaic: ((LockVisual) -> Void)?
 
   /// Other rooms a tile or workspace can be carried to. Empty hides the item.
   public var moveDestinations: [(id: UUID, name: String)] = []
@@ -165,7 +167,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     terminalSessions: TerminalSessionStore,
     windowStreams: WindowStreamSessionStore = WindowStreamSessionStore(),
     webSessions: WebSessionStore = WebSessionStore(),
-    filesSessions: FilesSessionStore = FilesSessionStore()
+    filesSessions: FilesSessionStore = FilesSessionStore(),
+    noiseSessions: NoiseSessionStore = NoiseSessionStore()
   ) {
     self.store = store
     self.theme = theme
@@ -173,6 +176,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     self.windowStreams = windowStreams
     self.webSessions = webSessions
     self.filesSessions = filesSessions
+    self.noiseSessions = noiseSessions
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -543,6 +547,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     windowStreams.closeSessions(for: doomed)
     webSessions.closeSessions(for: doomed)
     filesSessions.closeSessions(for: doomed)
+    noiseSessions.closeSessions(for: doomed)
     store.send(.deleteSelection)
   }
 
@@ -554,6 +559,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     windowStreams.close(id)
     webSessions.close(id)
     filesSessions.close(id)
+    noiseSessions.close(id)
     store.send(.closeNode(id))
   }
 
@@ -761,18 +767,48 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: CanvasNodeKind.rain.rawValue,
-          title: "Digital Rain",
-          systemImage: "cloud.heavyrain"
+          id: CanvasNodeKind.windowStream.rawValue,
+          title: "Window",
+          systemImage: "macwindow.on.rectangle"
         )
       )
     )
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: CanvasNodeKind.windowStream.rawValue,
-          title: "Window",
-          systemImage: "macwindow.on.rectangle"
+          id: Self.funMenuID,
+          title: "Fun",
+          systemImage: "face.smiling",
+          submenu: [
+            .item(
+              MosaicContextMenuItem(
+                id: CanvasNodeKind.rain.rawValue,
+                title: "Digital Rain",
+                systemImage: "cloud.heavyrain"
+              )
+            ),
+            .item(
+              MosaicContextMenuItem(
+                id: CanvasNodeKind.drops.rawValue,
+                title: "Rain",
+                systemImage: "cloud.rain"
+              )
+            ),
+            .item(
+              MosaicContextMenuItem(
+                id: CanvasNodeKind.fire.rawValue,
+                title: "Fire",
+                systemImage: "flame"
+              )
+            ),
+            .item(
+              MosaicContextMenuItem(
+                id: CanvasNodeKind.noise.rawValue,
+                title: "White Noise",
+                systemImage: "waveform"
+              )
+            ),
+          ]
         )
       )
     )
@@ -980,7 +1016,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if let move = Self.moveToRoomMenu(destinations: destinations) {
       entries.append(move)
     }
-    if kind == .rain {
+    if kind.offersLockMosaic {
       entries.append(.separator)
       entries.append(
         .item(
@@ -1218,7 +1254,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.performMoveToOpenSpace(.nodes([id]))
           return
         case Self.lockMosaicItemID:
-          self.onLockMosaic?()
+          let visual = self.store.nodes[id: id]?.kind.lockVisual ?? .digitalRain
+          self.onLockMosaic?(visual)
           return
         case Self.cloneRightItemID:
           self.store.send(.cloneTile(id, edge: .right))
@@ -1655,6 +1692,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
   static let agentMenuID = "mosaic.agent"
   static let agentPrefix = "mosaic.agent."
+  static let funMenuID = "mosaic.fun"
   /// Region the open context menu belongs to, so a layout pick knows its target.
   private var contextRegionID: UUID?
 }

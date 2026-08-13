@@ -393,6 +393,26 @@ public enum RoomStore {
     )
   }
 
+  public static func tileIDs(
+    kind: CanvasNodeKind,
+    roomID: UUID? = nil
+  ) async throws -> [CanvasNodeID] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.read { db in
+      let tiles: [Tile]
+      if let roomID {
+        tiles = try Tile
+          .where { $0.kindRaw.eq(kind.rawValue) && $0.roomID.eq(roomID) }
+          .fetchAll(db)
+      } else {
+        tiles = try Tile
+          .where { $0.kindRaw.eq(kind.rawValue) }
+          .fetchAll(db)
+      }
+      return tiles.map { CanvasNodeID(rawValue: $0.id) }
+    }
+  }
+
   /// Workspaces of a room, as canvas regions.
   ///
   /// A workspace with no geometry yet (width or height of zero) is not drawn —

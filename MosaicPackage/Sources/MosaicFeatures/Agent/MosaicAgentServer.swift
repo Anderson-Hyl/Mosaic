@@ -21,6 +21,7 @@ public final class MosaicAgentServer {
   private let store: StoreOf<AppFeature>
   private let terminalRuntime: TerminalRuntimeClient
   private let windowRuntime: WindowRuntimeClient
+  private let noiseSessions: NoiseSessionStore
   private var server: MCPSocketServer?
 
   /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
@@ -34,11 +35,13 @@ public final class MosaicAgentServer {
   public init(
     store: StoreOf<AppFeature>,
     terminalRuntime: TerminalRuntimeClient = .unavailable,
-    windowRuntime: WindowRuntimeClient = .unavailable
+    windowRuntime: WindowRuntimeClient = .unavailable,
+    noiseSessions: NoiseSessionStore = NoiseSessionStore()
   ) {
     self.store = store
     self.terminalRuntime = terminalRuntime
     self.windowRuntime = windowRuntime
+    self.noiseSessions = noiseSessions
   }
 
   public func start(socketPath: String = MCPEndpoint.socketPath()) {
@@ -654,7 +657,7 @@ public final class MosaicAgentServer {
         ],
         required: ["workspace_id"]
       )
-    ) { @MainActor [store, terminalRuntime, windowRuntime] arguments in
+    ) { @MainActor [store, terminalRuntime, windowRuntime, noiseSessions] arguments in
       let id = try parseUUID(arguments["workspace_id"], field: "workspace_id")
       guard let region = store.state.canvas.workspaces.first(where: { $0.id == id }) else {
         throw MCPToolFailure(
@@ -673,6 +676,7 @@ public final class MosaicAgentServer {
           switch node.kind {
           case .terminal: terminalRuntime.close(node.id)
           case .windowStream: windowRuntime.close(node.id)
+          case .noise: noiseSessions.close(node.id)
           default: break
           }
         }
@@ -1014,7 +1018,7 @@ public final class MosaicAgentServer {
         ],
         required: ["tile_id"]
       )
-    ) { @MainActor [store, terminalRuntime, windowRuntime] arguments in
+    ) { @MainActor [store, terminalRuntime, windowRuntime, noiseSessions] arguments in
       let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
       guard let node = store.state.canvas.nodes[id: id] else {
         throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
@@ -1022,6 +1026,7 @@ public final class MosaicAgentServer {
       switch node.kind {
       case .terminal: terminalRuntime.close(id)
       case .windowStream: windowRuntime.close(id)
+      case .noise: noiseSessions.close(id)
       default: break
       }
       store.send(.agent(.deleteTile(id: id)))

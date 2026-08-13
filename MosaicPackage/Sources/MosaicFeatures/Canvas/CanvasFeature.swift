@@ -720,6 +720,9 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .files: "Files"
   case .git: "Git"
   case .rain: "Digital Rain"
+  case .drops: "Rain"
+  case .fire: "Fire"
+  case .noise: "White Noise"
   case .windowStream: "Window"
   case .placeholder: "Tile"
   }
@@ -749,8 +752,10 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     CanvasSize(width: 560, height: 380)
   case .git:
     CanvasSize(width: 560, height: 380)
-  case .rain:
+  case .rain, .drops, .fire:
     CanvasSize(width: 320, height: 240)
+  case .noise:
+    CanvasSize(width: 240, height: 160)
   case .windowStream:
     // Wider than the other kinds: it shows somebody else's window, and most
     // windows are landscape. A 16:10-ish tile letterboxes the least.

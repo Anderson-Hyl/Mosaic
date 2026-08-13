@@ -260,6 +260,9 @@ public final class SidebarViewController: NSViewController {
     case .files: "folder"
     case .git: "arrow.triangle.branch"
     case .rain: "cloud.heavyrain"
+    case .drops: "cloud.rain"
+    case .fire: "flame"
+    case .noise: "waveform"
     case .placeholder: "rectangle.dashed"
     }
   }

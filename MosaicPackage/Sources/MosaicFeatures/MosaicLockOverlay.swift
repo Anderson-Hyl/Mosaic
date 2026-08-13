@@ -2,12 +2,13 @@ import AppKit
 import LocalAuthentication
 import MosaicCanvas
 import MosaicComponents
+import MosaicCore
 
 @MainActor
 public final class MosaicLockOverlay: NSView {
   public var onUnlock: (() -> Void)?
 
-  private let rainView = DigitalRainView(seed: 13)
+  private let sceneView: NSView
   private let plate = NSView(frame: .zero)
   private let iconView = NSImageView(frame: .zero)
   private let prompt = NSTextField(labelWithString: "Mosaic is locked")
@@ -15,17 +16,35 @@ public final class MosaicLockOverlay: NSView {
   private let unlockButton: MosaicButton
   private var isAuthenticating = false
 
-  public init(frame frameRect: NSRect, theme: MosaicTheme = .standard) {
+  public init(
+    frame frameRect: NSRect,
+    theme: MosaicTheme = .standard,
+    visual: LockVisual = .digitalRain
+  ) {
     var buttonTheme = theme
     buttonTheme.controlHeight = 36
     self.unlockButton = MosaicButton(title: "Unlock", systemImage: "lock.open", style: .primary)
     self.unlockButton.theme = buttonTheme
+    switch visual {
+    case .digitalRain:
+      let rain = DigitalRainView(seed: 13)
+      rain.setAnimating(true)
+      self.sceneView = rain
+    case .rain:
+      let rain = ParticleHostView(effect: .rain)
+      rain.setAnimating(true)
+      self.sceneView = rain
+    case .fire:
+      let fire = ParticleHostView(effect: .fire)
+      fire.setAnimating(true)
+      self.sceneView = fire
+    }
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.backgroundColor = NSColor.black.cgColor
 
-    rainView.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(rainView)
+    sceneView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(sceneView)
 
     plate.wantsLayer = true
     plate.layer?.cornerRadius = 18
@@ -59,10 +78,10 @@ public final class MosaicLockOverlay: NSView {
     plate.addSubview(unlockButton)
 
     NSLayoutConstraint.activate([
-      rainView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      rainView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      rainView.topAnchor.constraint(equalTo: topAnchor),
-      rainView.bottomAnchor.constraint(equalTo: bottomAnchor),
+      sceneView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      sceneView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      sceneView.topAnchor.constraint(equalTo: topAnchor),
+      sceneView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
       plate.centerXAnchor.constraint(equalTo: centerXAnchor),
       plate.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -86,7 +105,6 @@ public final class MosaicLockOverlay: NSView {
       unlockButton.widthAnchor.constraint(equalToConstant: 180),
       unlockButton.bottomAnchor.constraint(equalTo: plate.bottomAnchor, constant: -28),
     ])
-    rainView.setAnimating(true)
   }
 
   @available(*, unavailable)

@@ -4,6 +4,7 @@ import Dependencies
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import MosaicPersistence
 
 @MainActor
 public final class MosaicRootViewController: NSViewController {
@@ -43,6 +44,9 @@ public final class MosaicRootViewController: NSViewController {
   private let webSessions = WebSessionStore()
   /// Files-tile expansion state, owned here for the same reason.
   private let filesSessions = FilesSessionStore()
+  /// White noise outlives the canvas: it keeps playing in another room or
+  /// off-screen, and only pauses for Mosaic lock or a deleted tile.
+  private let noiseSessions = NoiseSessionStore()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -102,13 +106,16 @@ public final class MosaicRootViewController: NSViewController {
       }
       self.presentWorkspaceEditorIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
+      self.noiseSessions.setLocked(self.store.isAppLocked)
+      self.noiseSessions.observe(Array(self.store.canvas.nodes))
       self.syncLockOverlay()
     }
 
     store.send(.viewAppeared)
     if MosaicLockFlag.isLocked {
-      store.send(.lockMosaic)
+      store.send(.lockMosaic())
     }
+    restoreNoiseSessions()
 
     // Local, not view-based: chords must work from whichever of our windows
     // is key, including the maximize window (which is not the split pane).
@@ -126,7 +133,8 @@ public final class MosaicRootViewController: NSViewController {
       let agentServer = MosaicAgentServer(
         store: store,
         terminalRuntime: .live(terminalSessions),
-        windowRuntime: .live(windowStreams)
+        windowRuntime: .live(windowStreams),
+        noiseSessions: noiseSessions
       )
       #if DEBUG
         agentServer.demoCommandDragWorkspace = { [weak self] frame, duration, dragSteps in
@@ -461,6 +469,7 @@ public final class MosaicRootViewController: NSViewController {
       self.windowStreams.close(id)
       self.webSessions.close(id)
       self.filesSessions.close(id)
+      self.noiseSessions.close(id)
     }
     let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
@@ -468,7 +477,8 @@ public final class MosaicRootViewController: NSViewController {
       terminalSessions: terminalSessions,
       windowStreams: windowStreams,
       webSessions: webSessions,
-      filesSessions: filesSessions
+      filesSessions: filesSessions,
+      noiseSessions: noiseSessions
     )
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
@@ -511,9 +521,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onWallpaperRequested = { [weak self] workspaceID in
       self?.presentWallpaperSheet(workspaceID: workspaceID)
     }
-    canvas.onLockMosaic = { [weak self] in
+    canvas.onLockMosaic = { [weak self] visual in
       MosaicLockFlag.isLocked = true
-      self?.store.send(.lockMosaic)
+      self?.store.send(.lockMosaic(visual))
     }
     // Maximize re-homes the workspace into its own window and orderOut's this
     // shell; live sheets must move with it or they vanish under the host.
@@ -682,6 +692,7 @@ public final class MosaicRootViewController: NSViewController {
             self.windowStreams.closeSessions(for: doomed)
             self.webSessions.closeSessions(for: doomed)
             self.filesSessions.closeSessions(for: doomed)
+            self.noiseSessions.closeSessions(for: doomed)
           }
           self.store.send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
         },
@@ -750,12 +761,16 @@ public final class MosaicRootViewController: NSViewController {
         onConfirm: { [weak self] in
           guard let self else { return }
           // Shells and pages for the room on screen die with it.
-          if self.store.roomID == target.roomID {
-            self.terminalSessions.closeAll()
-            self.webSessions.closeAll()
-            self.filesSessions.closeAll()
+          Task { @MainActor in
+            let noise = (try? await RoomStore.tileIDs(kind: .noise, roomID: target.roomID)) ?? []
+            self.noiseSessions.closeSessions(for: Set(noise))
+            if self.store.roomID == target.roomID {
+              self.terminalSessions.closeAll()
+              self.webSessions.closeAll()
+              self.filesSessions.closeAll()
+            }
+            self.store.send(.roomCloseConfirmed)
           }
-          self.store.send(.roomCloseConfirmed)
         },
         onCancel: { [weak self] in
           self?.store.send(.roomCloseCancelled)
@@ -1054,7 +1069,7 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicLock(_ sender: Any?) {
     MosaicLockFlag.isLocked = true
-    store.send(.lockMosaic)
+    store.send(.lockMosaic())
   }
 
   private func syncLockOverlay() {
@@ -1081,7 +1096,7 @@ public final class MosaicRootViewController: NSViewController {
     }
     let covered = Set(lockOverlays.compactMap { $0.superview.map { ObjectIdentifier($0) } })
     for host in hosts where !covered.contains(ObjectIdentifier(host)) {
-      let overlay = MosaicLockOverlay(frame: host.bounds, theme: theme)
+      let overlay = MosaicLockOverlay(frame: host.bounds, theme: theme, visual: store.lockVisual)
       overlay.translatesAutoresizingMaskIntoConstraints = false
       overlay.onUnlock = { [weak self] in self?.store.send(.unlockMosaic) }
       host.addSubview(overlay)
@@ -1123,6 +1138,13 @@ public final class MosaicRootViewController: NSViewController {
   private func applySidebarPinToChrome() {
     sidebarController?.isSidebarPinned = isSidebarPinned
     canvasController?.isSidebarPinned = isSidebarPinned
+  }
+
+  private func restoreNoiseSessions() {
+    Task { @MainActor in
+      let ids = (try? await RoomStore.tileIDs(kind: .noise)) ?? []
+      noiseSessions.restore(ids)
+    }
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

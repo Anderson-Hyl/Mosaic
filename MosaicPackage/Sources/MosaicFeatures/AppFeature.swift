@@ -284,6 +284,7 @@ public struct AppFeature {
     var pendingSidebarFocusTileID: CanvasNodeID?
     /// App-level lock overlay. Local, not canvas state.
     public var isAppLocked: Bool
+    public var lockVisual: LockVisual
 
     public init(
       phase: Phase = .launching,
@@ -310,7 +311,8 @@ public struct AppFeature {
       undoStack: [CanvasMemento] = [],
       redoStack: [CanvasMemento] = [],
       undoToast: UndoToast? = nil,
-      isAppLocked: Bool = false
+      isAppLocked: Bool = false,
+      lockVisual: LockVisual = .digitalRain
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -339,6 +341,7 @@ public struct AppFeature {
       self.pendingUndoCapture = nil
       self.pendingPRReviewInstall = nil
       self.isAppLocked = isAppLocked
+      self.lockVisual = lockVisual
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -521,7 +524,7 @@ public struct AppFeature {
     /// A semantic command from the MCP surface.
     case agent(AgentCommand)
     case canvas(CanvasFeature.Action)
-    case lockMosaic
+    case lockMosaic(LockVisual = .digitalRain)
     case unlockMosaic
   }
 
@@ -1861,10 +1864,11 @@ public struct AppFeature {
         return .send(.redoRequested)
 
       case .agent(.lock):
-        return .send(.lockMosaic)
+        return .send(.lockMosaic())
 
-      case .lockMosaic:
+      case let .lockMosaic(visual):
         state.isAppLocked = true
+        state.lockVisual = visual
         return .none
 
       case .unlockMosaic:

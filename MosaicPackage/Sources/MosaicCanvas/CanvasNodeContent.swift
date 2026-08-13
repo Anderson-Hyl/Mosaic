@@ -147,6 +147,30 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeSettingsRequested?(node.id)
       }
       return view
+    case .drops, .fire:
+      let view = ParticleNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      return view
+    case .noise:
+      let view = NoiseNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      return view
     case .git:
       let view = GitNodeView(node: node, tier: tier, theme: theme)
       view.defaultDirectory = filesSessions.defaultDirectory
@@ -310,6 +334,26 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     }
     if let rain = view as? RainNodeView {
       rain.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let particles = view as? ParticleNodeView {
+      particles.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let noise = view as? NoiseNodeView {
+      noise.apply(
         node: node,
         tier: tier,
         theme: theme,
