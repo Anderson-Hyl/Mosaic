@@ -122,6 +122,91 @@ struct CanvasAnimationTests {
   }
 
   @Test
+  func replacingTheWholeSceneDropsOutgoingHostsImmediately() {
+    let (window, canvas) = makeCanvas()
+    defer { window.orderOut(nil) }
+    canvas.sceneAnimationDuration = 0.22
+
+    let outgoing = note(at: -80)
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [outgoing],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+    #expect(canvas.attachedHostCount == 1)
+
+    let incoming = note(at: 120)
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [incoming],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      )
+    )
+    #expect(canvas.attachedHostCount == 1)
+    #expect(canvas.departingHostCount == 0)
+  }
+
+  @Test
+  func emptyingTheCanvasDoesNotLeaveAGhostHost() {
+    let (window, canvas) = makeCanvas()
+    defer { window.orderOut(nil) }
+    canvas.sceneAnimationDuration = 0.22
+
+    let outgoing = note(at: -80)
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [outgoing],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      )
+    )
+    #expect(canvas.attachedHostCount == 0)
+    #expect(canvas.departingHostCount == 0)
+  }
+
+  @Test
+  func aLaterRoomSwitchPurgesATileThatWasStillFadingOut() {
+    let (window, canvas) = makeCanvas()
+    defer { window.orderOut(nil) }
+    canvas.sceneAnimationDuration = 0.22
+
+    let keep = note(at: -80)
+    let doomed = note(at: 120)
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [keep, doomed],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [keep],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      )
+    )
+    #expect(canvas.departingHostCount == 1)
+
+    let nextRoom = note(at: 400)
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [nextRoom],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      )
+    )
+    #expect(canvas.attachedHostCount == 1)
+    #expect(canvas.departingHostCount == 0)
+  }
+
+  @Test
   func utf8SuffixPreservesCodePointBoundary() {
     // "café" is 5 UTF-8 bytes (é = C3 A9). A 4-byte tail must start at a
     // code-point boundary → "afé" (4 bytes), never a lone continuation byte.

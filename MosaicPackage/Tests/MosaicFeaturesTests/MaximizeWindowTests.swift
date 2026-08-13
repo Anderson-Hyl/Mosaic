@@ -90,6 +90,10 @@ struct MaximizeWindowTests {
     #expect(fullscreen.contentView === chrome)
     #expect(!(chrome is CanvasWorkspaceNSView))
     #expect(workspace.superview === chrome)
+    #expect(
+      fullscreen.nextResponder === host,
+      "⇧⌘M menu action walks to the host, where MosaicRootViewController lives"
+    )
 
     store.send(.exitMaximized)
     try await waitUntil("the workspace returns to the pane") { workspace.window === host }

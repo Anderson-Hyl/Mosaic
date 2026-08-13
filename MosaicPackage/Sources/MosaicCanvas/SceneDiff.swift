@@ -47,6 +47,20 @@ public struct SceneDiff: Equatable, Sendable {
     !insertedNodeIDs.isEmpty || !removedNodeIDs.isEmpty || !movedNodeIDs.isEmpty
   }
 
+  /// Room switch / reload: the incoming set shares no ids with the outgoing
+  /// one, so leftover hosts must be torn down rather than faded. An empty
+  /// destination is still a replace — otherwise every tile becomes a departing
+  /// ghost that survives the next room.
+  public func isFullSceneReplace(incomingNodeIDs: Set<CanvasNodeID>) -> Bool {
+    guard movedNodeIDs.isEmpty, insertedNodeIDs.isDisjoint(with: removedNodeIDs) else {
+      return false
+    }
+    if incomingNodeIDs.isEmpty {
+      return !removedNodeIDs.isEmpty && insertedNodeIDs.isEmpty
+    }
+    return !removedNodeIDs.isEmpty && insertedNodeIDs == incomingNodeIDs
+  }
+
   /// Insert, delete or frame change of a workspace plate — the region layer
   /// crossfades for any of these.
   public var hasWorkspaceGeometryChanges: Bool {

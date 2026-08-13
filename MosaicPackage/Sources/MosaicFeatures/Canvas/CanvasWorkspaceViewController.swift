@@ -99,6 +99,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Apply / Clear in a files tile's configuration card — durable tile state,
   /// which belongs to the app feature.
   public var onFilesConfigurationSubmitted: ((CanvasNodeID, FilesTileConfiguration) -> Void)?
+  public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
+  public var onGitMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
+  public var onGitBindContainer: ((CanvasNodeID, String) -> Void)?
   /// The window picker is a sheet over the whole window, so like the others it
   /// is presented above this controller.
   public var onChooseWindow: ((CanvasNodeID) -> Void)?
@@ -262,6 +265,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.store.send(.exitMaximized)
       }
     )
+    workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in
+      self?.onGitFollowContainer?(id)
+    }
+    workspace.canvasView.callbacks.gitMoveIntoWorkspace = { [weak self] id, workspaceID in
+      self?.onGitMoveIntoWorkspace?(id, workspaceID)
+    }
+    workspace.canvasView.callbacks.gitBindContainer = { [weak self] id in
+      self?.presentGitDirectoryPicker(for: id)
+    }
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
       self?.store.send(.backgroundStyleChanged(style))
     }
@@ -372,6 +384,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     // Hide the empty shell so Mission Control only shows the maximize window
     // (with real content), not a black plate titled 「Mosaic」.
     maximizeHostWindow = hostWindow
+    // Host is orderOut'd, so the menu's nil-targeted ⇧⌘M would otherwise
+    // walk only this window and miss MosaicRootViewController. Chain the
+    // host back in so View ▸ Toggle Maximize still validates and fires.
+    window.nextResponder = hostWindow
     hostWindow.orderOut(nil)
     window.makeKeyAndOrderFront(nil)
 
@@ -407,6 +423,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       }
     }
     workspaceView.removeFromSuperview()
+    window.nextResponder = nil
     window.contentView = nil
     workspaceView.frame = view.bounds
     workspaceView.autoresizingMask = [.width, .height]
@@ -1127,6 +1144,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       presentFilesSettingsCards(forNode: node, relativeTo: canvasView, event: event)
       return
     }
+    if node.kind == .git {
+      presentGitSettingsCards(forNode: node, relativeTo: canvasView, event: event)
+      return
+    }
     let usedByOthers = Set(
       store.nodes.compactMap { $0.id == id ? nil : $0.shortcutDigit }
     )
@@ -1221,6 +1242,41 @@ public final class CanvasWorkspaceViewController: NSViewController {
         }
       }
     )
+  }
+
+  private func presentGitDirectoryPicker(for nodeID: CanvasNodeID) {
+    guard let node = store.nodes[id: nodeID], node.kind == .git else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.canCreateDirectories = false
+    panel.prompt = "Choose"
+    panel.message =
+      store.workspaces.region(containing: node.frame) == nil
+      ? "This folder becomes the room directory. New tiles inherit it."
+      : "This folder becomes the workspace directory. Tiles in this area inherit it."
+    let current =
+      GitTileConfiguration.parse(content: node.content).rootPath
+      ?? store.workspaces.region(containing: node.frame)?.directoryPath
+      ?? filesSessions.defaultDirectory
+    if let current, !current.isEmpty {
+      panel.directoryURL = URL(fileURLWithPath: current)
+    }
+    guard let window = view.window else { return }
+    panel.beginSheetModal(for: window) { [weak self] response in
+      guard response == .OK, let url = panel.url else { return }
+      MainActor.assumeIsolated {
+        do {
+          let root = try GitWorktree.repositoryRoot(at: url.path)
+          self?.onGitBindContainer?(nodeID, root)
+        } catch {
+          let message =
+            (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+          self?.onStatusMessage?(message)
+        }
+      }
+    }
   }
 
   // MARK: - Files settings cards
@@ -1409,6 +1465,105 @@ public final class CanvasWorkspaceViewController: NSViewController {
       column.bottomAnchor.constraint(equalTo: container.bottomAnchor),
     ])
     return container
+  }
+
+  private func presentGitSettingsCards(
+    forNode node: CanvasNode,
+    relativeTo view: NSView,
+    event: NSEvent
+  ) {
+    MosaicCardStack.present(
+      cards: [
+        MosaicCard(
+          title: "Git",
+          content: makeGitConfigurationContent(node: node)
+        ),
+        MosaicCard(
+          title: "Tile settings",
+          content: makeFilesTileSettingsContent(node: node)
+        ),
+      ],
+      theme: theme,
+      relativeTo: view,
+      event: event
+    )
+  }
+
+  private func makeGitConfigurationContent(node: CanvasNode) -> NSView {
+    let container = NSView()
+    let configuration = GitTileConfiguration.parse(content: node.content)
+    let workspace = store.workspaces.region(containing: node.frame)?.directoryPath
+    let room = filesSessions.defaultDirectory
+    let source = GitDirectorySource.resolve(
+      isPinned: configuration.isPinned,
+      workspaceDirectory: workspace,
+      roomDirectory: room
+    )
+    let probe = configuration.resolvedProbePath(
+      base: TileDirectory.inherited(workspace: workspace, room: room)
+        ?? FileManager.default.homeDirectoryForCurrentUser.path
+    )
+
+    let caption = NSTextField(labelWithString: "Directory")
+    caption.font = .systemFont(ofSize: 12, weight: .medium)
+    caption.textColor = theme.colors.grayText
+
+    let path = NSTextField(wrappingLabelWithString: probe)
+    path.font = .systemFont(ofSize: 11, weight: .regular)
+    path.textColor = theme.colors.text
+    path.lineBreakMode = .byTruncatingMiddle
+
+    let helper = NSTextField(wrappingLabelWithString: Self.gitDirectoryHelper(source: source))
+    helper.font = .systemFont(ofSize: 11, weight: .regular)
+    helper.textColor = theme.colors.tertiaryText
+
+    var views: [NSView] = [caption, path, helper]
+    if configuration.isPinned {
+      let follow = MosaicButton(
+        title: GitPlacementAction.followContainer(
+          store.workspaces.region(containing: node.frame) == nil ? .room : .workspace
+        ).title,
+        style: .secondary
+      )
+      follow.theme = theme
+      follow.onActivate = { [weak self] in
+        MosaicCardStack.dismiss()
+        self?.onGitFollowContainer?(node.id)
+      }
+      views.append(follow)
+    }
+
+    let column = NSStackView(views: views)
+    column.orientation = .vertical
+    column.alignment = .leading
+    column.spacing = 6
+    column.setCustomSpacing(10, after: helper)
+    for item in [path, helper] {
+      item.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+    }
+
+    container.addSubview(column)
+    column.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      column.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      column.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      column.topAnchor.constraint(equalTo: container.topAnchor),
+      column.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+    return container
+  }
+
+  static func gitDirectoryHelper(source: GitDirectorySource) -> String {
+    switch source {
+    case .pin:
+      "Pinned after a move between rooms. The tile will not follow a workspace or room folder until you clear the pin."
+    case .workspace:
+      "This tile follows the workspace folder."
+    case .room:
+      "This tile follows the room folder."
+    case .home:
+      "This tile follows the home folder."
+    }
   }
 
   /// The title strip's layout button: straight to the picker, no create menu

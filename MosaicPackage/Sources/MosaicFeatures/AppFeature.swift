@@ -459,6 +459,9 @@ public struct AppFeature {
     case filesConfigurationSubmitted(
       nodeID: CanvasNodeID, configuration: FilesTileConfiguration
     )
+    case gitFollowContainer(CanvasNodeID)
+    case gitMoveIntoWorkspace(nodeID: CanvasNodeID, workspaceID: UUID)
+    case gitBindContainerSubmitted(nodeID: CanvasNodeID, directoryPath: String)
     /// The close button on a region: opens the delete confirmation.
     case closeWorkspaceTapped(workspaceID: UUID)
     /// Confirmed deletion; `deleteTiles` decides what happens to the tiles
@@ -593,6 +596,9 @@ public struct AppFeature {
       .canvas(.setTileShortcut),
       .canvas(.stickyColorChanged),
       .filesConfigurationSubmitted,
+      .gitFollowContainer,
+      .gitMoveIntoWorkspace,
+      .gitBindContainerSubmitted,
       .workspaceRenameSubmitted,
       .tileRenameSubmitted,
       .workspaceDeleteConfirmed,
@@ -1088,6 +1094,69 @@ public struct AppFeature {
         guard content != node.content else { return .none }
         state.canvas.nodes[id: nodeID]?.content = content
         return persistCanvasEffect(state: state)
+
+      case let .gitFollowContainer(nodeID):
+        guard clearGitPin(nodeID: nodeID, state: &state) else { return .none }
+        return persistCanvasEffect(state: state)
+
+      case let .gitMoveIntoWorkspace(nodeID, workspaceID):
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .git,
+          let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+        else { return .none }
+        let frame = CanvasFeature.placementFrame(
+          size: node.frame.size,
+          center: region.frame.center,
+          nodes: state.canvas.nodes.filter { $0.id != nodeID },
+          workspaces: state.canvas.workspaces
+        )
+        state.canvas.nodes[id: nodeID]?.frame = frame
+        clearGitPin(nodeID: nodeID, state: &state)
+        return persistCanvasEffect(state: state)
+
+      case let .gitBindContainerSubmitted(nodeID, directoryPath):
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .git else { return .none }
+        let path = (directoryPath as NSString).standardizingPath
+        guard !path.isEmpty else { return .none }
+        clearGitPin(nodeID: nodeID, state: &state)
+        if let region = state.canvas.workspaces.region(containing: node.frame),
+          let index = state.canvas.workspaces.firstIndex(where: { $0.id == region.id })
+        {
+          state.canvas.workspaces[index].directoryPath = path
+          if state.activeWorkspaceID == region.id {
+            state.activeWorkspaceDirectory = path
+          }
+          if let roomID = state.roomID,
+            let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }),
+            let workspaceIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
+              $0.id == region.id
+            })
+          {
+            state.outline[roomIndex].workspaces[workspaceIndex].directoryPath = path
+          }
+          return persistCanvasEffect(state: state)
+        }
+        guard let roomID = state.roomID else { return persistCanvasEffect(state: state) }
+        state.roomDirectory = path
+        if let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }) {
+          state.outline[roomIndex].directoryPath = path
+        }
+        let name = state.roomName ?? "Untitled Room"
+        let persist = persistCanvasEffect(state: state)
+        return .merge(
+          persist,
+          .run { send in
+            let outline = await withErrorReporting {
+              try await RoomStore.updateRoom(
+                roomID: roomID,
+                name: name,
+                directoryPath: path
+              )
+            }
+            if let outline {
+              await send(.outlineLoaded(outline))
+            }
+          }
+        )
 
       case let .workspaceEditorSubmitted(draft):
         guard state.workspaceEditor != nil else { return .none }
@@ -2070,6 +2139,16 @@ public struct AppFeature {
   /// so a newer save for the *same* room supersedes an in-flight one. A
   /// room-switch flush must pass `cancellable: false` — the next save belongs
   /// to a different room and supersedes nothing.
+  @discardableResult
+  private func clearGitPin(nodeID: CanvasNodeID, state: inout State) -> Bool {
+    guard let node = state.canvas.nodes[id: nodeID], node.kind == .git else { return false }
+    var configuration = GitTileConfiguration.parse(content: node.content)
+    guard configuration.isPinned else { return false }
+    configuration.rootPath = nil
+    state.canvas.nodes[id: nodeID]?.content = configuration.contentValue
+    return true
+  }
+
   private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {
     guard let roomID = state.roomID else {
       return .none

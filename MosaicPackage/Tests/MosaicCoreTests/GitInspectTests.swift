@@ -38,6 +38,9 @@ struct GitTileConfigurationTests {
     #expect(
       GitTileConfiguration(rootPath: "/pinned").resolvedProbePath(base: "/base") == "/pinned"
     )
+    #expect(GitTileConfiguration().isPinned == false)
+    #expect(GitTileConfiguration(rootPath: "/pinned").isPinned)
+    #expect(GitTileConfiguration(rootPath: "  ").isPinned == false)
   }
 }
 

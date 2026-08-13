@@ -12,6 +12,9 @@
 - 画布策略：AppKit `NSView`/layer 负责热路径，SwiftUI 负责节点卡片和工具界面
 - 组件风格参考：TelegramSwift 的原生 macOS 组件，优先提炼其层次、间距、状态和动效，而不是复制业务代码
 - 组件实现：自建 `MosaicComponents`，不直接依赖 GPL-2.0 的 TGUIKit
+- Git tile 是容器（workspace，否则 room）的镜头，不是自带仓库的浏览器。目录
+  不匹配时改放置位置或改容器绑定；`rootPath` 只用于跨 Room 搬迁后保身份，不
+  做 tile 级文件夹选择器
 
 ## 已验证（Window Stream spike, 2026-08-09）
 

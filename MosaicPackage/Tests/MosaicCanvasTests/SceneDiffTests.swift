@@ -99,6 +99,36 @@ struct SceneDiffTests {
   }
 
   @Test
+  func aRoomSwitchWithTilesOnBothSidesIsAFullReplace() {
+    let gone = UUID()
+    let added = UUID()
+    let diff = SceneDiff.diff(from: [node(gone, x: 0)], to: [node(added, x: 40)])
+    #expect(
+      diff.isFullSceneReplace(incomingNodeIDs: [CanvasNodeID(rawValue: added)])
+    )
+  }
+
+  @Test
+  func emptyingTheCanvasIsAFullReplace() {
+    let gone = UUID()
+    let diff = SceneDiff.diff(from: [node(gone, x: 0)], to: [])
+    #expect(diff.isFullSceneReplace(incomingNodeIDs: []))
+  }
+
+  @Test
+  func deletingOneTileAmongOthersIsNotAFullReplace() {
+    let kept = UUID()
+    let gone = UUID()
+    let diff = SceneDiff.diff(
+      from: [node(kept, x: 0), node(gone, x: 20)],
+      to: [node(kept, x: 0)]
+    )
+    #expect(
+      !diff.isFullSceneReplace(incomingNodeIDs: [CanvasNodeID(rawValue: kept)])
+    )
+  }
+
+  @Test
   func layoutUpdateMarksEveryMovedTile() {
     let a = UUID()
     let b = UUID()

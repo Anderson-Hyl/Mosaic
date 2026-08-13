@@ -21,6 +21,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// A files tile rewrote its configuration (selected a file). Content JSON,
   /// on the same debounced path a note's typing takes.
   public var onFilesStateChange: ((CanvasNodeID, String) -> Void)?
+  public var gitPlacementContext: ((CanvasNodeID) -> GitPlacementContext)?
+  public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
+  public var onGitMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
+  public var onGitBindContainer: ((CanvasNodeID) -> Void)?
   /// Folder a terminal on this node should open in, derived from whichever
   /// workspace region contains it. Nil for a free tile.
   public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
@@ -149,8 +153,20 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.workingDirectory = { [weak self] id in
         self?.workingDirectoryForNode?(id)
       }
+      view.placementContext = { [weak self] id in
+        self?.gitPlacementContext?(id) ?? GitPlacementContext()
+      }
       view.onStateChange = { [weak self] id, content in
         self?.onFilesStateChange?(id, content)
+      }
+      view.onFollowContainer = { [weak self] id in
+        self?.onGitFollowContainer?(id)
+      }
+      view.onMoveIntoWorkspace = { [weak self] id, workspaceID in
+        self?.onGitMoveIntoWorkspace?(id, workspaceID)
+      }
+      view.onBindContainer = { [weak self] id in
+        self?.onGitBindContainer?(id)
       }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)

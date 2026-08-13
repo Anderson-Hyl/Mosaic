@@ -60,7 +60,7 @@ Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit /
 | ID | Issue | Notes |
 | -- | ----- | ----- |
 | C1 | Web tile still placeholder | **Fixed 2026-08-11 (`313b1f2`):** real `WKWebView` + `WebSessionStore`; homepage in `content`; embedded address bar. |
-| C2 | Git worktree room / area | **Fixed 2026-08-12:** Worktree create on new workspace/room sheets (`a92440f`). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir or pins `rootPath` in content JSON. No commit/push/checkout from the tile. |
+| C2 | Git worktree room / area | **Fixed 2026-08-12:** Worktree create on new workspace/room sheets (`a92440f`). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir. `rootPath` is a move-between-rooms pin, not a folder picker. Empty state offers move-into a git workspace or bind the container. No commit/push/checkout from the tile. |
 | C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
 | C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
 | C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |

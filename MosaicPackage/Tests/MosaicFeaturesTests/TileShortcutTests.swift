@@ -201,6 +201,62 @@ struct TileShortcutTests {
   }
 
   @Test
+  func maximizeChromeCountsAsAShortcutWindow() {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    defer { host.orderOut(nil) }
+
+    let chrome = NSView(frame: .zero)
+    let maximize = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    maximize.isReleasedWhenClosed = false
+    maximize.contentView = chrome
+    defer { maximize.orderOut(nil) }
+
+    let stranger = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    stranger.isReleasedWhenClosed = false
+    defer { stranger.orderOut(nil) }
+
+    #expect(
+      MosaicRootViewController.isCanvasShortcutKeyWindow(
+        host, hostWindow: host, maximizeChrome: nil
+      )
+    )
+    #expect(
+      MosaicRootViewController.isCanvasShortcutKeyWindow(
+        maximize, hostWindow: host, maximizeChrome: chrome
+      ),
+      "fullscreen chrome is ours even though it is not a CanvasWorkspaceNSView"
+    )
+    #expect(
+      !MosaicRootViewController.isCanvasShortcutKeyWindow(
+        maximize, hostWindow: host, maximizeChrome: nil
+      ),
+      "without the chrome pointer the maximize window is a stranger"
+    )
+    #expect(
+      !MosaicRootViewController.isCanvasShortcutKeyWindow(
+        stranger, hostWindow: host, maximizeChrome: chrome
+      )
+    )
+  }
+
+  @Test
   func onlyPlainCommandDigitsParseAsShortcuts() {
     _ = NSApplication.shared
     #expect(

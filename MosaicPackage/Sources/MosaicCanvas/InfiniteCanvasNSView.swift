@@ -75,6 +75,12 @@ public final class InfiniteCanvasNSView: NSView {
   /// motion (useful in tests). Interactive gestures never use this path.
   public var sceneAnimationDuration: TimeInterval = 0.22
 
+  var attachedHostCount: Int {
+    cameraHostContainer.subviews.filter { $0 is CanvasNodeHostView }.count
+  }
+
+  var departingHostCount: Int { departingHostViews.count }
+
   private var panStartViewPoint: CGPoint?
   private var panStartViewport: CanvasViewport?
 
@@ -398,6 +404,31 @@ public final class InfiniteCanvasNSView: NSView {
         room: self.filesSessions.defaultDirectory
       )
     }
+    factory.gitPlacementContext = { [weak self] id in
+      guard let self,
+        let node = self.snapshot.nodes.first(where: { $0.id == id })
+      else { return GitPlacementContext() }
+      let region = self.snapshot.workspaces.region(containing: node.frame)
+      let gitWorkspaces = self.snapshot.workspaces.compactMap { workspace -> GitWorkspaceCandidate? in
+        guard let path = workspace.directoryPath, GitInspect.isRepository(at: path) else {
+          return nil
+        }
+        return GitWorkspaceCandidate(id: workspace.id, name: workspace.name)
+      }
+      return GitPlacementContext(
+        currentWorkspaceID: region?.id,
+        gitWorkspaces: gitWorkspaces
+      )
+    }
+    factory.onGitFollowContainer = { [weak self] id in
+      self?.callbacks.gitFollowContainer(id)
+    }
+    factory.onGitMoveIntoWorkspace = { [weak self] id, workspaceID in
+      self?.callbacks.gitMoveIntoWorkspace(id, workspaceID)
+    }
+    factory.onGitBindContainer = { [weak self] id in
+      self?.callbacks.gitBindContainer(id)
+    }
     factory.onNodeMaximizeToggleRequested = { [weak self] id in
       self?.callbacks.maximizeToggleRequested(id)
     }
@@ -664,13 +695,9 @@ public final class InfiniteCanvasNSView: NSView {
     // interactive geometry, forced viewport/room swaps, fullscreen enter/exit,
     // reduced-motion, or pure camera frames.
     let prefersReducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    // Room load/switch replaces the whole node set with no shared ids.
-    let isFullSceneReplace =
-      !sceneDiff.removedNodeIDs.isEmpty
-      && !sceneDiff.insertedNodeIDs.isEmpty
-      && sceneDiff.insertedNodeIDs.isDisjoint(with: sceneDiff.removedNodeIDs)
-      && sceneDiff.movedNodeIDs.isEmpty
-      && sceneDiff.insertedNodeIDs == Set(snapshot.nodes.map(\.id))
+    let isFullSceneReplace = sceneDiff.isFullSceneReplace(
+      incomingNodeIDs: Set(snapshot.nodes.map(\.id))
+    )
     let shouldAnimate =
       !forceViewport
       && !isInteracting
@@ -2154,6 +2181,7 @@ public final class InfiniteCanvasNSView: NSView {
 
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
     let removedModelIDs = diff?.removedNodeIDs ?? []
+    purgeStaleDepartingHosts(keeping: animate ? removedModelIDs : [])
 
     // Model deletes that still have a host: depart with a fade. Culling a host
     // whose node still exists is never animated.
@@ -2252,11 +2280,19 @@ public final class InfiniteCanvasNSView: NSView {
     window?.invalidateCursorRects(for: self)
   }
 
+  private func purgeStaleDepartingHosts(keeping ids: Set<CanvasNodeID>) {
+    for (id, host) in departingHostViews where !ids.contains(id) {
+      host.removeFromSuperview()
+      departingHostViews.removeValue(forKey: id)
+    }
+  }
+
   private func beginDepartingHost(
     _ host: CanvasNodeHostView,
     id: CanvasNodeID,
     duration: TimeInterval
   ) {
+    host.isDeparting = true
     departingHostViews[id] = host
     NSAnimationContext.runAnimationGroup({ context in
       context.duration = duration

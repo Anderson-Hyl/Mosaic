@@ -31,6 +31,11 @@ public struct GitTileConfiguration: Equatable, Sendable, Codable {
     return String(decoding: data, as: UTF8.self)
   }
 
+  public var isPinned: Bool {
+    let pin = rootPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return !pin.isEmpty
+  }
+
   public func resolvedProbePath(base: String) -> String {
     let pin = rootPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return pin.isEmpty ? base : pin
@@ -206,6 +211,19 @@ public enum GitInspect: Sendable {
   public static let maxCommits = 40
   public static let maxPreviewFiles = 5
   public static let maxDiffLines = 400
+
+  public static func isRepository(at path: String) -> Bool {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    let marker = (trimmed as NSString).appendingPathComponent(".git")
+    if FileManager.default.fileExists(atPath: marker) { return true }
+    let inside = try? runGit(arguments: [
+      "-C", trimmed,
+      "rev-parse",
+      "--is-inside-work-tree",
+    ])
+    return inside == "true"
+  }
 
   public static func snapshot(probePath: String, preferredBase: String? = nil) -> GitSnapshot {
     let trimmed = probePath.trimmingCharacters(in: .whitespacesAndNewlines)

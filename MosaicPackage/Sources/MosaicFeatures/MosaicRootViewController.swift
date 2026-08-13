@@ -338,9 +338,28 @@ public final class MosaicRootViewController: NSViewController {
       !store.isPRReviewEditorPresented
     else { return false }
     guard let keyWindow = NSApp.keyWindow,
-      keyWindow === view.window || keyWindow.contentView is CanvasWorkspaceNSView
+      Self.isCanvasShortcutKeyWindow(
+        keyWindow,
+        hostWindow: view.window,
+        maximizeChrome: canvasController?.sheetPresentationHost
+      )
     else { return false }
     return true
+  }
+
+  /// Host split pane, or the maximize window. Maximize wraps the workspace
+  /// in a chrome container so sheets can sit above it — that container is
+  /// not a `CanvasWorkspaceNSView`, and treating only that type as ours
+  /// dropped ⌘1–9 / ⇧⌘M while fullscreen.
+  static func isCanvasShortcutKeyWindow(
+    _ keyWindow: NSWindow,
+    hostWindow: NSWindow?,
+    maximizeChrome: NSView?
+  ) -> Bool {
+    if keyWindow === hostWindow { return true }
+    if keyWindow.contentView is CanvasWorkspaceNSView { return true }
+    if let maximizeChrome, keyWindow.contentView === maximizeChrome { return true }
+    return false
   }
 
   private func render(phase: AppFeature.State.Phase, tint: MosaicRGBA) {
@@ -504,6 +523,17 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onFilesConfigurationSubmitted = { [weak self] nodeID, configuration in
       self?.store.send(
         .filesConfigurationSubmitted(nodeID: nodeID, configuration: configuration)
+      )
+    }
+    canvas.onGitFollowContainer = { [weak self] nodeID in
+      self?.store.send(.gitFollowContainer(nodeID))
+    }
+    canvas.onGitMoveIntoWorkspace = { [weak self] nodeID, workspaceID in
+      self?.store.send(.gitMoveIntoWorkspace(nodeID: nodeID, workspaceID: workspaceID))
+    }
+    canvas.onGitBindContainer = { [weak self] nodeID, directoryPath in
+      self?.store.send(
+        .gitBindContainerSubmitted(nodeID: nodeID, directoryPath: directoryPath)
       )
     }
     canvas.onCloseWorkspace = { [weak self] workspaceID in

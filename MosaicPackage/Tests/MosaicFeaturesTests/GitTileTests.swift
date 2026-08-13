@@ -1,5 +1,9 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
 import Foundation
 import MosaicCore
+import MosaicPersistence
 import Testing
 
 @testable import MosaicFeatures
@@ -51,5 +55,125 @@ struct GitTileTests {
           ?? "/should-not-use"
       ) == "/Users/me/project"
     )
+  }
+
+  @Test
+  func gearCopyNamesAPinnedFolder() {
+    #expect(
+      CanvasWorkspaceViewController.gitDirectoryHelper(source: .pin)
+        .contains("Pinned")
+    )
+    #expect(
+      CanvasWorkspaceViewController.gitDirectoryHelper(source: .workspace)
+        .contains("workspace")
+    )
+  }
+}
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    $0.continuousClock = ImmediateClock()
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct GitTilePlacementTests {
+  private func readyStore() async -> TestStoreOf<AppFeature> {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
+  @Test
+  func followContainerClearsAPin() async throws {
+    let store = await readyStore()
+    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 2_000, y: 2_000))))
+    let nodeID = try #require(store.state.canvas.selection.first)
+    let pinned = GitTileConfiguration(rootPath: "/tmp/old-repo").contentValue
+    await store.send(.canvas(.nodeContentChanged(nodeID, pinned)))
+
+    await store.send(.gitFollowContainer(nodeID))
+    let content = try #require(store.state.canvas.nodes[id: nodeID]?.content)
+    #expect(GitTileConfiguration.parse(content: content).isPinned == false)
+    await store.finish()
+  }
+
+  @Test
+  func followContainerIgnoresAnUnpinnedTile() async throws {
+    let store = await readyStore()
+    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 2_000, y: 2_000))))
+    let nodeID = try #require(store.state.canvas.selection.first)
+    await store.send(.gitFollowContainer(nodeID))
+    #expect(store.state.canvas.nodes[id: nodeID]?.content == "")
+    await store.finish()
+  }
+
+  @Test
+  func movingIntoAWorkspacePlacesTheTileAndClearsThePin() async throws {
+    let store = await readyStore()
+    let destination = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "API",
+      directoryPath: "/tmp/api",
+      frame: CanvasRect(x: 0, y: 0, width: 800, height: 600)
+    )
+    await store.send(.canvas(.regionsChanged(store.state.canvas.workspaces + [destination])))
+    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 4_000, y: 4_000))))
+    let nodeID = try #require(store.state.canvas.selection.first)
+    let pinned = GitTileConfiguration(rootPath: "/tmp/old-repo").contentValue
+    await store.send(.canvas(.nodeContentChanged(nodeID, pinned)))
+
+    await store.send(.gitMoveIntoWorkspace(nodeID: nodeID, workspaceID: destination.id))
+    let moved = try #require(store.state.canvas.nodes[id: nodeID])
+    #expect(destination.contains(moved.frame))
+    #expect(GitTileConfiguration.parse(content: moved.content).isPinned == false)
+    await store.finish()
+  }
+
+  @Test
+  func bindingAFreeTileSetsTheRoomFolder() async throws {
+    let store = await readyStore()
+    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 3_000, y: 3_000))))
+    let nodeID = try #require(store.state.canvas.selection.first)
+    let pinned = GitTileConfiguration(rootPath: "/tmp/old-repo").contentValue
+    await store.send(.canvas(.nodeContentChanged(nodeID, pinned)))
+
+    await store.send(
+      .gitBindContainerSubmitted(nodeID: nodeID, directoryPath: "/tmp/new-checkout")
+    )
+    #expect(store.state.roomDirectory == "/tmp/new-checkout")
+    let content = try #require(store.state.canvas.nodes[id: nodeID]?.content)
+    #expect(GitTileConfiguration.parse(content: content).isPinned == false)
+    await store.finish()
+  }
+
+  @Test
+  func bindingAWorkspaceTileSetsThatAreaFolder() async throws {
+    let store = await readyStore()
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "API",
+      directoryPath: "/tmp/notes",
+      frame: CanvasRect(x: 0, y: 0, width: 800, height: 600)
+    )
+    await store.send(.canvas(.regionsChanged([region])))
+    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 200, y: 200))))
+    let nodeID = try #require(store.state.canvas.selection.first)
+    let tile = try #require(store.state.canvas.nodes[id: nodeID])
+    #expect(region.contains(tile.frame))
+
+    await store.send(
+      .gitBindContainerSubmitted(nodeID: nodeID, directoryPath: "/tmp/api-checkout")
+    )
+    #expect(
+      store.state.canvas.workspaces.first { $0.id == region.id }?.directoryPath
+        == "/tmp/api-checkout"
+    )
+    await store.finish()
   }
 }

@@ -11,6 +11,7 @@ final class CanvasNodeHostView: NSView {
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
   private var isHovered = false
+  var isDeparting = false
 
   init(node: CanvasNode, tier: NodeRenderTier, contentFactory: CanvasNodeContentFactory) {
     self.nodeID = node.id
@@ -42,6 +43,11 @@ final class CanvasNodeHostView: NSView {
   }
 
   override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if isDeparting { return nil }
+    return super.hitTest(point)
+  }
 
   var terminalText: String? { (contentView as? TerminalNodeView)?.terminalText }
 

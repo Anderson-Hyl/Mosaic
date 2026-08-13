@@ -8,8 +8,12 @@ final class GitNodeView: NSView {
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
   var onStateChange: ((CanvasNodeID, String) -> Void)?
+  var onFollowContainer: ((CanvasNodeID) -> Void)?
+  var onMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
+  var onBindContainer: ((CanvasNodeID) -> Void)?
   var workingDirectory: ((CanvasNodeID) -> String?)?
   var defaultDirectory: String?
+  var placementContext: ((CanvasNodeID) -> GitPlacementContext)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -57,6 +61,12 @@ final class GitNodeView: NSView {
   private let previewText = NSTextView()
   private let previewPlaceholder = NSTextField(labelWithString: "")
   private let previewStack = NSStackView()
+  private let placementStack = NSStackView()
+  private let placementHeadline = NSTextField(wrappingLabelWithString: "")
+  private let placementDetail = NSTextField(wrappingLabelWithString: "")
+  private let placementPath = NSTextField(labelWithString: "")
+  private let placementActions = NSStackView()
+  private var lastPlacementFingerprint = ""
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
@@ -179,6 +189,26 @@ final class GitNodeView: NSView {
     previewStack.addArrangedSubview(previewScroll)
     previewStack.addArrangedSubview(previewPlaceholder)
     addSubview(previewStack)
+
+    placementHeadline.font = .systemFont(ofSize: 13, weight: .semibold)
+    placementHeadline.setContentHuggingPriority(.required, for: .vertical)
+    placementDetail.font = .systemFont(ofSize: 11, weight: .regular)
+    placementPath.font = .systemFont(ofSize: 11, weight: .regular)
+    placementPath.lineBreakMode = .byTruncatingMiddle
+    placementActions.orientation = .vertical
+    placementActions.alignment = .leading
+    placementActions.spacing = 6
+    placementStack.orientation = .vertical
+    placementStack.alignment = .leading
+    placementStack.spacing = 6
+    placementStack.translatesAutoresizingMaskIntoConstraints = false
+    placementStack.addArrangedSubview(placementHeadline)
+    placementStack.addArrangedSubview(placementDetail)
+    placementStack.addArrangedSubview(placementPath)
+    placementStack.addArrangedSubview(placementActions)
+    placementStack.setCustomSpacing(10, after: placementPath)
+    addSubview(placementStack)
+    placementStack.isHidden = true
     headingLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
     bodyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
     previewPlaceholder.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -243,6 +273,15 @@ final class GitNodeView: NSView {
       bodyLabel.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
       previewScroll.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
       previewPlaceholder.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
+
+      placementStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      placementStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      placementStack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      placementStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -padding),
+      placementHeadline.trailingAnchor.constraint(equalTo: placementStack.trailingAnchor),
+      placementDetail.trailingAnchor.constraint(equalTo: placementStack.trailingAnchor),
+      placementPath.trailingAnchor.constraint(equalTo: placementStack.trailingAnchor),
+      placementActions.trailingAnchor.constraint(equalTo: placementStack.trailingAnchor),
     ])
 
     NSLayoutConstraint(
@@ -278,6 +317,9 @@ final class GitNodeView: NSView {
     }
     if titleBarRect.contains(local) { return nil }
     if !isMaximized, resizeHandleRect.contains(local) { return nil }
+    if !placementStack.isHidden, placementStack.frame.contains(local) {
+      return super.hitTest(point)
+    }
     guard tier == .live else { return nil }
     return super.hitTest(point)
   }
@@ -338,18 +380,22 @@ final class GitNodeView: NSView {
       accessibilityLabel: isMaximized ? "Restore" : "Maximize"
     )
 
-    let bodyHidden = tier == .thumbnail
+    reload(force: false)
+    let placement = currentPlacement()
+    let showPlacement = tier != .thumbnail && placement != nil
+    let bodyHidden = tier == .thumbnail || showPlacement
     for view in [
       trackingLabel, countsLabel, outlineScroll, divider, headerDivider,
       previewStack,
     ] as [NSView] {
       view.isHidden = bodyHidden
     }
-    branchLabel.isHidden = false
+    branchLabel.isHidden = showPlacement
+    placementStack.isHidden = !showPlacement
 
-    reload(force: false)
     renderHeaders()
-    if bodyHidden, let snapshot {
+    renderPlacement(placement)
+    if bodyHidden, !showPlacement, let snapshot {
       branchLabel.stringValue = snapshot.headline
     }
     if !bodyHidden {
@@ -358,6 +404,63 @@ final class GitNodeView: NSView {
     }
 
     applyColors()
+  }
+
+  private func currentPlacement() -> GitPlacementGuidance? {
+    guard let error = snapshot?.error else { return nil }
+    let workspace = workingDirectory?(nodeID)
+    let context = placementContext?(nodeID) ?? GitPlacementContext()
+    let source = GitDirectorySource.resolve(
+      isPinned: configuration.isPinned,
+      workspaceDirectory: workspace,
+      roomDirectory: defaultDirectory
+    )
+    return GitPlacementGuidance.make(
+      error: error,
+      probePath: lastProbePath,
+      source: source,
+      currentWorkspaceID: context.currentWorkspaceID,
+      gitWorkspaces: context.gitWorkspaces
+    )
+  }
+
+  private func renderPlacement(_ guidance: GitPlacementGuidance?) {
+    guard let guidance else {
+      lastPlacementFingerprint = ""
+      placementHeadline.stringValue = ""
+      placementDetail.stringValue = ""
+      placementPath.stringValue = ""
+      placementActions.arrangedSubviews.forEach { $0.removeFromSuperview() }
+      return
+    }
+    placementHeadline.stringValue = guidance.headline
+    placementDetail.stringValue = guidance.detail
+    placementPath.stringValue = guidance.probePath
+    let fingerprint = guidance.actions.map(\.title).joined(separator: "\u{1e}")
+    guard fingerprint != lastPlacementFingerprint else { return }
+    lastPlacementFingerprint = fingerprint
+    placementActions.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    for action in guidance.actions {
+      let button = MosaicButton(title: action.title, style: action.isPrimary ? .primary : .secondary)
+      button.theme = theme
+      button.onActivate = { [weak self] in
+        self?.performPlacement(action)
+      }
+      placementActions.addArrangedSubview(button)
+      button.translatesAutoresizingMaskIntoConstraints = false
+      button.widthAnchor.constraint(equalTo: placementActions.widthAnchor).isActive = true
+    }
+  }
+
+  private func performPlacement(_ action: GitPlacementAction) {
+    switch action {
+    case .followContainer:
+      onFollowContainer?(nodeID)
+    case let .moveInto(workspace):
+      onMoveIntoWorkspace?(nodeID, workspace.id)
+    case .bindWorkspace, .bindRoom:
+      onBindContainer?(nodeID)
+    }
   }
 
   private func reload(force: Bool) {
@@ -596,6 +699,9 @@ final class GitNodeView: NSView {
       titleLabel.textColor = theme.colors.text
       shortcutBadge.textColor = theme.colors.grayText
       trackingLabel.textColor = theme.colors.tertiaryText
+      placementHeadline.textColor = theme.colors.danger
+      placementDetail.textColor = theme.colors.grayText
+      placementPath.textColor = theme.colors.tertiaryText
       headingLabel.textColor = theme.colors.text
       bodyLabel.textColor = theme.colors.grayText
       previewPlaceholder.textColor = theme.colors.tertiaryText
@@ -625,6 +731,9 @@ final class GitNodeView: NSView {
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
+    for view in placementActions.arrangedSubviews {
+      (view as? MosaicButton)?.theme = theme
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {

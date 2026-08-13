@@ -33,7 +33,7 @@ select and switch the canvas. See `GitWorktree.swift`.
 | --- | --- |
 | Kind | `git` |
 | Create | Canvas context menu **Git** |
-| Root | Workspace/room directory by default; pin via `GitTileConfiguration.rootPath` JSON in `content` |
+| Root | Workspace/room directory by default. `rootPath` is a preservation pin after a room move, not a user-facing folder picker. |
 | Shows | Branch / upstream / ahead·behind, dirty `status --porcelain`, recent `log --oneline` |
 | Refresh | Title-bar ↻ |
 | Non-goals | No commit, stage, checkout, push, or any write to the repo |
@@ -98,7 +98,7 @@ Bundle id Debug: `com.stareraadaspace.mosaic.debug`.
 ## Suggested next work
 
 1. **R2** — `mosaic_add_finding` / compile review (slot-aware findings).  
-2. Optional: Git tile gear card to pin/clear `rootPath`; auto-refresh while focused.  
+2. Git tile empty state: move into a git workspace in this room, or bind the workspace/room folder. Gear shows the inherited path and **Follow workspace again** when pinned. Do not add a tile-level folder picker.  
 3. Optional: `prReview` worktree / `gh pr checkout` automation (create UI already exists).  
 4. Use a real PR room once; tune `PRReviewRecipe` geometry constants if needed.
 

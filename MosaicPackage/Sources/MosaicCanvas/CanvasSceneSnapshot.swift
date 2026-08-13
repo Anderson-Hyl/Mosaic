@@ -98,6 +98,9 @@ public struct CanvasSceneCallbacks: Sendable {
   /// A window-stream tile wants the window picker. The picker is a sheet over
   /// the whole window, which is not the canvas's to present.
   public var nodeChooseWindowRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  public var gitFollowContainer: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
+  public var gitMoveIntoWorkspace: @MainActor @Sendable (CanvasNodeID, UUID) -> Void = { _, _ in }
+  public var gitBindContainer: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
   /// Address-bar Return on a web tile — durable homepage rewrite.
   public var webAddressSubmitted: @MainActor @Sendable (CanvasNodeID, WebAddress) -> Void
   /// A swatch on a sticky tile was clicked — durable color rewrite.
