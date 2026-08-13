@@ -116,6 +116,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onRoomSettings = onRoomSettings }
   }
 
+  public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
+  public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
+
+  /// Other rooms a tile or workspace can be carried to. Empty hides the item.
+  public var moveDestinations: [(id: UUID, name: String)] = []
+
   /// The sidebar toggle pill on the canvas. The split item it collapses lives
   /// above this controller.
   public var onToggleSidebar: (() -> Void)? {
@@ -580,7 +586,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     contextRegionID = region?.id
     let entries = Self.createMenuEntries(
       region: region,
-      isPresentingMaximize: store.isPresentingMaximize
+      isPresentingMaximize: store.isPresentingMaximize,
+      destinations: moveDestinations
     )
 
     MosaicContextMenu.present(
@@ -615,6 +622,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
           }
           return
         }
+        if let destination = Self.moveDestination(from: id),
+          let regionID = self.contextRegionID
+        {
+          self.onMoveWorkspaceToRoom?(regionID, destination)
+          return
+        }
         if id.hasPrefix(Self.layoutPrefix),
           let regionID = self.contextRegionID,
           let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
@@ -645,7 +658,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// that apply where the click landed.
   static func createMenuEntries(
     region: CanvasWorkspaceRegion?,
-    isPresentingMaximize: Bool
+    isPresentingMaximize: Bool,
+    destinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     // Telegram-style flat list with separators between groups (no section chrome).
     var entries: [MosaicContextMenuEntry] = [
@@ -772,6 +786,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       )
     }
+    if let move = Self.moveToRoomMenu(destinations: destinations) {
+      entries.append(move)
+    }
     entries.append(
       .item(
         MosaicContextMenuItem(
@@ -855,7 +872,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     usedDigits: Set<Int>,
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
-    isPresentingMaximize: Bool = false
+    isPresentingMaximize: Bool = false,
+    destinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
@@ -892,6 +910,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       )
     )
+    if let move = Self.moveToRoomMenu(destinations: destinations) {
+      entries.append(move)
+    }
     entries.append(.separator)
     if let windowStream {
       entries.append(.section("Window"))
@@ -1072,7 +1093,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
         usedDigits: usedByOthers,
         windowStream: windowStream,
         web: web,
-        isPresentingMaximize: store.isPresentingMaximize
+        isPresentingMaximize: store.isPresentingMaximize,
+        destinations: moveDestinations
       ),
       showsSearch: false,
       theme: theme,
@@ -1122,7 +1144,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.store.send(.setTileShortcut(id, digit: nil))
           return
         default:
-          break
+          if let destination = Self.moveDestination(from: selected) {
+            self.onMoveTilesToRoom?([id], destination)
+            return
+          }
         }
         if selected.hasPrefix(Self.shortcutAssignPrefix),
           let digit = Int(selected.dropFirst(Self.shortcutAssignPrefix.count))
@@ -1294,6 +1319,16 @@ public final class CanvasWorkspaceViewController: NSViewController {
       settingsViews.append(fit)
     }
     settingsViews.append(openSpace)
+    for dest in moveDestinations {
+      let name = dest.name.isEmpty ? "Untitled Room" : dest.name
+      let move = MosaicButton(title: "Move to \(name)", style: .secondary)
+      move.theme = theme
+      move.onActivate = { [weak self] in
+        MosaicCardStack.dismiss()
+        self?.onMoveTilesToRoom?([id], dest.id)
+      }
+      settingsViews.append(move)
+    }
     let column = NSStackView(views: settingsViews)
     column.orientation = .vertical
     column.alignment = .leading
@@ -1354,6 +1389,46 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let fitTileItemID = "mosaic.fit-tile"
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"
+  static let moveToRoomMenuID = "mosaic.move-room"
+  static let moveToRoomPrefix = "mosaic.move-room."
+
+  static func moveDestination(from selected: String) -> UUID? {
+    guard selected.hasPrefix(moveToRoomPrefix) else { return nil }
+    return UUID(uuidString: String(selected.dropFirst(moveToRoomPrefix.count)))
+  }
+
+  static func moveToRoomMenu(
+    destinations: [(id: UUID, name: String)]
+  ) -> MosaicContextMenuEntry? {
+    guard !destinations.isEmpty else { return nil }
+    if destinations.count == 1, let dest = destinations.first {
+      let name = dest.name.isEmpty ? "Untitled Room" : dest.name
+      return .item(
+        MosaicContextMenuItem(
+          id: moveToRoomPrefix + dest.id.uuidString,
+          title: "Move to \(name)",
+          systemImage: "arrow.right.square"
+        )
+      )
+    }
+    return .item(
+      MosaicContextMenuItem(
+        id: moveToRoomMenuID,
+        title: "Move to room…",
+        systemImage: "arrow.right.square",
+        submenu: destinations.map { dest in
+          let name = dest.name.isEmpty ? "Untitled Room" : dest.name
+          return .item(
+            MosaicContextMenuItem(
+              id: moveToRoomPrefix + dest.id.uuidString,
+              title: name,
+              systemImage: "square.grid.2x2"
+            )
+          )
+        }
+      )
+    )
+  }
   static let agentMenuID = "mosaic.agent"
   static let agentPrefix = "mosaic.agent."
   /// Region the open context menu belongs to, so a layout pick knows its target.

@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-12 (Git inspect tile + R1 `prReview` / `mosaic_run_workflow`).
+Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit / Fit / move-to-room).
 
 ---
 
@@ -73,6 +73,8 @@ Last updated: 2026-08-12 (Git inspect tile + R1 `prReview` / `mosaic_run_workflo
 | C12 | Sticky swatches only when focused / hard to pick | **Fixed 2026-08-12:** hover/selected/live; host tracking; optimistic recolor. |
 | C13 | Ghost workspace (0 tiles, unfocusable) in sidebar | **Fixed 2026-08-12:** `placeUnplacedWorkspaces` on room open (`8586e19`). |
 | C14 | Dense-room pan/zoom jank, title-band ghost, settle jolt | **Mitigated 2026-08-12:** CA actions off; no NSView affine camera; pan-only settle skips full host sync. Policy in Post Batch C handoff. |
+| C15 | Alignment guides while dragging a tile or workspace | Campus paints edge/center guides mid-drag. Mosaic only slot-snaps on release. Plan: [`Mosaic · Handoff · Alignment Guides & Digital Rain.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Alignment%20Guides%20%26%20Digital%20Rain.md). |
+| C16 | Digital rain tile (+ optional Mosaic lock) | First-party toy tile; reimplement the junebash algorithm (ANSI CLI, no license — do not depend). No system wallpaper/screensaver. Touch ID lock is an app overlay after the tile works. Same handoff as C15. |
 
 ---
 

@@ -327,6 +327,178 @@ extension RoomStore {
     }
   }
 
+  /// Moves a workspace — and the tiles that sit in it — onto another room's
+  /// canvas. `tileIDs` is the live geometric membership when the caller has
+  /// it; otherwise the database's cached `workspaceID` is used.
+  public static func moveWorkspace(
+    workspaceID: UUID,
+    toRoom destinationRoomID: UUID,
+    tileIDs: [UUID]? = nil
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard try Room.find(destinationRoomID).fetchOne(db) != nil else {
+        return try readOutline(db: db)
+      }
+      guard var workspace = try Workspace.find(workspaceID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      guard workspace.roomID != destinationRoomID else {
+        return try readOutline(db: db)
+      }
+
+      var tiles: [Tile]
+      if let tileIDs {
+        tiles = try tileIDs.compactMap { try Tile.find($0).fetchOne(db) }
+      } else {
+        tiles = try Tile.where { $0.workspaceID.eq(workspaceID) }.fetchAll(db)
+      }
+
+      var occupied = try occupiedFrames(roomID: destinationRoomID, db: db)
+      let size =
+        workspace.width > 0 && workspace.height > 0
+        ? CanvasSize(width: workspace.width, height: workspace.height)
+        : defaultRoomWorkspaceFrame.size
+      let placed = cascadeFrame(size: size, avoiding: &occupied)
+      let delta = CanvasPoint(
+        x: placed.origin.x - workspace.originX,
+        y: placed.origin.y - workspace.originY
+      )
+
+      if var source = try Room.find(workspace.roomID).fetchOne(db),
+        source.activeWorkspaceID == workspace.id
+      {
+        source.activeWorkspaceID = nil
+        source.updatedAt = now
+        try Room.upsert { source }.execute(db)
+      }
+
+      workspace.roomID = destinationRoomID
+      workspace.originX = placed.origin.x
+      workspace.originY = placed.origin.y
+      workspace.width = placed.size.width
+      workspace.height = placed.size.height
+      workspace.updatedAt = now
+      try Workspace.upsert { workspace }.execute(db)
+
+      let usedDigits = try usedShortcutDigits(roomID: destinationRoomID, db: db)
+      try relocate(
+        tiles: tiles,
+        toRoom: destinationRoomID,
+        workspaceID: workspaceID,
+        delta: delta,
+        usedDigits: usedDigits,
+        now: now,
+        db: db
+      )
+      return try readOutline(db: db)
+    }
+  }
+
+  /// Moves free (or selected) tiles onto another room's canvas, keeping their
+  /// formation. They land as free tiles — workspace membership is geometric
+  /// and the destination may have no region under them.
+  public static func moveTiles(
+    tileIDs: [UUID],
+    toRoom destinationRoomID: UUID
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard try Room.find(destinationRoomID).fetchOne(db) != nil else {
+        return try readOutline(db: db)
+      }
+      let tiles = try tileIDs.compactMap { try Tile.find($0).fetchOne(db) }
+        .filter { $0.roomID != destinationRoomID }
+      guard !tiles.isEmpty else { return try readOutline(db: db) }
+
+      var occupied = try occupiedFrames(roomID: destinationRoomID, db: db)
+      let bounds = tiles.map(\.frame).dropFirst().reduce(tiles[0].frame) { $0.union($1) }
+      let placed = cascadeFrame(size: bounds.size, avoiding: &occupied)
+      let delta = CanvasPoint(
+        x: placed.origin.x - bounds.origin.x,
+        y: placed.origin.y - bounds.origin.y
+      )
+      let usedDigits = try usedShortcutDigits(roomID: destinationRoomID, db: db)
+      try relocate(
+        tiles: tiles,
+        toRoom: destinationRoomID,
+        workspaceID: nil,
+        delta: delta,
+        usedDigits: usedDigits,
+        now: now,
+        db: db
+      )
+      return try readOutline(db: db)
+    }
+  }
+
+  private static func occupiedFrames(roomID: UUID, db: Database) throws -> [CanvasRect] {
+    let workspaces = try Workspace.where { $0.roomID.eq(roomID) }.fetchAll(db)
+    let tiles = try Tile.where { $0.roomID.eq(roomID) }.fetchAll(db)
+    var frames: [CanvasRect] = []
+    for workspace in workspaces where workspace.width > 0 && workspace.height > 0 {
+      frames.append(workspace.frame)
+    }
+    frames.append(contentsOf: tiles.map(\.frame))
+    return frames
+  }
+
+  private static func usedShortcutDigits(roomID: UUID, db: Database) throws -> Set<Int> {
+    let tiles = try Tile.where { $0.roomID.eq(roomID) }.fetchAll(db)
+    return Set(tiles.compactMap(\.shortcutDigit))
+  }
+
+  private static func cascadeFrame(
+    size: CanvasSize,
+    avoiding occupied: inout [CanvasRect]
+  ) -> CanvasRect {
+    var cascade = 0
+    var frame = CanvasRect(
+      x: defaultRoomWorkspaceFrame.origin.x,
+      y: defaultRoomWorkspaceFrame.origin.y,
+      width: size.width,
+      height: size.height
+    )
+    while occupied.contains(where: { $0.intersects(frame.expanded(by: 24)) }) {
+      cascade += 1
+      frame = CanvasRect(
+        x: defaultRoomWorkspaceFrame.origin.x + Double(cascade) * 48,
+        y: defaultRoomWorkspaceFrame.origin.y + Double(cascade) * 48,
+        width: size.width,
+        height: size.height
+      )
+      if cascade > 48 { break }
+    }
+    occupied.append(frame)
+    return frame
+  }
+
+  private static func relocate(
+    tiles: [Tile],
+    toRoom destinationRoomID: UUID,
+    workspaceID: UUID?,
+    delta: CanvasPoint,
+    usedDigits: Set<Int>,
+    now: Date,
+    db: Database
+  ) throws {
+    var claimed = usedDigits
+    for var tile in tiles {
+      tile.roomID = destinationRoomID
+      tile.workspaceID = workspaceID
+      tile.frame = tile.frame.offset(by: delta)
+      if let digit = tile.shortcutDigit, claimed.contains(digit) {
+        tile.shortcutDigit = nil
+      } else if let digit = tile.shortcutDigit {
+        claimed.insert(digit)
+      }
+      tile.updatedAt = now
+      try Tile.upsert { tile }.execute(db)
+    }
+  }
+
   /// Renames the room and rebinds its project folder — the fallback directory
   /// free tiles inherit.
   public static func updateRoom(

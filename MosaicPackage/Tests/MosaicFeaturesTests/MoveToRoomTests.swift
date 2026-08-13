@@ -1,0 +1,131 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct MoveToRoomTests {
+  private func readyStore() async -> TestStoreOf<AppFeature> {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
+  @Test
+  func movingAFreeTileRemovesItFromTheLoadedCanvas() async throws {
+    let store = await readyStore()
+    let sourceID = try #require(store.state.roomID)
+    _ = try await RoomStore.createRoom(name: "Daily", includeStarterWorkspace: false)
+    let outline = try await RoomStore.loadOutline()
+    let daily = try #require(outline.first { $0.id != sourceID })
+    await store.send(.outlineLoaded(outline))
+
+    let free = try #require(
+      store.state.canvas.nodes.first { node in
+        store.state.canvas.workspaces.region(containing: node.frame) == nil
+      }
+    )
+
+    await store.send(
+      .moveTilesToRoom(tileIDs: [free.id], destinationRoomID: daily.id)
+    )
+    await store.receive(\.movedToRoom)
+    await store.receive(\.workspaceActivated)
+
+    #expect(store.state.canvas.nodes[id: free.id] == nil)
+    #expect(
+      store.state.outline.first { $0.id == daily.id }?.freeTiles.map(\.id)
+        == [free.id.rawValue]
+    )
+    await store.finish()
+  }
+
+  @Test
+  func movingTheActiveWorkspaceClearsFocusOnThisCanvas() async throws {
+    let store = await readyStore()
+    let sourceID = try #require(store.state.roomID)
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    _ = try await RoomStore.createRoom(name: "Daily")
+    let outline = try await RoomStore.loadOutline()
+    let daily = try #require(outline.first { $0.id != sourceID })
+    await store.send(.outlineLoaded(outline))
+
+    await store.send(
+      .moveWorkspaceToRoom(workspaceID: workspaceID, destinationRoomID: daily.id)
+    )
+    await store.receive(\.movedToRoom)
+    await store.receive(\.workspaceActivated)
+
+    #expect(store.state.activeWorkspaceID == nil)
+    #expect(store.state.canvas.workspaces.contains { $0.id == workspaceID } == false)
+    #expect(
+      store.state.outline.first { $0.id == daily.id }?.workspaces.contains { $0.id == workspaceID }
+        == true
+    )
+    await store.finish()
+  }
+
+  @Test
+  func tileSettingsOfferMoveWhenAnotherRoomExists() {
+    let dest = UUID(90)
+    let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
+      currentDigit: nil,
+      usedDigits: [],
+      destinations: [(dest, "Daily")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.moveToRoomPrefix + dest.uuidString))
+  }
+
+  @Test
+  func tileSettingsHideMoveWhenThereIsNowhereToGo() {
+    let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
+      currentDigit: nil,
+      usedDigits: []
+    ).compactMap(\.item?.id)
+    #expect(ids.contains { $0.hasPrefix(CanvasWorkspaceViewController.moveToRoomPrefix) } == false)
+    #expect(ids.contains(CanvasWorkspaceViewController.moveToRoomMenuID) == false)
+  }
+
+  @Test
+  func workspaceMenuOffersMoveToTheOtherRoom() {
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Build",
+      frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)
+    )
+    let dest = UUID(91)
+    let ids = CanvasWorkspaceViewController.createMenuEntries(
+      region: region,
+      isPresentingMaximize: false,
+      destinations: [(dest, "Daily")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.moveToRoomPrefix + dest.uuidString))
+  }
+
+  @Test
+  func sidebarWorkspaceMenuOffersMove() {
+    let dest = UUID(92)
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.workspace(roomID: UUID(41), workspaceID: UUID(42)),
+      destinations: [(dest, "Daily")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.moveToRoomPrefix + dest.uuidString))
+  }
+}

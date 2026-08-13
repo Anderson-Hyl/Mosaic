@@ -31,6 +31,11 @@ slot layouts, or later tile-to-tile findings), also read:
 8. `Documentation/Mosaic · Workflow Recipes.md`
 9. `Documentation/Mosaic · Handoff · Post Batch C.md` (practice script, camera policy)
 
+When working on **drag alignment guides**, a digital-rain / toy tile, or
+locking Mosaic with Touch ID, also read:
+
+10. `Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md`
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public

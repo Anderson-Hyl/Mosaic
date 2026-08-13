@@ -266,9 +266,14 @@ public final class SidebarViewController: NSViewController {
     let tileKind = id.flatMap(SidebarID.tile(from:)).flatMap {
       store.canvas.nodes[id: CanvasNodeID(rawValue: $0.tileID)]?.kind
     }
-    let entries = Self.contextMenuEntries(for: id, tileKind: tileKind)
     let roomID = id.flatMap(SidebarID.roomID(from:))
     let isRoomRow = id.flatMap(SidebarID.pureRoomID(from:)) != nil
+    let destinations = Self.moveDestinations(from: store.outline, excluding: roomID)
+    let entries = Self.contextMenuEntries(
+      for: id,
+      tileKind: tileKind,
+      destinations: destinations
+    )
 
     MosaicContextMenu.present(
       entries: entries,
@@ -305,7 +310,23 @@ public final class SidebarViewController: NSViewController {
             self.requestDeleteTile(CanvasNodeID(rawValue: tile.tileID))
           }
         default:
-          break
+          if let destination = CanvasWorkspaceViewController.moveDestination(from: selected) {
+            if let workspace = id.flatMap(SidebarID.workspace(from:)) {
+              self.store.send(
+                .moveWorkspaceToRoom(
+                  workspaceID: workspace.workspaceID,
+                  destinationRoomID: destination
+                )
+              )
+            } else if let tile = id.flatMap(SidebarID.tile(from:)) {
+              self.store.send(
+                .moveTilesToRoom(
+                  tileIDs: [CanvasNodeID(rawValue: tile.tileID)],
+                  destinationRoomID: destination
+                )
+              )
+            }
+          }
         }
       }
     )
@@ -314,9 +335,20 @@ public final class SidebarViewController: NSViewController {
   /// Sidebar context menu: always offers New Room; room / workspace / free-tile
   /// rows get the actions that apply to that row. `tileKind` is resolved by
   /// the caller for tile rows — a note self-titles, so it gets no rename.
+  static func moveDestinations(
+    from outline: [RoomOutline],
+    excluding roomID: UUID?
+  ) -> [(id: UUID, name: String)] {
+    outline.compactMap { room in
+      guard room.id != roomID else { return nil }
+      return (room.id, room.name)
+    }
+  }
+
   static func contextMenuEntries(
     for id: String?,
-    tileKind: CanvasNodeKind? = nil
+    tileKind: CanvasNodeKind? = nil,
+    destinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
@@ -358,6 +390,9 @@ public final class SidebarViewController: NSViewController {
       )
     } else if SidebarID.workspace(from: id) != nil {
       entries.append(.separator)
+      if let move = CanvasWorkspaceViewController.moveToRoomMenu(destinations: destinations) {
+        entries.append(move)
+      }
       entries.append(
         .item(
           MosaicContextMenuItem(
@@ -380,6 +415,9 @@ public final class SidebarViewController: NSViewController {
             )
           )
         )
+      }
+      if let move = CanvasWorkspaceViewController.moveToRoomMenu(destinations: destinations) {
+        entries.append(move)
       }
       entries.append(
         .item(

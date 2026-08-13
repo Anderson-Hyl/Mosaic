@@ -50,10 +50,12 @@ public final class MosaicOutlineView: NSView {
       // The cache must be current *before* reloadData: the data source resolves
       // children through it, so a stale cache re-registers rows for items that
       // no longer exist — and they render blank once the cache catches up.
-      rebuildCache()
-      outlineView.reloadData()
-      expandGroups()
-      restoreSelection()
+      applyingSelection {
+        rebuildCache()
+        outlineView.reloadData()
+        expandGroups()
+        restoreSelection()
+      }
     }
   }
 
@@ -61,7 +63,7 @@ public final class MosaicOutlineView: NSView {
   public var selectedItemID: String? {
     didSet {
       guard selectedItemID != oldValue else { return }
-      restoreSelection()
+      applyingSelection { restoreSelection() }
     }
   }
 
@@ -137,9 +139,11 @@ public final class MosaicOutlineView: NSView {
     withEffectiveAppearance {
       layer?.backgroundColor = NSColor.clear.cgColor
     }
-    outlineView.reloadData()
-    expandGroups()
-    restoreSelection()
+    applyingSelection {
+      outlineView.reloadData()
+      expandGroups()
+      restoreSelection()
+    }
   }
 
   private func expandGroups() {
@@ -155,6 +159,14 @@ public final class MosaicOutlineView: NSView {
       item.children.forEach(visit)
     }
     items.forEach(visit)
+  }
+
+  private var isApplyingSelection = false
+
+  private func applyingSelection(_ body: () -> Void) {
+    isApplyingSelection = true
+    defer { isApplyingSelection = false }
+    body()
   }
 
   private func restoreSelection() {
@@ -220,6 +232,7 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
   }
 
   public func outlineViewSelectionDidChange(_ notification: Notification) {
+    guard !isApplyingSelection else { return }
     let row = outlineView.selectedRow
     guard row >= 0, let id = outlineView.item(atRow: row) as? String else { return }
     guard id != selectedItemID else { return }

@@ -94,6 +94,10 @@ public final class MosaicRootViewController: NSViewController {
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.canvasController?.roomName = self.store.roomName
+      self.canvasController?.moveDestinations = self.store.outline.compactMap { room in
+        guard room.id != self.store.roomID else { return nil }
+        return (room.id, room.name)
+      }
       self.presentWorkspaceEditorIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
     }
@@ -470,6 +474,14 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onRenameTile = { [weak self] nodeID in
       self?.store.send(.renameTileTapped(nodeID))
+    }
+    canvas.onMoveWorkspaceToRoom = { [weak self] workspaceID, roomID in
+      self?.store.send(
+        .moveWorkspaceToRoom(workspaceID: workspaceID, destinationRoomID: roomID)
+      )
+    }
+    canvas.onMoveTilesToRoom = { [weak self] tileIDs, roomID in
+      self?.store.send(.moveTilesToRoom(tileIDs: tileIDs, destinationRoomID: roomID))
     }
     // Maximize re-homes the workspace into its own window and orderOut's this
     // shell; live sheets must move with it or they vanish under the host.

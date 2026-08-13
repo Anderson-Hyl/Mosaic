@@ -305,6 +305,59 @@ struct SidebarTests {
     )
   }
 
+  @Test
+  func selectingAFreeTileInAnotherRoomKeepsTheTileHighlight() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Other", source: .folder(path: "/tmp/other")))
+    )
+    await store.receive(\.outlineLoaded)
+    let other = try #require(store.state.outline.first { $0.name == "Other" })
+
+    let tileID = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: other.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      nodes: [
+        CanvasNode(
+          id: tileID,
+          kind: .git,
+          title: "Git",
+          frame: CanvasRect(x: 40, y: 40, width: 320, height: 280)
+        )
+      ]
+    )
+
+    await store.send(.tileSelected(roomID: other.id, tileID: tileID))
+    await store.receive(\.workspaceActivated)
+
+    #expect(store.state.roomID == other.id)
+    #expect(store.state.canvas.focusedNodeID == tileID)
+    #expect(store.state.canvas.selection == [tileID])
+    #expect(store.state.pendingSidebarFocusTileID == nil)
+    #expect(
+      SidebarViewController.selectedItemID(
+        roomID: store.state.roomID,
+        activeWorkspaceID: store.state.activeWorkspaceID,
+        freeTileID: SidebarViewController.freeTileHighlightID(
+          nodes: store.state.canvas.nodes,
+          workspaces: store.state.canvas.workspaces,
+          focusedNodeID: store.state.canvas.focusedNodeID,
+          selection: store.state.canvas.selection
+        )
+      ) == SidebarID.tile(roomID: other.id, tileID: tileID.rawValue),
+      "the sidebar must stay on the tile, not fall back to the room header"
+    )
+    await store.finish()
+  }
+
   /// Free-tile rooms have no workspace id. Selecting another one used to match
   /// `nil == nil` and skip the room switch entirely.
   @Test

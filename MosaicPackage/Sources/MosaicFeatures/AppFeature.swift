@@ -275,6 +275,9 @@ public struct AppFeature {
     var pendingUndoCapture: PendingUndoCapture?
     /// After `runPRReview` creates and opens a room, place tiles once it loads.
     var pendingPRReviewInstall: PRReviewRunSpec?
+    /// Sidebar picked a free tile in another room. Applied when that room's
+    /// canvas lands, so the highlight does not fall back to the room header.
+    var pendingSidebarFocusTileID: CanvasNodeID?
 
     public init(
       phase: Phase = .launching,
@@ -420,6 +423,7 @@ public struct AppFeature {
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
     case tileSelected(roomID: UUID, tileID: CanvasNodeID)
+    case sidebarTileFocusAbandoned
     /// A click on open canvas, outside every region: no workspace is active.
     case workspaceDeselected
     case workspaceActivated(RoomSnapshot)
@@ -454,6 +458,10 @@ public struct AppFeature {
     /// that were inside.
     case workspaceDeleteConfirmed(deleteTiles: Bool)
     case workspaceDeleteCancelled
+    /// Gear / sidebar: carry tiles or a workspace onto another room's canvas.
+    case moveTilesToRoom(tileIDs: [CanvasNodeID], destinationRoomID: UUID)
+    case moveWorkspaceToRoom(workspaceID: UUID, destinationRoomID: UUID)
+    case movedToRoom([RoomOutline])
     /// A window-stream tile asking which window to show — its centre button,
     /// or "Change window…" in its settings menu.
     case windowPickerRequested(CanvasNodeID)
@@ -777,8 +785,10 @@ public struct AppFeature {
         }
         // The tile is in another room, so the canvas has to be swapped for its
         // one first — and flushed on the way out, as a room switch always is.
-        // The camera move is a separate step because the tile does not exist in
-        // this state until the new room has landed.
+        // Focus is applied inside `workspaceActivated` (not a trailing
+        // `.send`) so the sidebar never sees a loaded room with no tile
+        // focused and lights the room header instead.
+        state.pendingSidebarFocusTileID = tileID
         let outgoing = persistCanvasEffect(state: state, cancellable: false)
         return .concatenate(
           outgoing,
@@ -788,6 +798,8 @@ public struct AppFeature {
             }
             if let snapshot = activated {
               await send(.workspaceActivated(snapshot))
+            } else {
+              await send(.sidebarTileFocusAbandoned)
             }
             let outline = await withErrorReporting {
               try await RoomStore.loadOutline()
@@ -795,8 +807,7 @@ public struct AppFeature {
             if let outline {
               await send(.outlineLoaded(outline))
             }
-          },
-          .send(.canvas(.focusTile(tileID, fit: true)))
+          }
         )
 
       case .workspaceDeselected:
@@ -804,6 +815,10 @@ public struct AppFeature {
         // this only releases the highlight and the terminal default folder.
         state.activeWorkspaceID = nil
         state.activeWorkspaceDirectory = nil
+        return .none
+
+      case .sidebarTileFocusAbandoned:
+        state.pendingSidebarFocusTileID = nil
         return .none
 
       case let .workspaceActivated(snapshot):
@@ -821,6 +836,11 @@ public struct AppFeature {
           backgroundStyle: snapshot.backgroundStyle,
           viewSize: state.canvas.viewSize
         )
+        let pending = state.pendingSidebarFocusTileID
+        state.pendingSidebarFocusTileID = nil
+        if let pending {
+          state.canvas.focusTile(pending, fit: true)
+        }
         // A different room is a different history — and the undo card offered
         // a step from the history that just ended.
         state.undoStack = []
@@ -1135,6 +1155,50 @@ public struct AppFeature {
 
       case .workspaceDeleteCancelled:
         state.workspaceDelete = nil
+        return .none
+
+      case let .moveTilesToRoom(tileIDs, destinationRoomID):
+        return moveToRoomEffect(
+          state: state,
+          nextActiveWorkspaceID: state.activeWorkspaceID
+        ) {
+          try await RoomStore.moveTiles(
+            tileIDs: tileIDs.map(\.rawValue),
+            toRoom: destinationRoomID
+          )
+        }
+
+      case let .moveWorkspaceToRoom(workspaceID, destinationRoomID):
+        let tileIDs: [UUID]?
+        if let region = state.canvas.workspaces.first(where: { $0.id == workspaceID }) {
+          tileIDs = state.canvas.nodes.filter { region.contains($0.frame) }.map(\.id.rawValue)
+        } else {
+          tileIDs = nil
+        }
+        let nextActive: UUID?
+        if destinationRoomID == state.roomID {
+          nextActive = workspaceID
+        } else if state.activeWorkspaceID == workspaceID {
+          nextActive = nil
+        } else {
+          nextActive = state.activeWorkspaceID
+        }
+        return moveToRoomEffect(
+          state: state,
+          nextActiveWorkspaceID: nextActive
+        ) {
+          try await RoomStore.moveWorkspace(
+            workspaceID: workspaceID,
+            toRoom: destinationRoomID,
+            tileIDs: tileIDs
+          )
+        }
+
+      case let .movedToRoom(outline):
+        state.outline = outline
+        state.undoStack = []
+        state.redoStack = []
+        state.pendingUndoCapture = nil
         return .none
 
       case let .workspaceDeleteConfirmed(deleteTiles):
@@ -1947,6 +2011,34 @@ public struct AppFeature {
         }
       }
     }
+  }
+
+  private func moveToRoomEffect(
+    state: State,
+    nextActiveWorkspaceID: UUID?,
+    move: @escaping @Sendable () async throws -> [RoomOutline]
+  ) -> Effect<Action> {
+    let currentRoomID = state.roomID
+    let nextActive = nextActiveWorkspaceID
+    let apply: Effect<Action> = .run { send in
+      let outline = await withErrorReporting {
+        try await move()
+      }
+      guard let outline else { return }
+      await send(.movedToRoom(outline))
+      guard let currentRoomID else { return }
+      let snapshot = await withErrorReporting {
+        try await RoomStore.activateWorkspace(
+          roomID: currentRoomID,
+          workspaceID: nextActive
+        )
+      }
+      if let snapshot {
+        await send(.workspaceActivated(snapshot))
+      }
+    }
+    guard currentRoomID != nil else { return apply }
+    return .concatenate(persistCanvasEffect(state: state, cancellable: false), apply)
   }
 
   /// One room is one canvas: saving needs the room, not an active workspace —

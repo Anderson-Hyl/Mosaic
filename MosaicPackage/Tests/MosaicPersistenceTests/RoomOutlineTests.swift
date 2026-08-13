@@ -173,4 +173,74 @@ struct RoomOutlineTests {
       "renaming must not disturb the tiles"
     )
   }
+
+  @Test
+  func movingAWorkspaceTakesItsTilesToTheOtherRoom() async throws {
+    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let outline = try await RoomStore.createRoom(name: "Daily")
+    let daily = try #require(outline.last)
+    let workspaceID = try #require(seeded.workspaceID)
+    let members = seeded.nodes.filter { node in
+      seeded.workspaces.region(containing: node.frame)?.id == workspaceID
+    }
+
+    let moved = try await RoomStore.moveWorkspace(
+      workspaceID: workspaceID,
+      toRoom: daily.id,
+      tileIDs: members.map(\.id.rawValue)
+    )
+    let source = try #require(moved.first { $0.id == seeded.roomID })
+    let dest = try #require(moved.first { $0.id == daily.id })
+    #expect(source.workspaces.isEmpty)
+    #expect(dest.workspaces.contains { $0.id == workspaceID })
+    #expect(
+      dest.workspaces.first { $0.id == workspaceID }?.tileCount == members.count
+    )
+
+    let destCanvas = try await RoomStore.activateWorkspace(roomID: daily.id, workspaceID: workspaceID)
+    #expect(Set(destCanvas.nodes.map(\.id)) == Set(members.map(\.id)))
+    let sourceCanvas = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    #expect(sourceCanvas.workspaces.isEmpty)
+    #expect(Set(sourceCanvas.nodes.map(\.id)).isDisjoint(with: Set(members.map(\.id))))
+  }
+
+  @Test
+  func movingTilesLandsThemFreeOnTheDestination() async throws {
+    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let outline = try await RoomStore.createRoom(
+      name: "Inbox",
+      includeStarterWorkspace: false
+    )
+    let inbox = try #require(outline.last)
+    let free = try #require(seeded.nodes.first { node in
+      seeded.workspaces.region(containing: node.frame) == nil
+    })
+
+    let moved = try await RoomStore.moveTiles(
+      tileIDs: [free.id.rawValue],
+      toRoom: inbox.id
+    )
+    let dest = try #require(moved.first { $0.id == inbox.id })
+    #expect(dest.freeTiles.map(\.id) == [free.id.rawValue])
+    #expect(moved.first { $0.id == seeded.roomID }?.freeTileCount == 1)
+
+    let destCanvas = try await RoomStore.activateWorkspace(roomID: inbox.id, workspaceID: nil)
+    #expect(destCanvas.nodes.map(\.id) == [free.id])
+    #expect(destCanvas.workspaces.isEmpty)
+  }
+
+  @Test
+  func movingToTheSameRoomIsANoOp() async throws {
+    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let workspaceID = try #require(seeded.workspaceID)
+    let outline = try await RoomStore.moveWorkspace(
+      workspaceID: workspaceID,
+      toRoom: seeded.roomID
+    )
+    #expect(outline.first?.workspaces.first?.id == workspaceID)
+    #expect(outline.first?.tileCount == 4)
+  }
 }
