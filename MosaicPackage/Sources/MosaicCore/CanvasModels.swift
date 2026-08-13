@@ -24,9 +24,9 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// A directory tree with a side-by-side read-only preview. Configuration
   /// rides in `content` as `FilesTileConfiguration` JSON.
   case files
-  /// Read-only window onto a git checkout: branch, dirty files, recent log.
-  /// Configuration rides in `content` as `GitTileConfiguration` JSON. Never
-  /// mutates the repo (no commit / push / checkout).
+  /// Read-only window onto a git checkout: branch, dirty files, commits
+  /// versus a base, and a selected file or commit diff. Configuration rides
+  /// in `content` as `GitTileConfiguration` JSON. Never mutates the repo.
   case git
   /// First-party toy tile: Matrix-style digital rain. Optional Lock Mosaic
   /// lives on the tile's gear — the tile itself does not lock anything.

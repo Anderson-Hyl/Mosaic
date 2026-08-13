@@ -1,15 +1,18 @@
 import Foundation
 
-/// Durable state of a git inspect tile, in `content` as JSON — same shape as
-/// `FilesTileConfiguration`. Empty content means inherit the workspace/room
-/// directory (or home) and resolve a repo root from there.
-///
-/// - `rootPath`: absolute override — pin the tile to a specific checkout.
 public struct GitTileConfiguration: Equatable, Sendable, Codable {
   public var rootPath: String?
+  public var baseRef: String?
+  public var selectedItem: String?
 
-  public init(rootPath: String? = nil) {
+  public init(
+    rootPath: String? = nil,
+    baseRef: String? = nil,
+    selectedItem: String? = nil
+  ) {
     self.rootPath = rootPath
+    self.baseRef = baseRef
+    self.selectedItem = selectedItem
   }
 
   public static func parse(content: String) -> GitTileConfiguration {
@@ -28,16 +31,49 @@ public struct GitTileConfiguration: Equatable, Sendable, Codable {
     return String(decoding: data, as: UTF8.self)
   }
 
-  /// Starting path for `git rev-parse --show-toplevel`: pin, else the base
-  /// (workspace / room / home).
   public func resolvedProbePath(base: String) -> String {
     let pin = rootPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return pin.isEmpty ? base : pin
   }
 }
 
-/// One read of a checkout: branch, dirty list, recent commits. Pure data for
-/// the tile view; never includes write actions.
+public enum GitSelection: Equatable, Sendable {
+  case untracked(path: String)
+  case changed(path: String)
+  case commit(sha: String)
+
+  public var itemID: String {
+    switch self {
+    case .untracked(let path): "untracked:\(path)"
+    case .changed(let path): "changed:\(path)"
+    case .commit(let sha): "commit:\(sha)"
+    }
+  }
+
+  public static func parse(itemID: String) -> GitSelection? {
+    if let path = itemID.stripPrefix("untracked:"), !path.isEmpty {
+      return .untracked(path: path)
+    }
+    if let path = itemID.stripPrefix("changed:"), !path.isEmpty {
+      return .changed(path: path)
+    }
+    if let sha = itemID.stripPrefix("commit:"), !sha.isEmpty {
+      return .commit(sha: sha)
+    }
+    return nil
+  }
+}
+
+public struct GitCommitSummary: Equatable, Sendable {
+  public var sha: String
+  public var subject: String
+
+  public init(sha: String, subject: String) {
+    self.sha = sha
+    self.subject = subject
+  }
+}
+
 public struct GitSnapshot: Equatable, Sendable {
   public var repositoryRoot: String
   public var branch: String?
@@ -45,11 +81,12 @@ public struct GitSnapshot: Equatable, Sendable {
   public var upstream: String?
   public var ahead: Int?
   public var behind: Int?
-  /// `git status --porcelain=v1` file lines (no branch header), capped.
+  public var baseRef: String?
+  public var aheadOfBase: Int?
+  public var behindBase: Int?
   public var statusLines: [String]
-  /// `git log --oneline`, capped.
   public var recentCommits: [String]
-  /// Non-nil when the probe path is not a git work tree, or git failed.
+  public var branchCommits: [GitCommitSummary]
   public var error: String?
 
   public init(
@@ -59,8 +96,12 @@ public struct GitSnapshot: Equatable, Sendable {
     upstream: String? = nil,
     ahead: Int? = nil,
     behind: Int? = nil,
+    baseRef: String? = nil,
+    aheadOfBase: Int? = nil,
+    behindBase: Int? = nil,
     statusLines: [String] = [],
     recentCommits: [String] = [],
+    branchCommits: [GitCommitSummary] = [],
     error: String? = nil
   ) {
     self.repositoryRoot = repositoryRoot
@@ -69,8 +110,12 @@ public struct GitSnapshot: Equatable, Sendable {
     self.upstream = upstream
     self.ahead = ahead
     self.behind = behind
+    self.baseRef = baseRef
+    self.aheadOfBase = aheadOfBase
+    self.behindBase = behindBase
     self.statusLines = statusLines
     self.recentCommits = recentCommits
+    self.branchCommits = branchCommits
     self.error = error
   }
 
@@ -86,7 +131,6 @@ public struct GitSnapshot: Equatable, Sendable {
     statusLines.count
   }
 
-  /// One-line summary for thumbnails and title bars.
   public var headline: String {
     if let error { return error }
     if isDetached {
@@ -95,8 +139,14 @@ public struct GitSnapshot: Equatable, Sendable {
     }
     let name = branch ?? "unknown"
     var parts = [name]
-    if let ahead, ahead > 0 { parts.append("↑\(ahead)") }
-    if let behind, behind > 0 { parts.append("↓\(behind)") }
+    if let baseRef, (aheadOfBase ?? 0) > 0 || (behindBase ?? 0) > 0 {
+      if let aheadOfBase, aheadOfBase > 0 { parts.append("↑\(aheadOfBase)") }
+      if let behindBase, behindBase > 0 { parts.append("↓\(behindBase)") }
+      parts.append(GitInspect.shortBaseName(baseRef))
+    } else {
+      if let ahead, ahead > 0 { parts.append("↑\(ahead)") }
+      if let behind, behind > 0 { parts.append("↓\(behind)") }
+    }
     if statusLines.isEmpty {
       parts.append("clean")
     } else {
@@ -106,12 +156,58 @@ public struct GitSnapshot: Equatable, Sendable {
   }
 }
 
-/// Best-effort read-only git queries for the inspect tile.
+public struct GitDiffLine: Equatable, Sendable {
+  public enum Kind: Equatable, Sendable {
+    case header
+    case hunk
+    case context
+    case addition
+    case deletion
+    case meta
+  }
+
+  public var kind: Kind
+  public var text: String
+  public var oldLine: Int?
+  public var newLine: Int?
+
+  public init(kind: Kind, text: String, oldLine: Int? = nil, newLine: Int? = nil) {
+    self.kind = kind
+    self.text = text
+    self.oldLine = oldLine
+    self.newLine = newLine
+  }
+}
+
+public struct GitPreview: Equatable, Sendable {
+  public var heading: String
+  public var body: String
+  public var sections: [GitPreviewSection]
+
+  public init(heading: String, body: String = "", sections: [GitPreviewSection] = []) {
+    self.heading = heading
+    self.body = body
+    self.sections = sections
+  }
+}
+
+public struct GitPreviewSection: Equatable, Sendable {
+  public var path: String
+  public var diff: String
+
+  public init(path: String, diff: String) {
+    self.path = path
+    self.diff = diff
+  }
+}
+
 public enum GitInspect: Sendable {
   public static let maxStatusLines = 80
-  public static let maxCommits = 16
+  public static let maxCommits = 40
+  public static let maxPreviewFiles = 5
+  public static let maxDiffLines = 400
 
-  public static func snapshot(probePath: String) -> GitSnapshot {
+  public static func snapshot(probePath: String, preferredBase: String? = nil) -> GitSnapshot {
     let trimmed = probePath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
       return GitSnapshot(repositoryRoot: "", error: "No directory")
@@ -158,23 +254,14 @@ public enum GitInspect: Sendable {
       snapshot.branch = short
     }
 
-    if let log = try? runGit(arguments: [
-      "-C", standardized,
-      "log",
-      "-\(maxCommits)",
-      "--oneline",
-      "--no-decorate",
-    ]) {
-      snapshot.recentCommits = log
-        .split(whereSeparator: \.isNewline)
-        .map { String($0).trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty }
-    }
-
+    fillBaseComparison(
+      preferred: preferredBase,
+      into: &snapshot
+    )
+    fillCommitLog(into: &snapshot)
     return snapshot
   }
 
-  /// Parses `git status --porcelain=v1 -b` into branch + file lines.
   public static func applyPorcelain(_ output: String, to snapshot: inout GitSnapshot) {
     let lines = output
       .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -193,8 +280,6 @@ public enum GitInspect: Sendable {
     snapshot.statusLines = status
   }
 
-  /// `main...origin/main [ahead 1, behind 2]` / `HEAD (no branch)` / `main`.
-  /// Pure string parse — no process calls (unit-testable).
   public static func parseBranchHeader(_ header: String, into snapshot: inout GitSnapshot) {
     let trimmed = header.trimmingCharacters(in: .whitespaces)
     if trimmed.hasPrefix("HEAD (no branch)") {
@@ -221,7 +306,172 @@ public enum GitInspect: Sendable {
     }
   }
 
-  // MARK: - Process
+  public static func baseRefCandidates(
+    preferred: String?,
+    originHead: String?,
+    upstream: String?
+  ) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    func add(_ raw: String?) {
+      guard let raw else { return }
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return }
+      result.append(trimmed)
+    }
+    add(preferred)
+    add(originHead)
+    if let originHead, originHead.hasPrefix("origin/") {
+      add(String(originHead.dropFirst("origin/".count)))
+    }
+    add("main")
+    add("master")
+    add("origin/main")
+    add("origin/master")
+    add(upstream)
+    return result
+  }
+
+  public static func shortBaseName(_ ref: String) -> String {
+    if ref.hasPrefix("origin/") {
+      return String(ref.dropFirst("origin/".count))
+    }
+    if let slash = ref.lastIndex(of: "/") {
+      return String(ref[ref.index(after: slash)...])
+    }
+    return ref
+  }
+
+  public static func parseOnelineLog(_ output: String) -> [GitCommitSummary] {
+    output
+      .split(whereSeparator: \.isNewline)
+      .compactMap { line -> GitCommitSummary? in
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if let space = trimmed.firstIndex(of: " ") {
+          let sha = String(trimmed[..<space])
+          let subject = String(trimmed[trimmed.index(after: space)...])
+            .trimmingCharacters(in: .whitespaces)
+          guard !sha.isEmpty else { return nil }
+          return GitCommitSummary(sha: sha, subject: subject)
+        }
+        return GitCommitSummary(sha: trimmed, subject: "")
+      }
+  }
+
+  public static func parseLeftRightCount(_ output: String) -> (behind: Int, ahead: Int)? {
+    let parts = output
+      .split { $0 == "\t" || $0.isWhitespace }
+      .compactMap { Int($0) }
+    guard parts.count >= 2 else { return nil }
+    return (behind: parts[0], ahead: parts[1])
+  }
+
+  public static func parseNameStatus(_ output: String) -> [GitStatusEntry] {
+    output
+      .split(whereSeparator: \.isNewline)
+      .compactMap { line -> GitStatusEntry? in
+        let trimmed = String(line)
+        guard !trimmed.isEmpty else { return nil }
+        let columns = trimmed.split(separator: "\t", omittingEmptySubsequences: false)
+          .map(String.init)
+        guard let code = columns.first, !code.isEmpty else { return nil }
+        let path: String
+        if columns.count >= 3 {
+          path = columns[2]
+        } else if columns.count >= 2 {
+          path = columns[1]
+        } else {
+          return nil
+        }
+        let cleaned = path.trimmingCharacters(in: .whitespaces)
+        guard !cleaned.isEmpty else { return nil }
+        return GitStatusEntry(code: String(code.prefix(1)), path: cleaned)
+      }
+  }
+
+  public static func parseDiff(_ output: String) -> [GitDiffLine] {
+    var lines: [GitDiffLine] = []
+    var oldNext = 0
+    var newNext = 0
+    for raw in output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+      let line = String(raw)
+      if line.hasPrefix("diff --git") || line.hasPrefix("index ")
+        || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
+        || line.hasPrefix("new file") || line.hasPrefix("deleted file")
+        || line.hasPrefix("old mode") || line.hasPrefix("new mode")
+        || line.hasPrefix("similarity index") || line.hasPrefix("rename ")
+      {
+        lines.append(GitDiffLine(kind: .header, text: line))
+        continue
+      }
+      if line.hasPrefix("\\") {
+        lines.append(GitDiffLine(kind: .meta, text: line))
+        continue
+      }
+      if line.hasPrefix("@@") {
+        if let hunk = parseHunkHeader(line) {
+          oldNext = hunk.oldStart
+          newNext = hunk.newStart
+        }
+        lines.append(GitDiffLine(kind: .hunk, text: line))
+        continue
+      }
+      if line.hasPrefix("+") {
+        if newNext <= 0 { newNext = 1 }
+        let number = newNext
+        newNext += 1
+        lines.append(GitDiffLine(kind: .addition, text: line, newLine: number))
+        continue
+      }
+      if line.hasPrefix("-") {
+        if oldNext <= 0 { oldNext = 1 }
+        let number = oldNext
+        oldNext += 1
+        lines.append(GitDiffLine(kind: .deletion, text: line, oldLine: number))
+        continue
+      }
+      let oldNumber = oldNext > 0 ? oldNext : nil
+      let newNumber = newNext > 0 ? newNext : nil
+      if oldNext > 0 { oldNext += 1 }
+      if newNext > 0 { newNext += 1 }
+      lines.append(
+        GitDiffLine(kind: .context, text: line, oldLine: oldNumber, newLine: newNumber)
+      )
+    }
+    return lines
+  }
+
+  public static func preview(
+    repositoryRoot: String,
+    selection: GitSelection
+  ) -> GitPreview {
+    let root = (repositoryRoot as NSString).standardizingPath
+    switch selection {
+    case .untracked(let path):
+      return GitPreview(
+        heading: path,
+        sections: [
+          GitPreviewSection(
+            path: path,
+            diff: diff(repositoryRoot: root, path: path, untracked: true)
+          ),
+        ]
+      )
+    case .changed(let path):
+      return GitPreview(
+        heading: path,
+        sections: [
+          GitPreviewSection(
+            path: path,
+            diff: diff(repositoryRoot: root, path: path, untracked: false)
+          ),
+        ]
+      )
+    case .commit(let sha):
+      return commitPreview(repositoryRoot: root, sha: sha)
+    }
+  }
 
   private static func firstInt(in text: String, pattern: String) -> Int? {
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
@@ -231,6 +481,150 @@ public enum GitInspect: Sendable {
       let capture = Range(match.range(at: 1), in: text)
     else { return nil }
     return Int(text[capture])
+  }
+
+  private static func fillBaseComparison(
+    preferred: String?,
+    into snapshot: inout GitSnapshot
+  ) {
+    let originHead = try? runGit(arguments: [
+      "-C", snapshot.repositoryRoot,
+      "rev-parse",
+      "--abbrev-ref",
+      "origin/HEAD",
+    ])
+    let candidates = baseRefCandidates(
+      preferred: preferred,
+      originHead: originHead,
+      upstream: snapshot.upstream
+    )
+    for ref in candidates {
+      guard refExists(ref, in: snapshot.repositoryRoot) else { continue }
+      snapshot.baseRef = ref
+      if let counts = try? runGit(arguments: [
+        "-C", snapshot.repositoryRoot,
+        "rev-list",
+        "--left-right",
+        "--count",
+        "\(ref)...HEAD",
+      ]), let parsed = parseLeftRightCount(counts)
+      {
+        snapshot.behindBase = parsed.behind
+        snapshot.aheadOfBase = parsed.ahead
+      }
+      return
+    }
+  }
+
+  private static func fillCommitLog(into snapshot: inout GitSnapshot) {
+    let arguments: [String]
+    if let base = snapshot.baseRef {
+      arguments = [
+        "-C", snapshot.repositoryRoot,
+        "log",
+        "-\(maxCommits)",
+        "--oneline",
+        "--no-decorate",
+        "\(base)..HEAD",
+      ]
+    } else {
+      arguments = [
+        "-C", snapshot.repositoryRoot,
+        "log",
+        "-\(maxCommits)",
+        "--oneline",
+        "--no-decorate",
+      ]
+    }
+    guard let log = try? runGit(arguments: arguments) else { return }
+    let commits = parseOnelineLog(log)
+    snapshot.branchCommits = commits
+    snapshot.recentCommits = commits.map { commit in
+      commit.subject.isEmpty ? commit.sha : "\(commit.sha) \(commit.subject)"
+    }
+  }
+
+  private static func refExists(_ ref: String, in root: String) -> Bool {
+    (try? runGit(arguments: [
+      "-C", root,
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "\(ref)^{commit}",
+    ])) != nil
+  }
+
+  private static func commitPreview(repositoryRoot: String, sha: String) -> GitPreview {
+    let message = (try? runGit(arguments: [
+      "-C", repositoryRoot,
+      "log",
+      "-1",
+      "--format=%s%n%b",
+      sha,
+    ])) ?? sha
+    let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      .map(String.init)
+    let heading = lines.first?.trimmingCharacters(in: .whitespaces) ?? sha
+    let body = lines.dropFirst().joined(separator: "\n")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let nameStatus = (try? runGit(arguments: [
+      "-C", repositoryRoot,
+      "show",
+      "--name-status",
+      "--format=",
+      "--first-parent",
+      sha,
+    ])) ?? ""
+    let files = parseNameStatus(nameStatus)
+    if files.isEmpty {
+      return GitPreview(heading: heading, body: body)
+    }
+
+    var sections: [GitPreviewSection] = []
+    var remaining = maxDiffLines
+    for file in files.prefix(maxPreviewFiles) {
+      guard remaining > 0 else { break }
+      let raw = (try? runGit(
+        arguments: [
+          "-C", repositoryRoot,
+          "show",
+          "--no-color",
+          "--format=",
+          sha,
+          "--",
+          file.path,
+        ],
+        allowedStatuses: [0, 1]
+      )) ?? ""
+      let clipped = clipDiff(raw, remaining: remaining)
+      remaining -= clipped.used
+      sections.append(GitPreviewSection(path: file.path, diff: clipped.text))
+    }
+    return GitPreview(heading: heading, body: body, sections: sections)
+  }
+
+  private static func clipDiff(_ diff: String, remaining: Int) -> (text: String, used: Int) {
+    let lines = diff.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    if lines.count <= remaining {
+      return (diff, lines.count)
+    }
+    let kept = lines.prefix(remaining).map(String.init).joined(separator: "\n")
+    return (kept + "\n… \(lines.count - remaining) more lines", remaining)
+  }
+
+  private static func parseHunkHeader(_ line: String) -> (oldStart: Int, newStart: Int)? {
+    guard let regex = try? NSRegularExpression(pattern: #"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@"#)
+    else { return nil }
+    let range = NSRange(line.startIndex..., in: line)
+    guard let match = regex.firstMatch(in: line, range: range),
+      match.numberOfRanges > 2,
+      let oldRange = Range(match.range(at: 1), in: line),
+      let newRange = Range(match.range(at: 2), in: line),
+      let oldStart = Int(line[oldRange]),
+      let newStart = Int(line[newRange])
+    else { return nil }
+    return (oldStart, newStart)
   }
 
   fileprivate static func runGit(
@@ -308,17 +702,20 @@ extension GitInspect {
   ) -> String {
     let root = (repositoryRoot as NSString).standardizingPath
     if untracked {
+      let absolute = (root as NSString).appendingPathComponent(path)
       if let output = try? runGit(
-        arguments: ["-C", root, "diff", "--no-color", "--no-index", "--", "/dev/null", path],
+        arguments: [
+          "-C", root, "diff", "--no-color", "--no-index", "--", "/dev/null", absolute,
+        ],
         allowedStatuses: [0, 1]
       ), !output.isEmpty {
         return output
       }
-      if let data = FileManager.default.contents(atPath: (root as NSString).appendingPathComponent(path)),
+      if let data = FileManager.default.contents(atPath: absolute),
         let text = String(data: data, encoding: .utf8)
       {
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        return lines.prefix(80).map { "+\($0)" }.joined(separator: "\n")
+        return lines.prefix(maxDiffLines).map { "+\($0)" }.joined(separator: "\n")
       }
       return "Untracked file"
     }
@@ -333,4 +730,11 @@ public struct GitInspectError: Error, LocalizedError, Equatable, Sendable {
   public var message: String
   public init(_ message: String) { self.message = message }
   public var errorDescription: String? { message }
+}
+
+extension String {
+  fileprivate func stripPrefix(_ prefix: String) -> String? {
+    guard hasPrefix(prefix) else { return nil }
+    return String(dropFirst(prefix.count))
+  }
 }

@@ -748,7 +748,7 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     // Two panes side by side: a tree narrower than this stops being a tree.
     CanvasSize(width: 560, height: 380)
   case .git:
-    CanvasSize(width: 420, height: 320)
+    CanvasSize(width: 560, height: 380)
   case .rain:
     CanvasSize(width: 320, height: 240)
   case .windowStream:

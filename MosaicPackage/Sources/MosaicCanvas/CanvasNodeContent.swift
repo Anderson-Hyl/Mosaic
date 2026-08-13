@@ -149,6 +149,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.workingDirectory = { [weak self] id in
         self?.workingDirectoryForNode?(id)
       }
+      view.onStateChange = { [weak self] id, content in
+        self?.onFilesStateChange?(id, content)
+      }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
       }

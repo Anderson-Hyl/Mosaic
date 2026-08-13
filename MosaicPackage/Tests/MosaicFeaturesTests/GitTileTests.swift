@@ -24,14 +24,18 @@ struct GitTileTests {
       AppFeature.storedContent(for: .git, configuration.contentValue)
         == configuration.contentValue
     )
+    let selected = GitTileConfiguration(selectedItem: "commit:abc1234")
+    #expect(
+      AppFeature.storedContent(for: .git, selected.contentValue) == selected.contentValue
+    )
   }
 
   @Test
   func defaultTitleAndSize() {
     #expect(defaultTitle(for: .git) == "Git")
     let size = defaultSize(for: .git)
-    #expect(size.width >= 280)
-    #expect(size.height >= 200)
+    #expect(size.width >= 520)
+    #expect(size.height >= 360)
   }
 
   @Test

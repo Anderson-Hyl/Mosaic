@@ -2,15 +2,12 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Git inspect tile: branch, dirty files, recent commits for a checkout.
-///
-/// Read-only. Resolves the repo from a pinned path in content, else the
-/// workspace/room directory (same inheritance rule as Files / Terminal).
 @MainActor
 final class GitNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
+  var onStateChange: ((CanvasNodeID, String) -> Void)?
   var workingDirectory: ((CanvasNodeID) -> String?)?
   var defaultDirectory: String?
 
@@ -22,6 +19,10 @@ final class GitNodeView: NSView {
   private var configuration = GitTileConfiguration()
   private var snapshot: GitSnapshot?
   private var lastProbePath = ""
+  private var lastPreferredBase: String?
+  private var previewedItem: String?
+  private var listRoots: [GitListNode] = []
+  private var listFingerprint = ""
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let shortcutBadge = NSTextField(labelWithString: "")
@@ -44,17 +45,25 @@ final class GitNodeView: NSView {
   )
 
   private let branchLabel = NSTextField(labelWithString: "")
-  private let pathLabel = NSTextField(labelWithString: "")
-  private let summaryLabel = NSTextField(labelWithString: "")
-  private let bodyScroll = NSScrollView()
-  private let bodyText = NSTextView()
-  private let previewLabel = NSTextField(wrappingLabelWithString: "")
+  private let trackingLabel = NSTextField(labelWithString: "")
+  private let countsLabel = NSTextField(labelWithString: "")
+  private let outline = NSOutlineView()
+  private let outlineScroll = NSScrollView()
+  private let divider = NSView()
+  private let headerDivider = NSView()
+  private let headingLabel = NSTextField(wrappingLabelWithString: "")
+  private let bodyLabel = NSTextField(wrappingLabelWithString: "")
+  private let previewScroll = NSScrollView()
+  private let previewText = NSTextView()
+  private let previewPlaceholder = NSTextField(labelWithString: "")
+  private let previewStack = NSStackView()
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
   private let titleBarButtonSize: CGFloat = 18
   private let maximizedTitleBarButtonSize: CGFloat = 24
   private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
+  private let treeFraction: CGFloat = 0.38
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -90,36 +99,89 @@ final class GitNodeView: NSView {
     branchLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(branchLabel)
 
-    pathLabel.font = .systemFont(ofSize: 10, weight: .regular)
-    pathLabel.lineBreakMode = .byTruncatingMiddle
-    pathLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(pathLabel)
+    countsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    countsLabel.lineBreakMode = .byTruncatingTail
+    countsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    countsLabel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(countsLabel)
 
-    summaryLabel.font = .systemFont(ofSize: 11, weight: .medium)
-    summaryLabel.lineBreakMode = .byTruncatingTail
-    summaryLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(summaryLabel)
+    trackingLabel.font = .systemFont(ofSize: 10, weight: .regular)
+    trackingLabel.lineBreakMode = .byTruncatingMiddle
+    trackingLabel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(trackingLabel)
 
-    previewLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-    previewLabel.lineBreakMode = .byClipping
-    previewLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(previewLabel)
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("git"))
+    column.resizingMask = .autoresizingMask
+    outline.addTableColumn(column)
+    outline.outlineTableColumn = column
+    outline.headerView = nil
+    outline.rowHeight = 22
+    outline.indentationPerLevel = 10
+    outline.autoresizesOutlineColumn = false
+    outline.selectionHighlightStyle = .regular
+    outline.backgroundColor = .clear
+    outline.dataSource = self
+    outline.delegate = self
 
-    bodyText.isEditable = false
-    bodyText.isSelectable = true
-    bodyText.isRichText = false
-    bodyText.drawsBackground = false
-    bodyText.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-    bodyText.textContainerInset = NSSize(width: 0, height: 2)
+    outlineScroll.documentView = outline
+    outlineScroll.hasVerticalScroller = true
+    outlineScroll.autohidesScrollers = true
+    outlineScroll.scrollerStyle = .overlay
+    outlineScroll.drawsBackground = false
+    outlineScroll.borderType = .noBorder
+    outlineScroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(outlineScroll)
 
-    bodyScroll.documentView = bodyText
-    bodyScroll.hasVerticalScroller = true
-    bodyScroll.autohidesScrollers = true
-    bodyScroll.scrollerStyle = .overlay
-    bodyScroll.drawsBackground = false
-    bodyScroll.borderType = .noBorder
-    bodyScroll.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(bodyScroll)
+    for line in [divider, headerDivider] {
+      line.wantsLayer = true
+      line.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(line)
+    }
+
+    headingLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+    headingLabel.setContentHuggingPriority(.required, for: .vertical)
+
+    bodyLabel.font = .systemFont(ofSize: 11, weight: .regular)
+    bodyLabel.setContentHuggingPriority(.required, for: .vertical)
+
+    previewText.isEditable = false
+    previewText.isSelectable = true
+    previewText.isRichText = true
+    previewText.drawsBackground = false
+    previewText.isVerticallyResizable = true
+    previewText.isHorizontallyResizable = true
+    previewText.textContainerInset = NSSize(width: 0, height: 4)
+    previewText.textContainer?.widthTracksTextView = false
+    previewText.textContainer?.containerSize = NSSize(
+      width: CGFloat.greatestFiniteMagnitude,
+      height: CGFloat.greatestFiniteMagnitude
+    )
+    previewText.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    previewScroll.documentView = previewText
+    previewScroll.hasVerticalScroller = true
+    previewScroll.hasHorizontalScroller = true
+    previewScroll.autohidesScrollers = true
+    previewScroll.scrollerStyle = .overlay
+    previewScroll.drawsBackground = false
+    previewScroll.borderType = .noBorder
+    previewScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+    previewScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+
+    previewPlaceholder.font = .systemFont(ofSize: 11, weight: .regular)
+    previewPlaceholder.alignment = .center
+
+    previewStack.orientation = .vertical
+    previewStack.alignment = .leading
+    previewStack.spacing = 4
+    previewStack.translatesAutoresizingMaskIntoConstraints = false
+    previewStack.addArrangedSubview(headingLabel)
+    previewStack.addArrangedSubview(bodyLabel)
+    previewStack.addArrangedSubview(previewScroll)
+    previewStack.addArrangedSubview(previewPlaceholder)
+    addSubview(previewStack)
+    headingLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    bodyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    previewPlaceholder.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
@@ -146,27 +208,47 @@ final class GitNodeView: NSView {
       refreshButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
       branchLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      branchLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       branchLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      branchLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: countsLabel.leadingAnchor,
+        constant: -8
+      ),
 
-      pathLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      pathLabel.topAnchor.constraint(equalTo: branchLabel.bottomAnchor, constant: 2),
+      countsLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      countsLabel.centerYAnchor.constraint(equalTo: branchLabel.centerYAnchor),
 
-      summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      summaryLabel.topAnchor.constraint(equalTo: pathLabel.bottomAnchor, constant: 6),
+      trackingLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      trackingLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      trackingLabel.topAnchor.constraint(equalTo: branchLabel.bottomAnchor, constant: 2),
 
-      previewLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      previewLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      previewLabel.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 6),
-      previewLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -padding),
+      headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+      headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+      headerDivider.topAnchor.constraint(equalTo: trackingLabel.bottomAnchor, constant: 6),
+      headerDivider.heightAnchor.constraint(equalToConstant: 1),
 
-      bodyScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      bodyScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      bodyScroll.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 6),
-      bodyScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
+      divider.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
+      divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+      divider.widthAnchor.constraint(equalToConstant: 1),
+
+      outlineScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+      outlineScroll.trailingAnchor.constraint(equalTo: divider.leadingAnchor),
+      outlineScroll.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
+      outlineScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+      previewStack.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 10),
+      previewStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      previewStack.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 8),
+      previewStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
+      headingLabel.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
+      bodyLabel.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
+      previewScroll.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
+      previewPlaceholder.trailingAnchor.constraint(equalTo: previewStack.trailingAnchor),
     ])
+
+    NSLayoutConstraint(
+      item: divider, attribute: .leading, relatedBy: .equal,
+      toItem: self, attribute: .trailing, multiplier: treeFraction, constant: 0
+    ).isActive = true
 
     titleBarButtonSizeConstraints = [refreshButton, settingsButton, maximizeButton, closeButton]
       .flatMap { button in
@@ -187,6 +269,27 @@ final class GitNodeView: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    if refreshButton.frame.contains(local) || settingsButton.frame.contains(local)
+      || maximizeButton.frame.contains(local) || closeButton.frame.contains(local)
+    {
+      return super.hitTest(point)
+    }
+    if titleBarRect.contains(local) { return nil }
+    if !isMaximized, resizeHandleRect.contains(local) { return nil }
+    guard tier == .live else { return nil }
+    return super.hitTest(point)
+  }
+
+  private var titleBarRect: NSRect {
+    NSRect(x: 0, y: 0, width: bounds.width, height: titleLabel.frame.maxY + titleToBody)
+  }
+
+  private var resizeHandleRect: NSRect {
+    NSRect(x: bounds.maxX - 16, y: bounds.maxY - 16, width: 16, height: 16)
+  }
+
   func apply(
     node: CanvasNode,
     tier: NodeRenderTier,
@@ -194,7 +297,15 @@ final class GitNodeView: NSView {
     isSelected: Bool,
     isMaximized: Bool = false
   ) {
-    self.nodeID = node.id
+    if nodeID != node.id {
+      nodeID = node.id
+      snapshot = nil
+      lastProbePath = ""
+      lastPreferredBase = nil
+      previewedItem = nil
+      listRoots = []
+      listFingerprint = ""
+    }
     self.tier = tier
     self.theme = theme
     self.isSelected = isSelected
@@ -227,22 +338,23 @@ final class GitNodeView: NSView {
       accessibilityLabel: isMaximized ? "Restore" : "Maximize"
     )
 
-    reload(force: false)
+    let bodyHidden = tier == .thumbnail
+    for view in [
+      trackingLabel, countsLabel, outlineScroll, divider, headerDivider,
+      previewStack,
+    ] as [NSView] {
+      view.isHidden = bodyHidden
+    }
+    branchLabel.isHidden = false
 
-    switch tier {
-    case .thumbnail:
-      branchLabel.isHidden = false
-      pathLabel.isHidden = true
-      summaryLabel.isHidden = true
-      previewLabel.isHidden = true
-      bodyScroll.isHidden = true
-    case .preview, .live:
-      branchLabel.isHidden = false
-      pathLabel.isHidden = false
-      summaryLabel.isHidden = false
-      previewLabel.isHidden = true
-      bodyScroll.isHidden = false
-      bodyText.string = fullBody()
+    reload(force: false)
+    renderHeaders()
+    if bodyHidden, let snapshot {
+      branchLabel.stringValue = snapshot.headline
+    }
+    if !bodyHidden {
+      renderList()
+      renderPreview()
     }
 
     applyColors()
@@ -253,107 +365,248 @@ final class GitNodeView: NSView {
       TileDirectory.inherited(workspace: workingDirectory?(nodeID), room: defaultDirectory)
       ?? FileManager.default.homeDirectoryForCurrentUser.path
     let probe = configuration.resolvedProbePath(base: base)
-    if !force, probe == lastProbePath, snapshot != nil { return }
+    let preferred = configuration.baseRef
+    if !force, probe == lastProbePath, preferred == lastPreferredBase, snapshot != nil { return }
     lastProbePath = probe
-    snapshot = GitInspect.snapshot(probePath: probe)
-    renderHeaders()
-    if tier != .thumbnail {
-      bodyText.string = fullBody()
-    }
+    lastPreferredBase = preferred
+    snapshot = GitInspect.snapshot(probePath: probe, preferredBase: preferred)
+    previewedItem = nil
   }
 
   private func renderHeaders() {
     guard let snapshot else {
       branchLabel.stringValue = "Git"
-      pathLabel.stringValue = lastProbePath
-      summaryLabel.stringValue = ""
+      trackingLabel.stringValue = lastProbePath
+      countsLabel.stringValue = ""
       return
     }
     if let error = snapshot.error {
       branchLabel.stringValue = error
-      pathLabel.stringValue = snapshot.repositoryRoot.isEmpty ? lastProbePath : snapshot.repositoryRoot
-      summaryLabel.stringValue = ""
+      trackingLabel.stringValue = snapshot.repositoryRoot.isEmpty ? lastProbePath : snapshot.repositoryRoot
+      countsLabel.stringValue = ""
       return
     }
     if snapshot.isDetached {
       branchLabel.stringValue = snapshot.branch.map { "detached @ \($0)" } ?? "detached HEAD"
     } else {
-      var branch = snapshot.branch ?? "—"
-      if let upstream = snapshot.upstream, !upstream.isEmpty {
-        branch += " → \(upstream)"
-      }
-      branchLabel.stringValue = branch
+      branchLabel.stringValue = snapshot.branch ?? "—"
     }
-    pathLabel.stringValue = snapshot.repositoryRoot
-    summaryLabel.stringValue = snapshot.headline
+
+    var countParts: [String] = []
+    if let ahead = snapshot.aheadOfBase ?? snapshot.ahead, ahead > 0 {
+      countParts.append("↑\(ahead)")
+    }
+    if let behind = snapshot.behindBase ?? snapshot.behind, behind > 0 {
+      countParts.append("↓\(behind)")
+    }
+    if let base = snapshot.baseRef {
+      countParts.append(GitInspect.shortBaseName(base))
+    }
+    countsLabel.stringValue = countParts.joined(separator: " ")
+
+    if let upstream = snapshot.upstream, !upstream.isEmpty {
+      trackingLabel.stringValue = upstream
+    } else {
+      trackingLabel.stringValue = snapshot.repositoryRoot
+    }
   }
 
-  private func fullBody() -> String {
-    guard let snapshot else { return "" }
-    if let error = snapshot.error { return error }
+  private func renderList() {
+    let fingerprint = listIdentity()
+    if fingerprint != listFingerprint {
+      listFingerprint = fingerprint
+      listRoots = makeListRoots()
+      outline.reloadData()
+      for root in listRoots {
+        outline.expandItem(root)
+      }
+    }
+    restoreSelection()
+  }
 
-    var sections: [String] = []
+  private func listIdentity() -> String {
+    guard let snapshot else { return "" }
+    return [
+      snapshot.branch ?? "",
+      snapshot.baseRef ?? "",
+      snapshot.upstream ?? "",
+      "\(snapshot.aheadOfBase ?? -1)",
+      "\(snapshot.behindBase ?? -1)",
+      snapshot.statusLines.joined(separator: "\n"),
+      snapshot.recentCommits.joined(separator: "\n"),
+      snapshot.error ?? "",
+    ].joined(separator: "\u{1e}")
+  }
+
+  private func makeListRoots() -> [GitListNode] {
+    guard let snapshot, snapshot.error == nil else { return [] }
+    var roots: [GitListNode] = []
     let files = snapshot.statusEntries
     let untracked = files.filter(\.isUntracked)
     let changed = files.filter { !$0.isUntracked }
 
     if !untracked.isEmpty {
-      var block = "Untracked (\(untracked.count))\n"
-      block += untracked.prefix(24).map { "?? \($0.path)" }.joined(separator: "\n")
-      if untracked.count > 24 { block += "\n… \(untracked.count - 24) more" }
-      sections.append(block)
+      let children = untracked.map { entry in
+        GitListNode(
+          id: GitSelection.untracked(path: entry.path).itemID,
+          title: entry.path,
+          detail: "??",
+          kind: .leaf
+        )
+      }
+      roots.append(
+        GitListNode(
+          id: "group:untracked",
+          title: "Untracked",
+          detail: "\(untracked.count)",
+          kind: .group,
+          children: children
+        )
+      )
     }
 
     if !changed.isEmpty {
-      var block = "On this branch (\(changed.count))\n"
-      block += changed.prefix(32).map { "\($0.code) \($0.path)" }.joined(separator: "\n")
-      if changed.count > 32 { block += "\n… \(changed.count - 32) more" }
-      sections.append(block)
-    }
-
-    if files.isEmpty {
-      sections.append("clean working tree")
-    }
-
-    if !snapshot.recentCommits.isEmpty {
-      var log = "Recent\n"
-      log += snapshot.recentCommits.joined(separator: "\n")
-      sections.append(log)
-    }
-
-    if let first = files.first {
-      let diff = GitInspect.diff(
-        repositoryRoot: snapshot.repositoryRoot,
-        path: first.path,
-        untracked: first.isUntracked
-      )
-      if !diff.isEmpty {
-        let clipped = diff.split(whereSeparator: \.isNewline).prefix(60)
-        sections.append("\(first.path)\n" + clipped.joined(separator: "\n"))
+      let children = changed.map { entry in
+        GitListNode(
+          id: GitSelection.changed(path: entry.path).itemID,
+          title: entry.path,
+          detail: entry.code,
+          kind: .leaf
+        )
       }
+      roots.append(
+        GitListNode(
+          id: "group:changed",
+          title: "Changed",
+          detail: "\(changed.count)",
+          kind: .group,
+          children: children
+        )
+      )
     }
 
-    return sections.joined(separator: "\n\n")
+    if !snapshot.branchCommits.isEmpty {
+      let baseName = snapshot.baseRef.map(GitInspect.shortBaseName) ?? "HEAD"
+      let children = snapshot.branchCommits.map { commit in
+        GitListNode(
+          id: GitSelection.commit(sha: commit.sha).itemID,
+          title: commit.subject,
+          detail: commit.sha,
+          kind: .commit
+        )
+      }
+      roots.append(
+        GitListNode(
+          id: "group:branch",
+          title: snapshot.baseRef == nil ? "Recent" : "On this branch (vs \(baseName))",
+          detail: "\(snapshot.branchCommits.count)",
+          kind: .group,
+          children: children
+        )
+      )
+    }
+    return roots
+  }
+
+  private func restoreSelection() {
+    let desired = resolvedSelectionID()
+    guard let desired, let node = listNode(id: desired) else {
+      outline.deselectAll(nil)
+      return
+    }
+    let row = outline.row(forItem: node)
+    guard row >= 0, outline.selectedRow != row else { return }
+    outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+  }
+
+  private func resolvedSelectionID() -> String? {
+    if let selected = configuration.selectedItem, listNode(id: selected) != nil {
+      return selected
+    }
+    return listRoots.flatMap(\.children).first?.id
+  }
+
+  private func listNode(id: String) -> GitListNode? {
+    for root in listRoots {
+      if root.id == id { return root }
+      if let child = root.children.first(where: { $0.id == id }) { return child }
+    }
+    return nil
+  }
+
+  private func renderPreview() {
+    let itemID = resolvedSelectionID()
+    guard itemID != previewedItem else { return }
+    previewedItem = itemID
+
+    headingLabel.stringValue = ""
+    bodyLabel.stringValue = ""
+    previewText.string = ""
+    previewText.textStorage?.setAttributedString(NSAttributedString())
+    previewPlaceholder.isHidden = false
+    previewScroll.isHidden = true
+
+    guard let snapshot else {
+      previewPlaceholder.stringValue = ""
+      return
+    }
+    if let error = snapshot.error {
+      headingLabel.stringValue = error
+      previewPlaceholder.stringValue = ""
+      return
+    }
+    guard let itemID, let selection = GitSelection.parse(itemID: itemID) else {
+      previewPlaceholder.stringValue = snapshot.isClean ? "clean working tree" : "Select a file"
+      return
+    }
+
+    let preview = GitInspect.preview(
+      repositoryRoot: snapshot.repositoryRoot,
+      selection: selection
+    )
+    headingLabel.stringValue = preview.heading
+    headingLabel.isHidden = preview.heading.isEmpty
+    bodyLabel.stringValue = preview.body
+    bodyLabel.isHidden = preview.body.isEmpty
+
+    let rendered = GitDiffRenderer.attributedString(from: preview, theme: theme)
+    if rendered.length == 0 {
+      previewPlaceholder.stringValue = "No diff"
+      return
+    }
+    previewText.textStorage?.setAttributedString(rendered)
+    previewScroll.isHidden = false
+    previewPlaceholder.isHidden = true
+  }
+
+  private func persistSelection(_ itemID: String) {
+    guard configuration.selectedItem != itemID else { return }
+    configuration.selectedItem = itemID
+    previewedItem = nil
+    renderPreview()
+    onStateChange?(nodeID, configuration.contentValue)
   }
 
   private func applyColors() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.background.cgColor
+      divider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
+      headerDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
+
       titleLabel.textColor = theme.colors.text
       shortcutBadge.textColor = theme.colors.grayText
-      pathLabel.textColor = theme.colors.tertiaryText
-      previewLabel.textColor = theme.colors.grayText
-      bodyText.textColor = theme.colors.text
+      trackingLabel.textColor = theme.colors.tertiaryText
+      headingLabel.textColor = theme.colors.text
+      bodyLabel.textColor = theme.colors.grayText
+      previewPlaceholder.textColor = theme.colors.tertiaryText
+      previewText.textColor = theme.colors.text
 
       if let snapshot, snapshot.error != nil {
         branchLabel.textColor = theme.colors.danger
-        summaryLabel.textColor = theme.colors.danger
-      } else if let snapshot, !snapshot.isClean {
-        branchLabel.textColor = theme.colors.text
-        summaryLabel.textColor = theme.colors.accent
+        countsLabel.textColor = theme.colors.danger
       } else {
         branchLabel.textColor = theme.colors.text
-        summaryLabel.textColor = theme.colors.grayText
+        countsLabel.textColor = theme.colors.accent
       }
 
       switch tier {
@@ -368,5 +621,228 @@ final class GitNodeView: NSView {
         layer?.borderWidth = 2
       }
     }
+    refreshButton.apply(tint: theme.colors.grayText)
+    settingsButton.apply(tint: theme.colors.grayText)
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    previewedItem = nil
+    applyColors()
+    if tier != .thumbnail {
+      renderPreview()
+    }
+  }
+}
+
+extension GitNodeView: NSOutlineViewDataSource, NSOutlineViewDelegate {
+  func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+    guard let node = item as? GitListNode else { return listRoots.count }
+    return node.children.count
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+    guard let node = item as? GitListNode else { return listRoots[index] }
+    return node.children[index]
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+    (item as? GitListNode)?.kind == .group
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+    (item as? GitListNode)?.kind != .group
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
+    false
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
+    false
+  }
+
+  func outlineView(
+    _ outlineView: NSOutlineView,
+    viewFor tableColumn: NSTableColumn?,
+    item: Any
+  ) -> NSView? {
+    guard let node = item as? GitListNode else { return nil }
+    let identifier = NSUserInterfaceItemIdentifier("git.row")
+    let cell =
+      outlineView.makeView(withIdentifier: identifier, owner: nil) as? GitRowView
+      ?? GitRowView(identifier: identifier)
+    cell.configure(with: node, theme: theme)
+    return cell
+  }
+
+  func outlineViewSelectionDidChange(_ notification: Notification) {
+    guard let node = outline.item(atRow: outline.selectedRow) as? GitListNode,
+      node.kind != .group
+    else { return }
+    persistSelection(node.id)
+  }
+}
+
+@MainActor
+private final class GitListNode: NSObject {
+  enum Kind {
+    case group
+    case leaf
+    case commit
+  }
+
+  let id: String
+  let title: String
+  let detail: String
+  let kind: Kind
+  let children: [GitListNode]
+
+  init(
+    id: String,
+    title: String,
+    detail: String,
+    kind: Kind,
+    children: [GitListNode] = []
+  ) {
+    self.id = id
+    self.title = title
+    self.detail = detail
+    self.kind = kind
+    self.children = children
+  }
+}
+
+@MainActor
+private final class GitRowView: NSTableCellView {
+  private let detailLabel = NSTextField(labelWithString: "")
+  private let nameLabel = NSTextField(labelWithString: "")
+
+  init(identifier: NSUserInterfaceItemIdentifier) {
+    super.init(frame: .zero)
+    self.identifier = identifier
+    detailLabel.translatesAutoresizingMaskIntoConstraints = false
+    detailLabel.lineBreakMode = .byTruncatingTail
+    detailLabel.setContentHuggingPriority(.required, for: .horizontal)
+    nameLabel.translatesAutoresizingMaskIntoConstraints = false
+    nameLabel.lineBreakMode = .byTruncatingMiddle
+    addSubview(detailLabel)
+    addSubview(nameLabel)
+    NSLayoutConstraint.activate([
+      detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+      detailLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      nameLabel.leadingAnchor.constraint(equalTo: detailLabel.trailingAnchor, constant: 6),
+      nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+      nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func configure(with node: GitListNode, theme: MosaicTheme) {
+    switch node.kind {
+    case .group:
+      detailLabel.stringValue = ""
+      detailLabel.isHidden = true
+      nameLabel.stringValue = "\(node.title) (\(node.detail))"
+      nameLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+      nameLabel.textColor = theme.colors.tertiaryText
+    case .leaf:
+      detailLabel.isHidden = false
+      detailLabel.stringValue = node.detail
+      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.textColor = theme.colors.accent
+      nameLabel.stringValue = node.title
+      nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
+      nameLabel.textColor = theme.colors.text
+    case .commit:
+      detailLabel.isHidden = false
+      detailLabel.stringValue = String(node.detail.prefix(8))
+      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.textColor = theme.colors.accent
+      nameLabel.stringValue = node.title
+      nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
+      nameLabel.textColor = theme.colors.text
+    }
+  }
+}
+
+@MainActor
+enum GitDiffRenderer {
+  static func attributedString(from preview: GitPreview, theme: MosaicTheme) -> NSAttributedString {
+    let result = NSMutableAttributedString()
+    for (index, section) in preview.sections.enumerated() {
+      if preview.sections.count > 1 || section.path != preview.heading {
+        if result.length > 0 {
+          result.append(NSAttributedString(string: "\n"))
+        }
+        result.append(
+          NSAttributedString(
+            string: section.path + "\n",
+            attributes: [
+              .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+              .foregroundColor: theme.colors.grayText,
+            ]
+          )
+        )
+      } else if index > 0 {
+        result.append(NSAttributedString(string: "\n"))
+      }
+      result.append(attributedDiff(section.diff, theme: theme))
+    }
+    return result
+  }
+
+  static func attributedDiff(_ diff: String, theme: MosaicTheme) -> NSAttributedString {
+    let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+    let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    let result = NSMutableAttributedString()
+    let additionFill = NSColor.systemGreen.withAlphaComponent(0.12)
+    let deletionFill = theme.colors.dangerMuted
+    for line in GitInspect.parseDiff(diff) {
+      if line.kind == .header { continue }
+      let prefix: String
+      let color: NSColor
+      let fill: NSColor?
+      switch line.kind {
+      case .hunk, .meta:
+        prefix = "         "
+        color = theme.colors.tertiaryText
+        fill = nil
+      case .addition:
+        prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
+        color = NSColor.systemGreen
+        fill = additionFill
+      case .deletion:
+        prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
+        color = theme.colors.danger
+        fill = deletionFill
+      case .context:
+        prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
+        color = theme.colors.text
+        fill = nil
+      case .header:
+        continue
+      }
+      var attributes: [NSAttributedString.Key: Any] = [
+        .font: line.kind == .hunk || line.kind == .meta ? numberFont : font,
+        .foregroundColor: color,
+      ]
+      if let fill {
+        attributes[.backgroundColor] = fill
+      }
+      result.append(NSAttributedString(string: prefix + line.text + "\n", attributes: attributes))
+    }
+    return result
+  }
+
+  private static func pad(_ number: Int?) -> String {
+    guard let number, number > 0 else { return "    " }
+    return String(format: "%4d", number)
   }
 }
