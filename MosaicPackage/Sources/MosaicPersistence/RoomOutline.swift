@@ -485,7 +485,27 @@ extension RoomStore {
     db: Database
   ) throws {
     var claimed = usedDigits
+    var rooms: [UUID: Room] = [:]
+    var workspaces: [UUID: Workspace] = [:]
     for var tile in tiles {
+      if workspaceID == nil {
+        if rooms[tile.roomID] == nil {
+          rooms[tile.roomID] = try Room.find(tile.roomID).fetchOne(db)
+        }
+        if let id = tile.workspaceID, workspaces[id] == nil {
+          workspaces[id] = try Workspace.find(id).fetchOne(db)
+        }
+        if let directory = TileDirectory.inherited(
+          workspace: tile.workspaceID.flatMap { workspaces[$0]?.directoryPath },
+          room: rooms[tile.roomID]?.directoryPath
+        ) {
+          tile.content = TileDirectory.pinningInherited(
+            kind: tile.kind,
+            content: tile.content,
+            directory: directory
+          )
+        }
+      }
       tile.roomID = destinationRoomID
       tile.workspaceID = workspaceID
       tile.frame = tile.frame.offset(by: delta)

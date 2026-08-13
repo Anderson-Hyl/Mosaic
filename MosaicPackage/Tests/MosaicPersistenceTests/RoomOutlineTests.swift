@@ -233,6 +233,172 @@ struct RoomOutlineTests {
   }
 
   @Test
+  func movingAGitTilePinsTheFolderItAlreadyInherited() async throws {
+    let sourceOutline = try await RoomStore.createRoom(
+      name: "Source",
+      directoryPath: "/tmp/source-project",
+      includeStarterWorkspace: false
+    )
+    let destOutline = try await RoomStore.createRoom(
+      name: "Dest",
+      directoryPath: "/tmp/dest-project",
+      includeStarterWorkspace: false
+    )
+    let source = try #require(sourceOutline.first { $0.name == "Source" })
+    let dest = try #require(destOutline.first { $0.name == "Dest" })
+    let tileID = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: source.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      nodes: [
+        CanvasNode(
+          id: tileID,
+          kind: .git,
+          title: "Git",
+          frame: CanvasRect(x: 40, y: 40, width: 320, height: 280)
+        )
+      ]
+    )
+
+    _ = try await RoomStore.moveTiles(tileIDs: [tileID.rawValue], toRoom: dest.id)
+    let destCanvas = try await RoomStore.activateWorkspace(roomID: dest.id, workspaceID: nil)
+    let moved = try #require(destCanvas.nodes.first { $0.id == tileID })
+    #expect(
+      GitTileConfiguration.parse(content: moved.content).rootPath == "/tmp/source-project"
+    )
+  }
+
+  @Test
+  func movingAPinnedGitTileDoesNotOverwriteItsFolder() async throws {
+    let sourceOutline = try await RoomStore.createRoom(
+      name: "Source",
+      directoryPath: "/tmp/source-project",
+      includeStarterWorkspace: false
+    )
+    let destOutline = try await RoomStore.createRoom(
+      name: "Dest",
+      directoryPath: "/tmp/dest-project",
+      includeStarterWorkspace: false
+    )
+    let source = try #require(sourceOutline.first { $0.name == "Source" })
+    let dest = try #require(destOutline.first { $0.name == "Dest" })
+    let tileID = CanvasNodeID()
+    let pin = GitTileConfiguration(rootPath: "/tmp/already-pinned")
+    try await RoomStore.persistCanvas(
+      roomID: source.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      nodes: [
+        CanvasNode(
+          id: tileID,
+          kind: .git,
+          title: "Git",
+          frame: CanvasRect(x: 40, y: 40, width: 320, height: 280),
+          content: pin.contentValue
+        )
+      ]
+    )
+
+    _ = try await RoomStore.moveTiles(tileIDs: [tileID.rawValue], toRoom: dest.id)
+    let destCanvas = try await RoomStore.activateWorkspace(roomID: dest.id, workspaceID: nil)
+    let moved = try #require(destCanvas.nodes.first { $0.id == tileID })
+    #expect(GitTileConfiguration.parse(content: moved.content).rootPath == "/tmp/already-pinned")
+  }
+
+  @Test
+  func movingAWorkspaceTilePinsTheWorkspaceFolder() async throws {
+    let sourceOutline = try await RoomStore.createRoom(
+      name: "Source",
+      directoryPath: "/tmp/source-project"
+    )
+    let destOutline = try await RoomStore.createRoom(
+      name: "Dest",
+      directoryPath: "/tmp/dest-project",
+      includeStarterWorkspace: false
+    )
+    let source = try #require(sourceOutline.first { $0.name == "Source" })
+    let dest = try #require(destOutline.first { $0.name == "Dest" })
+    let workspaceID = try #require(source.workspaces.first?.id)
+    let sourceCanvas = try await RoomStore.activateWorkspace(
+      roomID: source.id,
+      workspaceID: workspaceID
+    )
+    let tileID = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: source.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      workspaces: sourceCanvas.workspaces,
+      nodes: [
+        CanvasNode(
+          id: tileID,
+          kind: .git,
+          title: "Git",
+          frame: CanvasRect(x: -300, y: -200, width: 320, height: 280)
+        )
+      ]
+    )
+
+    _ = try await RoomStore.moveTiles(tileIDs: [tileID.rawValue], toRoom: dest.id)
+    let destCanvas = try await RoomStore.activateWorkspace(roomID: dest.id, workspaceID: nil)
+    let moved = try #require(destCanvas.nodes.first { $0.id == tileID })
+    #expect(
+      GitTileConfiguration.parse(content: moved.content).rootPath == "/tmp/source-project"
+    )
+  }
+
+  @Test
+  func movingAWorkspaceDoesNotPinItsTiles() async throws {
+    let sourceOutline = try await RoomStore.createRoom(
+      name: "Source",
+      directoryPath: "/tmp/source-project"
+    )
+    let destOutline = try await RoomStore.createRoom(
+      name: "Dest",
+      directoryPath: "/tmp/dest-project",
+      includeStarterWorkspace: false
+    )
+    let source = try #require(sourceOutline.first { $0.name == "Source" })
+    let dest = try #require(destOutline.first { $0.name == "Dest" })
+    let workspaceID = try #require(source.workspaces.first?.id)
+    let sourceCanvas = try await RoomStore.activateWorkspace(
+      roomID: source.id,
+      workspaceID: workspaceID
+    )
+    let tileID = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: source.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      workspaces: sourceCanvas.workspaces,
+      nodes: [
+        CanvasNode(
+          id: tileID,
+          kind: .git,
+          title: "Git",
+          frame: CanvasRect(x: -300, y: -200, width: 320, height: 280)
+        )
+      ]
+    )
+
+    _ = try await RoomStore.moveWorkspace(
+      workspaceID: workspaceID,
+      toRoom: dest.id,
+      tileIDs: [tileID.rawValue]
+    )
+    let destCanvas = try await RoomStore.activateWorkspace(
+      roomID: dest.id,
+      workspaceID: workspaceID
+    )
+    let moved = try #require(destCanvas.nodes.first { $0.id == tileID })
+    #expect(moved.content.isEmpty)
+    #expect(
+      destCanvas.workspaces.first { $0.id == workspaceID }?.directoryPath == "/tmp/source-project"
+    )
+  }
+
+  @Test
   func movingToTheSameRoomIsANoOp() async throws {
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
     let workspaceID = try #require(seeded.workspaceID)

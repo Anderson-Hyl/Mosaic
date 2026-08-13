@@ -68,6 +68,28 @@ public enum TileDirectory {
     return nil
   }
 
+  public static func pinningInherited(
+    kind: CanvasNodeKind,
+    content: String,
+    directory: String
+  ) -> String {
+    guard let pin = Self.nonEmpty(directory) else { return content }
+    switch kind {
+    case .git:
+      var configuration = GitTileConfiguration.parse(content: content)
+      guard Self.nonEmpty(configuration.rootPath) == nil else { return content }
+      configuration.rootPath = pin
+      return configuration.contentValue
+    case .files:
+      var configuration = FilesTileConfiguration.parse(content: content)
+      guard Self.nonEmpty(configuration.rootPath) == nil else { return content }
+      configuration.rootPath = pin
+      return configuration.contentValue
+    default:
+      return content
+    }
+  }
+
   private static func nonEmpty(_ path: String?) -> String? {
     guard let path else { return nil }
     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
