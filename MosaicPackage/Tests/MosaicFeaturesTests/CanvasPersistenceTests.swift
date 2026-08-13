@@ -94,6 +94,19 @@ struct CanvasPersistenceTests {
     #expect(reloaded.workspaces.first { $0.id == workspaceID }?.accent == .orange)
   }
 
+  @Test
+  func pickingAWorkspaceWallpaperIsWrittenOnItsOwn() async throws {
+    let store = await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+
+    await store.send(.canvas(.regionWallpaperChanged(id: workspaceID, wallpaper: .navy)))
+    await store.finish()
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.workspaces.first { $0.id == workspaceID }?.wallpaper == .navy)
+    #expect(reloaded.backgroundStyle == .grid)
+  }
+
   /// The rename sheet edits both fields; both must land in the database and in
   /// the canvas region driving the title strips.
   @Test

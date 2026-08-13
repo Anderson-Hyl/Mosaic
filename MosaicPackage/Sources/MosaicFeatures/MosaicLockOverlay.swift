@@ -1,17 +1,25 @@
 import AppKit
 import LocalAuthentication
 import MosaicCanvas
+import MosaicComponents
 
 @MainActor
 public final class MosaicLockOverlay: NSView {
   public var onUnlock: (() -> Void)?
 
   private let rainView = DigitalRainView(seed: 13)
+  private let plate = NSView(frame: .zero)
+  private let iconView = NSImageView(frame: .zero)
   private let prompt = NSTextField(labelWithString: "Mosaic is locked")
-  private let button = NSButton(title: "Unlock", target: nil, action: nil)
+  private let hint = NSTextField(labelWithString: "Touch ID or password to continue")
+  private let unlockButton: MosaicButton
   private var isAuthenticating = false
 
-  public override init(frame frameRect: NSRect) {
+  public init(frame frameRect: NSRect, theme: MosaicTheme = .standard) {
+    var buttonTheme = theme
+    buttonTheme.controlHeight = 36
+    self.unlockButton = MosaicButton(title: "Unlock", systemImage: "lock.open", style: .primary)
+    self.unlockButton.theme = buttonTheme
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.backgroundColor = NSColor.black.cgColor
@@ -19,27 +27,64 @@ public final class MosaicLockOverlay: NSView {
     rainView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(rainView)
 
-    prompt.font = .systemFont(ofSize: 15, weight: .medium)
-    prompt.textColor = NSColor.white.withAlphaComponent(0.86)
+    plate.wantsLayer = true
+    plate.layer?.cornerRadius = 18
+    plate.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+    plate.layer?.borderWidth = 1
+    plate.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+    plate.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(plate)
+
+    iconView.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Locked")
+    iconView.symbolConfiguration = .init(pointSize: 28, weight: .semibold)
+    iconView.contentTintColor = .white
+    iconView.imageScaling = .scaleProportionallyUpOrDown
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+    plate.addSubview(iconView)
+
+    prompt.font = .systemFont(ofSize: 28, weight: .semibold)
+    prompt.textColor = .white
     prompt.alignment = .center
     prompt.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(prompt)
+    plate.addSubview(prompt)
 
-    button.bezelStyle = .flexiblePush
-    button.target = self
-    button.action = #selector(unlock)
-    button.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(button)
+    hint.font = .systemFont(ofSize: 13, weight: .regular)
+    hint.textColor = NSColor.white.withAlphaComponent(0.72)
+    hint.alignment = .center
+    hint.translatesAutoresizingMaskIntoConstraints = false
+    plate.addSubview(hint)
+
+    unlockButton.onActivate = { [weak self] in self?.authenticate() }
+    unlockButton.translatesAutoresizingMaskIntoConstraints = false
+    plate.addSubview(unlockButton)
 
     NSLayoutConstraint.activate([
       rainView.leadingAnchor.constraint(equalTo: leadingAnchor),
       rainView.trailingAnchor.constraint(equalTo: trailingAnchor),
       rainView.topAnchor.constraint(equalTo: topAnchor),
       rainView.bottomAnchor.constraint(equalTo: bottomAnchor),
-      prompt.centerXAnchor.constraint(equalTo: centerXAnchor),
-      prompt.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -24),
-      button.centerXAnchor.constraint(equalTo: centerXAnchor),
-      button.topAnchor.constraint(equalTo: prompt.bottomAnchor, constant: 12),
+
+      plate.centerXAnchor.constraint(equalTo: centerXAnchor),
+      plate.centerYAnchor.constraint(equalTo: centerYAnchor),
+      plate.widthAnchor.constraint(equalToConstant: 360),
+
+      iconView.topAnchor.constraint(equalTo: plate.topAnchor, constant: 28),
+      iconView.centerXAnchor.constraint(equalTo: plate.centerXAnchor),
+      iconView.widthAnchor.constraint(equalToConstant: 32),
+      iconView.heightAnchor.constraint(equalToConstant: 32),
+
+      prompt.leadingAnchor.constraint(equalTo: plate.leadingAnchor, constant: 24),
+      prompt.trailingAnchor.constraint(equalTo: plate.trailingAnchor, constant: -24),
+      prompt.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 14),
+
+      hint.leadingAnchor.constraint(equalTo: plate.leadingAnchor, constant: 24),
+      hint.trailingAnchor.constraint(equalTo: plate.trailingAnchor, constant: -24),
+      hint.topAnchor.constraint(equalTo: prompt.bottomAnchor, constant: 8),
+
+      unlockButton.centerXAnchor.constraint(equalTo: plate.centerXAnchor),
+      unlockButton.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 20),
+      unlockButton.widthAnchor.constraint(equalToConstant: 180),
+      unlockButton.bottomAnchor.constraint(equalTo: plate.bottomAnchor, constant: -28),
     ])
     rainView.setAnimating(true)
   }
@@ -50,9 +95,26 @@ public final class MosaicLockOverlay: NSView {
   }
 
   public override var isFlipped: Bool { true }
+  public override var acceptsFirstResponder: Bool { true }
 
-  @objc public func unlock() {
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    if hit === plate || hit === iconView || hit === prompt || hit === hint {
+      return self
+    }
+    return hit
+  }
+
+  public override func mouseDown(with event: NSEvent) {
     authenticate()
+  }
+
+  public override func keyDown(with event: NSEvent) {
+    if event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == " " {
+      authenticate()
+      return
+    }
+    super.keyDown(with: event)
   }
 
   public func authenticate() {

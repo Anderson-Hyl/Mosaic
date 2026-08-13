@@ -58,6 +58,7 @@ final class NoteNodeView: NSView {
   /// them up.
   private let maximizedTitleBarButtonSize: CGFloat = 24
   private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
+  private var bodyFillConstraint: NSLayoutConstraint?
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -71,6 +72,8 @@ final class NoteNodeView: NSView {
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
+    titleLabel.setContentHuggingPriority(.required, for: .vertical)
+    titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
@@ -78,6 +81,7 @@ final class NoteNodeView: NSView {
     bodyLabel.lineBreakMode = .byWordWrapping
     bodyLabel.maximumNumberOfLines = 0
     bodyLabel.cell?.truncatesLastVisibleLine = true
+    bodyLabel.setContentHuggingPriority(.defaultLow, for: .vertical)
     bodyLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
@@ -102,9 +106,15 @@ final class NoteNodeView: NSView {
     // control in the button cluster. The badge never truncates; a long title
     // does.
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let bodyBottom = bodyLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding)
+    bodyFillConstraint = bodyBottom
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
+      titleLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: copyButton.leadingAnchor,
+        constant: -8
+      ),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
@@ -116,7 +126,7 @@ final class NoteNodeView: NSView {
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
-      bodyLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
+      bodyBottom,
 
       closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -226,14 +236,17 @@ final class NoteNodeView: NSView {
     case .thumbnail:
       teardownTextView()
       bodyLabel.isHidden = true
+      bodyFillConstraint?.isActive = false
 
     case .preview:
       teardownTextView()
       bodyLabel.isHidden = false
       bodyLabel.stringValue = node.content
+      bodyFillConstraint?.isActive = true
 
     case .live:
       bodyLabel.isHidden = true
+      bodyFillConstraint?.isActive = false
       makeTextViewIfNeeded()
       // Never clobber what the user is typing.
       if let textView, textView.string != node.content, !textView.isUserEditing {
@@ -327,6 +340,7 @@ final class NoteNodeView: NSView {
     }
 
     scroll.documentView = text
+    scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
     addSubview(scroll)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),

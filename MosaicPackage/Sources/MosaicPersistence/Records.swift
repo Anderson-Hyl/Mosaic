@@ -78,6 +78,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var originY: Double = 0
   public var width: Double = 0
   public var height: Double = 0
+  public var backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -93,6 +94,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     originY: Double = 0,
     width: Double = 0,
     height: Double = 0,
+    backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -107,6 +109,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     self.originY = originY
     self.width = width
     self.height = height
+    self.backgroundStyleRaw = backgroundStyleRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -121,6 +124,11 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var accent: WorkspaceAccent {
     get { WorkspaceAccent(rawValue: accentRaw) ?? .standard }
     set { accentRaw = newValue.rawValue }
+  }
+
+  public var wallpaper: WorkspaceWallpaper {
+    get { WorkspaceWallpaper(stored: backgroundStyleRaw) }
+    set { backgroundStyleRaw = newValue.rawValue }
   }
 
   public var frame: CanvasRect {

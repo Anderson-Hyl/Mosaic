@@ -106,6 +106,7 @@ public enum RoomStore {
           workspace.directoryPath = region.directoryPath
           workspace.layout = region.layout
           workspace.accent = region.accent
+          workspace.wallpaper = region.wallpaper
           workspace.originX = region.frame.origin.x
           workspace.originY = region.frame.origin.y
           workspace.width = region.frame.size.width
@@ -126,6 +127,7 @@ public enum RoomStore {
               originY: region.frame.origin.y,
               width: region.frame.size.width,
               height: region.frame.size.height,
+              backgroundStyleRaw: region.wallpaper.rawValue,
               createdAt: now,
               updatedAt: now
             )
@@ -353,7 +355,8 @@ public enum RoomStore {
       directoryPath: workspace.directoryPath,
       frame: workspace.frame,
       layout: workspace.layout,
-      accent: workspace.accent
+      accent: workspace.accent,
+      wallpaper: workspace.wallpaper
     )
     let tiles = demoNodes.enumerated().map { index, node in
       Tile.from(
@@ -413,7 +416,8 @@ public enum RoomStore {
             height: workspace.height
           ),
           layout: workspace.layout,
-          accent: workspace.accent
+          accent: workspace.accent,
+          wallpaper: workspace.wallpaper
         )
       }
   }

@@ -1,8 +1,9 @@
+/// The room canvas floor — grid, dots, or a blank plate. Not a workspace
+/// wallpaper, and not the Digital Rain tile.
 public enum CanvasBackgroundStyle: String, CaseIterable, Equatable, Sendable, Identifiable {
   case grid
   case dots
   case blank
-  case rain
 
   public var id: String { rawValue }
 
@@ -11,7 +12,6 @@ public enum CanvasBackgroundStyle: String, CaseIterable, Equatable, Sendable, Id
     case .grid: "Grid"
     case .dots: "Dots"
     case .blank: "Blank"
-    case .rain: "Digital Rain"
     }
   }
 
@@ -20,7 +20,6 @@ public enum CanvasBackgroundStyle: String, CaseIterable, Equatable, Sendable, Id
     case .grid: "grid"
     case .dots: "circle.grid.3x3"
     case .blank: "rectangle"
-    case .rain: "cloud.heavyrain"
     }
   }
 }

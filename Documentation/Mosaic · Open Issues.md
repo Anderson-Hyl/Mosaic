@@ -74,7 +74,7 @@ Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit /
 | C13 | Ghost workspace (0 tiles, unfocusable) in sidebar | **Fixed 2026-08-12:** `placeUnplacedWorkspaces` on room open (`8586e19`). |
 | C14 | Dense-room pan/zoom jank, title-band ghost, settle jolt | **Mitigated 2026-08-12:** CA actions off; no NSView affine camera; pan-only settle skips full host sync. Policy in Post Batch C handoff. |
 | C15 | Alignment guides while dragging a tile or workspace | **Shipped 2026-08-13:** mid-drag edge/center snap; one H + one V; accent stroke; runtime only. `AlignmentGuides`. |
-| C16 | Digital rain tile (+ optional Mosaic lock) | **Shipped 2026-08-13:** `kind: rain` (reimplemented junebash algorithm, no dependency). Thumbnail pauses. Mosaic menu **Lock Mosaic** (⌃⌘L) covers windows with rain + Touch ID / password. |
+| C16 | Digital rain tile (+ optional Mosaic lock) | **Shipped 2026-08-13:** `kind: rain` tile named Digital Rain. Lock Mosaic (⌃⌘L / rain gear) is optional. Wallpaper is a **workspace plate fill** (solids now; images later), never the room canvas floor. |
 
 ---
 

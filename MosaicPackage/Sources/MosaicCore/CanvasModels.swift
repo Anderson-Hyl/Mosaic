@@ -28,7 +28,8 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// Configuration rides in `content` as `GitTileConfiguration` JSON. Never
   /// mutates the repo (no commit / push / checkout).
   case git
-  /// First-party toy tile: Matrix-style digital rain. No durable content.
+  /// First-party toy tile: Matrix-style digital rain. Optional Lock Mosaic
+  /// lives on the tile's gear — the tile itself does not lock anything.
   case rain
   /// Another app's window, streamed in as pixels. Not an embed — Mosaic never
   /// owns the window, only a picture of it. See
@@ -169,6 +170,8 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
   public var layout: WorkspaceLayout
   /// Title-strip fill color.
   public var accent: WorkspaceAccent
+  /// Solid plate fill. Images come later; this is not the room canvas floor.
+  public var wallpaper: WorkspaceWallpaper
 
   public init(
     id: UUID,
@@ -177,7 +180,8 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
     directoryPath: String? = nil,
     frame: CanvasRect,
     layout: WorkspaceLayout = .freeform,
-    accent: WorkspaceAccent = .standard
+    accent: WorkspaceAccent = .standard,
+    wallpaper: WorkspaceWallpaper = .none
   ) {
     self.id = id
     self.name = name
@@ -186,6 +190,7 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
     self.frame = frame
     self.layout = layout
     self.accent = accent
+    self.wallpaper = wallpaper
   }
 
   public func contains(_ tileFrame: CanvasRect) -> Bool {

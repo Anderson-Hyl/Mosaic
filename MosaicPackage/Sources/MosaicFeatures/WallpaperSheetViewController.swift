@@ -4,29 +4,26 @@ import MosaicCore
 
 @MainActor
 public final class WallpaperSheetViewController: MosaicSheetViewController {
-  public var selectedStyle: CanvasBackgroundStyle
-  public var lockMosaic: Bool = false
+  public var selected: WorkspaceWallpaper
 
-  private let onSubmit: (CanvasBackgroundStyle, Bool) -> Void
+  private let onSubmit: (WorkspaceWallpaper) -> Void
   private let onCancelled: () -> Void
-  private let lockBox = MosaicCheckbox(frame: .zero)
-  private let lockLabel = NSTextField(labelWithString: "Lock Mosaic")
-  private var tiles: [CanvasBackgroundStyle: MosaicButton] = [:]
+  private var tiles: [WorkspaceWallpaper: MosaicButton] = [:]
 
   public init(
     theme: MosaicTheme,
-    current: CanvasBackgroundStyle,
-    onSubmit: @escaping (CanvasBackgroundStyle, Bool) -> Void,
+    current: WorkspaceWallpaper,
+    onSubmit: @escaping (WorkspaceWallpaper) -> Void,
     onCancel: @escaping () -> Void
   ) {
-    self.selectedStyle = current
+    self.selected = current
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
       title: "Wallpaper",
-      subtitle: "Choose a canvas background. Digital rain is a live floor — more images and shaders later.",
+      subtitle: "A solid fill for this workspace. Dropped images later.",
       systemImage: "photo",
-      width: 560,
+      width: 480,
       theme: theme
     )
   }
@@ -45,26 +42,12 @@ public final class WallpaperSheetViewController: MosaicSheetViewController {
       },
       confirm: .init(title: "Apply", style: .primary) { [weak self] in
         guard let self else { return }
-        self.onSubmit(self.selectedStyle, self.lockMosaic)
+        self.onSubmit(self.selected)
       }
     )
   }
 
   private func buildContent() {
-    lockBox.theme = theme
-    lockBox.onToggle = { [weak self] isOn in
-      self?.lockMosaic = isOn
-    }
-    lockLabel.font = .systemFont(ofSize: 13, weight: .medium)
-    lockLabel.translatesAutoresizingMaskIntoConstraints = false
-    lockBox.translatesAutoresizingMaskIntoConstraints = false
-
-    let lockRow = NSStackView(views: [lockBox, lockLabel])
-    lockRow.orientation = .horizontal
-    lockRow.alignment = .centerY
-    lockRow.spacing = 8
-    lockRow.translatesAutoresizingMaskIntoConstraints = false
-
     let grid = NSGridView(views: [])
     grid.translatesAutoresizingMaskIntoConstraints = false
     grid.rowSpacing = 10
@@ -72,17 +55,20 @@ public final class WallpaperSheetViewController: MosaicSheetViewController {
     grid.xPlacement = .fill
     grid.yPlacement = .fill
 
-    let styles = CanvasBackgroundStyle.allCases
-    let columns = 2
+    let columns = 3
     var row: [NSView] = []
-    for style in styles {
-      let button = MosaicButton(title: style.title, systemImage: style.systemImage, style: .secondary)
+    for wallpaper in WorkspaceWallpaper.allCases {
+      let button = MosaicButton(
+        title: wallpaper.title,
+        systemImage: wallpaper == .none ? "circle.dashed" : "circle.fill",
+        style: .secondary
+      )
       button.theme = theme
       button.onActivate = { [weak self] in
-        self?.selectedStyle = style
+        self?.selected = wallpaper
         self?.refreshSelection()
       }
-      tiles[style] = button
+      tiles[wallpaper] = button
       row.append(button)
       if row.count == columns {
         grid.addRow(with: row)
@@ -96,24 +82,19 @@ public final class WallpaperSheetViewController: MosaicSheetViewController {
       grid.addRow(with: row)
     }
 
-    contentView.addSubview(lockRow)
     contentView.addSubview(grid)
     NSLayoutConstraint.activate([
-      lockRow.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      lockRow.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
-      lockRow.topAnchor.constraint(equalTo: contentView.topAnchor),
-
       grid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       grid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      grid.topAnchor.constraint(equalTo: lockRow.bottomAnchor, constant: 16),
+      grid.topAnchor.constraint(equalTo: contentView.topAnchor),
       grid.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
     ])
     refreshSelection()
   }
 
   private func refreshSelection() {
-    for (style, button) in tiles {
-      button.style = style == selectedStyle ? .primary : .secondary
+    for (wallpaper, button) in tiles {
+      button.style = wallpaper == selected ? .primary : .secondary
     }
   }
 }

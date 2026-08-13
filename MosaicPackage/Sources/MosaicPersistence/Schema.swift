@@ -153,6 +153,16 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add workspace wallpaper v4") { db in
+      try #sql(
+        """
+        ALTER TABLE "workspaces"
+        ADD COLUMN "backgroundStyleRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'blank'
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

@@ -786,6 +786,15 @@ struct AgentToolTests {
     #expect(!harness.store.canvas.isPresentingMaximize)
   }
 
+  @Test
+  func lockToolLocksAndDoesNotOfferUnlock() async throws {
+    let harness = try await makeHarness()
+    #expect(harness.tools.contains { $0.name == "mosaic_unlock" } == false)
+    let payload = try await harness.call("mosaic_lock")
+    #expect(payload["locked"]?.boolValue == true)
+    #expect(harness.store.isAppLocked)
+  }
+
   /// Interpolation frames update the live camera; only a settled frame writes
   /// the room's saved viewport. `read_canvas` always reports the latest.
   @Test

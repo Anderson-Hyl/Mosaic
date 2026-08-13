@@ -223,6 +223,23 @@ func regionAccentChangedRecolorsTheRegion() async {
   }
 }
 
+@MainActor
+@Test
+func regionWallpaperChangedPaintsTheRegion() async {
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
+  )
+  let store = TestStore(initialState: CanvasFeature.State(workspaces: [region])) {
+    CanvasFeature()
+  }
+
+  await store.send(.regionWallpaperChanged(id: region.id, wallpaper: .navy)) {
+    $0.workspaces[0].wallpaper = .navy
+  }
+}
+
 /// A tile born inside a laid-out region takes a slot straight away — the same
 /// snap a drop gets. This is what puts a tile created in a fullscreen
 /// workspace *into* the arrangement instead of below it.

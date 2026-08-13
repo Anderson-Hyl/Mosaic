@@ -73,9 +73,9 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **29** normal semantic tools (21 structure/presentation
-  /// + 1 workflow + 3 terminal runtime + 4 window runtime). DEBUG-only demo
-  /// hooks, when compiled in, are extra and must not be counted as part of
+  /// Canonical count: **30** normal semantic tools (21 structure/presentation
+  /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime). DEBUG-only
+  /// demo hooks, when compiled in, are extra and must not be counted as part of
   /// that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
@@ -105,6 +105,7 @@ public final class MosaicAgentServer {
       selectTilesTool(),
       setCameraTool(),
       setBackgroundStyleTool(),
+      lockTool(),
       undoTool(),
       redoTool(),
       // Terminal runtime — bounded text I/O, no PTY persistence
@@ -1200,7 +1201,7 @@ public final class MosaicAgentServer {
   private func setBackgroundStyleTool() -> MCPTool {
     MCPTool(
       name: "mosaic_set_background_style",
-      description: "Set the loaded room's canvas background.",
+      description: "Set the loaded room's canvas floor (grid, dots, blank).",
       inputSchema: objectSchema(
         properties: [
           "style": enumProperty(
@@ -1218,6 +1219,19 @@ public final class MosaicAgentServer {
       )
       store.send(.agent(.setBackgroundStyle(style)))
       return .object(["style": .string(store.state.canvas.backgroundStyle.rawValue)])
+    }
+  }
+
+  private func lockTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_lock",
+      description:
+        "Lock Mosaic. Digital rain covers the windows until the user unlocks with Touch ID or password. There is no unlock tool.",
+      inputSchema: objectSchema(properties: [:], required: [])
+    ) { @MainActor [store] _ in
+      MosaicLockFlag.isLocked = true
+      store.send(.agent(.lock))
+      return .object(["locked": .bool(true)])
     }
   }
 

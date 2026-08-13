@@ -104,6 +104,7 @@ public struct CanvasFeature {
     case regionLayoutChanged(id: UUID, layout: WorkspaceLayout)
     /// A region's title-strip color was picked from the context menu.
     case regionAccentChanged(id: UUID, accent: WorkspaceAccent)
+    case regionWallpaperChanged(id: UUID, wallpaper: WorkspaceWallpaper)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
@@ -394,6 +395,11 @@ public struct CanvasFeature {
       case let .regionAccentChanged(id, accent):
         guard let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return .none }
         state.workspaces[index].accent = accent
+        return .none
+
+      case let .regionWallpaperChanged(id, wallpaper):
+        guard let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return .none }
+        state.workspaces[index].wallpaper = wallpaper
         return .none
 
       case let .regionLayoutChanged(id, layout):
@@ -713,7 +719,7 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .code: "Code"
   case .files: "Files"
   case .git: "Git"
-  case .rain: "Rain"
+  case .rain: "Digital Rain"
   case .windowStream: "Window"
   case .placeholder: "Tile"
   }

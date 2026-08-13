@@ -156,6 +156,9 @@ public enum AgentCommand: Equatable, Sendable {
   case setBackgroundStyle(CanvasBackgroundStyle)
   case undo
   case redo
+  /// Cover the windows with rain until the user unlocks. There is no unlock
+  /// command — that stays Touch ID / password.
+  case lock
 }
 
 /// What an agent can put on screen fullscreen.
@@ -278,6 +281,8 @@ public struct AppFeature {
     /// Sidebar picked a free tile in another room. Applied when that room's
     /// canvas lands, so the highlight does not fall back to the room header.
     var pendingSidebarFocusTileID: CanvasNodeID?
+    /// App-level lock overlay. Local, not canvas state.
+    public var isAppLocked: Bool
 
     public init(
       phase: Phase = .launching,
@@ -303,7 +308,8 @@ public struct AppFeature {
       roomClose: RoomCloseTarget? = nil,
       undoStack: [CanvasMemento] = [],
       redoStack: [CanvasMemento] = [],
-      undoToast: UndoToast? = nil
+      undoToast: UndoToast? = nil,
+      isAppLocked: Bool = false
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -331,6 +337,7 @@ public struct AppFeature {
       self.undoToast = undoToast
       self.pendingUndoCapture = nil
       self.pendingPRReviewInstall = nil
+      self.isAppLocked = isAppLocked
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -509,6 +516,8 @@ public struct AppFeature {
     /// A semantic command from the MCP surface.
     case agent(AgentCommand)
     case canvas(CanvasFeature.Action)
+    case lockMosaic
+    case unlockMosaic
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -580,6 +589,7 @@ public struct AppFeature {
       .canvas(.regionsChanged),
       .canvas(.regionLayoutChanged),
       .canvas(.regionAccentChanged),
+      .canvas(.regionWallpaperChanged),
       .canvas(.setTileShortcut),
       .canvas(.stickyColorChanged),
       .filesConfigurationSubmitted,
@@ -1766,6 +1776,17 @@ public struct AppFeature {
       case .agent(.redo):
         return .send(.redoRequested)
 
+      case .agent(.lock):
+        return .send(.lockMosaic)
+
+      case .lockMosaic:
+        state.isAppLocked = true
+        return .none
+
+      case .unlockMosaic:
+        state.isAppLocked = false
+        return .none
+
       case let .roomLoaded(snapshot):
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
@@ -1816,6 +1837,7 @@ public struct AppFeature {
         .canvas(.nodesReordered),
         .canvas(.regionLayoutChanged),
         .canvas(.regionAccentChanged),
+        .canvas(.regionWallpaperChanged),
         .canvas(.setTileShortcut),
         .canvas(.stickyColorChanged),
         // The camera jump changes the viewport without a view gesture, so no

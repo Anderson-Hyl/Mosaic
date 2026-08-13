@@ -118,7 +118,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
-  public var onWallpaperRequested: (() -> Void)?
+  public var onWallpaperRequested: ((UUID) -> Void)?
+  public var onLockMosaic: (() -> Void)?
 
   /// Other rooms a tile or workspace can be carried to. Empty hides the item.
   public var moveDestinations: [(id: UUID, name: String)] = []
@@ -600,7 +601,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onSelect: { [weak self] id in
         guard let self else { return }
         if id == Self.wallpaperItemID {
-          self.onWallpaperRequested?()
+          if let regionID = self.contextRegionID {
+            self.onWallpaperRequested?(regionID)
+          }
+          return
+        }
+        if id.hasPrefix(Self.wallpaperPrefix),
+          let regionID = self.contextRegionID,
+          let wallpaper = WorkspaceWallpaper(
+            rawValue: String(id.dropFirst(Self.wallpaperPrefix.count))
+          )
+        {
+          self.store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
           return
         }
         if id == Self.newWorkspaceItemID {
@@ -732,9 +744,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: Self.wallpaperItemID,
-          title: "Wallpaper…",
-          systemImage: "photo"
+          id: CanvasNodeKind.rain.rawValue,
+          title: "Digital Rain",
+          systemImage: "cloud.heavyrain"
         )
       )
     )
@@ -832,6 +844,16 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       )
     )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.wallpaperMenuID,
+          title: "Wallpaper",
+          systemImage: "photo",
+          submenu: Self.wallpaperEntries(current: region.wallpaper)
+        )
+      )
+    )
     return entries
   }
 
@@ -870,6 +892,20 @@ public final class CanvasWorkspaceViewController: NSViewController {
           title: accent.title,
           swatch: accent.rgba,
           isChecked: accent == current
+        )
+      )
+    }
+  }
+
+  static func wallpaperEntries(current: WorkspaceWallpaper) -> [MosaicContextMenuEntry] {
+    WorkspaceWallpaper.allCases.map { wallpaper in
+      .item(
+        MosaicContextMenuItem(
+          id: "\(Self.wallpaperPrefix)\(wallpaper.rawValue)",
+          title: wallpaper.title,
+          systemImage: wallpaper == .none ? "circle.dashed" : nil,
+          swatch: wallpaper.rgba,
+          isChecked: wallpaper == current
         )
       )
     }
@@ -926,6 +962,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
     if let move = Self.moveToRoomMenu(destinations: destinations) {
       entries.append(move)
+    }
+    if kind == .rain {
+      entries.append(.separator)
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.lockMosaicItemID,
+            title: "Lock Mosaic",
+            systemImage: "lock.fill"
+          )
+        )
+      )
     }
     entries.append(.separator)
     if let windowStream {
@@ -1147,6 +1195,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
           return
         case Self.openSpaceTileItemID:
           self.performMoveToOpenSpace(.nodes([id]))
+          return
+        case Self.lockMosaicItemID:
+          self.onLockMosaic?()
           return
         case Self.cloneRightItemID:
           self.store.send(.cloneTile(id, edge: .right))
@@ -1404,6 +1455,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"
   static let wallpaperItemID = "mosaic.wallpaper"
+  static let wallpaperMenuID = "mosaic.wallpaper.menu"
+  static let wallpaperPrefix = "mosaic.wallpaper."
+  static let lockMosaicItemID = "mosaic.lock"
   static let moveToRoomMenuID = "mosaic.move-room"
   static let moveToRoomPrefix = "mosaic.move-room."
 

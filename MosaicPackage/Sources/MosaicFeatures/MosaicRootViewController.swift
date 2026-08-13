@@ -102,9 +102,13 @@ public final class MosaicRootViewController: NSViewController {
       }
       self.presentWorkspaceEditorIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
+      self.syncLockOverlay()
     }
 
     store.send(.viewAppeared)
+    if MosaicLockFlag.isLocked {
+      store.send(.lockMosaic)
+    }
 
     // Local, not view-based: chords must work from whichever of our windows
     // is key, including the maximize window (which is not the split pane).
@@ -485,8 +489,12 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onMoveTilesToRoom = { [weak self] tileIDs, roomID in
       self?.store.send(.moveTilesToRoom(tileIDs: tileIDs, destinationRoomID: roomID))
     }
-    canvas.onWallpaperRequested = { [weak self] in
-      self?.presentWallpaperSheet()
+    canvas.onWallpaperRequested = { [weak self] workspaceID in
+      self?.presentWallpaperSheet(workspaceID: workspaceID)
+    }
+    canvas.onLockMosaic = { [weak self] in
+      MosaicLockFlag.isLocked = true
+      self?.store.send(.lockMosaic)
     }
     // Maximize re-homes the workspace into its own window and orderOut's this
     // shell; live sheets must move with it or they vanish under the host.
@@ -982,24 +990,27 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   @objc public func mosaicWallpaper(_ sender: Any?) {
-    presentWallpaperSheet()
+    if let workspaceID = store.activeWorkspaceID {
+      presentWallpaperSheet(workspaceID: workspaceID)
+    } else {
+      NSSound.beep()
+    }
   }
 
-  private func presentWallpaperSheet() {
+  private func presentWallpaperSheet(workspaceID: UUID) {
     guard wallpaperSheet == nil else { return }
+    let current =
+      store.canvas.workspaces.first(where: { $0.id == workspaceID })?.wallpaper ?? .none
     let sheet = WallpaperSheetViewController(
       theme: MosaicTheme(tint: store.tint),
-      current: store.canvas.backgroundStyle,
-      onSubmit: { [weak self] style, lock in
+      current: current,
+      onSubmit: { [weak self] wallpaper in
         guard let self else { return }
-        self.store.send(.canvas(.backgroundStyleChanged(style)))
+        self.store.send(.canvas(.regionWallpaperChanged(id: workspaceID, wallpaper: wallpaper)))
         if let open = self.wallpaperSheet {
           self.dismiss(sheet: open)
         }
         self.wallpaperSheet = nil
-        if lock {
-          self.mosaicLock(nil)
-        }
       },
       onCancel: { [weak self] in
         guard let self, let open = self.wallpaperSheet else { return }
@@ -1012,16 +1023,37 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   @objc public func mosaicLock(_ sender: Any?) {
-    guard lockOverlays.isEmpty else { return }
-    let hosts = NSApp.windows.compactMap { window -> NSView? in
+    MosaicLockFlag.isLocked = true
+    store.send(.lockMosaic)
+  }
+
+  private func syncLockOverlay() {
+    if store.isAppLocked {
+      presentLockOverlay()
+    } else {
+      dismissLockOverlay()
+    }
+  }
+
+  private func presentLockOverlay() {
+    MosaicLockFlag.isLocked = true
+    lockOverlays.removeAll { $0.superview == nil }
+    let theme = MosaicTheme(tint: store.tint)
+    var hosts = NSApp.windows.compactMap { window -> NSView? in
       guard window.isVisible, let content = window.contentView else { return nil }
       return content
     }
-    let targets = hosts.isEmpty ? [view] : hosts
-    for host in targets {
-      let overlay = MosaicLockOverlay(frame: host.bounds)
+    if !hosts.contains(where: { $0 === view }) {
+      hosts.insert(view, at: 0)
+    }
+    if hosts.isEmpty {
+      hosts = [view]
+    }
+    let covered = Set(lockOverlays.compactMap { $0.superview.map { ObjectIdentifier($0) } })
+    for host in hosts where !covered.contains(ObjectIdentifier(host)) {
+      let overlay = MosaicLockOverlay(frame: host.bounds, theme: theme)
       overlay.translatesAutoresizingMaskIntoConstraints = false
-      overlay.onUnlock = { [weak self] in self?.dismissLock() }
+      overlay.onUnlock = { [weak self] in self?.store.send(.unlockMosaic) }
       host.addSubview(overlay)
       NSLayoutConstraint.activate([
         overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
@@ -1031,14 +1063,21 @@ public final class MosaicRootViewController: NSViewController {
       ])
       lockOverlays.append(overlay)
     }
-    lockOverlays.first?.authenticate()
+    for overlay in lockOverlays {
+      overlay.superview?.addSubview(overlay)
+    }
+    if let overlay = lockOverlays.first {
+      overlay.window?.makeFirstResponder(overlay)
+    }
   }
 
-  private func dismissLock() {
+  private func dismissLockOverlay() {
+    guard !lockOverlays.isEmpty else { return }
     for overlay in lockOverlays {
       overlay.removeFromSuperview()
     }
     lockOverlays = []
+    MosaicLockFlag.isLocked = false
   }
 
   private func applySidebarPinToSplit() {

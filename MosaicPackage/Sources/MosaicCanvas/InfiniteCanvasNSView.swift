@@ -256,7 +256,6 @@ public final class InfiniteCanvasNSView: NSView {
   private let guideLayer = CALayer()
   private let marqueeLayer = CAShapeLayer()
   private var alignmentGuides: [AlignmentGuide] = []
-  private let rainBackground = DigitalRainView(seed: 21)
   /// Parent for tile hosts (keeps z-order above the region CALayer stack).
   private let cameraHostContainer = CameraHostContainerView(frame: .zero)
 
@@ -277,10 +276,6 @@ public final class InfiniteCanvasNSView: NSView {
     backgroundLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     backgroundLayer.zPosition = -1
     layer?.addSublayer(backgroundLayer)
-    rainBackground.translatesAutoresizingMaskIntoConstraints = false
-    rainBackground.isHidden = true
-    rainBackground.layer?.zPosition = -2
-    addSubview(rainBackground, positioned: .below, relativeTo: nil)
     regionLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     layer?.addSublayer(regionLayer)
     guideLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -468,7 +463,6 @@ public final class InfiniteCanvasNSView: NSView {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     cameraHostContainer.frame = bounds
     backgroundLayer.frame = bounds
-    rainBackground.frame = bounds
     regionLayer.frame = bounds
     guideLayer.frame = bounds
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
@@ -694,7 +688,7 @@ public final class InfiniteCanvasNSView: NSView {
       redrawBackground()
       redrawRegions(animated: shouldAnimate && sceneDiff.hasWorkspaceGeometryChanges)
       needsDisplay = true
-    } else if backgroundChanged {
+    } else if backgroundChanged || regionsChanged {
       redrawBackground()
       redrawRegions()
       needsDisplay = true
@@ -2350,7 +2344,16 @@ public final class InfiniteCanvasNSView: NSView {
         // guess. The *active* workspace deliberately gets no border of its
         // own (Campus draws none) — its full-strength title band below is the
         // only cue, so the user's chosen color stays the loudest thing.
-        plate.fillColor = isDropTarget ? dropFill : fill
+        if let color = region.wallpaper.rgba {
+          plate.fillColor = NSColor(
+            srgbRed: color.red,
+            green: color.green,
+            blue: color.blue,
+            alpha: isDropTarget ? 0.92 : 1
+          ).cgColor
+        } else {
+          plate.fillColor = isDropTarget ? dropFill : fill
+        }
         plate.strokeColor = isDropTarget ? dropStroke : stroke
         plate.lineWidth = isDropTarget ? 2 : 1
         plate.contentsScale = scale
@@ -2581,10 +2584,6 @@ public final class InfiniteCanvasNSView: NSView {
     // plain background colour instead.
     let presenting = maximizePresentation() != nil
     backgroundLayer.isHidden = presenting
-    let showRain = !presenting && snapshot.backgroundStyle == .rain
-    rainBackground.isHidden = !showRain
-    rainBackground.setAnimating(showRain)
-    rainBackground.frame = bounds
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -2596,7 +2595,7 @@ public final class InfiniteCanvasNSView: NSView {
     withEffectiveAppearance {
       let next: [CALayer]? =
         switch snapshot.backgroundStyle {
-        case .blank, .rain: nil
+        case .blank: nil
         case .grid: [makeGridShapeLayer()]
         case .dots: [makeDotsShapeLayer()]
         }
