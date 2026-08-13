@@ -64,6 +64,15 @@ struct FilesTileConfigurationTests {
       FilesTileConfiguration(rootSubdirectory: "  ").resolvedRoot(base: "/base") == "/base"
     )
   }
+
+  @Test
+  func inheritedDirectoryPrefersWorkspaceThenRoom() {
+    #expect(TileDirectory.inherited(workspace: "/ws", room: "/room") == "/ws")
+    #expect(TileDirectory.inherited(workspace: "  ", room: "/room") == "/room")
+    #expect(TileDirectory.inherited(workspace: nil, room: "/room") == "/room")
+    #expect(TileDirectory.inherited(workspace: nil, room: "  ") == nil)
+    #expect(TileDirectory.inherited(workspace: nil, room: nil) == nil)
+  }
 }
 
 @Suite(

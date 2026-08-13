@@ -38,4 +38,14 @@ struct GitTileTests {
   func sidebarSymbol() {
     #expect(SidebarViewController.tileSymbol(for: .git) == "arrow.triangle.branch")
   }
+
+  @Test
+  func anUnpinnedGitTileProbesTheInheritedDirectory() {
+    #expect(
+      GitTileConfiguration().resolvedProbePath(
+        base: TileDirectory.inherited(workspace: nil, room: "/Users/me/project")
+          ?? "/should-not-use"
+      ) == "/Users/me/project"
+    )
+  }
 }

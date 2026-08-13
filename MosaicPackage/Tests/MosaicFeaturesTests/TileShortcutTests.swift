@@ -262,5 +262,37 @@ struct TileShortcutTests {
         from: keyEvent(characters: "=", modifiers: [])
       ) == nil
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "0", modifiers: .command)
+      ) == .fit
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "0", modifiers: [.command, .shift])
+      ) == nil,
+      "⌘0 is fit; extra modifiers are somebody else's chord"
+    )
+  }
+
+  @Test
+  func settingsMenuOffersFitTileOnTheCanvas() {
+    let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
+      currentDigit: nil,
+      usedDigits: []
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.fitTileItemID))
+  }
+
+  @Test
+  func settingsMenuHidesFitTileWhileFullscreen() {
+    let ids = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
+      currentDigit: nil,
+      usedDigits: [],
+      isPresentingMaximize: true
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.fitTileItemID) == false)
   }
 }

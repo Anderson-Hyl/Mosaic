@@ -84,11 +84,12 @@ public final class MosaicRootViewController: NSViewController {
 
     observe { [weak self] in
       guard let self else { return }
-      self.render(phase: self.store.phase, tint: self.store.tint)
       // The room's folder is the fallback for tiles outside every region; a
-      // tile inside one overrides it per session.
+      // tile inside one overrides it per session. Set before render so a
+      // newly built git / files tile does not probe $HOME on first paint.
       self.terminalSessions.useWorkingDirectory(self.store.roomDirectory)
       self.filesSessions.defaultDirectory = self.store.roomDirectory
+      self.render(phase: self.store.phase, tint: self.store.tint)
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
@@ -164,7 +165,7 @@ public final class MosaicRootViewController: NSViewController {
     return true
   }
 
-  /// ⌘± zoom about selection / active workspace, and ⇧⌘M maximize toggle.
+  /// ⌘± zoom about selection / active workspace, ⌘0 fit, and ⇧⌘M maximize.
   /// Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
@@ -182,6 +183,8 @@ public final class MosaicRootViewController: NSViewController {
       toggleMaximizeFromKeyboard()
     case .moveToOpenSpace:
       performMoveToOpenSpaceFromKeyboard()
+    case .fit:
+      performFitFromKeyboard()
     }
     return true
   }
@@ -197,6 +200,23 @@ public final class MosaicRootViewController: NSViewController {
     if let regionID = store.activeWorkspaceID {
       canvasController?.performMoveToOpenSpace(.region(regionID))
     }
+  }
+
+  /// ⌘0: fit the selected tiles — or, with nothing selected, the active
+  /// workspace — into the view. Same subject as keyboard zoom.
+  private func performFitFromKeyboard() {
+    guard !store.canvas.isPresentingMaximize else { return }
+    guard let frame = keyboardZoomSubject() else { return }
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasViewport(
+      center: frame.center,
+      zoom: CanvasFeature.fitZoom(for: frame, in: store.canvas.viewSize, fallback: start.zoom)
+    ).clamped()
+    guard target != start else { return }
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
   }
 
   /// Glides the camera via `moveCamera` (same easing as scripted focus). The
@@ -222,10 +242,11 @@ public final class MosaicRootViewController: NSViewController {
     case zoomOut
     case toggleMaximize
     case moveToOpenSpace
+    case fit
   }
 
-  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⇧⌘M (maximize), ⇧⌘E (move to
-  /// open space). Nil for anything else.
+  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⇧⌘M (maximize), ⇧⌘E
+  /// (move to open space). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -246,6 +267,8 @@ public final class MosaicRootViewController: NSViewController {
       return .zoomIn
     case "-", "_":
       return .zoomOut
+    case "0":
+      return .fit
     default:
       return nil
     }
@@ -899,7 +922,7 @@ public final class MosaicRootViewController: NSViewController {
       menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
       return !isSidebarPinned
     case #selector(mosaicZoomIn(_:)), #selector(mosaicZoomOut(_:)),
-      #selector(mosaicMoveToOpenSpace(_:)):
+      #selector(mosaicMoveToOpenSpace(_:)), #selector(mosaicFit(_:)):
       return !store.canvas.isPresentingMaximize
     case #selector(mosaicToggleMaximize(_:)):
       return true
@@ -934,6 +957,10 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {
     performMoveToOpenSpaceFromKeyboard()
+  }
+
+  @objc public func mosaicFit(_ sender: Any?) {
+    performFitFromKeyboard()
   }
 
   private func applySidebarPinToSplit() {

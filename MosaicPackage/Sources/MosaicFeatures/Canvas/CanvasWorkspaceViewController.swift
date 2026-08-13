@@ -854,7 +854,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     currentDigit: Int?,
     usedDigits: Set<Int>,
     windowStream: WindowStreamMenuState? = nil,
-    web: WebMenuState? = nil
+    web: WebMenuState? = nil,
+    isPresentingMaximize: Bool = false
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
@@ -867,6 +868,17 @@ public final class CanvasWorkspaceViewController: NSViewController {
             id: Self.renameTileItemID,
             title: "Rename tile…",
             systemImage: "pencil"
+          )
+        )
+      )
+    }
+    if !isPresentingMaximize {
+      entries.append(
+        .item(
+          MosaicContextMenuItem(
+            id: Self.fitTileItemID,
+            title: "Fit tile",
+            systemImage: "rectangle.center.inset.filled"
           )
         )
       )
@@ -1059,7 +1071,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
         currentDigit: node.shortcutDigit,
         usedDigits: usedByOthers,
         windowStream: windowStream,
-        web: web
+        web: web,
+        isPresentingMaximize: store.isPresentingMaximize
       ),
       showsSearch: false,
       theme: theme,
@@ -1092,6 +1105,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
           return
         case Self.renameTileItemID:
           self.onRenameTile?(id)
+          return
+        case Self.fitTileItemID:
+          self.store.send(.focusTile(id, fit: true))
           return
         case Self.openSpaceTileItemID:
           self.performMoveToOpenSpace(.nodes([id]))
@@ -1267,7 +1283,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
       self?.performMoveToOpenSpace(.nodes([id]))
     }
 
-    let column = NSStackView(views: [caption, description, shortcut, rename, openSpace])
+    var settingsViews: [NSView] = [caption, description, shortcut, rename]
+    if !store.isPresentingMaximize {
+      let fit = MosaicButton(title: "Fit tile", style: .secondary)
+      fit.theme = theme
+      fit.onActivate = { [weak self] in
+        MosaicCardStack.dismiss()
+        self?.store.send(.focusTile(id, fit: true))
+      }
+      settingsViews.append(fit)
+    }
+    settingsViews.append(openSpace)
+    let column = NSStackView(views: settingsViews)
     column.orientation = .vertical
     column.alignment = .leading
     column.spacing = 6
@@ -1324,6 +1351,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let cloneRightItemID = "mosaic.clone.right"
   static let cloneBottomItemID = "mosaic.clone.bottom"
   static let renameTileItemID = "mosaic.tile.rename"
+  static let fitTileItemID = "mosaic.fit-tile"
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"
   static let agentMenuID = "mosaic.agent"

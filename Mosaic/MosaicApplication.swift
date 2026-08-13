@@ -103,6 +103,13 @@ enum MosaicApplication {
     )
     zoomOut.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(zoomOut)
+    let fit = NSMenuItem(
+      title: "Fit",
+      action: #selector(MosaicRootViewController.mosaicFit(_:)),
+      keyEquivalent: "0"
+    )
+    fit.keyEquivalentModifierMask = [.command]
+    viewMenu.addItem(fit)
     let toggleMaximize = NSMenuItem(
       title: "Toggle Maximize",
       action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),

@@ -387,7 +387,10 @@ public final class InfiniteCanvasNSView: NSView {
       guard let self,
         let node = self.snapshot.nodes.first(where: { $0.id == id })
       else { return nil }
-      return self.snapshot.workspaces.region(containing: node.frame)?.directoryPath
+      return TileDirectory.inherited(
+        workspace: self.snapshot.workspaces.region(containing: node.frame)?.directoryPath,
+        room: self.filesSessions.defaultDirectory
+      )
     }
     factory.onNodeMaximizeToggleRequested = { [weak self] id in
       self?.callbacks.maximizeToggleRequested(id)

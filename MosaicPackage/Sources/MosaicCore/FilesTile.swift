@@ -60,3 +60,17 @@ public struct FilesTileConfiguration: Equatable, Sendable, Codable {
     return (root as NSString).appendingPathComponent(sub)
   }
 }
+
+public enum TileDirectory {
+  public static func inherited(workspace: String?, room: String?) -> String? {
+    if let workspace = Self.nonEmpty(workspace) { return workspace }
+    if let room = Self.nonEmpty(room) { return room }
+    return nil
+  }
+
+  private static func nonEmpty(_ path: String?) -> String? {
+    guard let path else { return nil }
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+}

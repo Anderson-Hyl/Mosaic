@@ -133,6 +133,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return view
     case .git:
       let view = GitNodeView(node: node, tier: tier, theme: theme)
+      view.defaultDirectory = filesSessions.defaultDirectory
       view.workingDirectory = { [weak self] id in
         self?.workingDirectoryForNode?(id)
       }
@@ -277,6 +278,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return
     }
     if let git = view as? GitNodeView {
+      git.defaultDirectory = filesSessions.defaultDirectory
       git.apply(
         node: node,
         tier: tier,

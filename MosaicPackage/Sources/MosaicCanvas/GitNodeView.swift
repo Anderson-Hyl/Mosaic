@@ -12,6 +12,7 @@ final class GitNodeView: NSView {
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
   var workingDirectory: ((CanvasNodeID) -> String?)?
+  var defaultDirectory: String?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -256,7 +257,7 @@ final class GitNodeView: NSView {
 
   private func reload(force: Bool) {
     let base =
-      workingDirectory?(nodeID)
+      TileDirectory.inherited(workspace: workingDirectory?(nodeID), room: defaultDirectory)
       ?? FileManager.default.homeDirectoryForCurrentUser.path
     let probe = configuration.resolvedProbePath(base: base)
     if !force, probe == lastProbePath, snapshot != nil { return }
