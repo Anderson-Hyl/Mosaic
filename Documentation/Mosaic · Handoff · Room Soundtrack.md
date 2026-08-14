@@ -1,8 +1,9 @@
 # Handoff · Room soundtrack (MusicKit)
 
-> **Session 2026-08-14 (product).** Bind + play is a room setting. Persistence
-> v6, session, settings search/pick/clear, viewport-locked poster, and
-> background Music.app playback are in tree. Spike menu remains DEBUG.
+> **Session 2026-08-14 (chrome).** Tiny now-playing transport sits left of the
+> room pill. Play/pause is a session toggle; the binding stays a Room
+> property. Bind + play, persistence v6, poster, and Music.app playback
+> shipped earlier today. Spike menu remains DEBUG.
 
 **Branch:** `room-music`
 
@@ -19,11 +20,12 @@ room-attribute line. Do not fold it into `createBoundSurface` or add a
 `music` kind.
 
 How to try: Debug build (`./Scripts/run` or DerivedData `Mosaic.app`).
-**Room Settings → Soundtrack**: search, pick, Save. First launch may ask
-Media & Apple Music and Automation. Open Music once, sign in, accept the
-latest privacy policy if `MusicSubscription.current` throws
-`privacyAcknowledgementRequired`. DEBUG menu **Try Room Soundtrack…** still
-plays without saving.
+**Room Settings → Soundtrack**: search, pick, Save. A now-playing pill
+appears top-right, left of the room name — play/pause there, or click the
+title to reopen settings. First launch may ask Media & Apple Music and
+Automation. Open Music once, sign in, accept the latest privacy policy if
+`MusicSubscription.current` throws `privacyAcknowledgementRequired`. DEBUG
+menu **Try Room Soundtrack…** still plays without saving.
 
 ---
 
@@ -38,9 +40,10 @@ plays without saving.
 | In-app player | **Failed on this Mac.** `ApplicationMusicPlayer` → `MPMusicPlayerControllerErrorDomain` 6. Can crash or flash-quit Music.app. **Do not retry it** without new evidence. |
 | Play path | **Works, background.** Open the catalog URL in Music.app without activating; one space to Music’s pid. Mosaic keeps key. |
 | Durable binding | **Shipped.** `RoomSoundtrack` + `rooms.soundtrackRaw` (migration v6). `persistCanvas` does not touch the column. |
-| Runtime session | **Shipped.** Only the open room plays. Switch / lock / quit pauses. |
-| Settings UI | **Shipped.** Search + pick + clear. Cancel leaves the stored binding. 48pt artwork thumb in the sheet. |
+| Runtime session | **Shipped.** Only the open room plays. Chrome toggle / switch / lock / quit pauses. |
+| Settings UI | **Shipped.** Search + pick + clear. Empty state is just the search field — no None/Clear row. Cancel leaves the stored binding. 48pt artwork thumb once a song is picked. |
 | Canvas poster | **Shipped.** Viewport-locked layer under the grid. Hidden when maximized. |
+| Chrome transport | **Shipped.** Top-right pill left of the room button. Hidden with no binding or when maximized. Title opens Room Settings; play/pause toggles the session. |
 
 ---
 
@@ -52,8 +55,9 @@ MosaicPersistence/Records.swift              Room.soundtrackRaw
 MosaicPersistence/Schema.swift               migration v6
 MosaicPersistence/RoomStore.swift            RoomSnapshot.soundtrack
 MosaicPersistence/RoomOutline.swift          outline + updateRoom(.set / .unchanged)
-MosaicCanvas/RoomMusicSession.swift          MainActor session + RoomMusicPlaying
+MosaicCanvas/RoomMusicSession.swift          MainActor session + user pause + RoomMusicPlaying
 MosaicCanvas/InfiniteCanvasNSView.swift      soundtrackPoster layer (z = −1.5)
+MosaicCanvas/SoundtrackTransportView.swift   chrome now-playing pill
 MosaicFeatures/MusicAppPlayback.swift        silent open URL + one space
 MosaicFeatures/MusicCatalogClient.swift      MusicKit search / resolve
 MosaicFeatures/SoundtrackPosterLoader.swift  fetch + CI blur → CGImage-backed NSImage
@@ -86,9 +90,9 @@ apps do not bring it forward. True in-process playback is
 `ApplicationMusicPlayer`, which still fails on this Mac.
 
 Pause with AppleScript `pause` only if Music is already running, then
-yield key back to Mosaic. Product pause is: leave the room, lock, or quit
-— not sheet dismiss. Settings pick previews via `onDraftChange`; Save
-persists.
+yield key back to Mosaic. Product pause is: the chrome transport, leave
+the room, lock, or quit — not sheet dismiss. Settings pick previews via
+`onDraftChange`; Save persists. A new binding clears a user pause.
 
 Music may still appear in the Dock as running. That is expected on this
 path.
@@ -135,7 +139,6 @@ isolation over `NSLock`.
 
 ## Still open
 
-- Tiny now-playing transport in chrome (not on the canvas floor).
 - `mosaic_set_room_soundtrack` (catalog id) if an agent needs it.
 - Release App ID `com.stareraadaspace.mosaic` MusicKit checkbox.
 - If background play is silent after a hide, the store page may not be

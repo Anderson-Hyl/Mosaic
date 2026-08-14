@@ -19,11 +19,14 @@ public final class SilentRoomMusicPlayer: RoomMusicPlaying {
 public final class RoomMusicSession {
   private let player: any RoomMusicPlaying
   private var playTask: Task<Void, Never>?
+  private var isUserPaused = false
 
   public private(set) var soundtrack: RoomSoundtrack?
   public private(set) var isLocked = false
 
-  public var wantsPlayback: Bool { soundtrack != nil && !isLocked }
+  public var wantsPlayback: Bool { soundtrack != nil && !isLocked && !isUserPaused }
+
+  public var isPlaying: Bool { wantsPlayback }
 
   public init(player: any RoomMusicPlaying = SilentRoomMusicPlayer()) {
     self.player = player
@@ -32,6 +35,7 @@ public final class RoomMusicSession {
   public func observe(_ next: RoomSoundtrack?) {
     guard next != soundtrack else { return }
     soundtrack = next
+    isUserPaused = false
     if isLocked {
       cancelPlayback()
       player.pause()
@@ -46,7 +50,7 @@ public final class RoomMusicSession {
     if locked {
       cancelPlayback()
       player.pause()
-    } else {
+    } else if !isUserPaused {
       startPlayback()
     }
   }
@@ -56,9 +60,21 @@ public final class RoomMusicSession {
     player.pause()
   }
 
+  public func togglePlayback() {
+    guard soundtrack != nil, !isLocked else { return }
+    if isUserPaused {
+      isUserPaused = false
+      startPlayback()
+    } else {
+      isUserPaused = true
+      cancelPlayback()
+      player.pause()
+    }
+  }
+
   private func startPlayback() {
     cancelPlayback()
-    guard let soundtrack else {
+    guard let soundtrack, !isUserPaused else {
       player.pause()
       return
     }

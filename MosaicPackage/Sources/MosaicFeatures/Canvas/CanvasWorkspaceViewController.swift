@@ -121,6 +121,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onRoomSettings = onRoomSettings }
   }
 
+  public var onSoundtrackToggle: (() -> Void)? {
+    didSet { workspaceView?.onSoundtrackToggle = onSoundtrackToggle }
+  }
+
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
@@ -165,6 +169,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet {
       workspaceView?.canvasView.soundtrackPoster = soundtrackPoster
     }
+  }
+
+  public func applySoundtrackTransport(
+    soundtrack: RoomSoundtrack?,
+    artwork: NSImage?,
+    isPlaying: Bool
+  ) {
+    workspaceView?.applySoundtrackTransport(
+      soundtrack: soundtrack,
+      artwork: artwork,
+      isPlaying: isPlaying
+    )
   }
 
   public init(
@@ -288,6 +304,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       self?.store.send(.backgroundStyleChanged(style))
     }
     workspace.onRoomSettings = onRoomSettings
+    workspace.onSoundtrackToggle = onSoundtrackToggle
     workspace.onToggleSidebar = onToggleSidebar
     workspace.roomName = roomName
     workspace.canvasView.soundtrackPoster = soundtrackPoster

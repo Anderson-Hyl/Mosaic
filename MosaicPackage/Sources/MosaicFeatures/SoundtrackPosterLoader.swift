@@ -8,6 +8,7 @@ public final class SoundtrackPosterLoader {
   private var task: Task<Void, Never>?
   private var lastURL: URL?
   private var lastImage: NSImage?
+  private let thumb = ArtworkImageCache()
 
   public init() {}
 
@@ -47,6 +48,10 @@ public final class SoundtrackPosterLoader {
     .workingColorSpace: NSColorSpace.sRGB.cgColorSpace as Any
   ])
 
+  public func applyThumb(_ soundtrack: RoomSoundtrack?, into deliver: @escaping (NSImage?) -> Void) {
+    thumb.apply(soundtrack?.artworkURL, into: deliver)
+  }
+
   private static func blur(_ image: NSImage) -> NSImage? {
     guard let tiff = image.tiffRepresentation,
       let bitmap = NSBitmapImageRep(data: tiff),
@@ -60,5 +65,35 @@ public final class SoundtrackPosterLoader {
       let cgImage = ciContext.createCGImage(output, from: input.extent)
     else { return nil }
     return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+  }
+}
+
+@MainActor
+private final class ArtworkImageCache {
+  private var task: Task<Void, Never>?
+  private var lastURL: URL?
+  private var lastImage: NSImage?
+
+  func apply(_ url: URL?, into deliver: @escaping (NSImage?) -> Void) {
+    if url == lastURL {
+      deliver(lastImage)
+      return
+    }
+    lastURL = url
+    lastImage = nil
+    task?.cancel()
+    deliver(nil)
+    guard let url else { return }
+    task = Task {
+      let data: Data
+      do {
+        (data, _) = try await URLSession.shared.data(from: url)
+      } catch {
+        return
+      }
+      guard !Task.isCancelled, let image = NSImage(data: data) else { return }
+      lastImage = image
+      deliver(image)
+    }
   }
 }

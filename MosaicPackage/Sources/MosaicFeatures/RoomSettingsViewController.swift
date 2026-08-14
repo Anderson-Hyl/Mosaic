@@ -15,6 +15,8 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   private let artworkView = NSImageView(frame: .zero)
   private let soundtrackValue = NSTextField(labelWithString: "")
   private let clearButton = MosaicButton(title: "Clear", style: .secondary)
+  private var searchBelowLabel: NSLayoutConstraint?
+  private var searchBelowArtwork: NSLayoutConstraint?
   private var artworkTask: Task<Void, Never>?
   private let searchField = MosaicTextField(frame: .zero)
   private let statusLabel = NSTextField(wrappingLabelWithString: "")
@@ -197,7 +199,6 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
 
       searchField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       searchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      searchField.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: 10),
 
       statusLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       statusLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -208,6 +209,15 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
       scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
       scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
     ])
+
+    searchBelowLabel = searchField.topAnchor.constraint(
+      equalTo: soundtrackLabel.bottomAnchor,
+      constant: 8
+    )
+    searchBelowArtwork = searchField.topAnchor.constraint(
+      equalTo: artworkView.bottomAnchor,
+      constant: 10
+    )
 
     applySheetColors()
   }
@@ -242,14 +252,20 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   }
 
   private func refreshSoundtrack() {
+    let bound = draft != nil
+    artworkView.isHidden = !bound
+    soundtrackValue.isHidden = !bound
+    clearButton.isHidden = !bound
     if let draft {
       soundtrackValue.stringValue = draft.displayName
       soundtrackValue.textColor = theme.colors.text
-      clearButton.isEnabled = true
+    }
+    searchBelowArtwork?.isActive = false
+    searchBelowLabel?.isActive = false
+    if bound {
+      searchBelowArtwork?.isActive = true
     } else {
-      soundtrackValue.stringValue = "None"
-      soundtrackValue.textColor = theme.colors.tertiaryText
-      clearButton.isEnabled = false
+      searchBelowLabel?.isActive = true
     }
     loadArtwork(draft?.artworkURL)
   }

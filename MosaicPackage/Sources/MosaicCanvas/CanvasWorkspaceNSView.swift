@@ -10,6 +10,8 @@ public final class CanvasWorkspaceNSView: NSView {
   public let minimapView = CanvasMinimapView(frame: .zero)
   /// Top-right: the room this canvas belongs to, and its settings.
   private let roomButton = CanvasRoomButton(frame: .zero)
+  /// Left of the room pill: now-playing for the room soundtrack.
+  public let soundtrackTransport = SoundtrackTransportView(frame: .zero)
   /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
   /// sidebar lives outside this view, so the action only travels up.
   let sidebarButton = CanvasIconButton(
@@ -19,7 +21,14 @@ public final class CanvasWorkspaceNSView: NSView {
   )
 
   public var onRoomSettings: (() -> Void)? {
-    didSet { roomButton.onActivate = onRoomSettings }
+    didSet {
+      roomButton.onActivate = onRoomSettings
+      soundtrackTransport.onOpenSettings = onRoomSettings
+    }
+  }
+
+  public var onSoundtrackToggle: (() -> Void)? {
+    didSet { soundtrackTransport.onTogglePlayback = onSoundtrackToggle }
   }
 
   public var onToggleSidebar: (() -> Void)? {
@@ -51,6 +60,11 @@ public final class CanvasWorkspaceNSView: NSView {
   public var theme: MosaicTheme = .standard {
     didSet { applyTheme() }
   }
+
+  private var isPresentingMaximize = false
+  private var transportSoundtrack: RoomSoundtrack?
+  private var transportArtwork: NSImage?
+  private var transportIsPlaying = false
 
   /// Injected from above the canvas so sessions survive this view being rebuilt.
   public var terminalSessions: TerminalSessionStore {
@@ -105,11 +119,13 @@ public final class CanvasWorkspaceNSView: NSView {
     chromeView.translatesAutoresizingMaskIntoConstraints = false
     minimapView.translatesAutoresizingMaskIntoConstraints = false
     roomButton.translatesAutoresizingMaskIntoConstraints = false
+    soundtrackTransport.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
     addSubview(chromeView)
     addSubview(minimapView)
     addSubview(roomButton)
+    addSubview(soundtrackTransport)
     addSubview(sidebarButton)
 
     NSLayoutConstraint.activate([
@@ -126,6 +142,12 @@ public final class CanvasWorkspaceNSView: NSView {
 
       roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      soundtrackTransport.trailingAnchor.constraint(
+        equalTo: roomButton.leadingAnchor,
+        constant: -8
+      ),
+      soundtrackTransport.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       minimapView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       minimapView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
@@ -158,22 +180,49 @@ public final class CanvasWorkspaceNSView: NSView {
     canvasView.theme = theme
     chromeView.apply(theme: theme)
     roomButton.apply(theme: theme)
+    soundtrackTransport.apply(theme: theme)
     sidebarButton.apply(theme: theme)
+  }
+
+  public func applySoundtrackTransport(
+    soundtrack: RoomSoundtrack?,
+    artwork: NSImage?,
+    isPlaying: Bool
+  ) {
+    transportSoundtrack = soundtrack
+    transportArtwork = artwork
+    transportIsPlaying = isPlaying
+    renderSoundtrackTransport()
   }
 
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
     canvasView.apply(snapshot: snapshot, forceViewport: forceViewport)
+    isPresentingMaximize = snapshot.isPresentingMaximize
     // The floating canvas chrome has no place over a fullscreen workspace —
     // and the fullscreen return thumbnail lives where the minimap does.
     chromeView.isHidden = snapshot.isPresentingMaximize
     minimapView.isHidden = snapshot.isPresentingMaximize
     roomButton.isHidden = snapshot.isPresentingMaximize
     sidebarButton.isHidden = snapshot.isPresentingMaximize
+    renderSoundtrackTransport()
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
       zoom: snapshot.viewport.zoom,
       nodeCount: snapshot.nodes.count,
       selectionCount: snapshot.selection.count
+    )
+  }
+
+  private func renderSoundtrackTransport() {
+    if isPresentingMaximize || transportSoundtrack == nil {
+      soundtrackTransport.isHidden = true
+      return
+    }
+    soundtrackTransport.apply(
+      soundtrack: transportSoundtrack,
+      artwork: transportArtwork,
+      isPlaying: transportIsPlaying,
+      theme: theme
     )
   }
 }

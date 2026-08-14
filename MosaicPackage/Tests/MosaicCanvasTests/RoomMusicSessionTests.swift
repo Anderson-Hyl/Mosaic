@@ -54,6 +54,74 @@ struct RoomMusicSessionTests {
   }
 
   @Test
+  func togglePausesAndResumesTheSameSong() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+    session.observe(song)
+    await Task.yield()
+    #expect(session.isPlaying)
+
+    session.togglePlayback()
+    #expect(player.pauseCount == 1)
+    #expect(session.isPlaying == false)
+    #expect(session.wantsPlayback == false)
+
+    session.togglePlayback()
+    await Task.yield()
+    #expect(player.played == [song, song])
+    #expect(session.isPlaying)
+  }
+
+  @Test
+  func unlockDoesNotResumeAfterUserPause() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+    session.observe(song)
+    await Task.yield()
+
+    session.togglePlayback()
+    session.setLocked(true)
+    session.setLocked(false)
+    await Task.yield()
+    #expect(player.played == [song])
+    #expect(session.isPlaying == false)
+  }
+
+  @Test
+  func aNewBindingClearsUserPause() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let first = RoomSoundtrack.fixture(id: "a", title: "A")
+    let second = RoomSoundtrack.fixture(id: "b", title: "B")
+    session.observe(first)
+    await Task.yield()
+    session.togglePlayback()
+
+    session.observe(second)
+    await Task.yield()
+    #expect(player.played == [first, second])
+    #expect(session.isPlaying)
+  }
+
+  @Test
+  func toggleDoesNothingWhileLockedOrEmpty() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.togglePlayback()
+    #expect(player.pauseCount == 0)
+
+    let song = RoomSoundtrack.fixture()
+    session.observe(song)
+    await Task.yield()
+    session.setLocked(true)
+    session.togglePlayback()
+    #expect(player.played == [song])
+    #expect(session.isPlaying == false)
+  }
+
+  @Test
   func lockRemembersANewBindingUntilUnlock() async {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)

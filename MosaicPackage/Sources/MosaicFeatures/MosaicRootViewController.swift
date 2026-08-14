@@ -111,10 +111,15 @@ public final class MosaicRootViewController: NSViewController {
       self.noiseSessions.setLocked(self.store.isAppLocked)
       self.noiseSessions.observe(Array(self.store.canvas.nodes))
       self.musicSession.setLocked(self.store.isAppLocked)
-      if self.store.roomSettings?.roomID != self.store.roomID {
+      let liveSoundtrack: RoomSoundtrack?
+      if self.store.roomSettings?.roomID == self.store.roomID {
+        liveSoundtrack = self.musicSession.soundtrack
+      } else {
         self.musicSession.observe(self.store.soundtrack)
+        liveSoundtrack = self.store.soundtrack
       }
-      self.applySoundtrackPoster(self.store.soundtrack)
+      self.applySoundtrackPoster(liveSoundtrack)
+      self.applySoundtrackTransport(liveSoundtrack)
       self.syncLockOverlay()
     }
 
@@ -569,6 +574,11 @@ public final class MosaicRootViewController: NSViewController {
       guard let self, let roomID = self.store.roomID else { return }
       self.store.send(.roomSettingsTapped(roomID: roomID))
     }
+    canvas.onSoundtrackToggle = { [weak self] in
+      guard let self else { return }
+      self.musicSession.togglePlayback()
+      self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
     }
@@ -752,6 +762,7 @@ public final class MosaicRootViewController: NSViewController {
           guard playsLive else { return }
           self?.musicSession.observe(draft)
           self?.applySoundtrackPoster(draft)
+          self?.applySoundtrackTransport(draft)
         },
         onSubmit: { [weak self] name, directoryPath, soundtrack in
           self?.store.send(
@@ -1100,6 +1111,22 @@ public final class MosaicRootViewController: NSViewController {
   private func applySoundtrackPoster(_ soundtrack: RoomSoundtrack?) {
     posterLoader.apply(soundtrack) { [weak self] image in
       self?.canvasController?.soundtrackPoster = image
+    }
+  }
+
+  private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
+    posterLoader.applyThumb(soundtrack) { [weak self] image in
+      guard let self else { return }
+      let current =
+        self.store.roomSettings?.roomID == self.store.roomID
+        ? self.musicSession.soundtrack
+        : self.store.soundtrack
+      guard current == soundtrack else { return }
+      self.canvasController?.applySoundtrackTransport(
+        soundtrack: soundtrack,
+        artwork: image,
+        isPlaying: self.musicSession.isPlaying
+      )
     }
   }
 
