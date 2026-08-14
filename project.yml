@@ -51,6 +51,14 @@ targets:
         # when such a tile is bound, never at launch.
         NSScreenCaptureUsageDescription: >-
           Mosaic shows a window you choose inside a tile on your canvas.
+        # Room soundtrack (MusicKit). Shown in the Media & Apple Music
+        # permission alert. The App ID still needs MusicKit ticked under
+        # App Services on the developer portal — that is not an entitlement.
+        NSAppleMusicUsageDescription: >-
+          Mosaic plays the Apple Music soundtrack you choose for a room.
+        # Music.app fallback when ApplicationMusicPlayer cannot prepare.
+        NSAppleEventsUsageDescription: >-
+          Mosaic plays a room soundtrack in the Music app.
     settings:
       base:
         CURRENT_PROJECT_VERSION: "1"

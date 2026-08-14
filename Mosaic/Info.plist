@@ -24,6 +24,10 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Mosaic plays a room soundtrack in the Music app.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Mosaic plays the Apple Music soundtrack you choose for a room.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>

@@ -15,6 +15,16 @@
 - Git tile 是容器（workspace，否则 room）的镜头，不是自带仓库的浏览器。目录
   不匹配时改放置位置或改容器绑定；`rootPath` 只用于跨 Room 搬迁后保身份，不
   做 tile 级文件夹选择器
+- 房间配乐是 Room 属性（Apple Music / MusicKit），不是新 `CanvasNodeKind`。
+  库里只存绑定意图；播放器和封面像素不进 SQLite。平台配置见
+  `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
+  MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
+
+## 已验证（Room soundtrack spike, 2026-08-14）
+
+- 目录搜索与 `MusicAuthorization` 可用（App ID 需勾 MusicKit App Service）。
+- `ApplicationMusicPlayer` 在本机无法 prepare（`MPMusicPlayerControllerErrorDomain` 6）。
+- 出声：在 Music.app 打开目录歌曲 URL；不要对商店页循环 `play` / `search`。
 
 ## 已验证（Window Stream spike, 2026-08-09）
 
