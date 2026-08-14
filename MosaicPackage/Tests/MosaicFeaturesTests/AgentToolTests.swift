@@ -186,7 +186,10 @@ struct AgentToolTests {
   /// Seeds the demo room and opens a store on it, the way the app does after
   /// launch — tools only ever run against a loaded room. Pass `roomLoaded:
   /// false` to exercise the create-then-bind failure path.
-  private func makeHarness(roomLoaded: Bool = true) async throws -> Harness {
+  private func makeHarness(
+    roomLoaded: Bool = true,
+    catalog: MusicCatalogClient = .unavailable
+  ) async throws -> Harness {
     let store: StoreOf<AppFeature>
     if roomLoaded {
       let snapshot = try await RoomStore.loadOrCreateActiveRoom()
@@ -218,7 +221,8 @@ struct AgentToolTests {
     let tools = MosaicAgentServer(
       store: store,
       terminalRuntime: fake.client(),
-      windowRuntime: fakeWindow.client()
+      windowRuntime: fakeWindow.client(),
+      catalog: catalog
     ).makeTools()
     return Harness(store: store, tools: tools, fakeTerminal: fake, fakeWindow: fakeWindow)
   }
@@ -1465,5 +1469,160 @@ struct AgentToolTests {
     let cleared = try await harness.call("mosaic_update_room", ["tint": "none"])
     #expect(cleared["pinned"] == .bool(false))
     #expect(cleared["tint"] == .null)
+  }
+
+  // MARK: - soundtrack
+
+  @Test
+  func setRoomSoundtrackBindsACatalogSongAndReadCanvasReportsIt() async throws {
+    let song = CatalogSongHit.fixture()
+    let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
+    let roomID = try #require(harness.store.roomID)
+
+    let payload = try await harness.call(
+      "mosaic_set_room_soundtrack",
+      ["catalog_id": .string(song.id)]
+    )
+    #expect(payload["room_id"]?.stringValue == roomID.uuidString)
+    #expect(payload["soundtrack"]?["id"]?.stringValue == song.id)
+    #expect(payload["soundtrack"]?["title"]?.stringValue == song.title)
+    #expect(harness.store.soundtrack?.id == song.id)
+
+    let canvas = try await harness.call("mosaic_read_canvas")
+    #expect(canvas["room"]?["soundtrack"]?["id"]?.stringValue == song.id)
+
+    let overview = try await harness.call("mosaic_overview")
+    let room = try #require(overview["rooms"]?.arrayValue?.first)
+    #expect(room["soundtrack"]?["id"]?.stringValue == song.id)
+  }
+
+  @Test
+  func setRoomSoundtrackClearsWithAnEmptyCatalogId() async throws {
+    let song = CatalogSongHit.fixture()
+    let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
+    _ = try await harness.call(
+      "mosaic_set_room_soundtrack",
+      ["catalog_id": .string(song.id)]
+    )
+
+    let payload = try await harness.call(
+      "mosaic_set_room_soundtrack",
+      ["catalog_id": ""]
+    )
+    #expect(payload["soundtrack"] == .null)
+    #expect(harness.store.soundtrack == nil)
+  }
+
+  @Test
+  func setRoomSoundtrackRejectsAnUnknownCatalogId() async throws {
+    let harness = try await makeHarness(catalog: .fake())
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_room_soundtrack",
+        ["catalog_id": "missing.song"]
+      )
+    }
+    #expect(harness.store.soundtrack == nil)
+  }
+
+  @Test
+  func setRoomSoundtrackNeedsALoadedRoomUnlessRoomIdIsPassed() async throws {
+    let harness = try await makeHarness(roomLoaded: false)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_room_soundtrack",
+        ["catalog_id": "448545206"]
+      )
+    }
+  }
+
+  @Test
+  func setRoomSoundtrackBindsAnAlbumWhenKindIsAlbum() async throws {
+    let song = CatalogSongHit.fixture()
+    let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
+    let payload = try await harness.call(
+      "mosaic_set_room_soundtrack",
+      [
+        "catalog_id": .string(song.id),
+        "kind": "album",
+      ]
+    )
+    #expect(payload["soundtrack"]?["kind"]?.stringValue == "album")
+    #expect(harness.store.soundtrack?.kind == .album)
+  }
+
+  @Test
+  func listSoundtracksResolvesRecentlyAddedAlbumsToCatalogSongs() async throws {
+    let song = CatalogSongHit.fixture()
+    let album = SoundtrackPick(
+      id: "album.1",
+      kind: .album,
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes"
+    )
+    let harness = try await makeHarness(
+      catalog: .fake(songs: [song.id: song], picks: [album])
+    )
+
+    let payload = try await harness.call("mosaic_list_soundtracks")
+    let items = try #require(payload["items"]?.arrayValue)
+    #expect(items.count == 1)
+    #expect(items[0]["kind"]?.stringValue == "album")
+    #expect(items[0]["title"]?.stringValue == "Helplessness Blues")
+    #expect(items[0]["catalog_id"]?.stringValue != nil)
+  }
+
+  @Test
+  func listSoundtracksFailsWhenAppleMusicIsDenied() async throws {
+    let harness = try await makeHarness(catalog: .fake(status: .denied))
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_list_soundtracks")
+    }
+  }
+}
+
+extension CatalogSongHit {
+  fileprivate static func fixture() -> CatalogSongHit {
+    CatalogSongHit(
+      id: "448545206",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/helplessness-blues/448545206")!
+    )
+  }
+}
+
+extension MusicCatalogClient {
+  fileprivate static func fake(
+    songs: [String: CatalogSongHit] = [:],
+    picks: [SoundtrackPick] = [],
+    status: MusicCatalogStatus = .authorized
+  ) -> MusicCatalogClient {
+    MusicCatalogClient(
+      requestAuthorization: { status },
+      search: { _ in [] },
+      resolve: { hit in
+        songs[hit.id] ?? hit
+      },
+      recentlyAdded: { picks },
+      browse: { _, _ in SoundtrackBrowsePage(items: picks) },
+      resolvePick: { pick in
+        if pick.kind == .song, let song = songs[pick.id], let soundtrack = song.soundtrack() {
+          return soundtrack
+        }
+        if pick.kind != .song, let first = songs.values.first, let soundtrack = first.soundtrack()
+        {
+          return RoomSoundtrack(
+            kind: pick.kind,
+            id: first.id,
+            title: pick.title.isEmpty ? first.title : pick.title,
+            artistName: pick.artistName.isEmpty ? first.artistName : pick.artistName,
+            url: soundtrack.url,
+            artworkURL: first.artworkURL
+          )
+        }
+        throw MusicCatalogClientError.notFound
+      }
+    )
   }
 }

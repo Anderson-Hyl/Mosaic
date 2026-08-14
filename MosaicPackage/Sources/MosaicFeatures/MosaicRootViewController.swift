@@ -113,15 +113,9 @@ public final class MosaicRootViewController: NSViewController {
       self.noiseSessions.setLocked(self.store.isAppLocked)
       self.noiseSessions.observe(Array(self.store.canvas.nodes))
       self.musicSession.setLocked(self.store.isAppLocked)
-      let liveSoundtrack: RoomSoundtrack?
-      if self.store.roomSettings?.roomID == self.store.roomID {
-        liveSoundtrack = self.musicSession.soundtrack
-      } else {
-        self.musicSession.observe(self.store.soundtrack)
-        liveSoundtrack = self.store.soundtrack
-      }
-      self.applySoundtrackPoster(liveSoundtrack)
-      self.applySoundtrackTransport(liveSoundtrack)
+      self.musicSession.observe(self.store.soundtrack)
+      self.applySoundtrackPoster(self.store.soundtrack)
+      self.applySoundtrackTransport(self.store.soundtrack)
       self.syncLockOverlay()
     }
 
@@ -148,7 +142,8 @@ public final class MosaicRootViewController: NSViewController {
         store: store,
         terminalRuntime: .live(terminalSessions),
         windowRuntime: .live(windowStreams),
-        noiseSessions: noiseSessions
+        noiseSessions: noiseSessions,
+        catalog: .live
       )
       agentServer.performCanvasUndoRedo = { [weak self] action in
         self?.performCanvasUndoRedo(action)
@@ -808,19 +803,12 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     if let target = store.roomSettings, roomSettingsEditor == nil {
-      let playsLive = target.roomID == store.roomID
       let editor = RoomSettingsViewController(
         theme: MosaicTheme(tint: store.tint),
         name: target.name,
         directoryPath: target.directoryPath,
         soundtrack: target.soundtrack,
         catalog: .live,
-        onDraftChange: { [weak self] draft in
-          guard playsLive else { return }
-          self?.musicSession.observe(draft)
-          self?.applySoundtrackPoster(draft)
-          self?.applySoundtrackTransport(draft)
-        },
         onSubmit: { [weak self] name, directoryPath, soundtrack in
           self?.store.send(
             .roomSettingsSubmitted(

@@ -280,6 +280,39 @@ struct SidebarTests {
   }
 
   @Test
+  func roomSoundtrackSetPersistsWithoutOpeningSettings() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let roomID = try #require(store.state.roomID)
+    let soundtrack = RoomSoundtrack(
+      id: "song.11",
+      title: "Montezuma",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/montezuma/11")!
+    )
+    await store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: soundtrack))
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+
+    #expect(store.state.soundtrack == soundtrack)
+    #expect(store.state.outline.first?.soundtrack == soundtrack)
+    #expect(store.state.roomSettings == nil)
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.soundtrack == soundtrack)
+
+    await store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: nil))
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+    #expect(store.state.soundtrack == nil)
+  }
+
+  @Test
   func pinningARoomPersistsAndSortsTheOutline() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off

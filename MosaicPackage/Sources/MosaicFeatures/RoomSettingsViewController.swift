@@ -12,22 +12,27 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   private let nameLabel = NSTextField(labelWithString: "Name")
   private let directoryLabel = NSTextField(labelWithString: "Directory")
   private let soundtrackLabel = NSTextField(labelWithString: "Soundtrack")
-  private let artworkView = NSImageView(frame: .zero)
+  private let artworkPoster = SoundtrackPosterView(frame: .zero)
   private let soundtrackValue = NSTextField(labelWithString: "")
   private let clearButton = MosaicButton(title: "Clear", style: .secondary)
   private var searchBelowLabel: NSLayoutConstraint?
   private var searchBelowArtwork: NSLayoutConstraint?
   private var artworkTask: Task<Void, Never>?
+  private let browseControl = MosaicSegmentedControl(frame: .zero)
   private let searchField = MosaicTextField(frame: .zero)
   private let statusLabel = NSTextField(wrappingLabelWithString: "")
   private let scrollView = NSScrollView()
   private let table = NSTableView()
 
   private var draft: RoomSoundtrack?
-  private var songs: [CatalogSongHit] = []
+  private var picks: [SoundtrackPick] = []
+  private var browseSection: SoundtrackBrowse = .albums
+  private var browseMemory = SoundtrackBrowseSession()
+  private var isLoadingPage = false
   private var searchTask: Task<Void, Never>?
+  private var artworkByURL: [URL: NSImage] = [:]
+  private var artworkLoads: [URL: Task<Void, Never>] = [:]
   private let catalog: MusicCatalogClient
-  private let onDraftChange: (RoomSoundtrack?) -> Void
   private let onSubmit: (_ name: String, _ directoryPath: String?, _ soundtrack: RoomSoundtrack?)
     -> Void
   private let onCancelled: () -> Void
@@ -38,14 +43,12 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     directoryPath: String?,
     soundtrack: RoomSoundtrack?,
     catalog: MusicCatalogClient = .unavailable,
-    onDraftChange: @escaping (RoomSoundtrack?) -> Void = { _ in },
     onSubmit: @escaping (_ name: String, _ directoryPath: String?, _ soundtrack: RoomSoundtrack?)
       -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.draft = soundtrack
     self.catalog = catalog
-    self.onDraftChange = onDraftChange
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
@@ -110,15 +113,22 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     clearButton.theme = theme
     clearButton.translatesAutoresizingMaskIntoConstraints = false
 
-    artworkView.imageScaling = .scaleProportionallyUpOrDown
-    artworkView.wantsLayer = true
-    artworkView.layer?.cornerRadius = 6
-    artworkView.layer?.masksToBounds = true
-    artworkView.translatesAutoresizingMaskIntoConstraints = false
+    artworkPoster.cornerRadius = 6
+    artworkPoster.translatesAutoresizingMaskIntoConstraints = false
+    artworkPoster.onPlay = { [weak self] in self?.submit() }
 
     soundtrackValue.font = .systemFont(ofSize: 13)
     soundtrackValue.lineBreakMode = .byTruncatingTail
     soundtrackValue.translatesAutoresizingMaskIntoConstraints = false
+
+    browseControl.items = SoundtrackBrowse.allCases.enumerated().map { index, section in
+      MosaicSegmentItem(title: section.title, tag: index)
+    }
+    browseControl.selectedTag = SoundtrackBrowse.allCases.firstIndex(of: browseSection) ?? 0
+    browseControl.onSelectionChange = { [weak self] tag in
+      self?.selectBrowse(tag)
+    }
+    browseControl.translatesAutoresizingMaskIntoConstraints = false
 
     statusLabel.font = .systemFont(ofSize: 12, weight: .regular)
     statusLabel.maximumNumberOfLines = 3
@@ -131,7 +141,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     table.headerView = nil
     table.dataSource = self
     table.delegate = self
-    table.rowHeight = 28
+    table.rowHeight = 44
     table.allowsEmptySelection = true
     table.allowsMultipleSelection = false
     table.style = .plain
@@ -143,7 +153,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     scrollView.borderType = .noBorder
     scrollView.drawsBackground = false
     scrollView.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.heightAnchor.constraint(equalToConstant: 148).isActive = true
+    scrollView.heightAnchor.constraint(equalToConstant: 196).isActive = true
 
     contentView.addSubview(nameLabel)
     contentView.addSubview(nameField)
@@ -151,9 +161,10 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     contentView.addSubview(directoryField)
     contentView.addSubview(browseButton)
     contentView.addSubview(soundtrackLabel)
-    contentView.addSubview(artworkView)
+    contentView.addSubview(artworkPoster)
     contentView.addSubview(soundtrackValue)
     contentView.addSubview(clearButton)
+    contentView.addSubview(browseControl)
     contentView.addSubview(searchField)
     contentView.addSubview(statusLabel)
     contentView.addSubview(scrollView)
@@ -182,23 +193,27 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
       soundtrackLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       soundtrackLabel.topAnchor.constraint(equalTo: directoryField.bottomAnchor, constant: 16),
 
-      artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      artworkView.topAnchor.constraint(equalTo: soundtrackLabel.bottomAnchor, constant: 8),
-      artworkView.widthAnchor.constraint(equalToConstant: 48),
-      artworkView.heightAnchor.constraint(equalToConstant: 48),
+      artworkPoster.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      artworkPoster.topAnchor.constraint(equalTo: soundtrackLabel.bottomAnchor, constant: 8),
+      artworkPoster.widthAnchor.constraint(equalToConstant: 48),
+      artworkPoster.heightAnchor.constraint(equalToConstant: 48),
 
-      soundtrackValue.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 10),
-      soundtrackValue.centerYAnchor.constraint(equalTo: artworkView.centerYAnchor),
+      soundtrackValue.leadingAnchor.constraint(equalTo: artworkPoster.trailingAnchor, constant: 10),
+      soundtrackValue.centerYAnchor.constraint(equalTo: artworkPoster.centerYAnchor),
       soundtrackValue.trailingAnchor.constraint(
         equalTo: clearButton.leadingAnchor,
         constant: -8
       ),
 
       clearButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      clearButton.centerYAnchor.constraint(equalTo: artworkView.centerYAnchor),
+      clearButton.centerYAnchor.constraint(equalTo: artworkPoster.centerYAnchor),
+
+      browseControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      browseControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
 
       searchField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       searchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      searchField.topAnchor.constraint(equalTo: browseControl.bottomAnchor, constant: 8),
 
       statusLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       statusLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -210,12 +225,12 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
       scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
     ])
 
-    searchBelowLabel = searchField.topAnchor.constraint(
+    searchBelowLabel = browseControl.topAnchor.constraint(
       equalTo: soundtrackLabel.bottomAnchor,
       constant: 8
     )
-    searchBelowArtwork = searchField.topAnchor.constraint(
-      equalTo: artworkView.bottomAnchor,
+    searchBelowArtwork = browseControl.topAnchor.constraint(
+      equalTo: artworkPoster.bottomAnchor,
       constant: 10
     )
 
@@ -236,6 +251,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     nameField.theme = theme
     directoryField.theme = theme
     searchField.theme = theme
+    browseControl.theme = theme
     browseButton.theme = theme
     clearButton.theme = theme
     refreshSoundtrack()
@@ -253,11 +269,11 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
 
   private func refreshSoundtrack() {
     let bound = draft != nil
-    artworkView.isHidden = !bound
+    artworkPoster.isHidden = !bound
     soundtrackValue.isHidden = !bound
     clearButton.isHidden = !bound
     if let draft {
-      soundtrackValue.stringValue = draft.displayName
+      soundtrackValue.stringValue = "\(draft.kindLabel)  ·  \(draft.displayName)"
       soundtrackValue.textColor = theme.colors.text
     }
     searchBelowArtwork?.isActive = false
@@ -272,7 +288,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
 
   private func loadArtwork(_ url: URL?) {
     artworkTask?.cancel()
-    artworkView.image = nil
+    artworkPoster.setArtwork(nil, placeholderTint: theme.colors.grayText)
     guard let url else { return }
     artworkTask = Task {
       let data: Data
@@ -282,7 +298,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
         return
       }
       guard !Task.isCancelled, let image = NSImage(data: data) else { return }
-      artworkView.image = image
+      artworkPoster.setArtwork(image)
     }
   }
 
@@ -294,7 +310,6 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     guard draft != next else { return }
     draft = next
     refreshSoundtrack()
-    onDraftChange(next)
   }
 
   private func clearSoundtrack() {
@@ -306,7 +321,8 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     let status = await catalog.requestAuthorization()
     switch status {
     case .authorized:
-      setStatus("Search the catalog, then pick a song.")
+      setStatus(browseSection.loadedStatus)
+      await loadBrowse()
     case .denied:
       setStatus(
         "Denied. Enable Media & Apple Music for Mosaic in System Settings › Privacy & Security."
@@ -320,31 +336,167 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
         "Open the Music app, sign in to Apple Music, and accept the latest privacy policy."
       )
     case .unavailable:
-      setStatus("Apple Music catalog search is unavailable.")
+      setStatus("Apple Music is unavailable.")
     }
+  }
+
+  private var isSearching: Bool {
+    !searchField.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private func search(_ raw: String) {
     let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     searchTask?.cancel()
-    guard !term.isEmpty else { return }
+    guard !term.isEmpty else {
+      showCachedOrLoad(browseSection)
+      return
+    }
     setStatus("Searching “\(term)”…")
     searchTask = Task {
       do {
-        let results = try await catalog.searchSongs(term)
-        guard !Task.isCancelled else { return }
-        songs = results
+        let results = try await catalog.search(term)
+        guard !Task.isCancelled, isSearching else { return }
+        picks = Self.filter(results, to: self.browseSection)
         table.reloadData()
-        if songs.isEmpty {
-          setStatus("No songs for “\(term)”.")
+        if picks.isEmpty {
+          setStatus("Nothing for “\(term)” in \(self.browseSection.title).")
         } else {
-          setStatus("\(songs.count) songs. Click one to bind it.")
+          setStatus("\(picks.count) results. Select one, then Save.")
         }
       } catch {
-        guard !Task.isCancelled else { return }
-        songs = []
+        guard !Task.isCancelled, isSearching else { return }
+        picks = []
         table.reloadData()
         setStatus("Search failed: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func selectBrowse(_ tag: Int) {
+    let sections = SoundtrackBrowse.allCases
+    guard sections.indices.contains(tag), sections[tag] != browseSection else { return }
+    browseSection = sections[tag]
+    searchField.text = ""
+    showCachedOrLoad(browseSection)
+  }
+
+  private func showCachedOrLoad(_ section: SoundtrackBrowse) {
+    if browseMemory.hasLoaded(section) {
+      applyCached(section)
+      return
+    }
+    Task { await self.loadBrowse() }
+  }
+
+  private func applyCached(_ section: SoundtrackBrowse) {
+    table.deselectAll(nil)
+    picks = browseMemory.items(for: section)
+    table.reloadData()
+    presentBrowseStatus(section)
+  }
+
+  private func presentBrowseStatus(_ section: SoundtrackBrowse) {
+    if picks.isEmpty {
+      setStatus(section.emptyStatus)
+    } else {
+      setStatus(section.loadedStatus)
+    }
+  }
+
+  private func loadBrowse() async {
+    searchTask?.cancel()
+    let section = browseSection
+    if browseMemory.hasLoaded(section) {
+      applyCached(section)
+      return
+    }
+    setStatus("Loading \(section.title.lowercased())…")
+    searchTask = Task {
+      do {
+        let page = try await catalog.browse(section, nil)
+        guard !Task.isCancelled, browseSection == section, !isSearching else { return }
+        browseMemory.apply(page, to: section)
+        table.deselectAll(nil)
+        picks = browseMemory.items(for: section)
+        table.reloadData()
+        presentBrowseStatus(section)
+        if picks.isEmpty, browseMemory.next(for: section) != nil {
+          await self.loadMore()
+        }
+      } catch {
+        guard !Task.isCancelled, browseSection == section, !isSearching else { return }
+        picks = []
+        table.reloadData()
+        setStatus("Could not load \(section.title.lowercased()): \(error.localizedDescription)")
+      }
+    }
+    await searchTask?.value
+  }
+
+  private func loadMoreIfNeeded(revealing row: Int) {
+    guard !isSearching else { return }
+    guard browseMemory.next(for: browseSection) != nil else { return }
+    guard !isLoadingPage else { return }
+    let threshold = max(picks.count - 5, 0)
+    guard row >= threshold else { return }
+    Task { await self.loadMore() }
+  }
+
+  private func loadMore() async {
+    let section = browseSection
+    guard !isSearching, !isLoadingPage else { return }
+    guard let cursor = browseMemory.next(for: section) else { return }
+    isLoadingPage = true
+    setStatus("Loading more \(section.title.lowercased())…")
+    defer { isLoadingPage = false }
+    do {
+      let page = try await catalog.browse(section, cursor)
+      guard browseSection == section, !isSearching else { return }
+      if page.items.isEmpty {
+        browseMemory.finish(section)
+        presentBrowseStatus(section)
+        return
+      }
+      let previousCount = browseMemory.items(for: section).count
+      browseMemory.apply(page, to: section)
+      let merged = browseMemory.items(for: section)
+      if merged.count == previousCount {
+        browseMemory.finish(section)
+      }
+      picks = merged
+      if merged.count > previousCount {
+        table.beginUpdates()
+        table.insertRows(
+          at: IndexSet(integersIn: previousCount..<merged.count),
+          withAnimation: .effectFade
+        )
+        table.endUpdates()
+      } else {
+        table.reloadData()
+      }
+      presentBrowseStatus(section)
+    } catch {
+      guard browseSection == section, !isSearching else { return }
+      if picks.isEmpty {
+        setStatus("Could not load \(section.title.lowercased()): \(error.localizedDescription)")
+      } else {
+        setStatus(
+          "Could not load more \(section.title.lowercased()): \(error.localizedDescription)"
+        )
+      }
+    }
+  }
+
+  private static func filter(_ picks: [SoundtrackPick], to section: SoundtrackBrowse)
+    -> [SoundtrackPick]
+  {
+    picks.filter { pick in
+      switch section {
+      case .albums: pick.kind == .album
+      case .songs: pick.kind == .song
+      case .mix:
+        pick.kind == .playlist
+          && MusicCatalogClient.isMix(name: pick.title)
       }
     }
   }
@@ -355,22 +507,51 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   }
 
   private func applySelection(_ row: Int) {
-    guard songs.indices.contains(row) else { return }
-    let hit = songs[row]
+    guard picks.indices.contains(row) else { return }
+    resolve(picks[row], thenSave: false)
+  }
+
+  private func playAndSave(_ pick: SoundtrackPick) {
+    resolve(pick, thenSave: true)
+  }
+
+  private func resolve(_ pick: SoundtrackPick, thenSave: Bool) {
     Task {
       do {
-        let resolved = try await catalog.resolve(hit)
+        if thenSave {
+          setStatus("Saving “\(pick.displayName)”…")
+        }
+        let soundtrack = try await catalog.resolvePick(pick)
         guard !Task.isCancelled else { return }
-        if let soundtrack = resolved.soundtrack() {
-          applyDraft(soundtrack)
-          setStatus("Bound “\(soundtrack.displayName)”. Save to keep it.")
-        } else {
-          setStatus("That catalog song has no Music URL.")
+        applyDraft(soundtrack)
+        if thenSave {
+          submit()
+          return
+        }
+        switch soundtrack.kind {
+        case .album:
+          setStatus("Selected album “\(soundtrack.displayName)”. Save to play it in order.")
+        case .playlist:
+          setStatus("Selected playlist “\(soundtrack.displayName)”. Save to play it.")
+        case .song:
+          setStatus("Selected “\(soundtrack.displayName)”. Save to play it.")
         }
       } catch {
-        setStatus("Could not resolve that song: \(error.localizedDescription)")
+        setStatus(Self.resolveFailureMessage(for: pick, error: error))
       }
     }
+  }
+
+  private static func resolveFailureMessage(for pick: SoundtrackPick, error: Error) -> String {
+    if let catalogError = error as? MusicCatalogClientError {
+      switch catalogError {
+      case .noPlayableItem:
+        return "“\(pick.title)” has no Music URL. Stations and radio cannot be a soundtrack."
+      case .notFound:
+        return "Could not find “\(pick.title)” in Apple Music."
+      }
+    }
+    return "Could not resolve that item: \(error.localizedDescription)"
   }
 
   private func browse() {
@@ -402,38 +583,241 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   }
 
   public func numberOfRows(in tableView: NSTableView) -> Int {
-    songs.count
+    picks.count
   }
 
   public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int)
     -> NSView?
   {
-    let id = NSUserInterfaceItemIdentifier("songCell")
+    let id = NSUserInterfaceItemIdentifier("soundtrackPickCell")
     let cell =
-      tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? {
-        let cell = NSTableCellView()
+      tableView.makeView(withIdentifier: id, owner: nil) as? SoundtrackPickCell ?? {
+        let cell = SoundtrackPickCell()
         cell.identifier = id
-        let label = NSTextField(labelWithString: "")
-        label.lineBreakMode = .byTruncatingTail
-        label.font = .systemFont(ofSize: 13)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(label)
-        cell.textField = label
-        NSLayoutConstraint.activate([
-          label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-          label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
-          label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-        ])
         return cell
       }()
-    cell.textField?.stringValue = songs[row].displayName
-    cell.textField?.textColor = theme.colors.text
+    let pick = picks[row]
+    cell.apply(pick: pick, theme: theme)
+    cell.onPlay = { [weak self] in self?.playAndSave(pick) }
+    loadRowArtwork(pick.artworkURL, into: cell)
+    loadMoreIfNeeded(revealing: row)
     return cell
+  }
+
+  private func loadRowArtwork(_ url: URL?, into cell: SoundtrackPickCell) {
+    cell.artworkURL = url
+    if let url, let cached = artworkByURL[url] {
+      cell.setArtwork(cached)
+      return
+    }
+    cell.setArtwork(nil)
+    guard let url else { return }
+    if artworkLoads[url] == nil {
+      artworkLoads[url] = Task { [weak self] in
+        let data: Data
+        do {
+          (data, _) = try await URLSession.shared.data(from: url)
+        } catch {
+          return
+        }
+        guard !Task.isCancelled, let image = NSImage(data: data) else { return }
+        self?.artworkByURL[url] = image
+        self?.table.visibleCells(matching: url).forEach { $0.setArtwork(image) }
+      }
+    }
   }
 
   public func tableViewSelectionDidChange(_ notification: Notification) {
     let row = table.selectedRow
     guard row >= 0 else { return }
     applySelection(row)
+  }
+}
+
+@MainActor
+private final class SoundtrackPosterView: NSView {
+  var onPlay: (() -> Void)?
+  var cornerRadius: CGFloat = 4 {
+    didSet { layer?.cornerRadius = cornerRadius }
+  }
+
+  private let artworkView = NSImageView(frame: .zero)
+  private let dimView = NSView(frame: .zero)
+  private let playView = NSImageView(frame: .zero)
+  private var isHovered = false
+  private var isPressed = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    layer?.cornerRadius = cornerRadius
+
+    artworkView.imageScaling = .scaleProportionallyUpOrDown
+    artworkView.translatesAutoresizingMaskIntoConstraints = false
+
+    dimView.wantsLayer = true
+    dimView.translatesAutoresizingMaskIntoConstraints = false
+    dimView.isHidden = true
+
+    playView.imageScaling = .scaleProportionallyUpOrDown
+    playView.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+    playView.contentTintColor = .white
+    playView.translatesAutoresizingMaskIntoConstraints = false
+    playView.isHidden = true
+
+    addSubview(artworkView)
+    addSubview(dimView)
+    addSubview(playView)
+    NSLayoutConstraint.activate([
+      artworkView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      artworkView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      artworkView.topAnchor.constraint(equalTo: topAnchor),
+      artworkView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+      dimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      dimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      dimView.topAnchor.constraint(equalTo: topAnchor),
+      dimView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+      playView.centerXAnchor.constraint(equalTo: centerXAnchor, constant: 1),
+      playView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      playView.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.42),
+      playView.heightAnchor.constraint(equalTo: playView.widthAnchor),
+    ])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Play and save soundtrack")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func setArtwork(_ image: NSImage?, placeholderTint: NSColor? = nil) {
+    if let image {
+      artworkView.contentTintColor = nil
+      artworkView.image = image
+    } else {
+      artworkView.contentTintColor = placeholderTint
+      artworkView.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)
+    }
+  }
+
+  private func refreshOverlay() {
+    dimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(isPressed ? 0.52 : 0.4)
+      .cgColor
+    dimView.isHidden = !isHovered
+    playView.isHidden = !isHovered
+    layer?.opacity = isPressed ? 0.92 : 1
+  }
+
+  override func resetCursorRects() {
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refreshOverlay()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    isPressed = false
+    refreshOverlay()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    isPressed = true
+    refreshOverlay()
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    refreshOverlay()
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      onPlay?()
+    }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    bounds.contains(point) ? self : nil
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+private final class SoundtrackPickCell: NSTableCellView {
+  private let artworkPoster = SoundtrackPosterView(frame: .zero)
+  private let titleField = NSTextField(labelWithString: "")
+  var artworkURL: URL?
+  var onPlay: (() -> Void)? {
+    didSet { artworkPoster.onPlay = onPlay }
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    artworkPoster.cornerRadius = 4
+    artworkPoster.translatesAutoresizingMaskIntoConstraints = false
+
+    titleField.lineBreakMode = .byTruncatingTail
+    titleField.font = .systemFont(ofSize: 13)
+    titleField.translatesAutoresizingMaskIntoConstraints = false
+    textField = titleField
+
+    addSubview(artworkPoster)
+    addSubview(titleField)
+    NSLayoutConstraint.activate([
+      artworkPoster.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+      artworkPoster.centerYAnchor.constraint(equalTo: centerYAnchor),
+      artworkPoster.widthAnchor.constraint(equalToConstant: 32),
+      artworkPoster.heightAnchor.constraint(equalToConstant: 32),
+
+      titleField.leadingAnchor.constraint(equalTo: artworkPoster.trailingAnchor, constant: 8),
+      titleField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(pick: SoundtrackPick, theme: MosaicTheme) {
+    titleField.stringValue = pick.displayName
+    titleField.textColor = theme.colors.text
+    artworkPoster.setArtwork(nil, placeholderTint: theme.colors.grayText)
+  }
+
+  func setArtwork(_ image: NSImage?) {
+    artworkPoster.setArtwork(image)
+  }
+}
+
+extension NSTableView {
+  fileprivate func visibleCells(matching url: URL) -> [SoundtrackPickCell] {
+    guard let range = Range(rows(in: visibleRect)) else { return [] }
+    return range.compactMap { row in
+      guard let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? SoundtrackPickCell,
+        cell.artworkURL == url
+      else { return nil }
+      return cell
+    }
   }
 }

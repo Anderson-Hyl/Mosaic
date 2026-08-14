@@ -563,6 +563,7 @@ public struct AppFeature {
       name: String, directoryPath: String?, soundtrack: RoomSoundtrack?
     )
     case roomSettingsCancelled
+    case roomSoundtrackSet(roomID: UUID, soundtrack: RoomSoundtrack?)
     case roomPinChanged(roomID: UUID, tint: WorkspaceAccent?)
     /// Sidebar "Close Room": opens the confirmation sheet.
     case closeRoomTapped(roomID: UUID)
@@ -1623,6 +1624,41 @@ public struct AppFeature {
               roomID: roomID,
               name: name,
               directoryPath: directoryPath,
+              soundtrack: .set(soundtrack)
+            )
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+        }
+
+      case let .roomSoundtrackSet(roomID, soundtrack):
+        let name: String
+        let directory: String?
+        if state.roomID == roomID {
+          name =
+            state.roomName
+            ?? state.outline.first { $0.id == roomID }?.name
+            ?? ""
+          directory =
+            state.roomDirectory
+            ?? state.outline.first { $0.id == roomID }?.directoryPath
+          state.soundtrack = soundtrack
+        } else if let room = state.outline.first(where: { $0.id == roomID }) {
+          name = room.name
+          directory = room.directoryPath
+        } else {
+          return .none
+        }
+        if let index = state.outline.firstIndex(where: { $0.id == roomID }) {
+          state.outline[index].soundtrack = soundtrack
+        }
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.updateRoom(
+              roomID: roomID,
+              name: name,
+              directoryPath: directory,
               soundtrack: .set(soundtrack)
             )
           }
