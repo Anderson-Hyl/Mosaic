@@ -36,6 +36,15 @@ locking Mosaic with Touch ID, also read:
 
 10. `Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md`
 
+When working on **room soundtrack**, MusicKit, or a canvas song poster,
+also read:
+
+11. `Documentation/Mosaic · Handoff · Room Soundtrack.md`
+
+Do not add a music tile kind, and do not retry `ApplicationMusicPlayer`
+on this Mac without new evidence. Playback is Music.app (catalog URL +
+one space). Soundtrack is a Room property.
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public
