@@ -129,6 +129,8 @@ final class GitNodeView: NSView {
     outline.indentationPerLevel = 10
     outline.autoresizesOutlineColumn = false
     outline.selectionHighlightStyle = .regular
+    outline.style = .plain
+    outline.indentationMarkerFollowsCell = false
     outline.backgroundColor = .clear
     outline.floatsGroupRows = false
     outline.dataSource = self
@@ -305,6 +307,13 @@ final class GitNodeView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func detachOutline() {
+    outline.dataSource = nil
+    outline.delegate = nil
+    outline.removeFromSuperview()
+    outlineScroll.removeFromSuperview()
   }
 
   override var isFlipped: Bool { true }
@@ -520,10 +529,13 @@ final class GitNodeView: NSView {
     if fingerprint != listFingerprint {
       listFingerprint = fingerprint
       listRoots = makeListRoots()
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
       outline.reloadData()
       for root in listRoots {
         outline.expandItem(root)
       }
+      CATransaction.commit()
     }
     restoreSelection()
   }
@@ -764,6 +776,10 @@ extension GitNodeView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
   func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
     (item as? GitListNode)?.kind != .group
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+    false
   }
 
   func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {

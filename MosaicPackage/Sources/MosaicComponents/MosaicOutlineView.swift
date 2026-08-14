@@ -103,6 +103,9 @@ public final class MosaicOutlineView: NSView {
     outlineView.indentationPerLevel = 14
     outlineView.floatsGroupRows = false
     outlineView.selectionHighlightStyle = .regular
+    outlineView.style = .plain
+    outlineView.indentationMarkerFollowsCell = false
+    outlineView.intercellSpacing = NSSize(width: 0, height: 2)
     outlineView.backgroundColor = .clear
     outlineView.gridStyleMask = []
     outlineView.autoresizesOutlineColumn = false
@@ -238,6 +241,11 @@ extension MosaicOutlineView: NSOutlineViewDataSource {
 // MARK: - Delegate
 
 extension MosaicOutlineView: NSOutlineViewDelegate {
+  public func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool {
+    guard let id = item as? String, let model = self.item(for: id) else { return false }
+    return !model.children.isEmpty
+  }
+
   public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
     guard let id = item as? String, let model = self.item(for: id) else { return nil }
     let identifier = NSUserInterfaceItemIdentifier("MosaicOutlineRow")
@@ -291,12 +299,20 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
 private final class SidebarOutlineView: NSOutlineView {
   var onContextMenu: ((Int?, NSEvent) -> Void)?
 
+  override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+    var frame = super.frameOfCell(atColumn: column, row: row)
+    let indent = indentationPerLevel * CGFloat(level(forRow: row))
+    frame.origin.x = indent
+    frame.size.width = max(0, bounds.width - indent)
+    return frame
+  }
+
   override func frameOfOutlineCell(atRow row: Int) -> NSRect {
     guard
       let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? MosaicOutlineRowView,
       let slot = cell.disclosureSlotFrame(in: self)
     else {
-      return super.frameOfOutlineCell(atRow: row)
+      return .zero
     }
     return slot
   }
