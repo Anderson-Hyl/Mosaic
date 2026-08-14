@@ -72,8 +72,8 @@ enum MosaicApplication {
     mainMenu.addItem(fileItem)
 
     let editMenu = NSMenu(title: "Edit")
-    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+		editMenu.addItem(withTitle: "Undo", action: #selector(MosaicRootViewController.undo(_:)), keyEquivalent: "z")
+		editMenu.addItem(withTitle: "Redo", action: #selector(MosaicRootViewController.redo(_:)), keyEquivalent: "Z")
     editMenu.addItem(.separator())
     editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
     editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")

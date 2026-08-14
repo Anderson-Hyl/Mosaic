@@ -292,7 +292,7 @@ public enum UIDriver {
 /// The minimum an `NSDraggingInfo` needs to be for a view's drop handlers.
 /// `@preconcurrency`: the protocol is not annotated, but every call here is
 /// made from the main actor, on the same event path AppKit uses.
-private final class DraggingInfo: NSObject, @preconcurrency @unchecked Sendable, NSDraggingInfo {
+private final class DraggingInfo: NSObject, @unchecked Sendable, NSDraggingInfo {
   private let board: NSPasteboard
   private let point: NSPoint
 

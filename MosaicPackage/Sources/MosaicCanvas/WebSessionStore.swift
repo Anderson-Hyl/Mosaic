@@ -422,7 +422,7 @@ public final class WebSessionStore: NSObject {
 
 /// `WKNavigationDelegate` callbacks arrive on the main thread; `@preconcurrency`
 /// accepts that rather than forcing the whole store nonisolated.
-extension WebSessionStore: @preconcurrency WKNavigationDelegate {
+extension WebSessionStore: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard let (_, session) = session(of: webView) else { return }
     session.status = .loading
@@ -497,7 +497,7 @@ extension WebSessionStore: @preconcurrency WKNavigationDelegate {
   }
 }
 
-extension WebSessionStore: @preconcurrency WKUIDelegate {
+extension WebSessionStore: WKUIDelegate {
   /// `target="_blank"` has nowhere to go on a canvas. Load it in the same tile
   /// rather than dropping the click on the floor.
   public func webView(
