@@ -536,6 +536,8 @@ public struct AppFeature {
       workspaceID: UUID?,
       title: String
     )
+    /// A browser page (or several) dropped on the canvas. One undo step.
+    case pagesDropped(addresses: [WebAddress], at: CanvasPoint)
     case webAddressSheetCancelled
     /// "Disconnect" in a window-stream tile's settings menu: forget the window
     /// and go back to offering the picker.
@@ -666,6 +668,7 @@ public struct AppFeature {
       .windowStreamUnbound,
       .webAddressSubmitted,
       .createBoundSurface,
+      .pagesDropped,
       // Agent edits are edits like any other; ⌘Z must step back over them.
       // Only the commands that mutate in place are listed: the ones that
       // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
@@ -1475,6 +1478,40 @@ public struct AppFeature {
         )
         state.canvas.selection = [id]
         state.canvas.focusedNodeID = id
+        return persistCanvasEffect(state: state)
+
+      case let .pagesDropped(addresses, at):
+        guard state.roomID != nil, !addresses.isEmpty else { return .none }
+        @Dependency(\.uuid) var uuid
+        var claimed: [CanvasRect] = []
+        var created: [CanvasNodeID] = []
+        for (index, address) in addresses.enumerated() {
+          var id = CanvasNodeID(rawValue: uuid())
+          while state.canvas.nodes[id: id] != nil {
+            id = CanvasNodeID(rawValue: uuid())
+          }
+          let cascade = Double(index) * CanvasFeature.multiDropCascade
+          let frame = CanvasFeature.placementFrame(
+            size: defaultSize(for: .web),
+            center: CanvasPoint(x: at.x + cascade, y: at.y + cascade),
+            nodes: state.canvas.nodes,
+            workspaces: state.canvas.workspaces,
+            alsoOccupied: claimed
+          )
+          claimed.append(frame)
+          created.append(id)
+          state.canvas.nodes.append(
+            CanvasNode(
+              id: id,
+              kind: .web,
+              title: address.displayName,
+              frame: frame,
+              content: address.contentValue
+            )
+          )
+        }
+        state.canvas.selection = Set(created)
+        state.canvas.focusedNodeID = created.last
         return persistCanvasEffect(state: state)
 
       case let .windowPickerSubmitted(nodeID, binding):

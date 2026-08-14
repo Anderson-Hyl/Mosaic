@@ -2,8 +2,8 @@
 
 > **Session 2026-08-14.** Owner considered a MusicKit tile, then rejected
 > enumerating surfaces. The product move is **binding**, not a new kind.
-> Design is written. **PR 1 (human one-shot create) ships in this line.**
-> PR 2 (agent parity) is next.
+> Design is written. **PR 1 (human one-shot create), PR 2 (agent parity),
+> and the URL drop follow-up ship in this line.**
 
 **Branch:** `main`  
 **Read in order when resuming:** `Agents.md` →
@@ -92,28 +92,32 @@ Related `AppFeatureTests` / `AgentToolTests` / `UndoTests` still pass.
 `storedContent` still accepts a web URL (`prReview` depends on it). No schema
 change. No **Change page…** / **Unbind page**. No Bind submenu.
 
+### PR 2 — agent one-shot
+
+Optional `url` / `window_id` on `mosaic_create_tile` → same
+validate → `createBoundSurface` → bind-if-exists order. New
+`mosaic_set_web_address`. `read_canvas` reports `web.homepage` (stored, not
+live). Unbound create still works. `mosaic_bind_window` kept.
+
+Tests: `AgentToolTests` (one-shot web/window, illegal url, wrong kind, create
+failure does not bind, set address, `read_canvas.homepage`).
+
+### URL drop
+
+http(s) from a browser (or as text that already has a scheme) lands as a
+bound web tile at the pointer. Files still win when the pasteboard also
+has a droppable file. Bare hosts (`example.com`) stay a sheet, not a
+drop. Several URLs cascade and undo as one step (`pagesDropped`).
+
+Tests: `ImageDropTests` (classify + land under pointer), `BoundSurfaceTests`
+(homepage, cascade, undo, no room).
+
 ---
 
-## Next on this line — PR 2
+## Next on this line
 
-**Title:** One-shot `mosaic_create_tile` bindings + `mosaic_set_web_address`
-
-Depends on PR 1 (`createBoundSurface` + create-then-bind). Spec is already in
-the design doc, section Agent / PR Plan.
-
-| Do | Do not |
-| --- | --- |
-| Add optional `url` (`kind=web`) and `window_id` (`kind=windowStream`) to `mosaic_create_tile` | Invent `mosaic_bind_surface` |
-| Same order: validate → `createBoundSurface` → `windowRuntime.bind` only if `nodes[id]` exists | Bind then create; mint binding JSON without a live `CGWindowID` |
-| New small `mosaic_set_web_address` (symmetric to `mosaic_bind_window`) | Loosen `mosaic_update_tile` to take any `content` |
-| `read_canvas.web.homepage` = stored URL, not the live navigation | Teach agents to stuff URLs into `content` |
-| Keep unbound `mosaic_create_tile` (omit `url` / `window_id`) | Route `prReview` / `storedContent` through the sheet |
-
-Keep `mosaic_bind_window` / `mosaic_unbind_window` / `mosaic_list_windows`.
-
-After PR 2: optional cheap follow-up — drop an http(s) URL from the browser
-onto the canvas (today `CanvasFileDrop` only classifies files). Not required
-for agent parity.
+This line is done. Optional later: Change page… / Unbind page on the web
+gear (PR 1 deliberately left those off).
 
 ---
 
@@ -146,6 +150,8 @@ xcodegen generate
 # Mosaic scheme, Debug — separate bundle / Application Support from Release
 swift test --package-path MosaicPackage --filter BoundSurfaceTests
 swift test --package-path MosaicPackage --filter CanvasUndoSessionCloseTests
+swift test --package-path MosaicPackage --filter AgentToolTests
+swift test --package-path MosaicPackage --filter ImageDropTests
 ```
 
 Human path: Mosaic Debug → empty canvas → **Web…** / **Window…**.

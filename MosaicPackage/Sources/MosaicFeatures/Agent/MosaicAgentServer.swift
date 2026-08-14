@@ -28,7 +28,7 @@ public final class MosaicAgentServer {
   /// through the real canvas path (async, stepped over multiple main-loop
   /// turns). Arguments: frame, duration seconds, drag step count.
   /// Nil outside the live app (or when the canvas is not mounted).
-  /// Not part of the 24 normal semantic tools.
+  /// Not part of the 31 normal semantic tools.
   public var demoCommandDragWorkspace:
     (@MainActor (CanvasRect, TimeInterval, Int) async -> Bool)?
 
@@ -81,10 +81,10 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **30** normal semantic tools (21 structure/presentation
-  /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime). DEBUG-only
-  /// demo hooks, when compiled in, are extra and must not be counted as part of
-  /// that contract.
+  /// Canonical count: **31** normal semantic tools (21 structure/presentation
+  /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime + 1 web
+  /// address). DEBUG-only demo hooks, when compiled in, are extra and must not
+  /// be counted as part of that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
       // Read
@@ -126,6 +126,7 @@ public final class MosaicAgentServer {
       bindWindowTool(),
       focusWindowSourceTool(),
       unbindWindowTool(),
+      setWebAddressTool(),
     ]
     #if DEBUG
       tools.append(contentsOf: [
@@ -195,7 +196,8 @@ public final class MosaicAgentServer {
         and layouts, every tile with its geometry, content, camera shortcut \
         and the workspace containing it (tiles outside every region are \
         free), and `presentation` — what the user is looking at right now. A \
-        windowStream tile also reports the window it is showing.
+        windowStream tile also reports the window it is showing. A web tile \
+        reports its stored homepage, not the page currently on screen.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
     ) { @MainActor [store, windowRuntime] _ in
@@ -280,6 +282,14 @@ public final class MosaicAgentServer {
                   "frame_count": .number(Double(stats.frameCount)),
                   "width": .number(Double(stats.width)),
                   "height": .number(Double(stats.height)),
+                ])
+              }
+              if node.kind == .web {
+                let address = WebAddress(content: node.content)
+                tile["web"] = .object([
+                  "bound": .bool(address != nil),
+                  "homepage": address.map { .string($0.contentValue) } ?? .null,
+                  "host": address.map { .string($0.displayName) } ?? .null,
                 ])
               }
               return .object(tile)
@@ -853,10 +863,12 @@ public final class MosaicAgentServer {
         Create a tile on the loaded room's canvas. With workspace_id it is \
         placed inside that workspace (snapping to its layout); without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
-        shell in the folder of whatever contains it; only a note carries \
-        content. An agent tile is a terminal that enters an agent CLI — pass \
-        `agent` to say which, or it is just a shell. A windowStream tile \
-        arrives empty — point it at a window with mosaic_bind_window.
+        shell in the folder of whatever contains it. Notes and stickies take \
+        `content`; a web tile takes `url`; a windowStream tile takes \
+        `window_id` from mosaic_list_windows. Omit those and the tile arrives \
+        empty — bind a window later with mosaic_bind_window, or set a page \
+        with mosaic_set_web_address. An agent tile is a terminal that enters \
+        an agent CLI — pass `agent` to say which, or it is just a shell.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -865,7 +877,15 @@ public final class MosaicAgentServer {
             values: CanvasNodeKind.allCases.map(\.rawValue)
           ),
           "title": stringProperty("Title shown in the tile's title bar; defaults per kind."),
-          "content": stringProperty("Plain-text body. Notes only; ignored for other kinds."),
+          "content": stringProperty("Plain-text body. Notes and stickies only."),
+          "url": stringProperty(
+            "Homepage for a web tile. https is assumed when the scheme is omitted."
+          ),
+          "window_id": integerProperty(
+            "Window to show, from mosaic_list_windows. windowStream only.",
+            minimum: 1,
+            maximum: Int(UInt32.max)
+          ),
           "agent": enumProperty(
             "Which agent CLI an agent tile enters. Agent tiles only.",
             values: AgentTool.allCases.map(\.rawValue)
@@ -876,7 +896,7 @@ public final class MosaicAgentServer {
         ],
         required: ["kind"]
       )
-    ) { @MainActor [store] arguments in
+    ) { @MainActor [self] arguments in
       let kind = try parseCase(
         CanvasNodeKind.self,
         try requireArgument(arguments["kind"], field: "kind"),
@@ -886,6 +906,19 @@ public final class MosaicAgentServer {
       let agent = try arguments["agent"].map { try parseCase(AgentTool.self, $0, field: "agent") }
       if agent != nil, kind != .agent {
         throw MCPToolFailure("agent applies to an agent tile; this one is a \(kind.rawValue).")
+      }
+      let hasURL = arguments["url"] != nil
+      let hasWindowID = arguments["window_id"] != nil
+      if hasURL, hasWindowID {
+        throw MCPToolFailure("Pass url or window_id, not both.")
+      }
+      if hasURL, kind != .web {
+        throw MCPToolFailure("url applies to a web tile; this one is a \(kind.rawValue).")
+      }
+      if hasWindowID, kind != .windowStream {
+        throw MCPToolFailure(
+          "window_id applies to a windowStream tile; this one is a \(kind.rawValue)."
+        )
       }
       // An agent tile's tool lives in the same text column a note's body does,
       // which is storage, not contract: callers name it with `agent`.
@@ -902,6 +935,16 @@ public final class MosaicAgentServer {
         }
         workspaceID = parsed
       }
+
+      if hasURL || hasWindowID {
+        return try await createBoundTile(
+          kind: kind,
+          title: title,
+          workspaceID: workspaceID,
+          arguments: arguments
+        )
+      }
+
       guard store.state.roomID != nil else {
         throw MCPToolFailure("No room is loaded yet; try again shortly.")
       }
@@ -929,6 +972,62 @@ public final class MosaicAgentServer {
         "workspace_id": workspaceID.map { .string($0.uuidString) } ?? .null,
       ])
     }
+  }
+
+  private func createBoundTile(
+    kind: CanvasNodeKind,
+    title: String,
+    workspaceID: UUID?,
+    arguments: JSONValue
+  ) async throws -> JSONValue {
+    let surface: BoundSurface
+    var windowSource: WindowStreamSource?
+    switch kind {
+    case .windowStream:
+      let source = try await resolveWindowSource(from: arguments)
+      windowSource = source
+      surface = .window(source.binding)
+    case .web:
+      surface = .web(try parseWebAddress(arguments["url"]))
+    default:
+      throw MCPToolFailure("url and window_id apply only to web and windowStream tiles.")
+    }
+
+    let id = CanvasNodeID(rawValue: UUID())
+    store.send(
+      .createBoundSurface(
+        id: id,
+        surface: surface,
+        at: nil,
+        workspaceID: workspaceID,
+        title: title
+      )
+    )
+    guard let node = store.state.canvas.nodes[id: id] else {
+      throw MCPToolFailure("The tile could not be created.")
+    }
+    if let windowSource {
+      windowRuntime.bind(id, windowSource)
+    }
+
+    var payload: [String: JSONValue] = [
+      "tile_id": .string(id.rawValue.uuidString),
+      "kind": .string(node.kind.rawValue),
+      "title": .string(node.title),
+      "frame": frameJSON(node.frame),
+      "workspace_id": workspaceID.map { .string($0.uuidString) } ?? .null,
+    ]
+    switch surface {
+    case let .web(address):
+      payload["homepage"] = .string(address.contentValue)
+      payload["host"] = .string(address.displayName)
+    case .window:
+      payload["app"] = .string(windowSource?.applicationName ?? "")
+      payload["bundle_id"] = .string(windowSource?.bundleIdentifier ?? "")
+      payload["window_title"] = .string(windowSource?.windowTitle ?? "")
+      payload["status"] = .string(windowRuntime.status(id).agentDescription)
+    }
+    return .object(payload)
   }
 
   private func updateTileTool() -> MCPTool {
@@ -1534,19 +1633,8 @@ public final class MosaicAgentServer {
         permission has not been granted to Mosaic.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [windowRuntime] _ in
-      let sources: [WindowStreamSource]
-      do {
-        sources = try await windowRuntime.listSources()
-      } catch {
-        throw MCPToolFailure(
-          """
-          Could not list windows. Mosaic needs Screen Recording permission: \
-          enable it under Privacy & Security → Screen Recording, then quit and \
-          reopen Mosaic.
-          """
-        )
-      }
+    ) { @MainActor [self] _ in
+      let sources = try await listedWindowSources()
       return .object([
         "windows": .array(
           sources.map { source in
@@ -1586,7 +1674,7 @@ public final class MosaicAgentServer {
         ],
         required: ["tile_id", "window_id"]
       )
-    ) { @MainActor [store, windowRuntime] arguments in
+    ) { @MainActor [self] arguments in
       let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
       guard let node = store.state.canvas.nodes[id: id] else {
         throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
@@ -1597,27 +1685,7 @@ public final class MosaicAgentServer {
             + "tile can show a window."
         )
       }
-      let rawWindowID = try requireNumber(arguments["window_id"], field: "window_id")
-      let windowID = UInt32(max(0, rawWindowID))
-
-      let sources: [WindowStreamSource]
-      do {
-        sources = try await windowRuntime.listSources()
-      } catch {
-        throw MCPToolFailure(
-          """
-          Could not list windows. Mosaic needs Screen Recording permission: \
-          enable it under Privacy & Security → Screen Recording, then quit and \
-          reopen Mosaic.
-          """
-        )
-      }
-      guard let source = sources.first(where: { $0.id == windowID }) else {
-        throw MCPToolFailure(
-          "No open window with id \(windowID). Call mosaic_list_windows again — ids change as "
-            + "windows open and close."
-        )
-      }
+      let source = try await resolveWindowSource(from: arguments)
 
       // Opening the stream and recording the binding are two halves, the same
       // way the picker does it: the window id is a runtime handle and never
@@ -1703,6 +1771,70 @@ public final class MosaicAgentServer {
         "status": .string(windowRuntime.status(id).agentDescription),
       ])
     }
+  }
+
+  private func setWebAddressTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_set_web_address",
+      description: """
+        Point a web tile at a page. This rewrites the tile's homepage — the \
+        address it opens on — the way mosaic_bind_window points a \
+        windowStream tile at a window. Following a link on the page does not \
+        change it; this call does.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a web tile, from mosaic_read_canvas."),
+          "url": stringProperty("Homepage. https is assumed when the scheme is omitted."),
+        ],
+        required: ["tile_id", "url"]
+      )
+    ) { @MainActor [store] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      guard let node = store.state.canvas.nodes[id: id] else {
+        throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+      }
+      guard node.kind == .web else {
+        throw MCPToolFailure(
+          "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue) tile; only a web "
+            + "tile has a homepage."
+        )
+      }
+      let address = try parseWebAddress(arguments["url"])
+      store.send(.webAddressSubmitted(nodeID: id, address: address))
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "homepage": .string(address.contentValue),
+        "host": .string(address.displayName),
+      ])
+    }
+  }
+
+  private func listedWindowSources() async throws -> [WindowStreamSource] {
+    do {
+      return try await windowRuntime.listSources()
+    } catch {
+      throw MCPToolFailure(
+        """
+        Could not list windows. Mosaic needs Screen Recording permission: \
+        enable it under Privacy & Security → Screen Recording, then quit and \
+        reopen Mosaic.
+        """
+      )
+    }
+  }
+
+  private func resolveWindowSource(from arguments: JSONValue) async throws -> WindowStreamSource {
+    let rawWindowID = try requireNumber(arguments["window_id"], field: "window_id")
+    let windowID = UInt32(max(0, rawWindowID))
+    let sources = try await listedWindowSources()
+    guard let source = sources.first(where: { $0.id == windowID }) else {
+      throw MCPToolFailure(
+        "No open window with id \(windowID). Call mosaic_list_windows again — ids change as "
+          + "windows open and close."
+      )
+    }
+    return source
   }
 
   #if DEBUG
@@ -1990,6 +2122,14 @@ private func requireNonEmpty(_ value: JSONValue?, field: String) throws -> Strin
     throw MCPToolFailure("Missing required argument: \(field)")
   }
   return string
+}
+
+private func parseWebAddress(_ value: JSONValue?, field: String = "url") throws -> WebAddress {
+  let text = try requireNonEmpty(value, field: field)
+  guard let address = WebAddress(text) else {
+    throw MCPToolFailure("\(field) is not a page Mosaic can open. Pass an http(s) address.")
+  }
+  return address
 }
 
 private func parseCase<T: RawRepresentable & CaseIterable>(

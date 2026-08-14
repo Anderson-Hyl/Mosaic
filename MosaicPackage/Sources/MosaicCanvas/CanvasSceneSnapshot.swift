@@ -135,6 +135,8 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceDraftRequested: @MainActor @Sendable (CanvasRect) -> Void
   /// Files were dragged in from outside the app and dropped at this point.
   public var filesDropped: @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void
+  /// http(s) pages dragged in with no droppable file — bind each as a web tile.
+  public var pagesDropped: @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -153,6 +155,8 @@ public struct CanvasSceneCallbacks: Sendable {
     regionCloseRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     workspaceDraftRequested: @escaping @MainActor @Sendable (CanvasRect) -> Void = { _ in },
     filesDropped: @escaping @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void = { _, _ in
+    },
+    pagesDropped: @escaping @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void = { _, _ in
     },
     maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
@@ -175,6 +179,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.regionCloseRequested = regionCloseRequested
     self.workspaceDraftRequested = workspaceDraftRequested
     self.filesDropped = filesDropped
+    self.pagesDropped = pagesDropped
     self.maximizeToggleRequested = maximizeToggleRequested
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested

@@ -12,7 +12,7 @@ public enum CanvasFileDrop {
   public static let gif = NSPasteboard.PasteboardType("com.compuserve.gif")
 
   public static let acceptedTypes: [NSPasteboard.PasteboardType] = [
-    .fileURL, gif, .png, .tiff,
+    .fileURL, gif, .png, .tiff, .URL, .string,
   ]
 
   /// How much of a text file a tile will show. A tile is a window onto a file,
@@ -29,6 +29,7 @@ public enum CanvasFileDrop {
     !droppableURLs(in: pasteboard).isEmpty
       || pasteboard.data(forType: gif) != nil
       || NSImage(pasteboard: pasteboard) != nil
+      || !pages(from: pasteboard).isEmpty
   }
 
   public static func files(from pasteboard: NSPasteboard) -> [DroppedFile] {
@@ -47,6 +48,33 @@ public enum CanvasFileDrop {
       let path = write(data, extension: "png")
     else { return [] }
     return [.image(path: path, title: "Image", pixelSize: pixelSize(of: image))]
+  }
+
+  /// http(s) pages dragged from a browser or as text. File URLs stay files;
+  /// a bare host without a scheme is not a drop — the create sheet assumes
+  /// https, a drag must already look like a page.
+  public static func pages(from pasteboard: NSPasteboard) -> [WebAddress] {
+    var seen: Set<String> = []
+    var pages: [WebAddress] = []
+
+    func consider(_ raw: String) {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard trimmed.contains("://"), let address = WebAddress(trimmed) else { return }
+      guard seen.insert(address.contentValue).inserted else { return }
+      pages.append(address)
+    }
+
+    let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [:])
+    for case let url as URL in objects ?? [] where !url.isFileURL {
+      consider(url.absoluteString)
+    }
+    if let string = pasteboard.string(forType: .URL) {
+      consider(string)
+    }
+    if pages.isEmpty, let string = pasteboard.string(forType: .string) {
+      consider(string)
+    }
+    return pages
   }
 
   /// Text of a dropped code file, capped so a huge file cannot stall the canvas.

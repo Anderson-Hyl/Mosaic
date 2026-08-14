@@ -566,6 +566,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onBindSurfaceRequested = { [weak self] kind, point in
       self?.store.send(.bindSurfaceRequested(kind: kind, at: point))
     }
+    canvas.onPagesDropped = { [weak self] addresses, point in
+      self?.store.send(.pagesDropped(addresses: addresses, at: point))
+    }
     canvas.onRoomSettings = { [weak self] in
       guard let self, let roomID = self.store.roomID else { return }
       self.store.send(.roomSettingsTapped(roomID: roomID))

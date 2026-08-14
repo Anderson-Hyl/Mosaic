@@ -158,6 +158,56 @@ struct ImageDropTests {
     board.setString("just text", forType: .string)
     #expect(!CanvasFileDrop.canRead(board))
     #expect(CanvasFileDrop.files(from: board).isEmpty)
+    #expect(CanvasFileDrop.pages(from: board).isEmpty)
+  }
+
+  @Test func aDraggedPageBecomesAWebAddress() {
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    board.setString("https://example.com/docs", forType: .URL)
+    #expect(CanvasFileDrop.canRead(board))
+    #expect(CanvasFileDrop.files(from: board).isEmpty)
+    let pages = CanvasFileDrop.pages(from: board)
+    #expect(pages.count == 1)
+    #expect(pages.first?.contentValue == "https://example.com/docs")
+    #expect(pages.first?.displayName == "example.com")
+  }
+
+  @Test func aBareHostIsNotAPageDrop() {
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    board.setString("example.com", forType: .string)
+    #expect(CanvasFileDrop.pages(from: board).isEmpty)
+    #expect(!CanvasFileDrop.canRead(board))
+  }
+
+  @Test func javascriptAndFileURLsAreNotPages() {
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    board.setString("javascript:alert(1)", forType: .string)
+    #expect(CanvasFileDrop.pages(from: board).isEmpty)
+
+    board.clearContents()
+    board.writeObjects([URL(fileURLWithPath: "/tmp/page.html") as NSURL])
+    #expect(CanvasFileDrop.pages(from: board).isEmpty)
+  }
+
+  @Test func aURLWrittenTwiceIsOnePage() {
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    let url = URL(string: "https://example.com/docs")!
+    board.writeObjects([url as NSURL])
+    board.setString(url.absoluteString, forType: .string)
+    #expect(CanvasFileDrop.pages(from: board).count == 1)
+  }
+
+  @Test func aFileDropWinsOverAURLOnTheSamePasteboard() throws {
+    let url = try writePNG(width: 80, height: 80, named: "also")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let board = pasteboard(with: [url])
+    board.setString("https://example.com", forType: .string)
+    #expect(!CanvasFileDrop.files(from: board).isEmpty)
+    #expect(!CanvasFileDrop.pages(from: board).isEmpty)
   }
 
   /// The drop lands where the pointer was, in world coordinates — not at the
@@ -196,6 +246,39 @@ struct ImageDropTests {
     ).worldPoint(for: viewPoint)
 
     #expect(received.count == 1)
+    #expect(landed == expected)
+  }
+
+  @Test func aDroppedPageLandsUnderThePointer() throws {
+    let (window, canvas) = makeCanvas()
+    defer { window.orderOut(nil) }
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+
+    var landed: CanvasPoint?
+    var received: [WebAddress] = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      pagesDropped: { pages, point in
+        received = pages
+        landed = point
+      }
+    )
+
+    let page = try #require(WebAddress("https://example.com/docs"))
+    let viewPoint = NSPoint(x: 500, y: 200)
+    canvas.dropPages([page], atViewPoint: viewPoint)
+
+    let expected = CanvasTransform(
+      viewport: CanvasViewport(center: .zero, zoom: 1),
+      viewSize: CanvasSize(width: 800, height: 600)
+    ).worldPoint(for: viewPoint)
+
+    #expect(received == [page])
     #expect(landed == expected)
   }
 }

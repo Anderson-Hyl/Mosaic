@@ -237,6 +237,80 @@ struct BoundSurfaceTests {
   }
 
   @Test
+  func droppingAPageWritesTheHomepageAndHostTitle() async throws {
+    let store = await readyStore()
+    let address = try #require(WebAddress("https://example.com/docs"))
+    let at = CanvasPoint(x: 400, y: 300)
+    let expectedFrame = CanvasFeature.placementFrame(
+      size: defaultSize(for: .web),
+      center: at,
+      nodes: store.state.canvas.nodes,
+      workspaces: store.state.canvas.workspaces
+    )
+    let before = store.state.canvas.nodes.count
+
+    await store.send(.pagesDropped(addresses: [address], at: at))
+
+    let node = try #require(store.state.canvas.nodes.last)
+    #expect(store.state.canvas.nodes.count == before + 1)
+    #expect(node.kind == .web)
+    #expect(node.content == address.contentValue)
+    #expect(node.title == "example.com")
+    #expect(node.frame == expectedFrame)
+    #expect(store.state.canvas.focusedNodeID == node.id)
+    await store.finish()
+  }
+
+  @Test
+  func droppingSeveralPagesCascadesAndUndoesAsOne() async throws {
+    let store = await readyStore()
+    let first = try #require(WebAddress("https://example.com/one"))
+    let second = try #require(WebAddress("https://example.com/two"))
+    let at = CanvasPoint(x: 2_500, y: 2_500)
+    let before = store.state.canvas.nodes.count
+    let firstFrame = CanvasFeature.placementFrame(
+      size: defaultSize(for: .web),
+      center: at,
+      nodes: store.state.canvas.nodes,
+      workspaces: store.state.canvas.workspaces
+    )
+    let secondFrame = CanvasFeature.placementFrame(
+      size: defaultSize(for: .web),
+      center: CanvasPoint(
+        x: at.x + CanvasFeature.multiDropCascade,
+        y: at.y + CanvasFeature.multiDropCascade
+      ),
+      nodes: store.state.canvas.nodes,
+      workspaces: store.state.canvas.workspaces,
+      alsoOccupied: [firstFrame]
+    )
+
+    await store.send(.pagesDropped(addresses: [first, second], at: at))
+
+    let added = Array(store.state.canvas.nodes.suffix(2))
+    #expect(store.state.canvas.nodes.count == before + 2)
+    #expect(added.map(\.content) == [first.contentValue, second.contentValue])
+    #expect(added[0].frame == firstFrame)
+    #expect(added[1].frame == secondFrame)
+    #expect(store.state.canvas.selection.count == 2)
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes.count == before)
+    #expect(store.state.canvas.nodes.last?.content != second.contentValue)
+    await store.finish()
+  }
+
+  @Test
+  func droppingPagesDoesNothingWithoutARoom() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    let address = try #require(WebAddress("https://example.com"))
+    await store.send(.pagesDropped(addresses: [address], at: .zero))
+    #expect(store.state.canvas.nodes.isEmpty)
+    await store.finish()
+  }
+
+  @Test
   func theCreateMenuKeepsWebAndWindowIdsAndAsksWhatToBind() {
     let items = CanvasWorkspaceViewController.createMenuEntries(
       region: nil,
