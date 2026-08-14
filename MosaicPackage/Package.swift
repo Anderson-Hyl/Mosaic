@@ -50,6 +50,10 @@ let package = Package(
         "MosaicComponents",
         "MosaicCore",
         .product(name: "SwiftTerm", package: "SwiftTerm"),
+      ],
+      resources: [
+        .copy("Resources/WeatherRain.metal"),
+        .process("Resources/WeatherRainScene.json"),
       ]
     ),
     .target(

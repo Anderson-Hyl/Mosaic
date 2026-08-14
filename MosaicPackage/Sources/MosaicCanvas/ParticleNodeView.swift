@@ -41,7 +41,10 @@ final class ParticleNodeView: NSView {
     self.nodeID = node.id
     self.tier = tier
     self.theme = theme
-    self.particleView = ParticleHostView(effect: Self.effect(for: node.kind))
+    self.particleView = ParticleHostView(
+      effect: Self.effect(for: node.kind),
+      seed: WeatherSeed.stable(for: node.id)
+    )
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10
@@ -89,7 +92,8 @@ final class ParticleNodeView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
+    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap {
+      button in
       [
         button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
         button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
@@ -136,6 +140,8 @@ final class ParticleNodeView: NSView {
       accessibilityLabel: isMaximized ? "Restore" : "Maximize"
     )
     particleView.setEffect(Self.effect(for: node.kind))
+    particleView.setSeed(WeatherSeed.stable(for: node.id))
+    particleView.setRenderTier(tier)
     particleView.setAnimating(tier != .thumbnail)
     applyColors()
   }

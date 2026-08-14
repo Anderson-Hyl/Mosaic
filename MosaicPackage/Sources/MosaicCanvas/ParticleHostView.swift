@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 import QuartzCore
 
 @MainActor
@@ -8,16 +9,26 @@ public final class ParticleHostView: NSView {
     case fire
   }
 
-  public private(set) var isAnimating = false
+  public var isAnimating: Bool {
+    switch effect {
+    case .rain: rainView.isAnimating
+    case .fire: fireIsAnimating
+    }
+  }
 
   private var effect: Effect
   private var wantsAnimation = true
-  private let rainView = WeatherRainView()
+  private var renderTier: NodeRenderTier = .live
+  private var seed: UInt64
+  private let rainView: WeatherRainView
   private let emitter = CAEmitterLayer()
   private var lastSize: CGSize = .zero
+  private var fireIsAnimating = false
 
-  public init(effect: Effect) {
+  public init(effect: Effect, seed: UInt64 = 0x4D6F_7361_6963_5261) {
     self.effect = effect
+    self.seed = seed
+    self.rainView = WeatherRainView(seed: seed)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.backgroundColor = NSColor.black.cgColor
@@ -45,12 +56,33 @@ public final class ParticleHostView: NSView {
     self.effect = effect
     lastSize = .zero
     layoutEmitter()
+    refresh()
   }
 
   public func setAnimating(_ animating: Bool) {
     wantsAnimation = animating
     refresh()
   }
+
+  func setRenderTier(_ tier: NodeRenderTier) {
+    renderTier = tier
+    rainView.setRenderTier(tier)
+    refresh()
+  }
+
+  func setSeed(_ seed: UInt64) {
+    guard self.seed != seed else { return }
+    self.seed = seed
+    rainView.setSeed(seed)
+  }
+
+  func setReduceMotionForTesting(_ reduceMotion: Bool?) {
+    rainView.setReduceMotionForTesting(reduceMotion)
+    refresh()
+  }
+
+  var preferredRainFramesPerSecond: Int { rainView.preferredRainFramesPerSecond }
+  var renderedRainParticleCount: Int { rainView.renderedParticleCount }
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -67,12 +99,17 @@ public final class ParticleHostView: NSView {
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   private func refresh() {
-    let shouldRun = wantsAnimation && window != nil && !isHiddenOrHasHiddenAncestor
-    isAnimating = shouldRun
+    let shouldRun =
+      wantsAnimation
+      && renderTier != .thumbnail
+      && window != nil
+      && !isHiddenOrHasHiddenAncestor
     rainView.setAnimating(shouldRun && effect == .rain)
     if effect == .fire, shouldRun {
+      fireIsAnimating = true
       layoutEmitter()
     } else {
+      fireIsAnimating = false
       emitter.birthRate = 0
     }
   }
@@ -88,7 +125,7 @@ public final class ParticleHostView: NSView {
       lastSize = size
       applyEffect(in: size)
     }
-    emitter.birthRate = (effect == .fire && isAnimating) ? 1 : 0
+    emitter.birthRate = (effect == .fire && fireIsAnimating) ? 1 : 0
     CATransaction.commit()
   }
 
@@ -153,7 +190,6 @@ public final class ParticleHostView: NSView {
 
 private enum ParticleImages {
   static let softDot: CGImage = makeSoftDot()
-
 
   private static func makeSoftDot() -> CGImage {
     let size = 32
