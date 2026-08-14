@@ -46,7 +46,7 @@ public final class WindowPickerViewController: MosaicSheetViewController {
     super.init(
       title: "Choose a window",
       subtitle: currentBinding.map { "Currently showing \($0.displayName)." }
-        ?? "Mosaic shows the window's picture. Clicking the tile brings the real app forward.",
+        ?? "Pick a window to place on the canvas. Mosaic shows the window's picture. Clicking the tile brings the real app forward.",
       systemImage: "macwindow.on.rectangle",
       width: 720,
       theme: theme

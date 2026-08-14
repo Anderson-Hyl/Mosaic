@@ -57,15 +57,52 @@ struct PendingUndoCapture: Equatable, Sendable {
   var deletionToastMessage: String?
 }
 
-/// The tile a pending window-picker sheet will bind, and what it currently
-/// shows — so the sheet can say what is about to be replaced.
+/// A surface the user just named: a page or another app's window.
+public enum BoundSurface: Equatable, Sendable {
+  case web(WebAddress)
+  case window(WindowStreamBinding)
+
+  public var kind: CanvasNodeKind {
+    switch self {
+    case .web: .web
+    case .window: .windowStream
+    }
+  }
+}
+
+/// The tile a pending window-picker sheet will bind, or a create placement
+/// when `nodeID` is nil. `binding` is what the tile currently shows.
 public struct WindowPickerTarget: Equatable, Sendable {
-  public var nodeID: CanvasNodeID
+  public var nodeID: CanvasNodeID?
+  public var placement: CanvasPoint?
   public var binding: WindowStreamBinding?
 
-  public init(nodeID: CanvasNodeID, binding: WindowStreamBinding? = nil) {
+  public init(
+    nodeID: CanvasNodeID? = nil,
+    placement: CanvasPoint? = nil,
+    binding: WindowStreamBinding? = nil
+  ) {
     self.nodeID = nodeID
+    self.placement = placement
     self.binding = binding
+  }
+}
+
+/// The tile a pending URL sheet will rebind, or a create placement when
+/// `nodeID` is nil. `address` prefills the field.
+public struct WebAddressTarget: Equatable, Sendable {
+  public var nodeID: CanvasNodeID?
+  public var placement: CanvasPoint?
+  public var address: WebAddress?
+
+  public init(
+    nodeID: CanvasNodeID? = nil,
+    placement: CanvasPoint? = nil,
+    address: WebAddress? = nil
+  ) {
+    self.nodeID = nodeID
+    self.placement = placement
+    self.address = address
   }
 }
 
@@ -263,8 +300,11 @@ public struct AppFeature {
     public var tileRename: TileRenameTarget?
     /// Non-nil while the delete-workspace confirmation is up.
     public var workspaceDelete: WorkspaceDeleteTarget?
-    /// Non-nil while the window picker is up, naming the tile it will bind.
+    /// Non-nil while the window picker is up. `nodeID` is the tile to rebind,
+    /// or nil when the picker is creating a tile.
     public var windowPicker: WindowPickerTarget?
+    /// Non-nil while the URL sheet is up. Same `nodeID` rule as the picker.
+    public var webAddressSheet: WebAddressTarget?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
     /// Worktree (or other) create failure shown on the still-open room sheet.
@@ -312,6 +352,7 @@ public struct AppFeature {
       tileRename: TileRenameTarget? = nil,
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       windowPicker: WindowPickerTarget? = nil,
+      webAddressSheet: WebAddressTarget? = nil,
       isRoomEditorPresented: Bool = false,
       roomEditorError: String? = nil,
       isPRReviewEditorPresented: Bool = false,
@@ -340,6 +381,7 @@ public struct AppFeature {
       self.tileRename = tileRename
       self.workspaceDelete = workspaceDelete
       self.windowPicker = windowPicker
+      self.webAddressSheet = webAddressSheet
       self.isRoomEditorPresented = isRoomEditorPresented
       self.roomEditorError = roomEditorError
       self.isPRReviewEditorPresented = isPRReviewEditorPresented
@@ -495,6 +537,19 @@ public struct AppFeature {
     /// runtime handle that never enters the store.
     case windowPickerSubmitted(nodeID: CanvasNodeID, binding: WindowStreamBinding)
     case windowPickerCancelled
+    /// Create-menu Web… / Window…: present the sheet before a tile exists.
+    case bindSurfaceRequested(kind: CanvasNodeKind, at: CanvasPoint?)
+    /// One-shot create of a web or window tile that already carries its binding.
+    case createBoundSurface(
+      id: CanvasNodeID,
+      surface: BoundSurface,
+      at: CanvasPoint?,
+      workspaceID: UUID?,
+      title: String
+    )
+    /// A browser page (or several) dropped on the canvas. One undo step.
+    case pagesDropped(addresses: [WebAddress], at: CanvasPoint)
+    case webAddressSheetCancelled
     /// "Disconnect" in a window-stream tile's settings menu: forget the window
     /// and go back to offering the picker.
     case windowStreamUnbound(CanvasNodeID)
@@ -625,6 +680,8 @@ public struct AppFeature {
       .windowPickerSubmitted,
       .windowStreamUnbound,
       .webAddressSubmitted,
+      .createBoundSurface,
+      .pagesDropped,
       // Agent edits are edits like any other; ⌘Z must step back over them.
       // Only the commands that mutate in place are listed: the ones that
       // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
@@ -1365,6 +1422,112 @@ public struct AppFeature {
         state.windowPicker = nil
         return .none
 
+      case let .bindSurfaceRequested(kind, at):
+        switch kind {
+        case .web:
+          state.webAddressSheet = WebAddressTarget(
+            nodeID: nil,
+            placement: at,
+            address: nil
+          )
+        case .windowStream:
+          state.windowPicker = WindowPickerTarget(
+            nodeID: nil,
+            placement: at,
+            binding: nil
+          )
+        default:
+          break
+        }
+        return .none
+
+      case .webAddressSheetCancelled:
+        state.webAddressSheet = nil
+        return .none
+
+      case let .createBoundSurface(id, surface, at, workspaceID, title):
+        state.windowPicker = nil
+        state.webAddressSheet = nil
+        guard state.roomID != nil, state.canvas.nodes[id: id] == nil else {
+          return .none
+        }
+        let kind = surface.kind
+        let size = defaultSize(for: kind)
+        let frame: CanvasRect
+        if let at {
+          frame = CanvasFeature.placementFrame(
+            size: size,
+            center: at,
+            nodes: state.canvas.nodes,
+            workspaces: state.canvas.workspaces
+          )
+        } else {
+          frame = Self.agentPlacementFrame(
+            size: size,
+            workspaceID: workspaceID,
+            in: state.canvas
+          )
+        }
+        let content: String
+        let resolvedTitle: String
+        switch surface {
+        case let .web(address):
+          content = address.contentValue
+          resolvedTitle = title.isEmpty ? address.displayName : title
+        case let .window(binding):
+          content = binding.contentValue
+          resolvedTitle =
+            title.isEmpty
+            ? (binding.applicationName.isEmpty ? binding.displayName : binding.applicationName)
+            : title
+        }
+        state.canvas.nodes.append(
+          CanvasNode(
+            id: id,
+            kind: kind,
+            title: resolvedTitle,
+            frame: frame,
+            content: content
+          )
+        )
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
+        return persistCanvasEffect(state: state)
+
+      case let .pagesDropped(addresses, at):
+        guard state.roomID != nil, !addresses.isEmpty else { return .none }
+        @Dependency(\.uuid) var uuid
+        var claimed: [CanvasRect] = []
+        var created: [CanvasNodeID] = []
+        for (index, address) in addresses.enumerated() {
+          var id = CanvasNodeID(rawValue: uuid())
+          while state.canvas.nodes[id: id] != nil {
+            id = CanvasNodeID(rawValue: uuid())
+          }
+          let cascade = Double(index) * CanvasFeature.multiDropCascade
+          let frame = CanvasFeature.placementFrame(
+            size: defaultSize(for: .web),
+            center: CanvasPoint(x: at.x + cascade, y: at.y + cascade),
+            nodes: state.canvas.nodes,
+            workspaces: state.canvas.workspaces,
+            alsoOccupied: claimed
+          )
+          claimed.append(frame)
+          created.append(id)
+          state.canvas.nodes.append(
+            CanvasNode(
+              id: id,
+              kind: .web,
+              title: address.displayName,
+              frame: frame,
+              content: address.contentValue
+            )
+          )
+        }
+        state.canvas.selection = Set(created)
+        state.canvas.focusedNodeID = created.last
+        return persistCanvasEffect(state: state)
+
       case let .windowPickerSubmitted(nodeID, binding):
         state.windowPicker = nil
         guard let node = state.canvas.nodes[id: nodeID], node.kind == .windowStream else {
@@ -1538,46 +1701,11 @@ public struct AppFeature {
       case let .agent(.createTile(id, kind, workspaceID, title, content)):
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
         let size = defaultSize(for: kind)
-        let frame: CanvasRect
-        if let workspaceID,
-          let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
-        {
-          let occupied = state.canvas.nodes
-            .filter { region.contains($0.frame) }
-            .map(\.frame)
-          let centered = CanvasRect(
-            x: region.frame.center.x - size.width / 2,
-            y: region.frame.center.y - size.height / 2,
-            width: size.width,
-            height: size.height
-          )
-          // The same snap a user drop gets: a laid-out region hands out a slot.
-          if region.layout != .freeform,
-            let slot = region.layout.slot(
-              forDropAt: centered,
-              in: region.frame,
-              occupied: occupied
-            )
-          {
-            frame = slot
-          } else {
-            // Freeform: cascade below the title strip so stacked notes stay
-            // individually grabbable.
-            let step = Double(occupied.count) * 28
-            frame = CanvasRect(
-              x: region.frame.minX + 16 + step,
-              y: region.frame.minY + WorkspaceLayout.titleInset + 16 + step,
-              width: size.width,
-              height: size.height
-            )
-          }
-        } else {
-          frame = CanvasFeature.freeFrame(
-            size: size,
-            near: state.canvas.viewport.center,
-            avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
-          )
-        }
+        let frame = Self.agentPlacementFrame(
+          size: size,
+          workspaceID: workspaceID,
+          in: state.canvas
+        )
         state.canvas.nodes.append(
           CanvasNode(
             id: id,
@@ -2193,6 +2321,47 @@ public struct AppFeature {
     configuration.rootPath = nil
     state.canvas.nodes[id: nodeID]?.content = configuration.contentValue
     return true
+  }
+
+  static func agentPlacementFrame(
+    size: CanvasSize,
+    workspaceID: UUID?,
+    in canvas: CanvasFeature.State
+  ) -> CanvasRect {
+    if let workspaceID,
+      let region = canvas.workspaces.first(where: { $0.id == workspaceID })
+    {
+      let occupied = canvas.nodes
+        .filter { region.contains($0.frame) }
+        .map(\.frame)
+      let centered = CanvasRect(
+        x: region.frame.center.x - size.width / 2,
+        y: region.frame.center.y - size.height / 2,
+        width: size.width,
+        height: size.height
+      )
+      if region.layout != .freeform,
+        let slot = region.layout.slot(
+          forDropAt: centered,
+          in: region.frame,
+          occupied: occupied
+        )
+      {
+        return slot
+      }
+      let step = Double(occupied.count) * 28
+      return CanvasRect(
+        x: region.frame.minX + 16 + step,
+        y: region.frame.minY + WorkspaceLayout.titleInset + 16 + step,
+        width: size.width,
+        height: size.height
+      )
+    }
+    return CanvasFeature.freeFrame(
+      size: size,
+      near: canvas.viewport.center,
+      avoiding: canvas.workspaces.map(\.frame) + canvas.nodes.map(\.frame)
+    )
   }
 
   private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {

@@ -45,6 +45,15 @@ Do not add a music tile kind, and do not retry `ApplicationMusicPlayer`
 on this Mac without new evidence. Playback is Music.app (catalog URL +
 one space). Soundtrack is a Room property.
 
+When working on **user-bound surfaces** (web URL / window bind at create,
+`createBoundSurface`, or one-shot `mosaic_create_tile`), also read:
+
+12. `Documentation/Mosaic · User-bound Surfaces.md`
+13. `Documentation/Mosaic · Handoff · User-bound Surfaces.md`
+
+Do not fold soundtrack into `createBoundSurface`. Binding a page or
+window is a separate line from the room's song.
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public

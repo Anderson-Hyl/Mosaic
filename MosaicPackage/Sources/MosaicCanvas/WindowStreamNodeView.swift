@@ -360,8 +360,8 @@ final class WindowStreamNodeView: NSView {
     case .unbound:
       return Placeholder(
         symbol: "macwindow.on.rectangle",
-        message: "Stream a macOS window onto the canvas.",
-        actionTitle: "Pick a window",
+        message: "Bind a window to this tile.",
+        actionTitle: "Bind window",
         actionSymbol: "list.bullet",
         action: .pickWindow
       )

@@ -184,26 +184,34 @@ struct AgentToolTests {
   }
 
   /// Seeds the demo room and opens a store on it, the way the app does after
-  /// launch — tools only ever run against a loaded room.
-  private func makeHarness() async throws -> Harness {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
-    let store = Store(
-      initialState: AppFeature.State(
-        phase: .ready,
-        canvas: CanvasFeature.State(
-          nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
-          viewport: snapshot.viewport,
-          backgroundStyle: snapshot.backgroundStyle
-        ),
-        roomID: snapshot.roomID,
-        roomName: snapshot.roomName,
-        activeWorkspaceID: snapshot.workspaceID,
-        activeWorkspaceDirectory: snapshot.workspaceDirectory,
-        roomDirectory: snapshot.roomDirectory
-      )
-    ) {
-      AppFeature()
+  /// launch — tools only ever run against a loaded room. Pass `roomLoaded:
+  /// false` to exercise the create-then-bind failure path.
+  private func makeHarness(roomLoaded: Bool = true) async throws -> Harness {
+    let store: StoreOf<AppFeature>
+    if roomLoaded {
+      let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+      store = Store(
+        initialState: AppFeature.State(
+          phase: .ready,
+          canvas: CanvasFeature.State(
+            nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
+            workspaces: snapshot.workspaces,
+            viewport: snapshot.viewport,
+            backgroundStyle: snapshot.backgroundStyle
+          ),
+          roomID: snapshot.roomID,
+          roomName: snapshot.roomName,
+          activeWorkspaceID: snapshot.workspaceID,
+          activeWorkspaceDirectory: snapshot.workspaceDirectory,
+          roomDirectory: snapshot.roomDirectory
+        )
+      ) {
+        AppFeature()
+      }
+    } else {
+      store = Store(initialState: AppFeature.State()) {
+        AppFeature()
+      }
     }
     let fake = FakeTerminalRuntime()
     let fakeWindow = FakeWindowRuntime()
@@ -439,6 +447,124 @@ struct AgentToolTests {
     await #expect(throws: MCPToolFailure.self) {
       _ = try await harness.call("mosaic_create_tile", ["kind": "spreadsheet"])
     }
+  }
+
+  @Test
+  func createTileAdvertisesUrlAndWindowId() async throws {
+    let harness = try await makeHarness()
+    let properties = try harness.tool("mosaic_create_tile").inputSchema["properties"]
+    #expect(properties?["url"]?["type"]?.stringValue == "string")
+    #expect(properties?["window_id"]?["type"]?.stringValue == "integer")
+  }
+
+  @Test
+  func createTileBindsAWebPageInOneShot() async throws {
+    let harness = try await makeHarness()
+    let address = try #require(WebAddress("example.com/docs"))
+    let payload = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "web", "url": "example.com/docs"]
+    )
+    let id = try #require(payload["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let node = try #require(harness.store.canvas.nodes[id: CanvasNodeID(rawValue: id)])
+    #expect(payload["homepage"]?.stringValue == address.contentValue)
+    #expect(payload["host"]?.stringValue == "example.com")
+    #expect(payload["title"]?.stringValue == "example.com")
+    #expect(node.kind == .web)
+    #expect(node.content == address.contentValue)
+    #expect(node.title == "example.com")
+  }
+
+  @Test
+  func createTileBindsAWindowInOneShotAndReportsItStreaming() async throws {
+    let harness = try await makeHarness()
+    let payload = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "windowStream", "window_id": .number(501)]
+    )
+    let id = CanvasNodeID(
+      rawValue: try #require(payload["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    )
+    #expect(payload["app"]?.stringValue == "Xcode")
+    #expect(payload["bundle_id"]?.stringValue == "com.apple.dt.Xcode")
+    #expect(payload["window_title"]?.stringValue == "Mosaic.xcodeproj")
+    #expect(payload["status"]?.stringValue == "streaming")
+    #expect(payload["title"]?.stringValue == "Xcode")
+    #expect(harness.fakeWindow.bound[id]?.id == 501)
+    let node = try #require(harness.store.canvas.nodes[id: id])
+    #expect(
+      WindowStreamBinding(content: node.content)?.bundleIdentifier == "com.apple.dt.Xcode"
+    )
+  }
+
+  @Test
+  func createTileHonorsATitleOnABoundSurface() async throws {
+    let harness = try await makeHarness()
+    let payload = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "web", "url": "https://example.com", "title": "Docs"]
+    )
+    #expect(payload["title"]?.stringValue == "Docs")
+    #expect(payload["host"]?.stringValue == "example.com")
+  }
+
+  @Test
+  func createTileRefusesUrlOnEveryOtherKind() async throws {
+    let harness = try await makeHarness()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_create_tile",
+        ["kind": "note", "url": "https://example.com"]
+      )
+    }
+  }
+
+  @Test
+  func createTileRefusesWindowIdOnEveryOtherKind() async throws {
+    let harness = try await makeHarness()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_create_tile",
+        ["kind": "web", "window_id": .number(501)]
+      )
+    }
+  }
+
+  @Test
+  func createTileRefusesUrlAndWindowIdTogether() async throws {
+    let harness = try await makeHarness()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_create_tile",
+        ["kind": "web", "url": "https://example.com", "window_id": .number(501)]
+      )
+    }
+  }
+
+  @Test
+  func createTileRejectsAnIllegalUrl() async throws {
+    let harness = try await makeHarness()
+    let before = harness.store.canvas.nodes.count
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_create_tile",
+        ["kind": "web", "url": "javascript:alert(1)"]
+      )
+    }
+    #expect(harness.store.canvas.nodes.count == before)
+  }
+
+  @Test
+  func createTileDoesNotBindWhenCreateFails() async throws {
+    let harness = try await makeHarness(roomLoaded: false)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_create_tile",
+        ["kind": "windowStream", "window_id": .number(501)]
+      )
+    }
+    #expect(harness.fakeWindow.bound.isEmpty)
+    #expect(harness.store.canvas.nodes.isEmpty)
   }
 
   /// Only a note has a body. Quietly accepting content for a terminal would
@@ -1230,6 +1356,81 @@ struct AgentToolTests {
       payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == idString }
     )
     #expect(tile["window"] == nil)
+    #expect(tile["web"] == nil)
+  }
+
+  @Test
+  func readCanvasSpellsOutAWebTilesHomepage() async throws {
+    let harness = try await makeHarness()
+    let empty = try await harness.call("mosaic_create_tile", ["kind": "web"])
+    let emptyID = try #require(empty["tile_id"]?.stringValue)
+
+    var payload = try await harness.call("mosaic_read_canvas")
+    var tile = try #require(
+      payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == emptyID }
+    )
+    #expect(tile["web"]?["bound"]?.boolValue == false)
+    #expect(tile["web"]?["homepage"] == .null)
+    #expect(tile["web"]?["host"] == .null)
+
+    let bound = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "web", "url": "https://example.com/docs"]
+    )
+    let boundID = try #require(bound["tile_id"]?.stringValue)
+    payload = try await harness.call("mosaic_read_canvas")
+    tile = try #require(
+      payload["tiles"]?.arrayValue?.first { $0["id"]?.stringValue == boundID }
+    )
+    #expect(tile["web"]?["bound"]?.boolValue == true)
+    #expect(tile["web"]?["homepage"]?.stringValue == "https://example.com/docs")
+    #expect(tile["web"]?["host"]?.stringValue == "example.com")
+  }
+
+  @Test
+  func setWebAddressRewritesTheHomepage() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_tile", ["kind": "web"])
+    let idString = try #require(created["tile_id"]?.stringValue)
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    let address = try #require(WebAddress("example.com/docs"))
+
+    let payload = try await harness.call(
+      "mosaic_set_web_address",
+      ["tile_id": .string(idString), "url": "example.com/docs"]
+    )
+    #expect(payload["homepage"]?.stringValue == address.contentValue)
+    #expect(payload["host"]?.stringValue == "example.com")
+    #expect(harness.store.canvas.nodes[id: id]?.content == address.contentValue)
+    #expect(harness.store.canvas.nodes[id: id]?.title == "example.com")
+  }
+
+  @Test
+  func setWebAddressRejectsATileThatIsNotWeb() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_tile", ["kind": "note", "title": "Note"])
+    let idString = try #require(created["tile_id"]?.stringValue)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_web_address",
+        ["tile_id": .string(idString), "url": "https://example.com"]
+      )
+    }
+  }
+
+  @Test
+  func setWebAddressRejectsAnIllegalUrl() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_tile", ["kind": "web"])
+    let idString = try #require(created["tile_id"]?.stringValue)
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_web_address",
+        ["tile_id": .string(idString), "url": "javascript:alert(1)"]
+      )
+    }
+    let id = CanvasNodeID(rawValue: try #require(UUID(uuidString: idString)))
+    #expect(harness.store.canvas.nodes[id: id]?.content.isEmpty == true)
   }
 
   @Test

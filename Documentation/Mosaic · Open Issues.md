@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit / Fit / move-to-room).
+Last updated: 2026-08-14 (user-bound surfaces: human + agent one-shot + URL drop).
 
 ---
 
@@ -28,6 +28,7 @@ Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit /
 | M3 | Detached-PTY tests flaky under full parallel load | Pre-existing; timeouts under load. Pass in isolation / `--no-parallel`. |
 | M4 | Undo memento can record a no-op when reducer rejects | **Fixed 2026-08-11:** stage pre-edit capture, commit only if nodes/workspaces change. |
 | M5 | Click / drag / type as MCP tools | **Non-goal.** Removed in merge. UI automation stays on DEBUG control socket only. |
+| M6 | One-shot `mosaic_create_tile` bind (`url` / `window_id`) | **Shipped 2026-08-14 (PR 2).** Optional `url` / `window_id` on create; `mosaic_set_web_address`; `read_canvas.web.homepage`. Empty create still works. |
 
 ---
 
@@ -75,6 +76,7 @@ Last updated: 2026-08-13 (alignment guides + digital rain handoff; git inherit /
 | C14 | Dense-room pan/zoom jank, title-band ghost, settle jolt | **Mitigated 2026-08-12:** CA actions off; no NSView affine camera; pan-only settle skips full host sync. Policy in Post Batch C handoff. |
 | C15 | Alignment guides while dragging a tile or workspace | **Shipped 2026-08-13:** mid-drag edge/center snap; one H + one V; accent stroke; runtime only. `AlignmentGuides`. |
 | C16 | Digital rain tile (+ optional Mosaic lock) | **Shipped 2026-08-13:** `kind: rain` tile named Digital Rain. Lock Mosaic (⌃⌘L / rain gear) is optional. Wallpaper is a **workspace plate fill** (solids now; images later), never the room canvas floor. |
+| C17 | User-bound surfaces (web URL / window at create) | **Shipped 2026-08-14:** human create = bind; agent one-shot `url` / `window_id` + `mosaic_set_web_address`; drop http(s) onto the canvas. Design + handoff in `Documentation/`. Not a new kind. Room soundtrack is a separate worktree, not a Music tile. |
 
 ---
 

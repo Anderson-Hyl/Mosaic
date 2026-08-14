@@ -5,7 +5,7 @@
 > property. Bind + play, persistence v6, poster, and Music.app playback
 > shipped earlier today. Spike menu remains DEBUG.
 
-**Branch:** `room-music`
+**Branch:** `main`
 
 **Read in order when resuming:** `Agents.md` → this file →
 [`Mosaic · Decisions & Open Questions.md`](./Mosaic%20%C2%B7%20Decisions%20%26%20Open%20Questions.md)
