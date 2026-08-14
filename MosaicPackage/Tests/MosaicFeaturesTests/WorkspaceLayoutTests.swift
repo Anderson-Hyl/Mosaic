@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import MosaicCanvas
 import MosaicCore
 import MosaicPersistence
 import Testing
@@ -30,6 +31,7 @@ struct WorkspaceLayoutTests {
   @Test
   func eachLayoutProducesItsSlotCount() {
     let expected: [WorkspaceLayout: Int] = [
+      .fill: 1,
       .halves: 2, .halvesVertical: 2,
       .thirds: 3, .thirdsVertical: 3,
       .quadrants: 4, .grid3x2: 6, .grid2x3: 6, .grid3x3: 9,
@@ -125,6 +127,117 @@ struct WorkspaceLayoutTests {
       store.state.canvas.nodes.map(\.frame) != framesBefore,
       "the re-flow actually moved something"
     )
+  }
+
+  @Test
+  func fillIsASingleSlotThatCoversTheContentArea() {
+    let slots = WorkspaceLayout.fill.slots(in: region)
+    #expect(slots.count == 1)
+    let slot = slots[0]
+    #expect(slot.minX > region.minX)
+    #expect(slot.maxX < region.maxX + 0.001)
+    #expect(slot.minY > region.minY)
+    #expect(slot.maxY < region.maxY + 0.001)
+  }
+
+  @Test
+  func fillPromotesToAGridThatFitsTheTileCount() {
+    #expect(WorkspaceLayout.filling(tileCount: 0) == .fill)
+    #expect(WorkspaceLayout.filling(tileCount: 1) == .fill)
+    #expect(WorkspaceLayout.filling(tileCount: 2) == .halves)
+    #expect(WorkspaceLayout.filling(tileCount: 3) == .thirds)
+    #expect(WorkspaceLayout.filling(tileCount: 4) == .quadrants)
+    #expect(WorkspaceLayout.filling(tileCount: 6) == .grid3x2)
+    #expect(WorkspaceLayout.filling(tileCount: 9) == .grid3x3)
+    #expect(WorkspaceLayout.fill.adopting(occupied: 1, incoming: 1) == .halves)
+    #expect(WorkspaceLayout.halves.adopting(occupied: 1, incoming: 1) == .halves)
+  }
+
+  @Test
+  func pickingFillWithOneTileSnapsItToTheSlot() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let regionFrame = try #require(
+      store.state.canvas.workspaces.first { $0.id == workspaceID }?.frame
+    )
+    let extras = store.state.canvas.nodes.filter { regionFrame.contains($0.frame.center) }
+    for node in extras.dropFirst() {
+      await store.send(
+        .canvas(
+          .nodesMoved([
+            CanvasNodeFrameUpdate(
+              id: node.id,
+              frame: node.frame.offset(by: CanvasPoint(x: 2_000, y: 0))
+            )
+          ])
+        )
+      )
+    }
+
+    await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .fill)))
+    #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .fill)
+    let inside = store.state.canvas.nodes.filter { regionFrame.contains($0.frame.center) }
+    #expect(inside.count == 1)
+    #expect(inside.first?.frame == WorkspaceLayout.fill.slots(in: regionFrame).first)
+  }
+
+  @Test
+  func pickingFillWithSeveralTilesPromotesToAFittingGrid() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .fill)))
+    #expect(
+      store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .halves,
+      "the seed puts two panel tiles in the region"
+    )
+  }
+
+  @Test
+  func creatingASecondTileInFillPromotesToHalves() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let regionFrame = try #require(
+      store.state.canvas.workspaces.first { $0.id == workspaceID }?.frame
+    )
+    let extras = store.state.canvas.nodes.filter { regionFrame.contains($0.frame.center) }
+    for node in extras.dropFirst() {
+      await store.send(
+        .canvas(
+          .nodesMoved([
+            CanvasNodeFrameUpdate(
+              id: node.id,
+              frame: node.frame.offset(by: CanvasPoint(x: 2_000, y: 0))
+            )
+          ])
+        )
+      )
+    }
+    await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .fill)))
+    #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .fill)
+
+    await store.send(.canvas(.createTile(kind: .note, at: regionFrame.center)))
+    #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .halves)
+    let slots = WorkspaceLayout.halves.slots(in: regionFrame)
+    let inside = store.state.canvas.nodes.filter { regionFrame.contains($0.frame.center) }
+    #expect(inside.count == 2)
+    for node in inside {
+      #expect(slots.contains(node.frame))
+    }
   }
 
   /// Free tiles are left alone by a layout change.

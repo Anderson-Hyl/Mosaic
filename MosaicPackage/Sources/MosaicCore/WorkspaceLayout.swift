@@ -6,6 +6,7 @@ import Foundation
 /// columns and rows. A tile dropped into the region snaps to a slot.
 public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable {
   case freeform
+  case fill
   case halves
   case halvesVertical
   case thirds
@@ -18,6 +19,7 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
   public var title: String {
     switch self {
     case .freeform: "Freeform"
+    case .fill: "Fill"
     case .halves: "Halves"
     case .halvesVertical: "Halves (vertical)"
     case .thirds: "Thirds"
@@ -30,13 +32,18 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
   }
 
   public var systemImage: String {
-    self == .freeform ? "square.dashed" : "square.grid.2x2"
+    switch self {
+    case .freeform: "square.dashed"
+    case .fill: "rectangle.fill"
+    default: "square.grid.2x2"
+    }
   }
 
   /// Columns × rows, or nil for freeform, which imposes nothing.
   public var grid: (columns: Int, rows: Int)? {
     switch self {
     case .freeform: nil
+    case .fill: (1, 1)
     case .halves: (2, 1)
     case .halvesVertical: (1, 2)
     case .thirds: (3, 1)
@@ -125,6 +132,22 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
     }
     let candidates = free.isEmpty ? all : free
     return candidates.min { distance($0) < distance($1) }
+  }
+
+  public static func filling(tileCount: Int) -> WorkspaceLayout {
+    switch tileCount {
+    case ...1: .fill
+    case 2: .halves
+    case 3: .thirds
+    case 4: .quadrants
+    case 5, 6: .grid3x2
+    default: .grid3x3
+    }
+  }
+
+  public func adopting(occupied: Int, incoming: Int) -> WorkspaceLayout {
+    guard self == .fill, occupied + incoming > 1 else { return self }
+    return .filling(tileCount: occupied + incoming)
   }
 }
 

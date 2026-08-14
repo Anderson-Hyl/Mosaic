@@ -76,6 +76,51 @@ struct OpenSpaceTests {
   }
 
   @Test
+  func aSmallTileEscapesALargeWorkspace() throws {
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Wide",
+      frame: CanvasRect(x: 0, y: 0, width: 8_000, height: 6_000)
+    )
+    let inside = CanvasNode(
+      title: "T",
+      frame: CanvasRect(x: 3_940, y: 2_960, width: 120, height: 80)
+    )
+    #expect(
+      CanvasFeature.isAlreadyInOpenSpace(
+        nodes: [inside],
+        workspaces: [region],
+        target: .nodes([inside.id])
+      ) == false
+    )
+    let relocation = try #require(
+      CanvasFeature.openSpaceRelocation(
+        nodes: [inside],
+        workspaces: [region],
+        target: .nodes([inside.id])
+      )
+    )
+    let landed = try #require(relocation.nodeUpdates.first?.frame)
+    #expect(landed.size == inside.frame.size)
+    #expect(
+      [region].region(containing: landed) == nil,
+      "a small tile in a large workspace must leave the region, not report already-clear"
+    )
+  }
+
+  @Test
+  func aClearFreeTileIsAlreadyInOpenSpace() {
+    let clear = CanvasNode(title: "B", frame: CanvasRect(x: 900, y: 0, width: 240, height: 160))
+    #expect(
+      CanvasFeature.isAlreadyInOpenSpace(
+        nodes: [clear],
+        workspaces: [],
+        target: .nodes([clear.id])
+      )
+    )
+  }
+
+  @Test
   func aTileInsideAWorkspaceMovesOutOfIt() throws {
     let region = CanvasWorkspaceRegion(
       id: UUID(),

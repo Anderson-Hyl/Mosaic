@@ -507,6 +507,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public func performMoveToOpenSpace(_ target: OpenSpaceTarget) {
     guard !store.isPresentingMaximize else { return }
+    if CanvasFeature.isAlreadyInOpenSpace(
+      nodes: store.nodes,
+      workspaces: store.workspaces,
+      target: target
+    ) {
+      onStatusMessage?("Already in open space")
+      return
+    }
     guard
       let relocation = CanvasFeature.openSpaceRelocation(
         nodes: store.nodes,
@@ -514,8 +522,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         target: target
       )
     else {
-      // TODO: localize once a String Catalog is in place.
-      onStatusMessage?("Already in open space")
+      onStatusMessage?("Couldn't find open space")
       return
     }
     let viewSize = store.viewSize
@@ -750,6 +757,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: CanvasNodeKind.sticky.rawValue,
           title: "Sticky note",
           systemImage: "note"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: CanvasNodeKind.text.rawValue,
+          title: "Text",
+          systemImage: "textformat"
         )
       ),
       .item(

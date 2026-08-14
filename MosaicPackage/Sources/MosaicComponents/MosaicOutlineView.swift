@@ -75,6 +75,9 @@ public final class MosaicOutlineView: NSView {
   /// Right-click on a row (or on empty space, where `id` is nil).
   public var onContextMenu: ((_ id: String?, _ event: NSEvent) -> Void)?
 
+  public static let groupIconLeading: CGFloat = 12
+  public static let leafIconLeading: CGFloat = 4
+
   private let scrollView = NSScrollView(frame: .zero)
   private let outlineView = SidebarOutlineView()
   private var flatCache: [String: MosaicOutlineItem] = [:]
@@ -362,6 +365,7 @@ private final class MosaicOutlineRowView: NSTableCellView {
   private var kind = MosaicOutlineItem.Kind.leaf
   private var theme: MosaicTheme = .standard
   private var tint: MosaicRGBA?
+  private var iconLeading: NSLayoutConstraint!
   private var titleToDisclosure: NSLayoutConstraint!
   private var disclosureWidth: NSLayoutConstraint!
 
@@ -387,6 +391,10 @@ private final class MosaicOutlineRowView: NSTableCellView {
     badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(badgeLabel)
 
+    iconLeading = iconView.leadingAnchor.constraint(
+      equalTo: leadingAnchor,
+      constant: MosaicOutlineView.leafIconLeading
+    )
     titleToDisclosure = disclosureSlot.leadingAnchor.constraint(
       equalTo: titleLabel.trailingAnchor,
       constant: 2
@@ -394,7 +402,7 @@ private final class MosaicOutlineRowView: NSTableCellView {
     disclosureWidth = disclosureSlot.widthAnchor.constraint(equalToConstant: 14)
 
     NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+      iconLeading,
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
       iconView.widthAnchor.constraint(equalToConstant: 16),
       iconView.heightAnchor.constraint(equalToConstant: 16),
@@ -436,6 +444,10 @@ private final class MosaicOutlineRowView: NSTableCellView {
       kind == .group
       ? .systemFont(ofSize: 11, weight: .semibold)
       : .systemFont(ofSize: 13, weight: .regular)
+    iconLeading.constant =
+      kind == .group
+      ? MosaicOutlineView.groupIconLeading
+      : MosaicOutlineView.leafIconLeading
 
     if let systemImage = item.systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: item.title)

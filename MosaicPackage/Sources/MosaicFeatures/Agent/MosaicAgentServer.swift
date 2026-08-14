@@ -997,8 +997,8 @@ public final class MosaicAgentServer {
         Create a tile on the loaded room's canvas. With workspace_id it is \
         placed inside that workspace (snapping to its layout); without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
-        shell in the folder of whatever contains it. Notes and stickies take \
-        `content`; a web tile takes `url`; a windowStream tile takes \
+        shell in the folder of whatever contains it. Notes, stickies, and \
+        text labels take `content`; a web tile takes `url`; a windowStream tile takes \
         `window_id` from mosaic_list_windows. Omit those and the tile arrives \
         empty — bind a window later with mosaic_bind_window, or set a page \
         with mosaic_set_web_address. An agent tile is a terminal that enters \
@@ -1011,7 +1011,7 @@ public final class MosaicAgentServer {
             values: CanvasNodeKind.allCases.map(\.rawValue)
           ),
           "title": stringProperty("Title shown in the tile's title bar; defaults per kind."),
-          "content": stringProperty("Plain-text body. Notes and stickies only."),
+          "content": stringProperty("Plain-text body. Notes, stickies, and text tiles only."),
           "url": stringProperty(
             "Homepage for a web tile. https is assumed when the scheme is omitted."
           ),
@@ -1192,7 +1192,7 @@ public final class MosaicAgentServer {
       if content != nil, !node.kind.hasEditableBody {
         throw MCPToolFailure(
           "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue); "
-            + "only a note or sticky has a body."
+            + "only a note, sticky, or text tile has a body."
         )
       }
       store.send(.agent(.updateTile(id: id, title: title, content: content)))

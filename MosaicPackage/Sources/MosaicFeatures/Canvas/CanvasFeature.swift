@@ -177,24 +177,66 @@ public struct CanvasFeature {
     center: CanvasPoint,
     nodes: some Sequence<CanvasNode>,
     workspaces: [CanvasWorkspaceRegion],
-    alsoOccupied: [CanvasRect] = []
+    alsoOccupied: [CanvasRect] = [],
+    occupiesSlot: Bool = true
   ) -> CanvasRect {
     let frame = CanvasRect(
       origin: CanvasPoint(x: center.x - size.width / 2, y: center.y - size.height / 2),
       size: size
     )
-    guard let region = workspaces.region(containing: frame), region.layout != .freeform
+    guard occupiesSlot,
+      let region = workspaces.region(containing: frame),
+      region.layout != .freeform
     else { return frame }
     let occupied =
-      nodes.filter { region.contains($0.frame) }.map(\.frame)
+      nodes.filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }.map(\.frame)
       + alsoOccupied.filter { region.contains($0) }
     return region.layout.slot(forDropAt: frame, in: region.frame, occupied: occupied) ?? frame
+  }
+
+  static func slotTiles(
+    in region: CanvasWorkspaceRegion,
+    nodes: some Sequence<CanvasNode>
+  ) -> [CanvasNode] {
+    nodes.filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }
+  }
+
+  static func reflowSlotTiles(
+    in region: CanvasWorkspaceRegion,
+    nodes: inout IdentifiedArrayOf<CanvasNode>
+  ) {
+    let slots = region.layout.slots(in: region.frame)
+    var slotIndex = 0
+    for node in nodes where region.contains(node.frame) && node.kind.occupiesLayoutSlot {
+      guard slotIndex < slots.count else { break }
+      nodes[id: node.id]?.frame = slots[slotIndex]
+      slotIndex += 1
+    }
+  }
+
+  static func promoteFillIfNeeded(
+    workspaces: inout [CanvasWorkspaceRegion],
+    nodes: inout IdentifiedArrayOf<CanvasNode>,
+    addingAt center: CanvasPoint,
+    incoming: Int = 1
+  ) {
+    let probe = CanvasRect(x: center.x, y: center.y, width: 1, height: 1)
+    guard let index = workspaces.firstIndex(where: { $0.contains(probe) }) else { return }
+    let occupied = slotTiles(in: workspaces[index], nodes: nodes).count
+    let next = workspaces[index].layout.adopting(occupied: occupied, incoming: incoming)
+    guard next != workspaces[index].layout else { return }
+    workspaces[index].layout = next
+    reflowSlotTiles(in: workspaces[index], nodes: &nodes)
   }
 
   /// First spot near `center` where a frame of `size` overlaps nothing,
   /// searched outward in a square spiral. Regions, agent-created tiles and
   /// the declutter move place through the same search: new work must never
   /// bury existing work.
+  ///
+  /// A small tile inside a large workspace cannot walk out in a fixed number
+  /// of small steps. The search first tries the four sides of the largest
+  /// overlapping blocker, then spirals far enough to clear the occupied set.
   static func freeFrame(
     size: CanvasSize,
     near center: CanvasPoint,
@@ -209,26 +251,93 @@ public struct CanvasFeature {
         height: size.height
       )
     }
+    func isClear(_ frame: CanvasRect) -> Bool {
+      let padded = frame.expanded(by: margin / 2)
+      return !occupied.contains(where: { $0.intersects(padded) })
+    }
+
+    let origin = candidate(centeredOn: center)
+    if isClear(origin) { return origin }
+
+    var searchCenter = center
+    let blockers = occupied.filter { $0.intersects(origin.expanded(by: margin / 2)) }
+    if let blocker = blockers.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+      let exits = Self.cardinalExits(
+        from: blocker,
+        size: size,
+        margin: margin,
+        toward: center
+      )
+      if let clear = exits.first(where: { isClear(candidate(centeredOn: $0)) }) {
+        return candidate(centeredOn: clear)
+      }
+      if let nearest = exits.first {
+        searchCenter = nearest
+      }
+    }
+
     let step = size.width + margin
     let verticalStep = size.height + margin
-    // Ring 0 is the viewport centre itself, so an empty canvas behaves as before.
-    for ring in 0..<12 {
+    let rings = Self.freeFrameRingCount(
+      size: size,
+      center: searchCenter,
+      occupied: occupied,
+      margin: margin
+    )
+    for ring in 0..<rings {
       for dy in -ring...ring {
         for dx in -ring...ring where abs(dx) == ring || abs(dy) == ring || ring == 0 {
           let frame = candidate(
             centeredOn: CanvasPoint(
-              x: center.x + Double(dx) * step,
-              y: center.y + Double(dy) * verticalStep
+              x: searchCenter.x + Double(dx) * step,
+              y: searchCenter.y + Double(dy) * verticalStep
             )
           )
-          let padded = frame.expanded(by: margin / 2)
-          if !occupied.contains(where: { $0.intersects(padded) }) {
-            return frame
-          }
+          if isClear(frame) { return frame }
         }
       }
     }
-    return candidate(centeredOn: center)
+    return origin
+  }
+
+  private static let freeFrameMinimumRings = 12
+  private static let freeFrameMaximumRings = 64
+
+  static func freeFrameRingCount(
+    size: CanvasSize,
+    center: CanvasPoint,
+    occupied: [CanvasRect],
+    margin: Double
+  ) -> Int {
+    let step = min(size.width + margin, size.height + margin)
+    guard step > 0 else { return freeFrameMinimumRings }
+    var reach = step * Double(freeFrameMinimumRings)
+    for rect in occupied {
+      reach = max(reach, abs(rect.minX - center.x))
+      reach = max(reach, abs(rect.maxX - center.x))
+      reach = max(reach, abs(rect.minY - center.y))
+      reach = max(reach, abs(rect.maxY - center.y))
+    }
+    reach += max(size.width, size.height) + margin
+    return min(freeFrameMaximumRings, max(freeFrameMinimumRings, Int(reach / step) + 2))
+  }
+
+  static func cardinalExits(
+    from blocker: CanvasRect,
+    size: CanvasSize,
+    margin: Double,
+    toward center: CanvasPoint
+  ) -> [CanvasPoint] {
+    let pad = margin / 2
+    let halfW = size.width / 2
+    let halfH = size.height / 2
+    let points = [
+      CanvasPoint(x: blocker.minX - pad - halfW, y: center.y),
+      CanvasPoint(x: blocker.maxX + pad + halfW, y: center.y),
+      CanvasPoint(x: center.x, y: blocker.minY - pad - halfH),
+      CanvasPoint(x: center.x, y: blocker.maxY + pad + halfH),
+    ]
+    return points.sorted { $0.distance(to: center) < $1.distance(to: center) }
   }
 
   /// Clearance kept around a relocated subject, per side.
@@ -246,6 +355,65 @@ public struct CanvasFeature {
     workspaces: [CanvasWorkspaceRegion],
     target: OpenSpaceTarget
   ) -> OpenSpaceRelocation? {
+    guard
+      let occupancy = Self.openSpaceOccupancy(
+        nodes: nodes,
+        workspaces: workspaces,
+        target: target
+      )
+    else { return nil }
+    let destination = Self.freeFrame(
+      size: occupancy.subject.size,
+      near: occupancy.subject.center,
+      avoiding: occupancy.occupied,
+      margin: openSpaceMargin
+    )
+    guard destination != occupancy.subject else { return nil }
+    let delta = CanvasPoint(
+      x: destination.minX - occupancy.subject.minX,
+      y: destination.minY - occupancy.subject.minY
+    )
+    return OpenSpaceRelocation(
+      oldBounds: occupancy.subject,
+      newBounds: destination,
+      nodeUpdates: nodes
+        .filter { occupancy.movingIDs.contains($0.id) }
+        .map { CanvasNodeFrameUpdate(id: $0.id, frame: $0.frame.offset(by: delta)) },
+      regionID: occupancy.regionID,
+      regionFrame: occupancy.regionID != nil ? destination : nil
+    )
+  }
+
+  /// True when the subject already sits clear of every obstacle the move
+  /// would route around — including, for a tile block, every workspace.
+  static func isAlreadyInOpenSpace(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    target: OpenSpaceTarget
+  ) -> Bool {
+    guard
+      let occupancy = Self.openSpaceOccupancy(
+        nodes: nodes,
+        workspaces: workspaces,
+        target: target
+      )
+    else { return true }
+    let padded = occupancy.subject.expanded(by: openSpaceMargin / 2)
+    return !occupancy.occupied.contains { $0.intersects(padded) }
+  }
+
+  private struct OpenSpaceOccupancy {
+    var movingIDs: Set<CanvasNodeID>
+    var subject: CanvasRect
+    var regionID: UUID?
+    var occupied: [CanvasRect]
+  }
+
+  private static func openSpaceOccupancy(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    target: OpenSpaceTarget
+  ) -> OpenSpaceOccupancy? {
     let movingIDs: Set<CanvasNodeID>
     let subject: CanvasRect
     var regionID: UUID?
@@ -268,25 +436,11 @@ public struct CanvasFeature {
       + workspaces
         .filter { $0.id != regionID && $0.frame.width > 0 && $0.frame.height > 0 }
         .map(\.frame)
-    let destination = Self.freeFrame(
-      size: subject.size,
-      near: subject.center,
-      avoiding: occupied,
-      margin: openSpaceMargin
-    )
-    guard destination != subject else { return nil }
-    let delta = CanvasPoint(
-      x: destination.minX - subject.minX,
-      y: destination.minY - subject.minY
-    )
-    return OpenSpaceRelocation(
-      oldBounds: subject,
-      newBounds: destination,
-      nodeUpdates: nodes
-        .filter { movingIDs.contains($0.id) }
-        .map { CanvasNodeFrameUpdate(id: $0.id, frame: $0.frame.offset(by: delta)) },
+    return OpenSpaceOccupancy(
+      movingIDs: movingIDs,
+      subject: subject,
       regionID: regionID,
-      regionFrame: regionID != nil ? destination : nil
+      occupied: occupied
     )
   }
 
@@ -404,18 +558,14 @@ public struct CanvasFeature {
 
       case let .regionLayoutChanged(id, layout):
         guard let index = state.workspaces.firstIndex(where: { $0.id == id }) else { return .none }
-        state.workspaces[index].layout = layout
-        // Existing tiles are re-flowed into the new layout's slots.
         let region = state.workspaces[index]
-        guard let grid = layout.grid else { return .none }
-        _ = grid
-        let slots = layout.slots(in: region.frame)
-        var slotIndex = 0
-        for node in state.nodes where region.contains(node.frame) {
-          guard slotIndex < slots.count else { break }
-          state.nodes[id: node.id]?.frame = slots[slotIndex]
-          slotIndex += 1
-        }
+        let resolved =
+          layout == .fill
+          ? WorkspaceLayout.filling(tileCount: Self.slotTiles(in: region, nodes: state.nodes).count)
+          : layout
+        state.workspaces[index].layout = resolved
+        guard resolved.grid != nil else { return .none }
+        Self.reflowSlotTiles(in: state.workspaces[index], nodes: &state.nodes)
         return .none
 
       case let .focusRegion(region, fit):
@@ -453,6 +603,10 @@ public struct CanvasFeature {
         if let kind = state.nodes[id: id]?.kind, kind.isSelfTitling {
           state.nodes[id: id]?.title = Self.noteTitle(for: content, kind: kind)
         }
+        if state.nodes[id: id]?.kind == .text, var frame = state.nodes[id: id]?.frame {
+          frame.size = TextTileMetrics.fittedSize(for: content, width: frame.width)
+          state.nodes[id: id]?.frame = frame
+        }
         return .none
 
       case let .backgroundStyleChanged(style):
@@ -461,11 +615,24 @@ public struct CanvasFeature {
 
       case let .createTile(kind, point, agent):
         let id = CanvasNodeID(rawValue: uuid())
+        let center = point ?? state.viewport.center
+        if kind.occupiesLayoutSlot {
+          var workspaces = state.workspaces
+          var nodes = state.nodes
+          Self.promoteFillIfNeeded(
+            workspaces: &workspaces,
+            nodes: &nodes,
+            addingAt: center
+          )
+          state.workspaces = workspaces
+          state.nodes = nodes
+        }
         let frame = Self.placementFrame(
           size: defaultSize(for: kind),
-          center: point ?? state.viewport.center,
+          center: center,
           nodes: state.nodes,
-          workspaces: state.workspaces
+          workspaces: state.workspaces,
+          occupiesSlot: kind.occupiesLayoutSlot
         )
         let node = CanvasNode(
           id: id,
@@ -508,12 +675,26 @@ public struct CanvasFeature {
         for (index, file) in files.enumerated() {
           let id = CanvasNodeID(rawValue: uuid())
           let cascade = Double(index) * Self.multiDropCascade
+          let center = CanvasPoint(x: point.x + cascade, y: point.y + cascade)
+          if index == 0, file.kind.occupiesLayoutSlot {
+            var workspaces = state.workspaces
+            var nodes = state.nodes
+            Self.promoteFillIfNeeded(
+              workspaces: &workspaces,
+              nodes: &nodes,
+              addingAt: center,
+              incoming: files.filter(\.kind.occupiesLayoutSlot).count
+            )
+            state.workspaces = workspaces
+            state.nodes = nodes
+          }
           let frame = Self.placementFrame(
             size: file.kind == .files ? defaultSize(for: .files) : file.tileSize(),
-            center: CanvasPoint(x: point.x + cascade, y: point.y + cascade),
+            center: center,
             nodes: state.nodes,
             workspaces: state.workspaces,
-            alsoOccupied: claimed
+            alsoOccupied: claimed,
+            occupiesSlot: file.kind.occupiesLayoutSlot
           )
           claimed.append(frame)
           created.append(id)
@@ -712,6 +893,7 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   switch kind {
   case .note: "Note"
   case .sticky: "Sticky"
+  case .text: "Text"
   case .terminal: "Terminal"
   case .web: "Web"
   case .agent: "Agent"
@@ -735,6 +917,8 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
   case .sticky:
     // Wider than a note, like the physical thing it imitates.
     CanvasSize(width: 260, height: 180)
+  case .text:
+    TextTileMetrics.defaultSize
   case .terminal:
     CanvasSize(width: 320, height: 200)
   case .agent:
