@@ -102,6 +102,39 @@ struct MosaicOutlineViewTests {
     )
   }
 
+  @Test func aSelectedGroupRowInsetsItsIconFromThePill() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = [
+      MosaicOutlineItem(
+        id: "room",
+        title: "Room",
+        systemImage: "square.grid.2x2",
+        kind: .group,
+        children: [MosaicOutlineItem(id: "child", title: "Child", kind: .leaf)]
+      )
+    ]
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    let cell = try #require(list.view(atColumn: 0, row: 0, makeIfNecessary: true))
+    cell.layoutSubtreeIfNeeded()
+    let icon = try #require(cell.subviews.compactMap { $0 as? NSImageView }.first)
+    #expect(
+      abs(icon.frame.minX - MosaicOutlineView.groupIconLeading) < 0.5,
+      "a room row's icon must sit inside the selection pill, not against its leading edge"
+    )
+  }
+
   @Test func collapsingAGroupSurvivesAReload() throws {
     _ = NSApplication.shared
     let host = NSWindow(

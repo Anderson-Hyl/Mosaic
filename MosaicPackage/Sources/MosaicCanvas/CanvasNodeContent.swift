@@ -117,6 +117,15 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeSettingsRequested?(node.id)
       }
       return view
+    case .text:
+      let view = TextNodeView(node: node, tier: tier, theme: theme)
+      view.onContentChange = { [weak self] id, content in
+        self?.onNoteContentChange?(id, content)
+      }
+      view.onEndEditing = { [weak self] id in
+        self?.onNoteEndEditing?(id)
+      }
+      return view
     case .files:
       let view = FilesNodeView(node: node, tier: tier, theme: theme, sessions: filesSessions)
       view.workingDirectory = { [weak self] id in
@@ -322,6 +331,16 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       )
       return
     }
+    if let text = view as? TextNodeView {
+      text.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
     if let files = view as? FilesNodeView {
       files.apply(
         node: node,
@@ -431,6 +450,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public func beginEditing(_ view: NSView) {
     (view as? NoteNodeView)?.beginEditing()
     (view as? StickyNodeView)?.beginEditing()
+    (view as? TextNodeView)?.beginEditing()
     (view as? TerminalNodeView)?.beginEditing()
     (view as? WebNodeView)?.beginEditing()
   }

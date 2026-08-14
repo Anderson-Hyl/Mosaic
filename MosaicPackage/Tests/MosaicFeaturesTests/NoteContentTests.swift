@@ -134,6 +134,20 @@ struct NoteContentTests {
   }
 
   @Test
+  func aTextTileTakesItsTitleFromItsFirstLine() async {
+    let store = canvasStore(kind: .text, title: "Text")
+
+    await store.send(.nodeContentChanged(noteID, "Review queue\nmore")) {
+      $0.nodes[id: self.noteID]?.content = "Review queue\nmore"
+      $0.nodes[id: self.noteID]?.title = "Review queue"
+      $0.nodes[id: self.noteID]?.frame.size = TextTileMetrics.fittedSize(
+        for: "Review queue\nmore",
+        width: 240
+      )
+    }
+  }
+
+  @Test
   func aStickyTakesItsTitleFromItsFirstLine() async {
     let store = canvasStore(kind: .sticky, title: "Sticky")
 

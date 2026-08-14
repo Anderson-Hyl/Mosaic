@@ -126,6 +126,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// never activate the tile: activation collapses the selection to one node,
   /// which would undo the extension the click just made.
   private var pendingActivationExtendsSelection = false
+  private var pendingActivationWasAlreadySelected = false
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
 
@@ -1062,6 +1063,7 @@ public final class InfiniteCanvasNSView: NSView {
     // Read from the mouse-down, not the mouse-up: the user may let go of
     // shift before releasing the button.
     pendingActivationExtendsSelection = event.modifierFlags.contains(.shift)
+    pendingActivationWasAlreadySelected = snapshot.selection.contains(node.id)
 
     var selection = snapshot.selection
     if event.modifierFlags.contains(.shift) {
@@ -1149,7 +1151,7 @@ public final class InfiniteCanvasNSView: NSView {
         snapshot.nodes[nodeIndex].frame = startFrame.mapped(
           from: start,
           to: resized,
-          minimumSize: minimumNodeSize
+          minimumSize: snapshot.nodes[nodeIndex].kind.minimumSize
         )
       }
       clearAlignmentGuides()
@@ -1229,7 +1231,10 @@ public final class InfiniteCanvasNSView: NSView {
 
     var moved: Set<CanvasNodeID> = []
     var slotIndex = 0
-    for index in snapshot.nodes.indices where region.contains(snapshot.nodes[index].frame) {
+    for index in snapshot.nodes.indices
+    where region.contains(snapshot.nodes[index].frame)
+      && snapshot.nodes[index].kind.occupiesLayoutSlot
+    {
       guard slotIndex < slots.count else { break }
       if snapshot.nodes[index].frame != slots[slotIndex] {
         snapshot.nodes[index].frame = slots[slotIndex]
@@ -1372,6 +1377,7 @@ public final class InfiniteCanvasNSView: NSView {
       pendingActivationNodeID = node.id
       mouseDownViewPoint = viewPoint
       pendingActivationExtendsSelection = false
+      pendingActivationWasAlreadySelected = snapshot.selection.contains(node.id)
       updateSelection([node.id])
       return
     }
@@ -1493,6 +1499,12 @@ public final class InfiniteCanvasNSView: NSView {
 
   // MARK: - Editing
 
+  private func shouldBeginEditing(_ id: CanvasNodeID) -> Bool {
+    guard let kind = snapshot.nodes.first(where: { $0.id == id })?.kind else { return false }
+    if kind.activatesOnFirstClick { return true }
+    return pendingActivationWasAlreadySelected
+  }
+
   public func beginEditing(_ id: CanvasNodeID) {
     guard snapshot.focusedNodeID != id else { return }
     snapshot.focusedNodeID = id
@@ -1528,14 +1540,16 @@ public final class InfiniteCanvasNSView: NSView {
 
     if let resizeNodeID, let resizeStartFrame, let resizeStartWorldPoint {
       let worldPoint = projection?.worldPoint(for: viewPoint) ?? transform.worldPoint(for: viewPoint)
+      let minimum =
+        snapshot.nodes.first { $0.id == resizeNodeID }?.kind.minimumSize ?? minimumNodeSize
       // Bottom-right handle: the origin stays put, only the size follows.
       var size = CanvasSize(
         width: max(
-          minimumNodeSize.width,
+          minimum.width,
           resizeStartFrame.width + (worldPoint.x - resizeStartWorldPoint.x)
         ),
         height: max(
-          minimumNodeSize.height,
+          minimum.height,
           resizeStartFrame.height + (worldPoint.y - resizeStartWorldPoint.y)
         )
       )
@@ -1723,12 +1737,14 @@ public final class InfiniteCanvasNSView: NSView {
     // Draw order rather than `dragNodeIDs`, which is a Set: dropping several
     // tiles at once has to be deterministic.
     let dropping = snapshot.nodes.map(\.id).filter { dragNodeIDs.contains($0) }
+    promoteFillLayoutsForDrop(dropping)
     // Slots taken earlier in *this* drop. Without them every tile in the group
     // measures against the same free set and they all pick the same slot.
     var claimed: [UUID: [CanvasRect]] = [:]
 
     for id in dropping {
       guard let index = snapshot.nodes.firstIndex(where: { $0.id == id }),
+        snapshot.nodes[index].kind.occupiesLayoutSlot,
         let region = snapshot.workspaces.region(containing: snapshot.nodes[index].frame),
         region.layout != .freeform
       else { continue }
@@ -1736,7 +1752,9 @@ public final class InfiniteCanvasNSView: NSView {
       // Slots already taken by tiles that were not part of this drag, plus the
       // ones this drop has handed out so far.
       let settled = snapshot.nodes
-        .filter { !dragNodeIDs.contains($0.id) && region.contains($0.frame) }
+        .filter {
+          !dragNodeIDs.contains($0.id) && region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+        }
         .map(\.frame)
       guard
         let slot = region.layout.slot(
@@ -1751,6 +1769,40 @@ public final class InfiniteCanvasNSView: NSView {
     rebuildSpatialIndex()
   }
 
+  private func promoteFillLayoutsForDrop(_ dropping: [CanvasNodeID]) {
+    var layoutChanged = false
+    let regionIDs = Set(
+      dropping.compactMap { id -> UUID? in
+        guard let node = snapshot.nodes.first(where: { $0.id == id }),
+          node.kind.occupiesLayoutSlot
+        else { return nil }
+        return snapshot.workspaces.region(containing: node.frame)?.id
+      }
+    )
+    for regionID in regionIDs {
+      guard let index = snapshot.workspaces.firstIndex(where: { $0.id == regionID }) else {
+        continue
+      }
+      let region = snapshot.workspaces[index]
+      guard region.layout == .fill else { continue }
+      let settled = snapshot.nodes.filter {
+        !dragNodeIDs.contains($0.id) && region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+      }.count
+      let arriving = dropping.filter { id in
+        guard let node = snapshot.nodes.first(where: { $0.id == id }) else { return false }
+        return node.kind.occupiesLayoutSlot && region.contains(node.frame)
+      }.count
+      let next = region.layout.adopting(occupied: settled, incoming: arriving)
+      guard next != region.layout else { continue }
+      snapshot.workspaces[index].layout = next
+      _ = reflow(snapshot.workspaces[index])
+      layoutChanged = true
+    }
+    if layoutChanged {
+      callbacks.regionsChanged(snapshot.workspaces)
+    }
+  }
+
   public override func mouseUp(with event: NSEvent) {
     if marqueeStartWorldPoint != nil {
       finishMarquee()
@@ -1761,13 +1813,14 @@ public final class InfiniteCanvasNSView: NSView {
     if let pendingActivationNodeID, let mouseDownViewPoint, !pendingActivationExtendsSelection {
       let end = convert(event.locationInWindow, from: nil)
       let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
-      if moved <= dragActivationSlop {
+      if moved <= dragActivationSlop, shouldBeginEditing(pendingActivationNodeID) {
         beginEditing(pendingActivationNodeID)
       }
     }
     pendingActivationNodeID = nil
     mouseDownViewPoint = nil
     pendingActivationExtendsSelection = false
+    pendingActivationWasAlreadySelected = false
 
     if let resizeNodeID {
       if let node = snapshot.nodes.first(where: { $0.id == resizeNodeID }) {

@@ -251,6 +251,7 @@ public final class SidebarViewController: NSViewController {
     switch kind {
     case .note: "note.text"
     case .sticky: "note"
+    case .text: "textformat"
     case .terminal: "terminal"
     case .web: "globe"
     case .agent: "cpu"

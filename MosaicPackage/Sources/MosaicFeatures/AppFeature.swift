@@ -611,7 +611,7 @@ public struct AppFeature {
   /// window onto something outside the tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
-    case .note, .sticky: content
+    case .note, .sticky, .text: content
     case .agent: AgentTool(rawValue: content).map(\.rawValue) ?? ""
     case .web: WebAddress(content)?.contentValue ?? ""
     // Normalized: garbage decodes to the default configuration, which
@@ -1455,17 +1455,33 @@ public struct AppFeature {
         let kind = surface.kind
         let size = defaultSize(for: kind)
         let frame: CanvasRect
+        if kind.occupiesLayoutSlot {
+          let center = at ?? state.canvas.workspaces.first { $0.id == workspaceID }?.frame.center
+          if let center {
+            var workspaces = state.canvas.workspaces
+            var nodes = state.canvas.nodes
+            CanvasFeature.promoteFillIfNeeded(
+              workspaces: &workspaces,
+              nodes: &nodes,
+              addingAt: center
+            )
+            state.canvas.workspaces = workspaces
+            state.canvas.nodes = nodes
+          }
+        }
         if let at {
           frame = CanvasFeature.placementFrame(
             size: size,
             center: at,
             nodes: state.canvas.nodes,
-            workspaces: state.canvas.workspaces
+            workspaces: state.canvas.workspaces,
+            occupiesSlot: kind.occupiesLayoutSlot
           )
         } else {
           frame = Self.agentPlacementFrame(
             size: size,
             workspaceID: workspaceID,
+            occupiesSlot: kind.occupiesLayoutSlot,
             in: state.canvas
           )
         }
@@ -1506,9 +1522,22 @@ public struct AppFeature {
             id = CanvasNodeID(rawValue: uuid())
           }
           let cascade = Double(index) * CanvasFeature.multiDropCascade
+          let center = CanvasPoint(x: at.x + cascade, y: at.y + cascade)
+          if index == 0 {
+            var workspaces = state.canvas.workspaces
+            var nodes = state.canvas.nodes
+            CanvasFeature.promoteFillIfNeeded(
+              workspaces: &workspaces,
+              nodes: &nodes,
+              addingAt: center,
+              incoming: addresses.count
+            )
+            state.canvas.workspaces = workspaces
+            state.canvas.nodes = nodes
+          }
           let frame = CanvasFeature.placementFrame(
             size: defaultSize(for: .web),
-            center: CanvasPoint(x: at.x + cascade, y: at.y + cascade),
+            center: center,
             nodes: state.canvas.nodes,
             workspaces: state.canvas.workspaces,
             alsoOccupied: claimed
@@ -1737,9 +1766,23 @@ public struct AppFeature {
       case let .agent(.createTile(id, kind, workspaceID, title, content)):
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
         let size = defaultSize(for: kind)
+        if kind.occupiesLayoutSlot, let workspaceID,
+          let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+        {
+          var workspaces = state.canvas.workspaces
+          var nodes = state.canvas.nodes
+          CanvasFeature.promoteFillIfNeeded(
+            workspaces: &workspaces,
+            nodes: &nodes,
+            addingAt: region.frame.center
+          )
+          state.canvas.workspaces = workspaces
+          state.canvas.nodes = nodes
+        }
         let frame = Self.agentPlacementFrame(
           size: size,
           workspaceID: workspaceID,
+          occupiesSlot: kind.occupiesLayoutSlot,
           in: state.canvas
         )
         state.canvas.nodes.append(
@@ -1772,6 +1815,12 @@ public struct AppFeature {
           node.content = content
           if title == nil, node.kind.isSelfTitling {
             node.title = CanvasFeature.noteTitle(for: content, kind: node.kind)
+          }
+          if node.kind == .text {
+            node.frame.size = TextTileMetrics.fittedSize(
+              for: node.content,
+              width: node.frame.width
+            )
           }
         }
         guard node != state.canvas.nodes[id: id] else { return .none }
@@ -1937,7 +1986,7 @@ public struct AppFeature {
                 frame: node.frame.mapped(
                   from: region.frame,
                   to: frame,
-                  minimumSize: CanvasNode.minimumSize
+                  minimumSize: node.kind.minimumSize
                 )
               )
             }
@@ -2362,13 +2411,14 @@ public struct AppFeature {
   static func agentPlacementFrame(
     size: CanvasSize,
     workspaceID: UUID?,
+    occupiesSlot: Bool = true,
     in canvas: CanvasFeature.State
   ) -> CanvasRect {
     if let workspaceID,
       let region = canvas.workspaces.first(where: { $0.id == workspaceID })
     {
       let occupied = canvas.nodes
-        .filter { region.contains($0.frame) }
+        .filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }
         .map(\.frame)
       let centered = CanvasRect(
         x: region.frame.center.x - size.width / 2,
@@ -2376,7 +2426,7 @@ public struct AppFeature {
         width: size.width,
         height: size.height
       )
-      if region.layout != .freeform,
+      if occupiesSlot, region.layout != .freeform,
         let slot = region.layout.slot(
           forDropAt: centered,
           in: region.frame,

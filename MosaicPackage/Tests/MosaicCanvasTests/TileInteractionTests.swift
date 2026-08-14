@@ -110,6 +110,34 @@ struct TileInteractionTests {
     #expect(focused == node.id, "a single click should activate the tile")
   }
 
+  @Test func aTextTileSelectsOnTheFirstClickAndEditsOnTheSecond() {
+    let node = CanvasNode(
+      kind: .text,
+      title: "Text",
+      frame: CanvasRect(x: -90, y: -19, width: 180, height: 38),
+      content: "sds"
+    )
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    var focused: CanvasNodeID??
+    var selection: Set<CanvasNodeID> = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      selectionChanged: { selection = $0 },
+      focusChanged: { focused = $0 }
+    )
+
+    let point = viewPoint(node.frame.center)
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: point, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: point, in: canvas, window: window))
+    #expect(selection == [node.id])
+    #expect(focused == nil, "the first click only selects, so Delete can remove the tile")
+
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: point, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: point, in: canvas, window: window))
+    #expect(focused == node.id, "a second click on the selected label starts editing")
+  }
+
   @Test func draggingATileMovesItInsteadOfActivating() {
     let (window, canvas, node) = makeCanvas()
     defer { window.orderOut(nil) }

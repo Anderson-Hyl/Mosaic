@@ -16,6 +16,8 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   case note
   /// A colored sticky note: a note body on a fixed pastel fill.
   case sticky
+  /// A compact canvas label. Hugs its text; does not take a workspace slot.
+  case text
   case terminal
   case web
   case agent
@@ -49,11 +51,26 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// keystroke. Notes keep a real title (and a rename) so the sidebar can
   /// name them independently of the body.
   public var isSelfTitling: Bool {
-    self == .sticky
+    self == .sticky || self == .text
   }
 
   public var hasEditableBody: Bool {
-    self == .note || self == .sticky
+    self == .note || self == .sticky || self == .text
+  }
+
+  public var occupiesLayoutSlot: Bool {
+    self != .text
+  }
+
+  public var activatesOnFirstClick: Bool {
+    self != .text
+  }
+
+  public var minimumSize: CanvasSize {
+    switch self {
+    case .text: TextTileMetrics.minimumSize
+    default: CanvasNode.minimumSize
+    }
   }
 
   public var offersLockMosaic: Bool {

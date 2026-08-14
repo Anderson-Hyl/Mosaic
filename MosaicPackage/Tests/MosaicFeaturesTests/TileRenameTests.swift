@@ -136,5 +136,8 @@ struct TileRenameTests {
     let stickyIDs = SidebarViewController.contextMenuEntries(for: rowID, tileKind: .sticky)
       .compactMap(\.item?.id)
     #expect(stickyIDs.contains("rename-tile") == false)
+    let textIDs = SidebarViewController.contextMenuEntries(for: rowID, tileKind: .text)
+      .compactMap(\.item?.id)
+    #expect(textIDs.contains("rename-tile") == false)
   }
 }
