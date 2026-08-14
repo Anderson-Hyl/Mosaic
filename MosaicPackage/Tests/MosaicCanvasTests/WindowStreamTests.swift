@@ -299,7 +299,7 @@ struct WindowStreamTilePresentationTests {
     let placeholder = try #require(
       WindowStreamNodeView.placeholder(status: .unbound, binding: nil, hasFrame: false)
     )
-    #expect(placeholder.actionTitle == "Pick a window")
+    #expect(placeholder.actionTitle == "Bind window")
     #expect(placeholder.action == .pickWindow)
   }
 

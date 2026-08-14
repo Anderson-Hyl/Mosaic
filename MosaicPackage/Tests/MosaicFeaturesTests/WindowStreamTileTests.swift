@@ -208,7 +208,7 @@ struct WindowStreamMenuTests {
 
     let picker = entries.compactMap(\.item)
       .first { $0.id == CanvasWorkspaceViewController.chooseWindowItemID }
-    #expect(picker?.title == "Choose window…")
+    #expect(picker?.title == "Bind window…")
   }
 
   @Test

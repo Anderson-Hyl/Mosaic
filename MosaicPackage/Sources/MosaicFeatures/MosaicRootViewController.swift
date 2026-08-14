@@ -1,6 +1,7 @@
 import AppKit
 import ComposableArchitecture
 import Dependencies
+import IdentifiedCollections
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
@@ -20,6 +21,7 @@ public final class MosaicRootViewController: NSViewController {
   private var prReviewEditor: PRReviewEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
   private var windowPicker: WindowPickerViewController?
+  private var webAddressSheet: WebAddressSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
   private var wallpaperSheet: WallpaperSheetViewController?
   private var launchingView: NSView?
@@ -136,6 +138,9 @@ public final class MosaicRootViewController: NSViewController {
         windowRuntime: .live(windowStreams),
         noiseSessions: noiseSessions
       )
+      agentServer.performCanvasUndoRedo = { [weak self] action in
+        self?.performCanvasUndoRedo(action)
+      }
       #if DEBUG
         agentServer.demoCommandDragWorkspace = { [weak self] frame, duration, dragSteps in
           await self?.canvasController?.demoSynthesizeCommandDragMarquee(
@@ -558,6 +563,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onWebAddressSubmitted = { [weak self] nodeID, address in
       self?.store.send(.webAddressSubmitted(nodeID: nodeID, address: address))
     }
+    canvas.onBindSurfaceRequested = { [weak self] kind, point in
+      self?.store.send(.bindSurfaceRequested(kind: kind, at: point))
+    }
     canvas.onRoomSettings = { [weak self] in
       guard let self, let roomID = self.store.roomID else { return }
       self.store.send(.roomSettingsTapped(roomID: roomID))
@@ -714,13 +722,26 @@ public final class MosaicRootViewController: NSViewController {
         currentBinding: target.binding,
         onPicked: { [weak self] source in
           guard let self else { return }
-          // Two halves, deliberately: the window id is a runtime handle that
-          // never enters the store, so the stream is opened here, while the
-          // durable binding goes through the reducer like any other tile edit.
-          self.windowStreams.bind(target.nodeID, to: source)
+          if let nodeID = target.nodeID {
+            self.windowStreams.bind(nodeID, to: source)
+            self.store.send(
+              .windowPickerSubmitted(nodeID: nodeID, binding: source.binding)
+            )
+            return
+          }
+          let id = CanvasNodeID()
           self.store.send(
-            .windowPickerSubmitted(nodeID: target.nodeID, binding: source.binding)
+            .createBoundSurface(
+              id: id,
+              surface: .window(source.binding),
+              at: target.placement,
+              workspaceID: nil,
+              title: ""
+            )
           )
+          if self.store.canvas.nodes[id: id] != nil {
+            self.windowStreams.bind(id, to: source)
+          }
         },
         onCancel: { [weak self] in
           self?.store.send(.windowPickerCancelled)
@@ -731,6 +752,39 @@ public final class MosaicRootViewController: NSViewController {
     } else if store.windowPicker == nil, let picker = windowPicker {
       dismiss(sheet: picker)
       windowPicker = nil
+    }
+
+    if let target = store.webAddressSheet, webAddressSheet == nil {
+      let sheet = WebAddressSheetViewController(
+        theme: MosaicTheme(tint: store.tint),
+        address: target.address,
+        onSubmit: { [weak self] address in
+          guard let self else { return }
+          if let nodeID = target.nodeID {
+            self.store.send(.webAddressSubmitted(nodeID: nodeID, address: address))
+            self.store.send(.webAddressSheetCancelled)
+            return
+          }
+          let id = CanvasNodeID()
+          self.store.send(
+            .createBoundSurface(
+              id: id,
+              surface: .web(address),
+              at: target.placement,
+              workspaceID: nil,
+              title: ""
+            )
+          )
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.webAddressSheetCancelled)
+        }
+      )
+      install(sheet: sheet)
+      webAddressSheet = sheet
+    } else if store.webAddressSheet == nil, let sheet = webAddressSheet {
+      dismiss(sheet: sheet)
+      webAddressSheet = nil
     }
 
     if let target = store.roomSettings, roomSettingsEditor == nil {
@@ -883,7 +937,7 @@ public final class MosaicRootViewController: NSViewController {
       // TODO: localize once a String Catalog is in place.
       card = MosaicToastView(message: toast.message, actionTitle: "Undo")
       card.onAction = { [weak self] in
-        self?.store.send(.undoRequested)
+        self?.performCanvasUndoRedo(.undoRequested)
       }
       card.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(card)
@@ -940,6 +994,7 @@ public final class MosaicRootViewController: NSViewController {
       tileRenameEditor,
       workspaceDeleteConfirm,
       windowPicker,
+      webAddressSheet,
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,
@@ -964,7 +1019,7 @@ public final class MosaicRootViewController: NSViewController {
       text.undoManager?.undo()
       return
     }
-    store.send(.undoRequested)
+    performCanvasUndoRedo(.undoRequested)
   }
 
   @objc public func redo(_ sender: Any?) {
@@ -972,7 +1027,18 @@ public final class MosaicRootViewController: NSViewController {
       text.undoManager?.redo()
       return
     }
-    store.send(.redoRequested)
+    performCanvasUndoRedo(.redoRequested)
+  }
+
+  func performCanvasUndoRedo(_ action: AppFeature.Action) {
+    let before = Array(store.canvas.nodes)
+    store.send(action)
+    CanvasUndoSessionClose.closeRemoved(
+      before: before,
+      after: store.canvas.nodes,
+      windowStreams: windowStreams,
+      webSessions: webSessions
+    )
   }
 
   /// Collapses or reveals the sidebar column. Not `toggleSidebar(_:)` — that

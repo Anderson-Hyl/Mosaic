@@ -36,6 +36,15 @@ locking Mosaic with Touch ID, also read:
 
 10. `Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md`
 
+When working on **user-bound surfaces** (web URL / window bind at create,
+`createBoundSurface`, or one-shot `mosaic_create_tile`), also read:
+
+11. `Documentation/Mosaic · User-bound Surfaces.md`
+12. `Documentation/Mosaic · Handoff · User-bound Surfaces.md`
+
+Do not add a Music tile or a plugin SDK. Room soundtrack, if any, is a room
+property developed in another worktree — not a `CanvasNodeKind`.
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public

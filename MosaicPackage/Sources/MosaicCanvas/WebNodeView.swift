@@ -167,7 +167,7 @@ final class WebNodeView: NSView {
     addressBar.addSubview(lockIcon)
 
     addressField.translatesAutoresizingMaskIntoConstraints = false
-    addressField.placeholderString = "Search or enter address"
+    addressField.placeholderString = "Enter a URL"
     addressField.onCommit = { [weak self] text in self?.submitAddress(text) }
     addressField.onBeginEditing = { [weak self] in self?.addressFieldIsEditing = true }
     addressField.onEndEditing = { [weak self] in
@@ -526,7 +526,7 @@ final class WebNodeView: NSView {
       if homepage == nil {
         return Placeholder(
           symbol: "globe",
-          message: "Put a page on the canvas."
+          message: "Bind a page to this tile."
         )
       }
       return Placeholder(symbol: "globe", message: "Open to load this page.")

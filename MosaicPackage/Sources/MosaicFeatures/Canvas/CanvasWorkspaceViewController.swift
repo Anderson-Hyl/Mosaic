@@ -112,6 +112,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onUnbindWindow: ((CanvasNodeID) -> Void)?
   /// Address-bar Return on a web tile: durable homepage rewrite.
   public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
+  /// Create-menu Web… / Window…: the sheet lives above this controller.
+  public var onBindSurfaceRequested: ((CanvasNodeKind, CanvasPoint) -> Void)?
   /// Short status for the root toast (e.g. "Copied").
   public var onStatusMessage: ((String) -> Void)?
   /// The region's close button — deletion is confirmed above this controller.
@@ -689,6 +691,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
           return
         }
         guard let kind = CanvasNodeKind(rawValue: id) else { return }
+        if kind == .web || kind == .windowStream {
+          self.onBindSurfaceRequested?(kind, worldPoint)
+          return
+        }
         self.store.send(.createTile(kind: kind, at: worldPoint))
       }
     )
@@ -741,7 +747,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       .item(
         MosaicContextMenuItem(
           id: CanvasNodeKind.web.rawValue,
-          title: "Web",
+          title: "Web…",
           systemImage: "globe"
         )
       )
@@ -768,7 +774,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       .item(
         MosaicContextMenuItem(
           id: CanvasNodeKind.windowStream.rawValue,
-          title: "Window",
+          title: "Window…",
           systemImage: "macwindow.on.rectangle"
         )
       )
@@ -1035,7 +1041,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         .item(
           MosaicContextMenuItem(
             id: Self.chooseWindowItemID,
-            title: windowStream.isBound ? "Change window…" : "Choose window…",
+            title: windowStream.isBound ? "Change window…" : "Bind window…",
             systemImage: "macwindow.on.rectangle"
           )
         )

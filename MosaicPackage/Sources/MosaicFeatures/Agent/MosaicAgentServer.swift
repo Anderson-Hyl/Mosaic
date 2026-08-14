@@ -32,6 +32,11 @@ public final class MosaicAgentServer {
   public var demoCommandDragWorkspace:
     (@MainActor (CanvasRect, TimeInterval, Int) async -> Bool)?
 
+  /// Live app: Root's undo/redo send-site helper, so one-shot window/web
+  /// sessions close when the node disappears. Tests leave this nil and send
+  /// through the reducer as before.
+  public var performCanvasUndoRedo: ((AppFeature.Action) -> Void)?
+
   public init(
     store: StoreOf<AppFeature>,
     terminalRuntime: TerminalRuntimeClient = .unavailable,
@@ -1305,11 +1310,15 @@ public final class MosaicAgentServer {
         user's; it is one shared history, the same one ⌘Z walks.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [store] _ in
+    ) { @MainActor [weak self, store] _ in
       guard !store.state.undoStack.isEmpty else {
         throw MCPToolFailure("Nothing to undo in this room.")
       }
-      store.send(.agent(.undo))
+      if let perform = self?.performCanvasUndoRedo {
+        perform(.undoRequested)
+      } else {
+        store.send(.agent(.undo))
+      }
       return .object([
         "can_undo": .bool(!store.state.undoStack.isEmpty),
         "can_redo": .bool(!store.state.redoStack.isEmpty),
@@ -1322,11 +1331,15 @@ public final class MosaicAgentServer {
       name: "mosaic_redo",
       description: "Step forward again over an undone edit.",
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [store] _ in
+    ) { @MainActor [weak self, store] _ in
       guard !store.state.redoStack.isEmpty else {
         throw MCPToolFailure("Nothing to redo in this room.")
       }
-      store.send(.agent(.redo))
+      if let perform = self?.performCanvasUndoRedo {
+        perform(.redoRequested)
+      } else {
+        store.send(.agent(.redo))
+      }
       return .object([
         "can_undo": .bool(!store.state.undoStack.isEmpty),
         "can_redo": .bool(!store.state.redoStack.isEmpty),
