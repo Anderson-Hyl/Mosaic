@@ -17,6 +17,49 @@ struct MusicCatalogClientTests {
   }
 
   @Test
+  func catalogIdentityRecognizesLibraryIdsAndBuildsPlayableURLs() {
+    #expect(MusicCatalogIdentity.isLibraryID("i.song"))
+    #expect(MusicCatalogIdentity.isLibraryID("l.album"))
+    #expect(MusicCatalogIdentity.isLibraryID("p.playlist"))
+    #expect(MusicCatalogIdentity.isLibraryID("pl.u-catalog") == false)
+    #expect(MusicCatalogIdentity.isLibraryID("448545204") == false)
+
+    let libraryAlbum = URL(string: "https://music.apple.com/library/albums/l.album")!
+    #expect(MusicCatalogIdentity.id(from: libraryAlbum) == "l.album")
+    #expect(
+      MusicCatalogIdentity.playableURL(kind: .album, id: "l.album")
+        == URL(string: "https://music.apple.com/library/albums/l.album")
+    )
+    #expect(
+      MusicCatalogIdentity.playableURL(kind: .song, id: "448545206")
+        == URL(string: "https://music.apple.com/song/448545206")
+    )
+    #expect(
+      MusicCatalogIdentity.playableURL(kind: .playlist, id: "pl.u-1")
+        == URL(string: "https://music.apple.com/playlist/pl.u-1")
+    )
+  }
+
+  @Test
+  func libraryPickFallsBackToAMusicAppURLWhenCatalogIsMissing() {
+    let pick = SoundtrackPick(
+      id: "i.song",
+      kind: .song,
+      title: "Montezuma",
+      artistName: "Fleet Foxes",
+      artworkURL: URL(string: "https://example.com/1400x1400.jpg")
+    )
+    let soundtrack = pick.fallbackSoundtrack()
+    #expect(soundtrack?.kind == .song)
+    #expect(soundtrack?.id == "i.song")
+    #expect(soundtrack?.url.absoluteString == "https://music.apple.com/library/songs/i.song")
+    #expect(soundtrack?.artworkURL?.absoluteString == "https://example.com/1400x1400.jpg")
+
+    let unnamed = SoundtrackPick(id: "i.song", kind: .song, title: "", artistName: "")
+    #expect(unnamed.fallbackSoundtrack() == nil)
+  }
+
+  @Test
   func pickDisplayNameMatchesASongHit() {
     let hit = CatalogSongHit(
       id: "1",
@@ -105,6 +148,64 @@ struct MusicCatalogClientTests {
   }
 
   @Test
+  func libraryFeedKeepsLibraryIdsAndArtworkWithoutCatalogInclude() throws {
+    let json = """
+      {
+        "data": [
+          {
+            "id": "i.song",
+            "type": "library-songs",
+            "attributes": {
+              "name": "Montezuma",
+              "artistName": "Fleet Foxes",
+              "artwork": { "url": "https://example.com/{w}x{h}{c}.{f}" }
+            }
+          }
+        ]
+      }
+      """
+    let picks = try RecentlyAddedFeed.decode(Data(json.utf8), kinds: [.song])
+    #expect(picks.count == 1)
+    #expect(picks[0].id == "i.song")
+    #expect(picks[0].artworkURL?.absoluteString == "https://example.com/1400x1400bb.jpg")
+    #expect(
+      picks[0].fallbackSoundtrack()?.url.absoluteString
+        == "https://music.apple.com/library/songs/i.song"
+    )
+  }
+
+  @Test
+  func mixFeedKeepsReplayAndNameMixes() throws {
+    let json = """
+      {
+        "data": [
+          {
+            "id": "p.replay",
+            "type": "library-playlists",
+            "attributes": { "name": "Replay 2024", "playlistType": "replay" }
+          },
+          {
+            "id": "p.focus",
+            "type": "library-playlists",
+            "attributes": { "name": "Focus" }
+          },
+          {
+            "id": "p.mix",
+            "type": "library-playlists",
+            "attributes": { "name": "Get Up Mix" }
+          }
+        ]
+      }
+      """
+    let mixes = try RecentlyAddedFeed.decode(
+      Data(json.utf8),
+      kinds: [.playlist],
+      onlyMixes: true
+    )
+    #expect(mixes.map(\.title) == ["Replay 2024", "Get Up Mix"])
+  }
+
+  @Test
   func playlistsSegmentDropsMixes() throws {
     let json = """
       {
@@ -129,6 +230,7 @@ struct MusicCatalogClientTests {
     )
     #expect(playlists.map(\.title) == ["Focus"])
     #expect(MusicCatalogClient.isMix(name: "Favorites Mix"))
+    #expect(MusicCatalogClient.isMix(name: "Replay 2024"))
     #expect(MusicCatalogClient.isMix(name: "Chill", playlistType: "personal-mix"))
     #expect(MusicCatalogClient.isMix(name: "Focus") == false)
   }

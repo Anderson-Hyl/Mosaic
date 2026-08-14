@@ -3,6 +3,26 @@ import ApplicationServices
 import MosaicCanvas
 import MosaicCore
 
+public struct MusicAppPlayTiming: Equatable, Sendable {
+  public var waitBeforeSpace: Duration
+  public var waitAfterSpace: Duration
+
+  public static func plan(kind: RoomSoundtrack.Kind, musicAlreadyRunning: Bool) -> Self {
+    switch kind {
+    case .song:
+      MusicAppPlayTiming(
+        waitBeforeSpace: musicAlreadyRunning ? .milliseconds(1_600) : .milliseconds(2_800),
+        waitAfterSpace: .milliseconds(900)
+      )
+    case .album, .playlist:
+      MusicAppPlayTiming(
+        waitBeforeSpace: musicAlreadyRunning ? .milliseconds(2_400) : .milliseconds(3_600),
+        waitAfterSpace: .milliseconds(1_400)
+      )
+    }
+  }
+}
+
 @MainActor
 public final class MusicAppPlayback: RoomMusicPlaying {
   public init() {}
@@ -12,9 +32,13 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       let musicURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music")
     else { return }
     let alreadyRunning = isMusicRunning()
+    let timing = MusicAppPlayTiming.plan(
+      kind: soundtrack.kind,
+      musicAlreadyRunning: alreadyRunning
+    )
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
-    configuration.hides = !alreadyRunning
+    configuration.hides = false
     do {
       try await NSWorkspace.shared.open(
         [soundtrack.url],
@@ -24,12 +48,10 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     } catch {
       return
     }
-    yieldFrontToMosaic()
-    try? await Task.sleep(for: .milliseconds(2_400))
+    try? await Task.sleep(for: timing.waitBeforeSpace)
     guard !Task.isCancelled, isMusicRunning() else { return }
     sendSpaceToMusic()
-    yieldFrontToMosaic()
-    try? await Task.sleep(for: .milliseconds(900))
+    try? await Task.sleep(for: timing.waitAfterSpace)
     guard !Task.isCancelled else { return }
     yieldFrontToMosaic()
   }

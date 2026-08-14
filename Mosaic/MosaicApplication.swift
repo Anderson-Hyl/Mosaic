@@ -49,16 +49,6 @@ enum MosaicApplication {
     )
     lock.keyEquivalentModifierMask = [.control, .command]
     appMenu.addItem(lock)
-    #if DEBUG
-      appMenu.addItem(.separator())
-      let soundtrack = NSMenuItem(
-        title: "Try Room Soundtrack…",
-        action: #selector(MosaicApplicationDelegate.tryRoomSoundtrack(_:)),
-        keyEquivalent: ""
-      )
-      soundtrack.target = delegate
-      appMenu.addItem(soundtrack)
-    #endif
     appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Quit Mosaic",
