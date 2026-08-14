@@ -178,6 +178,15 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add room soundtrack v6") { db in
+      try #sql(
+        """
+        ALTER TABLE "rooms" ADD COLUMN "soundtrackRaw" TEXT
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

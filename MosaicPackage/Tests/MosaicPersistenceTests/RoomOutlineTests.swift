@@ -157,6 +157,24 @@ struct RoomOutlineTests {
   }
 
   @Test
+  func soundtrackAppearsOnTheOutline() async throws {
+    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let soundtrack = RoomSoundtrack(
+      id: "song.3",
+      title: "Montezuma",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/montezuma/3")!
+    )
+    let outline = try await RoomStore.updateRoom(
+      roomID: seeded.roomID,
+      name: seeded.roomName,
+      directoryPath: seeded.roomDirectory,
+      soundtrack: .set(soundtrack)
+    )
+    #expect(outline.first?.soundtrack == soundtrack)
+  }
+
+  @Test
   func renamingShowsUpInTheOutline() async throws {
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
 

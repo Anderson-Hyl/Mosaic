@@ -161,6 +161,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
   }
 
+  public var soundtrackPoster: NSImage? {
+    didSet {
+      workspaceView?.canvasView.soundtrackPoster = soundtrackPoster
+    }
+  }
+
   public init(
     store: StoreOf<CanvasFeature>,
     theme: MosaicTheme = .standard,
@@ -284,6 +290,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onRoomSettings = onRoomSettings
     workspace.onToggleSidebar = onToggleSidebar
     workspace.roomName = roomName
+    workspace.canvasView.soundtrackPoster = soundtrackPoster
     workspaceView = workspace
 
     // The workspace view moves between this container and the dedicated

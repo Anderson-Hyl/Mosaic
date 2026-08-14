@@ -25,6 +25,7 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
   public var backgroundStyle: CanvasBackgroundStyle
+  public var soundtrack: RoomSoundtrack?
 
   public init(
     roomID: UUID,
@@ -36,7 +37,8 @@ public struct RoomSnapshot: Equatable, Sendable {
     workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode],
     viewport: CanvasViewport,
-    backgroundStyle: CanvasBackgroundStyle
+    backgroundStyle: CanvasBackgroundStyle,
+    soundtrack: RoomSoundtrack? = nil
   ) {
     self.roomID = roomID
     self.workspaceID = workspaceID
@@ -48,6 +50,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.nodes = nodes
     self.viewport = viewport
     self.backgroundStyle = backgroundStyle
+    self.soundtrack = soundtrack
   }
 }
 
@@ -263,7 +266,8 @@ public enum RoomStore {
       workspaces: regions,
       nodes: tiles.map(\.canvasNode),
       viewport: room.viewport,
-      backgroundStyle: room.backgroundStyle
+      backgroundStyle: room.backgroundStyle,
+      soundtrack: room.soundtrack
     )
   }
 
@@ -389,7 +393,8 @@ public enum RoomStore {
       workspaces: [seededRegion],
       nodes: demoNodes,
       viewport: room.viewport,
-      backgroundStyle: room.backgroundStyle
+      backgroundStyle: room.backgroundStyle,
+      soundtrack: room.soundtrack
     )
   }
 

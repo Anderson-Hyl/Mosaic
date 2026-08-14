@@ -80,6 +80,10 @@ let package = Package(
           name: "ComposableArchitecture",
           package: "swift-composable-architecture"
         ),
+      ],
+      linkerSettings: [
+        .linkedFramework("ApplicationServices"),
+        .linkedFramework("MusicKit"),
       ]
     ),
     .target(name: "MosaicMCP", dependencies: ["MosaicCore"]),

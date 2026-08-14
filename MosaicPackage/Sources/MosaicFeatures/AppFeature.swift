@@ -198,11 +198,18 @@ public struct RoomSettingsTarget: Equatable, Sendable {
   public var roomID: UUID
   public var name: String
   public var directoryPath: String?
+  public var soundtrack: RoomSoundtrack?
 
-  public init(roomID: UUID, name: String, directoryPath: String?) {
+  public init(
+    roomID: UUID,
+    name: String,
+    directoryPath: String?,
+    soundtrack: RoomSoundtrack? = nil
+  ) {
     self.roomID = roomID
     self.name = name
     self.directoryPath = directoryPath
+    self.soundtrack = soundtrack
   }
 }
 
@@ -242,6 +249,8 @@ public struct AppFeature {
     public var activeWorkspaceDirectory: String?
     /// Project folder of the room. Tiles outside every region inherit it.
     public var roomDirectory: String?
+    /// Apple Music catalog binding for the loaded room. Playback is a session.
+    public var soundtrack: RoomSoundtrack?
     /// The sidebar tree. Tiles are counted here, never listed.
     public var outline: [RoomOutline]
     /// Non-nil while the new-workspace sheet is up; carries the target room.
@@ -295,6 +304,7 @@ public struct AppFeature {
       activeWorkspaceID: UUID? = nil,
       activeWorkspaceDirectory: String? = nil,
       roomDirectory: String? = nil,
+      soundtrack: RoomSoundtrack? = nil,
       outline: [RoomOutline] = [],
       workspaceEditor: WorkspaceEditorTarget? = nil,
       workspaceEditorError: String? = nil,
@@ -322,6 +332,7 @@ public struct AppFeature {
       self.activeWorkspaceID = activeWorkspaceID
       self.activeWorkspaceDirectory = activeWorkspaceDirectory
       self.roomDirectory = roomDirectory
+      self.soundtrack = soundtrack
       self.outline = outline
       self.workspaceEditor = workspaceEditor
       self.workspaceEditorError = workspaceEditorError
@@ -493,7 +504,9 @@ public struct AppFeature {
     case webAddressSubmitted(nodeID: CanvasNodeID, address: WebAddress)
     /// Opens room settings for a specific room — canvas pill or sidebar.
     case roomSettingsTapped(roomID: UUID)
-    case roomSettingsSubmitted(name: String, directoryPath: String?)
+    case roomSettingsSubmitted(
+      name: String, directoryPath: String?, soundtrack: RoomSoundtrack?
+    )
     case roomSettingsCancelled
     case roomPinChanged(roomID: UUID, tint: WorkspaceAccent?)
     /// Sidebar "Close Room": opens the confirmation sheet.
@@ -848,6 +861,7 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
+        state.soundtrack = snapshot.soundtrack
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,
@@ -1399,13 +1413,15 @@ public struct AppFeature {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: room.name,
-            directoryPath: room.directoryPath
+            directoryPath: room.directoryPath,
+            soundtrack: room.soundtrack
           )
         } else if state.roomID == roomID {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: state.roomName ?? "",
-            directoryPath: state.roomDirectory
+            directoryPath: state.roomDirectory,
+            soundtrack: state.soundtrack
           )
         }
         return .none
@@ -1424,23 +1440,27 @@ public struct AppFeature {
           }
         }
 
-      case let .roomSettingsSubmitted(name, directoryPath):
-        guard let target = state.roomSettings else { return .none }
-        let roomID = target.roomID
+      case let .roomSettingsSubmitted(name, directoryPath, soundtrack):
+        let roomID = state.roomSettings?.roomID ?? state.roomID
+        guard let roomID else { return .none }
         state.roomSettings = nil
-        // Live fields only update when the edited room is the one on screen.
         if state.roomID == roomID {
           state.roomName = name
-          // The room's folder is the fallback for free tiles' terminals; the
-          // observe loop pushes it into the session store.
           state.roomDirectory = directoryPath
+          state.soundtrack = soundtrack
+        }
+        if let index = state.outline.firstIndex(where: { $0.id == roomID }) {
+          state.outline[index].name = name
+          state.outline[index].directoryPath = directoryPath
+          state.outline[index].soundtrack = soundtrack
         }
         return .run { send in
           let outline = await withErrorReporting {
             try await RoomStore.updateRoom(
               roomID: roomID,
               name: name,
-              directoryPath: directoryPath
+              directoryPath: directoryPath,
+              soundtrack: .set(soundtrack)
             )
           }
           if let outline {
@@ -1713,7 +1733,13 @@ public struct AppFeature {
 
       case let .agent(.updateRoom(name, directoryPath)):
         guard state.roomID != nil else { return .none }
-        return .send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
+        return .send(
+          .roomSettingsSubmitted(
+            name: name,
+            directoryPath: directoryPath,
+            soundtrack: state.soundtrack
+          )
+        )
 
       case let .agent(.pinRoom(roomID, tint)):
         return .send(.roomPinChanged(roomID: roomID, tint: tint))
@@ -1881,6 +1907,7 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
+        state.soundtrack = snapshot.soundtrack
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []

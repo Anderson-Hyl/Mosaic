@@ -82,4 +82,46 @@ struct RoomStoreTests {
     #expect(reloaded.nodes.contains(where: { $0.title == "Fresh note" }))
     #expect(!reloaded.nodes.contains(where: { $0.id.rawValue == UUID(2) }))
   }
+
+  @Test
+  func updateRoomPersistsSoundtrackAndCanvasSaveLeavesIt() async throws {
+    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let soundtrack = RoomSoundtrack(
+      id: "song.7",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/helplessness-blues/7")!
+    )
+
+    _ = try await RoomStore.updateRoom(
+      roomID: snapshot.roomID,
+      name: snapshot.roomName,
+      directoryPath: snapshot.roomDirectory,
+      soundtrack: .set(soundtrack)
+    )
+
+    let bound = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(bound.soundtrack == soundtrack)
+
+    try await RoomStore.persistCanvas(
+      roomID: bound.roomID,
+      workspaceID: bound.workspaceID,
+      viewport: bound.viewport,
+      backgroundStyle: .dots,
+      nodes: bound.nodes
+    )
+
+    let afterCanvas = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(afterCanvas.soundtrack == soundtrack)
+    #expect(afterCanvas.backgroundStyle == .dots)
+
+    _ = try await RoomStore.updateRoom(
+      roomID: bound.roomID,
+      name: bound.roomName,
+      directoryPath: bound.roomDirectory,
+      soundtrack: .set(nil)
+    )
+    let cleared = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(cleared.soundtrack == nil)
+  }
 }

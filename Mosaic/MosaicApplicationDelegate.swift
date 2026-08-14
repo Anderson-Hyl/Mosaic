@@ -22,6 +22,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    windowController?.pauseRoomMusic()
     #if DEBUG
       control?.stop()
     #endif

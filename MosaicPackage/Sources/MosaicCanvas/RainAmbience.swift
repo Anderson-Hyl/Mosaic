@@ -1,7 +1,8 @@
 import AVFoundation
 import MosaicCore
 
-public protocol RainAmbienceControlling: AnyObject, Sendable {
+@MainActor
+public protocol RainAmbienceControlling: AnyObject {
   func retain() -> RainAmbienceLease
 }
 
@@ -17,7 +18,8 @@ public final class RainAmbienceLease: Sendable {
   }
 }
 
-public final class SilentRainAmbience: RainAmbienceControlling, Sendable {
+@MainActor
+public final class SilentRainAmbience: RainAmbienceControlling {
   public init() {}
 
   public func retain() -> RainAmbienceLease {
@@ -35,7 +37,8 @@ public enum AmbienceKind: Sendable {
   case white
 }
 
-public final class RainAmbiencePlayer: RainAmbienceControlling, @unchecked Sendable {
+@MainActor
+public final class RainAmbiencePlayer: RainAmbienceControlling {
   public static let shared = RainAmbiencePlayer(kind: .rain)
   public static let whiteNoise = RainAmbiencePlayer(kind: .white)
 
@@ -43,45 +46,48 @@ public final class RainAmbiencePlayer: RainAmbienceControlling, @unchecked Senda
   public let isEnabled: Bool
   public let kind: AmbienceKind
 
-  private let lock = NSLock()
   private var engine: AVAudioEngine?
   private var sourceNode: AVAudioSourceNode?
-  private var source: NoiseSource
+  private var renderSource: RenderSource?
 
   public var isPlaying: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return engine?.isRunning == true
+    engine?.isRunning == true
   }
 
   public init(kind: AmbienceKind = .rain, enabled: Bool? = nil, seed: UInt64 = 21) {
     self.kind = kind
     self.isEnabled = enabled ?? !ProcessInfo.processInfo.isRunningTests
-    self.source = NoiseSource(kind: kind, sampleRate: 44_100, seed: seed)
+    self.renderSource = RenderSource(kind: kind, sampleRate: 44_100, seed: seed)
   }
 
   public func retain() -> RainAmbienceLease {
-    lock.lock()
     leaseCount += 1
-    lock.unlock()
     syncEngine()
     return RainAmbienceLease { [weak self] in
-      self?.release()
+      self?.releaseFromAnyThread()
+    }
+  }
+
+  private nonisolated func releaseFromAnyThread() {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated {
+        release()
+      }
+    } else {
+      Task { @MainActor in
+        self.release()
+      }
     }
   }
 
   private func release() {
-    lock.lock()
     leaseCount = max(0, leaseCount - 1)
-    lock.unlock()
     syncEngine()
   }
 
   private func syncEngine() {
-    lock.lock()
     let shouldRun = isEnabled && leaseCount > 0
     let running = engine?.isRunning == true
-    lock.unlock()
     if shouldRun, !running {
       startEngine()
     } else if !shouldRun, running {
@@ -90,11 +96,7 @@ public final class RainAmbiencePlayer: RainAmbienceControlling, @unchecked Senda
   }
 
   private func startEngine() {
-    lock.lock()
-    guard engine == nil else {
-      lock.unlock()
-      return
-    }
+    guard engine == nil else { return }
     let engine = AVAudioEngine()
     let hardware = engine.outputNode.outputFormat(forBus: 0)
     let sampleRate = hardware.sampleRate > 0 ? hardware.sampleRate : 44_100
@@ -104,31 +106,17 @@ public final class RainAmbiencePlayer: RainAmbienceControlling, @unchecked Senda
         standardFormatWithSampleRate: sampleRate,
         channels: channelCount
       )
-    else {
-      lock.unlock()
-      return
-    }
-    source = NoiseSource(kind: kind, sampleRate: sampleRate, seed: 21)
-    let source = AVAudioSourceNode { [weak self] _, _, frameCount, audioBufferList in
-      guard let self else { return noErr }
-      let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
-      guard let first = abl.first, let data = first.mData else { return noErr }
-      let frames = min(Int(frameCount), Int(first.mDataByteSize) / MemoryLayout<Float>.size)
-      let firstChannel = data.assumingMemoryBound(to: Float.self)
-      self.source.fill(UnsafeMutableBufferPointer(start: firstChannel, count: frames))
-      for buffer in abl.dropFirst() {
-        guard let channel = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-        let count = min(frames, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
-        channel.update(from: firstChannel, count: count)
-      }
-      return noErr
+    else { return }
+    let render = RenderSource(kind: kind, sampleRate: sampleRate, seed: 21)
+    renderSource = render
+    let source = AVAudioSourceNode { _, _, frameCount, audioBufferList in
+      render.fill(frameCount: frameCount, audioBufferList: audioBufferList)
     }
     engine.attach(source)
     engine.connect(source, to: engine.mainMixerNode, format: format)
     engine.mainMixerNode.outputVolume = 0.55
     self.engine = engine
     self.sourceNode = source
-    lock.unlock()
     do {
       try engine.start()
     } catch {
@@ -137,16 +125,38 @@ public final class RainAmbiencePlayer: RainAmbienceControlling, @unchecked Senda
   }
 
   private func stopEngine() {
-    lock.lock()
-    let engine = self.engine
-    let source = self.sourceNode
-    self.engine = nil
-    self.sourceNode = nil
-    lock.unlock()
     engine?.stop()
-    if let source, let engine {
+    if let source = sourceNode, let engine {
       engine.detach(source)
     }
+    engine = nil
+    sourceNode = nil
+    renderSource = nil
+  }
+}
+
+private final class RenderSource: @unchecked Sendable {
+  var source: NoiseSource
+
+  init(kind: AmbienceKind, sampleRate: Double, seed: UInt64) {
+    source = NoiseSource(kind: kind, sampleRate: sampleRate, seed: seed)
+  }
+
+  func fill(
+    frameCount: AVAudioFrameCount,
+    audioBufferList: UnsafeMutablePointer<AudioBufferList>
+  ) -> OSStatus {
+    let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+    guard let first = abl.first, let data = first.mData else { return noErr }
+    let frames = min(Int(frameCount), Int(first.mDataByteSize) / MemoryLayout<Float>.size)
+    let firstChannel = data.assumingMemoryBound(to: Float.self)
+    source.fill(UnsafeMutableBufferPointer(start: firstChannel, count: frames))
+    for buffer in abl.dropFirst() {
+      guard let channel = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+      let count = min(frames, Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+      channel.update(from: firstChannel, count: count)
+    }
+    return noErr
   }
 }
 

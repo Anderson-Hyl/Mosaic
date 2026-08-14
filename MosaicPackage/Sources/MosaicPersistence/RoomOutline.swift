@@ -51,6 +51,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var directoryPath: String?
   public var pinnedAt: Date?
   public var tint: WorkspaceAccent?
+  public var soundtrack: RoomSoundtrack?
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
@@ -61,6 +62,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     directoryPath: String? = nil,
     pinnedAt: Date? = nil,
     tint: WorkspaceAccent? = nil,
+    soundtrack: RoomSoundtrack? = nil,
     workspaces: [WorkspaceOutline],
     freeTiles: [FreeTileOutline] = []
   ) {
@@ -69,6 +71,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     self.directoryPath = directoryPath
     self.pinnedAt = pinnedAt
     self.tint = tint
+    self.soundtrack = soundtrack
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
@@ -527,12 +530,18 @@ extension RoomStore {
     }
   }
 
+  public enum SoundtrackUpdate: Equatable, Sendable {
+    case unchanged
+    case set(RoomSoundtrack?)
+  }
+
   /// Renames the room and rebinds its project folder — the fallback directory
   /// free tiles inherit.
   public static func updateRoom(
     roomID: UUID,
     name: String,
-    directoryPath: String?
+    directoryPath: String?,
+    soundtrack: SoundtrackUpdate = .unchanged
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
@@ -542,6 +551,9 @@ extension RoomStore {
       }
       room.name = name
       room.directoryPath = directoryPath
+      if case let .set(next) = soundtrack {
+        room.soundtrack = next
+      }
       room.updatedAt = now
       try Room.upsert { room }.execute(db)
       return try readOutline(db: db)
@@ -603,6 +615,7 @@ extension RoomStore {
           directoryPath: room.directoryPath,
           pinnedAt: room.pinnedAt,
           tint: room.pinnedAt == nil ? nil : (room.tint ?? .standard),
+          soundtrack: room.soundtrack,
           workspaces: workspaces
             .filter { $0.roomID == room.id }
             .map { workspace in

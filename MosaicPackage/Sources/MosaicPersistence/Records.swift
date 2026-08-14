@@ -17,6 +17,7 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   /// Nil unless pinned; also the sidebar order among pinned rooms.
   public var pinnedAt: Date?
   public var tintRaw: String?
+  public var soundtrackRaw: String?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -31,6 +32,7 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue,
     pinnedAt: Date? = nil,
     tintRaw: String? = nil,
+    soundtrackRaw: String? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -44,6 +46,7 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     self.backgroundStyleRaw = backgroundStyleRaw
     self.pinnedAt = pinnedAt
     self.tintRaw = tintRaw
+    self.soundtrackRaw = soundtrackRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -74,6 +77,11 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   public var tint: WorkspaceAccent? {
     get { tintRaw.flatMap(WorkspaceAccent.init(rawValue:)) }
     set { tintRaw = newValue?.rawValue }
+  }
+
+  public var soundtrack: RoomSoundtrack? {
+    get { soundtrackRaw.flatMap(RoomSoundtrack.init(raw:)) }
+    set { soundtrackRaw = newValue?.rawValue }
   }
 }
 

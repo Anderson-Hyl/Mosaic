@@ -1,10 +1,10 @@
 # Handoff · Room soundtrack (MusicKit)
 
-> **Session 2026-08-14.** Spike only. Search + play in Music.app works.
-> Binding, persistence, and the canvas poster are **not** started.
+> **Session 2026-08-14 (product).** Bind + play is a room setting. Persistence
+> v6, session, settings search/pick/clear, viewport-locked poster, and
+> background Music.app playback are in tree. Spike menu remains DEBUG.
 
-**Branch:** `room-music`  
-**Tip:** `8dd5cb7` Spike room soundtrack search and play through Music.app
+**Branch:** `room-music`
 
 **Read in order when resuming:** `Agents.md` → this file →
 [`Mosaic · Decisions & Open Questions.md`](./Mosaic%20%C2%B7%20Decisions%20%26%20Open%20Questions.md)
@@ -18,6 +18,13 @@ non-goal of the web/window bind MVP. Room soundtrack is a **separate**
 room-attribute line. Do not fold it into `createBoundSurface` or add a
 `music` kind.
 
+How to try: Debug build (`./Scripts/run` or DerivedData `Mosaic.app`).
+**Room Settings → Soundtrack**: search, pick, Save. First launch may ask
+Media & Apple Music and Automation. Open Music once, sign in, accept the
+latest privacy policy if `MusicSubscription.current` throws
+`privacyAcknowledgementRequired`. DEBUG menu **Try Room Soundtrack…** still
+plays without saving.
+
 ---
 
 ## Do not re-do
@@ -27,101 +34,112 @@ room-attribute line. Do not fold it into `createBoundSurface` or add a
 | Product shape | **Settled.** Soundtrack is a **Room** property, like `backgroundStyle`. Not a `CanvasNodeKind`. Not a user-bound surface. |
 | Portal (Debug) | **Done by owner.** App ID `com.stareraadaspace.mosaic.debug` has **App Services → MusicKit**. Team `J24ZKG6Q2X`. |
 | Usage strings | **In tree.** `NSAppleMusicUsageDescription`, `NSAppleEventsUsageDescription` in `project.yml` / `Info.plist`. No `com.apple.developer.musickit` entitlement (that breaks Automatic signing). |
-| Catalog search | **Works.** `MusicAuthorization` + `MusicCatalogSearchRequest`. |
+| Catalog search | **Works.** `MusicAuthorization` + `MusicCatalogSearchRequest` in Features. |
 | In-app player | **Failed on this Mac.** `ApplicationMusicPlayer` → `MPMusicPlayerControllerErrorDomain` 6. Can crash or flash-quit Music.app. **Do not retry it** without new evidence. |
-| Play path | **Works.** Open the song’s catalog URL in Music.app, wait for the store page, send **one** space to Music. |
-
-How to run the spike: Debug build (`./Scripts/run` or the DerivedData `Mosaic.app`). Menu **Mosaic Debug ▸ Try Room Soundtrack…**. First launch may ask Media & Apple Music, Automation (control Music), and Accessibility (click Play). Open Music once, sign in, accept the latest privacy policy if `MusicSubscription.current` throws `privacyAcknowledgementRequired`.
+| Play path | **Works, background.** Open the catalog URL in Music.app without activating; one space to Music’s pid. Mosaic keeps key. |
+| Durable binding | **Shipped.** `RoomSoundtrack` + `rooms.soundtrackRaw` (migration v6). `persistCanvas` does not touch the column. |
+| Runtime session | **Shipped.** Only the open room plays. Switch / lock / quit pauses. |
+| Settings UI | **Shipped.** Search + pick + clear. Cancel leaves the stored binding. 48pt artwork thumb in the sheet. |
+| Canvas poster | **Shipped.** Viewport-locked layer under the grid. Hidden when maximized. |
 
 ---
 
-## Spike map
+## Map
 
 ```text
-Mosaic/MusicKitSpike.swift          DEBUG-only sheet + Music.app play
-Mosaic/MosaicApplication.swift      menu item (DEBUG)
-Mosaic/MosaicApplicationDelegate.swift  tryRoomSoundtrack(_:)
-project.yml / Mosaic/Info.plist     usage descriptions
+MosaicCore/RoomSoundtrack.swift              ids, title, artist, url, artworkURL
+MosaicPersistence/Records.swift              Room.soundtrackRaw
+MosaicPersistence/Schema.swift               migration v6
+MosaicPersistence/RoomStore.swift            RoomSnapshot.soundtrack
+MosaicPersistence/RoomOutline.swift          outline + updateRoom(.set / .unchanged)
+MosaicCanvas/RoomMusicSession.swift          MainActor session + RoomMusicPlaying
+MosaicCanvas/InfiniteCanvasNSView.swift      soundtrackPoster layer (z = −1.5)
+MosaicFeatures/MusicAppPlayback.swift        silent open URL + one space
+MosaicFeatures/MusicCatalogClient.swift      MusicKit search / resolve
+MosaicFeatures/SoundtrackPosterLoader.swift  fetch + CI blur → CGImage-backed NSImage
+MosaicFeatures/RoomSettingsViewController.swift
+MosaicFeatures/AppFeature.swift              load / settings submit
+Mosaic/MusicKitSpike.swift                   DEBUG-only; keep until chrome exists
 ```
 
-`MosaicPackage` is untouched. MusicKit must stay out of `MosaicCore` /
-`MosaicCanvas`. Models are ids and strings; the player is a session.
+MusicKit stays out of `MosaicCore` / `MosaicCanvas`. Models are ids and
+strings; the player is a session.
 
-**Play recipe that actually starts audio** (do not “improve” it back to
-AppleScript `play` / `search`):
+---
+
+## Play recipe (do not “improve” it back to AppleScript `play` / `search`)
 
 1. Resolve `Song` with `MusicCatalogResourceRequest` (need `url`).
 2. `NSWorkspace.open([songURL], withApplicationAt: Music.app)` with
-   `activates = true`. Wait ~2.4s. Music must stay running.
-3. Activate Music. Post **one** space (`CGEvent` virtual key `0x31`) to
-   Music’s pid. Optionally one AX press on a Play button.
-4. Read `player state` only. Do not loop `play` / `play current track` /
-   `search library`.
+   `activates = false`. If Music was not already running, also `hides = true`.
+   Wait ~2.4s. Music must stay running.
+3. Do **not** `activate` Music. If it steals key, `hide()` it and
+   `NSApp.activate()`.
+4. Post **one** space (`CGEvent` virtual key `0x31`) to Music’s pid.
+5. Do not loop `play` / `play current track` / `search library`. Do not walk
+   AX Play as a fallback (it can raise Music).
 
 Why: the store page has its own preview transport. Scripted `play` does
-not bind to that item; it clears the scrubber. The owner screenshot was
-an empty Music bar (Apple glyph, play triangle, no track) after that
-loop. Space on the frontmost store page starts the preview for real.
+not bind to that item; it clears the scrubber. Space on that page starts
+the preview. Owner feedback: Music.app must stay out of the way — other
+apps do not bring it forward. True in-process playback is
+`ApplicationMusicPlayer`, which still fails on this Mac.
 
-On sheet close the spike **pauses** Music. Product code should pause
-when leaving the room, not whenever a sheet dismisses.
+Pause with AppleScript `pause` only if Music is already running, then
+yield key back to Mosaic. Product pause is: leave the room, lock, or quit
+— not sheet dismiss. Settings pick previews via `onDraftChange`; Save
+persists.
+
+Music may still appear in the Dock as running. That is expected on this
+path.
 
 ---
 
-## Next session (product, in this order)
+## Persistence
 
-Do **not** start the canvas poster until bind + play is a room setting.
+`RoomSoundtrack`: `kind` (song), catalog `id`, `title`, `artistName`,
+`url`, optional `artworkURL` (template URL, not pixels). JSON TEXT column
+`soundtrackRaw`, keys sorted. New migration **v6** — do not edit v1.
 
-### 1. Durable binding
+`RoomStore.updateRoom(..., soundtrack:)` takes `.unchanged` or `.set(…)`.
+Agent/git-bind name+directory updates must stay `.unchanged`. Viewport
+saves must not wipe the binding (`persistCanvas` fetches the room and
+only writes viewport / background style).
 
-New value type in `MosaicCore`, e.g. `RoomSoundtrack`:
+---
 
-- `kind`: song (album / playlist later)
-- `id`: `MusicItemID.rawValue`
-- `title`, `artistName`
-- `url` (Music.app open target)
-- optional `artworkURL` template — **not** pixels
-
-Persist on `Room` as one TEXT column (`soundtrackRaw` JSON) via a **new**
-migration v6. Do not edit v1. Follow window-stream: intent in the
-database, handles in a runtime session.
-
-`RoomSnapshot` / `RoomStore.load` / room settings submit must carry it.
-Viewport persist path should not wipe it.
-
-### 2. Runtime session
-
-`RoomMusicSession` (name as you like) next to `RainAmbiencePlayer` /
-`WindowStreamSessionStore`:
-
-- Only the **open** room plays.
-- Switch room / quit / Lock Mosaic → pause Music.
-- Reuse the spike’s open-URL + one space. Keep MusicKit search in
-  Features (or a small client), not in Canvas.
-- Protocol + fake for tests. CI cannot hit the catalog.
-
-Rain / white-noise tiles may mix. Do not auto-stop them in v1.
-
-### 3. Human bind UI
-
-Room settings sheet (or a small sibling sheet): search + pick + clear.
-Cancel = binding unchanged. No new tile. No **Bind** submenu.
-
-Agent/MCP can wait. If added later: `mosaic_set_room_soundtrack` with
-catalog id, not a generic bind tool.
-
-### 4. Canvas poster (after 1–3)
+## Poster
 
 Atmosphere, not a spatial object.
 
-- New layer **under** the grid, **above** the floor fill, in
-  `InfiniteCanvasNSView` (`backgroundLayer` is z = −1 today).
-- **Viewport-locked.** Do not put artwork in world coordinates (infinite
-  canvas: pan away and it vanishes, or it fights workspaces).
-- Very faint: aspect-fill, heavy blur, low opacity, no title/progress
-  on the floor. Hide when a tile/workspace is maximized (same as grid).
-- Transport lives in chrome (tiny now-playing), not on the canvas.
-- Canvas takes an `NSImage` (or nil). It must not import MusicKit.
+- Layer **under** the grid (`backgroundLayer` z = −1), **above** the floor
+  fill, `z = −1.5`. Opacity ~0.42.
+- **Viewport-locked.** Do not put artwork in world coordinates.
+- Features downloads `artworkURL`, blurs with `CIContext.createCGImage`
+  (an `NSCIImageRep` NSImage often has no `cgImage`, so the layer stayed
+  empty). Canvas takes `NSImage` / `CGImage` only — no MusicKit.
+- Hide when a tile or workspace is maximized (same as the grid).
+- Settings sheet shows a 48pt thumb so the bind is obvious before the
+  floor paint lands.
+
+---
+
+## Other fix this session
+
+`RainAmbiencePlayer` no longer uses `NSLock`. Control is `@MainActor`;
+the audio render callback holds a handed-off `RenderSource` (realtime
+threads cannot hop to an actor). Swift 6: prefer `async/await` and actor
+isolation over `NSLock`.
+
+---
+
+## Still open
+
+- Tiny now-playing transport in chrome (not on the canvas floor).
+- `mosaic_set_room_soundtrack` (catalog id) if an agent needs it.
+- Release App ID `com.stareraadaspace.mosaic` MusicKit checkbox.
+- If background play is silent after a hide, the store page may not be
+  Music’s key window — tune wait / hide, do not switch to scripted `play`.
 
 ---
 
@@ -143,10 +161,3 @@ Release bundle `com.stareraadaspace.mosaic` may still lack an App ID /
 MusicKit checkbox. Debug is enough until a Release install needs
 soundtrack. Same team; App Services → MusicKit; no JWT, no Media
 Identifier.
-
----
-
-## Suggested first commit in the next session
-
-`RoomSoundtrack` + v6 column + load/save on room open/settings. Spike
-menu can stay DEBUG until the settings sheet replaces it.

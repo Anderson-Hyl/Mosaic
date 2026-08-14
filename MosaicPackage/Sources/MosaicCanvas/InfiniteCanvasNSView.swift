@@ -47,6 +47,18 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  public var soundtrackPoster: NSImage? {
+    didSet {
+      guard soundtrackPoster !== oldValue else { return }
+      soundtrackPosterLayer.contents = soundtrackPoster.flatMap(Self.layerContents(from:))
+      syncSoundtrackPoster()
+    }
+  }
+
+  var isSoundtrackPosterVisible: Bool {
+    !soundtrackPosterLayer.isHidden && soundtrackPosterLayer.contents != nil
+  }
+
   /// The room's current workspace, so its region can draw a border distinct
   /// from the others. Set from above — `AppFeature` owns this, not the canvas —
   /// mirroring how `terminalSessions.useWorkingDirectory` is pushed down rather
@@ -260,6 +272,7 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  private let soundtrackPosterLayer = CALayer()
   private let backgroundLayer = CALayer()
   /// Workspace regions live between the background and the tiles.
   private let regionLayer = CALayer()
@@ -283,6 +296,13 @@ public final class InfiniteCanvasNSView: NSView {
     wantsLayer = true
     layerUsesCoreImageFilters = false
 
+    soundtrackPosterLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+    soundtrackPosterLayer.zPosition = -1.5
+    soundtrackPosterLayer.contentsGravity = .resizeAspectFill
+    soundtrackPosterLayer.opacity = 0.42
+    soundtrackPosterLayer.masksToBounds = true
+    soundtrackPosterLayer.isHidden = true
+    layer?.addSublayer(soundtrackPosterLayer)
     backgroundLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
     backgroundLayer.zPosition = -1
     layer?.addSublayer(backgroundLayer)
@@ -497,6 +517,7 @@ public final class InfiniteCanvasNSView: NSView {
     super.layout()
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     cameraHostContainer.frame = bounds
+    soundtrackPosterLayer.frame = bounds
     backgroundLayer.frame = bounds
     regionLayer.frame = bounds
     guideLayer.frame = bounds
@@ -2622,12 +2643,30 @@ public final class InfiniteCanvasNSView: NSView {
     return container
   }
 
+  private static func layerContents(from image: NSImage) -> CGImage? {
+    var rect = CGRect(origin: .zero, size: image.size)
+    if let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+      return cgImage
+    }
+    return image.representations.lazy.compactMap { representation in
+      (representation as? NSBitmapImageRep)?.cgImage
+    }.first
+  }
+
+  private func syncSoundtrackPoster() {
+    let presenting = maximizePresentation() != nil
+    soundtrackPosterLayer.frame = bounds
+    soundtrackPosterLayer.isHidden =
+      presenting || soundtrackPoster == nil || soundtrackPosterLayer.contents == nil
+  }
+
   private func redrawBackground() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     // The grid or dots are canvas floor; a fullscreen workspace stands on the
     // plain background colour instead.
     let presenting = maximizePresentation() != nil
     backgroundLayer.isHidden = presenting
+    syncSoundtrackPoster()
     guard !presenting, bounds.width > 0, bounds.height > 0 else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)

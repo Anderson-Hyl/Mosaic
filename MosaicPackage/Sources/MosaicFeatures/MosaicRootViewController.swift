@@ -47,6 +47,8 @@ public final class MosaicRootViewController: NSViewController {
   /// White noise outlives the canvas: it keeps playing in another room or
   /// off-screen, and only pauses for Mosaic lock or a deleted tile.
   private let noiseSessions = NoiseSessionStore()
+  private let musicSession = RoomMusicSession(player: MusicAppPlayback())
+  private let posterLoader = SoundtrackPosterLoader()
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -108,6 +110,11 @@ public final class MosaicRootViewController: NSViewController {
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
       self.noiseSessions.setLocked(self.store.isAppLocked)
       self.noiseSessions.observe(Array(self.store.canvas.nodes))
+      self.musicSession.setLocked(self.store.isAppLocked)
+      if self.store.roomSettings?.roomID != self.store.roomID {
+        self.musicSession.observe(self.store.soundtrack)
+      }
+      self.applySoundtrackPoster(self.store.soundtrack)
       self.syncLockOverlay()
     }
 
@@ -734,12 +741,26 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     if let target = store.roomSettings, roomSettingsEditor == nil {
+      let playsLive = target.roomID == store.roomID
       let editor = RoomSettingsViewController(
         theme: MosaicTheme(tint: store.tint),
         name: target.name,
         directoryPath: target.directoryPath,
-        onSubmit: { [weak self] name, directoryPath in
-          self?.store.send(.roomSettingsSubmitted(name: name, directoryPath: directoryPath))
+        soundtrack: target.soundtrack,
+        catalog: .live,
+        onDraftChange: { [weak self] draft in
+          guard playsLive else { return }
+          self?.musicSession.observe(draft)
+          self?.applySoundtrackPoster(draft)
+        },
+        onSubmit: { [weak self] name, directoryPath, soundtrack in
+          self?.store.send(
+            .roomSettingsSubmitted(
+              name: name,
+              directoryPath: directoryPath,
+              soundtrack: soundtrack
+            )
+          )
         },
         onCancel: { [weak self] in
           self?.store.send(.roomSettingsCancelled)
@@ -1070,6 +1091,16 @@ public final class MosaicRootViewController: NSViewController {
   @objc public func mosaicLock(_ sender: Any?) {
     MosaicLockFlag.isLocked = true
     store.send(.lockMosaic())
+  }
+
+  public func pauseRoomMusic() {
+    musicSession.pause()
+  }
+
+  private func applySoundtrackPoster(_ soundtrack: RoomSoundtrack?) {
+    posterLoader.apply(soundtrack) { [weak self] image in
+      self?.canvasController?.soundtrackPoster = image
+    }
   }
 
   private func syncLockOverlay() {

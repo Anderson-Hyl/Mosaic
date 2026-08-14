@@ -1,0 +1,102 @@
+import Foundation
+import MosaicCore
+import Testing
+
+@testable import MosaicCanvas
+
+@Suite(.serialized)
+@MainActor
+struct RoomMusicSessionTests {
+  @Test
+  func observePlaysTheOpenRoomAndSkipsRepeats() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+
+    session.observe(song)
+    await Task.yield()
+    #expect(player.played == [song])
+    #expect(session.wantsPlayback)
+
+    session.observe(song)
+    await Task.yield()
+    #expect(player.played == [song])
+  }
+
+  @Test
+  func switchingToNoSongPauses() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture())
+    await Task.yield()
+
+    session.observe(nil)
+    #expect(player.pauseCount == 1)
+    #expect(session.wantsPlayback == false)
+  }
+
+  @Test
+  func lockPausesAndUnlockResumes() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+    session.observe(song)
+    await Task.yield()
+
+    session.setLocked(true)
+    #expect(player.pauseCount == 1)
+    #expect(session.wantsPlayback == false)
+
+    session.setLocked(false)
+    await Task.yield()
+    #expect(player.played == [song, song])
+    #expect(session.wantsPlayback)
+  }
+
+  @Test
+  func lockRemembersANewBindingUntilUnlock() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let first = RoomSoundtrack.fixture(id: "a", title: "A")
+    let second = RoomSoundtrack.fixture(id: "b", title: "B")
+    session.observe(first)
+    await Task.yield()
+
+    session.setLocked(true)
+    session.observe(second)
+    #expect(player.played == [first])
+
+    session.setLocked(false)
+    await Task.yield()
+    #expect(player.played == [first, second])
+  }
+}
+
+@MainActor
+private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
+  private(set) var played: [RoomSoundtrack] = []
+  private(set) var pauseCount = 0
+
+  func play(_ soundtrack: RoomSoundtrack) async {
+    played.append(soundtrack)
+  }
+
+  func pause() {
+    pauseCount += 1
+  }
+}
+
+extension RoomSoundtrack {
+  fileprivate static func fixture(
+    id: String = "song.1",
+    title: String = "Helplessness Blues",
+    artistName: String = "Fleet Foxes"
+  ) -> RoomSoundtrack {
+    RoomSoundtrack(
+      id: id,
+      title: title,
+      artistName: artistName,
+      url: URL(string: "https://music.apple.com/us/song/\(id)")!
+    )
+  }
+}

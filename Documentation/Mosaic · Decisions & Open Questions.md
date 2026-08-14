@@ -20,11 +20,12 @@
   `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
   MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
 
-## 已验证（Room soundtrack spike, 2026-08-14）
+## 已验证（Room soundtrack, 2026-08-14）
 
 - 目录搜索与 `MusicAuthorization` 可用（App ID 需勾 MusicKit App Service）。
 - `ApplicationMusicPlayer` 在本机无法 prepare（`MPMusicPlayerControllerErrorDomain` 6）。
-- 出声：在 Music.app 打开目录歌曲 URL；不要对商店页循环 `play` / `search`。
+- 出声：在 Music.app 打开目录歌曲 URL（`activates = false`）；不要对商店页循环 `play` / `search`。
+- 绑定是 Room 属性（`soundtrackRaw` v6），不是 tile。产品路径在 Room Settings。
 
 ## 已验证（Window Stream spike, 2026-08-09）
 
