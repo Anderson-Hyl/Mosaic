@@ -12,6 +12,14 @@ final class CanvasNodeHostView: NSView {
   private var zoom: Double = 1
   private var isHovered = false
   var isDeparting = false
+  var prefersImmediateRemoval: Bool {
+    contentView is GitNodeView || contentView is FilesNodeView
+  }
+
+  func prepareForRemoval() {
+    (contentView as? GitNodeView)?.detachOutline()
+    (contentView as? FilesNodeView)?.detachOutline()
+  }
 
   init(node: CanvasNode, tier: NodeRenderTier, contentFactory: CanvasNodeContentFactory) {
     self.nodeID = node.id

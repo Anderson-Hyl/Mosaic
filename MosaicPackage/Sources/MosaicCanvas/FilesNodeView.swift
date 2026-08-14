@@ -128,6 +128,8 @@ final class FilesNodeView: NSView {
     outline.indentationPerLevel = 12
     outline.autoresizesOutlineColumn = false
     outline.selectionHighlightStyle = .regular
+    outline.style = .plain
+    outline.indentationMarkerFollowsCell = false
     outline.backgroundColor = .clear
     outline.floatsGroupRows = false
     outline.dataSource = self
@@ -275,6 +277,13 @@ final class FilesNodeView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  func detachOutline() {
+    outline.dataSource = nil
+    outline.delegate = nil
+    outline.removeFromSuperview()
+    outlineScroll.removeFromSuperview()
   }
 
   override var isFlipped: Bool { true }
@@ -512,6 +521,10 @@ extension FilesNodeView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
   func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
     (item as? FileSystemItem)?.isDirectory ?? false
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool {
+    false
   }
 
   func outlineView(

@@ -76,6 +76,32 @@ struct MosaicOutlineViewTests {
     #expect(list.frameOfOutlineCell(atRow: 1).isEmpty)
   }
 
+  @Test func rowsSitFlushWithTheLeadingEdge() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = items(["Child"])
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    #expect(list.style == .plain)
+    let group = list.frameOfCell(atColumn: 0, row: 0)
+    let child = list.frameOfCell(atColumn: 0, row: 1)
+    #expect(group.minX <= 1, "group rows must not reserve leftover disclosure indent")
+    #expect(
+      abs(child.minX - list.indentationPerLevel) < 1,
+      "child indent is only indentationPerLevel"
+    )
+  }
+
   @Test func collapsingAGroupSurvivesAReload() throws {
     _ = NSApplication.shared
     let host = NSWindow(

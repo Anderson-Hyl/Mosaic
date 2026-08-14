@@ -2043,12 +2043,16 @@ public final class InfiniteCanvasNSView: NSView {
     let visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
 
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+
     for (id, host) in hostViews where !visibleIDs.contains(id) {
       hostViews.removeValue(forKey: id)
-      host.removeFromSuperview()
+      removeHost(host)
     }
     for (id, host) in departingHostViews {
-      host.removeFromSuperview()
+      removeHost(host)
       departingHostViews.removeValue(forKey: id)
     }
 
@@ -2072,7 +2076,7 @@ public final class InfiniteCanvasNSView: NSView {
         isFocused: isFocused
       )
       if let departing = departingHostViews.removeValue(forKey: id) {
-        departing.removeFromSuperview()
+        removeHost(departing)
       }
       let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
       host.frame = viewRect
@@ -2080,6 +2084,7 @@ public final class InfiniteCanvasNSView: NSView {
       host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
       hostViews[id] = host
     }
+    pruneOrphanedHosts()
   }
 
   private func alignedRect(_ rect: CGRect, scale: CGFloat) -> CGRect {
@@ -2228,10 +2233,10 @@ public final class InfiniteCanvasNSView: NSView {
     // whose node still exists is never animated.
     for (id, host) in hostViews where !visibleIDs.contains(id) || removedModelIDs.contains(id) {
       hostViews.removeValue(forKey: id)
-      if animate, removedModelIDs.contains(id), duration > 0 {
+      if animate, removedModelIDs.contains(id), duration > 0, !host.prefersImmediateRemoval {
         beginDepartingHost(host, id: id, duration: duration)
       } else {
-        host.removeFromSuperview()
+        removeHost(host)
         departingHostViews.removeValue(forKey: id)
       }
     }
@@ -2286,7 +2291,7 @@ public final class InfiniteCanvasNSView: NSView {
       } else {
         // Cancel a pending depart if the same id is re-inserted immediately.
         if let departing = departingHostViews.removeValue(forKey: id) {
-          departing.removeFromSuperview()
+          removeHost(departing)
         }
         let host = CanvasNodeHostView(node: layoutNode, tier: tier, contentFactory: contentFactory)
         host.frame = viewRect
@@ -2299,22 +2304,28 @@ public final class InfiniteCanvasNSView: NSView {
         // a true model insert does.
         if animate, isModelInsert, duration > 0 {
           host.alphaValue = 0
-          host.layer?.setAffineTransform(CGAffineTransform(scaleX: 0.96, y: 0.96))
+          // Affine scale parks NSOutlineView chrome at the pre-animation rect.
+          if !host.prefersImmediateRemoval {
+            host.layer?.setAffineTransform(CGAffineTransform(scaleX: 0.96, y: 0.96))
+          }
           NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             context.allowsImplicitAnimation = true
             host.animator().alphaValue = 1
           }
-          CATransaction.begin()
-          CATransaction.setAnimationDuration(duration)
-          CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
-          host.layer?.setAffineTransform(.identity)
-          CATransaction.commit()
+          if !host.prefersImmediateRemoval {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(duration)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            host.layer?.setAffineTransform(.identity)
+            CATransaction.commit()
+          }
         }
       }
     }
 
+    pruneOrphanedHosts()
     syncMaximizeOverlays(presentation)
 
     // Tiles moved, so the resize handles did too.
@@ -2323,8 +2334,25 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func purgeStaleDepartingHosts(keeping ids: Set<CanvasNodeID>) {
     for (id, host) in departingHostViews where !ids.contains(id) {
-      host.removeFromSuperview()
+      removeHost(host)
       departingHostViews.removeValue(forKey: id)
+    }
+  }
+
+  private func removeHost(_ host: CanvasNodeHostView) {
+    host.prepareForRemoval()
+    host.removeFromSuperview()
+  }
+
+  private func pruneOrphanedHosts() {
+    let live = Set(
+      (Array(hostViews.values) + Array(departingHostViews.values)).map { ObjectIdentifier($0) }
+    )
+    for subview in cameraHostContainer.subviews {
+      guard let host = subview as? CanvasNodeHostView else { continue }
+      if !live.contains(ObjectIdentifier(host)) {
+        removeHost(host)
+      }
     }
   }
 
@@ -2344,7 +2372,9 @@ public final class InfiniteCanvasNSView: NSView {
       MainActor.assumeIsolated {
         guard let self else { return }
         if self.departingHostViews[id] === host {
-          host?.removeFromSuperview()
+          if let host {
+            self.removeHost(host)
+          }
           self.departingHostViews.removeValue(forKey: id)
         }
       }
