@@ -36,11 +36,11 @@ Reproduce from Room Settings after a Debug rebuild.
 | Albums request 400 / status error | Recently-added official page is **10**; `limit=100` + 4-page prefetch failed the whole browse | Albums are `/v1/me/library/albums?limit=10`. First-page retries drop `sort`, then `include`. |
 | Switching Albums / Songs / Mix reloaded | Settings called `browse` on every segment change | `SoundtrackBrowseSession` keeps pages; empty search restores cache |
 | One shot dumped 100 rows | `browsePageSize` / `browseMaxItems` = 100 | `browsePageSize` = 10; scroll near the end loads `next` |
-| Songs empty | `/v1/me/library/songs?sort=dateAdded` may 400, ignore `sort`, or return library ids with no catalog | Decode errors surface in the status line; check HTTP body |
-| Mix empty or all “playlists” | Mix **is** playlists (`personalMix` / Replay / name contains “Mix”). Playlists segment was removed because of that | `loadMixes()` + `isMix` |
-| Row has no artwork | Feed used `{w}x{h}` template but catalog include missing; or fetch failed | `RecentlyAddedFeed` artwork + `SoundtrackPickCell` |
+| Songs empty | `/v1/me/library/songs?sort=dateAdded` may 400, ignore `sort`, or return library ids with no catalog | Decode errors surface in the status line; check HTTP body. Library ids still bind via `fallbackSoundtrack`. |
+| Mix empty or all “playlists” | Mix **is** playlists (`personalMix` / Replay / name contains “Mix” or “Replay”). Playlists segment was removed because of that | `loadMixes()` tries recommendations, then library playlists with `onlyMixes` |
+| Row has no artwork | Feed used `{w}x{h}` template but catalog include missing; or fetch failed | `RecentlyAddedFeed` fills `{w}` `{h}` `{c}` `{f}`; library artwork is enough without catalog include |
 | Clicking a row plays / paints the floor | Old `onDraftChange` preview | Removed. Row click is draft. Hover play on the cover is Save. |
-| Bind works, list id is `l.…` / `i.…` | No `include=catalog` on that page | `loadLibraryPage` adds `include=catalog`; id prefers catalog, then `playParams.catalogId` |
+| Bind works, list id is `l.…` / `i.…` | No `include=catalog` on that page | `loadLibraryPage` adds `include=catalog`; id prefers catalog, then `playParams.catalogId`. Resolve falls back to a `music.apple.com/library/…` URL. |
 
 Do **not** switch album/song play back to AppleScript `play` / `search`
 while debugging lists. Play recipe is still: open Music URL, one space.
@@ -84,7 +84,8 @@ Room Settings authorized
                 same retries
       mix     → MusicPersonalRecommendationsRequest
                 playlists where kind is personalMix / replay
-                or the name contains “mix”; slice 10
+                or the name contains “mix” / “replay”; slice 10
+                if empty, `/v1/me/library/playlists` with `onlyMixes`
   → RecentlyAddedFeed.decode (lossy JSON, not MusicLibraryRequest)
   → SoundtrackBrowseSession (per segment, in the settings sheet)
   → table + 32pt artwork
@@ -115,13 +116,12 @@ MosaicPersistence/RoomOutline.swift          updateRoom(.set / .unchanged)
 MosaicCanvas/RoomMusicSession.swift          session + user pause
 MosaicCanvas/InfiniteCanvasNSView.swift      soundtrackPoster (z = −1.5)
 MosaicCanvas/SoundtrackTransportView.swift   chrome pill
-MosaicFeatures/MusicAppPlayback.swift        silent open URL + one space
+MosaicFeatures/MusicAppPlayback.swift        open URL, wait, space, then hide
 MosaicFeatures/MusicCatalogClient.swift      browse / search / resolve / RecentlyAddedFeed
 MosaicFeatures/SoundtrackPosterLoader.swift  blur poster + thumb cache
 MosaicFeatures/RoomSettingsViewController.swift  segments, draft, cover hover-play = Save
 MosaicFeatures/AppFeature.swift              roomSettingsSubmitted / roomSoundtrackSet
 MosaicFeatures/Agent/MosaicAgentServer.swift mosaic_list_soundtracks / mosaic_set_room_soundtrack
-Mosaic/MusicKitSpike.swift                   DEBUG menu; still plays without saving
 ```
 
 MusicKit stays out of `MosaicCore` / `MosaicCanvas`.
@@ -131,9 +131,11 @@ MusicKit stays out of `MosaicCore` / `MosaicCanvas`.
 ## Play recipe (do not “improve” it back to AppleScript `play`)
 
 Same as before for **songs**. **Albums and playlists** store the
-container URL and open that URL the same way. Album-page space-to-play
-is unverified at length — if an album is silent after Save, tune wait /
-hide, do not jump to scripted `play` without watching Music’s key window.
+container URL and open that URL the same way. Do not hide Music on
+open. Wait, send space, then hide. Albums and playlists wait longer
+than a song so the album page can become the key window. If it is
+still silent, tune `MusicAppPlayTiming` only — do not jump to
+scripted `play`.
 
 A settings row pick is a draft. Cancel leaves the stored binding. Save
 or hover-play on a cover is what calls `observe(store.soundtrack)`.
@@ -154,13 +156,12 @@ touch the column.
 
 ## Still open
 
-- Empty Mix/Songs, missing artwork, resolve of library ids (`i.…` /
-  `l.…`) when catalog include is absent.
-- Album URL + space actually playing the album in order (not a preview).
-- Release App ID `com.stareraadaspace.mosaic` MusicKit checkbox.
-- Background play silent after hide — tune wait / hide only.
-- DEBUG `Try Room Soundtrack…` / `MusicKitSpike.swift` — chrome exists;
-  spike is leftover.
+- Release App ID `com.stareraadaspace.mosaic` MusicKit checkbox on the
+  developer portal (Debug is already ticked). Not an entitlement; not
+  something this repo can flip.
+- Album-page space-to-play on a cold Music.app launch still needs a
+  sit-down in a Debug build if a specific album stays silent. Tune
+  `MusicAppPlayTiming` only.
 
 ---
 

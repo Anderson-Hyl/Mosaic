@@ -96,11 +96,4 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   @objc func showAbout(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [:])
   }
-
-  #if DEBUG
-    @objc func tryRoomSoundtrack(_ sender: Any?) {
-      guard let window = windowController?.window else { return }
-      MusicKitSpike.present(on: window)
-    }
-  #endif
 }

@@ -29,6 +29,13 @@
 - 资料库列表用 `MusicDataRequest`，每页 10 条；**不要** `MusicLibraryRequest.sort(by:)`（本机 abort）。
 - Albums 走 `/v1/me/library/albums`。`/v1/me/library/recently-added` 官方分页是 10，`limit=100` 会 400。
 - 设置里点行是草稿；封面 hover 播放与 Save 一样写入绑定并开播。
+- 没有 `include=catalog` 时，库 id（`i.…` / `l.…` / `p.…`）仍可绑定：
+  打开 `music.apple.com/library/…`。封面模板替换 `{w}` `{h}` `{c}` `{f}`。
+- Mix 先走个人推荐；空则回落到资料库播放列表里的 Mix / Replay。
+- Music.app 打开时不要 `hides`；先等、再空格、最后才 hide。专辑/播放列表
+  比单曲等多等一会儿。不要改回 AppleScript `play`。
+- DEBUG `Try Room Soundtrack…` / `MusicKitSpike.swift` 已删；产品路径是
+  Room Settings。
 
 ## 已验证（Window Stream spike, 2026-08-09）
 

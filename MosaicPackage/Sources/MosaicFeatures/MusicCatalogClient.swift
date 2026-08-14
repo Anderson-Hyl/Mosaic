@@ -123,6 +123,20 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
   }
 
   public var kindLabel: String { kind.label }
+
+  public func fallbackSoundtrack() -> RoomSoundtrack? {
+    guard !title.isEmpty, let url = MusicCatalogIdentity.playableURL(kind: kind, id: id) else {
+      return nil
+    }
+    return RoomSoundtrack(
+      kind: kind,
+      id: MusicCatalogIdentity.id(from: url) ?? id,
+      title: title,
+      artistName: artistName,
+      url: url,
+      artworkURL: artworkURL
+    )
+  }
 }
 
 public struct SoundtrackBrowsePage: Equatable, Sendable {
@@ -171,8 +185,44 @@ struct SoundtrackBrowseSession: Equatable, Sendable {
 public enum MusicCatalogIdentity {
   public static func id(from url: URL) -> String? {
     let last = url.lastPathComponent
-    guard !last.isEmpty, last.allSatisfy(\.isNumber) else { return nil }
-    return last
+    guard !last.isEmpty else { return nil }
+    if last.allSatisfy(\.isNumber) || isLibraryID(last) || last.hasPrefix("pl.") {
+      return last
+    }
+    return nil
+  }
+
+  public static func isLibraryID(_ id: String) -> Bool {
+    let lower = id.lowercased()
+    return lower.hasPrefix("i.") || lower.hasPrefix("l.")
+      || (lower.hasPrefix("p.") && !lower.hasPrefix("pl."))
+  }
+
+  public static func playableURL(kind: RoomSoundtrack.Kind, id: String) -> URL? {
+    if isLibraryID(id) { return libraryURL(kind: kind, id: id) }
+    return catalogURL(kind: kind, id: id)
+  }
+
+  public static func libraryURL(kind: RoomSoundtrack.Kind, id: String) -> URL? {
+    let path: String
+    switch kind {
+    case .song: path = "library/songs"
+    case .album: path = "library/albums"
+    case .playlist: path = "library/playlist"
+    }
+    return URL(string: "https://music.apple.com/\(path)/\(id)")
+  }
+
+  public static func catalogURL(kind: RoomSoundtrack.Kind, id: String) -> URL? {
+    switch kind {
+    case .song, .album:
+      guard id.allSatisfy(\.isNumber) else { return nil }
+      let kindPath = kind == .song ? "song" : "album"
+      return URL(string: "https://music.apple.com/\(kindPath)/\(id)")
+    case .playlist:
+      guard id.hasPrefix("pl.") else { return nil }
+      return URL(string: "https://music.apple.com/playlist/\(id)")
+    }
   }
 }
 
@@ -270,19 +320,7 @@ public struct MusicCatalogClient: Sendable {
         try await Self.loadBrowse(section, cursor: cursor)
       },
       resolvePick: { pick in
-        switch pick.kind {
-        case .song:
-          if let catalog = try await Self.resolveCatalogSong(id: pick.id),
-            let soundtrack = catalog.soundtrack()
-          {
-            return soundtrack
-          }
-          return try await Self.resolveLibrarySong(id: pick.id)
-        case .album:
-          return try await Self.resolveAlbum(id: pick.id)
-        case .playlist:
-          return try await Self.resolvePlaylist(id: pick.id)
-        }
+        try await Self.resolvePick(pick)
       }
     )
   }
@@ -380,7 +418,8 @@ public struct MusicCatalogClient: Sendable {
     kinds: Set<RoomSoundtrack.Kind>,
     sort: String? = nil,
     limit: Int = browsePageSize,
-    excludingMixes: Bool = false
+    excludingMixes: Bool = false,
+    onlyMixes: Bool = false
   ) async throws -> SoundtrackBrowsePage {
     let following = path.contains("?")
     let attempts: [(sort: String?, include: Bool, limit: Int?)]
@@ -412,7 +451,11 @@ public struct MusicCatalogClient: Sendable {
       do {
         let feed = try await fetchFeed(url: url)
         return SoundtrackBrowsePage(
-          items: feed.picks(kinds: kinds, excludingMixes: excludingMixes),
+          items: feed.picks(
+            kinds: kinds,
+            excludingMixes: excludingMixes,
+            onlyMixes: onlyMixes
+          ),
           next: feed.next
         )
       } catch {
@@ -462,6 +505,28 @@ public struct MusicCatalogClient: Sendable {
   }
 
   private static func loadMixes() async throws -> [SoundtrackPick] {
+    var lastError: Error?
+    do {
+      let recommended = try await loadRecommendedMixes()
+      if !recommended.isEmpty { return recommended }
+    } catch {
+      lastError = error
+    }
+    do {
+      let page = try await loadLibraryPage(
+        path: "/v1/me/library/playlists",
+        kinds: [.playlist],
+        onlyMixes: true
+      )
+      if !page.items.isEmpty { return page.items }
+    } catch {
+      lastError = error
+    }
+    if let lastError { throw lastError }
+    return []
+  }
+
+  private static func loadRecommendedMixes() async throws -> [SoundtrackPick] {
     let response = try await MusicPersonalRecommendationsRequest().response()
     var seen = Set<String>()
     var picks: [SoundtrackPick] = []
@@ -489,6 +554,46 @@ public struct MusicCatalogClient: Sendable {
       }
     }
     return name.range(of: "mix", options: .caseInsensitive) != nil
+      || name.range(of: "replay", options: .caseInsensitive) != nil
+  }
+
+  private static func resolvePick(_ pick: SoundtrackPick) async throws -> RoomSoundtrack {
+    let resolved: RoomSoundtrack?
+    switch pick.kind {
+    case .song:
+      resolved = await songSoundtrack(id: pick.id)
+    case .album:
+      resolved = try? await resolveAlbum(id: pick.id)
+    case .playlist:
+      resolved = try? await resolvePlaylist(id: pick.id)
+    }
+    if let resolved {
+      return preferringArtwork(resolved, pick.artworkURL)
+    }
+    if let fallback = pick.fallbackSoundtrack() {
+      return fallback
+    }
+    throw MusicCatalogClientError.notFound
+  }
+
+  private static func songSoundtrack(id: String) async -> RoomSoundtrack? {
+    if !MusicCatalogIdentity.isLibraryID(id),
+      let catalog = try? await resolveCatalogSong(id: id),
+      let soundtrack = catalog.soundtrack()
+    {
+      return soundtrack
+    }
+    return try? await resolveLibrarySong(id: id)
+  }
+
+  private static func preferringArtwork(_ soundtrack: RoomSoundtrack, _ fallback: URL?)
+    -> RoomSoundtrack
+  {
+    var next = soundtrack
+    if next.artworkURL == nil {
+      next.artworkURL = fallback
+    }
+    return next
   }
 
   private static func resolveCatalogSong(id: String) async throws -> CatalogSongHit? {
@@ -716,31 +821,23 @@ struct RecentlyAddedFeed: Decodable {
   static func decode(
     _ data: Data,
     kinds: Set<RoomSoundtrack.Kind> = [.album, .playlist],
-    excludingMixes: Bool = false
+    excludingMixes: Bool = false,
+    onlyMixes: Bool = false
   ) throws -> [SoundtrackPick] {
     try JSONDecoder().decode(Self.self, from: data).picks(
       kinds: kinds,
-      excludingMixes: excludingMixes
+      excludingMixes: excludingMixes,
+      onlyMixes: onlyMixes
     )
   }
 
   func picks(
     kinds: Set<RoomSoundtrack.Kind> = [.album, .playlist],
-    excludingMixes: Bool = false
+    excludingMixes: Bool = false,
+    onlyMixes: Bool = false
   ) -> [SoundtrackPick] {
     data.compactMap { item in
-      let kind: RoomSoundtrack.Kind
-      switch item.type {
-      case "library-albums", "albums":
-        kind = .album
-      case "library-playlists", "playlists":
-        kind = .playlist
-      case "library-songs", "songs":
-        kind = .song
-      default:
-        return nil
-      }
-      guard kinds.contains(kind) else { return nil }
+      guard let kind = Self.kind(forType: item.type), kinds.contains(kind) else { return nil }
       let catalog = item.relationships?.catalog?.data?.first
       let title = item.attributes?.name ?? catalog?.attributes?.name ?? ""
       guard !title.isEmpty else { return nil }
@@ -750,6 +847,7 @@ struct RecentlyAddedFeed: Decodable {
           playlistType: item.attributes?.playlistType ?? catalog?.attributes?.playlistType
         )
         if excludingMixes, mix { return nil }
+        if onlyMixes, !mix { return nil }
       }
       return SoundtrackPick(
         id: catalog?.id ?? item.attributes?.playParams?.catalogId ?? item.id,
@@ -764,13 +862,22 @@ struct RecentlyAddedFeed: Decodable {
     }
   }
 
+  private static func kind(forType type: String) -> RoomSoundtrack.Kind? {
+    let value = type.lowercased()
+    if value.contains("album") { return .album }
+    if value.contains("playlist") { return .playlist }
+    if value.contains("song") { return .song }
+    return nil
+  }
+
   private static func artworkURL(from template: String?) -> URL? {
-    guard let template else { return nil }
-    return URL(
-      string: template
-        .replacingOccurrences(of: "{w}", with: "1400")
-        .replacingOccurrences(of: "{h}", with: "1400")
-    )
+    guard let template, !template.isEmpty else { return nil }
+    let filled = template
+      .replacingOccurrences(of: "{w}", with: "1400")
+      .replacingOccurrences(of: "{h}", with: "1400")
+      .replacingOccurrences(of: "{c}", with: "bb")
+      .replacingOccurrences(of: "{f}", with: "jpg")
+    return URL(string: filled)
   }
 
   private static func date(from raw: String?) -> Date? {
