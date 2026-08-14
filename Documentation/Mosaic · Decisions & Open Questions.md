@@ -24,8 +24,11 @@
 
 - 目录搜索与 `MusicAuthorization` 可用（App ID 需勾 MusicKit App Service）。
 - `ApplicationMusicPlayer` 在本机无法 prepare（`MPMusicPlayerControllerErrorDomain` 6）。
-- 出声：在 Music.app 打开目录歌曲 URL（`activates = false`）；不要对商店页循环 `play` / `search`。
+- 出声：在 Music.app 打开目录 URL（`activates = false`）；不要对商店页循环 `play` / `search`。
 - 绑定是 Room 属性（`soundtrackRaw` v6），不是 tile。产品路径在 Room Settings。
+- 资料库列表用 `MusicDataRequest`，每页 10 条；**不要** `MusicLibraryRequest.sort(by:)`（本机 abort）。
+- Albums 走 `/v1/me/library/albums`。`/v1/me/library/recently-added` 官方分页是 10，`limit=100` 会 400。
+- 设置里点行是草稿；封面 hover 播放与 Save 一样写入绑定并开播。
 
 ## 已验证（Window Stream spike, 2026-08-09）
 

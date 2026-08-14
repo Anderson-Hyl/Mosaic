@@ -5,11 +5,13 @@
 ```text
 Room
  ├─ Viewport / background style
+ ├─ Soundtrack (optional catalog binding)
  └─ Workspace
      └─ Tile
 ```
 
-- **Room**：画布房间；持有 viewport 与背景风格，可包含多个 Workspace。
+- **Room**：画布房间；持有 viewport、背景风格，以及可选的配乐绑定
+  （`soundtrackRaw`：目录 kind / id / url / 封面模板，不是播放器）。可包含多个 Workspace。
 - **Workspace**：房间内的项目绑定区域（目录、布局槽位等），Tile 归属在此。
 - **Tile**：画布节点（note / terminal / web / agent / …）。
 - 运行时会话（PTY、窗口引用等）不进数据库，见下方持久化边界。
@@ -24,6 +26,8 @@ SQLiteData 是持久化事实来源，StructuredQueries 负责类型安全的 sc
 - `Tile` 的稳定身份、类型、标题、配置、几何位置和尺寸
 - `Edge`、Group 成员关系
 - 房间的已保存 `Viewport`
+- 房间配乐绑定（`RoomSoundtrack` JSON：`kind` / catalog `id` / title /
+  artist / url / optional `artworkURL` 模板）。封面像素与播放头不写库。
 - Agent/worktree 的路径、显示名称、最近状态摘要
 - 用户设置和可恢复的任务元数据
 
@@ -34,6 +38,7 @@ SQLiteData 是持久化事实来源，StructuredQueries 负责类型安全的 sc
   `CVPixelBuffer`、`CGWindowID` 会话句柄等）
 - 高频光标位置、拖动中的每一帧 viewport
 - 实时画面帧、临时缓存和瞬态 UI 状态
+- Music.app / MusicKit 播放器状态、封面位图
 
 这些属于 Runtime 层，由 actor、SessionRegistry、AppKit controller 或缓存管理。数据库只保存可恢复的描述。
 

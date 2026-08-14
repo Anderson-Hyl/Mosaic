@@ -22,13 +22,14 @@ public final class MosaicAgentServer {
   private let terminalRuntime: TerminalRuntimeClient
   private let windowRuntime: WindowRuntimeClient
   private let noiseSessions: NoiseSessionStore
+  private let catalog: MusicCatalogClient
   private var server: MCPSocketServer?
 
   /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
   /// through the real canvas path (async, stepped over multiple main-loop
   /// turns). Arguments: frame, duration seconds, drag step count.
   /// Nil outside the live app (or when the canvas is not mounted).
-  /// Not part of the 31 normal semantic tools.
+  /// Not part of the 33 normal semantic tools.
   public var demoCommandDragWorkspace:
     (@MainActor (CanvasRect, TimeInterval, Int) async -> Bool)?
 
@@ -41,12 +42,14 @@ public final class MosaicAgentServer {
     store: StoreOf<AppFeature>,
     terminalRuntime: TerminalRuntimeClient = .unavailable,
     windowRuntime: WindowRuntimeClient = .unavailable,
-    noiseSessions: NoiseSessionStore = NoiseSessionStore()
+    noiseSessions: NoiseSessionStore = NoiseSessionStore(),
+    catalog: MusicCatalogClient = .unavailable
   ) {
     self.store = store
     self.terminalRuntime = terminalRuntime
     self.windowRuntime = windowRuntime
     self.noiseSessions = noiseSessions
+    self.catalog = catalog
   }
 
   public func start(socketPath: String = MCPEndpoint.socketPath()) {
@@ -81,10 +84,10 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **31** normal semantic tools (21 structure/presentation
+  /// Canonical count: **33** normal semantic tools (21 structure/presentation
   /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime + 1 web
-  /// address). DEBUG-only demo hooks, when compiled in, are extra and must not
-  /// be counted as part of that contract.
+  /// address + 2 soundtrack). DEBUG-only demo hooks, when compiled in, are extra
+  /// and must not be counted as part of that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
       // Read
@@ -94,6 +97,8 @@ public final class MosaicAgentServer {
       createRoomTool(),
       openRoomTool(),
       updateRoomTool(),
+      listSoundtracksTool(),
+      setRoomSoundtrackTool(),
       // Workspaces
       createWorkspaceTool(),
       updateWorkspaceTool(),
@@ -159,6 +164,7 @@ public final class MosaicAgentServer {
                 "name": .string(room.name),
                 "pinned": .bool(room.isPinned),
                 "tint": room.tint.map { .string($0.rawValue) } ?? .null,
+                "soundtrack": room.soundtrack.map(soundtrackJSON) ?? .null,
                 "workspaces": .array(
                   room.workspaces.map { workspace in
                     .object([
@@ -210,6 +216,7 @@ public final class MosaicAgentServer {
             "id": .string(roomID.uuidString),
             "name": .string(state.roomName ?? ""),
             "directory": state.roomDirectory.map(JSONValue.string) ?? .null,
+            "soundtrack": state.soundtrack.map(soundtrackJSON) ?? .null,
           ]),
           "active_workspace_id": state.activeWorkspaceID.map { .string($0.uuidString) } ?? .null,
           "viewport": .object([
@@ -514,6 +521,133 @@ public final class MosaicAgentServer {
         "directory": directory.map(JSONValue.string) ?? .null,
         "pinned": .bool(room?.isPinned ?? false),
         "tint": room?.tint.map { .string($0.rawValue) } ?? .null,
+        "soundtrack": (room?.soundtrack ?? (loadedID == roomID ? store.state.soundtrack : nil))
+          .map(soundtrackJSON) ?? .null,
+      ])
+    }
+  }
+
+  private func listSoundtracksTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_list_soundtracks",
+      description: """
+        List recently added albums and playlists from the user's Apple Music \
+        library. Each item is a container the room can play in Music.app \
+        (album or playlist URL). Stations and radio are omitted. Bind with \
+        mosaic_set_room_soundtrack using catalog_id and kind.
+        """,
+      inputSchema: objectSchema(properties: [:], required: [])
+    ) { @MainActor [catalog] _ in
+      let status = await catalog.requestAuthorization()
+      guard status == .authorized else {
+        throw MCPToolFailure(soundtrackAuthorizationMessage(status))
+      }
+      let picks: [SoundtrackPick]
+      do {
+        picks = try await catalog.recentlyAdded()
+      } catch {
+        throw MCPToolFailure(
+          "Could not load recently added: \(error.localizedDescription)"
+        )
+      }
+      var items: [JSONValue] = []
+      for pick in picks {
+        do {
+          let soundtrack = try await catalog.resolvePick(pick)
+          items.append(
+            .object([
+              "catalog_id": .string(soundtrack.id),
+              "kind": .string(soundtrack.kind.rawValue),
+              "title": .string(soundtrack.title),
+              "artist": .string(soundtrack.artistName),
+              "url": .string(soundtrack.url.absoluteString),
+            ])
+          )
+        } catch {
+          continue
+        }
+      }
+      return .object([
+        "items": .array(items),
+      ])
+    }
+  }
+
+  private func setRoomSoundtrackTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_set_room_soundtrack",
+      description: """
+        Bind an Apple Music catalog song, album, or playlist as a room's \
+        soundtrack, or pass an empty catalog_id to clear it. Defaults to the \
+        loaded room. An album or playlist plays in order in Music.app. \
+        Discover ids with mosaic_list_soundtracks.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "catalog_id": stringProperty(
+            "Apple Music catalog id. Empty string clears the binding."
+          ),
+          "kind": enumProperty(
+            "What catalog_id names. Defaults to song.",
+            values: RoomSoundtrack.Kind.allCases.map(\.rawValue)
+          ),
+          "room_id": stringProperty(
+            "Room to bind; defaults to the loaded room. From mosaic_overview."
+          ),
+        ],
+        required: ["catalog_id"]
+      )
+    ) { @MainActor [store, catalog] arguments in
+      let loadedID = store.state.roomID
+      let roomID: UUID
+      if arguments["room_id"] != nil {
+        roomID = try parseUUID(arguments["room_id"], field: "room_id")
+        guard store.state.outline.contains(where: { $0.id == roomID }) || loadedID == roomID
+        else {
+          throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
+        }
+      } else if let loadedID {
+        roomID = loadedID
+      } else {
+        throw MCPToolFailure("No room is loaded yet; pass room_id or try again shortly.")
+      }
+
+      let rawID = arguments["catalog_id"]?.stringValue ?? ""
+      let catalogID = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+      let soundtrack: RoomSoundtrack?
+      if catalogID.isEmpty {
+        soundtrack = nil
+      } else {
+        let status = await catalog.requestAuthorization()
+        guard status == .authorized else {
+          throw MCPToolFailure(soundtrackAuthorizationMessage(status))
+        }
+        let kind =
+          try arguments["kind"].map {
+            try parseCase(RoomSoundtrack.Kind.self, $0, field: "kind")
+          } ?? .song
+        do {
+          soundtrack = try await catalog.resolvePick(
+            SoundtrackPick(id: catalogID, kind: kind, title: "", artistName: "")
+          )
+        } catch {
+          throw MCPToolFailure(
+            "Could not resolve \(kind.rawValue) \(catalogID): \(error.localizedDescription)"
+          )
+        }
+      }
+
+      store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: soundtrack))
+      try await waitFor("room \(roomID.uuidString) soundtrack to match") {
+        let outlined = store.state.outline.first { $0.id == roomID }?.soundtrack == soundtrack
+        if store.state.roomID == roomID {
+          return store.state.soundtrack == soundtrack && outlined
+        }
+        return outlined
+      }
+      return .object([
+        "room_id": .string(roomID.uuidString),
+        "soundtrack": soundtrack.map(soundtrackJSON) ?? .null,
       ])
     }
   }
@@ -2053,6 +2187,35 @@ private func waitFor(
 }
 
 // MARK: - JSON helpers
+
+private func soundtrackJSON(_ soundtrack: RoomSoundtrack) -> JSONValue {
+  .object([
+    "id": .string(soundtrack.id),
+    "kind": .string(soundtrack.kind.rawValue),
+    "title": .string(soundtrack.title),
+    "artist": .string(soundtrack.artistName),
+    "url": .string(soundtrack.url.absoluteString),
+  ])
+}
+
+private func soundtrackAuthorizationMessage(_ status: MusicCatalogStatus) -> String {
+  switch status {
+  case .authorized:
+    return "Apple Music is authorized."
+  case .denied:
+    return
+      "Denied. Enable Media & Apple Music for Mosaic in System Settings › Privacy & Security."
+  case .restricted:
+    return "Restricted. This Mac cannot authorize Apple Music."
+  case .notDetermined:
+    return "Apple Music authorization is not determined."
+  case .privacyAcknowledgementRequired:
+    return
+      "Open the Music app, sign in to Apple Music, and accept the latest privacy policy."
+  case .unavailable:
+    return "Apple Music is unavailable."
+  }
+}
 
 private func frameJSON(_ frame: CanvasRect) -> JSONValue {
   [

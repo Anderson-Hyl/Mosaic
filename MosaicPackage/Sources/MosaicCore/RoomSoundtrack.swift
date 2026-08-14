@@ -1,8 +1,18 @@
 import Foundation
 
 public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
-  public enum Kind: String, Equatable, Hashable, Sendable, Codable {
+  public enum Kind: String, Equatable, Hashable, Sendable, Codable, CaseIterable {
     case song
+    case album
+    case playlist
+
+    public var label: String {
+      switch self {
+      case .song: "Song"
+      case .album: "Album"
+      case .playlist: "Playlist"
+      }
+    }
   }
 
   public var kind: Kind
@@ -33,6 +43,8 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     if artist.isEmpty { return title }
     return "\(title)  ·  \(artist)"
   }
+
+  public var kindLabel: String { kind.label }
 
   public init?(raw: String) {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
