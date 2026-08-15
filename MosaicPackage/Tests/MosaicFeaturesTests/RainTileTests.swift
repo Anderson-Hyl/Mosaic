@@ -26,13 +26,12 @@ struct RainTileTests {
         == [
           CanvasNodeKind.rain.rawValue,
           CanvasNodeKind.drops.rawValue,
-          CanvasNodeKind.fire.rawValue,
           CanvasNodeKind.noise.rawValue,
         ]
     )
     #expect(
       fun.submenu.compactMap(\.item).map(\.title)
-        == ["Digital Rain", "Rain", "Fire", "White Noise"]
+        == ["Digital Rain", "Rain", "White Noise"]
     )
     #expect(
       top.contains { $0.id == CanvasWorkspaceViewController.wallpaperMenuID } == false,
@@ -69,14 +68,12 @@ struct RainTileTests {
       usedDigits: []
     ).compactMap(\.item?.id)
     #expect(noteIDs.contains(CanvasWorkspaceViewController.lockMosaicItemID) == false)
-    for kind in [CanvasNodeKind.drops, .fire] {
-      let lockIDs = CanvasWorkspaceViewController.tileSettingsEntries(
-        kind: kind,
-        currentDigit: nil,
-        usedDigits: []
-      ).compactMap(\.item?.id)
-      #expect(lockIDs.contains(CanvasWorkspaceViewController.lockMosaicItemID))
-    }
+    let rainLockIDs = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .drops,
+      currentDigit: nil,
+      usedDigits: []
+    ).compactMap(\.item?.id)
+    #expect(rainLockIDs.contains(CanvasWorkspaceViewController.lockMosaicItemID))
     let noiseIDs = CanvasWorkspaceViewController.tileSettingsEntries(
       kind: .noise,
       currentDigit: nil,
@@ -104,6 +101,18 @@ struct RainTileTests {
   }
 
   @Test
+  func particleRainStoresIntensity() {
+    #expect(AppFeature.storedContent(for: .drops, "") == "")
+    #expect(AppFeature.storedContent(for: .drops, "medium") == "")
+    #expect(AppFeature.storedContent(for: .drops, "heavy") == "heavy")
+    #expect(AppFeature.storedContent(for: .drops, "LIGHT") == "light")
+    #expect(AppFeature.storedContent(for: .drops, "anything") == "")
+    let storm = RainTileConfiguration(intensity: .heavy, thunderstorm: true).contentValue
+    #expect(AppFeature.storedContent(for: .drops, storm) == storm)
+    #expect(RainTileConfiguration.parse(content: storm).thunderstorm)
+  }
+
+  @Test
   func whiteNoiseIsAFunTile() {
     #expect(defaultTitle(for: .noise) == "White Noise")
     let size = defaultSize(for: .noise)
@@ -114,13 +123,10 @@ struct RainTileTests {
   }
 
   @Test
-  func particleRainAndFireAreLockableScenes() {
+  func particleRainIsALockableScene() {
     #expect(defaultTitle(for: .drops) == "Rain")
-    #expect(defaultTitle(for: .fire) == "Fire")
     #expect(SidebarViewController.tileSymbol(for: .drops) == "cloud.rain")
-    #expect(SidebarViewController.tileSymbol(for: .fire) == "flame")
     #expect(CanvasNodeKind.drops.lockVisual == .rain)
-    #expect(CanvasNodeKind.fire.lockVisual == .fire)
     #expect(CanvasNodeKind.rain.lockVisual == .digitalRain)
     #expect(CanvasNodeKind.noise.lockVisual == nil)
   }

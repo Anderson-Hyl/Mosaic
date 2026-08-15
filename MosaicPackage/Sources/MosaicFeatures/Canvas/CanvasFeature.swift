@@ -903,7 +903,6 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .git: "Git"
   case .rain: "Digital Rain"
   case .drops: "Rain"
-  case .fire: "Fire"
   case .noise: "White Noise"
   case .windowStream: "Window"
   case .placeholder: "Tile"
@@ -936,7 +935,7 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     CanvasSize(width: 560, height: 380)
   case .git:
     CanvasSize(width: 560, height: 380)
-  case .rain, .drops, .fire:
+  case .rain, .drops:
     CanvasSize(width: 320, height: 240)
   case .noise:
     CanvasSize(width: 240, height: 160)

@@ -150,6 +150,125 @@ enum WeatherRenderQuality: Equatable, Sendable {
   }
 }
 
+/// Sky, cloud, and drop grade for a rain intensity. The scene JSON still
+/// names a fallback night plate; the live look is this atmosphere.
+struct WeatherAtmosphere: Equatable, Sendable {
+  var zenith: SIMD4<Float>
+  var horizon: SIMD4<Float>
+  var cloud: SIMD4<Float>
+  var drop: SIMD4<Float>
+  var coverage: Float
+  var thickness: Float
+  var cloudHeight: Float
+  var vignette: Float
+  var mist: Float
+
+  static func look(
+    for intensity: RainIntensity,
+    thunderstorm: Bool = false
+  ) -> WeatherAtmosphere {
+    let storm = WeatherLightning.isActive(intensity: intensity, thunderstorm: thunderstorm)
+    switch intensity {
+    case .light:
+      return WeatherAtmosphere(
+        zenith: SIMD4(0.58, 0.70, 0.84, 1),
+        horizon: SIMD4(0.86, 0.89, 0.92, 1),
+        cloud: SIMD4(0.96, 0.97, 0.98, 0.78),
+        drop: SIMD4(0.28, 0.34, 0.44, 1),
+        coverage: 0.30,
+        thickness: 0.42,
+        cloudHeight: 0.58,
+        vignette: 0.10,
+        mist: 0.02
+      )
+    case .medium:
+      return WeatherAtmosphere(
+        zenith: SIMD4(0.36, 0.44, 0.55, 1),
+        horizon: SIMD4(0.62, 0.67, 0.73, 1),
+        cloud: SIMD4(0.72, 0.75, 0.78, 0.88),
+        drop: SIMD4(0.42, 0.50, 0.62, 1),
+        coverage: 0.58,
+        thickness: 0.70,
+        cloudHeight: 0.68,
+        vignette: 0.18,
+        mist: 0.07
+      )
+    case .heavy:
+      return WeatherAtmosphere(
+        zenith: storm ? SIMD4(0.045, 0.055, 0.08, 1) : SIMD4(0.10, 0.13, 0.18, 1),
+        horizon: storm ? SIMD4(0.12, 0.14, 0.18, 1) : SIMD4(0.22, 0.26, 0.32, 1),
+        cloud: storm ? SIMD4(0.11, 0.12, 0.15, 0.96) : SIMD4(0.18, 0.20, 0.24, 0.94),
+        drop: SIMD4(0.80, 0.86, 0.94, 1),
+        coverage: storm ? 0.94 : 0.86,
+        thickness: 1.0,
+        cloudHeight: storm ? 0.90 : 0.82,
+        vignette: storm ? 0.40 : 0.32,
+        mist: storm ? 0.26 : 0.16
+      )
+    }
+  }
+
+  func tintedDrop(base: SIMD4<Float>) -> SIMD4<Float> {
+    SIMD4(
+      base.x * 0.28 + drop.x * 0.72,
+      base.y * 0.28 + drop.y * 0.72,
+      base.z * 0.28 + drop.z * 0.72,
+      base.w
+    )
+  }
+}
+
+enum WeatherLightning {
+  struct Flash: Equatable, Sendable {
+    var intensity: Float
+    var originX: Float
+    var boltSeed: Float
+  }
+
+  static let period: Float = 6.5
+
+  static func isActive(intensity: RainIntensity, thunderstorm: Bool) -> Bool {
+    intensity == .heavy && thunderstorm
+  }
+
+  static func flash(at time: Float, tileSeed: UInt64, active: Bool) -> Flash {
+    guard active, time.isFinite else {
+      return Flash(intensity: 0, originX: 0.5, boltSeed: 0)
+    }
+    let offset = unit(tileSeed, lane: 1) * period
+    let shifted = max(0, time) + offset
+    let strike = floor(shifted / period)
+    let phase = shifted - strike * period
+    let strikeSeed = tileSeed &+ UInt64(max(0, strike))
+    return Flash(
+      intensity: envelope(phase),
+      originX: 0.16 + unit(strikeSeed, lane: 2) * 0.68,
+      boltSeed: unit(strikeSeed, lane: 3)
+    )
+  }
+
+  static func envelope(_ phase: Float) -> Float {
+    if phase < 0.035 { return phase / 0.035 }
+    if phase < 0.07 { return 1 - (phase - 0.035) / 0.035 * 0.82 }
+    if phase < 0.105 { return 0.06 }
+    if phase < 0.15 { return 0.12 + (phase - 0.105) / 0.045 * 0.86 }
+    if phase < 0.46 {
+      let unit = (phase - 0.15) / 0.31
+      return (1 - unit) * (1 - unit) * 0.94
+    }
+    return 0
+  }
+
+  private static func unit(_ seed: UInt64, lane: UInt64) -> Float {
+    var value = seed &+ lane &* 0x9E37_79B9_7F4A_7C15
+    value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+    value = value ^ (value >> 31)
+    let mantissa = UInt32(truncatingIfNeeded: value >> 40)
+    return Float(mantissa) / Float(1 << 24)
+  }
+}
+
 struct WeatherDropInstance: Equatable, Sendable {
   var position: SIMD2<Float>
   var size: SIMD2<Float>
@@ -169,14 +288,21 @@ enum WeatherRainSimulation {
   static func particleCount(
     for cell: WeatherCell,
     pointSize: SIMD2<Float>,
-    quality: WeatherRenderQuality
+    quality: WeatherRenderQuality,
+    intensity: RainIntensity = .standard,
+    thunderstorm: Bool = false
   ) -> Int {
     let area = max(0, pointSize.x) * max(0, pointSize.y)
+    let scale =
+      intensity.densityScale
+      * (WeatherLightning.isActive(intensity: intensity, thunderstorm: thunderstorm) ? 1.18 : 1)
+    let minimumCount = max(0, Int((Float(cell.minimumCount) * scale).rounded()))
+    let maximumCount = max(minimumCount, Int((Float(cell.maximumCount) * scale).rounded()))
     let fullQualityCount = min(
-      cell.maximumCount,
+      maximumCount,
       max(
-        cell.minimumCount,
-        Int((area / 10_000 * cell.densityPerTenThousandPoints).rounded())
+        minimumCount,
+        Int((area / 10_000 * cell.densityPerTenThousandPoints * scale).rounded())
       )
     )
     return max(0, Int((Float(fullQualityCount) * quality.densityScale).rounded()))
@@ -188,7 +314,9 @@ enum WeatherRainSimulation {
     sceneSeed: UInt64,
     tileSeed: UInt64,
     time: Float,
-    pointSize: SIMD2<Float>
+    pointSize: SIMD2<Float>,
+    intensity: RainIntensity = .standard,
+    thunderstorm: Bool = false
   ) -> WeatherParticleSample {
     let cell = emitter.cell
     let seed = mixedSeed(
@@ -205,11 +333,13 @@ enum WeatherRainSimulation {
       (emitter.region.x + random(seed, lane: 2) * emitter.region.width) * pointSize.x
     let originY =
       (emitter.region.y + random(seed, lane: 3) * emitter.region.height) * pointSize.y
-    let speed = cell.speed.value(at: random(seed, lane: 4))
-    let wind = cell.wind.value(at: random(seed, lane: 5))
-    let width = cell.width.value(at: random(seed, lane: 6))
-    let length = cell.length.value(at: random(seed, lane: 7))
-    let baseOpacity = cell.opacity.value(at: random(seed, lane: 8))
+    let storm = WeatherLightning.isActive(intensity: intensity, thunderstorm: thunderstorm)
+    let speed = cell.speed.value(at: random(seed, lane: 4)) * intensity.speedScale
+    let wind =
+      cell.wind.value(at: random(seed, lane: 5)) * intensity.windScale * (storm ? 1.18 : 1)
+    let width = cell.width.value(at: random(seed, lane: 6)) * intensity.sizeScale
+    let length = cell.length.value(at: random(seed, lane: 7)) * intensity.sizeScale
+    let baseOpacity = cell.opacity.value(at: random(seed, lane: 8)) * intensity.opacityScale
     let opacity = min(1, max(0, baseOpacity * opacityEnvelope(normalizedAge: normalizedAge)))
 
     return WeatherParticleSample(
@@ -232,7 +362,9 @@ enum WeatherRainSimulation {
     sceneSeed: UInt64,
     tileSeed: UInt64,
     time: Float,
-    pointSize: SIMD2<Float>
+    pointSize: SIMD2<Float>,
+    intensity: RainIntensity = .standard,
+    thunderstorm: Bool = false
   ) {
     guard count > 0 else { return }
     for particleIndex in 0..<count {
@@ -243,7 +375,9 @@ enum WeatherRainSimulation {
           sceneSeed: sceneSeed,
           tileSeed: tileSeed,
           time: time,
-          pointSize: pointSize
+          pointSize: pointSize,
+          intensity: intensity,
+          thunderstorm: thunderstorm
         ).instance
     }
   }

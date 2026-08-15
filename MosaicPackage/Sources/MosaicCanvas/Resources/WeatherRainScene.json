@@ -1,8 +1,8 @@
 {
   "background": {
-    "top": { "red": 0.025, "green": 0.038, "blue": 0.064, "alpha": 1.0 },
-    "bottom": { "red": 0.105, "green": 0.135, "blue": 0.175, "alpha": 1.0 },
-    "vignetteIntensity": 0.46
+    "top": { "red": 0.36, "green": 0.44, "blue": 0.55, "alpha": 1.0 },
+    "bottom": { "red": 0.62, "green": 0.67, "blue": 0.73, "alpha": 1.0 },
+    "vignetteIntensity": 0.18
   },
   "randomSeed": 1597463007,
   "emitters": [

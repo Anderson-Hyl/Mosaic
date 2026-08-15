@@ -607,8 +607,9 @@ public struct AppFeature {
   /// A note's body is free text. An agent tile's is not a body at all — it
   /// names the CLI the tile enters, and a web tile's names the page it opens,
   /// so anything that is not a known tool or an http(s) address is dropped
-  /// rather than stored as something nobody vetted. Every other kind is a
-  /// window onto something outside the tile and carries nothing.
+  /// rather than stored as something nobody vetted. Particle rain stores
+  /// its weather. Every other kind is a window onto something outside the
+  /// tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
     case .note, .sticky, .text: content
@@ -618,6 +619,7 @@ public struct AppFeature {
     // collapses back to empty content.
     case .files: FilesTileConfiguration.parse(content: content).contentValue
     case .git: GitTileConfiguration.parse(content: content).contentValue
+    case .drops: RainTileConfiguration.parse(content: content).contentValue
     default: ""
     }
   }

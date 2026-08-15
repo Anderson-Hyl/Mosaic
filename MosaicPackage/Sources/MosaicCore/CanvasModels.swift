@@ -33,10 +33,10 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// First-party toy tile: Matrix-style digital rain. Optional Lock Mosaic
   /// lives on the tile's gear — the tile itself does not lock anything.
   case rain
-  /// Particle raindrops, not the Matrix glyph rain.
+  /// Particle raindrops, not the Matrix glyph rain. Weather rides in
+  /// `content` as `RainTileConfiguration` (intensity; optional thunderstorm
+  /// on heavy). Empty is medium rain.
   case drops
-  /// Particle fire.
-  case fire
   /// Audio-only white noise. Plays while Mosaic is open and unlocked, even
   /// if the tile is off-screen or in another room.
   case noise
@@ -81,7 +81,6 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
     switch self {
     case .rain: .digitalRain
     case .drops: .rain
-    case .fire: .fire
     default: nil
     }
   }
@@ -90,7 +89,6 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
 public enum LockVisual: String, Equatable, Sendable {
   case digitalRain
   case rain
-  case fire
 }
 
 /// A file on its way onto the canvas, already resolved to a tile kind — and for
