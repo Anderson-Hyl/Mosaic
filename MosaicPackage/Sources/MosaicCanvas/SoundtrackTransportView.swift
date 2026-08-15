@@ -37,7 +37,12 @@ public final class SoundtrackTransportView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
     playButton.translatesAutoresizingMaskIntoConstraints = false
-    playButton.onActivate = { [weak self] in self?.onTogglePlayback?() }
+    playButton.onActivate = { [weak self] in
+      SoundtrackDebugLog.notice(
+        "chrome play button isPlaying=\(self?.isPlaying == true) title=\(self?.titleText ?? "")"
+      )
+      self?.onTogglePlayback?()
+    }
 
     addSubview(artworkView)
     addSubview(titleLabel)
@@ -162,6 +167,7 @@ public final class SoundtrackTransportView: NSView {
     guard wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {
+      SoundtrackDebugLog.notice("chrome pill open settings title=\(titleText)")
       onOpenSettings?()
     }
   }

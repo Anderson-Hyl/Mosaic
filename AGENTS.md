@@ -41,9 +41,10 @@ also read:
 
 11. `Documentation/Mosaic · Handoff · Room Soundtrack.md`
 
-Do not add a music tile kind, and do not retry `ApplicationMusicPlayer`
-on this Mac without new evidence. Playback is Music.app (catalog URL +
-one space). Soundtrack is a Room property.
+Do not add a music tile kind. Soundtrack is a Room property. Playback
+is in-process `ApplicationMusicPlayer` (set the queue, `play()`, then
+`playbackRate = 1` if it returns paused). Do not bring Music.app
+forward. `SystemMusicPlayer` is still unavailable on macOS.
 
 When working on **user-bound surfaces** (web URL / window bind at create,
 `createBoundSurface`, or one-shot `mosaic_create_tile`), also read:

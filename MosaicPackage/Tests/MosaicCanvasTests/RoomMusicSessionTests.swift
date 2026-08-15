@@ -8,6 +8,20 @@ import Testing
 @MainActor
 struct RoomMusicSessionTests {
   @Test
+  func replayRestartsTheSameBinding() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+
+    session.observe(song)
+    await Task.yield()
+    session.replay()
+    await Task.yield()
+    #expect(player.played == [song, song])
+    #expect(session.wantsPlayback)
+  }
+
+  @Test
   func observePlaysTheOpenRoomAndSkipsRepeats() async {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)
@@ -90,6 +104,19 @@ struct RoomMusicSessionTests {
   }
 
   @Test
+  func switchingSongsStopsThePreviousPlay() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(id: "a", title: "A"))
+    await Task.yield()
+    session.observe(RoomSoundtrack.fixture(id: "b", title: "B"))
+    await Task.yield()
+    #expect(player.pauseCount == 1)
+    #expect(player.played.map(\.id) == ["a", "b"])
+    #expect(session.isPlaying)
+  }
+
+  @Test
   func aNewBindingClearsUserPause() async {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)
@@ -145,12 +172,16 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   private(set) var played: [RoomSoundtrack] = []
   private(set) var pauseCount = 0
 
+  var isActuallyPlaying = false
+
   func play(_ soundtrack: RoomSoundtrack) async {
     played.append(soundtrack)
+    isActuallyPlaying = true
   }
 
   func pause() {
     pauseCount += 1
+    isActuallyPlaying = false
   }
 }
 

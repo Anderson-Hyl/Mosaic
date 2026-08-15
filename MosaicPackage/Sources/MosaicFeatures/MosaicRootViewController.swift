@@ -92,6 +92,11 @@ public final class MosaicRootViewController: NSViewController {
     super.viewDidLoad()
     view.wantsLayer = true
 
+    musicSession.onPlaybackStateChange = { [weak self] in
+      guard let self else { return }
+      self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+
     observe { [weak self] in
       guard let self else { return }
       // The room's folder is the fallback for tiles outside every region; a
@@ -582,6 +587,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onSoundtrackToggle = { [weak self] in
       guard let self else { return }
+      SoundtrackDebugLog.notice(
+        "chrome toggle wantsPlayback=\(self.musicSession.wantsPlayback) title=\(self.musicSession.soundtrack?.title ?? "nil")"
+      )
       self.musicSession.togglePlayback()
       self.applySoundtrackTransport(self.musicSession.soundtrack)
     }
@@ -810,13 +818,22 @@ public final class MosaicRootViewController: NSViewController {
         soundtrack: target.soundtrack,
         catalog: .live,
         onSubmit: { [weak self] name, directoryPath, soundtrack in
-          self?.store.send(
+          guard let self else { return }
+          let alreadyBound = soundtrack == self.musicSession.soundtrack
+          SoundtrackDebugLog.notice(
+            "settings submit alreadyBound=\(alreadyBound) id=\(soundtrack?.id ?? "nil") title=\(soundtrack?.displayName ?? "nil") session=\(self.musicSession.soundtrack?.id ?? "nil")"
+          )
+          self.store.send(
             .roomSettingsSubmitted(
               name: name,
               directoryPath: directoryPath,
               soundtrack: soundtrack
             )
           )
+          if alreadyBound, soundtrack != nil {
+            self.musicSession.replay()
+            self.applySoundtrackTransport(soundtrack)
+          }
         },
         onCancel: { [weak self] in
           self?.store.send(.roomSettingsCancelled)
