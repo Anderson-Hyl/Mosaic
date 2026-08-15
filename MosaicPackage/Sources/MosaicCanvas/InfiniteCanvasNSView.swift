@@ -351,17 +351,16 @@ public final class InfiniteCanvasNSView: NSView {
   public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
     clearDropTarget()
     let viewPoint = convert(sender.draggingLocation, from: nil)
-    let files = CanvasFileDrop.files(from: sender.draggingPasteboard)
-    if !files.isEmpty {
+    switch CanvasFileDrop.classify(sender.draggingPasteboard) {
+    case let .files(files), let .images(files):
       dropFiles(files, atViewPoint: viewPoint)
       return true
-    }
-    let pages = CanvasFileDrop.pages(from: sender.draggingPasteboard)
-    if !pages.isEmpty {
+    case let .pages(pages):
       dropPages(pages, atViewPoint: viewPoint)
       return true
+    case nil:
+      return false
     }
-    return false
   }
 
   /// Split out so the drop can be driven without synthesising an AppKit drag.

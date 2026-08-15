@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-14 (user-bound surfaces: human + agent one-shot + URL drop).
+Last updated: 2026-08-15 (URL drop beats preview images; Worktree… tile; sidebar workspace accent).
 
 ---
 
@@ -61,7 +61,7 @@ Last updated: 2026-08-14 (user-bound surfaces: human + agent one-shot + URL drop
 | ID | Issue | Notes |
 | -- | ----- | ----- |
 | C1 | Web tile still placeholder | **Fixed 2026-08-11 (`313b1f2`):** real `WKWebView` + `WebSessionStore`; homepage in `content`; embedded address bar. |
-| C2 | Git worktree room / area | **Fixed 2026-08-12:** Worktree create on new workspace/room sheets (`a92440f`). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir. `rootPath` is a move-between-rooms pin, not a folder picker. Empty state offers move-into a git workspace or bind the container. No commit/push/checkout from the tile. |
+| C2 | Git worktree room / area | **Fixed 2026-08-12:** Worktree create on new workspace/room sheets (`a92440f`). **Git inspect tile** (`kind: git`) shows branch / dirty / recent log (read-only); inherits workspace/room dir. `rootPath` is a move-between-rooms pin, not a folder picker. Empty state offers move-into a git workspace or bind the container. No commit/push/checkout from the tile. **2026-08-15:** canvas **Worktree…** cuts a checkout and opens a workspace with Files, Git, and an agent or terminal (2+1 layout, no overlap). |
 | C3 | Code tile is read-only | Path reference; write-back is a separate product decision. |
 | C4 | No note rename UI | Title is first line of body (`noteTitle(for:)`). |
 | C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |
@@ -76,7 +76,7 @@ Last updated: 2026-08-14 (user-bound surfaces: human + agent one-shot + URL drop
 | C14 | Dense-room pan/zoom jank, title-band ghost, settle jolt | **Mitigated 2026-08-12:** CA actions off; no NSView affine camera; pan-only settle skips full host sync. Policy in Post Batch C handoff. |
 | C15 | Alignment guides while dragging a tile or workspace | **Shipped 2026-08-13:** mid-drag edge/center snap; one H + one V; accent stroke; runtime only. `AlignmentGuides`. |
 | C16 | Digital rain tile (+ optional Mosaic lock) | **Shipped 2026-08-13:** `kind: rain` tile named Digital Rain. Lock Mosaic (⌃⌘L / rain gear) is optional. Wallpaper is a **workspace plate fill** (solids now; images later), never the room canvas floor. |
-| C17 | User-bound surfaces (web URL / window at create) | **Shipped 2026-08-14:** human create = bind; agent one-shot `url` / `window_id` + `mosaic_set_web_address`; drop http(s) onto the canvas. Design + handoff in `Documentation/`. Not a new kind. Room soundtrack is a separate worktree, not a Music tile. |
+| C17 | User-bound surfaces (web URL / window at create) | **Shipped 2026-08-14:** human create = bind; agent one-shot `url` / `window_id` + `mosaic_set_web_address`; drop http(s) onto the canvas. Design + handoff in `Documentation/`. Not a new kind. Room soundtrack is a separate worktree, not a Music tile. **2026-08-15:** a browser URL drop no longer loses to the hitchhiking favicon/preview image; `.webloc` lands as a page. |
 
 ---
 

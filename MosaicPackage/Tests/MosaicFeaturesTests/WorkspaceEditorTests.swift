@@ -192,6 +192,35 @@ struct WorkspaceEditorTests {
   }
 
   @Test
+  func gitWorktreeFailureWhenBranchExistsKeepsTheSheetOpen() async throws {
+    let store = await readyStore()
+    let roomID = try #require(store.state.roomID)
+
+    try await withTemporaryGitRepository { repo in
+      _ = try runGit(["-C", repo.path, "branch", "music"])
+      await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+      await store.send(
+        .workspaceEditorSubmitted(
+          WorkspaceDraft(
+            name: "music",
+            source: .gitWorktree(
+              repositoryPath: repo.path,
+              baseBranch: "",
+              worktreeName: "music"
+            ),
+            opensAsNewRoom: false
+          )
+        )
+      )
+      await store.receive(\.workspaceEditorFailed)
+      #expect(store.state.workspaceEditor != nil, "sheet stays so the user can fix the form")
+      let message = try #require(store.state.workspaceEditorError)
+      #expect(message.contains("music"))
+      #expect(message.contains("already exists"))
+    }
+  }
+
+  @Test
   func emptyNamesGetAFallback() async throws {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)

@@ -96,14 +96,118 @@ struct GitWorktreeTests {
       )
       defer { try? FileManager.default.removeItem(atPath: destination) }
 
-      #expect(throws: GitWorktree.Failure.self) {
-        try GitWorktree.add(
+      do {
+        _ = try GitWorktree.add(
           repositoryPath: repo.path,
           baseBranch: "",
           worktreeName: "clash"
         )
+        Issue.record("expected a path collision")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("already exists"))
+        #expect(error.message.contains("clash"))
       }
     }
+  }
+
+  @Test func addFailsWhenBranchAlreadyExists() throws {
+    try withTemporaryGitRepository { repo in
+      _ = try runGit(["-C", repo.path, "branch", "music"])
+      do {
+        _ = try GitWorktree.add(
+          repositoryPath: repo.path,
+          baseBranch: "",
+          worktreeName: "music"
+        )
+        Issue.record("expected a branch collision")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("music"))
+        #expect(error.message.contains("already exists"))
+      }
+    }
+  }
+
+  @Test func addFailsWhenWorktreeIsRegisteredButMissing() throws {
+    try withTemporaryGitRepository { repo in
+      let destination = try GitWorktree.add(
+        repositoryPath: repo.path,
+        baseBranch: "",
+        worktreeName: "music"
+      )
+      try FileManager.default.removeItem(atPath: destination)
+      defer {
+        _ = try? runGit(["-C", repo.path, "worktree", "prune"])
+        _ = try? runGit(["-C", repo.path, "branch", "-D", "music"])
+      }
+
+      do {
+        _ = try GitWorktree.add(
+          repositoryPath: repo.path,
+          baseBranch: "",
+          worktreeName: "music"
+        )
+        Issue.record("expected a leftover worktree / branch collision")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("music"))
+        #expect(
+          error.message.contains("already exists")
+            && (error.message.contains("registered") || error.message.contains("prune"))
+        )
+      }
+    }
+  }
+
+  @Test func preflightRejectsAFolderThatIsNotARepository() throws {
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mosaic-not-git-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    do {
+      try GitWorktree.preflight(repositoryPath: folder.path, worktreeName: "music")
+      Issue.record("expected a non-repo failure")
+    } catch let error as GitWorktree.Failure {
+      #expect(error.message.contains("not a git repository"))
+    }
+  }
+
+  @Test func parseWorktreeListReadsPrunableEntries() {
+    let parsed = GitWorktree.parseWorktreeList(
+      """
+      worktree /tmp/repo
+      HEAD abcdef
+      branch refs/heads/main
+
+      worktree /tmp/repo-music
+      HEAD 123456
+      branch refs/heads/music
+      prunable gitdir file points to non-existent location
+      """
+    )
+    #expect(parsed.count == 2)
+    #expect(parsed[0].branch == "main")
+    #expect(parsed[0].isPrunable == false)
+    #expect(parsed[1].branch == "music")
+    #expect(parsed[1].isPrunable)
+  }
+
+  @Test func canonicalPathMatchesVarAndPrivateVarWhenMissing() {
+    let tmp = FileManager.default.temporaryDirectory.path
+    let dest = (tmp as NSString).appendingPathComponent("repo-music")
+    let privateDest =
+      dest.hasPrefix("/var/") ? "/private" + dest : dest
+    #expect(GitWorktree.canonicalPath(dest) == GitWorktree.canonicalPath(privateDest))
+  }
+
+  @Test func displayGitErrorDropsProgressAndFatalPrefix() {
+    #expect(
+      GitWorktree.displayGitError(
+        """
+        Preparing worktree (new branch 'music')
+        fatal: a branch named 'music' already exists
+        """
+      ) == "a branch named 'music' already exists"
+    )
   }
 
   // MARK: - Helpers

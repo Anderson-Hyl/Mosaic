@@ -305,6 +305,10 @@ public struct AppFeature {
     public var windowPicker: WindowPickerTarget?
     /// Non-nil while the URL sheet is up. Same `nodeID` rule as the picker.
     public var webAddressSheet: WebAddressTarget?
+    /// Non-nil while the Worktree… sheet is up.
+    public var worktreeSheet: WorktreeSheetTarget?
+    /// Worktree create failure shown on the still-open tile sheet.
+    public var worktreeSheetError: String?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
     /// Worktree (or other) create failure shown on the still-open room sheet.
@@ -353,6 +357,8 @@ public struct AppFeature {
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       windowPicker: WindowPickerTarget? = nil,
       webAddressSheet: WebAddressTarget? = nil,
+      worktreeSheet: WorktreeSheetTarget? = nil,
+      worktreeSheetError: String? = nil,
       isRoomEditorPresented: Bool = false,
       roomEditorError: String? = nil,
       isPRReviewEditorPresented: Bool = false,
@@ -382,6 +388,8 @@ public struct AppFeature {
       self.workspaceDelete = workspaceDelete
       self.windowPicker = windowPicker
       self.webAddressSheet = webAddressSheet
+      self.worktreeSheet = worktreeSheet
+      self.worktreeSheetError = worktreeSheetError
       self.isRoomEditorPresented = isRoomEditorPresented
       self.roomEditorError = roomEditorError
       self.isPRReviewEditorPresented = isPRReviewEditorPresented
@@ -550,6 +558,14 @@ public struct AppFeature {
     /// A browser page (or several) dropped on the canvas. One undo step.
     case pagesDropped(addresses: [WebAddress], at: CanvasPoint)
     case webAddressSheetCancelled
+    /// Create-menu Worktree…: present the sheet before any tile exists.
+    case worktreeRequested(at: CanvasPoint)
+    case worktreeSheetSubmitted(WorktreeDraft)
+    case worktreeSheetCancelled
+    /// Checkout exists; open the worktree cluster and dismiss.
+    case worktreeReady(path: String, name: String, at: CanvasPoint, agent: AgentTool?)
+    case worktreeFailed(String)
+    case worktreeErrorConsumed
     /// "Disconnect" in a window-stream tile's settings menu: forget the window
     /// and go back to offering the picker.
     case windowStreamUnbound(CanvasNodeID)
@@ -991,10 +1007,7 @@ public struct AppFeature {
                 )
               )
             } catch {
-              let message =
-                (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
-              await send(.roomEditorFailed(message))
+              await send(.roomEditorFailed(GitWorktree.Failure.message(from: error)))
             }
           }
         }
@@ -1271,10 +1284,7 @@ public struct AppFeature {
                 )
               )
             } catch {
-              let message =
-                (error as? LocalizedError)?.errorDescription
-                ?? error.localizedDescription
-              await send(.workspaceEditorFailed(message))
+              await send(.workspaceEditorFailed(GitWorktree.Failure.message(from: error)))
             }
           }
         }
@@ -1446,6 +1456,65 @@ public struct AppFeature {
 
       case .webAddressSheetCancelled:
         state.webAddressSheet = nil
+        return .none
+
+      case let .worktreeRequested(at):
+        guard state.roomID != nil else { return .none }
+        state.worktreeSheet = WorktreeSheetTarget(
+          placement: at,
+          defaultDirectory: state.roomDirectory ?? state.activeWorkspaceDirectory
+        )
+        state.worktreeSheetError = nil
+        return .none
+
+      case .worktreeSheetCancelled:
+        state.worktreeSheet = nil
+        state.worktreeSheetError = nil
+        return .none
+
+      case let .worktreeSheetSubmitted(draft):
+        guard let target = state.worktreeSheet else { return .none }
+        state.worktreeSheetError = nil
+        let placement = target.placement
+        return .run { send in
+          do {
+            let path = try GitWorktree.add(
+              repositoryPath: draft.repositoryPath,
+              baseBranch: draft.baseBranch,
+              worktreeName: draft.worktreeName
+            )
+            let name = GitWorktree.sanitizeName(draft.worktreeName)
+            await send(
+              .worktreeReady(
+                path: path,
+                name: name.isEmpty ? "Worktree" : name,
+                at: placement,
+                agent: draft.agent
+              )
+            )
+          } catch {
+            await send(.worktreeFailed(GitWorktree.Failure.message(from: error)))
+          }
+        }
+
+      case let .worktreeReady(path, name, at, agent):
+        state.worktreeSheet = nil
+        state.worktreeSheetError = nil
+        guard state.roomID != nil else { return .none }
+        return installWorktreeCluster(
+          state: &state,
+          path: path,
+          name: name,
+          at: at,
+          agent: agent
+        )
+
+      case let .worktreeFailed(message):
+        state.worktreeSheetError = message
+        return .none
+
+      case .worktreeErrorConsumed:
+        state.worktreeSheetError = nil
         return .none
 
       case let .createBoundSurface(id, surface, at, workspaceID, title):
@@ -2284,6 +2353,90 @@ public struct AppFeature {
       }
     )
     return .concatenate(effects)
+  }
+
+  /// Places a workspace on the new checkout with Files, Git, and a shell.
+  ///
+  /// Not undoable: creating a workspace is a sheet-side edit, same as New
+  /// Workspace. `persistCanvas` cannot drop a workspace row that later
+  /// disappears from state.
+  private func installWorktreeCluster(
+    state: inout State,
+    path: String,
+    name: String,
+    at: CanvasPoint,
+    agent: AgentTool?
+  ) -> Effect<Action> {
+    @Dependency(\.uuid) var uuid
+    let occupied =
+      state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+    let cluster = WorktreeCluster.plan(near: at, avoiding: occupied)
+    let region = CanvasWorkspaceRegion(
+      id: uuid(),
+      name: name,
+      directoryPath: path,
+      frame: cluster.workspaceFrame
+    )
+    state.canvas.workspaces.append(region)
+    state.activeWorkspaceID = region.id
+    state.activeWorkspaceDirectory = path
+
+    let filesID = CanvasNodeID(rawValue: uuid())
+    let gitID = CanvasNodeID(rawValue: uuid())
+    let shellID = CanvasNodeID(rawValue: uuid())
+    state.canvas.nodes.append(
+      CanvasNode(
+        id: filesID,
+        kind: .files,
+        title: name,
+        frame: cluster.filesFrame,
+        content: FilesTileConfiguration(rootPath: path).contentValue
+      )
+    )
+    state.canvas.nodes.append(
+      CanvasNode(
+        id: gitID,
+        kind: .git,
+        title: name,
+        frame: cluster.gitFrame,
+        content: GitTileConfiguration(rootPath: path).contentValue
+      )
+    )
+    if let agent {
+      state.canvas.nodes.append(
+        CanvasNode(
+          id: shellID,
+          kind: .agent,
+          title: agent.title,
+          frame: cluster.shellFrame,
+          content: agent.rawValue
+        )
+      )
+    } else {
+      state.canvas.nodes.append(
+        CanvasNode(
+          id: shellID,
+          kind: .terminal,
+          title: defaultTitle(for: .terminal),
+          frame: cluster.shellFrame
+        )
+      )
+    }
+    state.canvas.selection = [filesID, gitID, shellID]
+    state.canvas.focusedNodeID = shellID
+
+    return .concatenate(
+      persistCanvasEffect(state: state),
+      .send(.canvas(.focusRegion(region, fit: true))),
+      .run { send in
+        let outline = await withErrorReporting {
+          try await RoomStore.loadOutline()
+        }
+        if let outline {
+          await send(.outlineLoaded(outline))
+        }
+      }
+    )
   }
 
   /// Inserts a room bound to `directoryPath`. User-created rooms stay free of a
