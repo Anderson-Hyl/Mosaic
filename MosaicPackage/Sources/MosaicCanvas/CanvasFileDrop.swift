@@ -2,6 +2,14 @@ import AppKit
 import MosaicCore
 import UniformTypeIdentifiers
 
+/// What a canvas drop resolved to. Files beat pages; pages beat a preview
+/// image that hitchhiked on the same pasteboard.
+public enum ClassifiedDrop: Equatable, Sendable {
+  case files([DroppedFile])
+  case pages([WebAddress])
+  case images([DroppedFile])
+}
+
 /// Turns a dragging pasteboard into tiles the canvas can place.
 ///
 /// Files stay where they are and the tile references them. Only raw data —
@@ -26,15 +34,40 @@ public enum CanvasFileDrop {
   }()
 
   public static func canRead(_ pasteboard: NSPasteboard) -> Bool {
-    !droppableURLs(in: pasteboard).isEmpty
-      || pasteboard.data(forType: gif) != nil
-      || NSImage(pasteboard: pasteboard) != nil
-      || !pages(from: pasteboard).isEmpty
+    classify(pasteboard) != nil
+  }
+
+  /// What a drop becomes, in product order: real files, then http(s) pages,
+  /// then raw image data. A browser URL drag almost always carries a favicon
+  /// or drag preview; that image must not steal the page.
+  public static func classify(_ pasteboard: NSPasteboard) -> ClassifiedDrop? {
+    let files = fileURLs(from: pasteboard)
+    if !files.isEmpty { return .files(files) }
+    let pages = pages(from: pasteboard)
+    if !pages.isEmpty { return .pages(pages) }
+    let images = inlineImages(from: pasteboard)
+    if !images.isEmpty { return .images(images) }
+    return nil
   }
 
   public static func files(from pasteboard: NSPasteboard) -> [DroppedFile] {
-    let files = droppableURLs(in: pasteboard).compactMap(dropped(fromFile:))
-    guard files.isEmpty else { return files }
+    switch classify(pasteboard) {
+    case let .files(files), let .images(files):
+      return files
+    case .pages, nil:
+      return []
+    }
+  }
+
+  /// File URLs the canvas can place — folders, images, code. Preview bitmaps
+  /// and webloc bookmarks are not files.
+  public static func fileURLs(from pasteboard: NSPasteboard) -> [DroppedFile] {
+    droppableURLs(in: pasteboard).compactMap(dropped(fromFile:))
+  }
+
+  /// A GIF or a still dragged out of another app, which has nowhere to live
+  /// until Mosaic writes it down.
+  public static func inlineImages(from pasteboard: NSPasteboard) -> [DroppedFile] {
     // A GIF is written through byte for byte: re-encoding it as a still would
     // throw away the animation, which is the reason it was dropped in.
     if let data = pasteboard.data(forType: gif),
@@ -50,9 +83,9 @@ public enum CanvasFileDrop {
     return [.image(path: path, title: "Image", pixelSize: pixelSize(of: image))]
   }
 
-  /// http(s) pages dragged from a browser or as text. File URLs stay files;
-  /// a bare host without a scheme is not a drop — the create sheet assumes
-  /// https, a drag must already look like a page.
+  /// http(s) pages dragged from a browser or as text. File URLs stay files
+  /// unless they are a `.webloc`; a bare host without a scheme is not a drop
+  /// — the create sheet assumes https, a drag must already look like a page.
   public static func pages(from pasteboard: NSPasteboard) -> [WebAddress] {
     var seen: Set<String> = []
     var pages: [WebAddress] = []
@@ -65,7 +98,13 @@ public enum CanvasFileDrop {
     }
 
     let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [:])
-    for case let url as URL in objects ?? [] where !url.isFileURL {
+    for case let url as URL in objects ?? [] {
+      if url.isFileURL {
+        if let address = address(fromWebloc: url) {
+          consider(address.contentValue)
+        }
+        continue
+      }
       consider(url.absoluteString)
     }
     if let string = pasteboard.string(forType: .URL) {
@@ -90,6 +129,17 @@ public enum CanvasFileDrop {
     let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
     let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: options)
     return ((objects as? [URL]) ?? []).filter { kind(of: $0) != nil }
+  }
+
+  /// A Finder / browser `.webloc` is a page, not a file tile.
+  static func address(fromWebloc url: URL) -> WebAddress? {
+    guard url.pathExtension.lowercased() == "webloc" else { return nil }
+    guard let data = try? Data(contentsOf: url),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        as? [String: Any],
+      let raw = plist["URL"] as? String
+    else { return nil }
+    return WebAddress(raw)
   }
 
   /// What a file becomes. Directories first — they have no useful UTType from

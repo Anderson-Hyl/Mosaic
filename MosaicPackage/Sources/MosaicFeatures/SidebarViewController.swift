@@ -219,6 +219,7 @@ public final class SidebarViewController: NSViewController {
           systemImage: "folder",
           // The tree stops here: tiles are counted, not listed.
           badge: workspace.tileCount,
+          tint: workspace.accent.rgba,
           kind: .leaf
         )
       }

@@ -62,6 +62,33 @@ struct SidebarTests {
     #expect(workspace.kind == .leaf)
     #expect(workspace.badge == 7, "tile count rides on the workspace row")
     #expect(workspace.children.isEmpty, "tiles are never listed")
+    #expect(
+      workspace.tint == WorkspaceAccent.standard.rgba,
+      "the folder glyph uses the workspace accent"
+    )
+  }
+
+  @Test
+  func aWorkspaceRowUsesItsAccentOnTheFolderGlyph() {
+    let roomID = UUID(40)
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(
+        id: roomID,
+        name: "Main Room",
+        workspaces: [
+          WorkspaceOutline(
+            id: UUID(41),
+            roomID: roomID,
+            name: "Orange",
+            tileCount: 1,
+            accent: .orange
+          )
+        ]
+      )
+    ])
+    let workspace = try! #require(rows.first?.children.first)
+    #expect(workspace.systemImage == "folder")
+    #expect(workspace.tint == WorkspaceAccent.orange.rgba)
   }
 
   /// Tiles outside every workspace get one row each after the workspaces, so

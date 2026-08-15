@@ -116,6 +116,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onBindSurfaceRequested: ((CanvasNodeKind, CanvasPoint) -> Void)?
   /// A page dragged onto the canvas — bind it as a web tile.
   public var onPagesDropped: (([WebAddress], CanvasPoint) -> Void)?
+  /// Create-menu Worktree…: the sheet lives above this controller.
+  public var onCreateWorktree: ((CanvasPoint) -> Void)?
   /// Short status for the root toast (e.g. "Copied").
   public var onStatusMessage: ((String) -> Void)?
   /// The region's close button — deletion is confirmed above this controller.
@@ -680,6 +682,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.onCreateWorkspace?(nil)
           return
         }
+        if id == Self.worktreeItemID {
+          self.onCreateWorktree?(worldPoint)
+          return
+        }
         if id == Self.fitWorkspaceItemID {
           if let regionID = self.contextRegionID,
             let region = self.store.workspaces.first(where: { $0.id == regionID })
@@ -810,6 +816,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: CanvasNodeKind.git.rawValue,
           title: "Git",
           systemImage: "arrow.triangle.branch"
+        )
+      )
+    )
+    entries.append(
+      .item(
+        MosaicContextMenuItem(
+          id: Self.worktreeItemID,
+          title: "Worktree…",
+          systemImage: "plus.rectangle.on.folder"
         )
       )
     )
@@ -1667,6 +1682,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   static let newWorkspaceItemID = "mosaic.new-workspace"
+  static let worktreeItemID = "mosaic.worktree"
   static let fitWorkspaceItemID = "mosaic.fit-workspace"
   static let renameWorkspaceItemID = "mosaic.rename-workspace"
   static let layoutMenuID = "mosaic.layout"

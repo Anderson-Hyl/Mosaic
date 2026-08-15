@@ -208,6 +208,49 @@ struct ImageDropTests {
     board.setString("https://example.com", forType: .string)
     #expect(!CanvasFileDrop.files(from: board).isEmpty)
     #expect(!CanvasFileDrop.pages(from: board).isEmpty)
+    guard case .files = CanvasFileDrop.classify(board) else {
+      Issue.record("a real file still wins when a URL is also on the pasteboard")
+      return
+    }
+  }
+
+  /// Safari / Chrome put a favicon or drag preview next to `public.url`.
+  /// That bitmap is not the drop — the page is.
+  @Test func aPageDropBeatsAPasteboardPreviewImage() throws {
+    let preview = try writePNG(width: 32, height: 32, named: "favicon")
+    defer { try? FileManager.default.removeItem(at: preview) }
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    board.setString("https://example.com/docs", forType: .URL)
+    board.setData(try Data(contentsOf: preview), forType: .png)
+    #expect(!CanvasFileDrop.pages(from: board).isEmpty)
+    #expect(CanvasFileDrop.fileURLs(from: board).isEmpty)
+    guard case let .pages(pages) = CanvasFileDrop.classify(board) else {
+      Issue.record("a URL with a preview image must still land as a web tile")
+      return
+    }
+    #expect(pages.first?.contentValue == "https://example.com/docs")
+    #expect(CanvasFileDrop.files(from: board).isEmpty)
+  }
+
+  @Test func aWeblocFileBecomesAPage() throws {
+    let webloc = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mosaic-drop-\(UUID().uuidString).webloc")
+    let plist: [String: String] = ["URL": "https://example.com/from-webloc"]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try data.write(to: webloc)
+    defer { try? FileManager.default.removeItem(at: webloc) }
+
+    let board = NSPasteboard(name: NSPasteboard.Name("mosaic.test.\(UUID().uuidString)"))
+    board.clearContents()
+    board.writeObjects([webloc as NSURL])
+    let pages = CanvasFileDrop.pages(from: board)
+    #expect(pages.count == 1)
+    #expect(pages.first?.contentValue == "https://example.com/from-webloc")
+    guard case .pages = CanvasFileDrop.classify(board) else {
+      Issue.record("a webloc is a page, not a file tile")
+      return
+    }
   }
 
   /// The drop lands where the pointer was, in world coordinates — not at the

@@ -182,6 +182,8 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     newFolderButton.onActivate = { [weak self] in self?.createFolder() }
 
     worktreeNotice.font = .systemFont(ofSize: 12, weight: .regular)
+    worktreeNotice.maximumNumberOfLines = 0
+    worktreeNotice.preferredMaxLayoutWidth = 480
     worktreeNotice.translatesAutoresizingMaskIntoConstraints = false
     contentView.addSubview(worktreeNotice)
 
@@ -347,6 +349,7 @@ public final class RoomEditorViewController: MosaicSheetViewController {
   /// Worktree: repository folder + non-empty worktree name; Create stays off
   /// while a git invocation is in flight.
   private func refreshConfirmState() {
+    confirmButton?.title = isSubmitting ? "Creating…" : "Create"
     if isSubmitting {
       confirmButton?.isEnabled = false
       return
@@ -384,6 +387,8 @@ public final class RoomEditorViewController: MosaicSheetViewController {
     worktreeNoticeIsError = true
     worktreeNotice.stringValue = message
     worktreeNotice.textColor = theme.colors.danger
+    worktreeNotice.invalidateIntrinsicContentSize()
+    view.needsLayout = true
   }
 
   /// Surfaces a failure from the feature layer when create did not dismiss the sheet.
@@ -449,6 +454,16 @@ public final class RoomEditorViewController: MosaicSheetViewController {
       let repo = gitFolderField.text.trimmingCharacters(in: .whitespacesAndNewlines)
       let worktreeName = worktreeNameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !repo.isEmpty, !GitWorktree.sanitizeName(worktreeName).isEmpty else { return }
+      do {
+        try GitWorktree.preflight(
+          repositoryPath: repo,
+          worktreeName: worktreeName,
+          baseBranch: selectedBaseBranch
+        )
+      } catch {
+        presentWorktreeError(GitWorktree.Failure.message(from: error))
+        return
+      }
       clearWorktreeError()
       isSubmitting = true
       refreshConfirmState()

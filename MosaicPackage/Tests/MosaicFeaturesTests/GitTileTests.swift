@@ -12,12 +12,22 @@ import Testing
 @MainActor
 struct GitTileTests {
   @Test
+  func aDroppedGitCheckoutPinsTheRoot() {
+    let file = DroppedFile(path: "/tmp/checkout", title: "checkout", kind: .git)
+    #expect(
+      CanvasFeature.droppedContent(for: file)
+        == GitTileConfiguration(rootPath: "/tmp/checkout").contentValue
+    )
+  }
+
+  @Test
   func theCreateMenuOffersAGitTile() {
     let ids = CanvasWorkspaceViewController.createMenuEntries(
       region: nil,
       isPresentingMaximize: false
     ).compactMap(\.item?.id)
     #expect(ids.contains(CanvasNodeKind.git.rawValue))
+    #expect(ids.contains(CanvasWorkspaceViewController.worktreeItemID))
   }
 
   @Test

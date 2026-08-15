@@ -689,7 +689,7 @@ public struct CanvasFeature {
             state.nodes = nodes
           }
           let frame = Self.placementFrame(
-            size: file.kind == .files ? defaultSize(for: .files) : file.tileSize(),
+            size: file.kind == .image ? file.tileSize() : defaultSize(for: file.kind),
             center: center,
             nodes: state.nodes,
             workspaces: state.workspaces,
@@ -704,11 +704,9 @@ public struct CanvasFeature {
               kind: file.kind,
               title: file.title,
               frame: frame,
-              // A dropped folder browses itself wherever the room points, so
-              // the tile pins the absolute path rather than referencing it.
-              content: file.kind == .files
-                ? FilesTileConfiguration(rootPath: file.path).contentValue
-                : file.path
+              // A dropped folder (or a worktree checkout) browses itself
+              // wherever the room points, so the tile pins the absolute path.
+              content: Self.droppedContent(for: file)
             )
           )
         }
@@ -885,6 +883,19 @@ struct OpenSpaceRelocation: Equatable {
 extension CanvasFeature {
   /// Gap between a tile and its clone, in world units.
   static let cloneGap: Double = 16
+
+  /// Durable `content` for a dropped file. Folders and worktree checkouts pin
+  /// their path; images and code tiles store the path as the body.
+  static func droppedContent(for file: DroppedFile) -> String {
+    switch file.kind {
+    case .files:
+      FilesTileConfiguration(rootPath: file.path).contentValue
+    case .git:
+      GitTileConfiguration(rootPath: file.path).contentValue
+    default:
+      file.path
+    }
+  }
 }
 
 /// Shared with the agent surface, so an agent-made tile is named and sized

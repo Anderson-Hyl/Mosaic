@@ -22,6 +22,7 @@ public final class MosaicRootViewController: NSViewController {
   private var roomSettingsEditor: RoomSettingsViewController?
   private var windowPicker: WindowPickerViewController?
   private var webAddressSheet: WebAddressSheetViewController?
+  private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
   private var wallpaperSheet: WallpaperSheetViewController?
   private var launchingView: NSView?
@@ -357,6 +358,8 @@ public final class MosaicRootViewController: NSViewController {
       store.tileRename == nil,
       store.workspaceDelete == nil,
       store.windowPicker == nil,
+      store.webAddressSheet == nil,
+      store.worktreeSheet == nil,
       store.roomSettings == nil,
       store.roomClose == nil,
       !store.isRoomEditorPresented,
@@ -581,6 +584,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onPagesDropped = { [weak self] addresses, point in
       self?.store.send(.pagesDropped(addresses: addresses, at: point))
     }
+    canvas.onCreateWorktree = { [weak self] point in
+      self?.store.send(.worktreeRequested(at: point))
+    }
     canvas.onRoomSettings = { [weak self] in
       guard let self, let roomID = self.store.roomID else { return }
       self.store.send(.roomSettingsTapped(roomID: roomID))
@@ -640,6 +646,14 @@ public final class MosaicRootViewController: NSViewController {
   /// Presents sheets as child controllers covering the split, so they dim the
   /// whole window rather than sliding out of the title bar.
   private func presentWorkspaceEditorIfNeeded() {
+    // Opening a sheet takes the "create controller" branch and never reads
+    // the error field. Touch them every pass so Perception re-runs when git
+    // fails — otherwise Create stays disabled and the form looks dead.
+    _ = store.workspaceEditorError
+    _ = store.worktreeSheetError
+    _ = store.roomEditorError
+    _ = store.prReviewEditorError
+
     if let target = store.workspaceEditor, workspaceEditor == nil {
       let editor = WorkspaceEditorViewController(
         theme: MosaicTheme(tint: store.tint),
@@ -808,6 +822,29 @@ public final class MosaicRootViewController: NSViewController {
     } else if store.webAddressSheet == nil, let sheet = webAddressSheet {
       dismiss(sheet: sheet)
       webAddressSheet = nil
+    }
+
+    if let target = store.worktreeSheet, worktreeSheet == nil {
+      let sheet = WorktreeSheetViewController(
+        theme: MosaicTheme(tint: store.tint),
+        defaultDirectory: target.defaultDirectory,
+        onSubmit: { [weak self] draft in
+          self?.store.send(.worktreeSheetSubmitted(draft))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.worktreeSheetCancelled)
+        }
+      )
+      install(sheet: sheet)
+      worktreeSheet = sheet
+    } else if store.worktreeSheet != nil, let sheet = worktreeSheet {
+      if let message = store.worktreeSheetError {
+        sheet.presentWorktreeError(message)
+        store.send(.worktreeErrorConsumed)
+      }
+    } else if store.worktreeSheet == nil, let sheet = worktreeSheet {
+      dismiss(sheet: sheet)
+      worktreeSheet = nil
     }
 
     if let target = store.roomSettings, roomSettingsEditor == nil {
@@ -1035,6 +1072,7 @@ public final class MosaicRootViewController: NSViewController {
       workspaceDeleteConfirm,
       windowPicker,
       webAddressSheet,
+      worktreeSheet,
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,

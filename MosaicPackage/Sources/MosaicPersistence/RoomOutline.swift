@@ -11,19 +11,23 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
   public var name: String
   public var directoryPath: String?
   public var tileCount: Int
+  /// Title-strip color — the sidebar folder glyph uses the same swatch.
+  public var accent: WorkspaceAccent
 
   public init(
     id: UUID,
     roomID: UUID,
     name: String,
     directoryPath: String? = nil,
-    tileCount: Int
+    tileCount: Int,
+    accent: WorkspaceAccent = .standard
   ) {
     self.id = id
     self.roomID = roomID
     self.name = name
     self.directoryPath = directoryPath
     self.tileCount = tileCount
+    self.accent = accent
   }
 }
 
@@ -624,7 +628,8 @@ extension RoomStore {
                 roomID: room.id,
                 name: workspace.name,
                 directoryPath: workspace.directoryPath,
-                tileCount: counts[workspace.id] ?? 0
+                tileCount: counts[workspace.id] ?? 0,
+                accent: workspace.accent
               )
             },
           freeTiles: freeTiles[room.id] ?? []
