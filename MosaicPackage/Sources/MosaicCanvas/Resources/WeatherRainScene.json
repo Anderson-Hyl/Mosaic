@@ -1,0 +1,61 @@
+{
+  "background": {
+    "top": { "red": 0.36, "green": 0.44, "blue": 0.55, "alpha": 1.0 },
+    "bottom": { "red": 0.62, "green": 0.67, "blue": 0.73, "alpha": 1.0 },
+    "vignetteIntensity": 0.18
+  },
+  "randomSeed": 1597463007,
+  "emitters": [
+    {
+      "region": { "x": -0.08, "y": -0.24, "width": 1.16, "height": 0.30 },
+      "cell": {
+        "name": "far",
+        "densityPerTenThousandPoints": 4.0,
+        "minimumCount": 80,
+        "maximumCount": 520,
+        "lifetime": { "minimum": 2.4, "maximum": 3.8 },
+        "speed": { "minimum": 240.0, "maximum": 330.0 },
+        "wind": { "minimum": 24.0, "maximum": 38.0 },
+        "width": { "minimum": 0.55, "maximum": 1.05 },
+        "length": { "minimum": 12.0, "maximum": 23.0 },
+        "opacity": { "minimum": 0.18, "maximum": 0.36 },
+        "color": { "red": 0.70, "green": 0.79, "blue": 0.91, "alpha": 1.0 },
+        "randomSeed": 11259375
+      }
+    },
+    {
+      "region": { "x": -0.10, "y": -0.26, "width": 1.20, "height": 0.32 },
+      "cell": {
+        "name": "middle",
+        "densityPerTenThousandPoints": 2.8,
+        "minimumCount": 50,
+        "maximumCount": 320,
+        "lifetime": { "minimum": 1.7, "maximum": 2.7 },
+        "speed": { "minimum": 380.0, "maximum": 520.0 },
+        "wind": { "minimum": 48.0, "maximum": 72.0 },
+        "width": { "minimum": 0.85, "maximum": 1.55 },
+        "length": { "minimum": 22.0, "maximum": 40.0 },
+        "opacity": { "minimum": 0.32, "maximum": 0.62 },
+        "color": { "red": 0.76, "green": 0.84, "blue": 0.96, "alpha": 1.0 },
+        "randomSeed": 12648430
+      }
+    },
+    {
+      "region": { "x": -0.14, "y": -0.30, "width": 1.28, "height": 0.36 },
+      "cell": {
+        "name": "near",
+        "densityPerTenThousandPoints": 1.1,
+        "minimumCount": 20,
+        "maximumCount": 160,
+        "lifetime": { "minimum": 1.1, "maximum": 1.8 },
+        "speed": { "minimum": 650.0, "maximum": 900.0 },
+        "wind": { "minimum": 86.0, "maximum": 128.0 },
+        "width": { "minimum": 1.25, "maximum": 2.20 },
+        "length": { "minimum": 38.0, "maximum": 72.0 },
+        "opacity": { "minimum": 0.48, "maximum": 0.82 },
+        "color": { "red": 0.82, "green": 0.89, "blue": 1.00, "alpha": 1.0 },
+        "randomSeed": 195948557
+      }
+    }
+  ]
+}

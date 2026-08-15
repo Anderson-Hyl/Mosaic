@@ -845,13 +845,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
             ),
             .item(
               MosaicContextMenuItem(
-                id: CanvasNodeKind.fire.rawValue,
-                title: "Fire",
-                systemImage: "flame"
-              )
-            ),
-            .item(
-              MosaicContextMenuItem(
                 id: CanvasNodeKind.noise.rawValue,
                 title: "White Noise",
                 systemImage: "waveform"

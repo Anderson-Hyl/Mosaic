@@ -1,29 +1,22 @@
 import AppKit
-import QuartzCore
+import MosaicCore
 
 @MainActor
 public final class ParticleHostView: NSView {
-  public enum Effect: Equatable, Sendable {
-    case rain
-    case fire
-  }
+  public var isAnimating: Bool { rainView.isAnimating }
 
-  public private(set) var isAnimating = false
-
-  private var effect: Effect
   private var wantsAnimation = true
-  private let rainView = WeatherRainView()
-  private let emitter = CAEmitterLayer()
-  private var lastSize: CGSize = .zero
+  private var renderTier: NodeRenderTier = .live
+  private var seed: UInt64
+  private let rainView: WeatherRainView
 
-  public init(effect: Effect) {
-    self.effect = effect
+  public init(seed: UInt64 = 0x4D6F_7361_6963_5261) {
+    self.seed = seed
+    self.rainView = WeatherRainView(seed: seed)
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.cgColor
+    layer?.backgroundColor = WeatherAtmosphere.look(for: .standard).horizon.nsColor.cgColor
     layer?.masksToBounds = true
-    emitter.masksToBounds = true
-    layer?.addSublayer(emitter)
     rainView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(rainView)
     NSLayoutConstraint.activate([
@@ -32,7 +25,6 @@ public final class ParticleHostView: NSView {
       rainView.topAnchor.constraint(equalTo: topAnchor),
       rainView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
-    applyVisibility()
   }
 
   @available(*, unavailable)
@@ -40,26 +32,44 @@ public final class ParticleHostView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  public func setEffect(_ effect: Effect) {
-    guard self.effect != effect else { return }
-    self.effect = effect
-    lastSize = .zero
-    layoutEmitter()
-  }
-
   public func setAnimating(_ animating: Bool) {
     wantsAnimation = animating
     refresh()
   }
 
-  public override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
+  func setRenderTier(_ tier: NodeRenderTier) {
+    renderTier = tier
+    rainView.setRenderTier(tier)
     refresh()
   }
 
-  public override func layout() {
-    super.layout()
-    layoutEmitter()
+  func setSeed(_ seed: UInt64) {
+    guard self.seed != seed else { return }
+    self.seed = seed
+    rainView.setSeed(seed)
+  }
+
+  func setWeather(_ weather: RainTileConfiguration) {
+    rainView.setWeather(weather)
+  }
+
+  func setIntensity(_ intensity: RainIntensity) {
+    rainView.setIntensity(intensity)
+  }
+
+  func setReduceMotionForTesting(_ reduceMotion: Bool?) {
+    rainView.setReduceMotionForTesting(reduceMotion)
+    refresh()
+  }
+
+  var preferredRainFramesPerSecond: Int { rainView.preferredRainFramesPerSecond }
+  var renderedRainParticleCount: Int { rainView.renderedParticleCount }
+  var rainIntensity: RainIntensity { rainView.rainIntensity }
+  var thunderstorm: Bool { rainView.thunderstorm }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refresh()
   }
 
   public override var isFlipped: Bool { true }
@@ -67,110 +77,11 @@ public final class ParticleHostView: NSView {
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   private func refresh() {
-    let shouldRun = wantsAnimation && window != nil && !isHiddenOrHasHiddenAncestor
-    isAnimating = shouldRun
-    rainView.setAnimating(shouldRun && effect == .rain)
-    if effect == .fire, shouldRun {
-      layoutEmitter()
-    } else {
-      emitter.birthRate = 0
-    }
-  }
-
-  private func layoutEmitter() {
-    let size = bounds.size
-    guard size.width > 1, size.height > 1 else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    emitter.frame = bounds
-    applyVisibility()
-    if effect == .fire, size != lastSize || emitter.emitterCells == nil {
-      lastSize = size
-      applyEffect(in: size)
-    }
-    emitter.birthRate = (effect == .fire && isAnimating) ? 1 : 0
-    CATransaction.commit()
-  }
-
-  private func applyVisibility() {
-    rainView.isHidden = effect != .rain
-    emitter.isHidden = effect != .fire
-  }
-
-  private func applyEffect(in size: CGSize) {
-    switch effect {
-    case .rain:
-      break
-    case .fire:
-      emitter.emitterShape = .line
-      emitter.emitterMode = .outline
-      emitter.emitterPosition = CGPoint(x: size.width / 2, y: size.height - 4)
-      emitter.emitterSize = CGSize(width: size.width * 0.45, height: 1)
-      emitter.emitterCells = [fireCell(), emberCell()]
-    }
-  }
-
-  private func fireCell() -> CAEmitterCell {
-    let cell = CAEmitterCell()
-    cell.contents = ParticleImages.softDot
-    cell.birthRate = 90
-    cell.lifetime = 1.1
-    cell.lifetimeRange = 0.35
-    cell.velocity = 70
-    cell.velocityRange = 30
-    cell.yAcceleration = -90
-    cell.xAcceleration = 8
-    cell.emissionLongitude = -.pi / 2
-    cell.emissionRange = 0.28
-    cell.scale = 0.55
-    cell.scaleRange = 0.25
-    cell.scaleSpeed = -0.35
-    cell.alphaSpeed = -0.7
-    cell.color = NSColor(srgbRed: 1, green: 0.45, blue: 0.08, alpha: 0.85).cgColor
-    cell.redRange = 0.15
-    cell.greenRange = 0.2
-    return cell
-  }
-
-  private func emberCell() -> CAEmitterCell {
-    let cell = CAEmitterCell()
-    cell.contents = ParticleImages.softDot
-    cell.birthRate = 14
-    cell.lifetime = 1.6
-    cell.lifetimeRange = 0.4
-    cell.velocity = 110
-    cell.velocityRange = 40
-    cell.yAcceleration = -40
-    cell.emissionLongitude = -.pi / 2
-    cell.emissionRange = 0.5
-    cell.scale = 0.12
-    cell.scaleRange = 0.06
-    cell.alphaSpeed = -0.4
-    cell.color = NSColor(srgbRed: 1, green: 0.82, blue: 0.35, alpha: 0.7).cgColor
-    return cell
-  }
-}
-
-private enum ParticleImages {
-  static let softDot: CGImage = makeSoftDot()
-
-
-  private static func makeSoftDot() -> CGImage {
-    let size = 32
-    let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-      NSGradient(
-        colors: [
-          NSColor.white,
-          NSColor.white.withAlphaComponent(0),
-        ]
-      )?.draw(in: NSBezierPath(ovalIn: rect), relativeCenterPosition: .zero)
-      return true
-    }
-    return cgImage(from: image)
-  }
-
-  private static func cgImage(from image: NSImage) -> CGImage {
-    var rect = NSRect(origin: .zero, size: image.size)
-    return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)!
+    let shouldRun =
+      wantsAnimation
+      && renderTier != .thumbnail
+      && window != nil
+      && !isHiddenOrHasHiddenAncestor
+    rainView.setAnimating(shouldRun)
   }
 }

@@ -18,8 +18,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onNoteEndEditing: ((CanvasNodeID) -> Void)?
   /// A swatch on a sticky tile was clicked.
   public var onStickyColorChange: ((CanvasNodeID, StickyColor) -> Void)?
-  /// A files tile rewrote its configuration (selected a file). Content JSON,
-  /// on the same debounced path a note's typing takes.
+  /// A tile rewrote durable configuration that rides in `content` (files,
+  /// git, rain intensity). Same debounced persist path a note's typing takes.
   public var onFilesStateChange: ((CanvasNodeID, String) -> Void)?
   public var gitPlacementContext: ((CanvasNodeID) -> GitPlacementContext)?
   public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
@@ -156,8 +156,11 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onNodeSettingsRequested?(node.id)
       }
       return view
-    case .drops, .fire:
+    case .drops:
       let view = ParticleNodeView(node: node, tier: tier, theme: theme)
+      view.onWeatherChange = { [weak self] id, weather in
+        self?.onFilesStateChange?(id, weather.contentValue)
+      }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
       }

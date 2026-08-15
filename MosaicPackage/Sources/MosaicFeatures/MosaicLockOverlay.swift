@@ -31,13 +31,9 @@ public final class MosaicLockOverlay: NSView {
       rain.setAnimating(true)
       self.sceneView = rain
     case .rain:
-      let rain = ParticleHostView(effect: .rain)
+      let rain = ParticleHostView(seed: 0x4C6F_636B_5261_696E)
       rain.setAnimating(true)
       self.sceneView = rain
-    case .fire:
-      let fire = ParticleHostView(effect: .fire)
-      fire.setAnimating(true)
-      self.sceneView = fire
     }
     super.init(frame: frameRect)
     wantsLayer = true
