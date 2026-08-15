@@ -244,6 +244,28 @@ struct WorktreeTileTests {
   }
 
   @Test
+  func aWorktreeFailureWhenTheBaseIsMissingKeepsTheSheetOpen() async throws {
+    try await withTemporaryGitRepository { repo in
+      let store = await readyStore()
+      await store.send(.worktreeRequested(at: .zero))
+      await store.send(
+        .worktreeSheetSubmitted(
+          WorktreeDraft(
+            repositoryPath: repo.path,
+            baseBranch: "no-such-base",
+            worktreeName: "from-missing"
+          )
+        )
+      )
+      await store.receive(\.worktreeFailed)
+      #expect(store.state.worktreeSheet != nil)
+      let message = try #require(store.state.worktreeSheetError)
+      #expect(message.contains("no-such-base"))
+      await store.finish()
+    }
+  }
+
+  @Test
   func requestingWithoutARoomIsANoop() async {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off

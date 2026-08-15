@@ -5,6 +5,10 @@ import Foundation
 /// Layout: for repo `/path/to/foo` and name `feature`, the worktree is
 /// `/path/to/foo-feature` with a new branch of the same sanitized name,
 /// starting from the given base (or `HEAD` when base is empty).
+///
+/// Every failure — diagnosable up front or leftover from `git` — becomes a
+/// `Failure` with copy the create sheets can show. Create must never sit
+/// disabled with no message.
 public enum GitWorktree: Sendable {
   public struct Failure: Error, LocalizedError, Equatable, Sendable {
     public var message: String
@@ -12,7 +16,9 @@ public enum GitWorktree: Sendable {
     public var errorDescription: String? { message }
 
     public static func message(from error: Error) -> String {
-      (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+      let raw = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? "Git failed to create the worktree." : trimmed
     }
   }
 
@@ -21,6 +27,16 @@ public enum GitWorktree: Sendable {
     var branch: String?
     var isPrunable: Bool
   }
+
+  private struct Prepared: Sendable {
+    var root: String
+    var branch: String
+    var destination: String
+    var arguments: [String]
+  }
+
+  /// How long a single git invocation may block before we kill it.
+  static let processTimeout: TimeInterval = 30
 
   /// Resolves the repository root for any path inside a work tree.
   public static func repositoryRoot(at path: String) throws -> String {
@@ -38,10 +54,7 @@ public enum GitWorktree: Sendable {
     do {
       root = try runGit(arguments: ["-C", trimmed, "rev-parse", "--show-toplevel"])
     } catch let error as Failure {
-      if error.message.localizedCaseInsensitiveContains("not a git repository") {
-        throw Failure("That folder is not a git repository.")
-      }
-      throw error
+      throw Failure(interpretGitError(error.message))
     }
     // `rev-parse` may return a fully resolved path (`/private/var/...` on
     // macOS); standardize so sibling worktree paths match what git wrote.
@@ -61,17 +74,20 @@ public enum GitWorktree: Sendable {
     return parent.appendingPathComponent("\(repoName)-\(safe)", isDirectory: true).path
   }
 
-  /// Throws if this name cannot be cut as a new worktree — missing repo,
-  /// colliding path, leftover registration, or a branch that already exists.
-  /// The sheet calls this so Create can fail on the form instead of going silent.
-  public static func preflight(repositoryPath: String, worktreeName: String) throws {
-    let root = try repositoryRoot(at: repositoryPath)
-    let branch = sanitizeName(worktreeName)
-    guard !branch.isEmpty else {
-      throw Failure("Worktree name is required.")
-    }
-    let destination = try path(repositoryRoot: root, worktreeName: branch)
-    try diagnoseConflicts(repositoryRoot: root, branch: branch, destination: destination)
+  /// Throws if this cut cannot proceed: missing repo, no commits, bad name,
+  /// missing base, colliding path, leftover registration, existing branch,
+  /// or an unwritable parent. The sheets call this so Create fails on the
+  /// form instead of going silent.
+  public static func preflight(
+    repositoryPath: String,
+    worktreeName: String,
+    baseBranch: String = ""
+  ) throws {
+    _ = try prepare(
+      repositoryPath: repositoryPath,
+      baseBranch: baseBranch,
+      worktreeName: worktreeName
+    )
   }
 
   /// Runs `git worktree add -b <name> <path> [base]` and returns the new path.
@@ -80,21 +96,23 @@ public enum GitWorktree: Sendable {
     baseBranch: String,
     worktreeName: String
   ) throws -> String {
-    let root = try repositoryRoot(at: repositoryPath)
-    let branch = sanitizeName(worktreeName)
-    guard !branch.isEmpty else {
-      throw Failure("Worktree name is required.")
+    let prepared = try prepare(
+      repositoryPath: repositoryPath,
+      baseBranch: baseBranch,
+      worktreeName: worktreeName
+    )
+    do {
+      _ = try runGit(arguments: prepared.arguments)
+    } catch {
+      throw Failure(
+        interpretGitError(
+          Failure.message(from: error),
+          branch: prepared.branch,
+          destination: prepared.destination
+        )
+      )
     }
-    let destination = try path(repositoryRoot: root, worktreeName: branch)
-    try diagnoseConflicts(repositoryRoot: root, branch: branch, destination: destination)
-
-    var arguments = ["-C", root, "worktree", "add", "-b", branch, destination]
-    let base = normalizedBaseBranch(baseBranch)
-    if let base {
-      arguments.append(base)
-    }
-    _ = try runGit(arguments: arguments)
-    return destination
+    return prepared.destination
   }
 
   /// Empty / placeholder base → current HEAD (omit start-point).
@@ -159,6 +177,87 @@ public enum GitWorktree: Sendable {
       result = result.replacingOccurrences(of: "--", with: "-")
     }
     return result.trimmingCharacters(in: CharacterSet(charactersIn: "-/."))
+  }
+
+  // MARK: - Prepare
+
+  private static func prepare(
+    repositoryPath: String,
+    baseBranch: String,
+    worktreeName: String
+  ) throws -> Prepared {
+    let root = try repositoryRoot(at: repositoryPath)
+    let branch = sanitizeName(worktreeName)
+    guard !branch.isEmpty else {
+      throw Failure("Worktree name is required.")
+    }
+    try validateBranchName(branch)
+    try requireCommits(repositoryRoot: root)
+    let base = normalizedBaseBranch(baseBranch)
+    if let base {
+      try requireStartPoint(base, repositoryRoot: root)
+    }
+    let destination = try path(repositoryRoot: root, worktreeName: branch)
+    try diagnoseConflicts(repositoryRoot: root, branch: branch, destination: destination)
+    try requireWritableParent(of: destination)
+
+    var arguments = ["-C", root, "worktree", "add", "-b", branch, destination]
+    if let base {
+      arguments.append(base)
+    }
+    return Prepared(
+      root: root,
+      branch: branch,
+      destination: destination,
+      arguments: arguments
+    )
+  }
+
+  static func validateBranchName(_ name: String) throws {
+    do {
+      _ = try runGit(arguments: ["check-ref-format", "--branch", name])
+    } catch {
+      throw Failure("“\(name)” is not a valid git branch name.")
+    }
+  }
+
+  static func requireCommits(repositoryRoot: String) throws {
+    do {
+      _ = try runGit(arguments: [
+        "-C", repositoryRoot,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "HEAD",
+      ])
+    } catch {
+      throw Failure(
+        "This repository has no commits yet. Make an initial commit before cutting a worktree."
+      )
+    }
+  }
+
+  static func requireStartPoint(_ base: String, repositoryRoot: String) throws {
+    do {
+      _ = try runGit(arguments: [
+        "-C", repositoryRoot,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "\(base)^{commit}",
+      ])
+    } catch {
+      throw Failure("Base branch “\(base)” was not found.")
+    }
+  }
+
+  static func requireWritableParent(of destination: String) throws {
+    let parent = URL(fileURLWithPath: destination).deletingLastPathComponent().path
+    guard FileManager.default.isWritableFile(atPath: parent) else {
+      throw Failure(
+        "Cannot create a folder next to the repository:\n\(parent)\nThe directory is not writable."
+      )
+    }
   }
 
   // MARK: - Conflicts
@@ -310,6 +409,82 @@ public enum GitWorktree: Sendable {
     return text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text
   }
 
+  /// Map known git phrases to form copy; unknown failures still show the
+  /// cleaned git text so Create never fails silently.
+  static func interpretGitError(
+    _ raw: String,
+    branch: String? = nil,
+    destination: String? = nil
+  ) -> String {
+    let cleaned = displayGitError(raw)
+    let lower = cleaned.lowercased()
+    let quotedBranch = branch.map { "“\($0)”" }
+
+    if lower.contains("not a git repository") {
+      return "That folder is not a git repository."
+    }
+    if lower.contains("does not exist") && lower.contains("git folder") {
+      return cleaned
+    }
+    if (lower.contains("branch") && lower.contains("already exists"))
+      || lower.contains("a branch named")
+    {
+      let name = quotedBranch ?? "that name"
+      return "A branch named \(name) already exists. Pick a different worktree name."
+    }
+    if lower.contains("missing but already registered")
+      || (lower.contains("registered") && lower.contains("prune"))
+    {
+      let path = destination ?? "that path"
+      return """
+        “\(path)” is still registered as a worktree, but the folder is gone. \
+        Run git worktree prune, or pick another name.
+        """
+    }
+    if lower.contains("already checked out") {
+      let name = quotedBranch ?? "That branch"
+      return "\(name) is already checked out in another worktree. Pick a different name."
+    }
+    if lower.contains("already exists") {
+      if let destination {
+        return "Path already exists:\n\(destination)"
+      }
+      return cleaned
+    }
+    if lower.contains("invalid reference")
+      || lower.contains("not a valid object name")
+      || lower.contains("ambiguous argument")
+    {
+      return
+        "Git could not resolve the start point. The repository may have no commits, or the base branch is missing."
+    }
+    if lower.contains("not a valid branch name")
+      || lower.contains("not a valid refname")
+      || lower.contains("is not a valid branch")
+    {
+      let name = quotedBranch ?? "That name"
+      return "\(name) is not a valid git branch name."
+    }
+    if lower.contains("permission denied")
+      || lower.contains("operation not permitted")
+    {
+      return "Git was denied permission to create the worktree."
+    }
+    if lower.contains(".lock") || lower.contains("another git process") {
+      return "Git is busy (index lock). Wait a moment and try again."
+    }
+    if lower.contains("bare repository") {
+      return "Cannot cut a worktree from a bare repository."
+    }
+    if lower.contains("did not finish") || lower.contains("timed out") {
+      return "Git did not finish. Another git process may be holding a lock."
+    }
+    if cleaned.isEmpty {
+      return "Git failed to create the worktree."
+    }
+    return cleaned
+  }
+
   // MARK: - Process
 
   private static func runGit(arguments: [String]) throws -> String {
@@ -326,12 +501,22 @@ public enum GitWorktree: Sendable {
     environment["GIT_PAGER"] = "cat"
     process.environment = environment
 
+    let exit = ProcessExit()
+    process.terminationHandler = { _ in exit.signal() }
+
     do {
       try process.run()
     } catch {
       throw Failure("Could not run git: \(error.localizedDescription)")
     }
-    process.waitUntilExit()
+
+    if !exit.wait(timeout: processTimeout) {
+      if process.isRunning {
+        process.terminate()
+      }
+      _ = exit.wait(timeout: 1)
+      throw Failure("Git did not finish. Another git process may be holding a lock.")
+    }
 
     let outData = stdout.fileHandleForReading.readDataToEndOfFile()
     let errData = stderr.fileHandleForReading.readDataToEndOfFile()
@@ -347,5 +532,30 @@ public enum GitWorktree: Sendable {
       throw Failure(displayGitError(detail))
     }
     return out
+  }
+
+  /// `terminationHandler` runs on Foundation's process thread, so waiting
+  /// here cannot starve the cooperative pool the way `waitUntilExit` on
+  /// `DispatchQueue.global` can.
+  private final class ProcessExit: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var didExit = false
+
+    func signal() {
+      condition.lock()
+      didExit = true
+      condition.signal()
+      condition.unlock()
+    }
+
+    func wait(timeout: TimeInterval) -> Bool {
+      condition.lock()
+      defer { condition.unlock() }
+      let deadline = Date(timeIntervalSinceNow: timeout)
+      while !didExit {
+        if !condition.wait(until: deadline) { return false }
+      }
+      return true
+    }
   }
 }

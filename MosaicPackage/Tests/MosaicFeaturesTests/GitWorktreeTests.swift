@@ -164,10 +164,64 @@ struct GitWorktreeTests {
     defer { try? FileManager.default.removeItem(at: folder) }
 
     do {
-      try GitWorktree.preflight(repositoryPath: folder.path, worktreeName: "music")
+      try GitWorktree.preflight(repositoryPath: folder.path, worktreeName: "feature")
       Issue.record("expected a non-repo failure")
     } catch let error as GitWorktree.Failure {
       #expect(error.message.contains("not a git repository"))
+    }
+  }
+
+  @Test func preflightRejectsARepositoryWithNoCommits() throws {
+    try withEmptyGitRepository { repo in
+      do {
+        try GitWorktree.preflight(repositoryPath: repo.path, worktreeName: "feature")
+        Issue.record("expected an unborn-HEAD failure")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("no commits"))
+      }
+    }
+  }
+
+  @Test func preflightRejectsAMissingBaseBranch() throws {
+    try withTemporaryGitRepository { repo in
+      do {
+        try GitWorktree.preflight(
+          repositoryPath: repo.path,
+          worktreeName: "feature",
+          baseBranch: "definitely-missing"
+        )
+        Issue.record("expected a missing-base failure")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("definitely-missing"))
+        #expect(error.message.contains("not found"))
+      }
+    }
+  }
+
+  @Test func preflightRejectsAnInvalidBranchName() throws {
+    try withTemporaryGitRepository { repo in
+      do {
+        try GitWorktree.preflight(repositoryPath: repo.path, worktreeName: "HEAD")
+        Issue.record("expected an invalid-name failure")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("HEAD"))
+        #expect(error.message.contains("not a valid git branch name"))
+      }
+    }
+  }
+
+  @Test func addFailsWhenTheBaseBranchIsMissing() throws {
+    try withTemporaryGitRepository { repo in
+      do {
+        _ = try GitWorktree.add(
+          repositoryPath: repo.path,
+          baseBranch: "no-such-base",
+          worktreeName: "from-missing"
+        )
+        Issue.record("expected a missing-base failure")
+      } catch let error as GitWorktree.Failure {
+        #expect(error.message.contains("no-such-base"))
+      }
     }
   }
 
@@ -210,9 +264,65 @@ struct GitWorktreeTests {
     )
   }
 
+  @Test func interpretGitErrorMapsKnownFailuresAndKeepsUnknownText() {
+    #expect(
+      GitWorktree.interpretGitError(
+        "fatal: not a git repository (or any of the parent directories): .git"
+      ) == "That folder is not a git repository."
+    )
+    #expect(
+      GitWorktree.interpretGitError(
+        "Preparing worktree (new branch 'feature')\nfatal: a branch named 'feature' already exists",
+        branch: "feature"
+      ).contains("already exists")
+    )
+    #expect(
+      GitWorktree.interpretGitError(
+        "fatal: '/tmp/repo-feature' is a missing but already registered worktree;\nuse 'add -f' to override, or 'prune' or 'remove' to clear",
+        destination: "/tmp/repo-feature"
+      ).contains("prune")
+    )
+    #expect(
+      GitWorktree.interpretGitError(
+        "fatal: 'feature' is already checked out at '/tmp/other'",
+        branch: "feature"
+      ).contains("already checked out")
+    )
+    #expect(
+      GitWorktree.interpretGitError("fatal: invalid reference: HEAD")
+        .contains("start point")
+    )
+    #expect(
+      GitWorktree.interpretGitError("fatal: Unable to create '/tmp/repo/.git/index.lock'")
+        .contains("lock")
+    )
+    #expect(
+      GitWorktree.interpretGitError("fatal: Permission denied")
+        .contains("permission")
+    )
+    #expect(
+      GitWorktree.interpretGitError("something git has never said before")
+        == "something git has never said before"
+    )
+    #expect(
+      GitWorktree.interpretGitError("   ")
+        == "Git failed to create the worktree."
+    )
+    #expect(GitWorktree.Failure.message(from: GitWorktree.Failure("")) 
+      == "Git failed to create the worktree.")
+  }
+
   // MARK: - Helpers
 
   private func withTemporaryGitRepository(_ body: (URL) throws -> Void) throws {
+    try withGitRepository(commit: true, body)
+  }
+
+  private func withEmptyGitRepository(_ body: (URL) throws -> Void) throws {
+    try withGitRepository(commit: false, body)
+  }
+
+  private func withGitRepository(commit: Bool, _ body: (URL) throws -> Void) throws {
     let parent = FileManager.default.temporaryDirectory
       .appendingPathComponent("mosaic-worktree-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -223,11 +333,12 @@ struct GitWorktreeTests {
     _ = try runGit(["-C", repo.path, "init"])
     _ = try runGit(["-C", repo.path, "config", "user.email", "test@example.com"])
     _ = try runGit(["-C", repo.path, "config", "user.name", "Test"])
-    // Need a commit so worktree add -b has a base.
-    let readme = repo.appendingPathComponent("README")
-    try "hello\n".write(to: readme, atomically: true, encoding: .utf8)
-    _ = try runGit(["-C", repo.path, "add", "README"])
-    _ = try runGit(["-C", repo.path, "commit", "-m", "init"])
+    if commit {
+      let readme = repo.appendingPathComponent("README")
+      try "hello\n".write(to: readme, atomically: true, encoding: .utf8)
+      _ = try runGit(["-C", repo.path, "add", "README"])
+      _ = try runGit(["-C", repo.path, "commit", "-m", "init"])
+    }
 
     try body(repo)
   }

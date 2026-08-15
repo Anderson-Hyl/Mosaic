@@ -318,7 +318,11 @@ public final class WorktreeSheetViewController: MosaicSheetViewController {
     let worktreeName = worktreeNameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !repo.isEmpty, !GitWorktree.sanitizeName(worktreeName).isEmpty else { return }
     do {
-      try GitWorktree.preflight(repositoryPath: repo, worktreeName: worktreeName)
+      try GitWorktree.preflight(
+        repositoryPath: repo,
+        worktreeName: worktreeName,
+        baseBranch: selectedBaseBranch
+      )
     } catch {
       presentWorktreeError(GitWorktree.Failure.message(from: error))
       return

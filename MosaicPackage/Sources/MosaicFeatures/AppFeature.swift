@@ -995,11 +995,13 @@ public struct AppFeature {
               guard let repo, !repo.isEmpty else {
                 throw GitWorktree.Failure("Choose a git repository folder.")
               }
-              let path = try GitWorktree.add(
-                repositoryPath: repo,
-                baseBranch: baseBranch,
-                worktreeName: worktreeName
-              )
+              let path = try await Task.detached {
+                try GitWorktree.add(
+                  repositoryPath: repo,
+                  baseBranch: baseBranch,
+                  worktreeName: worktreeName
+                )
+              }.value
               await send(
                 .roomEditorWorktreeReady(
                   name: name.isEmpty ? "New Room" : name,
@@ -1018,6 +1020,7 @@ public struct AppFeature {
         return Self.createRoomEffect(name: name, directoryPath: directoryPath)
 
       case let .roomEditorFailed(message):
+        guard state.isRoomEditorPresented else { return .none }
         state.roomEditorError = message
         return .none
 
@@ -1271,11 +1274,13 @@ public struct AppFeature {
           let opensAsNewRoom = draft.opensAsNewRoom
           return .run { send in
             do {
-              let path = try GitWorktree.add(
-                repositoryPath: repositoryPath,
-                baseBranch: baseBranch,
-                worktreeName: worktreeName
-              )
+              let path = try await Task.detached {
+                try GitWorktree.add(
+                  repositoryPath: repositoryPath,
+                  baseBranch: baseBranch,
+                  worktreeName: worktreeName
+                )
+              }.value
               await send(
                 .workspaceEditorWorktreeReady(
                   name: name.isEmpty ? "New Workspace" : name,
@@ -1300,6 +1305,7 @@ public struct AppFeature {
         )
 
       case let .workspaceEditorFailed(message):
+        guard state.workspaceEditor != nil else { return .none }
         state.workspaceEditorError = message
         return .none
 
@@ -1478,11 +1484,13 @@ public struct AppFeature {
         let placement = target.placement
         return .run { send in
           do {
-            let path = try GitWorktree.add(
-              repositoryPath: draft.repositoryPath,
-              baseBranch: draft.baseBranch,
-              worktreeName: draft.worktreeName
-            )
+            let path = try await Task.detached {
+              try GitWorktree.add(
+                repositoryPath: draft.repositoryPath,
+                baseBranch: draft.baseBranch,
+                worktreeName: draft.worktreeName
+              )
+            }.value
             let name = GitWorktree.sanitizeName(draft.worktreeName)
             await send(
               .worktreeReady(
@@ -1510,6 +1518,7 @@ public struct AppFeature {
         )
 
       case let .worktreeFailed(message):
+        guard state.worktreeSheet != nil else { return .none }
         state.worktreeSheetError = message
         return .none
 

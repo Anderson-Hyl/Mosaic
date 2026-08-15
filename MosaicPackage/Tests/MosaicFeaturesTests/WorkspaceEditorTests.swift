@@ -221,6 +221,60 @@ struct WorkspaceEditorTests {
   }
 
   @Test
+  func gitWorktreeFailureWhenBaseIsMissingKeepsTheSheetOpen() async throws {
+    let store = await readyStore()
+    let roomID = try #require(store.state.roomID)
+
+    try await withTemporaryGitRepository { repo in
+      await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+      await store.send(
+        .workspaceEditorSubmitted(
+          WorkspaceDraft(
+            name: "from-missing",
+            source: .gitWorktree(
+              repositoryPath: repo.path,
+              baseBranch: "no-such-base",
+              worktreeName: "from-missing"
+            ),
+            opensAsNewRoom: false
+          )
+        )
+      )
+      await store.receive(\.workspaceEditorFailed)
+      #expect(store.state.workspaceEditor != nil)
+      let message = try #require(store.state.workspaceEditorError)
+      #expect(message.contains("no-such-base"))
+    }
+  }
+
+  @Test
+  func gitWorktreeFailureWhenRepoHasNoCommitsKeepsTheSheetOpen() async throws {
+    let store = await readyStore()
+    let roomID = try #require(store.state.roomID)
+
+    try await withTemporaryGitRepository(commit: false) { repo in
+      await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+      await store.send(
+        .workspaceEditorSubmitted(
+          WorkspaceDraft(
+            name: "feature",
+            source: .gitWorktree(
+              repositoryPath: repo.path,
+              baseBranch: "",
+              worktreeName: "feature"
+            ),
+            opensAsNewRoom: false
+          )
+        )
+      )
+      await store.receive(\.workspaceEditorFailed)
+      #expect(store.state.workspaceEditor != nil)
+      let message = try #require(store.state.workspaceEditorError)
+      #expect(message.contains("no commits"))
+    }
+  }
+
+  @Test
   func emptyNamesGetAFallback() async throws {
     let store = await readyStore()
     let roomID = try #require(store.state.roomID)
@@ -292,7 +346,10 @@ struct WorkspaceEditorTests {
 
   // MARK: - Git helpers
 
-  private func withTemporaryGitRepository(_ body: (URL) async throws -> Void) async throws {
+  private func withTemporaryGitRepository(
+    commit: Bool = true,
+    _ body: (URL) async throws -> Void
+  ) async throws {
     let parent = FileManager.default.temporaryDirectory
       .appendingPathComponent("mosaic-ws-worktree-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -303,10 +360,12 @@ struct WorkspaceEditorTests {
     _ = try runGit(["-C", repo.path, "init"])
     _ = try runGit(["-C", repo.path, "config", "user.email", "test@example.com"])
     _ = try runGit(["-C", repo.path, "config", "user.name", "Test"])
-    let readme = repo.appendingPathComponent("README")
-    try "hello\n".write(to: readme, atomically: true, encoding: .utf8)
-    _ = try runGit(["-C", repo.path, "add", "README"])
-    _ = try runGit(["-C", repo.path, "commit", "-m", "init"])
+    if commit {
+      let readme = repo.appendingPathComponent("README")
+      try "hello\n".write(to: readme, atomically: true, encoding: .utf8)
+      _ = try runGit(["-C", repo.path, "add", "README"])
+      _ = try runGit(["-C", repo.path, "commit", "-m", "init"])
+    }
 
     try await body(repo)
   }
