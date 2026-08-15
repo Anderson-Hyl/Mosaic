@@ -1,27 +1,18 @@
-import Foundation
-import MosaicCore
 import Testing
 
 @testable import MosaicFeatures
 
 struct MusicAppPlaybackTests {
   @Test
-  func albumsWaitLongerThanSongsBeforeSpace() {
-    let coldSong = MusicAppPlayTiming.plan(kind: .song, musicAlreadyRunning: false)
-    let coldAlbum = MusicAppPlayTiming.plan(kind: .album, musicAlreadyRunning: false)
-    #expect(coldAlbum.waitBeforeSpace > coldSong.waitBeforeSpace)
-    #expect(coldAlbum.waitAfterSpace > coldSong.waitAfterSpace)
-    #expect(
-      MusicAppPlayTiming.plan(kind: .playlist, musicAlreadyRunning: false)
-        == coldAlbum
-    )
+  func catalogIdsAskTheCatalogFirst() {
+    #expect(MusicKitPlayableLookup.sourceOrder(id: "210618952") == [.catalog, .library])
+    #expect(MusicKitPlayableLookup.sourceOrder(id: "pl.u-abc") == [.catalog, .library])
   }
 
   @Test
-  func aWarmMusicAppWaitsLessThanAColdLaunch() {
-    let cold = MusicAppPlayTiming.plan(kind: .album, musicAlreadyRunning: false)
-    let warm = MusicAppPlayTiming.plan(kind: .album, musicAlreadyRunning: true)
-    #expect(warm.waitBeforeSpace < cold.waitBeforeSpace)
-    #expect(warm.waitAfterSpace == cold.waitAfterSpace)
+  func libraryIdsAskTheLibraryFirst() {
+    #expect(MusicKitPlayableLookup.sourceOrder(id: "i.song") == [.library, .catalog])
+    #expect(MusicKitPlayableLookup.sourceOrder(id: "l.album") == [.library, .catalog])
+    #expect(MusicKitPlayableLookup.sourceOrder(id: "p.playlist") == [.library, .catalog])
   }
 }

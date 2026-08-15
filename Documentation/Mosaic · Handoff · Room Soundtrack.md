@@ -1,9 +1,9 @@
 # Handoff · Room soundtrack (MusicKit)
 
-> **PR (2026-08-14).** Room Settings browses Apple Music in Albums / Songs
-> / Mix, 10 items per page, cached in the sheet. A row is a draft. **Save**
-> or **hover-play on a cover** binds the room and starts Music.app. Albums
-> use `/v1/me/library/albums` (recently-added `limit=100` 400s).
+> **PR (2026-08-15).** Playback is in-process `ApplicationMusicPlayer`
+> (queue + `play()`, then `playbackRate = 1` if it returns paused).
+> Room Settings still browses Albums / Songs / Mix. A row is a draft;
+> **Save** or hover-play binds the room and starts the player.
 
 **Branch:** `music`
 
@@ -13,16 +13,16 @@
 (persist intent, not the player).
 
 Soundtrack is a **Room** property. Do not add `CanvasNodeKind.music`. Do
-not fold this into `createBoundSurface`. Do not retry
-`ApplicationMusicPlayer` on this Mac without new evidence.
+not fold this into `createBoundSurface`. Playback is in-process
+`ApplicationMusicPlayer`; do not bring Music.app forward.
 
 How to try: Debug build (`./Scripts/run` or DerivedData `Mosaic.app`).
 **Room Settings → Soundtrack**: Albums / Songs / Mix. Click a row to
 draft, or hover a cover and click play to save immediately. **Save**
 also persists and plays. Chrome pill is top-right, left of the room
-name. First launch may ask Media & Apple Music and Automation. Open
-Music once, sign in, accept the latest privacy policy if
-`MusicSubscription.current` throws `privacyAcknowledgementRequired`.
+name. First launch may ask Media & Apple Music. Sign in and accept
+the latest privacy policy if `MusicSubscription.current` throws
+`privacyAcknowledgementRequired`.
 
 ---
 
@@ -43,7 +43,7 @@ Reproduce from Room Settings after a Debug rebuild.
 | Bind works, list id is `l.…` / `i.…` | No `include=catalog` on that page | `loadLibraryPage` adds `include=catalog`; id prefers catalog, then `playParams.catalogId`. Resolve falls back to a `music.apple.com/library/…` URL. |
 
 Do **not** switch album/song play back to AppleScript `play` / `search`
-while debugging lists. Play recipe is still: open Music URL, one space.
+or Music.app space-to-play while debugging lists.
 
 Useful filters:
 
@@ -62,8 +62,8 @@ swift test --package-path MosaicPackage --filter roomSettingsSoundtrack
 | Product shape | **Settled.** Room property, like `backgroundStyle`. |
 | Portal (Debug) | App ID `com.stareraadaspace.mosaic.debug`, MusicKit, team `J24ZKG6Q2X`. |
 | Usage strings | `NSAppleMusicUsageDescription`, `NSAppleEventsUsageDescription`. No `com.apple.developer.musickit` entitlement. |
-| In-app player | **Failed on this Mac.** `ApplicationMusicPlayer` → `MPMusicPlayerControllerErrorDomain` 6. Do not retry. |
-| Play path | Music.app, catalog URL, `activates = false`, one space to Music’s pid. |
+| In-app player | **Works on this Mac.** `ApplicationMusicPlayer` loads the item, `play()`, then `playbackRate = 1` if status is paused / rate is 0. |
+| Play path | MusicKit queue in-process. Do not activate Music.app. Do not AX-click Play. `SystemMusicPlayer` is unavailable on macOS. |
 | Persistence | `RoomSoundtrack` + `rooms.soundtrackRaw` (v6). `kind`: `song` / `album` / `playlist`. |
 | Runtime session | Only the open room. Chrome / switch / lock / quit pauses. Save or cover play starts play; a row pick does not. |
 | Settings chrome | `MosaicSegmentedControl`: Albums, Songs, Mix. Artwork in rows. Hover play on a cover saves and starts Music.app. Playlists segment removed. |
@@ -116,7 +116,7 @@ MosaicPersistence/RoomOutline.swift          updateRoom(.set / .unchanged)
 MosaicCanvas/RoomMusicSession.swift          session + user pause
 MosaicCanvas/InfiniteCanvasNSView.swift      soundtrackPoster (z = −1.5)
 MosaicCanvas/SoundtrackTransportView.swift   chrome pill
-MosaicFeatures/MusicAppPlayback.swift        open URL, wait, space, then hide
+MosaicFeatures/MusicAppPlayback.swift        ApplicationMusicPlayer queue + play
 MosaicFeatures/MusicCatalogClient.swift      browse / search / resolve / RecentlyAddedFeed
 MosaicFeatures/SoundtrackPosterLoader.swift  blur poster + thumb cache
 MosaicFeatures/RoomSettingsViewController.swift  segments, draft, cover hover-play = Save
@@ -128,17 +128,23 @@ MusicKit stays out of `MosaicCore` / `MosaicCanvas`.
 
 ---
 
-## Play recipe (do not “improve” it back to AppleScript `play`)
+## Play recipe (do not open Music.app)
 
-Same as before for **songs**. **Albums and playlists** store the
-container URL and open that URL the same way. Do not hide Music on
-open. Wait, send space, then hide. Albums and playlists wait longer
-than a song so the album page can become the key window. If it is
-still silent, tune `MusicAppPlayTiming` only — do not jump to
-scripted `play`.
+Resolve the bound `Song` / `Album` / `Playlist` through MusicKit
+(catalog first for catalog ids, library first for `i.` / `l.` / `p.`).
+Set `ApplicationMusicPlayer.shared.queue`, call `play()`, and if the
+player comes back `paused` at `rate == 0`, set `playbackRate = 1` and
+`play()` once more. Chrome `isPlaying` is the real player state, not
+“the room has a binding”.
+
+Switching songs stops the previous play and drops stale `play()` work
+with a generation token. Saving the same binding again calls `replay()`.
 
 A settings row pick is a draft. Cancel leaves the stored binding. Save
 or hover-play on a cover is what calls `observe(store.soundtrack)`.
+
+Load vs play failures are written to `/tmp/mosaic-soundtrack.log`
+(`LOAD FAILED` / `PLAY FAILED` / `PLAY OK`).
 
 ---
 
@@ -159,9 +165,8 @@ touch the column.
 - Release App ID `com.stareraadaspace.mosaic` MusicKit checkbox on the
   developer portal (Debug is already ticked). Not an entitlement; not
   something this repo can flip.
-- Album-page space-to-play on a cold Music.app launch still needs a
-  sit-down in a Debug build if a specific album stays silent. Tune
-  `MusicAppPlayTiming` only.
+- Album and playlist queues still need a sit-down if a specific
+  container stays silent after `play()` + `playbackRate = 1`.
 
 ---
 
@@ -170,7 +175,7 @@ touch the column.
 - `CanvasNodeKind.music` / Now Playing tile
 - Spotify, local files, lyrics
 - `SystemMusicPlayer` (unavailable on macOS)
-- Retrying `ApplicationMusicPlayer` without new evidence
+- Bringing Music.app forward or AX-clicking its Play button
 - `MusicLibraryRequest.sort(by:)` (crashes this OS)
 - A fourth Playlists segment (Mix already is those playlists)
 - Folding this into User-bound Surfaces

@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCanvas
 import MosaicComponents
 import MosaicCore
 
@@ -115,7 +116,10 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
 
     artworkPoster.cornerRadius = 6
     artworkPoster.translatesAutoresizingMaskIntoConstraints = false
-    artworkPoster.onPlay = { [weak self] in self?.submit() }
+    artworkPoster.onPlay = { [weak self] in
+      SoundtrackDebugLog.notice("draft cover play")
+      self?.submit()
+    }
 
     soundtrackValue.font = .systemFont(ofSize: 13)
     soundtrackValue.lineBreakMode = .byTruncatingTail
@@ -508,10 +512,16 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
 
   private func applySelection(_ row: Int) {
     guard picks.indices.contains(row) else { return }
+    SoundtrackDebugLog.notice(
+      "row selected draft-only row=\(row) title=\(picks[row].displayName)"
+    )
     resolve(picks[row], thenSave: false)
   }
 
   private func playAndSave(_ pick: SoundtrackPick) {
+    SoundtrackDebugLog.notice(
+      "cover play title=\(pick.displayName) id=\(pick.id) kind=\(pick.kind.rawValue)"
+    )
     resolve(pick, thenSave: true)
   }
 
@@ -523,6 +533,9 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
         }
         let soundtrack = try await catalog.resolvePick(pick)
         guard !Task.isCancelled else { return }
+        SoundtrackDebugLog.notice(
+          "resolved thenSave=\(thenSave) kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) url=\(soundtrack.url.absoluteString)"
+        )
         applyDraft(soundtrack)
         if thenSave {
           submit()
@@ -537,6 +550,9 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
           setStatus("Selected “\(soundtrack.displayName)”. Save to play it.")
         }
       } catch {
+        SoundtrackDebugLog.error(
+          "resolve failed thenSave=\(thenSave) title=\(pick.displayName) \(error.localizedDescription)"
+        )
         setStatus(Self.resolveFailureMessage(for: pick, error: error))
       }
     }
@@ -576,9 +592,17 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   }
 
   private func submit() {
-    guard confirmButton?.isEnabled ?? false else { return }
+    guard confirmButton?.isEnabled ?? false else {
+      SoundtrackDebugLog.error(
+        "submit blocked: confirm button disabled path=\(directoryField.text)"
+      )
+      return
+    }
     let path = directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let name = nameField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    SoundtrackDebugLog.notice(
+      "submit name=\(name.isEmpty ? "Untitled Room" : name) soundtrack=\(draft?.displayName ?? "nil") url=\(draft?.url.absoluteString ?? "nil")"
+    )
     onSubmit(name.isEmpty ? "Untitled Room" : name, path.isEmpty ? nil : path, draft)
   }
 
@@ -750,7 +774,10 @@ private final class SoundtrackPosterView: NSView {
     guard wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {
+      SoundtrackDebugLog.notice("cover mouseUp play")
       onPlay?()
+    } else {
+      SoundtrackDebugLog.notice("cover mouseUp missed bounds")
     }
   }
 
