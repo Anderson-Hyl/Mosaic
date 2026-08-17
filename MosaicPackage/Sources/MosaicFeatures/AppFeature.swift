@@ -250,6 +250,15 @@ public struct RoomSettingsTarget: Equatable, Sendable {
   }
 }
 
+/// Where a ⌘N / File ▸ New pick will land once a row is chosen.
+public struct NewItemSheetTarget: Equatable, Sendable {
+  public var placement: CanvasPoint
+
+  public init(placement: CanvasPoint) {
+    self.placement = placement
+  }
+}
+
 /// Prefill for the close-room confirmation: name and sizes for the copy.
 public struct RoomCloseTarget: Equatable, Sendable {
   public var roomID: UUID
@@ -305,6 +314,8 @@ public struct AppFeature {
     public var windowPicker: WindowPickerTarget?
     /// Non-nil while the URL sheet is up. Same `nodeID` rule as the picker.
     public var webAddressSheet: WebAddressTarget?
+    /// Non-nil while the ⌘N / File ▸ New sheet is up.
+    public var newItemSheet: NewItemSheetTarget?
     /// Non-nil while the Worktree… sheet is up.
     public var worktreeSheet: WorktreeSheetTarget?
     /// Worktree create failure shown on the still-open tile sheet.
@@ -357,6 +368,7 @@ public struct AppFeature {
       workspaceDelete: WorkspaceDeleteTarget? = nil,
       windowPicker: WindowPickerTarget? = nil,
       webAddressSheet: WebAddressTarget? = nil,
+      newItemSheet: NewItemSheetTarget? = nil,
       worktreeSheet: WorktreeSheetTarget? = nil,
       worktreeSheetError: String? = nil,
       isRoomEditorPresented: Bool = false,
@@ -388,6 +400,7 @@ public struct AppFeature {
       self.workspaceDelete = workspaceDelete
       self.windowPicker = windowPicker
       self.webAddressSheet = webAddressSheet
+      self.newItemSheet = newItemSheet
       self.worktreeSheet = worktreeSheet
       self.worktreeSheetError = worktreeSheetError
       self.isRoomEditorPresented = isRoomEditorPresented
@@ -403,6 +416,23 @@ public struct AppFeature {
       self.pendingPRReviewInstall = nil
       self.isAppLocked = isAppLocked
       self.lockVisual = lockVisual
+    }
+
+    /// Any store-owned modal is up. Wallpaper is presented locally and is
+    /// checked at the view layer.
+    public var isModalSheetPresented: Bool {
+      workspaceEditor != nil
+        || workspaceRename != nil
+        || tileRename != nil
+        || workspaceDelete != nil
+        || windowPicker != nil
+        || webAddressSheet != nil
+        || newItemSheet != nil
+        || worktreeSheet != nil
+        || roomSettings != nil
+        || roomClose != nil
+        || isRoomEditorPresented
+        || isPRReviewEditorPresented
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -500,6 +530,9 @@ public struct AppFeature {
     case workspaceDeselected
     case workspaceActivated(RoomSnapshot)
     case createRoomTapped
+    /// File ▸ New / ⌘N: the same create list as the right-click menu.
+    case newItemTapped(at: CanvasPoint)
+    case newItemSheetCancelled
     /// Opens the new-workspace sheet. A non-nil frame comes from a ⌘-drag
     /// marquee and pins where the region will sit.
     case createWorkspaceTapped(roomID: UUID, frame: CanvasRect?)
@@ -1098,6 +1131,15 @@ public struct AppFeature {
 
       case .prReviewErrorConsumed:
         state.prReviewEditorError = nil
+        return .none
+
+      case let .newItemTapped(at):
+        guard state.roomID != nil, !state.isModalSheetPresented else { return .none }
+        state.newItemSheet = NewItemSheetTarget(placement: at)
+        return .none
+
+      case .newItemSheetCancelled:
+        state.newItemSheet = nil
         return .none
 
       case let .createWorkspaceTapped(roomID, frame):

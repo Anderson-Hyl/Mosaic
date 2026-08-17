@@ -36,6 +36,8 @@ public final class MosaicTextField: NSView {
   public var onChange: ((String) -> Void)?
   /// Return key.
   public var onCommit: ((String) -> Void)?
+  /// Arrow keys while the field is first responder. Return true to consume.
+  public var onCommand: ((MosaicTextFieldCommand) -> Bool)?
 
   private let field = NSTextField(string: "")
   private var isHovered = false
@@ -199,6 +201,25 @@ extension MosaicTextField: NSTextFieldDelegate {
       onCommit?(field.stringValue)
       return true
     }
+    if commandSelector == #selector(NSResponder.moveUp(_:)) {
+      return onCommand?(.moveUp) ?? false
+    }
+    if commandSelector == #selector(NSResponder.moveDown(_:)) {
+      return onCommand?(.moveDown) ?? false
+    }
+    if commandSelector == #selector(NSResponder.moveLeft(_:)) {
+      return onCommand?(.moveLeft) ?? false
+    }
+    if commandSelector == #selector(NSResponder.moveRight(_:)) {
+      return onCommand?(.moveRight) ?? false
+    }
     return false
   }
+}
+
+public enum MosaicTextFieldCommand: Equatable, Sendable {
+  case moveUp
+  case moveDown
+  case moveLeft
+  case moveRight
 }
