@@ -331,6 +331,11 @@ struct TileShortcutTests {
     )
     #expect(
       MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "n", modifiers: .command)
+      ) == .newItem
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
         from: keyEvent(characters: "u", modifiers: .command)
       ) == .openSoundtrack
     )

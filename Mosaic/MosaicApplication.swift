@@ -60,6 +60,13 @@ enum MosaicApplication {
     mainMenu.addItem(appItem)
 
     let fileMenu = NSMenu(title: "File")
+    let newItem = NSMenuItem(
+      title: "New…",
+      action: #selector(MosaicRootViewController.mosaicNew(_:)),
+      keyEquivalent: "n"
+    )
+    newItem.keyEquivalentModifierMask = [.command]
+    fileMenu.addItem(newItem)
     let openPRReview = NSMenuItem(
       title: "Open PR Review…",
       action: #selector(MosaicRootViewController.mosaicOpenPRReview(_:)),

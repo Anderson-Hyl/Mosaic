@@ -26,6 +26,7 @@ public final class MosaicRootViewController: NSViewController {
   private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
   private var wallpaperSheet: WallpaperSheetViewController?
+  private var newItemSheet: NewItemSheetViewController?
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -202,7 +203,7 @@ public final class MosaicRootViewController: NSViewController {
     return true
   }
 
-  /// ⌘± zoom about selection / active workspace, ⌘0 fit, ⇧⌘M maximize,
+  /// ⌘± zoom about selection / active workspace, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
   /// and ⌘U soundtrack picker. Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
@@ -222,6 +223,8 @@ public final class MosaicRootViewController: NSViewController {
       performMoveToOpenSpaceFromKeyboard()
     case .fit:
       performFitFromKeyboard()
+    case .newItem:
+      openNewItemSheet()
     case .openSoundtrack:
       openSoundtrackPickerFromKeyboard()
     }
@@ -282,10 +285,11 @@ public final class MosaicRootViewController: NSViewController {
     case toggleMaximize
     case moveToOpenSpace
     case fit
+    case newItem
     case openSoundtrack
   }
 
-  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⇧⌘M (maximize), ⇧⌘E
+  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
   /// (move to open space), ⌘U (soundtrack picker). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
@@ -309,6 +313,8 @@ public final class MosaicRootViewController: NSViewController {
       return .zoomOut
     case "0":
       return .fit
+    case "n", "N":
+      return .newItem
     case "u", "U":
       return .openSoundtrack
     default:
@@ -359,19 +365,7 @@ public final class MosaicRootViewController: NSViewController {
 
   /// Sheets, foreign key windows, and missing canvas block every canvas chord.
   private func canvasKeyboardShortcutsAreAvailable() -> Bool {
-    guard store.workspaceEditor == nil,
-      store.workspaceRename == nil,
-      store.tileRename == nil,
-      store.workspaceDelete == nil,
-      store.windowPicker == nil,
-      store.webAddressSheet == nil,
-      store.worktreeSheet == nil,
-      store.roomSettings == nil,
-      store.roomClose == nil,
-      !store.isSoundtrackPickerPresented,
-      !store.isRoomEditorPresented,
-      !store.isPRReviewEditorPresented
-    else { return false }
+    guard !store.isModalSheetPresented, wallpaperSheet == nil else { return false }
     guard let keyWindow = NSApp.keyWindow,
       Self.isCanvasShortcutKeyWindow(
         keyWindow,
@@ -963,6 +957,29 @@ public final class MosaicRootViewController: NSViewController {
       roomEditor = nil
     }
 
+    if let target = store.newItemSheet, newItemSheet == nil {
+      let sheet = NewItemSheetViewController(
+        theme: MosaicTheme(tint: store.tint),
+        sections: CanvasWorkspaceViewController.newItemSheetSections(
+          isPresentingMaximize: store.canvas.isPresentingMaximize
+        ),
+        onSelect: { [weak self] id in
+          guard let self else { return }
+          let placement = target.placement
+          self.store.send(.newItemSheetCancelled)
+          self.canvasController?.handleCreateMenuSelection(id, at: placement)
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.newItemSheetCancelled)
+        }
+      )
+      install(sheet: sheet)
+      newItemSheet = sheet
+    } else if store.newItemSheet == nil, let sheet = newItemSheet {
+      dismiss(sheet: sheet)
+      newItemSheet = nil
+    }
+
     if store.isPRReviewEditorPresented, prReviewEditor == nil {
       let editor = PRReviewEditorViewController(
         theme: MosaicTheme(tint: store.tint),
@@ -1105,6 +1122,7 @@ public final class MosaicRootViewController: NSViewController {
       roomEditor,
       prReviewEditor,
       wallpaperSheet,
+      newItemSheet,
     ]
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
@@ -1168,6 +1186,12 @@ public final class MosaicRootViewController: NSViewController {
       return !store.canvas.isPresentingMaximize
     case #selector(mosaicToggleMaximize(_:)):
       return true
+    case #selector(mosaicNew(_:)):
+      return store.phase == .ready
+        && store.roomID != nil
+        && !store.isAppLocked
+        && !store.isModalSheetPresented
+        && wallpaperSheet == nil
     default:
       return true
     }
@@ -1195,6 +1219,17 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicOpenPRReview(_ sender: Any?) {
     store.send(.prReviewTapped)
+  }
+
+  @objc public func mosaicNew(_ sender: Any?) {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    openNewItemSheet()
+  }
+
+  private func openNewItemSheet() {
+    guard store.phase == .ready, store.roomID != nil, !store.isAppLocked else { return }
+    let point = canvasController?.cameraViewport?.center ?? store.canvas.viewport.center
+    store.send(.newItemTapped(at: point))
   }
 
   @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {

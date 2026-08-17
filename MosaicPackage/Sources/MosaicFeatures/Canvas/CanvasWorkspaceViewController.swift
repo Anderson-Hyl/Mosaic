@@ -667,94 +667,93 @@ public final class CanvasWorkspaceViewController: NSViewController {
       relativeTo: canvasView,
       event: event,
       onSelect: { [weak self] id in
-        guard let self else { return }
-        if id == Self.wallpaperItemID {
-          if let regionID = self.contextRegionID {
-            self.onWallpaperRequested?(regionID)
-          }
-          return
-        }
-        if id.hasPrefix(Self.wallpaperPrefix),
-          let regionID = self.contextRegionID,
-          let wallpaper = WorkspaceWallpaper(
-            rawValue: String(id.dropFirst(Self.wallpaperPrefix.count))
-          )
-        {
-          self.store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
-          return
-        }
-        if id == Self.newWorkspaceItemID {
-          self.onCreateWorkspace?(nil)
-          return
-        }
-        if id == Self.worktreeItemID {
-          self.onCreateWorktree?(worldPoint)
-          return
-        }
-        if id == Self.fitWorkspaceItemID {
-          if let regionID = self.contextRegionID,
-            let region = self.store.workspaces.first(where: { $0.id == regionID })
-          {
-            self.store.send(.focusRegion(region, fit: true))
-          }
-          return
-        }
-        if id == Self.renameWorkspaceItemID {
-          if let regionID = self.contextRegionID {
-            self.onRenameWorkspace?(regionID)
-          }
-          return
-        }
-        if id == Self.openSpaceWorkspaceItemID {
-          if let regionID = self.contextRegionID {
-            self.performMoveToOpenSpace(.region(regionID))
-          }
-          return
-        }
-        if let destination = Self.moveDestination(from: id),
-          let regionID = self.contextRegionID
-        {
-          self.onMoveWorkspaceToRoom?(regionID, destination)
-          return
-        }
-        if id.hasPrefix(Self.layoutPrefix),
-          let regionID = self.contextRegionID,
-          let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
-        {
-          self.store.send(.regionLayoutChanged(id: regionID, layout: layout))
-          return
-        }
-        if id.hasPrefix(Self.accentPrefix),
-          let regionID = self.contextRegionID,
-          let accent = WorkspaceAccent(rawValue: String(id.dropFirst(Self.accentPrefix.count)))
-        {
-          self.store.send(.regionAccentChanged(id: regionID, accent: accent))
-          return
-        }
-        if id.hasPrefix(Self.agentPrefix),
-          let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
-        {
-          self.store.send(.createTile(kind: .agent, at: worldPoint, agent: tool))
-          return
-        }
-        guard let kind = CanvasNodeKind(rawValue: id) else { return }
-        if kind == .web || kind == .windowStream {
-          self.onBindSurfaceRequested?(kind, worldPoint)
-          return
-        }
-        self.store.send(.createTile(kind: kind, at: worldPoint))
+        self?.handleCreateMenuSelection(id, at: worldPoint)
       }
     )
   }
 
-  /// The right-click create menu: tile kinds first, then the workspace actions
-  /// that apply where the click landed.
-  static func createMenuEntries(
-    region: CanvasWorkspaceRegion?,
-    isPresentingMaximize: Bool,
-    destinations: [(id: UUID, name: String)] = []
-  ) -> [MosaicContextMenuEntry] {
-    // Telegram-style flat list with separators between groups (no section chrome).
+  /// Shared by the right-click menu and the ⌘N sheet.
+  public func handleCreateMenuSelection(_ id: String, at worldPoint: CanvasPoint) {
+    if id == Self.wallpaperItemID {
+      if let regionID = contextRegionID {
+        onWallpaperRequested?(regionID)
+      }
+      return
+    }
+    if id.hasPrefix(Self.wallpaperPrefix),
+      let regionID = contextRegionID,
+      let wallpaper = WorkspaceWallpaper(
+        rawValue: String(id.dropFirst(Self.wallpaperPrefix.count))
+      )
+    {
+      store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
+      return
+    }
+    if id == Self.newWorkspaceItemID {
+      onCreateWorkspace?(nil)
+      return
+    }
+    if id == Self.worktreeItemID {
+      onCreateWorktree?(worldPoint)
+      return
+    }
+    if id == Self.fitWorkspaceItemID {
+      if let regionID = contextRegionID,
+        let region = store.workspaces.first(where: { $0.id == regionID })
+      {
+        store.send(.focusRegion(region, fit: true))
+      }
+      return
+    }
+    if id == Self.renameWorkspaceItemID {
+      if let regionID = contextRegionID {
+        onRenameWorkspace?(regionID)
+      }
+      return
+    }
+    if id == Self.openSpaceWorkspaceItemID {
+      if let regionID = contextRegionID {
+        performMoveToOpenSpace(.region(regionID))
+      }
+      return
+    }
+    if let destination = Self.moveDestination(from: id),
+      let regionID = contextRegionID
+    {
+      onMoveWorkspaceToRoom?(regionID, destination)
+      return
+    }
+    if id.hasPrefix(Self.layoutPrefix),
+      let regionID = contextRegionID,
+      let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
+    {
+      store.send(.regionLayoutChanged(id: regionID, layout: layout))
+      return
+    }
+    if id.hasPrefix(Self.accentPrefix),
+      let regionID = contextRegionID,
+      let accent = WorkspaceAccent(rawValue: String(id.dropFirst(Self.accentPrefix.count)))
+    {
+      store.send(.regionAccentChanged(id: regionID, accent: accent))
+      return
+    }
+    if id.hasPrefix(Self.agentPrefix),
+      let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
+    {
+      store.send(.createTile(kind: .agent, at: worldPoint, agent: tool))
+      return
+    }
+    guard let kind = CanvasNodeKind(rawValue: id) else { return }
+    if kind == .web || kind == .windowStream {
+      onBindSurfaceRequested?(kind, worldPoint)
+      return
+    }
+    store.send(.createTile(kind: kind, at: worldPoint))
+  }
+
+  /// Tile kinds and New workspace — the create half of the right-click menu.
+  /// The ⌘N sheet uses `newItemSheetSections` so Agent / Fun can sit expanded.
+  static func newItemEntries(isPresentingMaximize: Bool) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(
         MosaicContextMenuItem(
@@ -848,29 +847,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: Self.funMenuID,
           title: "Fun",
           systemImage: "face.smiling",
-          submenu: [
-            .item(
-              MosaicContextMenuItem(
-                id: CanvasNodeKind.rain.rawValue,
-                title: "Digital Rain",
-                systemImage: "cloud.heavyrain"
-              )
-            ),
-            .item(
-              MosaicContextMenuItem(
-                id: CanvasNodeKind.drops.rawValue,
-                title: "Rain",
-                systemImage: "cloud.rain"
-              )
-            ),
-            .item(
-              MosaicContextMenuItem(
-                id: CanvasNodeKind.noise.rawValue,
-                title: "White Noise",
-                systemImage: "waveform"
-              )
-            ),
-          ]
+          submenu: Self.funItems().map { .item($0) }
         )
       )
     )
@@ -900,9 +877,104 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       )
     }
+    return entries
+  }
 
-    // Right-clicking inside a region also offers that region's own actions,
-    // one level down where they branch, as in Campus.
+  /// ⌘N sheet groups. Agent and Fun are expanded; Claude/Codex are listed
+  /// once. Write / Run / Project / Fun / More.
+  static func newItemSheetSections(isPresentingMaximize: Bool) -> [NewItemSheetSection] {
+    var sections: [NewItemSheetSection] = [
+      NewItemSheetSection(
+        title: "Write",
+        items: [
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.note.rawValue,
+            title: "Note",
+            systemImage: "note.text"
+          ),
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.sticky.rawValue,
+            title: "Sticky note",
+            systemImage: "note"
+          ),
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.text.rawValue,
+            title: "Text",
+            systemImage: "textformat"
+          ),
+        ]
+      ),
+      NewItemSheetSection(
+        title: "Run",
+        items: [
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.terminal.rawValue,
+            title: "Terminal",
+            systemImage: "terminal"
+          ),
+        ] + AgentTool.allCases.map(agentItem)
+      ),
+      NewItemSheetSection(
+        title: "Project",
+        items: [
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.files.rawValue,
+            title: "Files",
+            systemImage: "folder"
+          ),
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.git.rawValue,
+            title: "Git",
+            systemImage: "arrow.triangle.branch"
+          ),
+          MosaicContextMenuItem(
+            id: Self.worktreeItemID,
+            title: "Worktree…",
+            systemImage: "plus.rectangle.on.folder"
+          ),
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.web.rawValue,
+            title: "Web…",
+            systemImage: "globe"
+          ),
+          MosaicContextMenuItem(
+            id: CanvasNodeKind.windowStream.rawValue,
+            title: "Window…",
+            systemImage: "macwindow.on.rectangle"
+          ),
+        ]
+      ),
+      NewItemSheetSection(title: "Fun", items: funItems()),
+    ]
+
+    var more: [MosaicContextMenuItem] = [
+      MosaicContextMenuItem(
+        id: CanvasNodeKind.placeholder.rawValue,
+        title: "Placeholder",
+        systemImage: "rectangle.dashed"
+      )
+    ]
+    if !isPresentingMaximize {
+      more.append(
+        MosaicContextMenuItem(
+          id: Self.newWorkspaceItemID,
+          title: "New workspace…",
+          systemImage: "folder.badge.plus"
+        )
+      )
+    }
+    sections.append(NewItemSheetSection(title: "More", items: more))
+    return sections
+  }
+
+  /// The right-click create menu: tile kinds first, then the workspace actions
+  /// that apply where the click landed.
+  static func createMenuEntries(
+    region: CanvasWorkspaceRegion?,
+    isPresentingMaximize: Bool,
+    destinations: [(id: UUID, name: String)] = []
+  ) -> [MosaicContextMenuEntry] {
+    var entries = newItemEntries(isPresentingMaximize: isPresentingMaximize)
     guard let region else { return entries }
     entries.append(.separator)
     // Not offered fullscreen: the workspace already fills the window, and
@@ -970,6 +1042,26 @@ public final class CanvasWorkspaceViewController: NSViewController {
       )
     )
     return entries
+  }
+
+  private static func funItems() -> [MosaicContextMenuItem] {
+    [
+      MosaicContextMenuItem(
+        id: CanvasNodeKind.rain.rawValue,
+        title: "Digital Rain",
+        systemImage: "cloud.heavyrain"
+      ),
+      MosaicContextMenuItem(
+        id: CanvasNodeKind.drops.rawValue,
+        title: "Rain",
+        systemImage: "cloud.rain"
+      ),
+      MosaicContextMenuItem(
+        id: CanvasNodeKind.noise.rawValue,
+        title: "White Noise",
+        systemImage: "waveform"
+      ),
+    ]
   }
 
   /// Same row wherever an agent is offered: promoted to the top level, and

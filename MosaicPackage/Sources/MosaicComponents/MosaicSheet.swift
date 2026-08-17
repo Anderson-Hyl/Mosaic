@@ -64,6 +64,11 @@ open class MosaicSheetViewController: NSViewController {
   )
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
   private let footerStack = NSStackView()
+  private var footerLeadingEqual: NSLayoutConstraint?
+  private var titleLeadingToIcon: NSLayoutConstraint?
+  private var titleLeadingToPanel: NSLayoutConstraint?
+  private var contentTopToSubtitle: NSLayoutConstraint?
+  private var contentTopToTitle: NSLayoutConstraint?
 
   private var onCancel: (() -> Void)?
   private var compactPanelConstraints: [NSLayoutConstraint] = []
@@ -165,6 +170,39 @@ open class MosaicSheetViewController: NSViewController {
       panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -24),
     ]
 
+    let titleToIcon = titleLabel.leadingAnchor.constraint(
+      equalTo: iconView.trailingAnchor,
+      constant: 8
+    )
+    let titleToPanel = titleLabel.leadingAnchor.constraint(
+      equalTo: panel.leadingAnchor,
+      constant: 22
+    )
+    titleLeadingToIcon = titleToIcon
+    titleLeadingToPanel = titleToPanel
+    titleToIcon.isActive = sheetSymbol != nil
+    titleToPanel.isActive = sheetSymbol == nil
+
+    let footerLeading = footerStack.leadingAnchor.constraint(
+      equalTo: panel.leadingAnchor,
+      constant: 20
+    )
+    footerLeadingEqual = footerLeading
+    footerLeading.isActive = false
+
+    let contentBelowSubtitle = contentView.topAnchor.constraint(
+      equalTo: subtitleLabel.bottomAnchor,
+      constant: 16
+    )
+    let contentBelowTitle = contentView.topAnchor.constraint(
+      equalTo: titleLabel.bottomAnchor,
+      constant: 16
+    )
+    contentTopToSubtitle = contentBelowSubtitle
+    contentTopToTitle = contentBelowTitle
+    contentBelowSubtitle.isActive = sheetSubtitle != nil
+    contentBelowTitle.isActive = sheetSubtitle == nil
+
     let titleTrailingAnchor = allowsMaximize ? maximizeButton.leadingAnchor : closeButton.leadingAnchor
     var headerConstraints: [NSLayoutConstraint] = [
       backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -177,7 +215,6 @@ open class MosaicSheetViewController: NSViewController {
       iconView.widthAnchor.constraint(equalToConstant: 20),
       iconView.heightAnchor.constraint(equalToConstant: 20),
 
-      titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
       titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 20),
       titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleTrailingAnchor, constant: -8),
 
@@ -199,9 +236,8 @@ open class MosaicSheetViewController: NSViewController {
       subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
 
-      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
-      contentView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 16),
+      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 22),
+      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -22),
 
       footerStack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       footerStack.leadingAnchor.constraint(
@@ -236,29 +272,45 @@ open class MosaicSheetViewController: NSViewController {
     footerStack.addArrangedSubview(dismissButton)
     cancelButton = nil
     confirmButton = dismissButton
+    footerLeadingEqual?.isActive = false
   }
 
-  /// Cancel on the left, confirm on the right.
-  public func setActions(cancel: Action, confirm: Action) {
+  /// Cancel on the left, confirm on the right. Omit confirm for pickers
+  /// that fire as soon as a row is chosen. `leadingCancel` pins Cancel to
+  /// the plate's leading edge, matching a standard Mac template sheet.
+  public func setActions(cancel: Action, confirm: Action? = nil, leadingCancel: Bool = false) {
     onCancel = cancel.handler
 
     let cancelButton = MosaicButton(title: cancel.title, style: cancel.style)
     cancelButton.theme = theme
     cancelButton.onActivate = cancel.handler
 
-    let confirmButton = MosaicButton(title: confirm.title, style: confirm.style)
-    confirmButton.theme = theme
-    confirmButton.onActivate = confirm.handler
-    confirmButton.isEnabled = confirm.isEnabledInitially
-
     footerStack.arrangedSubviews.forEach {
       footerStack.removeArrangedSubview($0)
       $0.removeFromSuperview()
     }
     footerStack.addArrangedSubview(cancelButton)
-    footerStack.addArrangedSubview(confirmButton)
     self.cancelButton = cancelButton
-    self.confirmButton = confirmButton
+
+    if leadingCancel {
+      let spacer = NSView(frame: .zero)
+      spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      spacer.setContentCompressionResistancePriority(.fittingSizeCompression, for: .horizontal)
+      footerStack.addArrangedSubview(spacer)
+    }
+
+    if let confirm {
+      let confirmButton = MosaicButton(title: confirm.title, style: confirm.style)
+      confirmButton.theme = theme
+      confirmButton.onActivate = confirm.handler
+      confirmButton.isEnabled = confirm.isEnabledInitially
+      footerStack.addArrangedSubview(confirmButton)
+      self.confirmButton = confirmButton
+    } else {
+      self.confirmButton = nil
+    }
+
+    footerLeadingEqual?.isActive = leadingCancel
   }
 
   open func applyTheme() {
