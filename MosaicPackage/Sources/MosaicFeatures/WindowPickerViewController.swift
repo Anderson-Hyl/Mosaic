@@ -61,6 +61,7 @@ public final class WindowPickerViewController: MosaicSheetViewController {
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildContent()
+    setFooterNote("Pick a window to show in the tile.")
     setActions(
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
         self?.onCancelled()
@@ -523,11 +524,13 @@ final class WindowPickerCardView: NSView {
   override func mouseEntered(with event: NSEvent) {
     isHovered = true
     refresh()
+    MosaicHoverLift.apply(to: self, lifted: true)
   }
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
     refresh()
+    MosaicHoverLift.apply(to: self, lifted: false)
   }
 
   override func mouseDown(with event: NSEvent) {

@@ -36,6 +36,7 @@ public final class WallpaperSheetViewController: MosaicSheetViewController {
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildContent()
+    setFooterNote("Applies only to this workspace.")
     setActions(
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
         self?.onCancelled()

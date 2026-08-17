@@ -894,7 +894,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           ),
           MosaicContextMenuItem(
             id: CanvasNodeKind.sticky.rawValue,
-            title: "Sticky note",
+            title: "Sticky Note",
             systemImage: "note"
           ),
           MosaicContextMenuItem(
@@ -929,17 +929,17 @@ public final class CanvasWorkspaceViewController: NSViewController {
           ),
           MosaicContextMenuItem(
             id: Self.worktreeItemID,
-            title: "Worktree…",
+            title: "Worktree",
             systemImage: "plus.rectangle.on.folder"
           ),
           MosaicContextMenuItem(
             id: CanvasNodeKind.web.rawValue,
-            title: "Web…",
+            title: "Web Page",
             systemImage: "globe"
           ),
           MosaicContextMenuItem(
             id: CanvasNodeKind.windowStream.rawValue,
-            title: "Window…",
+            title: "Window",
             systemImage: "macwindow.on.rectangle"
           ),
         ]

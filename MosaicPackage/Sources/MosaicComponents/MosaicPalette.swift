@@ -20,6 +20,9 @@ public enum MosaicPalette {
   public static let slate700: UInt32 = 0x38_404D
   /// The anchor: the Telegram-reference context menu plate.
   public static let slate800: UInt32 = 0x29_303A
+  /// Modal sheet plate — cooler than slate800, matching the ⌘N picker mock.
+  public static let sheetPlate: UInt32 = 0x29_2B2F
+  public static let sheetPlateLight: UInt32 = 0xF4_F4F5
   public static let slate900: UInt32 = 0x1E_242B
   public static let slate950: UInt32 = 0x15_191F
   public static let white: UInt32 = 0xFF_FFFF

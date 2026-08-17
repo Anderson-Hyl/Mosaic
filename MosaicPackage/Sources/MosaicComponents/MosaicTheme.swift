@@ -50,6 +50,11 @@ public struct MosaicColorTokens {
   public var background: NSColor
   /// Floating surface: chrome cards and the context menu plate.
   public var panelBackground: NSColor
+  /// Modal sheet plate. Distinct from `panelBackground` so chrome cards stay
+  /// on the menu ramp while sheets use the cooler picker fill.
+  public var sheetBackground: NSColor
+  public var sheetHairline: NSColor
+  public var sheetFooterFill: NSColor
   /// Recessed surface: segmented-control tracks and other wells.
   public var controlTrack: NSColor
   /// Raised control surface (buttons), and its interaction steps.
@@ -110,6 +115,16 @@ public struct MosaicColorTokens {
         dark: MosaicPalette.slate800,
         light: MosaicPalette.white
       ),
+      sheetBackground: MosaicPalette.dynamic(
+        dark: MosaicPalette.sheetPlate,
+        light: MosaicPalette.sheetPlateLight
+      ),
+      sheetHairline: MosaicPalette.resolving { isDark in
+        MosaicPalette.color(isDark ? MosaicPalette.white : 0x00_0000, alpha: isDark ? 0.09 : 0.08)
+      },
+      sheetFooterFill: MosaicPalette.resolving { isDark in
+        MosaicPalette.color(0x00_0000, alpha: isDark ? 0.12 : 0.04)
+      },
       controlTrack: MosaicPalette.dynamic(
         dark: MosaicPalette.slate950,
         light: MosaicPalette.slate100
@@ -174,6 +189,9 @@ public struct MosaicColorTokens {
     elevatedBackground: NSColor,
     background: NSColor,
     panelBackground: NSColor,
+    sheetBackground: NSColor,
+    sheetHairline: NSColor,
+    sheetFooterFill: NSColor,
     controlTrack: NSColor,
     controlSurface: NSColor,
     controlSurfaceHover: NSColor,
@@ -201,6 +219,9 @@ public struct MosaicColorTokens {
     self.elevatedBackground = elevatedBackground
     self.background = background
     self.panelBackground = panelBackground
+    self.sheetBackground = sheetBackground
+    self.sheetHairline = sheetHairline
+    self.sheetFooterFill = sheetFooterFill
     self.controlTrack = controlTrack
     self.controlSurface = controlSurface
     self.controlSurfaceHover = controlSurfaceHover

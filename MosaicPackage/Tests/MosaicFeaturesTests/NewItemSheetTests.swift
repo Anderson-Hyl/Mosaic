@@ -277,7 +277,14 @@ struct NewItemSheetTests {
       onCancel: {}
     )
     _ = sheet.view
-    sheet.selectForTesting(CanvasNodeKind.terminal.rawValue)
+    #expect(sheet.isConfirmEnabledForTesting == false)
+
+    sheet.highlightForTesting(CanvasNodeKind.terminal.rawValue)
+    #expect(picked == nil)
+    #expect(sheet.highlightedIDForTesting() == CanvasNodeKind.terminal.rawValue)
+    #expect(sheet.isConfirmEnabledForTesting)
+
+    sheet.confirmForTesting()
     #expect(picked == CanvasNodeKind.terminal.rawValue)
   }
 

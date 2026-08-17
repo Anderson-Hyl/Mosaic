@@ -57,6 +57,71 @@ struct MosaicSheetTests {
     #expect(host.hitTest(inside) !== host)
   }
 
+  @Test func hitsInsideThePanelReachEmbeddedControls() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    var dismissed = 0
+    _ = sheet.view
+    sheet.setDismissAction(.init(title: "Done") { dismissed += 1 })
+
+    let probe = NSView(frame: .zero)
+    probe.translatesAutoresizingMaskIntoConstraints = false
+    sheet.contentView.addSubview(probe)
+    NSLayoutConstraint.activate([
+      probe.leadingAnchor.constraint(equalTo: sheet.contentView.leadingAnchor),
+      probe.trailingAnchor.constraint(equalTo: sheet.contentView.trailingAnchor),
+      probe.topAnchor.constraint(equalTo: sheet.contentView.topAnchor),
+      probe.bottomAnchor.constraint(equalTo: sheet.contentView.bottomAnchor),
+      probe.heightAnchor.constraint(equalToConstant: 80),
+    ])
+
+    let host = sheet.view as! MosaicSheetHostView
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    let target = host.convert(
+      NSPoint(x: probe.bounds.midX, y: probe.bounds.midY),
+      from: probe
+    )
+    let hit = host.hitTest(target)
+    #expect(hit === probe)
+    #expect(dismissed == 0)
+  }
+
+  @Test func hitTestUsesSuperviewCoordinates() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    _ = sheet.view
+    let host = sheet.view as! MosaicSheetHostView
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    let parent = NSView(frame: NSRect(x: 0, y: 0, width: 1_100, height: 800))
+    host.setFrameOrigin(NSPoint(x: 80, y: 50))
+    parent.addSubview(host)
+    parent.layoutSubtreeIfNeeded()
+
+    let panel = sheet.panelFrameForTesting
+    let insideParent = NSPoint(x: host.frame.minX + panel.midX, y: host.frame.minY + panel.midY)
+    let insideHit = host.hitTest(insideParent)
+    #expect(insideHit !== host)
+    #expect(insideHit != nil)
+
+    let outsideParent = NSPoint(x: host.frame.minX + 8, y: host.frame.minY + 8)
+    #expect(host.hitTest(outsideParent) === host)
+  }
+
+  @Test func sheetChromeHidesCloseAndShowsAFooterNote() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    _ = sheet.view
+    sheet.showsCloseButton = false
+    sheet.setFooterNote("Double-click an item to add it instantly")
+    sheet.view.layoutSubtreeIfNeeded()
+    #expect(sheet.isCloseControlVisibleForTesting == false)
+    #expect(sheet.footerNoteForTesting == "Double-click an item to add it instantly")
+  }
+
   @Test func sheetsWithoutMaximizeStayCompact() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)

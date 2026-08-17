@@ -21,7 +21,6 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
   private let onCancelled: () -> Void
 
   private let searchField = MosaicTextField(frame: .zero)
-  private let rule = NSView(frame: .zero)
   private let scrollView = NSScrollView(frame: .zero)
   private let listStack = NSStackView()
   private let emptyLabel = NSTextField(wrappingLabelWithString: "")
@@ -44,9 +43,10 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
     self.onCancelled = onCancel
     super.init(
       title: "Choose what to place on the canvas",
-      width: 720,
+      width: 660,
       theme: theme
     )
+    showsCloseButton = false
   }
 
   @available(*, unavailable)
@@ -57,11 +57,18 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildContent()
+    setFooterNote("Double-click an item to add it instantly")
     setActions(
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
         self?.onCancelled()
       },
-      leadingCancel: true
+      confirm: .init(
+        title: "Add to Canvas",
+        style: .primary,
+        isEnabledInitially: false
+      ) { [weak self] in
+        self?.activateHighlightedOrFirst()
+      }
     )
     rebuildGrid()
   }
@@ -74,10 +81,7 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
   public override func applyTheme() {
     super.applyTheme()
     searchField.theme = theme
-    emptyLabel.textColor = theme.colors.grayText
-    view.withEffectiveAppearance {
-      rule.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
-    }
+    emptyLabel.textColor = theme.colors.tertiaryText
     for header in sectionHeaders {
       header.apply(theme: theme)
     }
@@ -116,6 +120,16 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
     activate(id)
   }
 
+  func highlightForTesting(_ id: String) {
+    setHighlighted(id)
+  }
+
+  func confirmForTesting() {
+    activateHighlightedOrFirst()
+  }
+
+  var isConfirmEnabledForTesting: Bool { confirmButton?.isEnabled ?? false }
+
   func moveHighlightForTesting(dRow: Int, dCol: Int) {
     moveHighlight(dRow: dRow, dCol: dCol)
   }
@@ -127,7 +141,8 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
 
   private func buildContent() {
     searchField.theme = theme
-    searchField.placeholder = "Filter"
+    searchField.placeholder = "Search"
+    searchField.leadingSystemImage = "magnifyingglass"
     searchField.translatesAutoresizingMaskIntoConstraints = false
     searchField.onChange = { [weak self] _ in
       self?.rebuildGrid()
@@ -153,9 +168,6 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
       }
     }
 
-    rule.wantsLayer = true
-    rule.translatesAutoresizingMaskIntoConstraints = false
-
     listStack.orientation = .vertical
     listStack.alignment = .leading
     listStack.spacing = 8
@@ -179,22 +191,16 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
     listHeightConstraint = height
 
     contentView.addSubview(searchField)
-    contentView.addSubview(rule)
     contentView.addSubview(scrollView)
     contentView.addSubview(emptyLabel)
     NSLayoutConstraint.activate([
       searchField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      searchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       searchField.topAnchor.constraint(equalTo: contentView.topAnchor),
-      searchField.widthAnchor.constraint(equalToConstant: 200),
-
-      rule.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      rule.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      rule.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 14),
-      rule.heightAnchor.constraint(equalToConstant: 1),
 
       scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 10),
+      scrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
       scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
       height,
 
@@ -244,7 +250,7 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
     let isEmpty = shown.isEmpty
     emptyLabel.stringValue =
       isEmpty
-      ? (query.isEmpty ? "Nothing to place." : "No item matches “\(query)”.")
+      ? (query.isEmpty ? "Nothing to place." : "No results for “\(query)”")
       : ""
     emptyLabel.isHidden = !isEmpty
     scrollView.isHidden = isEmpty
@@ -255,11 +261,14 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
       sectionHeaders.append(header)
       listStack.addArrangedSubview(header)
       header.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
-      listStack.setCustomSpacing(4, after: header)
+      listStack.setCustomSpacing(8, after: header)
 
       let flow = NewItemSheetFlowView(frame: .zero)
       for (index, item) in section.items.enumerated() {
         let cell = NewItemSheetCellView(item: item, theme: theme)
+        cell.onHighlight = { [weak self] id in
+          self?.setHighlighted(id)
+        }
         cell.onActivate = { [weak self] id in
           self?.activate(id)
         }
@@ -309,6 +318,7 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
 
   private func setHighlighted(_ id: String?) {
     highlightedID = id
+    confirmButton?.isEnabled = id != nil
     for (cellID, cell) in cellViews {
       cell.setHighlighted(cellID == id)
     }
@@ -376,32 +386,20 @@ private struct GridSlot: Equatable {
 
 @MainActor
 private final class NewItemSectionHeaderView: NSView {
-  static let height: CGFloat = 26
+  static let height: CGFloat = 28
 
+  private let title: String
   private let titleLabel = NSTextField(labelWithString: "")
-  private let line = NSView(frame: .zero)
 
   init(title: String, theme: MosaicTheme) {
+    self.title = title
     super.init(frame: .zero)
-    titleLabel.stringValue = title
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-    titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-    line.wantsLayer = true
-    line.translatesAutoresizingMaskIntoConstraints = false
-
     addSubview(titleLabel)
-    addSubview(line)
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: Self.height),
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-      line.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 10),
-      line.trailingAnchor.constraint(equalTo: trailingAnchor),
-      line.centerYAnchor.constraint(equalTo: centerYAnchor),
-      line.heightAnchor.constraint(equalToConstant: 1),
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+      titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
     ])
     apply(theme: theme)
   }
@@ -412,18 +410,22 @@ private final class NewItemSectionHeaderView: NSView {
   }
 
   func apply(theme: MosaicTheme) {
-    titleLabel.textColor = theme.colors.grayText
-    withEffectiveAppearance {
-      line.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
-    }
+    titleLabel.attributedStringValue = NSAttributedString(
+      string: title.uppercased(),
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+        .foregroundColor: theme.colors.tertiaryText,
+        .kern: 0.77,
+      ]
+    )
   }
 }
 
 @MainActor
 private final class NewItemSheetFlowView: NSView {
   static let columns = NewItemSheetViewController.columnCount
-  static let cellHeight: CGFloat = 112
-  static let spacing: CGFloat = 8
+  static let cellHeight: CGFloat = 108
+  static let spacing: CGFloat = 6
 
   private var cells: [NewItemSheetCellView] = []
   private var heightConstraint: NSLayoutConstraint?
@@ -480,6 +482,7 @@ private final class NewItemSheetFlowView: NSView {
 @MainActor
 private final class NewItemSheetCellView: NSView {
   let item: MosaicContextMenuItem
+  var onHighlight: ((String) -> Void)?
   var onActivate: ((String) -> Void)?
 
   private var theme: MosaicTheme
@@ -488,6 +491,7 @@ private final class NewItemSheetCellView: NSView {
   private let titleLabel = NSTextField(wrappingLabelWithString: "")
   private var isHighlighted = false
   private var isPressed = false
+  private var isHovered = false
 
   init(item: MosaicContextMenuItem, theme: MosaicTheme) {
     self.item = item
@@ -500,14 +504,14 @@ private final class NewItemSheetCellView: NSView {
 
     if let systemImage = item.systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: item.title)
-      iconView.symbolConfiguration = .init(pointSize: 22, weight: .regular)
+      iconView.symbolConfiguration = .init(pointSize: 20, weight: .regular)
     }
     iconView.imageScaling = .scaleProportionallyDown
     iconView.translatesAutoresizingMaskIntoConstraints = false
     well.addSubview(iconView)
 
     titleLabel.stringValue = item.title
-    titleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    titleLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
     titleLabel.alignment = .center
     titleLabel.maximumNumberOfLines = 2
     titleLabel.lineBreakMode = .byWordWrapping
@@ -518,14 +522,14 @@ private final class NewItemSheetCellView: NSView {
 
     NSLayoutConstraint.activate([
       well.centerXAnchor.constraint(equalTo: centerXAnchor),
-      well.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+      well.topAnchor.constraint(equalTo: topAnchor, constant: 13),
       well.widthAnchor.constraint(equalToConstant: 52),
       well.heightAnchor.constraint(equalToConstant: 52),
 
       iconView.centerXAnchor.constraint(equalTo: well.centerXAnchor),
       iconView.centerYAnchor.constraint(equalTo: well.centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: 28),
-      iconView.heightAnchor.constraint(equalToConstant: 28),
+      iconView.widthAnchor.constraint(equalToConstant: 26),
+      iconView.heightAnchor.constraint(equalToConstant: 26),
 
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
       titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -567,36 +571,38 @@ private final class NewItemSheetCellView: NSView {
 
   private func refreshAppearance() {
     let enabled = item.isEnabled
+    let selected = isHighlighted && enabled
     let content: NSColor =
       if !enabled {
         theme.colors.tertiaryText
-      } else if isHighlighted {
-        theme.colors.accent
+      } else if selected {
+        .white
       } else {
         theme.colors.text
       }
     iconView.contentTintColor = content
-    titleLabel.textColor = enabled ? theme.colors.text : theme.colors.tertiaryText
-
-    let plate: NSColor =
-      if !enabled {
-        .clear
-      } else if isPressed {
-        theme.colors.pressedFill
-      } else if isHighlighted {
-        theme.colors.accentMuted
-      } else {
-        .clear
-      }
-    let wellFill =
-      isHighlighted && enabled ? theme.colors.controlSurfaceHover : theme.colors.controlSurface
+    titleLabel.textColor = content
 
     withEffectiveAppearance {
-      layer?.cornerRadius = theme.cornerRadiusMedium
-      layer?.backgroundColor = plate.cgColor
+      layer?.cornerRadius = 10
+      layer?.borderWidth = selected ? 1 : 0
+      layer?.borderColor = selected
+        ? theme.colors.accent.withAlphaComponent(0.55).cgColor
+        : nil
+      layer?.backgroundColor = selected
+        ? theme.colors.accent.withAlphaComponent(isPressed ? 0.34 : 0.24).cgColor
+        : NSColor.clear.cgColor
       well.layer?.cornerRadius = 12
-      well.layer?.backgroundColor = wellFill.cgColor
+      well.layer?.borderWidth = 1
+      well.layer?.borderColor = theme.colors.sheetHairline.cgColor
+      let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      well.layer?.backgroundColor = (
+        selected
+          ? theme.colors.controlSurfaceHover
+          : NSColor.white.withAlphaComponent(isDark ? 0.07 : 0.62)
+      ).cgColor
     }
+    MosaicHoverLift.apply(to: self, lifted: isHovered && enabled && !isPressed)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -606,7 +612,13 @@ private final class NewItemSheetCellView: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refreshAppearance()
+  }
+
   override func mouseExited(with event: NSEvent) {
+    isHovered = false
     isPressed = false
     refreshAppearance()
   }
@@ -623,8 +635,11 @@ private final class NewItemSheetCellView: NSView {
     isPressed = false
     refreshAppearance()
     let location = convert(event.locationInWindow, from: nil)
-    if wasPressed, bounds.contains(location) {
+    guard wasPressed, bounds.contains(location) else { return }
+    if event.clickCount >= 2 {
       onActivate?(item.id)
+    } else {
+      onHighlight?(item.id)
     }
   }
 }

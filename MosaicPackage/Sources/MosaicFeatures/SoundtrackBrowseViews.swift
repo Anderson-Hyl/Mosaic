@@ -202,7 +202,7 @@ final class SoundtrackPosterView: NSView {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    bounds.contains(point) ? self : nil
+    frame.contains(point) ? self : nil
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -226,6 +226,7 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   private let titleField = NSTextField(labelWithString: "")
   private let artistField = NSTextField(labelWithString: "")
   private var isPressed = false
+  private var isHovered = false
 
   var pickID: String?
   var artworkURL: URL?
@@ -269,6 +270,15 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
       artistField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1),
       artistField.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
     ])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
   }
 
   @available(*, unavailable)
@@ -302,13 +312,26 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
     addCursorRect(bounds, cursor: .pointingHand)
   }
 
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    MosaicHoverLift.apply(to: self, lifted: !isPressed)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    isPressed = false
+    MosaicHoverLift.apply(to: self, lifted: false)
+  }
+
   override func mouseDown(with event: NSEvent) {
     isPressed = true
+    MosaicHoverLift.apply(to: self, lifted: false)
   }
 
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
+    MosaicHoverLift.apply(to: self, lifted: isHovered)
     guard wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {

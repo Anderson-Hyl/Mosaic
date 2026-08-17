@@ -98,6 +98,34 @@ struct SoundtrackPickerTests {
   }
 
   @Test
+  func coverHitsStayInsideTheSheet() throws {
+    _ = NSApplication.shared
+    let picker = makePicker(soundtrack: nil)
+    picker.applyPicksForTesting(albumPicks(count: 6))
+    let host = picker.view as! MosaicSheetHostView
+    host.setFrameSize(NSSize(width: 900, height: 720))
+    host.layoutSubtreeIfNeeded()
+
+    let card = try #require(picker.coverCardsForTesting.first)
+    let onCover = host.convert(
+      NSPoint(x: card.bounds.midX, y: card.bounds.maxY - 12),
+      from: card
+    )
+    let hit = host.hitTest(onCover)
+    #expect(hit !== host)
+    #expect(hit === card || hit?.isDescendant(of: card) == true)
+  }
+
+  @Test
+  func coverPosterHitTestUsesSuperviewCoordinates() {
+    let card = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 180))
+    let poster = SoundtrackPosterView(frame: NSRect(x: 0, y: 40, width: 140, height: 140))
+    card.addSubview(poster)
+    #expect(poster.hitTest(NSPoint(x: 70, y: 160)) === poster)
+    #expect(poster.hitTest(NSPoint(x: 70, y: 10)) == nil)
+  }
+
+  @Test
   func coverGridGrowsTallerThanTheViewport() {
     let grid = SoundtrackCoverGridView(frame: .zero)
     grid.apply(picks: albumPicks(count: 10))

@@ -46,6 +46,13 @@ open class MosaicSheetViewController: NSViewController {
     }
   }
 
+  public var showsCloseButton = true {
+    didSet {
+      guard isViewLoaded else { return }
+      refreshHeaderControls()
+    }
+  }
+
   private let sheetTitle: String
   private let sheetSubtitle: String?
   private let sheetSymbol: String?
@@ -63,10 +70,14 @@ open class MosaicSheetViewController: NSViewController {
     style: .plain
   )
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
+  private let footerBar = NSView(frame: .zero)
+  private let footerNoteLabel = NSTextField(labelWithString: "")
   private let footerStack = NSStackView()
   private var footerLeadingEqual: NSLayoutConstraint?
   private var titleLeadingToIcon: NSLayoutConstraint?
   private var titleLeadingToPanel: NSLayoutConstraint?
+  private var titleTrailingToControls: NSLayoutConstraint?
+  private var titleTrailingToPanel: NSLayoutConstraint?
   private var contentTopToSubtitle: NSLayoutConstraint?
   private var contentTopToTitle: NSLayoutConstraint?
 
@@ -114,7 +125,7 @@ open class MosaicSheetViewController: NSViewController {
     root.addSubview(panel)
 
     titleLabel.stringValue = sheetTitle
-    titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+    titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
     subtitleLabel.stringValue = sheetSubtitle ?? ""
@@ -141,9 +152,18 @@ open class MosaicSheetViewController: NSViewController {
 
     contentView.translatesAutoresizingMaskIntoConstraints = false
 
+    footerBar.wantsLayer = true
+    footerBar.translatesAutoresizingMaskIntoConstraints = false
+
+    footerNoteLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    footerNoteLabel.lineBreakMode = .byTruncatingTail
+    footerNoteLabel.isHidden = true
+    footerNoteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    footerNoteLabel.translatesAutoresizingMaskIntoConstraints = false
+
     footerStack.orientation = .horizontal
     footerStack.alignment = .centerY
-    footerStack.spacing = 8
+    footerStack.spacing = 9
     footerStack.translatesAutoresizingMaskIntoConstraints = false
 
     panel.addSubview(iconView)
@@ -154,7 +174,9 @@ open class MosaicSheetViewController: NSViewController {
     }
     panel.addSubview(closeButton)
     panel.addSubview(contentView)
-    panel.addSubview(footerStack)
+    panel.addSubview(footerBar)
+    footerBar.addSubview(footerNoteLabel)
+    footerBar.addSubview(footerStack)
 
     compactPanelConstraints = [
       panel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
@@ -176,7 +198,7 @@ open class MosaicSheetViewController: NSViewController {
     )
     let titleToPanel = titleLabel.leadingAnchor.constraint(
       equalTo: panel.leadingAnchor,
-      constant: 22
+      constant: 20
     )
     titleLeadingToIcon = titleToIcon
     titleLeadingToPanel = titleToPanel
@@ -184,7 +206,7 @@ open class MosaicSheetViewController: NSViewController {
     titleToPanel.isActive = sheetSymbol == nil
 
     let footerLeading = footerStack.leadingAnchor.constraint(
-      equalTo: panel.leadingAnchor,
+      equalTo: footerBar.leadingAnchor,
       constant: 20
     )
     footerLeadingEqual = footerLeading
@@ -204,6 +226,19 @@ open class MosaicSheetViewController: NSViewController {
     contentBelowTitle.isActive = sheetSubtitle == nil
 
     let titleTrailingAnchor = allowsMaximize ? maximizeButton.leadingAnchor : closeButton.leadingAnchor
+    let trailingToControls = titleLabel.trailingAnchor.constraint(
+      lessThanOrEqualTo: titleTrailingAnchor,
+      constant: -8
+    )
+    let trailingToPanel = titleLabel.trailingAnchor.constraint(
+      lessThanOrEqualTo: panel.trailingAnchor,
+      constant: -20
+    )
+    titleTrailingToControls = trailingToControls
+    titleTrailingToPanel = trailingToPanel
+    trailingToControls.isActive = showsCloseButton || allowsMaximize
+    trailingToPanel.isActive = !(showsCloseButton || allowsMaximize)
+
     var headerConstraints: [NSLayoutConstraint] = [
       backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       backdrop.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -215,8 +250,7 @@ open class MosaicSheetViewController: NSViewController {
       iconView.widthAnchor.constraint(equalToConstant: 20),
       iconView.heightAnchor.constraint(equalToConstant: 20),
 
-      titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 20),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleTrailingAnchor, constant: -8),
+      titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 18),
 
       closeButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -236,18 +270,31 @@ open class MosaicSheetViewController: NSViewController {
       subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
 
-      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 22),
-      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -22),
+      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
+      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
 
-      footerStack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
+      footerBar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+      footerBar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+      footerBar.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+      footerBar.topAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+      footerNoteLabel.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 20),
+      footerNoteLabel.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+      footerNoteLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: footerStack.leadingAnchor,
+        constant: -12
+      ),
+
+      footerStack.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -20),
       footerStack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: panel.leadingAnchor,
+        greaterThanOrEqualTo: footerBar.leadingAnchor,
         constant: 20
       ),
-      footerStack.topAnchor.constraint(equalTo: contentView.bottomAnchor, constant: 20),
-      footerStack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -20),
+      footerStack.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 13),
+      footerStack.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -13),
     ])
 
+    closeButton.isHidden = !showsCloseButton
     view = root
   }
 
@@ -313,19 +360,31 @@ open class MosaicSheetViewController: NSViewController {
     footerLeadingEqual?.isActive = leadingCancel
   }
 
+  public func setFooterNote(_ text: String?) {
+    let note = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    footerNoteLabel.stringValue = note
+    footerNoteLabel.isHidden = note.isEmpty
+  }
+
   open func applyTheme() {
     guard isViewLoaded else { return }
     view.withEffectiveAppearance {
       backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
-      panel.layer?.cornerRadius = 14
-      panel.layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      panel.layer?.cornerRadius = 12
+      panel.layer?.backgroundColor = theme.colors.sheetBackground.cgColor
+      panel.layer?.borderWidth = 1
+      panel.layer?.borderColor = theme.colors.sheetHairline.cgColor
       panel.layer?.shadowColor = NSColor.black.cgColor
-      panel.layer?.shadowOpacity = 0.34
-      panel.layer?.shadowRadius = 30
-      panel.layer?.shadowOffset = CGSize(width: 0, height: -8)
+      panel.layer?.shadowOpacity = 0.5
+      panel.layer?.shadowRadius = 40
+      panel.layer?.shadowOffset = CGSize(width: 0, height: -12)
+      footerBar.layer?.backgroundColor = theme.colors.sheetFooterFill.cgColor
+      footerBar.layer?.cornerRadius = 12
+      footerBar.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
     }
     titleLabel.textColor = theme.colors.text
     subtitleLabel.textColor = theme.colors.grayText
+    footerNoteLabel.textColor = theme.colors.grayText
     iconView.contentTintColor = headerUsesAccent ? theme.colors.accent : theme.colors.grayText
     maximizeButton.theme = theme
     closeButton.theme = theme
@@ -357,7 +416,7 @@ open class MosaicSheetViewController: NSViewController {
 
   open override func viewDidAppear() {
     super.viewDidAppear()
-    view.window?.makeFirstResponder(self)
+    view.window?.makeFirstResponder(view)
   }
 
   private func applyMaximizeState(animated: Bool) {
@@ -387,11 +446,20 @@ open class MosaicSheetViewController: NSViewController {
       isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
     maximizeButton.setAccessibilityLabel(isMaximized ? "Restore" : "Maximize")
   }
+
+  private func refreshHeaderControls() {
+    closeButton.isHidden = !showsCloseButton
+    let showsTrailing = showsCloseButton || allowsMaximize
+    titleTrailingToControls?.isActive = showsTrailing
+    titleTrailingToPanel?.isActive = !showsTrailing
+  }
 }
 
 extension MosaicSheetViewController {
   var panelFrameForTesting: NSRect { panel.frame }
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
+  var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
+  var footerNoteForTesting: String { footerNoteLabel.stringValue }
 }
 
 /// Swallows everything behind the sheet: clicks must not reach the canvas, and
@@ -403,12 +471,12 @@ public final class MosaicSheetHostView: NSView {
   public var onBackdropClick: (() -> Void)?
   public weak var panel: NSView?
 
+  public override var acceptsFirstResponder: Bool { true }
+
   public override func hitTest(_ point: NSPoint) -> NSView? {
-    if let panel {
-      let local = convert(point, to: panel)
-      if panel.bounds.contains(local) {
-        return panel.hitTest(local) ?? panel
-      }
+    guard let hit = super.hitTest(point) else { return self }
+    if let panel, hit === panel || hit.isDescendant(of: panel) {
+      return hit
     }
     return self
   }
@@ -418,6 +486,16 @@ public final class MosaicSheetHostView: NSView {
   }
 
   public override func rightMouseDown(with event: NSEvent) {}
+
+  public override func scrollWheel(with event: NSEvent) {}
+
+  public override func magnify(with event: NSEvent) {}
+
+  public override func smartMagnify(with event: NSEvent) {}
+
+  public override func swipe(with event: NSEvent) {}
+
+  public override func rotate(with event: NSEvent) {}
 
   public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

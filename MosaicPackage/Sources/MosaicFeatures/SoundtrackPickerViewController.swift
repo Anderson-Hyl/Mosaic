@@ -69,6 +69,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildContent()
+    setFooterNote("Click a cover to play.")
     setDismissAction(
       .init(title: "Done", style: .primary) { [weak self] in
         self?.onDismiss()

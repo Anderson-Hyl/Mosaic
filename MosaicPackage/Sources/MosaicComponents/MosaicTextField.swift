@@ -39,12 +39,19 @@ public final class MosaicTextField: NSView {
   /// Arrow keys while the field is first responder. Return true to consume.
   public var onCommand: ((MosaicTextFieldCommand) -> Bool)?
 
+  public var leadingSystemImage: String? {
+    didSet { applyLeadingAccessory() }
+  }
+
   private let field = NSTextField(string: "")
+  private let leadingIconView = NSImageView(frame: .zero)
   private var isHovered = false
   private var isFocused = false
   private var heightConstraint: NSLayoutConstraint?
+  private var fieldLeadingConstraint: NSLayoutConstraint?
 
   private let horizontalPadding: CGFloat = 10
+  private let leadingIconPadding: CGFloat = 32
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -69,13 +76,28 @@ public final class MosaicTextField: NSView {
     field.translatesAutoresizingMaskIntoConstraints = false
     addSubview(field)
 
-    let height = heightAnchor.constraint(equalToConstant: 34)
+    leadingIconView.imageScaling = .scaleProportionallyDown
+    leadingIconView.translatesAutoresizingMaskIntoConstraints = false
+    leadingIconView.isHidden = true
+    addSubview(leadingIconView)
+
+    let height = heightAnchor.constraint(equalToConstant: 33)
     heightConstraint = height
+    let fieldLeading = field.leadingAnchor.constraint(
+      equalTo: leadingAnchor,
+      constant: horizontalPadding
+    )
+    fieldLeadingConstraint = fieldLeading
     NSLayoutConstraint.activate([
       height,
-      field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalPadding),
+      fieldLeading,
       field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontalPadding),
       field.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+      leadingIconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      leadingIconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      leadingIconView.widthAnchor.constraint(equalToConstant: 15),
+      leadingIconView.heightAnchor.constraint(equalToConstant: 15),
     ])
 
     addTrackingArea(
@@ -117,12 +139,29 @@ public final class MosaicTextField: NSView {
       }
 
     withEffectiveAppearance {
-      layer?.cornerRadius = theme.cornerRadiusSmall
+      layer?.cornerRadius = 8
       layer?.backgroundColor = theme.colors.controlTrack.cgColor
       layer?.borderWidth = isFocused ? 2 : 1
       layer?.borderColor = border.cgColor
     }
     field.textColor = isEnabled ? theme.colors.text : theme.colors.tertiaryText
+    leadingIconView.contentTintColor = theme.colors.tertiaryText
+  }
+
+  private func applyLeadingAccessory() {
+    if let leadingSystemImage {
+      leadingIconView.image = NSImage(
+        systemSymbolName: leadingSystemImage,
+        accessibilityDescription: nil
+      )
+      leadingIconView.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+      leadingIconView.isHidden = false
+      fieldLeadingConstraint?.constant = leadingIconPadding
+    } else {
+      leadingIconView.image = nil
+      leadingIconView.isHidden = true
+      fieldLeadingConstraint?.constant = horizontalPadding
+    }
   }
 
   public override var acceptsFirstResponder: Bool { isEnabled }
