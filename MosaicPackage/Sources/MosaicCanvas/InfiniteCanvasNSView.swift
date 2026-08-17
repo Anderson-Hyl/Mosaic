@@ -2281,7 +2281,7 @@ public final class InfiniteCanvasNSView: NSView {
       let viewRect = alignedRect(transform.viewRect(for: node.frame), scale: backing)
       if let host = hostViews[id] {
         if !rectsNearlyEqual(host.frame, viewRect) {
-          host.frame = viewRect
+          host.setCameraFrame(viewRect)
         }
         continue
       }

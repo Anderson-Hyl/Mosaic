@@ -14,6 +14,8 @@ final class CanvasNodeHostView: NSView {
   private var zoom: Double = 1
   private var theme = MosaicTheme.standard
   private var isHovered = false
+  private var cameraScalesContent = false
+  private var isSettingCameraFrame = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -80,6 +82,7 @@ final class CanvasNodeHostView: NSView {
     self.zoom = zoom
     self.theme = theme
     worldSize = CGSize(width: node.frame.width, height: node.frame.height)
+    cameraScalesContent = false
 
     // Content views handle tier changes internally (a note swaps its own label
     // for a text view, a terminal attaches or detaches its session), so the view
@@ -128,7 +131,11 @@ final class CanvasNodeHostView: NSView {
 
   override func layout() {
     super.layout()
-    layoutContent()
+    if cameraScalesContent {
+      scaleContent()
+    } else {
+      layoutContent()
+    }
     applyFocusHalo()
   }
 
@@ -137,21 +144,47 @@ final class CanvasNodeHostView: NSView {
     applyFocusHalo()
   }
 
+  /// The camera's per-frame resize. Rewriting scaleView geometry every frame
+  /// re-runs the content's Auto Layout, whose screen-pixel rounding lands text
+  /// on a slightly different world frame each tick — every label re-measures
+  /// and re-rasterizes per frame, which reads as flickering text while zooming.
+  /// So a camera resize keeps the settled geometry and only scales the layer;
+  /// the next `update(node:…)` (viewport settle, at the latest) lands real
+  /// geometry again.
+  func setCameraFrame(_ rect: CGRect) {
+    isSettingCameraFrame = true
+    frame = rect
+    isSettingCameraFrame = false
+  }
+
   /// Content follows the host's size the moment it changes, not at the next
   /// layout pass. The canvas sets `update(node:…)` and `frame` in that order,
   /// so on the way into fullscreen the update would otherwise size the content
   /// against the tile's *old* on-screen box.
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    layoutContent()
+    cameraScalesContent = isSettingCameraFrame && hasSettledContentGeometry
+    if cameraScalesContent {
+      scaleContent()
+    } else {
+      layoutContent()
+    }
     applyFocusHalo()
+  }
+
+  private var hasSettledContentGeometry: Bool {
+    contentView != nil
+      && worldSize.width > 0 && worldSize.height > 0
+      && scaleView.frame.width > 0 && scaleView.frame.height > 0
   }
 
   /// Content is authored in world units and shown at canvas zoom without reflow.
   /// `scaleView.frame` is the on-screen box and `scaleView.bounds` is the world
   /// box. Both must be written every layout: setting `frame` can reset `bounds`
   /// to match, and skipping a "same" bounds write lets Auto Layout solve chrome
-  /// against the screen size so title-bar buttons swim while zooming.
+  /// against the screen size so title-bar buttons swim while zooming. The layer
+  /// scale is written explicitly because an equal-geometry write would leave a
+  /// stale camera transform in place.
   private func layoutContent() {
     guard let contentView, worldSize.width > 0, worldSize.height > 0 else { return }
     let viewSize = bounds.size
@@ -161,10 +194,32 @@ final class CanvasNodeHostView: NSView {
     CATransaction.setDisableActions(true)
     scaleView.frame = CGRect(origin: .zero, size: viewSize)
     scaleView.bounds = CGRect(origin: .zero, size: worldSize)
+    scaleView.layer?.setAffineTransform(
+      CGAffineTransform(
+        scaleX: viewSize.width / worldSize.width,
+        y: viewSize.height / worldSize.height
+      )
+    )
     contentView.frame = CGRect(origin: .zero, size: scaleView.bounds.size)
 
     let backing = window?.backingScaleFactor ?? 2
     contentView.layer?.contentsScale = backing * max(1, zoom)
+    CATransaction.commit()
+  }
+
+  /// The gesture-time half of `layoutContent`: same on-screen box, but carried
+  /// entirely by the layer so no view below the host is touched. The layer's
+  /// bounds stay the world box, so the absolute scale is view size over world.
+  private func scaleContent() {
+    guard worldSize.width > 0, worldSize.height > 0 else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scaleView.layer?.setAffineTransform(
+      CGAffineTransform(
+        scaleX: bounds.width / worldSize.width,
+        y: bounds.height / worldSize.height
+      )
+    )
     CATransaction.commit()
   }
 
