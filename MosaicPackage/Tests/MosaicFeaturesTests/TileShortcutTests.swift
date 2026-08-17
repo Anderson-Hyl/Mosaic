@@ -334,6 +334,17 @@ struct TileShortcutTests {
         from: keyEvent(characters: "n", modifiers: .command)
       ) == .newItem
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "u", modifiers: .command)
+      ) == .openSoundtrack
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "u", modifiers: [.command, .shift])
+      ) == nil,
+      "plain ⌘U opens the soundtrack picker"
+    )
   }
 
   @Test

@@ -20,6 +20,7 @@ public final class MosaicRootViewController: NSViewController {
   private var roomEditor: RoomEditorViewController?
   private var prReviewEditor: PRReviewEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
+  private var soundtrackPicker: SoundtrackPickerViewController?
   private var windowPicker: WindowPickerViewController?
   private var webAddressSheet: WebAddressSheetViewController?
   private var worktreeSheet: WorktreeSheetViewController?
@@ -202,8 +203,8 @@ public final class MosaicRootViewController: NSViewController {
     return true
   }
 
-  /// ⌘± zoom about selection / active workspace, ⌘0 fit, ⌘N new, and ⇧⌘M maximize.
-  /// Same window and sheet gates as camera shortcuts.
+  /// ⌘± zoom about selection / active workspace, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
+  /// and ⌘U soundtrack picker. Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -224,6 +225,8 @@ public final class MosaicRootViewController: NSViewController {
       performFitFromKeyboard()
     case .newItem:
       openNewItemSheet()
+    case .openSoundtrack:
+      openSoundtrackPickerFromKeyboard()
     }
     return true
   }
@@ -283,10 +286,11 @@ public final class MosaicRootViewController: NSViewController {
     case moveToOpenSpace
     case fit
     case newItem
+    case openSoundtrack
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
-  /// (move to open space). Nil for anything else.
+  /// (move to open space), ⌘U (soundtrack picker). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -311,6 +315,8 @@ public final class MosaicRootViewController: NSViewController {
       return .fit
     case "n", "N":
       return .newItem
+    case "u", "U":
+      return .openSoundtrack
     default:
       return nil
     }
@@ -586,6 +592,9 @@ public final class MosaicRootViewController: NSViewController {
       guard let self, let roomID = self.store.roomID else { return }
       self.store.send(.roomSettingsTapped(roomID: roomID))
     }
+    canvas.onSoundtrackPicker = { [weak self] in
+      self?.store.send(.soundtrackPickerTapped)
+    }
     canvas.onSoundtrackToggle = { [weak self] in
       guard let self else { return }
       SoundtrackDebugLog.notice(
@@ -842,30 +851,46 @@ public final class MosaicRootViewController: NSViewController {
       worktreeSheet = nil
     }
 
+    if store.isSoundtrackPickerPresented, soundtrackPicker == nil {
+      let picker = SoundtrackPickerViewController(
+        theme: MosaicTheme(tint: store.tint),
+        soundtrack: store.soundtrack,
+        catalog: .live,
+        onBind: { [weak self] soundtrack in
+          guard let self else { return }
+          let alreadyBound = soundtrack == self.musicSession.soundtrack
+          SoundtrackDebugLog.notice(
+            "picker bind alreadyBound=\(alreadyBound) id=\(soundtrack?.id ?? "nil") title=\(soundtrack?.displayName ?? "nil")"
+          )
+          self.store.send(.soundtrackSet(soundtrack))
+          if alreadyBound, soundtrack != nil {
+            self.musicSession.replay()
+            self.applySoundtrackTransport(soundtrack)
+          }
+        },
+        onDismiss: { [weak self] in
+          self?.store.send(.soundtrackPickerDismissed)
+        }
+      )
+      install(sheet: picker)
+      soundtrackPicker = picker
+    } else if !store.isSoundtrackPickerPresented, let picker = soundtrackPicker {
+      dismiss(sheet: picker)
+      soundtrackPicker = nil
+    }
+
     if let target = store.roomSettings, roomSettingsEditor == nil {
       let editor = RoomSettingsViewController(
         theme: MosaicTheme(tint: store.tint),
         name: target.name,
         directoryPath: target.directoryPath,
-        soundtrack: target.soundtrack,
-        catalog: .live,
-        onSubmit: { [weak self] name, directoryPath, soundtrack in
-          guard let self else { return }
-          let alreadyBound = soundtrack == self.musicSession.soundtrack
-          SoundtrackDebugLog.notice(
-            "settings submit alreadyBound=\(alreadyBound) id=\(soundtrack?.id ?? "nil") title=\(soundtrack?.displayName ?? "nil") session=\(self.musicSession.soundtrack?.id ?? "nil")"
-          )
-          self.store.send(
+        onSubmit: { [weak self] name, directoryPath in
+          self?.store.send(
             .roomSettingsSubmitted(
               name: name,
-              directoryPath: directoryPath,
-              soundtrack: soundtrack
+              directoryPath: directoryPath
             )
           )
-          if alreadyBound, soundtrack != nil {
-            self.musicSession.replay()
-            self.applySoundtrackTransport(soundtrack)
-          }
         },
         onCancel: { [weak self] in
           self?.store.send(.roomSettingsCancelled)
@@ -1091,6 +1116,7 @@ public final class MosaicRootViewController: NSViewController {
       windowPicker,
       webAddressSheet,
       worktreeSheet,
+      soundtrackPicker,
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,
@@ -1214,6 +1240,15 @@ public final class MosaicRootViewController: NSViewController {
     performFitFromKeyboard()
   }
 
+  @objc public func mosaicSoundtrack(_ sender: Any?) {
+    openSoundtrackPickerFromKeyboard()
+  }
+
+  private func openSoundtrackPickerFromKeyboard() {
+    guard !store.isSoundtrackPickerPresented else { return }
+    store.send(.soundtrackPickerTapped)
+  }
+
   @objc public func mosaicWallpaper(_ sender: Any?) {
     if let workspaceID = store.activeWorkspaceID {
       presentWallpaperSheet(workspaceID: workspaceID)
@@ -1265,11 +1300,7 @@ public final class MosaicRootViewController: NSViewController {
   private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
     posterLoader.applyThumb(soundtrack) { [weak self] image in
       guard let self else { return }
-      let current =
-        self.store.roomSettings?.roomID == self.store.roomID
-        ? self.musicSession.soundtrack
-        : self.store.soundtrack
-      guard current == soundtrack else { return }
+      guard self.store.soundtrack == soundtrack else { return }
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,

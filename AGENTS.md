@@ -41,7 +41,7 @@ also read:
 
 11. `Documentation/Mosaic · Handoff · Room Soundtrack.md`
 
-Do not add a music tile kind. Soundtrack is a Room property. Playback
+Do not add a music tile kind. Soundtrack is an app property. Playback
 is in-process `ApplicationMusicPlayer` (set the queue, `play()`, then
 `playbackRate = 1` if it returns paused). Do not bring Music.app
 forward. `SystemMusicPlayer` is still unavailable on macOS.
@@ -53,7 +53,7 @@ When working on **user-bound surfaces** (web URL / window bind at create,
 13. `Documentation/Mosaic · Handoff · User-bound Surfaces.md`
 
 Do not fold soundtrack into `createBoundSurface`. Binding a page or
-window is a separate line from the room's song.
+window is a separate line from the app's song.
 
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window

@@ -261,6 +261,19 @@ struct UIDriverTests {
     #expect(opened, "the room pill never received the click")
   }
 
+  @Test func clickingTheSoundtrackPillOpensThePicker() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    workspace.layoutSubtreeIfNeeded()
+    var opened = false
+    workspace.onSoundtrackPicker = { opened = true }
+
+    try UIDriver.clickControl(matching: "soundtrack")
+
+    #expect(opened, "the soundtrack pill never received the click")
+  }
+
   @Test func clickingSaveOnAnOpenSheetRunsTheConfirmAction() throws {
     let (window, workspace) = makeHost()
     defer { tearDownHost(window) }
@@ -275,6 +288,26 @@ struct UIDriverTests {
 
     try UIDriver.clickControl(matching: "save")
     #expect(saved)
+  }
+
+  @Test func sheetInfoAndClickReadCoverPicks() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    var selected = ""
+    let sheet = DummyCoverSheet { selected = $0 }
+    workspace.addSubview(sheet.view)
+    sheet.view.frame = workspace.bounds
+    window.layoutIfNeeded()
+    sheet.view.layoutSubtreeIfNeeded()
+
+    let info = try UIDriver.sheetInfo()
+    #expect(info["row_count"] as? Int == 2)
+    let rows = info["rows"] as? [String] ?? []
+    #expect(rows.contains(where: { $0.contains("Voyages") }))
+    #expect(rows.contains(where: { $0.contains("In Rainbows") }))
+
+    try UIDriver.clickSheetRow(matching: "Voyages", index: nil)
+    #expect(selected.contains("Voyages"), "click must land on the caption, not miss the card")
   }
 
   @Test func sidebarRowPrefersTheExactRoomNameOverALeftover() throws {
@@ -537,6 +570,74 @@ private final class StaticRows: NSObject, NSOutlineViewDataSource, NSOutlineView
       label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
     ])
     return cell
+  }
+}
+
+@MainActor
+private final class DummyCoverSheet: MosaicSheetViewController {
+  private let onPick: (String) -> Void
+
+  init(onPick: @escaping (String) -> Void) {
+    self.onPick = onPick
+    super.init(
+      title: "Room",
+      subtitle: "Soundtrack picks",
+      systemImage: "square.grid.2x2",
+      width: 400,
+      theme: .standard
+    )
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    setActions(
+      cancel: .init(title: "Cancel", style: .secondary) {},
+      confirm: .init(title: "Save", style: .primary) {}
+    )
+    let titles = ["Voyages  ·  Thrupence", "In Rainbows  ·  Radiohead"]
+    for (index, title) in titles.enumerated() {
+      let card = DummyCoverPick(title: title)
+      card.onSelect = onPick
+      card.translatesAutoresizingMaskIntoConstraints = false
+      contentView.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.leadingAnchor.constraint(
+          equalTo: contentView.leadingAnchor,
+          constant: CGFloat(index) * 130
+        ),
+        card.topAnchor.constraint(equalTo: contentView.topAnchor),
+        card.widthAnchor.constraint(equalToConstant: 120),
+        card.heightAnchor.constraint(equalToConstant: 160),
+        card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+      ])
+    }
+  }
+}
+
+@MainActor
+private final class DummyCoverPick: NSView {
+  var title: String
+  var onSelect: ((String) -> Void)?
+
+  init(title: String) {
+    self.title = title
+    super.init(frame: NSRect(x: 0, y: 0, width: 120, height: 160))
+    setAccessibilityElement(true)
+    setAccessibilityIdentifier(MosaicSheetViewController.pickAccessibilityIdentifier)
+    setAccessibilityLabel(title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func mouseDown(with event: NSEvent) {}
+
+  override func mouseUp(with event: NSEvent) {
+    onSelect?(title)
   }
 }
 

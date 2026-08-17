@@ -30,4 +30,5 @@ public enum MosaicBrand {
   /// strength, so the accent belongs to the surface family rather than sitting
   /// beside it. Kept as a literal because MosaicCore sits below MosaicComponents.
   public static let tint = MosaicRGBA(hex: 0x2D74CC)
+  public static let appleMusicTint = MosaicRGBA(hex: 0xEA4359)
 }
