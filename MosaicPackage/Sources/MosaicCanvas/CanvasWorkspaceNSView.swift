@@ -325,6 +325,11 @@ final class CanvasIconButton: NSView {
     refresh()
   }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, frame.contains(point) else { return nil }
+    return self
+  }
+
   override func mouseEntered(with event: NSEvent) {
     isHovered = true
     refresh()
@@ -443,6 +448,11 @@ private final class CanvasRoomButton: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     refresh()
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, frame.contains(point) else { return nil }
+    return self
   }
 
   override func mouseEntered(with event: NSEvent) {

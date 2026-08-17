@@ -33,7 +33,7 @@ final class TextNodeView: NSView {
     bodyLabel.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
     bodyLabel.lineBreakMode = .byWordWrapping
     bodyLabel.maximumNumberOfLines = 0
-    bodyLabel.cell?.truncatesLastVisibleLine = true
+    bodyLabel.cell?.truncatesLastVisibleLine = false
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
 

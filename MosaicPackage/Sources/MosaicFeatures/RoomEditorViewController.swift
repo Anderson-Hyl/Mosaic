@@ -113,6 +113,8 @@ public final class RoomEditorViewController: MosaicSheetViewController {
         self?.submit()
       }
     )
+    nameField.setAccessibilityLabel("Room name")
+    directoryField.setAccessibilityLabel("Room directory")
     nameField.onChange = { [weak self] _ in self?.refreshConfirmState() }
     nameField.onCommit = { [weak self] _ in self?.submit() }
     directoryField.onChange = { [weak self] _ in self?.refreshConfirmState() }

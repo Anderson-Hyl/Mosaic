@@ -165,32 +165,51 @@ path that makes ⌘Z work.
 
 ### Product tour (`Scripts/tour`)
 
-The argument the product is built on, in six beats: you group by *what you are
-working on*, not by what kind of thing each piece is. A ⌘-drag marks out the
-work and the region gets a name; it fills with a spec, a shell, an agent tile
-and a live window from another app — landing in a heap, because that is what a
-layout is *for*. One call says how the region sits and the tiles take their
-slots. Then both shells are set going and left running while the film moves on
-to a second piece of work, shaped differently on purpose. Finally the workspace
-fills the window and each tile in turn does the same, so fullscreen reads as a
-way of looking rather than a mode.
+**Rain Check** is the current end-to-end story tour. On a rainy Saturday
+morning, a programmer opens Mosaic; the opening note mentions the rain and a
+Rain tile answers it, clicked up to Heavy with the thunderstorm bolt on its
+own weather plate. A new Room is created on camera, given an Apple Music
+soundtrack, a workspace is drawn around yesterday's MusicKit merge, Review /
+Files / Git / Tests / Agent / Web are gathered, the focused tests run, and the
+fullscreen walk handles the evidence — scrolls the docs, opens a file, picks a
+commit — before the verdict sticky is typed on camera and dragged into line.
+Text tiles narrate the take through real character events with a synchronized
+typewriter and mouse-click sounds. Room Settings is opened through the real
+room pill so the soundtrack pick is visible. The take ends by locking Mosaic
+after a last rest note.
 
 ```sh
-Scripts/tour --list              # running order, about 108s at speed 1
-Scripts/tour                     # the take
-Scripts/tour --speed 2           # rehearse
-Scripts/tour --smoke             # no holds, no agent; just prove it runs
-Scripts/tour --window Safari     # pick the window-stream source
-Scripts/tour --agent claude      # which CLI the agent tile opens, or `none`
-Scripts/tour --keep              # stay in the tour room afterwards
+Scripts/tour --list                         # running order, about 2m30s
+Scripts/tour --preflight                    # sockets, tools, Music, agent; no edits
+Scripts/tour --countdown 8                  # record-ready take
+Scripts/tour --soundtrack-match "Suite"     # choose a stable Music library item
+Scripts/tour --speed 2 --no-music --agent none
+Scripts/tour --smoke                        # full fast UI regression
+Scripts/tour --keep                         # leave the completed Room open
+Scripts/tour --no-lock                      # skip the rest-and-lock ending
+Scripts/tour --reuse-room                   # skip the on-camera New Room sheet
+Scripts/tour --adopt-room                   # one-time claim of an old disposable tour Room
 ```
 
-It works in one reused room (`Mosaic · Tour`), emptied at the start of every
-take, and returns you to the room you came from. Screen Recording is optional:
-without it the window tile stays unbound and the take says so instead of
-failing. An agent CLI is optional the same way — the tile falls back to a shell
-that answers the question itself. The agent is only ever asked a read-only
-question about this repository.
+The take launches the installed app from `/Applications`. Real typing, menus,
+sheets, and drags need `Mosaic Debug.app`; Release deliberately has MCP but no
+UIDriver socket. `Scripts/run` only refreshes
+`.build/DerivedData/.../Mosaic.app` — after UIDriver changes, copy that
+product over `/Applications/Mosaic Debug.app` and quit any already-running
+Debug process, or the take fails with `Broken pipe` on `ping` or
+`unknown command: control.click`. Durable state and runtimes go through semantic MCP, while only
+the gestures an audience should see use UIDriver. The script checks the Unix
+socket's peer PID so another DerivedData Debug copy cannot be driven by
+mistake, takes a single-process run lock, and aborts if the loaded Room changes
+mid-take.
+
+The dedicated `Mosaic - Rain Check Tour` Room is reused only after its recorded
+owner id and directory match; an unclaimed existing Room requires the explicit,
+one-time `--adopt-room` acknowledgement. A default take ends on Mosaic Lock and keeps the tour Room. Pass `--no-lock`
+to restore the starting Room, camera, selection, background, and presentation
+instead. Test or Agent failure is written honestly into the final Note and Sticky. See
+[`Documentation/Mosaic · Product Tour.md`](Documentation/Mosaic%20%C2%B7%20Product%20Tour.md)
+for the shot-by-shot script and recording boundary.
 
 ### Feature checklist demo (`Scripts/demo-video`)
 

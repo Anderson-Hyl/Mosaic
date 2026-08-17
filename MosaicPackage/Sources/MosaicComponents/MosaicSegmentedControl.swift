@@ -136,6 +136,12 @@ public final class MosaicSegmentedControl: NSControl {
     sendAction(action, to: target)
   }
 
+  /// The clickable view of one segment, for drivers that deliver real mouse
+  /// events to a named control.
+  public func segmentView(withTag tag: Int) -> NSView? {
+    segmentButtons.first { $0.item.tag == tag }
+  }
+
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     applyTheme()
@@ -224,6 +230,10 @@ private final class SegmentButton: NSView {
     }
     stack.addArrangedSubview(titleLabel)
     addSubview(stack)
+
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(item.title)
 
     NSLayoutConstraint.activate([
       stack.centerXAnchor.constraint(equalTo: centerXAnchor),

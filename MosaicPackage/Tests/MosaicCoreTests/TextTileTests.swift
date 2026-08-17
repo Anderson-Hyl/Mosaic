@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -32,5 +33,28 @@ struct TextTileMetricsTests {
     let fitted = TextTileMetrics.fittedSize(for: "", width: 180)
     #expect(fitted.width == 180)
     #expect(fitted.height >= TextTileMetrics.minimumSize.height)
+  }
+
+  @Test
+  func wrappingALongLineGrowsTallerThanAShortOne() {
+    let short = TextTileMetrics.fittedSize(for: "Hi", width: 180)
+    let wrapped = TextTileMetrics.fittedSize(
+      for: "Saturday morning coffee and a quiet MusicKit check before breakfast",
+      width: 180
+    )
+    #expect(wrapped.width == 180)
+    #expect(wrapped.height > short.height)
+  }
+
+  @Test @MainActor
+  func aTwoLineCaptionIsAtLeastAsTallAsTheUnfocusedLabel() {
+    let body = "Saturday, 6:42 AM ☕️\nRain on the window. Easy morning."
+    let fitted = TextTileMetrics.fittedSize(for: body, width: 180)
+    let field = NSTextField(wrappingLabelWithString: body)
+    field.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
+    field.maximumNumberOfLines = 0
+    field.preferredMaxLayoutWidth = 180 - TextTileMetrics.horizontalPadding * 2
+    let needed = ceil(field.intrinsicContentSize.height) + TextTileMetrics.verticalPadding * 2
+    #expect(fitted.height >= needed)
   }
 }

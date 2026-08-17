@@ -598,15 +598,17 @@ public struct CanvasFeature {
         return .none
 
       case let .nodeContentChanged(id, content):
-        guard state.nodes[id: id]?.content != content else { return .none }
-        state.nodes[id: id]?.content = content
-        if let kind = state.nodes[id: id]?.kind, kind.isSelfTitling {
-          state.nodes[id: id]?.title = Self.noteTitle(for: content, kind: kind)
+        guard var node = state.nodes[id: id], node.content != content else { return .none }
+        node.content = content
+        if node.kind.isSelfTitling {
+          node.title = Self.noteTitle(for: content, kind: node.kind)
         }
-        if state.nodes[id: id]?.kind == .text, var frame = state.nodes[id: id]?.frame {
-          frame.size = TextTileMetrics.fittedSize(for: content, width: frame.width)
-          state.nodes[id: id]?.frame = frame
+        if node.kind == .text {
+          node.frame.size = TextTileMetrics.fittedSize(for: content, width: node.frame.width)
         }
+        // Assign the whole node so Observation sees the mutation. Field writes
+        // through `nodes[id:]?.frame` can stay invisible to the canvas observe.
+        state.nodes[id: id] = node
         return .none
 
       case let .backgroundStyleChanged(style):

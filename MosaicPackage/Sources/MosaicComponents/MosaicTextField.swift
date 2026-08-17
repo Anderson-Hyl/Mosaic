@@ -12,7 +12,10 @@ public final class MosaicTextField: NSView {
   }
 
   public var placeholder: String = "" {
-    didSet { field.placeholderString = placeholder }
+    didSet {
+      field.placeholderString = placeholder
+      setAccessibilityLabel(placeholder)
+    }
   }
 
   public var text: String {
@@ -82,6 +85,10 @@ public final class MosaicTextField: NSView {
       )
     )
 
+    setAccessibilityElement(true)
+    setAccessibilityRole(.textField)
+    setAccessibilityLabel(placeholder)
+
     applyTheme()
   }
 
@@ -116,10 +123,40 @@ public final class MosaicTextField: NSView {
     field.textColor = isEnabled ? theme.colors.text : theme.colors.tertiaryText
   }
 
+  public override var acceptsFirstResponder: Bool { isEnabled }
+
+  public override func becomeFirstResponder() -> Bool {
+    focus()
+  }
+
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, isEnabled, frame.contains(point) else { return nil }
+    return self
+  }
+
   /// Focus follows clicks anywhere in the box, not just on the text itself.
   public override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     window?.makeFirstResponder(field)
+  }
+
+  public override func keyDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    window?.makeFirstResponder(field)
+    field.keyDown(with: event)
+  }
+
+  /// Driver/script insertion: put characters through the field editor so
+  /// `onChange` / commit fire the same way a keystroke does.
+  public func insertCharacters(_ string: String) {
+    guard isEnabled, !string.isEmpty else { return }
+    focus()
+    if let editor = window?.fieldEditor(true, for: field) as? NSTextView {
+      editor.insertText(string, replacementRange: editor.selectedRange())
+    } else {
+      field.stringValue += string
+    }
+    onChange?(field.stringValue)
   }
 
   public override func mouseEntered(with event: NSEvent) {

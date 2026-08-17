@@ -93,6 +93,9 @@ public final class MosaicButton: NSControl {
     titleLabel.alignment = .center
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.isSelectable = false
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
 
     iconView.imageScaling = .scaleProportionallyDown
     applySymbol()

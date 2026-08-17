@@ -2,6 +2,7 @@ import AppKit
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import os
 
 @MainActor
 public final class RoomSettingsViewController: MosaicSheetViewController, NSTableViewDataSource,
@@ -321,8 +322,29 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     applyDraft(nil)
   }
 
+  /// MusicKit must not run on the main actor. The Debug control socket
+  /// answers on the main queue; an in-process library browse otherwise
+  /// freezes every `type` / `click` for tens of seconds.
+  private func authorizedStatus() async -> MusicCatalogStatus {
+    let catalog = catalog
+    return await Task.detached { await catalog.requestAuthorization() }.value
+  }
+
+  private func browsePage(
+    _ section: SoundtrackBrowse,
+    _ cursor: String?
+  ) async throws -> SoundtrackBrowsePage {
+    let catalog = catalog
+    return try await Task.detached { try await catalog.browse(section, cursor) }.value
+  }
+
+  private func searchPicks(_ term: String) async throws -> [SoundtrackPick] {
+    let catalog = catalog
+    return try await Task.detached { try await catalog.search(term) }.value
+  }
+
   private func refreshAuthorization() async {
-    let status = await catalog.requestAuthorization()
+    let status = await authorizedStatus()
     switch status {
     case .authorized:
       setStatus(browseSection.loadedStatus)
@@ -358,7 +380,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     setStatus("Searching “\(term)”…")
     searchTask = Task {
       do {
-        let results = try await catalog.search(term)
+        let results = try await self.searchPicks(term)
         guard !Task.isCancelled, isSearching else { return }
         picks = Self.filter(results, to: self.browseSection)
         table.reloadData()
@@ -417,7 +439,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     setStatus("Loading \(section.title.lowercased())…")
     searchTask = Task {
       do {
-        let page = try await catalog.browse(section, nil)
+        let page = try await self.browsePage(section, nil)
         guard !Task.isCancelled, browseSection == section, !isSearching else { return }
         browseMemory.apply(page, to: section)
         table.deselectAll(nil)
@@ -454,7 +476,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
     setStatus("Loading more \(section.title.lowercased())…")
     defer { isLoadingPage = false }
     do {
-      let page = try await catalog.browse(section, cursor)
+      let page = try await browsePage(section, cursor)
       guard browseSection == section, !isSearching else { return }
       if page.items.isEmpty {
         browseMemory.finish(section)
@@ -526,12 +548,16 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
   }
 
   private func resolve(_ pick: SoundtrackPick, thenSave: Bool) {
+    SoundtrackDebugLog.notice(
+      "resolve begin thenSave=\(thenSave) title=\(pick.displayName) id=\(pick.id)"
+    )
     Task {
       do {
         if thenSave {
           setStatus("Saving “\(pick.displayName)”…")
         }
-        let soundtrack = try await catalog.resolvePick(pick)
+        let catalog = self.catalog
+        let soundtrack = try await Self.resolveRacingTimeout(catalog: catalog, pick: pick)
         guard !Task.isCancelled else { return }
         SoundtrackDebugLog.notice(
           "resolved thenSave=\(thenSave) kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) url=\(soundtrack.url.absoluteString)"
@@ -554,8 +580,48 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
           "resolve failed thenSave=\(thenSave) title=\(pick.displayName) \(error.localizedDescription)"
         )
         setStatus(Self.resolveFailureMessage(for: pick, error: error))
+        // Clear the dead selection so clicking the row again is a selection
+        // change again — the only thing that restarts a resolve.
+        table.deselectAll(nil)
       }
     }
+  }
+
+  /// MusicKit lookups are not cancellation-aware, so a network stall used to
+  /// hang the draft forever: the row stayed selected, no status, no Save.
+  /// First answer wins — a late result after the timeout is dropped.
+  private static func resolveRacingTimeout(
+    catalog: MusicCatalogClient,
+    pick: SoundtrackPick,
+    seconds: Double = 10
+  ) async throws -> RoomSoundtrack {
+    try await withCheckedThrowingContinuation { continuation in
+      let resumed = OSAllocatedUnfairLock(initialState: false)
+      func resumeOnce(_ body: () -> Void) {
+        let first = resumed.withLock { state in
+          if state { return false }
+          state = true
+          return true
+        }
+        if first { body() }
+      }
+      Task.detached {
+        do {
+          let soundtrack = try await catalog.resolvePick(pick)
+          resumeOnce { continuation.resume(returning: soundtrack) }
+        } catch {
+          resumeOnce { continuation.resume(throwing: error) }
+        }
+      }
+      Task.detached {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        resumeOnce { continuation.resume(throwing: ResolveTimeout(seconds: seconds)) }
+      }
+    }
+  }
+
+  private struct ResolveTimeout: Error {
+    var seconds: Double
   }
 
   private static func resolveFailureMessage(for pick: SoundtrackPick, error: Error) -> String {
@@ -566,6 +632,9 @@ public final class RoomSettingsViewController: MosaicSheetViewController, NSTabl
       case .notFound:
         return "Could not find “\(pick.title)” in Apple Music."
       }
+    }
+    if error is ResolveTimeout {
+      return "Apple Music did not answer in time. Check the network, then click the item again."
     }
     return "Could not resolve that item: \(error.localizedDescription)"
   }

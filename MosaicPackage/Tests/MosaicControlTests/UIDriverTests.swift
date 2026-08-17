@@ -189,10 +189,377 @@ struct UIDriverTests {
     #expect(text.string == "Hello")
   }
 
+  @Test func typingInsertsIntoAMosaicTextField() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    let field = MosaicTextField(frame: .zero)
+    field.placeholder = "Untitled"
+    field.setAccessibilityLabel("Room name")
+    field.translatesAutoresizingMaskIntoConstraints = false
+    workspace.addSubview(field)
+    NSLayoutConstraint.activate([
+      field.leadingAnchor.constraint(equalTo: workspace.leadingAnchor, constant: 40),
+      field.topAnchor.constraint(equalTo: workspace.topAnchor, constant: 80),
+      field.widthAnchor.constraint(equalToConstant: 240),
+    ])
+    window.layoutIfNeeded()
+    window.makeFirstResponder(workspace.canvasView)
+
+    try UIDriver.type("Rain Check", charactersPerSecond: 0)
+
+    #expect(field.text == "Rain Check")
+  }
+
   @Test func unknownCommandsAreRefused() {
     let request = Data(#"{"command":"nope"}"#.utf8)
     let reply = ControlCommand.run(request)
     let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
     #expect(object?["ok"] as? Bool == false)
+    let error = object?["error"] as? String ?? ""
+    #expect(error.contains("unknown command"))
+  }
+
+  @Test func pingListsTheChromeCommandsTheTourNeeds() {
+    let request = Data(#"{"command":"ping"}"#.utf8)
+    let reply = ControlCommand.run(request)
+    let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+    let commands = Set(object?["commands"] as? [String] ?? [])
+    #expect(object?["ok"] as? Bool == true)
+    for name in [
+      "control.click", "sheet.info", "sheet.row", "sidebar.row",
+      "tile.chrome", "app.hide", "app.activate",
+    ] {
+      #expect(commands.contains(name), "ping omitted \(name)")
+    }
+  }
+
+  @Test func controlClickIsAKnownCommand() {
+    let request = Data(#"{"command":"control.click","arguments":{"id":"x"}}"#.utf8)
+    let reply = ControlCommand.run(request)
+    let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+    let error = object?["error"] as? String ?? ""
+    #expect(!error.contains("unknown command"))
+  }
+
+  @Test func clickingTheRoomPillFiresRoomSettings() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    workspace.roomName = "Rain Check"
+    workspace.layoutSubtreeIfNeeded()
+    var opened = false
+    workspace.onRoomSettings = { opened = true }
+
+    let leak = NSTextField(
+      wrappingLabelWithString: "We'll choose one in Room Settings."
+    )
+    leak.frame = NSRect(x: 40, y: 80, width: 360, height: 40)
+    workspace.addSubview(leak)
+    window.layoutIfNeeded()
+
+    try UIDriver.clickControl(matching: "room")
+
+    #expect(opened, "the room pill never received the click")
+  }
+
+  @Test func clickingSaveOnAnOpenSheetRunsTheConfirmAction() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    var saved = false
+    let sheet = DummySheet { saved = true }
+    workspace.addSubview(sheet.view)
+    sheet.view.frame = workspace.bounds
+    window.layoutIfNeeded()
+
+    let info = try UIDriver.sheetInfo()
+    #expect(info["open"] as? Bool == true)
+
+    try UIDriver.clickControl(matching: "save")
+    #expect(saved)
+  }
+
+  @Test func sidebarRowPrefersTheExactRoomNameOverALeftover() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    let outline = MosaicOutlineView(frame: .zero)
+    outline.items = [
+      MosaicOutlineItem(
+        id: "old",
+        title: "Mosaic - Rain Check Tour · leftover",
+        kind: .group
+      ),
+      MosaicOutlineItem(id: "new", title: "Mosaic - Rain Check Tour", kind: .group),
+    ]
+    var selected: String?
+    outline.onSelect = { selected = $0 }
+    outline.translatesAutoresizingMaskIntoConstraints = false
+    workspace.addSubview(outline)
+    NSLayoutConstraint.activate([
+      outline.leadingAnchor.constraint(equalTo: workspace.leadingAnchor),
+      outline.topAnchor.constraint(equalTo: workspace.topAnchor),
+      outline.widthAnchor.constraint(equalToConstant: 240),
+      outline.heightAnchor.constraint(equalToConstant: 360),
+    ])
+    window.layoutIfNeeded()
+
+    try UIDriver.clickSidebarRow(matching: "Mosaic - Rain Check Tour", exact: true)
+
+    #expect(selected == "new", "the leftover row stole the New Room click")
+  }
+
+  @Test func clickingTileChromeMaximizeHitsTheTitleBarButton() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 100, y: 100, width: 900, height: 700),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    UIDriver.pinnedWindow = window
+    defer {
+      UIDriver.pinnedWindow = nil
+      window.orderOut(nil)
+    }
+
+    let node = CanvasNode(
+      kind: .note,
+      title: "Focused tests",
+      frame: CanvasRect(x: -180, y: -120, width: 360, height: 240)
+    )
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(
+      maximizeToggleRequested: { toggled = $0 }
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+    window.layoutIfNeeded()
+    canvas.layoutSubtreeIfNeeded()
+
+    try UIDriver.clickTileChrome(
+      id: "maximize",
+      title: "Focused tests",
+      workspace: nil
+    )
+
+    #expect(toggled == node.id, "the maximize button never received the click")
+  }
+
+  /// The weather plate is tile content, not chrome: the driver must reach the
+  /// real segment and the real bolt, and each click must write the same
+  /// content string a hand's click writes.
+  @Test func clickingTheRainPlateTurnsTheStormHeavyThenThunder() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 100, y: 100, width: 900, height: 700),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    UIDriver.pinnedWindow = window
+    defer {
+      UIDriver.pinnedWindow = nil
+      window.orderOut(nil)
+    }
+
+    var node = CanvasNode(
+      kind: .drops,
+      title: "Rain",
+      frame: CanvasRect(x: -300, y: -200, width: 600, height: 400)
+    )
+    var written: [String] = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      nodeContentChanged: { _, content in written.append(content) }
+    )
+    func show(_ node: CanvasNode) {
+      canvas.apply(
+        snapshot: CanvasSceneSnapshot(
+          nodes: [node],
+          viewport: CanvasViewport(center: .zero, zoom: 1)
+        ),
+        forceViewport: true
+      )
+      window.layoutIfNeeded()
+      canvas.layoutSubtreeIfNeeded()
+    }
+    show(node)
+
+    // The bolt does not exist on a medium tile — that is the product rule the
+    // script has to respect, so the driver reports it rather than guessing.
+    #expect(throws: UIDriver.Failure.self) {
+      try UIDriver.clickRainControl(id: "thunder", title: "Rain")
+    }
+
+    try UIDriver.clickRainControl(id: "heavy", title: "Rain")
+    #expect(written == ["heavy"], "the Heavy segment never reached the store")
+
+    // The store echo re-renders the tile; only then is the bolt on screen.
+    node.content = "heavy"
+    show(node)
+    try UIDriver.clickRainControl(id: "thunder", title: "Rain")
+    #expect(
+      written.last?.contains("\"thunderstorm\":true") == true,
+      "the bolt never wrote a thunderstorm configuration"
+    )
+  }
+
+  /// Files and Git rows are tables inside tile content. The driver clicks the
+  /// row like a hand and, like the sidebar, force-selects when a synthesized
+  /// click misses — the selection delegate is what loads previews and diffs.
+  @Test func clickingATileRowSelectsInsideTheTileTable() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 100, y: 100, width: 900, height: 700),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    UIDriver.pinnedWindow = window
+    defer {
+      UIDriver.pinnedWindow = nil
+      window.orderOut(nil)
+    }
+
+    let node = CanvasNode(
+      kind: .files,
+      title: "Files",
+      frame: CanvasRect(x: -300, y: -200, width: 600, height: 400)
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
+      forceViewport: true
+    )
+    window.layoutIfNeeded()
+    canvas.layoutSubtreeIfNeeded()
+
+    guard let content = canvas.nodeContentView(tileTitle: "Files") else {
+      Issue.record("the files tile has no content view")
+      return
+    }
+    let outline = try #require(firstOutline(in: content))
+    // A Files tile in a test has no real directory session; drive the same
+    // table through a deterministic stand-in data source instead.
+    let rows = StaticRows(titles: ["README.md", "Scripts", "Sources"])
+    outline.dataSource = rows
+    outline.delegate = rows
+    outline.reloadData()
+    window.layoutIfNeeded()
+
+    try UIDriver.clickTileRow(tileTitle: "Files", matching: "Scripts", index: nil)
+    #expect(outline.selectedRow == 1, "the Scripts row never became selected")
+
+    try UIDriver.clickTileRow(tileTitle: "Files", matching: nil, index: 2)
+    #expect(outline.selectedRow == 2, "the indexed row never became selected")
+  }
+
+  private func firstOutline(in root: NSView) -> NSOutlineView? {
+    if let outline = root as? NSOutlineView { return outline }
+    for child in root.subviews {
+      if let found = firstOutline(in: child) { return found }
+    }
+    return nil
+  }
+
+  @Test func clickingAddRoomByAliasFiresTheIconButton() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    var tapped = false
+    let button = MosaicIconButton(
+      systemImage: "plus",
+      accessibilityLabel: "Add room",
+      toolTip: "New Room"
+    )
+    button.onActivate = { tapped = true }
+    button.translatesAutoresizingMaskIntoConstraints = false
+    workspace.addSubview(button)
+    NSLayoutConstraint.activate([
+      button.leadingAnchor.constraint(equalTo: workspace.leadingAnchor, constant: 20),
+      button.topAnchor.constraint(equalTo: workspace.topAnchor, constant: 20),
+    ])
+    window.layoutIfNeeded()
+
+    try UIDriver.clickControl(matching: "add-room")
+
+    #expect(tapped, "the Add room button never received the click")
+  }
+}
+
+/// Deterministic rows for a tile table in tests: plain string leaves.
+@MainActor
+private final class StaticRows: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+  let titles: [String]
+
+  init(titles: [String]) {
+    self.titles = titles
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+    item == nil ? titles.count : 0
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+    titles[index]
+  }
+
+  func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+    false
+  }
+
+  func outlineView(
+    _ outlineView: NSOutlineView,
+    viewFor tableColumn: NSTableColumn?,
+    item: Any
+  ) -> NSView? {
+    let cell = NSTableCellView()
+    let label = NSTextField(labelWithString: item as? String ?? "")
+    label.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(label)
+    cell.textField = label
+    NSLayoutConstraint.activate([
+      label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+      label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+    ])
+    return cell
+  }
+}
+
+@MainActor
+private final class DummySheet: MosaicSheetViewController {
+  private let onSave: () -> Void
+
+  init(onSave: @escaping () -> Void) {
+    self.onSave = onSave
+    super.init(
+      title: "Room",
+      subtitle: "Test sheet",
+      systemImage: "square.grid.2x2",
+      width: 360,
+      theme: .standard
+    )
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    setActions(
+      cancel: .init(title: "Cancel", style: .secondary) {},
+      confirm: .init(title: "Save", style: .primary, handler: onSave)
+    )
   }
 }

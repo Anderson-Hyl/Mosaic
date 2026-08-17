@@ -103,6 +103,13 @@ public final class MosaicIconButton: NSView {
     refresh()
   }
 
+  /// `point` is in the superview. Claim the whole plate so the 12pt glyph
+  /// cannot steal the click UIDriver (and a hand) aims at the centre.
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, frame.contains(point) else { return nil }
+    return self
+  }
+
   public override func mouseEntered(with event: NSEvent) {
     isHovered = true
     refresh()

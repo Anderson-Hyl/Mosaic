@@ -9,6 +9,41 @@ import MosaicCore
 /// chain. What a script does is what a hand could have done.
 @MainActor
 public enum ControlCommand {
+  /// Every command `run` accepts. `ping` returns this list so a script can
+  /// refuse a stale Debug install before it tries a gesture the binary
+  /// does not have.
+  public static let names: [String] = [
+    "ping",
+    "app.hide",
+    "app.activate",
+    "canvas.info",
+    "window.size",
+    "canvas.tiles",
+    "tile.text",
+    "wait.text",
+    "camera.to",
+    "camera.info",
+    "click",
+    "control.click",
+    "sheet.info",
+    "sheet.row",
+    "sidebar.row",
+    "tile.chrome",
+    "tile.rain",
+    "tile.row",
+    "drag",
+    "scroll",
+    "menu.open",
+    "menu.hover",
+    "menu.select",
+    "menu.back",
+    "tile.create",
+    "file.drop",
+    "type",
+    "key",
+    "wait",
+  ]
+
   public static func run(_ request: Data) -> Data {
     guard
       let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
@@ -56,7 +91,26 @@ public enum ControlCommand {
 
     switch name {
     case "ping":
-      return ["ok": true, "app": "Mosaic"]
+      return ["ok": true, "app": "Mosaic", "commands": Self.names]
+
+    // Hide / unhide have to be commands, not Cmd-H: a synthesized key can
+    // miss the menu, and App Nap after hide would leave the next gesture
+    // sitting on the socket until the client times out.
+    case "app.hide":
+      NSApp.hide(nil)
+      return ["ok": true]
+
+    case "app.activate":
+      NSApp.unhide(nil)
+      NSApp.activate()
+      if let window = UIDriver.window {
+        window.makeKeyAndOrderFront(nil)
+      } else {
+        NSApp.windows.first { $0.isVisible || $0.isMiniaturized }?
+          .makeKeyAndOrderFront(nil)
+      }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+      return ["ok": true]
 
     case "canvas.info":
       let canvas = try UIDriver.canvas()
@@ -186,6 +240,49 @@ public enum ControlCommand {
         y: at.y,
         right: arguments["right"] as? Bool ?? false,
         modifiers: flags(arguments["modifiers"] as? String)
+      )
+      return ["ok": true]
+
+    case "control.click":
+      try UIDriver.scheduleClickControl(matching: try string("id"))
+      return ["ok": true]
+
+    case "sheet.info":
+      return try UIDriver.sheetInfo()
+
+    case "sheet.row":
+      let index = arguments["index"] as? Int
+      let match = arguments["match"] as? String
+      try UIDriver.clickSheetRow(matching: match, index: index)
+      return ["ok": true]
+
+    case "sidebar.row":
+      try UIDriver.scheduleClickSidebarRow(
+        matching: try string("match"),
+        exact: arguments["exact"] as? Bool ?? false
+      )
+      return ["ok": true]
+
+    case "tile.chrome":
+      try UIDriver.scheduleClickTileChrome(
+        id: try string("id"),
+        title: arguments["title"] as? String,
+        workspace: arguments["workspace"] as? String
+      )
+      return ["ok": true]
+
+    case "tile.rain":
+      try UIDriver.scheduleClickRainControl(
+        id: try string("id"),
+        title: arguments["title"] as? String
+      )
+      return ["ok": true]
+
+    case "tile.row":
+      try UIDriver.clickTileRow(
+        tileTitle: arguments["title"] as? String,
+        matching: arguments["match"] as? String,
+        index: arguments["index"] as? Int
       )
       return ["ok": true]
 

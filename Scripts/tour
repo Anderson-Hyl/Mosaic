@@ -1,930 +1,2866 @@
 #!/usr/bin/env python3
-"""Mosaic product tour — one argument, told in six beats.
+"""Record Mosaic's complete story tour: a rainy-morning release check.
 
-The argument is Norbert Kozsir's, and it is the reason Mosaic exists: you
-group by *what you are working on*, not by what kind of thing each piece is.
-Every shot here is in service of that sentence. Features appear because the
-argument needs them, never because the tool list has them.
+The tour is one small, real job instead of a feature reel. A programmer opens
+Mosaic on a wet Saturday morning, gives the room a soundtrack, gathers the
+sources for yesterday's MusicKit merge, runs the focused tests, asks an agent
+for a read-only review, and leaves the result where Monday can find it.
 
-  Cold open   — one room, one canvas, nothing on it
-  I   · Draw  — ⌘-drag marks out the work; the region gets a name
-  II  · Fill  — a spec, two shells, another app's window; then a layout,
-                because a heap of tiles is not yet a workspace
-  III · Work  — the shell runs, the agent tile opens into its CLI, both left
-                running while the film goes elsewhere
-  IV  · Two   — a second piece of work, shaped differently on purpose
-  V   · Screen— the workspace fills the window, then each tile in turn
-  Close       — pull back; two clusters, not one pile
+Two local surfaces play different roles:
 
-    Scripts/tour --list                 running order and rough timings
-    Scripts/tour                        the take
-    Scripts/tour --speed 2              rehearse at double speed
-    Scripts/tour --smoke                no holds, no agent; just prove it runs
-    Scripts/tour --keep                 stay in the tour room afterwards
-    Scripts/tour --window Safari        pick the window-stream source
-    Scripts/tour --agent claude         which CLI the agent tile opens, or `none`
-    Scripts/tour --countdown 8          wait, so you can start ⇧⌘5 recording
+* semantic MCP owns durable state and runtime work;
+* the Debug-only UIDriver proves the visible gestures: menus, Command-drag,
+  sheets, real character events, and a final alignment drag.
 
-To record: put Mosaic in fullscreen, run with --countdown, start a screen
-recording while it counts, and stop with ⌘⌃Esc when it prints "cut". Mosaic
-cannot record itself — a Debug rebuild changes the signature and macOS drops
-its Screen Recording grant, which is the one thing a repeatable take cannot
-depend on.
+Text tiles carry every line of narration. Their characters are typed through
+the responder chain while this script plays a generated, deterministic
+typewriter — a short thock per key, not a synth beep. No audio asset or
+private system sound is required.
 
-Needs Mosaic running and `swift build --package-path MosaicPackage`. Screen
-Recording is optional: without it the window tile stays unbound and the take
-narrates that instead of failing. An agent CLI is optional the same way.
+    Scripts/tour --list
+    Scripts/tour --preflight
+    Scripts/tour --countdown 8
+    Scripts/tour --speed 2 --no-music --agent none
+    Scripts/tour --smoke
+    Scripts/tour --keep
+    Scripts/tour --reuse-room
+    Scripts/tour --no-lock
+    Scripts/tour --lock-ending
 
-Nothing here runs against your own work: the take lives in its own room, and
-the agent is only ever asked a read-only question about this repository.
+The full take needs an installed Debug build because the control socket is not
+part of Release. The script launches the app from /Applications itself, stages
+one directory-checked room, hides it for the countdown, then opens it on cue.
+Tour orchestration does not write source files; `swift test` writes its normal
+build artifacts, and the external reviewer is instructed, but not sandboxed,
+to stay read-only. The script restores the room, camera, selection, background,
+and presentation that were on screen before the take.
 """
 
 from __future__ import annotations
 
 import argparse
+import array
+import fcntl
 import itertools
 import json
 import math
 import os
+import plistlib
+import random
+import re
+import shlex
 import shutil
+import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import time
-
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHIM = os.path.join(REPO, "MosaicPackage/.build/debug/mosaic-mcp")
-TOUR_ROOM = "Mosaic · Tour"
-FPS = 30.0
-REQUEST_TIMEOUT = 30.0
-# Mosaic clamps the viewport; staying inside it keeps moves predictable.
-MIN_ZOOM, MAX_ZOOM = 0.15, 4.0
-# What the canvas viewport is roughly worth in world units at zoom 1. Only used
-# to frame a rectangle, where both the zoom clamp and the eye are forgiving.
-VIEW_W, VIEW_H = 1200.0, 760.0
+import wave
+from dataclasses import dataclass
+from pathlib import Path
 
 
-# ---------------------------------------------------------------- transport
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_ROOM = "Mosaic - Rain Check Tour"
+DEFAULT_WORKSPACE = "MusicKit release check"
+DEFAULT_WEB_URL = "https://developer.apple.com/documentation/musickit"
+DEFAULT_SOUNDTRACK_MATCH = "Voyages Thrupence"
+ROOM_OWNERSHIP_FILE = "rain-check-tour-rooms.json"
+AGENT_COMPLETION_MARKER = "MOSAIC_REVIEW_COMPLETE"
+
+APP_CANDIDATES = (
+    Path("/Applications/Mosaic Debug.app"),
+    Path("/Applications/Mosaic.app"),
+)
+SUPPORT_ROOT = Path.home() / "Library/Application Support"
+
+MCP_PROTOCOL = "2024-11-05"
+REQUEST_TIMEOUT = 90.0
+MIN_ZOOM = 0.15
+MAX_ZOOM = 4.0
+
+REQUIRED_CONTROL_COMMANDS = {
+    "control.click",
+    "sheet.info",
+    "sheet.row",
+    "sidebar.row",
+    "tile.chrome",
+    "tile.rain",
+    "tile.row",
+}
+
+REQUIRED_TOOLS = {
+    "mosaic_overview",
+    "mosaic_read_canvas",
+    "mosaic_create_room",
+    "mosaic_open_room",
+    "mosaic_update_room",
+    "mosaic_list_soundtracks",
+    "mosaic_set_room_soundtrack",
+    "mosaic_update_workspace",
+    "mosaic_delete_workspace",
+    "mosaic_create_tile",
+    "mosaic_update_tile",
+    "mosaic_move_tile",
+    "mosaic_delete_tile",
+    "mosaic_set_tile_shortcut",
+    "mosaic_present",
+    "mosaic_select_tiles",
+    "mosaic_set_camera",
+    "mosaic_set_background_style",
+    "mosaic_start_terminal",
+    "mosaic_send_terminal_input",
+    "mosaic_read_terminal",
+    "mosaic_lock",
+}
+
+AGENT_READY_MARKERS = {
+    "claude": ("? for shortcuts", "/help for help", "welcome to claude"),
+    "codex": ("ask codex", "model:", "shift+tab", "ctrl+c"),
+    "grok": ("ask grok", "always-approve", "shift+tab", "ctrl+c"),
+}
+
+RUNNING_ORDER = (
+    ("Open", "Mosaic appears on the room that was already open", 5),
+    ("Morning", "A note, then the rain turns heavy with thunder", 22),
+    ("Floor", "Canvas controls switch the floor from grid to dots", 8),
+    ("Room", "Sidebar + opens New Room; the storm stays behind", 16),
+    ("Soundtrack", "How about some music? Browse, pick a song, Save", 22),
+    ("Place", "Command-drag names a workspace around the task", 12),
+    ("Gather", "Review, Files, Git, Tests, Agent, and Web arrive", 24),
+    ("Arrange", "One layout turns the working pile into a 3 x 2 desk", 8),
+    ("Work", "Focused tests and a read-only agent review run together", 30),
+    ("Inspect", "Fullscreen walk that scrolls docs, opens files, reads a commit", 22),
+    ("Verdict", "Real outcomes return to the note; the sticky is typed", 20),
+    ("Close", "The camera remembers the whole morning", 8),
+    ("Rest", "A last note, then Mosaic locks", 12),
+)
 
 
-class Session:
-    """One MCP conversation with the running app, over the stdio shim."""
+class TourError(RuntimeError):
+    """A condition that makes the take misleading or unsafe."""
 
-    def __init__(self, speed=1.0):
-        if not os.path.exists(SHIM):
-            sys.exit(f"missing {SHIM}\nbuild it: swift build --package-path MosaicPackage")
-        self.speed = max(0.01, speed)
-        # The shim does not launch Mosaic on its own — quitting the app would
-        # otherwise be undone by the next client that reconnects. An unattended
-        # take is exactly the case that wants it started for us.
-        self.proc = subprocess.Popen(
-            [SHIM],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=dict(os.environ, MOSAIC_MCP_LAUNCH="1"),
+
+class ToolError(TourError):
+    """A semantic MCP tool rejected a request."""
+
+
+class PeerMismatch(TourError):
+    """A shared Debug socket belongs to a different copy of Mosaic."""
+
+
+@dataclass(frozen=True)
+class AppTarget:
+    path: Path
+    bundle_id: str
+    debug: bool
+    support_name: str
+    mcp_socket: Path
+    control_socket: Path
+
+
+@dataclass(frozen=True)
+class Frame:
+    x: float
+    y: float
+    width: float
+    height: float
+
+    @property
+    def center_x(self) -> float:
+        return self.x + self.width / 2
+
+    @property
+    def center_y(self) -> float:
+        return self.y + self.height / 2
+
+    @property
+    def right(self) -> float:
+        return self.x + self.width
+
+    @property
+    def bottom(self) -> float:
+        return self.y + self.height
+
+    def union(self, other: "Frame") -> "Frame":
+        left = min(self.x, other.x)
+        top = min(self.y, other.y)
+        right = max(self.right, other.right)
+        bottom = max(self.bottom, other.bottom)
+        return Frame(left, top, right - left, bottom - top)
+
+    @classmethod
+    def from_json(cls, payload: dict) -> "Frame":
+        return cls(
+            float(payload["x"]),
+            float(payload["y"]),
+            float(payload["width"]),
+            float(payload["height"]),
         )
+
+
+def process_executable(pid: int) -> Path | None:
+    result = subprocess.run(
+        ["/bin/ps", "-p", str(pid), "-o", "command="],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    command = result.stdout.strip()
+    marker = ".app/Contents/MacOS/Mosaic"
+    end = command.find(marker)
+    if result.returncode or end < 0:
+        return None
+    return Path(command[: end + len(marker)]).resolve()
+
+
+def verify_socket_peer(client: socket.socket, expected: Path, surface: str) -> None:
+    """Make sure a shared support-folder socket belongs to the app we opened."""
+    if sys.platform != "darwin":
+        return
+    try:
+        raw_pid = client.getsockopt(0, 0x002, 4)  # SOL_LOCAL / LOCAL_PEERPID
+        pid = struct.unpack("i", raw_pid)[0]
+    except OSError as exc:
+        raise TourError(f"cannot identify the {surface} socket peer: {exc}") from exc
+    actual = process_executable(pid)
+    if actual is None or actual != expected.resolve():
+        raise PeerMismatch(
+            f"{surface} socket belongs to {actual or f'pid {pid}'}, not {expected}. "
+            "Quit the other Debug copy before recording, or pass its .app path explicitly."
+        )
+
+
+class MCPSession:
+    """One newline-delimited MCP session connected directly to Mosaic."""
+
+    def __init__(
+        self,
+        path: Path,
+        expected_executable: Path | None = None,
+        timeout: float = REQUEST_TIMEOUT,
+    ):
+        self.path = path
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.settimeout(timeout)
+        try:
+            self.socket.connect(str(path))
+            if expected_executable:
+                verify_socket_peer(self.socket, expected_executable, "MCP")
+        except PeerMismatch:
+            self.socket.close()
+            raise
+        except OSError as exc:
+            self.socket.close()
+            raise TourError(f"cannot reach Mosaic MCP at {path}: {exc}") from exc
+        self.stream = self.socket.makefile("rb")
         self.ids = itertools.count(1)
         self.rpc(
             "initialize",
             {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": MCP_PROTOCOL,
                 "capabilities": {},
-                "clientInfo": {"name": "tour", "version": "1"},
+                "clientInfo": {"name": "mosaic-rain-check-tour", "version": "2"},
             },
         )
         self.notify("notifications/initialized")
 
-    def notify(self, method, params=None):
+    def _write(self, payload: dict) -> None:
+        try:
+            self.socket.sendall(
+                json.dumps(payload, separators=(",", ":")).encode() + b"\n"
+            )
+        except OSError as exc:
+            raise TourError("Mosaic closed the MCP connection") from exc
+
+    def notify(self, method: str, params: dict | None = None) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params or {}})
 
-    def rpc(self, method, params=None):
-        mid = next(self.ids)
-        self._write({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}})
-        return self._read_result(mid, method)
-
-    def _write(self, payload):
-        if self.proc.stdin is None or self.proc.stdin.closed:
-            raise RuntimeError("Mosaic MCP stdin is closed — is the app still running?")
-        try:
-            self.proc.stdin.write((json.dumps(payload) + "\n").encode())
-            self.proc.stdin.flush()
-        except BrokenPipeError as exc:
-            raise RuntimeError("Mosaic closed the connection") from exc
-
-    def _read_result(self, mid, method):
-        deadline = time.monotonic() + REQUEST_TIMEOUT
+    def rpc(self, method: str, params: dict | None = None) -> dict:
+        request_id = next(self.ids)
+        self._write(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": method,
+                "params": params or {},
+            }
+        )
         while True:
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"timed out waiting for {method}")
-            line = self.proc.stdout.readline()
+            try:
+                line = self.stream.readline()
+            except OSError as exc:
+                raise TourError(f"timed out waiting for MCP method {method}") from exc
             if not line:
-                stderr = (self.proc.stderr.read() or b"").decode().strip()
-                raise RuntimeError(stderr or f"Mosaic hung up during {method}")
+                raise TourError(f"Mosaic disconnected during MCP method {method}")
             try:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if message.get("id") != mid:
+            if message.get("id") != request_id:
                 continue
             if "error" in message:
-                raise RuntimeError(f"{method}: {message['error']}")
-            return message["result"]
+                raise TourError(f"{method}: {message['error']}")
+            return message.get("result") or {}
 
-    def call(self, tool, args=None):
-        result = self.rpc("tools/call", {"name": tool, "arguments": args or {}})
-        if result.get("isError"):
-            content = result.get("content") or [{}]
-            raise ToolError(f"{tool}: {content[0].get('text', result)}")
+    def tools(self) -> set[str]:
+        result = self.rpc("tools/list")
+        return {item.get("name", "") for item in result.get("tools", [])}
+
+    def call(self, name: str, arguments: dict | None = None) -> dict:
+        result = self.rpc(
+            "tools/call", {"name": name, "arguments": arguments or {}}
+        )
         content = result.get("content") or []
-        if not content:
-            return {}
-        return json.loads(content[0]["text"])
-
-    def hold(self, seconds):
-        """Every pause in the film goes through here, so --speed works."""
-        if seconds > 0:
-            time.sleep(seconds / self.speed)
-
-    def close(self):
-        for step in (
-            lambda: self.proc.stdin and self.proc.stdin.close(),
-            lambda: self.proc.wait(timeout=2),
-            self.proc.terminate,
-            lambda: self.proc.wait(timeout=2),
-            self.proc.kill,
-        ):
+        if result.get("isError"):
+            text = next(
+                (part.get("text", "") for part in content if part.get("type") == "text"),
+                str(result),
+            )
+            raise ToolError(f"{name}: {text}")
+        structured = result.get("structuredContent")
+        if isinstance(structured, dict):
+            return structured
+        for part in content:
+            if part.get("type") != "text":
+                continue
+            text = part.get("text", "")
             try:
-                step()
-            except Exception:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return {"text": text}
+            return parsed if isinstance(parsed, dict) else {"value": parsed}
+        return {}
+
+    def close(self) -> None:
+        for operation in (self.stream.close, self.socket.close):
+            try:
+                operation()
+            except OSError:
                 pass
 
 
-class ToolError(RuntimeError):
-    """A tool said no. Sometimes that is a fact about the machine, not a bug."""
+CLICK_COMMANDS = {
+    "click",
+    "menu.open",
+    "menu.select",
+    "tile.create",
+    "control.click",
+    "sheet.row",
+    "sidebar.row",
+    "tile.chrome",
+}
 
 
-# ------------------------------------------------------------------ easing
+class Control:
+    """One-shot requests to the Debug app's real-event UIDriver."""
 
+    def __init__(self, path: Path, expected_executable: Path | None = None):
+        self.path = path
+        self.expected_executable = expected_executable
+        self.sounds: TourSound | None = None
 
-def ease_in_out(t):
-    """Slow out, fast through, slow in — the default for a camera that means it."""
-    return 4 * t * t * t if t < 0.5 else 1 - pow(-2 * t + 2, 3) / 2
-
-
-def ease_out(t):
-    """Fast off the mark, settling gently. For reactions and corrections."""
-    return 1 - pow(1 - t, 4)
-
-
-def ease_in(t):
-    """Creeps, then leaves. For a push that hands off to a cut."""
-    return t * t * t
-
-
-# ------------------------------------------------------------------- camera
-
-
-class Camera:
-    """A moving viewport built out of `mosaic_set_camera` calls.
-
-    Two things make this read as a camera rather than as scrolling: zoom is
-    interpolated in log space, so 0.5→1 feels like 1→2; and long moves can bow
-    sideways, which reads as travelling around the canvas rather than sliding
-    across it.
-    """
-
-    def __init__(self, session):
-        self.session = session
-        self.sync()
-
-    def _apply(self, x, y, zoom, settled=True):
-        self.x, self.y = x, y
-        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
-        self.session.call(
-            "mosaic_set_camera",
-            {"center_x": self.x, "center_y": self.y, "zoom": self.zoom, "settled": settled},
-        )
-
-    def sync(self):
-        """Re-read after a tool moved the camera for us (focus_*, present)."""
-        view = self.session.call("mosaic_read_canvas")["viewport"]
-        self.x, self.y, self.zoom = view["center_x"], view["center_y"], view["zoom"]
-
-    def cut_to(self, x=None, y=None, zoom=None):
-        """A hard cut. Between acts — constant motion is its own kind of dead."""
-        self._apply(
-            self.x if x is None else x,
-            self.y if y is None else y,
-            self.zoom if zoom is None else zoom,
-        )
-
-    def glide(self, x=None, y=None, zoom=None, seconds=1.6, easing=ease_in_out, bow=0.0):
-        x0, y0, z0 = self.x, self.y, self.zoom
-        x1 = x0 if x is None else x
-        y1 = y0 if y is None else y
-        z1 = z0 if zoom is None else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
-        dx, dy = x1 - x0, y1 - y0
-        length = math.hypot(dx, dy) or 1.0
-        px, py = -dy / length, dx / length
-
-        # Paced against the clock, not a frame count: every frame is a round
-        # trip to the app, so sampling the easing by elapsed time keeps a move
-        # the length it was written as, at whatever rate the link sustains.
-        duration = seconds / self.session.speed
-        started = time.monotonic()
-        while True:
-            elapsed = time.monotonic() - started
-            if elapsed >= duration:
-                break
-            t = easing(elapsed / duration)
-            zoom_now = z0 * pow(z1 / z0, t) if z0 > 0 and z1 > 0 else z1
-            swing = math.sin(math.pi * t) * bow * length
-            self._apply(x0 + dx * t + px * swing, y0 + dy * t + py * swing, zoom_now, settled=False)
-            slack = (1.0 / FPS) - (time.monotonic() - started - elapsed)
-            if slack > 0:
-                time.sleep(slack)
-        self._apply(x1, y1, z1)
-
-    def frame_zoom(self, rect, margin=1.6):
-        return min(VIEW_W / (rect["width"] * margin), VIEW_H / (rect["height"] * margin))
-
-    def push_in(self, rect, margin=1.6, seconds=1.4, easing=ease_in_out, bow=0.0):
-        """Fill the shot with one rectangle."""
-        self.glide(
-            rect["x"] + rect["width"] / 2,
-            rect["y"] + rect["height"] / 2,
-            self.frame_zoom(rect, margin),
-            seconds=seconds,
-            easing=easing,
-            bow=bow,
-        )
-
-    def whip_to(self, rect, zoom=None, seconds=0.5):
-        """Fast pan, hard stop. Kills the dead air between two subjects."""
-        self.glide(
-            rect["x"] + rect["width"] / 2,
-            rect["y"] + rect["height"] / 2,
-            zoom,
-            seconds=seconds,
-            easing=ease_out,
-        )
-
-    def drift(self, dx=0.0, dy=0.0, dzoom=1.0, seconds=3.0):
-        """A held shot that is not quite still, so the frame stays alive."""
-        self.glide(self.x + dx, self.y + dy, self.zoom * dzoom, seconds=seconds, easing=ease_in)
+    def call(
+        self,
+        command: str,
+        arguments: dict | None = None,
+        timeout: float = 20.0,
+    ) -> dict:
+        if self.sounds is not None and command in CLICK_COMMANDS:
+            self.sounds.click()
+        payload = {"command": command, "arguments": arguments or {}}
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(timeout)
+        try:
+            client.connect(str(self.path))
+            if self.expected_executable:
+                verify_socket_peer(client, self.expected_executable, "UIDriver")
+            client.sendall(json.dumps(payload, separators=(",", ":")).encode() + b"\n")
+            response = bytearray()
+            while not response.endswith(b"\n"):
+                chunk = client.recv(65_536)
+                if not chunk:
+                    break
+                response.extend(chunk)
+        except OSError as exc:
+            raise TourError(
+                f"UIDriver command {command!r} could not reach {self.path}: {exc}"
+            ) from exc
+        finally:
+            client.close()
+        try:
+            decoded = json.loads(response)
+        except json.JSONDecodeError as exc:
+            raise TourError(f"UIDriver returned an invalid reply for {command!r}") from exc
+        if not decoded.get("ok"):
+            raise TourError(f"UIDriver {command}: {decoded.get('error', decoded)}")
+        return decoded
 
 
 class Director:
-    """Prints the running order as it happens — usable as a voice-over script."""
-
-    def __init__(self, speed):
+    def __init__(self, speed: float, smoke: bool = False):
+        self.speed = max(0.05, speed)
+        self.smoke = smoke
         self.started = time.monotonic()
-        self.speed = speed
 
-    def act(self, label, title):
-        print(f"\n\033[1m{self._stamp()}  {label} · {title}\033[0m", flush=True)
+    def act(self, title: str) -> None:
+        print(f"\n[{time.monotonic() - self.started:6.1f}s] {title}", flush=True)
 
-    def beat(self, line):
-        print(f"  {self._stamp()}  {line}", flush=True)
+    def beat(self, text: str) -> None:
+        print(f"[{time.monotonic() - self.started:6.1f}s]   {text}", flush=True)
 
-    def note(self, line):
-        print(f"  {self._stamp()}  \033[2m{line}\033[0m", flush=True)
+    def warn(self, text: str) -> None:
+        print(f"tour: warning: {text}", file=sys.stderr, flush=True)
 
-    def _stamp(self):
-        elapsed = time.monotonic() - self.started
-        return f"[{int(elapsed // 60):02d}:{elapsed % 60:04.1f}]"
-
-
-# -------------------------------------------------------------------- stage
-
-# Where each piece of work sits. Two clusters far enough apart that the closing
-# wide shot has to travel, and the point — separate places for separate work —
-# is visible rather than asserted.
-BUILD_REGION = {"x": -520.0, "y": -300.0, "width": 900.0, "height": 620.0}
-REVIEW_REGION = {"x": 640.0, "y": 60.0, "width": 760.0, "height": 520.0}
-
-# One mock task, taken off Mosaic's own window-stream work, so that the spec,
-# the question the agent is handed and the tile streaming a real window are all
-# the same story instead of three unrelated demonstrations.
-SPEC_BODY = (
-    "Ship the window tile\n"
-    "\n"
-    "· pick a window, bind it, watch it\n"
-    "· clicking the picture goes to the app\n"
-    "· stop the stream when nobody can see it\n"
-    "\n"
-    "Done when a bound tile survives losing focus."
-)
-# Rewritten on camera once the window tile is actually bound, so the spec is a
-# live document rather than a screenshot of one.
-SPEC_BODY_DONE = SPEC_BODY.replace(
-    "· pick a window, bind it, watch it",
-    "✓ pick a window, bind it, watch it",
-)
-# Read-only, answerable from one file, and about the very layout the previous
-# act just used — the agent explains what the camera has already shown.
-AGENT_TASK = "In two lines: what does a workspace layout do to a tile that lands in it?"
-LAYOUT_SOURCE = "MosaicPackage/Sources/MosaicCore/WorkspaceLayout.swift"
-# `--no-pager` is not decoration: a tile is a real PTY, so plain `git log`
-# opens `less` inside it and the shot ends up being a pager.
-SHELL_COMMAND = "git --no-pager log --oneline -6"
-# What the agent tile runs when there is no agent CLI to run: the same answer,
-# found the way you would find it yourself.
-NO_AGENT_COMMAND = f'grep -A6 "slot a tile should take" {LAYOUT_SOURCE}'
-
-# How long to wait — in real seconds, because a TUI starting up is not sped up
-# by --speed — for an agent to reach its prompt before giving up on the beat.
-AGENT_READY_BUDGET = 22.0
+    def hold(self, seconds: float) -> None:
+        if seconds > 0:
+            time.sleep(seconds / self.speed)
 
 
-def await_workspace(session, name, timeout=6.0):
-    """Wait for a submitted workspace to reach the canvas.
+class Camera:
+    """The recording camera, using the same animated path as canvas gestures."""
 
-    Creating one is a database round trip followed by a reload, so reading the
-    canvas once right after submitting races it — invisibly at speed 1, and
-    every time under --smoke.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        for workspace in session.call("mosaic_read_canvas")["workspaces"]:
-            if workspace["name"] == name:
-                return workspace
-        time.sleep(0.15)
-    raise RuntimeError(f"workspace {name!r} never appeared on the canvas")
+    def __init__(
+        self,
+        session: MCPSession,
+        control: Control,
+        director: Director,
+        room_id: str,
+        width: float,
+        height: float,
+    ):
+        self.session = session
+        self.control = control
+        self.director = director
+        self.room_id = room_id
+        self.width = width
+        self.height = height
 
-
-def await_layout(session, workspace_id, layout, timeout=5.0):
-    """Wait for a layout change to reach the tiles, and return the fresh canvas.
-
-    `mosaic_update_workspace` answers out of state before the re-flow effect
-    has run, so its own reply still carries the old layout. The canvas is where
-    the change shows up — and the tile frames move in the same reducer step, so
-    seeing the layout land means the frames have landed with it.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        canvas = session.call("mosaic_read_canvas")
-        region = next((w for w in canvas["workspaces"] if w["id"] == workspace_id), None)
-        if region and region["layout"] == layout:
-            return canvas
-        time.sleep(0.1)
-    raise RuntimeError(f"layout {layout!r} never reached the canvas")
-
-
-def refresh(session, tiles):
-    """Re-read frames after a layout moved the tiles out from under the camera."""
-    by_id = {tile["id"]: tile for tile in session.call("mosaic_read_canvas")["tiles"]}
-    return {key: by_id.get(tile["id"], tile) for key, tile in tiles.items()}
-
-
-def find_room(session, name):
-    for room in session.call("mosaic_overview")["rooms"]:
-        if room["name"] == name:
-            return room
-    return None
-
-
-def stage(session, director):
-    """A clean canvas in a room of its own, reusing one across takes.
-
-    Deliberately reuses `Mosaic · Tour` rather than creating a room per run:
-    the tool surface has no way to delete a room, so a fresh one every take
-    leaves a graveyard behind — there are several in this database already.
-    """
-    overview = session.call("mosaic_overview")
-    home = overview["loaded_room_id"]
-    room = find_room(session, TOUR_ROOM)
-
-    if room is None:
-        director.note(f"creating {TOUR_ROOM}")
-        session.call(
-            "mosaic_create_room",
-            {"name": TOUR_ROOM, "workspace_name": "Scratch", "directory": REPO, "open": True},
+    def move(self, x: float, y: float, zoom: float, seconds: float = 1.3) -> None:
+        require_room(self.session, self.room_id, "moving the camera")
+        duration = max(0.05 if self.director.smoke else 0.25, seconds / self.director.speed)
+        self.control.call(
+            "camera.to",
+            {
+                "x": x,
+                "y": y,
+                "zoom": max(MIN_ZOOM, min(MAX_ZOOM, zoom)),
+                "seconds": duration,
+            },
+            timeout=duration + 8,
         )
-        room = find_room(session, TOUR_ROOM)
-        if room is None:
-            sys.exit("could not create the tour room")
-    else:
-        director.note(f"reusing {TOUR_ROOM}")
-        # Free-tile-only rooms open fine with no workspace_id — a take that
-        # emptied this room last time does not need a landing region first.
-        open_args = {"room_id": room["id"]}
-        if room["workspaces"]:
-            open_args["workspace_id"] = room["workspaces"][0]["id"]
-        session.call("mosaic_open_room", open_args)
+        require_room(self.session, self.room_id, "moving the camera")
 
-    # Empty it: every take starts on bare canvas, whatever the last one left.
-    canvas = session.call("mosaic_read_canvas")
-    for tile in canvas["tiles"]:
-        session.call("mosaic_delete_tile", {"tile_id": tile["id"]})
-    for workspace in canvas["workspaces"]:
-        session.call("mosaic_delete_workspace", {"workspace_id": workspace["id"]})
-    session.call("mosaic_set_background_style", {"style": "grid"})
-    return home
+    def frame(self, frame: Frame, padding: float = 120, seconds: float = 1.4) -> None:
+        usable_width = max(100.0, self.width - padding * 2)
+        usable_height = max(100.0, self.height - padding * 2)
+        zoom = min(usable_width / max(frame.width, 1), usable_height / max(frame.height, 1))
+        self.move(frame.center_x, frame.center_y, min(1.35, zoom), seconds)
 
 
-def restore(session, director, home_room_id, keep):
-    if keep or not home_room_id:
-        director.note("staying in the tour room")
-        return
-    room = next(
-        (r for r in session.call("mosaic_overview")["rooms"] if r["id"] == home_room_id), None
+def discover_app(explicit: str | None) -> AppTarget:
+    candidates = (Path(explicit).expanduser(),) if explicit else APP_CANDIDATES
+    app = next((candidate.resolve() for candidate in candidates if candidate.is_dir()), None)
+    if app is None:
+        looked = ", ".join(str(item) for item in candidates)
+        raise TourError(f"no installed Mosaic app found; looked in {looked}")
+    info_path = app / "Contents/Info.plist"
+    try:
+        with info_path.open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, plistlib.InvalidFileException) as exc:
+        raise TourError(f"cannot read {info_path}: {exc}") from exc
+    bundle_id = str(info.get("CFBundleIdentifier") or "")
+    debug = bundle_id.endswith(".debug") or "Debug" in app.name
+    support_name = "Mosaic Debug" if debug else "Mosaic"
+    support = SUPPORT_ROOT / support_name
+    mcp_socket = Path(os.environ.get("MOSAIC_MCP_SOCKET", support / "mcp.sock"))
+    control_socket = Path(
+        os.environ.get("MOSAIC_CONTROL_SOCKET", support / "control.sock")
     )
-    if not room:
+    return AppTarget(app, bundle_id, debug, support_name, mcp_socket, control_socket)
+
+
+def launch_app(app: AppTarget) -> None:
+    result = subprocess.run(
+        ["/usr/bin/open", str(app.path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise TourError(result.stderr.strip() or f"could not open {app.path}")
+
+
+def bring_app_forward(app: AppTarget) -> None:
+    """Unhide and activate the installed Debug app from outside the process.
+
+    After Cmd-H the app can App-Nap and stop accepting control-socket
+    connections. `open` plus AppleScript activate wake it without waiting
+    on a socket that is itself asleep.
+    """
+    launch_app(app)
+    subprocess.run(
+        [
+            "/usr/bin/osascript",
+            "-e",
+            f'tell application id "{app.bundle_id}" to activate',
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=8,
+    )
+
+
+def acquire_run_lock(app: AppTarget):
+    """Keep two tour processes from steering the same installed app."""
+    support = SUPPORT_ROOT / app.support_name
+    support.mkdir(parents=True, exist_ok=True)
+    handle = (support / "tour.lock").open("a+")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        handle.close()
+        raise TourError(
+            f"another tour is already driving {app.path.name}; let it finish first"
+        ) from exc
+    return handle
+
+
+def stale_control_message(missing: list[str]) -> str:
+    names = ", ".join(missing)
+    return (
+        f"installed Mosaic Debug.app is missing UIDriver command(s): {names}. "
+        "The tour drives /Applications/Mosaic Debug.app, not the DerivedData "
+        "copy from Scripts/run. Rebuild Debug, replace "
+        "/Applications/Mosaic Debug.app, and quit any Mosaic Debug that was "
+        "already running."
+    )
+
+
+def require_control_surface(control: Control) -> None:
+    """Refuse a Debug binary that predates the chrome commands the take uses."""
+    ping = control.call("ping")
+    listed = ping.get("commands")
+    if isinstance(listed, list) and listed:
+        missing = sorted(REQUIRED_CONTROL_COMMANDS - {str(name) for name in listed})
+        if missing:
+            raise TourError(stale_control_message(missing))
         return
-    open_args = {"room_id": home_room_id}
-    if room["workspaces"]:
-        open_args["workspace_id"] = room["workspaces"][0]["id"]
+    try:
+        control.call("control.click", {"id": "__tour_probe__"})
+    except TourError as exc:
+        text = str(exc)
+        if "unknown command" in text:
+            raise TourError(stale_control_message(["control.click"])) from exc
+        if "no on-screen control" in text or "no main window" in text:
+            return
+        raise
+
+
+def await_control(control: Control, timeout: float = 20.0) -> None:
+    """Ping until the already-running Debug app answers again."""
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            control.call("ping", timeout=1.5)
+            return
+        except PeerMismatch:
+            raise
+        except TourError as exc:
+            last_error = exc
+            time.sleep(0.25)
+    raise TourError(
+        f"Mosaic Debug did not answer the control socket after becoming visible: "
+        f"{last_error}"
+    )
+
+
+def wait_for_control(app: AppTarget, timeout: float = 18.0) -> Control:
+    if not app.debug:
+        raise TourError(
+            "the full story needs Mosaic Debug.app: Release exposes semantic MCP "
+            "but not the UIDriver used for real typing, menus, and drag gestures"
+        )
+    executable = app.path / "Contents/MacOS/Mosaic"
+    control = Control(app.control_socket, executable)
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            control.call("ping", timeout=1.0)
+            return control
+        except PeerMismatch:
+            raise
+        except TourError as exc:
+            last_error = exc
+            time.sleep(0.2)
+    hint = ""
+    if last_error and "Broken pipe" in str(last_error):
+        hint = (
+            " The installed Debug app accepted the connection and closed it "
+            "before ping landed. Rebuild Debug, replace "
+            "/Applications/Mosaic Debug.app, and quit any Mosaic Debug that "
+            "was already running."
+        )
+    raise TourError(
+        f"Mosaic Debug did not open its control socket: {last_error}.{hint}"
+    )
+
+
+def wait_for_mcp(app: AppTarget, timeout: float = 18.0) -> MCPSession:
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            return MCPSession(
+                app.mcp_socket, app.path / "Contents/MacOS/Mosaic"
+            )
+        except PeerMismatch:
+            raise
+        except TourError as exc:
+            last_error = exc
+            time.sleep(0.2)
+    raise TourError(f"Mosaic did not open its MCP socket: {last_error}")
+
+
+def same_directory(left: str | None, right: str | Path | None) -> bool:
+    if not left or not right:
+        return False
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return os.path.normpath(str(left)) == os.path.normpath(str(right))
+
+
+def room_ownership_path(app: AppTarget) -> Path:
+    return SUPPORT_ROOT / app.support_name / ROOM_OWNERSHIP_FILE
+
+
+def load_room_ownership(app: AppTarget) -> dict:
+    path = room_ownership_path(app)
+    if not path.exists():
+        return {"version": 1, "rooms": {}}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TourError(f"cannot read tour Room ownership at {path}: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("rooms"), dict):
+        raise TourError(f"tour Room ownership at {path} has an invalid format")
+    return payload
+
+
+def claim_tour_room(
+    app: AppTarget, room_name: str, room_id: str, directory: str | Path
+) -> None:
+    path = room_ownership_path(app)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = load_room_ownership(app)
+    payload["version"] = 1
+    payload["rooms"][room_name] = {
+        "room_id": room_id,
+        "directory": str(Path(directory).resolve()),
+    }
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(payload, output, indent=2, sort_keys=True)
+            output.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary and temporary.exists():
+            temporary.unlink()
+
+
+def save_presentation(canvas: dict) -> dict:
+    presentation = canvas.get("presentation") or {}
+    return {
+        "room_id": canvas["room"]["id"],
+        "workspace_id": canvas.get("active_workspace_id"),
+        "viewport": dict(canvas.get("viewport") or {}),
+        "maximized_tile_id": presentation.get("maximized_tile_id"),
+        "maximized_workspace_id": presentation.get("maximized_workspace_id"),
+        "background_style": presentation.get("background_style"),
+        "selected_tile_ids": list(presentation.get("selected_tile_ids") or []),
+    }
+
+
+def restore_presentation(session: MCPSession, saved: dict | None) -> None:
+    if not saved:
+        return
+    open_args = {"room_id": saved["room_id"]}
+    if saved.get("workspace_id"):
+        open_args["workspace_id"] = saved["workspace_id"]
     session.call("mosaic_open_room", open_args)
-    director.note("back in the room you started in")
-
-
-# -------------------------------------------------------------------- shell
-
-# Where each agent CLI hides when it is not on PATH.
-AGENT_FALLBACK_PATHS = {
-    "claude": ("~/.claude/local/claude", "~/.local/bin/claude"),
-    "codex": ("/Applications/Codex.app/Contents/Resources/codex", "~/.local/bin/codex"),
-    "grok": ("~/.grok/bin/grok", "~/.local/bin/grok"),
-}
-
-
-def find_agent(preferred=None):
-    """Which agent CLI is actually installed. Returns its name, or None.
-
-    Only the name: an `agent` tile *is* a terminal that enters a CLI, and the
-    app enters it — the tour does not type a launch line. All this decides is
-    which tool to ask for, because a tile pointed at a CLI that is not there
-    opens on `command not found`, which is a bad first frame.
-    """
-    for kind in [preferred] if preferred else list(AGENT_FALLBACK_PATHS):
-        if shutil.which(kind):
-            return kind
-        for candidate in AGENT_FALLBACK_PATHS.get(kind, ()):
-            candidate = os.path.expanduser(candidate)
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return kind
-    return None
-
-
-def type_line(session, tile_id, text, submit=True, chunk=6, pause=0.045):
-    """Type into a terminal tile so the typing is visible, then send the return.
-
-    The return goes on its own, after a beat. A TUI handed text and CR in one
-    write often keeps the line sitting in its composer, and the same separation
-    costs a plain shell nothing.
-    """
-    for start in range(0, len(text), chunk):
+    viewport = saved.get("viewport") or {}
+    if viewport:
         session.call(
+            "mosaic_set_camera",
+            {
+                "center_x": viewport.get("center_x", 0),
+                "center_y": viewport.get("center_y", 0),
+                "zoom": viewport.get("zoom", 1),
+                "settled": True,
+            },
+        )
+    style = saved.get("background_style")
+    if style:
+        session.call("mosaic_set_background_style", {"style": style})
+    try:
+        session.call(
+            "mosaic_select_tiles", {"tile_ids": saved.get("selected_tile_ids") or []}
+        )
+    except ToolError:
+        pass
+    if saved.get("maximized_tile_id"):
+        session.call("mosaic_present", {"tile_id": saved["maximized_tile_id"]})
+    elif saved.get("maximized_workspace_id"):
+        session.call(
+            "mosaic_present", {"workspace_id": saved["maximized_workspace_id"]}
+        )
+    else:
+        call_in_room(session, saved["room_id"], "leaving fullscreen", "mosaic_present")
+
+
+def existing_tour_room(
+    session: MCPSession,
+    app: AppTarget,
+    room_name: str,
+    adopt_room: bool,
+) -> dict | None:
+    """A claimed, repo-bound tour Room, or None if the take should create one."""
+    overview = session.call("mosaic_overview")
+    matches = [room for room in overview.get("rooms", []) if room.get("name") == room_name]
+    if len(matches) > 1:
+        raise TourError(
+            f"refusing to choose between {len(matches)} rooms named {room_name!r}; "
+            "rename the extras or pass --room-name"
+        )
+    if not matches:
+        return None
+    room = matches[0]
+    session.call("mosaic_open_room", {"room_id": room["id"]})
+    canvas = session.call("mosaic_read_canvas")
+    directory = canvas["room"].get("directory")
+    if not same_directory(directory, REPO):
+        raise TourError(
+            f"refusing to clear room {room_name!r}: it is bound to {directory!r}, "
+            f"not {str(REPO)!r}"
+        )
+    ownership = load_room_ownership(app)
+    claim = ownership["rooms"].get(room_name)
+    claimed_id = claim.get("room_id") if isinstance(claim, dict) else None
+    claimed_directory = claim.get("directory") if isinstance(claim, dict) else None
+    if not isinstance(claimed_id, str) or claimed_id.casefold() != room["id"].casefold():
+        if not adopt_room:
+            raise TourError(
+                f"refusing to clear unclaimed room {room_name!r} ({room['id']}); "
+                "use --adopt-room once only if this is a disposable tour Room"
+            )
+        claim_tour_room(app, room_name, room["id"], directory)
+    elif not same_directory(claimed_directory, REPO):
+        raise TourError(
+            f"tour Room ownership for {room_name!r} is bound to "
+            f"{claimed_directory!r}, not {str(REPO)!r}"
+        )
+    return room
+
+
+def archive_tour_room(session: MCPSession, room: dict, room_name: str) -> None:
+    """Rename a previous take so the canonical name can be created on camera."""
+    session.call(
+        "mosaic_update_room",
+        {"room_id": room["id"], "name": f"{room_name} · leftover"},
+    )
+
+
+def require_room(session: MCPSession, room_id: str, stage: str) -> dict:
+    """Abort before a visible gesture can write into somebody else's room."""
+    canvas = session.call("mosaic_read_canvas")
+    actual = str((canvas.get("room") or {}).get("id") or "")
+    if actual.casefold() != room_id.casefold():
+        name = str((canvas.get("room") or {}).get("name") or "an unknown room")
+        raise TourError(
+            f"the loaded room changed during {stage}: expected {room_id}, "
+            f"found {name!r} ({actual or 'no id'}); aborting to protect that room"
+        )
+    return canvas
+
+
+def call_in_room(
+    session: MCPSession,
+    room_id: str,
+    stage: str,
+    tool: str,
+    arguments: dict | None = None,
+) -> dict:
+    require_room(session, room_id, stage)
+    result = session.call(tool, arguments)
+    require_room(session, room_id, stage)
+    return result
+
+
+def reset_tour_room(session: MCPSession, room_id: str, director: Director) -> None:
+    canvas = require_room(session, room_id, "tour-room reset")
+    call_in_room(session, room_id, "ending presentation", "mosaic_present")
+    for tile in list(canvas.get("tiles") or []):
+        call_in_room(
+            session,
+            room_id,
+            "clearing tour tiles",
+            "mosaic_delete_tile",
+            {"tile_id": tile["id"]},
+        )
+    for workspace in list(canvas.get("workspaces") or []):
+        call_in_room(
+            session,
+            room_id,
+            "clearing tour workspaces",
+            "mosaic_delete_workspace",
+            {"workspace_id": workspace["id"], "delete_tiles": True},
+        )
+    call_in_room(
+        session, room_id, "clearing selection", "mosaic_select_tiles", {"tile_ids": []}
+    )
+    call_in_room(
+        session,
+        room_id,
+        "clearing the tour soundtrack",
+        "mosaic_set_room_soundtrack",
+        {"catalog_id": "", "room_id": room_id},
+    )
+    call_in_room(
+        session,
+        room_id,
+        "setting tour Room metadata",
+        "mosaic_update_room",
+        {
+            "room_id": room_id,
+            "name": canvas["room"]["name"],
+            "directory": str(REPO),
+            "tint": "teal",
+        },
+    )
+    call_in_room(
+        session,
+        room_id,
+        "setting the tour background",
+        "mosaic_set_background_style",
+        {"style": "dots"},
+    )
+    call_in_room(
+        session,
+        room_id,
+        "setting the opening camera",
+        "mosaic_set_camera",
+        {"center_x": -520, "center_y": -190, "zoom": 1.0, "settled": True},
+    )
+    clean = require_room(session, room_id, "tour-room reset verification")
+    if clean.get("tiles") or clean.get("workspaces"):
+        raise TourError("tour room did not reset to an empty canvas")
+    director.beat("empty stage verified")
+
+
+def wait_for_new_item(
+    session: MCPSession,
+    key: str,
+    previous_ids: set[str],
+    room_id: str,
+    kind: str | None = None,
+    name: str | None = None,
+    timeout: float = 6.0,
+) -> dict:
+    require_room(session, room_id, f"creating {kind} tile")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        canvas = require_room(session, room_id, f"waiting for {kind or name or key}")
+        for item in canvas.get(key) or []:
+            if item.get("id") in previous_ids:
+                continue
+            if kind is not None and item.get("kind") != kind:
+                continue
+            if name is not None and item.get("name") != name:
+                continue
+            return item
+        time.sleep(0.1)
+    noun = kind or name or key
+    raise TourError(f"timed out waiting for new {noun}")
+
+
+def move_tile(
+    session: MCPSession, tile_id: str, frame: Frame, *, room_id: str
+) -> dict:
+    require_room(session, room_id, f"moving tile {tile_id}")
+    result = session.call(
+        "mosaic_move_tile",
+        {
+            "tile_id": tile_id,
+            "x": frame.x,
+            "y": frame.y,
+            "width": frame.width,
+            "height": frame.height,
+            "raise_to_front": True,
+        },
+    )
+
+
+def create_semantic_tile(
+    session: MCPSession,
+    kind: str,
+    title: str,
+    frame: Frame,
+    *,
+    room_id: str,
+    workspace_id: str | None = None,
+    content: str | None = None,
+    agent: str | None = None,
+) -> dict:
+    arguments: dict = {"kind": kind, "title": title}
+    if workspace_id:
+        arguments["workspace_id"] = workspace_id
+    if content is not None:
+        arguments["content"] = content
+    if agent:
+        arguments["agent"] = agent
+    created = session.call("mosaic_create_tile", arguments)
+    require_room(session, room_id, f"creating {kind} tile")
+    move_tile(session, created["tile_id"], frame, room_id=room_id)
+    return created
+
+
+def create_ui_tile(
+    session: MCPSession,
+    control: Control,
+    kind: str,
+    frame: Frame,
+    director: Director,
+    room_id: str,
+    *,
+    keep_created_size: bool = False,
+) -> dict:
+    canvas = require_room(session, room_id, f"creating {kind} tile")
+    before = {item["id"] for item in canvas.get("tiles", [])}
+    control.call(
+        "tile.create",
+        {"kind": kind, "worldX": frame.center_x, "worldY": frame.center_y},
+    )
+    created = wait_for_new_item(session, "tiles", before, room_id, kind=kind)
+    if keep_created_size:
+        box = created.get("frame") if isinstance(created.get("frame"), dict) else created
+        width = float(box.get("width") or 180)
+        height = float(box.get("height") or 38)
+        move_tile(
+            session, created["id"], Frame(frame.x, frame.y, width, height), room_id=room_id
+        )
+    else:
+        move_tile(session, created["id"], frame, room_id=room_id)
+    director.hold(0.25)
+    return created
+
+
+class TourSound:
+    """Generated mouse clicks and typewriter ticks. No audio files in the repo."""
+
+    def __init__(self, muted: bool):
+        self.muted = muted
+        self._scratch = tempfile.TemporaryDirectory(prefix="mosaic-tour-audio-")
+        self.click_path = Path(self._scratch.name) / "click.wav"
+        write_mouse_click(self.click_path)
+
+    def click(self) -> None:
+        if self.muted or not Path("/usr/bin/afplay").exists():
+            return
+        subprocess.Popen(
+            ["/usr/bin/afplay", "-v", "0.55", str(self.click_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def close(self) -> None:
+        self._scratch.cleanup()
+
+
+def write_mouse_click(path: Path) -> None:
+    """A short down/up mouse click — duller and rounder than a typewriter."""
+    sample_rate = 22_050
+    samples = array.array("h", [0]) * int(0.07 * sample_rate)
+    rng = random.Random("mosaic-mouse-click")
+
+    def pulse(start: float, frequency: float, amplitude: int, decay: float) -> None:
+        origin = int(start * sample_rate)
+        count = int(0.016 * sample_rate)
+        for offset in range(count):
+            position = origin + offset
+            if position >= len(samples):
+                break
+            t = offset / sample_rate
+            body = math.sin(2 * math.pi * frequency * t) * math.exp(-decay * t)
+            noise = rng.uniform(-1.0, 1.0) * math.exp(-900 * t) * 0.12
+            value = int(amplitude * (0.88 * body + 0.12 * noise))
+            samples[position] = max(-32768, min(32767, samples[position] + value))
+
+    pulse(0.0, 170, 6400, 140)
+    pulse(0.028, 260, 3800, 180)
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(sample_rate)
+        output.writeframes(samples.tobytes())
+
+
+def write_typewriter_track(text: str, characters_per_second: float, path: Path) -> None:
+    """A dry typewriter: one short thock per key, return a little heavier.
+
+    The previous mix was a long mid sine plus noise, which read as a synth
+    beep rather than a machine. This is a few milliseconds of wood and a
+    metal tick. A short lead-in covers the type RPC so the first click
+    meets the first character.
+    """
+    sample_rate = 22_050
+    interval = 1.0 / max(characters_per_second, 1.0)
+    lead_in = 0.03
+    duration = lead_in + len(text) * interval + 0.06
+    samples = array.array("h", [0]) * max(1, int(duration * sample_rate))
+    rng = random.Random(text)
+    for index, character in enumerate(text):
+        if character in " \t":
+            continue
+        start = int((lead_in + index * interval) * sample_rate)
+        newline = character in "\n\r"
+        count = int((0.018 if newline else 0.011) * sample_rate)
+        amplitude = 7200 if newline else 5000
+        thock_hz = 190 + rng.randrange(-18, 19) if newline else 330 + rng.randrange(-28, 29)
+        tick_hz = 2100 + rng.randrange(-80, 81) if newline else 3100 + rng.randrange(-120, 121)
+        for offset in range(count):
+            position = start + offset
+            if position >= len(samples):
+                break
+            t = offset / sample_rate
+            body = math.sin(2 * math.pi * thock_hz * t) * math.exp(-110 * t)
+            tick = math.sin(2 * math.pi * tick_hz * t) * math.exp(-480 * t)
+            attack = math.exp(-780 * t)
+            noise = rng.uniform(-1.0, 1.0) * attack * 0.16
+            value = int(amplitude * (0.66 * body + 0.24 * tick + 0.10 * noise))
+            samples[position] = max(-32768, min(32767, samples[position] + value))
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(sample_rate)
+        output.writeframes(samples.tobytes())
+
+
+def type_with_sound(
+    control: Control,
+    text: str,
+    characters_per_second: float,
+    muted: bool,
+) -> None:
+    timeout = len(text) / max(characters_per_second, 1.0) + 12
+    if muted or not Path("/usr/bin/afplay").exists():
+        control.call(
+            "type",
+            {"text": text, "charactersPerSecond": characters_per_second},
+            timeout=timeout,
+        )
+        return
+    with tempfile.TemporaryDirectory(prefix="mosaic-tour-audio-") as directory:
+        track = Path(directory) / "typewriter.wav"
+        write_typewriter_track(text, characters_per_second, track)
+        player = subprocess.Popen(
+            ["/usr/bin/afplay", "-v", "0.62", str(track)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            control.call(
+                "type",
+                {"text": text, "charactersPerSecond": characters_per_second},
+                timeout=timeout,
+            )
+        except TourError:
+            player.terminate()
+            player.wait(timeout=1)
+            raise
+        try:
+            player.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            player.terminate()
+            player.wait(timeout=1)
+
+
+def create_text(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    text: str,
+    frame: Frame,
+    muted: bool,
+    room_id: str,
+    linger: float = 1.2,
+) -> dict:
+    camera.frame(frame, padding=180, seconds=0.9)
+    tile = create_ui_tile(
+        session, control, "text", frame, director, room_id, keep_created_size=True
+    )
+    cps = (16 if director.smoke else 12.5) * director.speed
+    type_with_sound(control, text, cps, muted or director.smoke)
+    control.call("key", {"name": "escape"})
+    require_room(session, room_id, "text narration")
+    director.hold(linger)
+    return tile
+
+
+def wait_sheet_idle(control: Control, timeout: float = 20.0) -> dict:
+    """Wait until Room Settings is open and not still loading a MusicKit page."""
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    while time.monotonic() < deadline:
+        try:
+            last = control.call("sheet.info", timeout=3)
+        except TourError as exc:
+            if "timed out" in str(exc).lower() or "could not reach" in str(exc):
+                time.sleep(0.3)
+                continue
+            raise
+        if not last.get("open"):
+            time.sleep(0.15)
+            continue
+        status = str(last.get("status") or "").lower()
+        if "loading" not in status:
+            return last
+        time.sleep(0.2)
+    return last
+
+
+def wait_sheet_status(
+    control: Control,
+    needles: tuple[str, ...],
+    timeout: float = 16.0,
+) -> dict:
+    """Wait until the open sheet's status mentions a selected draft."""
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    lowered = tuple(n.casefold() for n in needles if n)
+    while time.monotonic() < deadline:
+        try:
+            last = control.call("sheet.info", timeout=4)
+        except TourError as exc:
+            if "timed out" in str(exc).lower() or "could not reach" in str(exc):
+                time.sleep(0.3)
+                continue
+            raise
+        if not last.get("open"):
+            time.sleep(0.15)
+            continue
+        status = str(last.get("status") or "").casefold()
+        if any(needle in status for needle in lowered):
+            return last
+        time.sleep(0.2)
+    raise TourError(
+        f"room settings never showed {needles!r}; status={last.get('status')!r}"
+    )
+
+
+def wait_sheet(control: Control, *, open: bool = True, timeout: float = 6.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    while time.monotonic() < deadline:
+        last = control.call("sheet.info")
+        if bool(last.get("open")) == open:
+            return last
+        time.sleep(0.1)
+    state = "open" if open else "close"
+    raise TourError(f"room settings sheet did not {state}")
+
+
+def wait_sheet_rows(
+    control: Control,
+    match: str | None = None,
+    timeout: float = 14.0,
+) -> dict:
+    deadline = time.monotonic() + timeout
+    last: dict = {}
+    needle = (match or "").casefold()
+    while time.monotonic() < deadline:
+        last = control.call("sheet.info")
+        if not last.get("open"):
+            time.sleep(0.1)
+            continue
+        titles = [str(title) for title in last.get("rows") or []]
+        if needle:
+            if any(needle in title.casefold() for title in titles):
+                return last
+        elif last.get("row_count"):
+            return last
+        time.sleep(0.15)
+    raise TourError(
+        f"room settings never listed {match or 'any soundtrack'}; "
+        f"status={last.get('status')!r}"
+    )
+
+
+def reveal_sidebar(control: Control, director: Director) -> None:
+    try:
+        control.call("control.click", {"id": "add-room"})
+        return
+    except TourError:
+        pass
+    try:
+        control.call("control.click", {"id": "sidebar"})
+        director.hold(0.35)
+        control.call("control.click", {"id": "add-room"})
+    except TourError as exc:
+        raise TourError(f"could not open New Room from the sidebar: {exc}") from exc
+
+
+def switch_floor_to_dots(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    room_id: str,
+) -> None:
+    """A visible floor change: open canvas chrome and pick Dots."""
+    director.act("A quieter floor")
+    camera.move(-540, -210, 0.82, seconds=1.0)
+    director.hold(0.45)
+    try:
+        try:
+            control.call("control.click", {"id": "canvas"})
+        except TourError:
+            control.call("control.click", {"id": "Canvas Controls"})
+        director.hold(0.5)
+        control.call("control.click", {"id": "dots"})
+        director.hold(1.2)
+        try:
+            control.call("control.click", {"id": "collapse-canvas"})
+        except TourError:
+            try:
+                control.call("control.click", {"id": "Collapse Canvas Controls"})
+            except TourError:
+                pass
+        director.hold(0.4)
+        director.beat("dots under the morning notes")
+    except TourError as exc:
+        director.warn(f"canvas chrome did not switch to dots: {exc}")
+        call_in_room(
+            session,
+            room_id,
+            "setting the tour background",
+            "mosaic_set_background_style",
+            {"style": "dots"},
+        )
+        director.hold(0.8)
+
+
+def create_room_with_ui(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    room_name: str,
+    muted: bool,
+) -> str:
+    """Click +, fill the New Room sheet, Create, then open the new room."""
+    director.act("A room for the morning")
+    before = {room["id"] for room in session.call("mosaic_overview").get("rooms", [])}
+    reveal_sidebar(control, director)
+    wait_sheet(control, open=True, timeout=6)
+    director.hold(0.7)
+    try:
+        control.call("control.click", {"id": "name"})
+        director.hold(0.35)
+    except TourError:
+        pass
+
+    cps = (20 if director.smoke else 13.0) * director.speed
+    type_with_sound(control, room_name, cps, muted or director.smoke)
+    director.hold(0.25)
+
+    control.call("control.click", {"id": "directory"})
+    director.hold(0.15)
+    control.call("key", {"name": "a", "modifiers": "cmd"})
+    type_with_sound(control, str(REPO), max(22.0, cps), muted or director.smoke)
+    director.hold(0.3)
+
+    control.call("control.click", {"id": "create"})
+    wait_sheet(control, open=False, timeout=8)
+
+    deadline = time.monotonic() + 8
+    created: dict | None = None
+    while time.monotonic() < deadline:
+        overview = session.call("mosaic_overview")
+        created = next(
+            (
+                room
+                for room in overview.get("rooms", [])
+                if room.get("id") not in before and room.get("name") == room_name
+            ),
+            None,
+        )
+        if created:
+            break
+        time.sleep(0.15)
+    if created is None:
+        raise TourError(f"New Room sheet did not create {room_name!r}")
+
+    director.hold(0.45)
+    try:
+        await_control(control, timeout=6)
+        control.call("sidebar.row", {"match": room_name, "exact": True})
+        director.hold(0.7)
+    except TourError as exc:
+        director.warn(f"could not click the new room in the sidebar: {exc}")
+
+    # The click is the filmed gesture. Opening is semantic so the canvas
+    # actually swaps even if the outline selection was only a highlight.
+    session.call("mosaic_open_room", {"room_id": created["id"]})
+    opened_deadline = time.monotonic() + 8
+    while time.monotonic() < opened_deadline:
+        canvas = session.call("mosaic_read_canvas")
+        actual = str((canvas.get("room") or {}).get("id") or "")
+        if actual.casefold() == created["id"].casefold():
+            break
+        time.sleep(0.2)
+    require_room(session, created["id"], "opening the room just created")
+
+    # The semantic canvas switched; prove the canvas *view* switched too. A
+    # brand-new room renders no tiles, so anything on screen is the old room —
+    # nudge one state write through and refuse to film into a stale view.
+    await_control(control, timeout=6)
+    stale = control.call("canvas.tiles").get("tiles") or []
+    if stale:
+        director.warn("canvas view still shows the old room; nudging the scene")
+        session.call("mosaic_select_tiles", {"tile_ids": []})
+        director.hold(0.4)
+        stale = control.call("canvas.tiles").get("tiles") or []
+        if stale:
+            raise TourError(
+                "the canvas view kept rendering the old room after the switch"
+            )
+    director.hold(0.8)
+    director.beat(f"created tour room {created['id']}")
+    return created["id"]
+
+
+def pick_room_soundtrack(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    soundtrack: dict | None,
+    muted: bool,
+    room_id: str,
+) -> None:
+    """Open Room Settings and bind a song the way a person does."""
+    director.beat("the room pill opens Room Settings")
+    control.call("control.click", {"id": "room"})
+    wait_sheet(control, open=True, timeout=12)
+    wait_sheet_idle(control, timeout=20)
+    director.hold(0.8)
+    if soundtrack is None:
+        director.beat("no Apple Music pick this take — leaving the room as it is")
+        control.call("control.click", {"id": "cancel"})
+        wait_sheet(control, open=False)
+        return
+
+    kind = str(soundtrack.get("kind") or "song")
+    if kind == "song":
+        control.call("control.click", {"id": "songs"})
+        wait_sheet_idle(control, timeout=16)
+        director.hold(0.35)
+    elif kind == "playlist":
+        control.call("control.click", {"id": "mix"})
+        wait_sheet_idle(control, timeout=16)
+        director.hold(0.35)
+
+    title = str(soundtrack.get("title") or "").strip()
+    artist = str(soundtrack.get("artist") or "").strip()
+    query = " ".join(part for part in (title, artist) if part) or DEFAULT_SOUNDTRACK_MATCH
+    if "thrupence" in query.casefold() and "voyages" not in query.casefold():
+        query = "Voyages Thrupence"
+    row_match = "Voyages" if "voyages" in query.casefold() else (title.split()[0] if title else query.split()[0])
+    picked = False
+    if query:
+        try:
+            await_control(control, timeout=8)
+            control.call("control.click", {"id": "search"})
+            director.hold(0.2)
+            cps = (18 if director.smoke else 12.5) * director.speed
+            type_with_sound(control, query, cps, muted or director.smoke)
+            control.call("key", {"name": "return"})
+            wait_sheet_rows(control, match=row_match, timeout=16)
+            # A MusicKit resolve can stall past its in-app timeout; the sheet
+            # then clears the dead selection, so a second click on the row is
+            # a fresh selection and a fresh resolve.
+            for attempt in range(2):
+                await_control(control, timeout=8)
+                control.call("sheet.row", {"match": row_match})
+                try:
+                    wait_sheet_status(
+                        control,
+                        ("selected", row_match.casefold(), "thrupence"),
+                        timeout=16,
+                    )
+                    picked = True
+                    break
+                except TourError as exc:
+                    director.warn(f"draft never resolved (attempt {attempt + 1}): {exc}")
+        except TourError as exc:
+            director.warn(f"search did not list {query!r}: {exc}")
+
+    if not picked:
+        try:
+            wait_sheet_rows(control, timeout=8)
+            control.call("sheet.row", {})
+            wait_sheet_status(control, ("selected",), timeout=12)
+            picked = True
+            director.beat("took the first listed soundtrack")
+        except TourError as exc:
+            director.warn(f"soundtrack list stayed empty: {exc}")
+
+    if picked:
+        director.hold(0.5)
+        await_control(control, timeout=8)
+        control.call("control.click", {"id": "save"})
+        try:
+            wait_sheet(control, open=False, timeout=12)
+        except TourError:
+            director.warn("Save did not dismiss Room Settings")
+            try:
+                await_control(control, timeout=4)
+                control.call("control.click", {"id": "cancel"})
+                wait_sheet(control, open=False, timeout=4)
+            except TourError:
+                pass
+        bound = require_room(session, room_id, "reading the bound soundtrack")
+        room = bound.get("room") or {}
+        if room.get("soundtrack"):
+            director.beat("Room soundtrack bound from Settings; playback stays in-process")
+        else:
+            director.warn("Settings closed without a bound soundtrack")
+        director.hold(1.6)
+        return
+
+    control.call("control.click", {"id": "cancel"})
+    wait_sheet(control, open=False)
+    catalog_id = str(soundtrack.get("catalog_id") or "")
+    if not catalog_id:
+        director.warn("no soundtrack row to bind; leaving the room quiet")
+        return
+    director.warn("falling back to mosaic_set_room_soundtrack")
+    call_in_room(
+        session,
+        room_id,
+        "starting the Room soundtrack",
+        "mosaic_set_room_soundtrack",
+        {
+            "catalog_id": catalog_id,
+            "kind": soundtrack.get("kind", "song"),
+            "room_id": room_id,
+        },
+    )
+    director.hold(1.4)
+
+
+def wait_for_tile_content(
+    session: MCPSession,
+    tile_id: str,
+    room_id: str,
+    predicate,
+    timeout: float = 4.0,
+) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        canvas = require_room(session, room_id, "reading tile content")
+        tile = next(
+            (item for item in canvas.get("tiles") or [] if item.get("id") == tile_id),
+            None,
+        )
+        if tile is not None and predicate(str(tile.get("content") or "")):
+            return True
+        time.sleep(0.12)
+    return False
+
+
+def create_rain(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    frame: Frame,
+    room_id: str,
+) -> dict:
+    camera.frame(frame, padding=150, seconds=0.9)
+    canvas = require_room(session, room_id, "opening the Rain menu")
+    before = {item["id"] for item in canvas.get("tiles", [])}
+    control.call(
+        "menu.open", {"worldX": frame.center_x, "worldY": frame.center_y}
+    )
+    director.hold(0.45)
+    control.call("menu.hover", {"id": "mosaic.fun"})
+    director.hold(0.55)
+    control.call("menu.select", {"id": "drops"})
+    rain = wait_for_new_item(session, "tiles", before, room_id, kind="drops")
+    move_tile(session, rain["id"], frame, room_id=room_id)
+    director.hold(0.9)
+    # The storm arrives on camera through the tile's own weather plate:
+    # Heavy first — the thunder bolt only exists on a heavy tile — then the
+    # bolt. The semantic write is the fallback, not the show.
+    try:
+        control.call("tile.rain", {"id": "heavy"})
+        if not wait_for_tile_content(
+            session, rain["id"], room_id, lambda content: "heavy" in content
+        ):
+            raise TourError("the Heavy click never reached the tile")
+        director.hold(0.8)
+        control.call("tile.rain", {"id": "thunder"})
+        if not wait_for_tile_content(
+            session, rain["id"], room_id, lambda content: "thunderstorm" in content
+        ):
+            raise TourError("the thunder click never reached the tile")
+    except TourError as exc:
+        director.warn(f"weather plate clicks failed ({exc}); setting the storm semantically")
+        call_in_room(
+            session,
+            room_id,
+            "setting the storm",
+            "mosaic_update_tile",
+            {
+                "tile_id": rain["id"],
+                "content": '{"intensity":"heavy","thunderstorm":true}',
+            },
+        )
+    director.hold(7.0)
+    return rain
+
+
+def create_workspace_with_drag(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    frame: Frame,
+    name: str,
+    muted: bool,
+    room_id: str,
+) -> dict:
+    camera.frame(frame, padding=110, seconds=1.5)
+    canvas = require_room(session, room_id, "drawing the task workspace")
+    before = {
+        item["id"] for item in canvas.get("workspaces", [])
+    }
+    control.call(
+        "drag",
+        {
+            "worldFromX": frame.x,
+            "worldFromY": frame.y,
+            "worldToX": frame.right,
+            "worldToY": frame.bottom,
+            "steps": 28,
+            "modifiers": "cmd",
+        },
+    )
+    director.hold(0.8)
+    cps = (18 if director.smoke else 11.5) * director.speed
+    type_with_sound(control, name, cps, muted or director.smoke)
+    director.hold(0.35)
+    control.call("key", {"name": "return"})
+    workspace = wait_for_new_item(
+        session, "workspaces", before, room_id, name=name, timeout=10
+    )
+    call_in_room(
+        session,
+        room_id,
+        "describing the task workspace",
+        "mosaic_update_workspace",
+        {
+            "workspace_id": workspace["id"],
+            "summary": "Review PR #6, run MusicKit tests, leave a verdict",
+            "accent": "teal",
+        },
+    )
+    director.hold(1.2)
+    return workspace
+
+
+def create_web_with_sheet(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    frame: Frame,
+    url: str,
+    room_id: str,
+) -> dict:
+    canvas = require_room(session, room_id, "opening the Web address sheet")
+    before = {item["id"] for item in canvas.get("tiles", [])}
+    control.call(
+        "tile.create",
+        {"kind": "web", "worldX": frame.center_x, "worldY": frame.center_y},
+    )
+    director.hold(0.7)
+    control.call(
+        "type",
+        {"text": url, "charactersPerSecond": 28 * director.speed},
+        timeout=len(url) / max(28 * director.speed, 1) + 8,
+    )
+    control.call("key", {"name": "return"})
+    web = wait_for_new_item(
+        session, "tiles", before, room_id, kind="web", timeout=12
+    )
+    call_in_room(
+        session,
+        room_id,
+        "naming the Web reference",
+        "mosaic_update_tile",
+        {"tile_id": web["id"], "title": "MusicKit docs"},
+    )
+    move_tile(session, web["id"], frame, room_id=room_id)
+    director.hold(1.0)
+    return web
+
+
+def shell_command_path(name: str) -> str | None:
+    direct = shutil.which(name)
+    if direct:
+        return direct
+    result = subprocess.run(
+        ["/bin/zsh", "-lic", f"command -v -- {shlex.quote(name)}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+        timeout=8,
+    )
+    path = result.stdout.strip().splitlines()
+    return path[-1] if result.returncode == 0 and path else None
+
+
+def choose_agent(preference: str) -> tuple[str | None, str | None]:
+    choices = ("codex", "claude", "grok") if preference == "auto" else (preference,)
+    for choice in choices:
+        if choice == "none":
+            return None, None
+        path = shell_command_path(choice)
+        if path:
+            return choice, path
+    return None, None
+
+
+def soundtrack_search_target(title: str, artist: str = "", kind: str = "song") -> dict:
+    return {
+        "catalog_id": "",
+        "kind": kind,
+        "title": title,
+        "artist": artist,
+    }
+
+
+def choose_soundtrack(items: list[dict], args: argparse.Namespace) -> dict | None:
+    if args.no_music:
+        return None
+    if args.soundtrack_id:
+        found = next(
+            (item for item in items if item.get("catalog_id") == args.soundtrack_id),
+            None,
+        )
+        return found or {
+            "catalog_id": args.soundtrack_id,
+            "kind": args.soundtrack_kind,
+            "title": args.soundtrack_id,
+            "artist": "",
+        }
+    needle = (args.soundtrack_match or DEFAULT_SOUNDTRACK_MATCH).strip()
+    folded = needle.casefold()
+    found = next(
+        (
+            item
+            for item in items
+            if folded in f"{item.get('title', '')} {item.get('artist', '')}".casefold()
+        ),
+        None,
+    )
+    if found:
+        return found
+    # Room Settings can search the catalog even when the item is not in
+    # recently added. Do not fail the take for that. "Voyages" is an album:
+    # the kind decides which browse section the sheet searches, and the songs
+    # section filters an album straight out of its own results.
+    if "thrupence" in folded:
+        return soundtrack_search_target("Voyages", "Thrupence", kind="album")
+    return soundtrack_search_target(needle)
+
+
+def short_title(text: str, limit: int = 42) -> str:
+    normalized = " ".join(text.split())
+    return normalized if len(normalized) <= limit else normalized[: limit - 3].rstrip() + "..."
+
+
+def type_terminal(
+    session: MCPSession,
+    director: Director,
+    tile_id: str,
+    text: str,
+    room_id: str,
+    submit: bool = True,
+    chunk: int = 8,
+) -> None:
+    for start in range(0, len(text), chunk):
+        call_in_room(
+            session,
+            room_id,
+            "typing into a terminal",
             "mosaic_send_terminal_input",
             {"tile_id": tile_id, "text": text[start : start + chunk], "submit": False},
         )
-        session.hold(pause)
+        director.hold(0.045)
     if submit:
-        session.hold(0.12)
-        session.call("mosaic_send_terminal_input", {"tile_id": tile_id, "text": "", "submit": True})
+        director.hold(0.15)
+        call_in_room(
+            session,
+            room_id,
+            "submitting terminal input",
+            "mosaic_send_terminal_input",
+            {"tile_id": tile_id, "text": "", "submit": True},
+        )
 
 
-# Screen text an agent shows once it is past boot and waiting on you. This is
-# reading the picture, not a protocol — so it is only ever used to decide
-# whether to type one more line, never to decide the take succeeded.
-AGENT_READY_MARKERS = {
-    "claude": ("? for shortcuts", "/help for help", "bypass permissions", "welcome to claude"),
-    "grok": ("ask grok", "always-approve", "shift+tab", "ctrl+c"),
-    "codex": ("ask codex", "model:", "shift+tab", "ctrl+c"),
-}
+def terminal_screen(session: MCPSession, tile_id: str, marker: str | None = None) -> dict:
+    arguments = {"tile_id": tile_id, "max_bytes": 65_536, "timeout_ms": 600}
+    if marker:
+        arguments["wait_for"] = marker
+    return session.call("mosaic_read_terminal", arguments)
 
 
-def agent_is_ready(text, kind):
+def agent_is_ready(text: str, kind: str) -> bool:
     lower = (text or "").strip().lower()
-    if len(lower) < 20:
-        return False
-    if "starting mcp servers" in lower:
+    if len(lower) < 20 or "starting mcp servers" in lower:
         return False
     if any(marker in lower for marker in AGENT_READY_MARKERS.get(kind, ())):
         return True
-    # Last resort: the TUI drew *something* substantial and named itself.
     lines = [line for line in lower.splitlines() if line.strip()]
     return len(lines) >= 4 and kind in lower
 
 
-def wait_for_agent(session, tile_id, kind, budget=AGENT_READY_BUDGET):
-    """Poll the tile's screen until the agent is waiting on us, or give up.
-
-    Counted in real seconds: --speed makes the film shorter, not the CLI
-    faster. Giving up is a normal outcome and never fails the take.
-    """
-    deadline = time.monotonic() + budget
+def wait_for_agent(
+    session: MCPSession,
+    tile_id: str,
+    kind: str,
+    timeout: float,
+    director: Director,
+    room_id: str,
+) -> bool:
+    deadline = time.monotonic() + timeout
+    answered_trust = False
     while time.monotonic() < deadline:
-        screen = session.call(
-            "mosaic_read_terminal", {"tile_id": tile_id, "max_bytes": 8192, "timeout_ms": 400}
-        )
-        if agent_is_ready(screen.get("text"), kind):
+        screen = terminal_screen(session, tile_id).get("text", "")
+        lower = screen.casefold()
+        if not answered_trust and (
+            "do you trust" in lower or "trust this folder" in lower
+        ):
+            type_terminal(
+                session, director, tile_id, "y", room_id, submit=True, chunk=1
+            )
+            answered_trust = True
+            continue
+        if agent_is_ready(screen, kind):
             return True
-        time.sleep(0.4)
+        time.sleep(0.35)
     return False
 
 
-# --------------------------------------------------------------------- acts
+def wait_for_outcomes(
+    session: MCPSession,
+    test_tile_id: str,
+    agent_tile_id: str | None,
+    agent_prompt_sent: bool,
+    timeout: float,
+    director: Director,
+) -> tuple[int | None, bool]:
+    deadline = time.monotonic() + timeout
+    test_exit: int | None = None
+    review_complete = not agent_prompt_sent
+    last_beat = 0.0
+    while time.monotonic() < deadline:
+        if test_exit is None:
+            screen = terminal_screen(session, test_tile_id)
+            match = re.search(r"__MOSAIC_TEST_EXIT:(\d+)", screen.get("text", ""))
+            if match:
+                test_exit = int(match.group(1))
+                director.beat(f"focused tests exited {test_exit}")
+                if agent_prompt_sent and not review_complete:
+                    deadline = min(deadline, time.monotonic() + 12)
+        if agent_prompt_sent and not review_complete and agent_tile_id:
+            review = terminal_screen(session, agent_tile_id)
+            review_complete = AGENT_COMPLETION_MARKER in review.get("text", "")
+            if review_complete:
+                director.beat("agent review finished")
+        if test_exit is not None and review_complete:
+            break
+        now = time.monotonic()
+        if now - last_beat >= 5:
+            waiting = []
+            if test_exit is None:
+                waiting.append("tests")
+            if agent_prompt_sent and not review_complete:
+                waiting.append("review")
+            if waiting:
+                director.beat("still waiting on " + " and ".join(waiting))
+            last_beat = now
+        time.sleep(0.35)
+    return test_exit, review_complete
 
 
-def cold_open(session, camera, director):
-    director.act("○", "One room, one canvas")
-    # Start too far out to read anything: the canvas is the subject, and there
-    # is deliberately nothing on it yet.
-    camera.cut_to(x=0, y=0, zoom=0.34)
-    session.hold(0.8)
-    director.beat("nothing on it yet")
-    camera.drift(dx=70, dy=-40, dzoom=1.16, seconds=2.6)
-    session.hold(0.5)
+def soundtrack_items(session: MCPSession, no_music: bool) -> list[dict]:
+    if no_music:
+        return []
+    return list(session.call("mosaic_list_soundtracks").get("items") or [])
 
 
-def act_one_draw(session, camera, director):
-    director.act("I", "Draw the work")
+def print_preflight(
+    app: AppTarget,
+    control: Control,
+    session: MCPSession,
+    soundtrack: dict | None,
+    agent_kind: str | None,
+    agent_path: str | None,
+) -> None:
+    info = control.call("canvas.info")
+    tools = session.tools()
+    missing = sorted(REQUIRED_TOOLS - tools)
+    if missing:
+        raise TourError(f"installed app is missing MCP tools: {', '.join(missing)}")
+    print("Rain Check tour preflight")
+    print(f"  app          {app.path}")
+    print(f"  bundle       {app.bundle_id}")
+    print(f"  MCP          {app.mcp_socket}")
+    print(f"  UIDriver     {app.control_socket}")
+    print(f"  canvas       {info['width']:.0f} x {info['height']:.0f}")
+    if soundtrack:
+        print(
+            f"  soundtrack   {soundtrack.get('title', '')}"
+            f" - {soundtrack.get('artist', '')} ({soundtrack.get('kind', '')})"
+        )
+    else:
+        print("  soundtrack   disabled")
+    if agent_kind:
+        print(f"  agent        {agent_kind} ({agent_path})")
+    else:
+        print("  agent        terminal fallback")
+    print("  typewriter   generated WAV + /usr/bin/afplay")
+    print("preflight passed; no canvas state was changed")
 
-    # Frame the empty ground first, so the marquee happens somewhere the eye is
-    # already looking rather than off in the dark.
-    camera.glide(
-        BUILD_REGION["x"] + BUILD_REGION["width"] / 2,
-        BUILD_REGION["y"] + BUILD_REGION["height"] / 2,
-        camera.frame_zoom(BUILD_REGION, margin=2.1),
-        seconds=1.5,
-        bow=0.16,
+
+def build_workspace(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    workspace: dict,
+    workspace_frame: Frame,
+    agent_kind: str | None,
+    web_url: str,
+    room_id: str,
+) -> dict[str, dict]:
+    director.act("Gather the work")
+    camera.frame(workspace_frame, padding=100, seconds=1.2)
+    require_room(session, room_id, "gathering the workspace")
+    workspace_id = workspace["id"]
+    review_frame = Frame(-410, 270, 360, 250)
+    files_frame = Frame(-260, 340, 360, 260)
+    git_frame = Frame(-100, 410, 360, 250)
+    tests_frame = Frame(150, 260, 430, 270)
+    agent_frame = Frame(220, 410, 430, 270)
+    web_frame = Frame(0, 540, 430, 300)
+
+    review = create_semantic_tile(
+        session,
+        "note",
+        "Review",
+        review_frame,
+        room_id=room_id,
+        workspace_id=workspace_id,
+        content="Review PR #6\n\n[ ] Run focused MusicKit tests\n[ ] Read the playback boundary\n[ ] Leave a verdict",
     )
-    session.hold(0.5)
+    director.beat("review note")
 
-    director.beat("⌘-drag: the work gets an outline")
-    session.call(
-        "mosaic_demo_command_drag_workspace",
+    files = create_ui_tile(
+        session,
+        control,
+        "files",
+        Frame(70, 200, 360, 260),
+        director,
+        room_id,
+    )
+    call_in_room(
+        session,
+        room_id,
+        "naming the Files tile",
+        "mosaic_update_tile",
+        {"tile_id": files["id"], "title": "Files"},
+    )
+    move_tile(session, files["id"], files_frame, room_id=room_id)
+    director.beat("Files, through the real context menu")
+
+    git = create_semantic_tile(
+        session,
+        "git",
+        "Git",
+        git_frame,
+        room_id=room_id,
+        workspace_id=workspace_id,
+    )
+    director.beat("Git history")
+    tests = create_semantic_tile(
+        session,
+        "terminal",
+        "Focused tests",
+        tests_frame,
+        room_id=room_id,
+        workspace_id=workspace_id,
+    )
+    director.beat("test terminal")
+
+    if agent_kind:
+        reviewer = create_semantic_tile(
+            session,
+            "agent",
+            f"{agent_kind.title()} reviewer",
+            agent_frame,
+            room_id=room_id,
+            workspace_id=workspace_id,
+            agent=agent_kind,
+        )
+        director.beat(f"{agent_kind.title()} reviewer")
+    else:
+        reviewer = create_semantic_tile(
+            session,
+            "terminal",
+            "Review context",
+            agent_frame,
+            room_id=room_id,
+            workspace_id=workspace_id,
+        )
+        director.beat("terminal review fallback")
+
+    web = create_web_with_sheet(
+        session, control, director, web_frame, web_url, room_id
+    )
+    director.beat("MusicKit reference, bound in one step")
+
+    camera.frame(workspace_frame, padding=100, seconds=1.2)
+    director.hold(1.0)
+    call_in_room(
+        session,
+        room_id,
+        "arranging the workspace",
+        "mosaic_update_workspace",
         {
-            "x": BUILD_REGION["x"],
-            "y": BUILD_REGION["y"],
-            "width": BUILD_REGION["width"],
-            "height": BUILD_REGION["height"],
-            "duration": 1.5 / session.speed,
-            "drag_steps": 34,
+            "workspace_id": workspace_id,
+            "layout": "grid3x2",
+            "accent": "teal",
         },
     )
-    # The sheet is up. Let it be read before it is answered.
-    session.hold(1.3)
-    director.beat("name it after the work, not after the tools")
-    session.call(
-        "mosaic_demo_submit_workspace_editor",
-        {"name": "Window tile", "directory": REPO},
+    director.beat("grid3x2 arranges the pile")
+    director.hold(2.2)
+
+    call_in_room(
+        session,
+        room_id,
+        "setting the Review shortcut",
+        "mosaic_set_tile_shortcut",
+        {"tile_id": review["tile_id"], "digit": 1},
     )
-    session.hold(0.9)
-
-    region = await_workspace(session, "Window tile")
-    camera.sync()
-    camera.push_in(region["frame"], margin=1.5, seconds=1.3)
-    session.hold(0.6)
-    return region
-
-
-def act_two_fill(session, camera, director, region, window_hint, agent):
-    """Four tiles, then a shape. The heap in between is the argument for both."""
-    director.act("II", "Fill it, then say how it sits")
-    workspace_id = region["id"]
-    tiles = {}
-
-    def place(key, kind, title, content=None, line=None, agent=None):
-        args = {"kind": kind, "title": title, "workspace_id": workspace_id}
-        if content:
-            args["content"] = content
-        if agent:
-            args["agent"] = agent
-        tile = session.call("mosaic_create_tile", args)
-        # `mosaic_create_tile` answers with `tile_id`; `mosaic_read_canvas`
-        # calls the same thing `id`. Normalise once, here, so a tile stays the
-        # same shape whether it was just made or just re-read.
-        tile["id"] = tile["tile_id"]
-        tiles[key] = tile
-        director.beat(line or f"{kind} · {title}")
-        camera.sync()
-        return tile
-
-    # The spec. A note is real text, so the tour puts real text in it — and it
-    # is the same task the rest of the acts are doing.
-    spec = place("spec", "note", "Spec", SPEC_BODY, "what we are shipping, written down here")
-    camera.push_in(spec["frame"], margin=1.9, seconds=1.0, easing=ease_out)
-    session.hold(1.6)
-
-    # Pull back to the whole region before the rest arrive: the point of the
-    # next three shots is the heap forming, which you cannot see from inside it.
-    camera.push_in(region["frame"], margin=1.45, seconds=1.0)
-    place("shell", "terminal", "Shell", line="a shell, opened in this workspace's folder")
-    session.hold(0.7)
-    if agent:
-        place("agent", "agent", "Agent", line=f"and one that opens straight into {agent}", agent=agent)
-    else:
-        place("agent", "terminal", "Notes", line="and a second shell, for whoever else is on this")
-    session.hold(0.7)
-    director.beat("and a window from another app entirely")
-    window = place("window", "windowStream", "Reference")
-    camera.push_in(window["frame"], margin=1.7, seconds=1.0, easing=ease_out)
-    session.hold(0.5)
-    bound = bind_window(session, director, window["id"], window_hint)
-    session.hold(1.4)
-
-    # Four tiles, dropped where a cascade drops them. This is the state the
-    # feature exists to answer, so it gets a shot of its own before the answer.
-    camera.push_in(region["frame"], margin=1.3, seconds=1.2, bow=0.08)
-    director.beat("four tiles in a heap — a workspace is not a pile")
-    session.hold(1.1)
-
-    session.call("mosaic_update_workspace", {"workspace_id": workspace_id, "layout": "quadrants"})
-    await_layout(session, workspace_id, "quadrants")
-    director.beat("say how the region sits, and every tile takes a slot")
-    tiles = refresh(session, tiles)
-    session.hold(1.9)
-
-    if bound:
-        # The stream was moved, resized and re-slotted between these two lines.
-        # Saying so beside the live picture is cheaper than claiming it later.
-        director.note("the stream did not care that it moved")
-
-    return tiles
-
-
-def bind_window(session, director, tile_id, hint):
-    """Point the window tile at something real, or say why it could not."""
-    try:
-        windows = session.call("mosaic_list_windows")["windows"]
-    except ToolError:
-        director.note("Screen Recording not granted — the tile stays unbound")
-        return False
-    if not windows:
-        director.note("no other app windows open — the tile stays unbound")
-        return False
-
-    chosen = None
-    if hint:
-        chosen = next(
-            (w for w in windows if hint.lower() in f"{w['app']} {w['title']}".lower()), None
-        )
-        if chosen is None:
-            director.note(f"no window matching {hint!r}; taking the first instead")
-    chosen = chosen or windows[0]
-    session.call("mosaic_bind_window", {"tile_id": tile_id, "window_id": chosen["window_id"]})
-    director.beat(f"live: {chosen['app']} — {chosen['title'] or 'untitled'}")
-    return True
-
-
-def act_three_work(session, camera, director, tiles, agent):
-    """Both shells do real work. Neither is waited on — that is the point."""
-    director.act("III", "Put it to work")
-
-    shell = tiles["shell"]
-    session.call("mosaic_start_terminal", {"tile_id": shell["id"], "focus": False})
-    camera.push_in(shell["frame"], margin=1.45, seconds=1.1, easing=ease_out)
-    director.beat("a real shell, and it is already in the right folder")
-    type_line(session, shell["id"], SHELL_COMMAND)
-    session.hold(1.5)
-
-    tile = tiles["agent"]
-    camera.whip_to(tile["frame"], seconds=0.55)
-    session.hold(0.3)
-
-    # No launch line is typed here, and that is the shot: an agent tile *is* a
-    # terminal that enters its CLI, so starting it is the whole gesture. The
-    # tour only says which agent when the tile is made.
-    started = session.call("mosaic_start_terminal", {"tile_id": tile["id"], "focus": False})
-    kind = started.get("agent")
-    if kind is None:
-        director.note("no agent CLI found — the tile answers the question itself")
-        type_line(session, tile["id"], NO_AGENT_COMMAND, chunk=8, pause=0.03)
-        session.hold(1.6)
-    else:
-        director.beat(f"the tile opens straight into {kind} — nothing typed to get here")
-        if wait_for_agent(session, tile["id"], kind):
-            session.hold(0.6)
-            director.beat("handed the same question the spec is about")
-            type_line(session, tile["id"], AGENT_TASK, chunk=8, pause=0.03)
-            session.hold(1.4)
-        else:
-            director.note(f"{kind} has not reached its prompt yet — leaving it to start")
-            session.hold(0.8)
-
-    # And now walk away from it. Nothing below waits for either shell; both are
-    # still going when the film gets back to them in act V, which is the whole
-    # reason the work has a place to sit rather than a window to babysit.
-    camera.push_in(tiles["spec"]["frame"], margin=1.7, seconds=1.0, easing=ease_out)
-    session.call("mosaic_update_tile", {"tile_id": tiles["spec"]["id"], "content": SPEC_BODY_DONE})
-    director.beat("tick the line the canvas already did — the spec is live text")
-    session.hold(1.5)
-
-
-def act_four_two(session, camera, director, plan):
-    director.act("IV", "A second piece of work")
-
-    # Travel, rather than cut: the distance between the two is the point.
-    camera.glide(
-        REVIEW_REGION["x"] + REVIEW_REGION["width"] / 2,
-        REVIEW_REGION["y"] + REVIEW_REGION["height"] / 2,
-        camera.frame_zoom(REVIEW_REGION, margin=2.2),
-        seconds=1.9,
-        bow=0.22,
+    call_in_room(
+        session,
+        room_id,
+        "setting the Tests shortcut",
+        "mosaic_set_tile_shortcut",
+        {"tile_id": tests["tile_id"], "digit": 2},
     )
-    session.hold(0.4)
-
-    director.beat("different work, its own outline")
-    session.call(
-        "mosaic_demo_command_drag_workspace",
-        {
-            "x": REVIEW_REGION["x"],
-            "y": REVIEW_REGION["y"],
-            "width": REVIEW_REGION["width"],
-            "height": REVIEW_REGION["height"],
-            "duration": 1.1 / session.speed,
-            "drag_steps": 26,
-        },
+    call_in_room(
+        session,
+        room_id,
+        "setting the Web shortcut",
+        "mosaic_set_tile_shortcut",
+        {"tile_id": web["id"], "digit": 3},
     )
-    session.hold(1.0)
-    session.call("mosaic_demo_submit_workspace_editor", {"name": "Review", "directory": REPO})
-    session.hold(0.7)
+    director.beat("Command-1, 2, and 3 remember the important views")
 
-    review = await_workspace(session, "Review")
-    camera.sync()
-    camera.push_in(review["frame"], margin=1.5, seconds=1.1)
+    return {
+        "review": {"id": review["tile_id"]},
+        "files": {"id": files["id"]},
+        "git": {"id": git["tile_id"]},
+        "tests": {"id": tests["tile_id"]},
+        "reviewer": {"id": reviewer["tile_id"]},
+        "web": {"id": web["id"]},
+    }
 
-    for kind, title in (("note", "Notes"), ("terminal", "Diff")):
-        session.call(
-            "mosaic_create_tile", {"kind": kind, "title": title, "workspace_id": review["id"]}
-        )
-        session.hold(0.35)
-    director.beat("filled the same way, with what *this* work needs")
 
-    # A different shape, chosen for a different job — the layout belongs to the
-    # work, not to the app. Two tiles want halves, not quadrants.
-    session.call("mosaic_update_workspace", {"workspace_id": review["id"], "layout": "halves"})
-    await_layout(session, review["id"], "halves")
-    director.beat("halves here, quadrants there — the shape follows the work")
-    camera.sync()
-    session.hold(1.2)
+def canvas_tile_frame(session: MCPSession, tile_id: str, room_id: str) -> Frame:
+    canvas = require_room(session, room_id, "reading a tile frame")
+    tile = next((item for item in canvas.get("tiles") or [] if item.get("id") == tile_id), None)
+    if tile is None:
+        raise TourError(f"tile {tile_id} is not on the canvas")
+    box = tile.get("frame") if isinstance(tile.get("frame"), dict) else tile
+    return Frame.from_json(box)
 
-    # A tile that belongs to nothing, so the grouping reads as a choice.
-    free = session.call(
-        "mosaic_create_tile",
-        {"kind": "note", "title": "Free thought", "content": "Belongs to neither."},
+
+def workspace_name(session: MCPSession, workspace_id: str, room_id: str) -> str:
+    canvas = require_room(session, room_id, "reading the workspace name")
+    workspace = next(
+        (
+            item
+            for item in canvas.get("workspaces") or []
+            if item.get("id") == workspace_id
+        ),
+        None,
     )
-    moved = session.call(
-        "mosaic_move_tile",
-        {"tile_id": free["tile_id"], "x": 150, "y": 470, "raise_to_front": True},
-    )
-    director.beat("and outside every outline, a tile is just free")
-    camera.push_in(moved["frame"], margin=3.4, seconds=1.2, easing=ease_out)
-    session.hold(1.0)
-
-    # Jumping between pieces of work is the everyday move; give it a chord.
-    session.call("mosaic_set_tile_shortcut", {"tile_id": plan["id"], "digit": 1})
-    director.beat("⌘1 — back to the spec, wherever you are")
-    session.call("mosaic_focus_tile", {"tile_id": plan["id"]})
-    camera.sync()
-    session.hold(1.1)
-
-    return review
+    return str((workspace or {}).get("name") or DEFAULT_WORKSPACE)
 
 
-def act_five_screen(session, camera, director, region, tiles):
-    """Fullscreen, one level at a time. Nothing here changes any geometry."""
-    director.act("V", "Fill the window with it")
-
-    session.call("mosaic_present", {"workspace_id": region["id"]})
-    director.beat("the whole workspace, window-sized — the layout *is* the screen")
-    session.hold(2.2)
-
-    # Then one level in. A tile maximized from inside a fullscreen workspace
-    # covers it and restores to it, so this walk never returns to the canvas.
-    walk = (
-        ("spec", "the spec, at reading size"),
-        ("agent", "the agent, still going — a terminal gets columns, not bigger type"),
-        ("shell", "the shell it was sharing the region with"),
-        ("window", "and the other app's window, filling the screen, still live"),
-    )
-    for key, line in walk:
-        tile = tiles.get(key)
-        if tile is None:
+def leave_maximize(control: Control, director: Director) -> None:
+    for ident in ("restore", "exit"):
+        try:
+            control.call("tile.chrome", {"id": ident})
+            director.hold(0.55)
+            return
+        except TourError:
             continue
-        session.call("mosaic_present", {"tile_id": tile["id"]})
-        director.beat(line)
-        session.hold(1.9)
-
-    session.call("mosaic_present", {"workspace_id": region["id"]})
-    director.beat("back out one level, and the workspace is exactly where it was")
-    session.hold(1.4)
-    session.call("mosaic_present", {})
-    camera.sync()
-    session.hold(0.6)
 
 
-def close(session, camera, director):
-    director.act("—", "Two clusters, not one pile")
+def show_tile_fullscreen(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    tile_id: str,
+    title: str,
+    room_id: str,
+) -> None:
+    leave_maximize(control, director)
+    camera.frame(canvas_tile_frame(session, tile_id, room_id), padding=150, seconds=0.75)
+    director.hold(0.2)
+    control.call("tile.chrome", {"title": title, "id": "maximize"})
+    director.hold(0.85)
 
-    # The final wide shot has to contain both regions, so it is computed rather
-    # than guessed: whatever the acts left on the canvas, this frames it.
+
+def show_workspace_fullscreen(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    workspace_id: str,
+    workspace_frame: Frame,
+    room_id: str,
+) -> None:
+    leave_maximize(control, director)
+    camera.frame(workspace_frame, padding=90, seconds=0.8)
+    director.hold(0.2)
+    control.call(
+        "tile.chrome",
+        {"id": "maximize", "workspace": workspace_name(session, workspace_id, room_id)},
+    )
+    director.hold(0.85)
+
+
+def touch_fullscreen_tile(
+    control: Control,
+    director: Director,
+    key: str,
+    title: str,
+) -> None:
+    """Handle the evidence, don't just stare at it: scroll the docs, open a
+    file, pick a commit. Every gesture is real and none may sink a take."""
+    try:
+        if key == "web":
+            info = control.call("canvas.info")
+            x = float(info["width"]) * 0.5
+            y = float(info["height"]) * 0.6
+            for delta in (-170, -170):
+                control.call("scroll", {"x": x, "y": y, "deltaY": delta})
+                director.hold(0.7)
+            control.call("scroll", {"x": x, "y": y, "deltaY": 240})
+        elif key == "files":
+            control.call("tile.row", {"title": title, "match": "README"})
+            director.hold(1.0)
+        elif key == "git":
+            try:
+                control.call("tile.row", {"title": title, "index": 1})
+            except TourError:
+                control.call("tile.row", {"title": title, "index": 0})
+            director.hold(1.0)
+    except TourError as exc:
+        director.warn(f"could not touch the {key} tile: {exc}")
+
+
+def run_work(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    workspace_id: str,
+    workspace_frame: Frame,
+    tiles: dict[str, dict],
+    agent_kind: str | None,
+    args: argparse.Namespace,
+    room_id: str,
+) -> tuple[int | None, bool, bool]:
+    director.act("Run the checks")
+    require_room(session, room_id, "starting the checks")
+    tests_id = tiles["tests"]["id"]
+    reviewer_id = tiles["reviewer"]["id"]
+    titles = {
+        "tests": "Focused tests",
+        "web": "MusicKit docs",
+        "files": "Files",
+        "git": "Git",
+        "reviewer": (
+            f"{agent_kind.title()} reviewer" if agent_kind else "Review context"
+        ),
+        "review": "Review",
+    }
+
+    show_tile_fullscreen(
+        session, control, camera, director, tests_id, titles["tests"], room_id
+    )
+    call_in_room(
+        session,
+        room_id,
+        "starting focused tests",
+        "mosaic_start_terminal",
+        {"tile_id": tests_id, "focus": False},
+    )
+    if args.smoke:
+        test_command = "printf '__MOSAIC_TEST_EXIT:0\\n'"
+    else:
+        test_command = (
+            "swift test --package-path MosaicPackage --filter MusicAppPlaybackTests; "
+            "exit_code=$?; printf '\\n__MOSAIC_TEST_EXIT:%s\\n' \"$exit_code\""
+        )
+    type_terminal(session, director, tests_id, test_command, room_id)
+    director.beat("focused MusicAppPlayback tests are running")
+    director.hold(1.2)
+
+    show_workspace_fullscreen(
+        session, control, camera, director, workspace_id, workspace_frame, room_id
+    )
+    call_in_room(
+        session,
+        room_id,
+        "starting the reviewer",
+        "mosaic_start_terminal",
+        {"tile_id": reviewer_id, "focus": False},
+    )
+    if not agent_kind:
+        type_terminal(
+            session,
+            director,
+            reviewer_id,
+            "git --no-pager show --stat --oneline HEAD",
+            room_id,
+        )
+    director.hold(1.0)
+
+    for label, key in (
+        ("MusicKit reference", "web"),
+        ("repository files", "files"),
+        ("Git history", "git"),
+    ):
+        show_tile_fullscreen(
+            session, control, camera, director, tiles[key]["id"], titles[key], room_id
+        )
+        director.beat(label)
+        director.hold(1.2)
+        touch_fullscreen_tile(control, director, key, titles[key])
+        director.hold(1.6)
+
+    agent_prompt_sent = False
+    if agent_kind:
+        show_tile_fullscreen(
+            session,
+            control,
+            camera,
+            director,
+            reviewer_id,
+            titles["reviewer"],
+            room_id,
+        )
+        ready = wait_for_agent(
+            session,
+            reviewer_id,
+            agent_kind,
+            2.0 if args.smoke else args.agent_timeout,
+            director,
+            room_id,
+        )
+        if ready:
+            prompt = (
+                "Read only MosaicPackage/Sources/MosaicFeatures/MusicAppPlayback.swift "
+                "and Documentation/Mosaic - Handoff - Room Soundtrack.md. In four short "
+                "lines, name one strong boundary and one risk. Do not edit files. End "
+                "with a final token made from MOSAIC, an underscore, REVIEW, another "
+                "underscore, and COMPLETE."
+            )
+            prompt = prompt.replace(
+                "Documentation/Mosaic - Handoff - Room Soundtrack.md",
+                "Documentation/Mosaic · Handoff · Room Soundtrack.md",
+            )
+            type_terminal(
+                session, director, reviewer_id, prompt, room_id, chunk=10
+            )
+            agent_prompt_sent = True
+            director.beat("read-only review sent")
+        else:
+            director.warn(f"{agent_kind} did not reach an input prompt; continuing honestly")
+
+    show_workspace_fullscreen(
+        session, control, camera, director, workspace_id, workspace_frame, room_id
+    )
+    call_in_room(
+        session,
+        room_id,
+        "selecting both checks",
+        "mosaic_select_tiles",
+        {"tile_ids": [tests_id, reviewer_id]},
+    )
+    director.beat("both checks stay visible while they work")
+    director.hold(2.4)
+
+    wait_budget = 3.0 if args.smoke else args.outcome_timeout
+    test_exit, review_complete = wait_for_outcomes(
+        session,
+        tests_id,
+        reviewer_id if agent_kind else None,
+        agent_prompt_sent,
+        wait_budget,
+        director,
+    )
+    require_room(session, room_id, "reading the check results")
+    return test_exit, review_complete, agent_prompt_sent
+
+
+def finish_story(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    workspace_frame: Frame,
+    tiles: dict[str, dict],
+    test_exit: int | None,
+    review_complete: bool,
+    agent_prompt_sent: bool,
+    agent_requested: bool,
+    muted: bool,
+    room_id: str,
+) -> None:
+    director.act("Leave the verdict")
+    require_room(session, room_id, "writing the verdict")
+    if agent_prompt_sent:
+        if review_complete:
+            agent_line = "[x] Read-only agent review completed"
+            sticky_agent = "Agent: complete"
+        else:
+            agent_line = "[-] Read-only agent review still running"
+            sticky_agent = "Agent: still running"
+    else:
+        agent_line = (
+            "[-] Agent review unavailable; Git context preserved"
+            if agent_requested
+            else "[-] Agent review disabled; Git context preserved"
+        )
+        sticky_agent = "Agent: Git fallback" if agent_requested else "Agent: disabled"
+
+    if test_exit is not None and test_exit != 0:
+        test_line = f"[!] Focused MusicKit tests exited {test_exit}"
+        sticky_test = f"Tests: exit {test_exit}"
+        verdict_title = "FOLLOW UP REQUIRED"
+        verdict_sentence = "Follow up before human sign-off."
+        outcome_text = "One check wants a second look 🔍\nThat's okay — it's all still here."
+    elif test_exit is None:
+        test_line = "[-] Focused test result was not captured"
+        sticky_test = "Tests: result unknown"
+        verdict_title = "RESULT NOT CAPTURED"
+        verdict_sentence = "Read the terminal before human sign-off."
+        outcome_text = "Didn't catch a result 📎\nThe evidence stayed together anyway."
+    elif agent_prompt_sent and not review_complete:
+        test_line = "[x] Focused MusicKit tests passed"
+        sticky_test = "Tests: passed"
+        verdict_title = "REVIEW STILL RUNNING"
+        verdict_sentence = "Wait for the review before human sign-off."
+        outcome_text = "Review is still thinking 💭\nEverything's waiting right here."
+    elif agent_prompt_sent and review_complete:
+        test_line = "[x] Focused MusicKit tests passed"
+        sticky_test = "Tests: passed"
+        verdict_title = "READY TO HAND OFF"
+        verdict_sentence = "Ready for human sign-off."
+        outcome_text = "Tests and review are in 🌿\nNice — ready to hand off."
+    else:
+        test_line = "[x] Focused MusicKit tests passed"
+        sticky_test = "Tests: passed"
+        verdict_title = "READY FOR HUMAN REVIEW"
+        verdict_sentence = "Use the preserved Git context for sign-off."
+        outcome_text = "Tests are green 🌱\nThe rest is ready for a human look."
+
+    note_content = (
+        "Review PR #6\n\n"
+        f"{test_line}\n"
+        "[x] Playback stays in-process\n"
+        "[x] Soundtrack remains a Room property\n"
+        f"{agent_line}\n\n"
+        "Verdict\n"
+        f"{verdict_title.title()}\n{verdict_sentence}"
+    )
+    call_in_room(
+        session,
+        room_id,
+        "updating the Review note",
+        "mosaic_update_tile",
+        {"tile_id": tiles["review"]["id"], "content": note_content},
+    )
+
+    # The sticky is written on camera: menu, a fresh sticky, real characters.
+    sticky_area = Frame(730, 390, 450, 360)
+    leave_maximize(control, director)
+    camera.frame(sticky_area, padding=170, seconds=1.1)
+    director.hold(0.3)
+    sticky_tile = create_ui_tile(
+        session, control, "sticky", Frame(805, 460, 300, 210), director, room_id
+    )
+    sticky_cps = (16 if director.smoke else 12.5) * director.speed
+    type_with_sound(
+        control,
+        f"{verdict_title}\n\nPR #6\n{sticky_test}\n{sticky_agent}",
+        sticky_cps,
+        muted or director.smoke,
+    )
+    control.call("key", {"name": "escape"})
+    require_room(session, room_id, "typing the verdict sticky")
+    director.hold(0.8)
+    verdict = {"tile_id": sticky_tile["id"]}
+
     canvas = session.call("mosaic_read_canvas")
-    rects = [w["frame"] for w in canvas["workspaces"]] + [t["frame"] for t in canvas["tiles"]]
-    left = min(r["x"] for r in rects)
-    top = min(r["y"] for r in rects)
-    right = max(r["x"] + r["width"] for r in rects)
-    bottom = max(r["y"] + r["height"] for r in rects)
-    whole = {"x": left, "y": top, "width": right - left, "height": bottom - top}
+    review = next(item for item in canvas["tiles"] if item["id"] == tiles["review"]["id"])
+    review_frame = Frame.from_json(review["frame"])
+    verdict_tile = next(item for item in canvas["tiles"] if item["id"] == verdict["tile_id"])
+    verdict_frame = Frame.from_json(verdict_tile["frame"])
 
-    camera.push_in(whole, margin=1.25, seconds=2.2, bow=0.14)
-    director.beat("grouped by what you are doing, not by what kind of thing it is")
-    session.hold(1.0)
-    camera.drift(dx=-40, dzoom=0.94, seconds=2.8)
-    session.hold(1.2)
+    composition = workspace_frame.union(sticky_area)
+    camera.frame(composition, padding=110, seconds=1.5)
+    director.hold(0.8)
+    # Begin on the sticky's title strip. Its body is an NSTextView, whose
+    # mouse-down deliberately enters AppKit's text-selection tracking loop.
+    # The title strip returns the event to the canvas, which owns tile drags.
+    drag_x = verdict_frame.x + 30
+    drag_y = verdict_frame.y + 18
+    delta_y = review_frame.center_y + 2 - verdict_frame.center_y
+    control.call(
+        "drag",
+        {
+            "worldFromX": drag_x,
+            "worldFromY": drag_y,
+            "worldToX": drag_x,
+            "worldToY": drag_y + delta_y,
+            "steps": 24,
+        },
+    )
+    director.beat("the verdict snaps to the review line")
+    director.hold(1.0)
+
+    show_tile_fullscreen(
+        session,
+        control,
+        camera,
+        director,
+        tiles["review"]["id"],
+        "Review",
+        room_id,
+    )
+    director.hold(3.0)
+    leave_maximize(control, director)
+
+    final_frame = Frame(700, 820, 500, 135)
+    camera.frame(workspace_frame.union(final_frame), padding=120, seconds=1.4)
+    final = create_text(
+        session,
+        control,
+        camera,
+        director,
+        outcome_text,
+        final_frame,
+        muted,
+        room_id,
+        linger=1.4,
+    )
+    call_in_room(
+        session,
+        room_id,
+        "selecting the final verdict",
+        "mosaic_select_tiles",
+        {"tile_ids": [verdict["tile_id"], final["id"]]},
+    )
+    all_frames = [
+        Frame.from_json(item["frame"])
+        for item in require_room(session, room_id, "framing the final room").get(
+            "tiles", []
+        )
+    ] + [workspace_frame]
+    bounds = all_frames[0]
+    for item in all_frames[1:]:
+        bounds = bounds.union(item)
+    camera.frame(bounds, padding=100, seconds=2.2)
+    director.beat("the whole morning fits in one remembered place")
+    director.hold(2.4)
 
 
-# Written against the scripted holds and camera moves, which are paced against
-# the clock and so hold at any --speed. Act III is the exception: waiting for an
-# agent's TUI happens in real seconds, and how many depends on the machine.
-RUNNING_ORDER = [
-    ("○", "One room, one canvas", 5),
-    ("I", "Draw the work — ⌘-drag, name it", 11),
-    ("II", "Fill it — spec, two shells, a live window; then quadrants", 24),
-    ("III", "Put it to work — a shell runs, an agent tile opens its CLI", 20),
-    ("IV", "A second piece of work, halves, a free tile, ⌘1", 22),
-    ("V", "Fullscreen — the workspace, then each tile in turn", 17),
-    ("—", "The wide shot", 9),
-]
+def close_morning(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    muted: bool,
+    lock: bool,
+    room_id: str,
+) -> None:
+    director.act("Time to rest")
+    rest_frame = Frame(700, 980, 480, 130)
+    create_text(
+        session,
+        control,
+        camera,
+        director,
+        "That's enough for one morning 🌧\nThe room will keep it. Time to rest.",
+        rest_frame,
+        muted,
+        room_id,
+        linger=1.6,
+    )
+    if not lock:
+        return
+    director.beat("locking Mosaic; music and rain pause")
+    require_room(session, room_id, "locking the tour Room")
+    session.call("mosaic_lock")
+    director.hold(2.2)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--speed", type=float, default=1.0, help="playback rate (2 = twice as fast)")
-    parser.add_argument("--smoke", action="store_true", help="no holds, no agent; just prove it runs")
-    parser.add_argument("--keep", action="store_true", help="stay in the tour room afterwards")
-    parser.add_argument("--list", action="store_true", help="print the running order and exit")
-    parser.add_argument("--window", default=None, help="substring of the window to stream")
+def record_take(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    soundtrack: dict | None,
+    agent_kind: str | None,
+    args: argparse.Namespace,
+    room_id: str,
+    app: AppTarget,
+    create_room: bool,
+) -> None:
+    intro_frame = Frame(-800, -330, 500, 150)
+    # Stay left of the notes: raise-to-front would bury any text it overlaps.
+    rain_frame = Frame(-1040, -150, 740, 460)
+    plan_frame = Frame(-160, -285, 520, 170)
+    music_frame = Frame(390, -250, 470, 150)
+    # Leave a clean strip below the rain tile so the real mouse-down reaches
+    # the canvas rather than the rain view sitting above it.
+    workspace_frame = Frame(-480, 360, 1160, 740)
+    gather_frame = Frame(760, 210, 420, 165)
+
+    director.hold(1.0)
+    director.act("Saturday, 6:42 AM")
+    camera.move(-540, -210, 1.02, seconds=1.0)
+    create_text(
+        session,
+        control,
+        camera,
+        director,
+        "Saturday, 6:42 AM ☕️\nRain on the window. Easy morning.",
+        intro_frame,
+        args.mute_typewriter,
+        room_id,
+    )
+    # The line says rain, so the rain answers right away — and grows into a
+    # proper storm before the plan is written.
+    create_rain(session, control, camera, director, rain_frame, room_id)
+    create_text(
+        session,
+        control,
+        camera,
+        director,
+        "One small thing before breakfast:\ncheck yesterday's MusicKit merge 🎵",
+        plan_frame,
+        args.mute_typewriter,
+        room_id,
+    )
+
+    switch_floor_to_dots(session, control, camera, director, room_id)
+
+    if create_room:
+        room_id = create_room_with_ui(
+            session, control, director, args.room_name, args.mute_typewriter
+        )
+        claim_tour_room(app, args.room_name, room_id, REPO)
+        camera.room_id = room_id
+        session.call("mosaic_set_background_style", {"style": "dots"})
+        session.call(
+            "mosaic_update_room",
+            {"room_id": room_id, "tint": "teal", "directory": str(REPO)},
+        )
+        session.call(
+            "mosaic_set_camera",
+            {"center_x": -520, "center_y": -190, "zoom": 1.0, "settled": True},
+        )
+        director.hold(0.5)
+
+    create_text(
+        session,
+        control,
+        camera,
+        director,
+        "How about some music? 🎧\nThis room can keep a song.",
+        music_frame,
+        args.mute_typewriter,
+        room_id,
+    )
+    pick_room_soundtrack(
+        session,
+        control,
+        director,
+        soundtrack,
+        args.mute_typewriter,
+        room_id,
+    )
+
+    director.act("Give the work a place")
+    workspace = create_workspace_with_drag(
+        session,
+        control,
+        camera,
+        director,
+        workspace_frame,
+        args.workspace_name,
+        args.mute_typewriter,
+        room_id,
+    )
+    create_text(
+        session,
+        control,
+        camera,
+        director,
+        "Source, history, tests, context —\nall sitting with the work ✨",
+        gather_frame,
+        args.mute_typewriter,
+        room_id,
+    )
+
+    tiles = build_workspace(
+        session,
+        control,
+        camera,
+        director,
+        workspace,
+        workspace_frame,
+        agent_kind,
+        args.web_url,
+        room_id,
+    )
+    test_exit, review_complete, agent_prompt_sent = run_work(
+        session,
+        control,
+        camera,
+        director,
+        workspace["id"],
+        workspace_frame,
+        tiles,
+        agent_kind,
+        args,
+        room_id,
+    )
+    finish_story(
+        session,
+        control,
+        camera,
+        director,
+        workspace_frame,
+        tiles,
+        test_exit,
+        review_complete,
+        agent_prompt_sent,
+        agent_kind is not None,
+        args.mute_typewriter,
+        room_id,
+    )
+    close_morning(
+        session,
+        control,
+        camera,
+        director,
+        args.mute_typewriter,
+        lock=not args.no_lock,
+        room_id=room_id,
+    )
+
+
+def print_running_order() -> None:
+    total = 0
+    print("Rain Check - running order")
+    for title, description, seconds in RUNNING_ORDER:
+        total += seconds
+        print(f"  {total - seconds:>3}-{total:<3}s  {title:<10} {description}")
+    print(f"\nWritten duration: about {total}s plus real test/agent variance.")
+    print("The take adapts its verdict to the outcomes it actually reads.")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Record Mosaic's rainy-morning, end-to-end product story."
+    )
+    parser.add_argument("--list", action="store_true", help="print the running order")
+    parser.add_argument(
+        "--preflight", action="store_true", help="check app, sockets, tools, music, and agent"
+    )
+    parser.add_argument("--app", help="installed .app path; Debug is required for a take")
+    parser.add_argument("--room-name", default=DEFAULT_ROOM)
+    parser.add_argument(
+        "--adopt-room",
+        action="store_true",
+        help="claim an existing same-name repo-bound Room; its contents will be cleared",
+    )
+    parser.add_argument(
+        "--reuse-room",
+        action="store_true",
+        help="skip the on-camera New Room sheet and reuse the claimed tour Room",
+    )
+    parser.add_argument("--workspace-name", default=DEFAULT_WORKSPACE)
+    parser.add_argument(
+        "--web-url",
+        "--pr-url",
+        dest="web_url",
+        default=DEFAULT_WEB_URL,
+        help="reference page for the Web tile (--pr-url remains an alias)",
+    )
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--countdown", type=int, default=5)
+    parser.add_argument("--keep", action="store_true", help="leave the completed tour room open")
+    parser.add_argument(
+        "--smoke", action="store_true", help="fast, silent run with a deterministic test marker"
+    )
     parser.add_argument(
         "--agent",
-        default="auto",
         choices=("auto", "claude", "codex", "grok", "none"),
-        help="which CLI the agent tile opens, if it is installed",
+        default="auto",
+    )
+    parser.add_argument("--agent-timeout", type=float, default=30.0)
+    parser.add_argument("--outcome-timeout", type=float, default=90.0)
+    parser.add_argument("--no-music", action="store_true")
+    parser.add_argument(
+        "--soundtrack-match",
+        default=DEFAULT_SOUNDTRACK_MATCH,
+        help="search Room Settings for this title or artist (default: Voyages Thrupence)",
+    )
+    parser.add_argument("--soundtrack-id")
+    parser.add_argument(
+        "--soundtrack-kind", choices=("song", "album", "playlist"), default="song"
+    )
+    parser.add_argument("--mute-typewriter", action="store_true")
+    parser.add_argument(
+        "--mute-clicks",
+        action="store_true",
+        help="silence generated mouse-click sounds",
     )
     parser.add_argument(
-        "--countdown",
-        type=float,
-        default=0.0,
-        metavar="SECONDS",
-        help="wait before the first frame, to start a screen recording (⇧⌘5)",
+        "--no-lock",
+        action="store_true",
+        help="leave Mosaic unlocked at the end so the starting room can be restored",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--lock-ending",
+        action="store_true",
+        help="end on Mosaic Lock (default for a take); implies --keep",
+    )
+    parser.add_argument("--width", type=float, default=1720)
+    parser.add_argument("--height", type=float, default=1050)
+    parser.add_argument(
+        "--no-open-shot",
+        action="store_true",
+        help="do not hide and reactivate Mosaic after staging",
+    )
+    return parser.parse_args()
 
+
+def main() -> int:
+    args = parse_args()
     if args.list:
-        total = 0
-        for label, title, seconds in RUNNING_ORDER:
-            print(f"  {label:>3} · {title:<58} ~{seconds:>3}s")
-            total += seconds
-        print(f"\n  about {total}s at --speed 1, plus however long an agent takes to start")
+        print_running_order()
         return 0
+    if args.speed <= 0:
+        raise TourError("--speed must be greater than zero")
+    if args.countdown < 0:
+        raise TourError("--countdown cannot be negative")
+    if args.smoke:
+        args.speed = max(args.speed, 24.0)
+        args.agent = "none"
+        args.no_music = True
+        args.mute_typewriter = True
+        args.mute_clicks = True
+        args.no_lock = True
+        args.countdown = 0
+        args.no_open_shot = True
+    if args.lock_ending:
+        args.no_lock = False
+    if not args.no_lock:
+        args.keep = True
 
-    speed = 12.0 if args.smoke else args.speed
-    # An agent TUI starts at its own pace whatever --speed says, so a run whose
-    # only job is to prove the script works does not start one.
-    if args.smoke or args.agent == "none":
-        agent = None
-    else:
-        agent = find_agent(None if args.agent == "auto" else args.agent)
-
-    session = Session(speed=speed)
-    director = Director(speed)
-    home = None
+    app = discover_app(args.app)
+    run_lock = acquire_run_lock(app)
+    lock_flag = SUPPORT_ROOT / app.support_name / "locked"
+    if lock_flag.exists():
+        raise TourError(
+            f"{app.path.name} is locked; unlock it in the app before running the tour"
+        )
+    launch_app(app)
+    control = wait_for_control(app)
+    require_control_surface(control)
+    control.sounds = TourSound(muted=args.mute_clicks)
+    session = wait_for_mcp(app)
+    director = Director(args.speed, args.smoke)
+    saved: dict | None = None
+    staged = False
+    locked = False
+    completed = False
     try:
-        home = stage(session, director)
-        camera = Camera(session)
-        if args.countdown > 0:
-            # Staging is done and the canvas is empty, so whatever the recorder
-            # catches from here is the film. Counted in real seconds, not
-            # --speed ones: the person reaching for ⇧⌘5 is not sped up.
-            director.note(f"start your recording — first frame in {args.countdown:.0f}s")
-            for remaining in range(int(args.countdown), 0, -1):
-                print(f"    {remaining}…", flush=True)
-                time.sleep(1)
-        cold_open(session, camera, director)
-        region = act_one_draw(session, camera, director)
-        tiles = act_two_fill(session, camera, director, region, args.window, agent)
-        act_three_work(session, camera, director, tiles, agent)
-        act_four_two(session, camera, director, tiles["spec"])
-        act_five_screen(session, camera, director, region, tiles)
-        close(session, camera, director)
-        director.beat("cut — stop the recording (⌘⌃Esc)")
-    except KeyboardInterrupt:
-        print("\ninterrupted", file=sys.stderr)
-        return 130
-    except (RuntimeError, StopIteration) as exc:
-        print(f"\ntour failed: {exc}", file=sys.stderr)
-        return 1
+        available_tools = session.tools()
+        missing = sorted(REQUIRED_TOOLS - available_tools)
+        if missing:
+            raise TourError(f"installed app is missing MCP tools: {', '.join(missing)}")
+        agent_kind, agent_path = choose_agent(args.agent)
+        if args.agent not in ("auto", "none") and not agent_kind:
+            raise TourError(f"requested agent {args.agent!r} is not available in a login shell")
+        items = soundtrack_items(session, args.no_music)
+        soundtrack = choose_soundtrack(items, args)
+        if args.preflight:
+            print_preflight(app, control, session, soundtrack, agent_kind, agent_path)
+            return 0
+
+        sized = control.call("window.size", {"width": args.width, "height": args.height})
+        home = session.call("mosaic_read_canvas")
+        saved = save_presentation(home)
+        # From here on, even a failed ownership check or partial reset must
+        # return the user to the canvas that was open before staging began.
+        staged = True
+        existing = existing_tour_room(
+            session, app, args.room_name, args.adopt_room
+        )
+        create_room = not args.smoke and not args.reuse_room
+        if existing and not create_room:
+            room_id = existing["id"]
+            director.beat(f"reusing checked tour room {room_id}")
+            reset_tour_room(session, room_id, director)
+        elif create_room:
+            if existing:
+                archive_tour_room(session, existing, args.room_name)
+                director.beat("archived the previous tour room so Create can be filmed")
+                session.call("mosaic_open_room", {"room_id": saved["room_id"]})
+            room_id = saved["room_id"]
+            director.beat("opening note stays in this room; New Room is filmed after")
+        else:
+            created = session.call(
+                "mosaic_create_room",
+                {
+                    "name": args.room_name,
+                    "directory": str(REPO),
+                    "open": True,
+                },
+            )
+            room_id = created["room_id"]
+            claim_tour_room(app, args.room_name, room_id, REPO)
+            director.beat(f"created tour room {room_id}")
+        if saved["room_id"] == room_id:
+            saved = None
+        camera = Camera(
+            session,
+            control,
+            director,
+            room_id,
+            float(sized["width"]),
+            float(sized["height"]),
+        )
+
+        if not args.no_open_shot:
+            try:
+                try:
+                    control.call("app.hide")
+                except TourError:
+                    control.call("key", {"name": "h", "modifiers": "cmd"})
+                time.sleep(0.8)
+            except TourError as exc:
+                director.warn(f"could not hide Mosaic for the opening shot: {exc}")
+            if args.countdown:
+                print("\nStart the screen recording now.", flush=True)
+                for remaining in range(args.countdown, 0, -1):
+                    print(f"  Mosaic opens in {remaining}...", flush=True)
+                    time.sleep(1)
+            bring_app_forward(app)
+            await_control(control)
+            try:
+                control.call("app.activate")
+            except TourError:
+                pass
+            director.hold(1.4)
+
+        if not create_room:
+            require_room(session, room_id, "starting the recorded take")
+        record_take(
+            session,
+            control,
+            camera,
+            director,
+            soundtrack,
+            agent_kind,
+            args,
+            room_id,
+            app,
+            create_room,
+        )
+        locked = not args.no_lock
+        completed = True
+        print("\ncut", flush=True)
+        if args.keep:
+            print(f"Tour room kept open: {args.room_name}", flush=True)
+        else:
+            director.hold(1.5)
+            restore_presentation(session, saved)
+            saved = None
+        return 0
     finally:
-        try:
-            if home:
-                restore(session, director, home, args.keep or args.smoke)
-        finally:
-            session.close()
-    return 0
+        if staged and saved and not locked and (not args.keep or not completed):
+            try:
+                restore_presentation(session, saved)
+            except Exception as exc:
+                print(f"tour: could not restore the starting room: {exc}", file=sys.stderr)
+        session.close()
+        if control.sounds is not None:
+            control.sounds.close()
+        fcntl.flock(run_lock.fileno(), fcntl.LOCK_UN)
+        run_lock.close()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print("\ntour: interrupted", file=sys.stderr)
+        raise SystemExit(130)
+    except TourError as error:
+        print(f"tour: {error}", file=sys.stderr)
+        raise SystemExit(1)

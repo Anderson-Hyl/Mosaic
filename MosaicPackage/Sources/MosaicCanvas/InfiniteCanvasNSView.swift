@@ -404,10 +404,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onNoteContentChange = { [weak self] id, content in
       guard let self else { return }
       // Keep the local snapshot in step so a later re-render doesn't resurrect
-      // stale text under the caret.
-      if let index = self.snapshot.nodes.firstIndex(where: { $0.id == id }) {
-        self.snapshot.nodes[index].content = content
-      }
+      // stale text under the caret — and hug a text tile now, without waiting
+      // for the store echo that Observation can skip on in-place node writes.
+      self.applyLocalNoteContent(id, content)
       self.callbacks.nodeContentChanged(id, content)
     }
     factory.onNoteEndEditing = { [weak self] _ in
@@ -629,6 +628,21 @@ public final class InfiniteCanvasNSView: NSView {
   /// store's updates are merged into.
   var snapshotForTesting: CanvasSceneSnapshot { snapshot }
 
+  /// Writes an in-progress body onto the local snapshot. A text tile also
+  /// resizes to the new copy immediately so the host does not wait on a store
+  /// echo that Observation can skip when only one node's fields change.
+  func applyLocalNoteContent(_ id: CanvasNodeID, _ content: String) {
+    guard let index = snapshot.nodes.firstIndex(where: { $0.id == id }) else { return }
+    snapshot.nodes[index].content = content
+    let node = snapshot.nodes[index]
+    guard node.kind == .text else { return }
+    let fitted = TextTileMetrics.fittedSize(for: content, width: node.frame.width)
+    guard snapshot.nodes[index].frame.size != fitted else { return }
+    snapshot.nodes[index].frame.size = fitted
+    rebuildSpatialIndex()
+    syncHostViews()
+  }
+
   /// Drives the drag state without synthesising a mouse-down, so the merge
   /// rules can be tested without depending on tile geometry.
   func beginDragForTesting(_ ids: Set<CanvasNodeID>) {
@@ -645,16 +659,28 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   /// Incoming tiles, with the frames of the ones being dragged or resized kept
-  /// as the canvas has them.
+  /// as the canvas has them. A focused text tile is held the same way: each
+  /// keystroke resizes locally, and a store echo of the pre-type 38pt frame
+  /// must not clip the lines already on screen.
   private func adoptingHeldGeometry(from nodes: [CanvasNode]) -> [CanvasNode] {
     var held = dragNodeIDs
     if let resizeNodeID { held.insert(resizeNodeID) }
-    guard !held.isEmpty else { return nodes }
-    let local = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) })
+    let focusedTextID = snapshot.focusedNodeID.flatMap { id in
+      snapshot.nodes.contains(where: { $0.id == id && $0.kind == .text }) ? id : nil
+    }
+    guard !held.isEmpty || focusedTextID != nil else { return nodes }
+    let localFrames = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) })
+    let localContent = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.content) })
     return nodes.map { node in
-      guard held.contains(node.id), let frame = local[node.id] else { return node }
       var node = node
-      node.frame = frame
+      if held.contains(node.id), let frame = localFrames[node.id] {
+        node.frame = frame
+      } else if node.id == focusedTextID, let frame = localFrames[node.id] {
+        node.frame = frame
+        if let content = localContent[node.id] {
+          node.content = content
+        }
+      }
       return node
     }
   }
@@ -765,6 +791,132 @@ public final class InfiniteCanvasNSView: NSView {
     var current = snapshot
     current.viewport = transform.viewport
     return current
+  }
+
+  /// Title-bar Maximize / Restore / Close, or the fullscreen header's Exit.
+  public func chromeButton(matching labels: [String], tileTitle: String?) -> NSView? {
+    let needles = labels.map { $0.lowercased() }
+    if let tileTitle {
+      let needle = tileTitle.lowercased()
+      for (id, host) in hostViews {
+        guard let node = snapshot.nodes.first(where: { $0.id == id }) else { continue }
+        guard node.title.lowercased().contains(needle) else { continue }
+        if let button = firstChromeButton(matching: needles, in: host) { return button }
+      }
+    } else {
+      for host in hostViews.values {
+        if let button = firstChromeButton(matching: needles, in: host) { return button }
+      }
+    }
+    if !maximizeHeader.isHidden,
+      let button = firstChromeButton(matching: needles, in: maximizeHeader)
+    {
+      return button
+    }
+    return nil
+  }
+
+  public func regionMaximizeViewPoint(matching name: String) -> CGPoint? {
+    let needle = name.lowercased()
+    guard let region = snapshot.workspaces.first(where: { $0.name.lowercased().contains(needle) })
+    else { return nil }
+    return viewPoint(forWorld: regionMaximizeButtonRect(of: region).center)
+  }
+
+  /// The live content view of a tile, latest first, so a driver can reach
+  /// controls that are tile content rather than chrome — a Files outline, a
+  /// Git history table. Without a title the focused tile answers.
+  public func nodeContentView(tileTitle: String?) -> NSView? {
+    if let tileTitle, !tileTitle.isEmpty {
+      let needle = tileTitle.lowercased()
+      for node in snapshot.nodes.reversed()
+      where node.title.lowercased().contains(needle) {
+        if let content = hostViews[node.id]?.contentView { return content }
+      }
+      return nil
+    }
+    guard let focused = snapshot.focusedNodeID else { return nil }
+    return hostViews[focused]?.contentView
+  }
+
+  /// A rain tile's weather-plate control: "light" / "medium" / "heavy" is an
+  /// intensity segment, "thunder" the storm toggle. The toggle only exists on
+  /// screen while the intensity is heavy, so callers switch to heavy first.
+  public func rainPlateControl(matching id: String, tileTitle: String?) -> NSView? {
+    let needle = tileTitle?.lowercased() ?? ""
+    for node in snapshot.nodes.reversed() where node.kind == .drops {
+      if !needle.isEmpty, !node.title.lowercased().contains(needle) { continue }
+      guard let rain = hostViews[node.id]?.contentView as? ParticleNodeView else { continue }
+      switch id.lowercased() {
+      case "thunder", "storm", "thunderstorm":
+        return rain.isStormToggleVisible ? rain.stormToggle : nil
+      default:
+        guard let intensity = RainIntensity(rawValue: id.lowercased()),
+          rain.isIntensityPickerVisible
+        else { return nil }
+        return rain.intensityControl.segmentView(withTag: intensity.segmentTag)
+      }
+    }
+    return nil
+  }
+
+  /// Window location of a chrome control as it is drawn. Hosts scale their
+  /// content by stretching `bounds`, so `convert(_:to: nil)` on the button
+  /// itself misses the glyph.
+  public func windowPoint(forChrome view: NSView) -> NSPoint? {
+    if let host = hostViews.values.first(where: { view.isDescendant(of: $0) }),
+      let content = host.contentView
+    {
+      let buttonWorld = view.convert(view.bounds, to: content)
+      let zoom = transform.viewport.zoom
+      let local = NSPoint(
+        x: host.frame.minX + buttonWorld.midX * zoom,
+        y: host.frame.minY + buttonWorld.midY * zoom
+      )
+      return convert(local, to: nil)
+    }
+    return view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+  }
+
+  /// Deliver a click to chrome that lives inside a scaled host. Window
+  /// `sendEvent` re-hit-tests and often misses those glyphs.
+  public func clickChrome(_ view: NSView) {
+    guard let window, let point = windowPoint(forChrome: view) else { return }
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: point,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )
+    let up = NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: point,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 0
+    )
+    if let down { view.mouseDown(with: down) }
+    if let up { view.mouseUp(with: up) }
+  }
+
+  private func firstChromeButton(matching needles: [String], in view: NSView) -> NSView? {
+    if let button = view as? TileTitleBarButton, !button.isHiddenOrHasHiddenAncestor {
+      let label = (button.accessibilityLabel() ?? "").lowercased()
+      if needles.contains(where: { label.contains($0) }) { return button }
+    }
+    for child in view.subviews {
+      if let found = firstChromeButton(matching: needles, in: child) { return found }
+    }
+    return nil
   }
 
   // MARK: - Input
@@ -1519,7 +1671,20 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public func endEditing() {
-    guard snapshot.focusedNodeID != nil else { return }
+    guard let id = snapshot.focusedNodeID else { return }
+    if let index = snapshot.nodes.firstIndex(where: { $0.id == id }),
+      snapshot.nodes[index].kind == .text
+    {
+      // Persist the hugged size before focus clears. Otherwise the store echo
+      // of a staged 500pt tour frame (or any other width) stretches the tile
+      // and the wrap/height the user just typed is lost.
+      let node = snapshot.nodes[index]
+      let fitted = TextTileMetrics.fittedSize(for: node.content, width: node.frame.width)
+      snapshot.nodes[index].frame.size = fitted
+      callbacks.nodesMoved([
+        CanvasNodeFrameUpdate(id: id, frame: snapshot.nodes[index].frame)
+      ])
+    }
     snapshot.focusedNodeID = nil
     window?.makeFirstResponder(self)
     syncHostViews()

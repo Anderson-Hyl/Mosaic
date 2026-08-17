@@ -1,220 +1,231 @@
 # Mosaic · Product Tour
 
-一支 tour 视频的完整脚本：主线、基本单元、单元清单、镜头编排、卡片与设计规格、拍摄准备。
+`Scripts/tour` 是当前主产品 tour。它不再逐项介绍工具，而是用一个完整任务讲清 Mosaic：一位程序员在下雨的周末清晨，打开应用，整理昨天合并的 MusicKit 改动，运行测试、邀请 Agent 复核，并把结论留在原处。
 
-场景来自真实使用中发现的收益，不是功能清单的复述——功能清单在 `Mosaic · Campus Feature Inventory.md`。每个镜头只用**已经实现**的交互；不能拍的部分集中列在最后一节。
-
----
-
-## 一、主线
-
-**画布的根本收益是消除上下文切换的负担。**
-
-切换的成本从来不是那几次点击，而是大脑在视觉和空间上重新定位注意力：窗口在哪、刚才那段输出在哪、这个会话是哪个任务的。把多个资源同时摆在一张画布上，位置本身就是记忆——不需要重建，只需要把视线移过去。
-
-**主角是自由 tile，不是工作区。** 早期的演示思路是用工作区来展示应用能力，实际用下来发现顺序反了：真正的日常动作是**把当前这件事需要的东西摆到一起**，而不是先建工作区、绑目录、再往里填。工作区是这堆东西值得留下来之后的收束动作，是可选的第二步。
+这是一支约 2 分 30 秒的无旁白短片。所有叙事都发生在真实 Text tile 中；所有结果都来自当次运行，测试失败或 Agent 超时时不会被写成成功。
 
 ---
 
-## 二、基本单元：图 → 打字 → 做
+## 一、核心命题
 
-全片没有一行叠加字幕。每个功能都由同一个三拍单元讲出来：
+**Room 保存工作的氛围，Workspace 保存任务的边界，tile 保存完成任务所需的上下文。**
 
+功能只在任务需要时出现：
+
+- 清晨下雨，所以开场白刚落，画布上就出现 Rain tile，并在镜头里被拨到 Heavy、点亮雷暴。
+- 需要进入工作状态，所以给 Room 绑定 Apple Music soundtrack。
+- 需要审查合并，所以画出一个 Workspace。
+- 需要证据，所以加入 Note、Files、Git、Terminal、Agent 和 Web。
+- 需要继续工作，所以这些资源同时运行，而不是轮流替换窗口。
+- 需要交接，所以真实结果写回 Note 与 Sticky，Room 留下完整空间记忆。
+
+主线不声称 Agent 会自动生成 findings；当前 findings 自动化尚未实现。脚本要求 Agent 只读审查，并根据真实终端输出更新结论。这个约束来自 prompt，tour 不会替外部 CLI 强制只读 sandbox。
+
+---
+
+## 二、运行表
+
+| 时间 | 段落 | 画面与动作 |
+| --- | --- | --- |
+| 0–5s | Open | Mosaic 被激活，停在当时已经打开的 Room。 |
+| 5–27s | Morning | 清晨字幕落下，Rain tile 立即出现；镜头里点 Heavy、点亮雷暴，再写今早的计划。 |
+| 27–35s | Floor | 打开左上角 Canvas 控件，把地板从 grid 换成 dots，再收起卡片。 |
+| 35–51s | Room | 侧栏 + 打开 New Room sheet，建好工作用的房间并进去；暴雨和字幕留在原来的房间，新房间同样是点阵地板。 |
+| 43–65s | Soundtrack | Text 问 How about some music?；UIDriver 点开右上角 Room Settings，搜索/点选，再 Save。 |
+| 65–77s | Place | 真实 ⌘-drag 画出 Workspace，在 sheet 中输入 `MusicKit release check`。 |
+| 77–101s | Gather | Review、Files、Git、Focused tests、Reviewer、MusicKit docs 逐步到位。 |
+| 101–109s | Arrange | 原本略有重叠的工作材料切换为 `grid3x2`。 |
+| 109–139s | Work | 真实运行聚焦测试；Agent 同时进行只读复核。 |
+| 139–161s | Inspect | 全屏走查证据并上手：滚动 MusicKit docs、点开 README、选中一条提交。 |
+| 161–181s | Verdict | 测试与 Agent 的真实状态写回 Review；Sticky 在镜头里从菜单创建、逐字打出，再拖动吸附。 |
+| 181–191s | Close | 片尾 Text 打出结论，镜头拉远收下整个 Room。 |
+| 191–203s | Rest | 「该休息了」打进最后一块 Text，然后 Mosaic Lock。 |
+
+Agent 或编译时间会让实际片长浮动。`Scripts/tour --list` 输出当前脚本中的准确 running order。
+
+---
+
+## 三、Text 文案
+
+所有文案都通过 UIDriver 向真实 responder chain 逐字符输入，不是 MCP 连续改写内容。
+
+```text
+Saturday, 6:42 AM ☕️
+Rain on the window. Easy morning.
+
+One small thing before breakfast:
+check yesterday's MusicKit merge 🎵
+
+How about some music? 🎧
+This room can keep a song.
+
+Source, history, tests, context —
+all sitting with the work ✨
+
+That's enough for one morning 🌧
+The room will keep it. Time to rest.
 ```
-① 图先出现     一张工具卡从 Finder 拖进画布，变成图片 tile：这一步要讲什么     3s
-② 敲进 note    右键新建 note tile，把"为什么/做什么"一个字一个字打进去        5–7s
-③ 真的做一遍   同一个功能在旁边被操作出来                                  8–12s
-④ 什么都不收   图、note、结果都留在画面里，进入下一个单元
+
+片尾根据结果三选一：
+
+```text
+Tests and review are in 🌿
+Nice — ready to hand off.
+Tests are green 🌱
+The rest is ready for a human look.
+One check wants a second look 🔍
+That's okay — it's all still here.
+Didn't catch a result 📎
+The evidence stayed together anyway.
+Review is still thinking 💭
+Everything's waiting right here.
 ```
 
-**为什么是打字而不是 GIF。** 打字本身就是动效，而且是**产品自己的**动效——note tile 是真的在被创建、被输入、被持久化。一段循环播放的 GIF 只是贴在画布上的动画；一行正在被敲出来的字是这个应用正在工作。第二拍还顺手证明了 note tile 好用，不必再为它单独安排一段。
-
-这个单元还有两层收益：
-
-1. **说明和被说明的东西是同一种材料。** 讲画布的视频，它的解说词本身就是画布上的 tile。
-2. **画面是累积的。** 叠加字幕说完就没了，这些 tile 会一直在。最后一幕拉远时，所有工具卡、所有 note 和它们各自造出来的东西一起收进画框，整段论证是看得见的。
-
-**第二拍不是每次都要。** 十三个单元都敲一遍字会腻，而且会把片长推到五分钟以上。规则是：**只有需要解释"为什么"的单元才敲 note**（清单里标了 ✎ 的六个）；其余单元图一落下就直接动手，操作本身已经说清楚了。
-
-**落位纪律**（决定最后那一镜好不好看）：
-
-- 三层，从上到下：**图**在最上，**note** 贴在图的下方，**实物**在最下。一个单元的三拍就是画面上的一列，从上往下读就是"讲什么 → 为什么 → 做出来了"。
-- 列与列向右推进，一旦落下就不再挪动。它们是画面的锚点。
-- 镜头随单元缓慢右移，不跳切；最后一次拉远，整排列读起来像一页纸。
+打字期间，脚本用 Python 标准库实时合成短 WAV：每个非空格字符是一下短促的打字机敲击（回车稍重）。菜单、Room 按钮、表格行和 Save 另外有一下短促的鼠标点击。`--mute-typewriter` 与 `--mute-clicks` 可分别静音。
 
 ---
 
-## 三、单元清单
+## 四、任务闭环
 
-✎ = 这个单元有第二拍（敲 note）。note 文案就是要敲进去的原文，**英文**，一句话，≤ 10 个词——界面是英文的，敲进去的解说也该是英文。
+### 1. 建立场景
 
-| # | 图（文件名 = tile 标题） | ✎ note 里敲的字 | 真的做一遍 | 时长 |
-| --- | --- | --- | --- | --- |
-| U0 | `00 拖进来就是一块 tile.png` | ✎ Drop an image and it becomes a tile. | 自指：把这张图本身从 Finder 拖进空画布 | 8s |
-| U1 | `01 Agent.png` | ✎ Right-click opens an agent, already in this folder. | 右键 → **Claude** → 终端自己敲进 `claude` → 派一个短任务 | 20s |
-| U2 | `02 Agent 子菜单.png` | — | 右键 → **Agent ▸** → **Grok** → 拖到右侧并排 | 14s |
-| U3 | `03 不用切换.png` | ✎ Both are here. Nothing to switch to. | **关键静止镜头**：两个 agent 同框，光标往返，两边都在出字；末尾侧栏一瞥 Free tiles | 24s |
-| U4 | `04 Terminal.png` | — | 右键 → **Terminal** → `Scripts/diff-watch`，彩色 diff 自动刷新 | 12s |
-| U5 | `05 Code.png` | ✎ Code drops in too. The file stays on disk. | 从 Finder 拖 `CanvasFeature.swift` 进画布 → 点开滚动一段 | 18s |
-| U6 | `06 一次拖一组.png` | — | 多选两张设计稿拖入，各按比例落下并错开 | 12s |
-| U7 | `07 远看是位置 近看是内容.png` | — | 缩小到全部同框（note 降成标题），再放大回来 | 12s |
-| U8 | `08 Workspace.png` | ✎ Draw a region only when it earns one. | ⌘-drag 拉出矩形 → 新建工作区面板带着这个尺寸弹出 → 选仓库根目录 | 20s |
-| U9 | `09 归属跟着位置走.png` | ✎ Drop it in and it belongs. The shell follows. | 拖两个 tile 进区域（区域高亮）→ 区域内新建终端**直接开在仓库根** → `Scripts/run` 构建并打开 Mosaic | 22s |
-| U10 | `10 Layout.png` | — | 区域右键 → Layout → 2×2；**画框另一侧的自由 tile 纹丝不动** | 12s |
-| U11 | `11 关掉再打开.png` | — | minimap 一瞥 → 删一个 tile → ⌘Z 撤回（镜头不动）→ ⌘Q → 重开，原样回来 | 16s |
-| U12 | `12 把记忆交给空间.png` | ✎ Give memory to the space. Attention stays put. | 缓慢拉远，所有东西一起收进画框；这一句敲完就不再动 | 16s |
+默认 take 先在**当前已经打开的 Room**里打出清晨字幕，紧接着从 Fun 菜单落下 Rain tile，并点它自己的天气控制板：Heavy → 雷暴；然后写下今早的计划。再镜头建房：侧栏 **+** → New Room sheet → 打出房间名和仓库路径 → **Create** → 点开新房间。暴雨和两块字幕留在原来的房间里，所以切换瞬间画布明显一次清空；Settings / Workspace 之后都发生在新 Room。脚本在切换后还会用 `canvas.tiles` 校验画布视图确实清空，避免把旧房间误拍成新房间。`--reuse-room` 和 `--smoke` 跳过建房 UI。
 
-合计约 **3 分 30 秒**，加上停顿与呼吸，成片 **3:50 – 4:20**。
+房间 id 和目录记入 `~/Library/Application Support/<Mosaic>/rain-check-tour-rooms.json`；以后只有 id、名称和目录同时匹配才会被当成可清空的 tour Room。一个恰好同名、同目录但未被脚本认领的 Room 仍会被拒绝。
 
-**如果要压到 3 分钟**：去掉 U7，合并 U6 进 U0（开场就一次拖三张），把 U11 的 minimap 一瞥挪进 U12 的拉远，并把 U5 的 note 砍掉只留操作。剩九个单元。
+从旧版 tour 迁移已存在的专用 Room 时，只能显式运行一次 `--adopt-room`。这个参数表示“我确认它是可清空的巡演 Room”，不能用于普通工作 Room。
 
-**打字纪律**：真人手敲，速度略慢于正常；不要写完再删改，一遍打对。敲完停半秒再动手做第三拍——那半秒是给观众读完的。
+开场 Text 与 Rain 是 free tiles。Soundtrack 默认搜索 **Voyages Thrupence**（可用 `--soundtrack-match` 改）；Voyages 是专辑，脚本按专辑处理，停在默认的 Albums 分区搜索，不再误切到 Songs 后被分区过滤清空结果。然后 **UIDriver 打开 Room Settings**：点右上角房间药丸 → 搜索 → 点选一行（点标题，不点封面）→ 等 status 变成 Selected → Save。点行只是草稿；Save 之前 resolve 没完成就不会写入 Room。MusicKit 解析在 app 内有 10 秒超时：超时会提示、清掉失去意义的选中行，脚本因此可以重点一次同一行重试，而不是停在一张永远等不到 Selected 的表上。
 
----
+Soundtrack 是 Room 属性，由进程内 `ApplicationMusicPlayer` 播放，不创建 music tile，也不把 Music.app 拉到前台。列表加载失败时脚本会警告并回退到 `mosaic_set_room_soundtrack`，避免整条 take 停在空表上。`--no-music` 仍会打开 Settings 看一眼，然后 Cancel。
 
-## 四、分幕与要点
+### 2. 画出任务边界
 
-单元按四段推进，情绪走：**轻** → **松了一口气** → **满** → **稳**。
+Workspace 通过 UIDriver 的真实 Command-drag 创建。脚本随后在 Workspace 内加入六个 layout-slot tiles：
 
-### 幕一 · 开工的成本是一次右键（U0–U1）
+| 位置 | Tile | 用途 |
+| --- | --- | --- |
+| 左上 | Review Note | 初始清单与最后结论。 |
+| 中上 | Files | 浏览当前仓库。 |
+| 右上 | Git | 本地 diff 与提交历史。 |
+| 左下 | Focused tests | 运行 `MusicAppPlaybackTests`。 |
+| 中下 | Codex / Claude / Grok | 只读检查播放边界与风险。 |
+| 右下 | MusicKit docs | 一步绑定公开的 Apple 文档。 |
 
-空画布，深色，侧栏收起。U0 的拖入要慢，让"文件从 Finder 飞进画布"这件事被看清。
+Files 与 Web 使用 UIDriver 打开真实菜单和 sheet；其余 durable state 通过 MCP 建立。完成后一次切换 `grid3x2`，让布局变化本身成为一个清楚的镜头。
 
-U1 是这次实现的关键动作：选 Claude 不是新建一个空终端，而是在当前 Room 目录下开终端并**直接进入 agent**。镜头必须拍到那行命令自己出现——它替代了一整段旁白。
+### 3. 做真实工作
 
-### 幕二 · 并置代替切换（U2–U3）
+测试终端运行：
 
-整支视频的转折点，也是这套用法真正被发现的地方：不是"多开"，是"不用切"。
+```sh
+swift test --package-path MosaicPackage --filter MusicAppPlaybackTests
+```
 
-- U2 的子菜单是**就地下钻**，展开和 Esc 回退的动效本身是产品的一部分，值得一拍停顿。
-- U3 **不要剪、不要推拉、不要换角度**。它证明的正是"没有发生任何转场"——镜头一动，命题就废了。这一镜宁可长，不要碎。卡片先落、先把"不用切换"说出来，观众才知道该盯着什么看。
-- U3 末尾侧栏里 Free tiles 是一个**列表**，不是可跳转的目的地，别说成"切到自由 tile"。两个 agent 全程没有配置过任何路径。
+脚本在命令结束时打印私有 marker，并从 Terminal 的可见 screen text 读取退出码；marker 未出现时，结论会写成 `RESULT NOT CAPTURED`，不会猜测测试仍在运行或已经失败。Agent prompt 只允许读取两个文件并明确禁止编辑：
 
-### 幕三 · 需要什么就摆什么（U4–U7）
+```text
+MosaicPackage/Sources/MosaicFeatures/MusicAppPlayback.swift
+Documentation/Mosaic · Handoff · Room Soundtrack.md
+```
 
-这一幕要让人看见：**没有任何工作区，现场却已经齐了**。
+Agent 的完成 token 不会以字面量出现在输入 prompt 中，因此终端回显不会制造假完成。如果 Agent 不存在或未进入输入状态，tour 继续运行，Review 与 Sticky 会写明 Git context fallback；如果 Agent 已接收任务但超时，最终 verdict 会保持 `REVIEW STILL RUNNING`。它不会把“启动了 Agent”误写成“审查完成”。
 
-- U4 选 `diff-watch` 而不是 `diff`，因为它自动刷新，画面自己会动。
-- U6 一次拖两张是有意的：多图会错开落位而不是叠成一摞，这个细节只有拍到才看得见。
-- U7 拍的是分级渲染：缩小时 note 降成只剩标题，放大回来内容还在。用一次缩放说清，不要配解释。
+### 4. 留下结论
 
-### 幕四 · 结构是可选的（U8–U10）
+测试退出码、Agent marker 和已确定的产品边界共同写回 Review Note。结论 Sticky 在镜头里诞生：右键菜单选 Sticky note，逐字符打出 verdict（首行自动成为标题），Esc 收起编辑，再从 title strip 被真实拖动，在 Review 的水平中心附近触发 alignment guide 与吸附。
 
-借用 README 里那套真实的开发布局（Agent / Diff / Run / Launch），所以这一幕同时是一段 dogfooding：**这个应用就是这样被开发出来的**。
-
-- U9 里 `Scripts/run` 最后会 `open` 出新构建的 Mosaic，**这一下必须保留**，中间的编译等待可以压缩。
-- 只把"值得长期留下"的两个 tile 拖进区域，其余留在外面——这正是这一幕的分寸：工作区是事后收束，不是开工前提。
-- U10 的说服力全在画框另一侧那些没被动过的东西上，构图时必须让它们留在画内。
-
-### 幕五 · 空间值得信任（U11–U12）
-
-U11 要诚实：**终端和 agent 会话不会恢复**（PTY 不持久化）。重开后的镜头停在布局、图片和笔记上，不要剪出"agent 也回来了"的错觉。⌘Z 的价值在"镜头不动"——撤销写回数据，相机从不跟着跑。
-
-U12 是全片唯一一次"论证可见"的镜头：十三列按叙述顺序排开，每一列从上到下是图、note 和它造出来的实物。
+最后一块 Text tile 打出真实结论，镜头以所有 tile 的实际 frame 计算边界并拉远，不依赖写死的最终 zoom。
 
 ---
 
-## 五、设计规格
+## 五、MCP 与 UIDriver 的分工
 
-**卡片落在哪里。** 图片 tile 是一个圆角 10pt 的深色面板：顶部一行标题（**文件名去掉扩展名**），下面是图片区域，四周 12pt 内边距，图片按自身比例居中缩放。深色主题下 tile 底色是 `#1E242B`。所以文件名要能上镜——清单里的命名就是给标题栏看的。
-
-**两类图**
-
-- **工具图**（U1、U2、U4、U5、U6、U8、U9、U10）：`Design/Mosaic MCP Tools.dc.html` 里每个工具的 104×64 示意图就是原型，按下表放大重画，**只保留图形，不要文字**。配色和排版本来就取自应用自己的 token。已有一版占位图在 `Design/Tour Cards/`，可直接替换同名文件。
-
-  | 单元 | 对应工具 | 菜单里的图标 |
-  | --- | --- | --- |
-  | U1 / U2 | `tile.create`（agent） | `sparkle` / `cpu` |
-  | U4 | `tile.create`（terminal） | `terminal` |
-  | U5 | `tile.create`（code） | `curlybraces` |
-  | U6 | `tile.create`（image） | `photo` |
-  | U8 | `workspace.create` | `folder.badge.plus` |
-  | U9 | `tile.set_frame` | — |
-  | U10 | `workspace.set_layout` | `square.grid.2x2` |
-
-- **场景图**（U0、U3、U7、U11、U12）：没有具体工具，画的是那一刻的画布形态——两块并排的 tile、远近两种密度、关掉再打开的前后、拉远后的全景。同样不带文字。
-
-**语言**：图上不放任何文字——解说全部交给 note，note 里敲英文，和界面语言一致。图只负责"这一步长什么样"。
-
-**尺寸与比例**
-
-- 宽卡 **3:2**，建议 1800×1200 px，落在画布上约 420×280 pt。
-- 竖卡 **4:5**，建议 1200×1500 px，落在画布上约 256×320 pt。命题卡适合用竖卡。
-- 长边不超过 2400 px；tile 尺寸由图片比例决定，超大图只是浪费内存。
-- 安全区：四周各留 8% 不放文字。
-
-**颜色**（与应用同一套 token，深色）
-
-| 用途 | 值 |
+| 表面 | 在 tour 中负责 |
 | --- | --- |
-| 卡片底板 | `#29303A`（右键菜单同款面板色） |
-| 落在其上的 tile 面 | `#1E242B` |
-| 画布背景 | `#15191F` |
-| 主文案 | `#F2F5FA` |
-| 次要文案 / 图标 | `#A2ABB8` |
-| 强调 | `#4492F2`（品牌蓝 `#2D74CC` 的提亮版） |
-| 可选点缀 | teal `#3E9294` · orange `#D29752` · green `#7CB878` · pink `#C98BC4` · red `#D96B66` |
+| Semantic MCP | Room / soundtrack、持久化 tile、layout、shortcuts、presentation、camera state、terminal runtime、读回结果。 |
+| UIDriver / control socket | 右键菜单、Fun submenu、Rain 天气控制板（Heavy / 雷暴）、Text 与 Sticky 真打字、⌘-drag、Workspace / Web sheet、Room Settings 选歌、tile 内表格行点击（Files / Git）、Web 滚动、⌘数字键、Sticky 真拖拽。 |
 
-卡片底板故意比 tile 面亮一档：卡片在 tile 里要读成"一张卡"，而不是把 tile 本身涂了个色。
+这个分工是产品边界，不是实现偶然：MCP 表达 Agent 可以依赖的语义操作；UIDriver 只用于 tour 和 UI 证明，不暴露给 Agent。
 
-**文字**
+完整 take 需要安装的 **Debug app**。Release app 有 MCP，但不会打开 `control.sock`，因此无法完成真打字、菜单和拖拽。`Scripts/run` 只更新 DerivedData；UIDriver 改完后必须把 Debug 产品覆盖到 `/Applications/Mosaic Debug.app`，并退出已经在跑的 Mosaic Debug，否则会在开场报 `Broken pipe`（旧 control server 接受连接后立刻关掉），或在开房段落报 `unknown command: control.click`。脚本默认按顺序查找：
 
-- 工具卡：英文工具名（等宽字体）+ 一行英文短描述，不超过 12 个词，语气跟着 `Design/` 那份参考页走。
-- 命题卡：一句中文，不超过 14 字，两行以内，不要标点收尾；只写"替人省了什么"，不要写功能名（"自由 tile""工作区"）。
-- 字体与系统同族（SF Pro / 苹方），主句 semibold，字号占卡片高度的 12%–16%；命题卡可到 20%。
+1. `/Applications/Mosaic Debug.app`
+2. `/Applications/Mosaic.app`
 
-**GIF（可选，现在不需要）**
+若同一台机器同时运行两份 Debug app，它们会争用同一 support-folder socket。脚本通过 Unix socket 的 peer PID 校验实际进程；socket 若属于 DerivedData 中的另一份 app，会在改动任何 canvas state 前停止并说明冲突。
 
-动效由第二拍的打字承担，全套图静态即可。如果之后确实要一张动图（比如某个纯概念的命题卡），规格是：循环 ≤ 3 秒首尾无缝、≤ 12 fps、≤ 2 MB、长边 ≤ 1200 px；动效只做轻微呼吸或光标闪烁，**不要横向滑动或翻页**——那正是这支视频在反对的东西。动图在缩略层级会自动停下，不必另出静止版。
-
-**交付**
-
-一个文件夹，文件名按单元清单，PNG（静态）/ GIF（动态），无需 @2x。录制前在 Finder 里按序号排好，拍摄时直接从那里往画布上拖。
+一次只允许一个 `Scripts/tour` 进程驱动所选安装版。正式 take 开始后，脚本还会在每个可见变更的检查点核对当前 Room id；若用户从 sidebar 切走，或另一个 MCP 客户端打开了别的 Room，tour 会在下一个检查点停止，而不会跟随“当前 Room”连续写入。这个保护位于脚本侧，不是 app 内的原子锁；录制时不要同时操作 sidebar 或运行其他 Mosaic driver。
 
 ---
 
-## 六、剪辑
+## 六、运行方式
 
-- **节奏。** 单元内部尽量不剪，用真实操作的连续镜头；单元之间靠镜头缓慢平移过渡；U9 允许压缩编译等待。
-- **转场。** 全片不用滑动/翻页类转场——需要过渡时用画布本身的平移和缩放。
-- **光标。** 全程可见，移动放慢。观众要看清注意力是怎么移动的，这是主线的物理体现。
-- **声音。** 无旁白、无音乐，或极轻的底噪。叙述全部由图和 note 承担；打字声如果录到了，保留——它是这一版唯一的节奏音。
-- **主题。** 全片深色。浅色主题虽然完整，但中途切主题会打断空间连续性。
+先做预检。第一次会在录制前完成 Apple Music 授权请求：
+
+```sh
+Scripts/tour --preflight
+```
+
+查看结构或做快速回归：
+
+```sh
+Scripts/tour --list
+Scripts/tour --smoke
+```
+
+录制正式 take：
+
+```sh
+Scripts/tour --countdown 8 --soundtrack-match "Voyages Thrupence"
+```
+
+常用变体：
+
+```sh
+Scripts/tour --speed 2 --no-music --agent none   # 安静排练
+Scripts/tour --keep                              # 片尾留在 tour Room
+Scripts/tour --adopt-room                        # 仅迁移旧的、可清空 tour Room
+Scripts/tour --web-url https://example.com       # 换 Web 参考页
+Scripts/tour --mute-typewriter --mute-clicks     # 只保留画面
+Scripts/tour --no-lock                           # 排练：不锁，便于回到原来的 Room
+```
+
+`--soundtrack-id` 与 `--soundtrack-kind song|album|playlist` 可固定 catalog 项。未传 `--soundtrack-match` 时默认搜索 **Voyages Thrupence**；这首不必出现在 recently added 里。
+
+默认 take 在最后一块「该休息了」之后进入 Mosaic Lock，并隐含 `--keep`。Lock 没有 MCP unlock，拍完必须用 Touch ID 或密码解锁；音乐与雨声会随 Lock 暂停。`--smoke` 与 `--no-lock` 不锁。
 
 ---
 
-## 七、拍摄准备
+## 七、舞台与恢复
 
-1. **先杀掉旧实例**：`pkill -f Mosaic.app/Contents/MacOS/Mosaic`。`open` 只会激活已在运行的 app 而不重启，录到的可能是旧构建。
-2. **录制期间不要改 schema**：DEBUG 下 `eraseDatabaseOnSchemaChange = true`，一改就清库重播种，画布上的布置全部消失。
-3. **代码卡片选好文件**：U5 用仓库里真实的源文件（`CanvasFeature.swift` 效果好——它够长、有中文注释以外的结构），录制期间不要改它。
-4. **确认 agent CLI 在 PATH 里**：agent tile 起的是登录 shell 再敲命令，`claude` / `codex` / `grok` 必须能在终端里直接跑起来。
-5. **卡片文件夹排好序**，Finder 窗口放在录制区域之外但触手可及；录制期间**不要移动或重命名**卡片文件（tile 记的是文件路径）。
-6. **任务要短**：提示词选十几秒内能出结果的，否则镜头里全是等待。
-7. **窗口尺寸固定**，一次录完所有单元；先在另一个 room 里拍 U0 的空画布。
-8. **会动的东西留着**：`Scripts/diff-watch`（1s 刷新）和 `Scripts/agent-status`（2s 刷新）让画面在无人操作时依然是活的，适合放在构图边缘。
+正常运行顺序：
 
----
+1. 明确打开所选 `.app`。
+2. 校验 MCP 与 control socket 的 peer PID。
+3. 保存当前 Room、active Workspace、camera、background、selection 与 fullscreen presentation。
+4. 校验并清空专用 tour Room。
+5. 固定 soundtrack 选择、窗口尺寸与开场 camera。
+6. 隐藏 Mosaic，开始倒计时。
+7. 用 `open` + AppleScript `activate` 唤醒同一个安装版，并等到 control socket 再次回答 `ping`，形成开场镜头。
+8. 先打出清晨 Text，再开始操作。
+9. 除成功完成的 `--keep` / `--lock-ending` 外，恢复拍摄前状态；失败的 `--keep` 也会恢复。
 
-## 八、现状与阻塞
+`--preflight` 不改 canvas。`--smoke` 会完整走 UI，但自动关闭音乐、Agent、打字声和真实测试，改用确定性终端 marker；它仍只清空专用 tour Room。
 
-| 项 | 状态 |
-| --- | --- |
-| Agent tile（Claude / Codex / Grok） | **已实现**：右键顶层给 Claude 和 Codex，Agent 行展开三个；选中后在 Room 或所在 Workspace 目录下开终端并进入 agent。 |
-| 图片拖放成 tile | **已实现**：从 Finder 拖文件，或从别处拖图片数据；多图错开落位；落进布局区域会吸附槽位。 |
-| GIF 卡片 | **已实现**：动图会播放，缩略层级自动停。 |
-| 图片跟着源文件走 | 拖入的文件留在原处，tile 记的是路径——录制期间不要动那个文件夹。 |
-| 代码文件拖进来 | **已实现**：拖 `.swift`/`.md`/`.json` 等文本文件成为 code tile —— **只读**，等宽字体，聚焦后可滚动；tile 记的是路径，文件留在磁盘上，最多读前 200 KB。写回磁盘是另一个决定，目前不做。 |
-| Web tile | 仍是占位，幕三不要引入网页资源。 |
-| 区域移动 / 缩放 | 未实现，U8 必须一次框准。 |
-| PTY 持久化 | 不做，U11 已按诚实呈现处理。 |
-| Git worktree 建房间 | 表单可见但禁用，不要入镜。 |
+当前 `mosaic_open_room` 在 Room 有 Workspace、但起始 `active_workspace_id` 为 `nil` 时会默认激活第一个 Workspace；MCP 暂时无法恢复“Room 行被选中、没有 active Workspace”这一种 sidebar 焦点。Room 内容、camera、selection、background 与 fullscreen 状态仍会恢复。
 
 ---
 
-## 九、待补场景
+## 八、没有塞进主线的功能
 
-- 常驻资源与用完即弃的临时 tile 之间的区别——什么值得一直留在画布上。
-- 多个 room 之间的取舍：什么时候该开新 room，什么时候只是画布上再摆一个 tile。
-- 一块区域绑定一个 git worktree 之后，"一个区域 = 一条分支"的工作流。
-- 画布规模变大以后的寻址方式：minimap 之外是否还需要别的定位手段。
+“完整”指一个任务从开始到交接的完整闭环，不是把所有 tile kind 都点一次：
+
+- Window Stream 依赖 Screen Recording 权限，会让可重复拍摄变脆；保留在 `Scripts/demo-video` 专项演示。
+- White Noise 与 Apple Music 会争夺听觉焦点；主线只保留 Rain 视觉和 Room soundtrack。
+- PR Review recipe 是一键建房能力；本片需要观众看见空间逐渐形成，因此有意逐步搭建。
+- 自动 findings 尚未实现，不进入镜头。
+- Agent 的只读边界目前由 prompt 约束；正式拍摄应使用可信 CLI 配置。`swift test` 会正常写入 `MosaicPackage/.build`，但 tour 编排本身不改源文件。
+- Mosaic Lock 是片尾的休息镜头。排练请加 `--no-lock`。
+
+`Scripts/tour-cards`、`Scripts/demo-video` 与 `Scripts/demo-terminal-codex` 仍可用于各自的专项证明；它们不再是主产品 tour。
