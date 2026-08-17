@@ -180,6 +180,70 @@ struct SoundtrackPickerTests {
   }
 
   @Test
+  func selectingACoverDismissesAfterItResolves() async {
+    _ = NSApplication.shared
+    let pick = SoundtrackPick(id: "song.1", kind: .song, title: "First", artistName: "A")
+    let soundtrack = RoomSoundtrack(
+      id: pick.id,
+      title: pick.title,
+      artistName: pick.artistName,
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    var bound: RoomSoundtrack?
+    var dismissed = 0
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { _ in soundtrack }
+    )
+    let picker = SoundtrackPickerViewController(
+      theme: .standard,
+      soundtrack: nil,
+      catalog: catalog,
+      onBind: { bound = $0 },
+      onDismiss: { dismissed += 1 }
+    )
+    _ = picker.view
+    picker.applyPicksForTesting([pick])
+    picker.selectPickForTesting(0)
+    await waitUntil { dismissed == 1 }
+    #expect(bound == soundtrack)
+    #expect(dismissed == 1)
+  }
+
+  @Test
+  func aFailedCoverPickLeavesTheSheetOpen() async {
+    _ = NSApplication.shared
+    var dismissed = 0
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { _ in throw MusicCatalogClientError.notFound }
+    )
+    let picker = SoundtrackPickerViewController(
+      theme: .standard,
+      soundtrack: nil,
+      catalog: catalog,
+      onBind: { _ in },
+      onDismiss: { dismissed += 1 }
+    )
+    _ = picker.view
+    picker.applyPicksForTesting([
+      SoundtrackPick(id: "song.1", kind: .song, title: "First", artistName: "A"),
+    ])
+    picker.selectPickForTesting(0)
+    await waitUntil { picker.isStatusVisibleForTesting }
+    #expect(dismissed == 0)
+    #expect(picker.isStatusVisibleForTesting)
+  }
+
+  @Test
   func revealingTheLastCoverLoadsTheNextPage() async {
     _ = NSApplication.shared
     let page1 = albumPicks(count: 10)

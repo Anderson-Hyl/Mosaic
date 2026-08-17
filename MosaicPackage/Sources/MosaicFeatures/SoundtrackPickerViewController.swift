@@ -567,6 +567,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
         )
         applyBound(soundtrack)
         setStatus("")
+        onDismiss()
       } catch {
         SoundtrackDebugLog.error(
           "resolve failed title=\(pick.displayName) \(error.localizedDescription)"
@@ -697,5 +698,9 @@ extension SoundtrackPickerViewController {
   func revealForTesting(_ index: Int) async {
     guard shouldLoadMore(revealing: index) else { return }
     await loadMore()
+  }
+
+  func selectPickForTesting(_ index: Int) {
+    selectPick(at: index)
   }
 }
