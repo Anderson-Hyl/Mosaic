@@ -214,6 +214,7 @@ final class CodeNodeView: NSView {
     view.isSelectable = true
     view.isRichText = false
     view.drawsBackground = false
+    view.focusRingType = .none
     view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
     view.textContainerInset = NSSize(width: 0, height: 2)
     scroll.documentView = view

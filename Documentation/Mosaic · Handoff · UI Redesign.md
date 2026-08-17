@@ -124,7 +124,8 @@ drop target = 18% + dashed 2px
 ```
 
 - `MosaicSelectionChrome` + `MosaicTheme.selectionChrome` / `paintSelection` / `paintFocusHalo`
-- Tiles: `TileSelectionChrome` from `applyColors()`. Selected = 2px + 12% plate wash (`alphaHover`; canvas mock is 10%). `.live` is focused: same plate chrome. Compact rows (sheet / sidebar) keep the 24% selected wash. The outer focus halo is a follow-up on the host, not the tile plate.
+- Tiles: `TileSelectionChrome` from `applyColors()`. Selected = 2px + 12% plate wash (`alphaHover`; canvas mock is 10%). `.live` is focused: same plate chrome + 3px `accentMuted` halo as a `CALayer` on `CanvasNodeHostView` (not an extra NSView, and not inside `scaleView`). Compact rows (sheet / sidebar) keep the 24% selected wash.
+- Zoom: `scaleView.frame` then `scaleView.bounds` must both be written every layout. Skipping a "same" bounds write lets Auto Layout solve title-bar chrome against the screen size.
 - New-item sheet cells and sidebar rows: 2px + 24% wash. Selected label ink stays `colors.text` (no more white-on-solid-accent)
 - Minimap: idle workspace = 6% + 1px @ 34%; active workspace = selected chrome. Selected tiles are accent marks
 - Workspace drop target: 18% + dashed 2px. Title band unchanged

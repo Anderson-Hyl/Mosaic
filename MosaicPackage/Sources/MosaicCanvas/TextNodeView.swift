@@ -135,6 +135,7 @@ final class TextNodeView: NSView {
     text.usesFontPanel = false
     text.allowsUndo = true
     text.drawsBackground = false
+    text.focusRingType = .none
     text.isVerticallyResizable = true
     text.isHorizontallyResizable = false
     text.isContinuousSpellCheckingEnabled = false

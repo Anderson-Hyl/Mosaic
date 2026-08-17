@@ -2299,7 +2299,13 @@ public final class InfiniteCanvasNSView: NSView {
       let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
       host.frame = viewRect
       cameraHostContainer.addSubview(host)
-      host.update(node: node, tier: tier, isSelected: isSelected, zoom: transform.zoom)
+      host.update(
+        node: node,
+        tier: tier,
+        isSelected: isSelected,
+        zoom: transform.zoom,
+        theme: theme
+      )
       hostViews[id] = host
     }
     pruneOrphanedHosts()
@@ -2495,7 +2501,13 @@ public final class InfiniteCanvasNSView: NSView {
       let isModelMove = diff?.movedNodeIDs.contains(id) == true
 
       if let host = hostViews[id] {
-        host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
+        host.update(
+          node: layoutNode,
+          tier: tier,
+          isSelected: isSelected,
+          zoom: zoom,
+          theme: theme
+        )
         if animate, isModelMove, duration > 0, !rectsNearlyEqual(host.frame, viewRect) {
           NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
@@ -2516,7 +2528,13 @@ public final class InfiniteCanvasNSView: NSView {
         // Into the window *before* the update, so content views see a real
         // window and can restore state that only exists there — first responder.
         cameraHostContainer.addSubview(host)
-        host.update(node: layoutNode, tier: tier, isSelected: isSelected, zoom: zoom)
+        host.update(
+          node: layoutNode,
+          tier: tier,
+          isSelected: isSelected,
+          zoom: zoom,
+          theme: theme
+        )
         hostViews[id] = host
         // Culling attach (node already in the model) must not fade in — only
         // a true model insert does.

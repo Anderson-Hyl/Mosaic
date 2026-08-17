@@ -1,4 +1,5 @@
 import AppKit
+import MosaicComponents
 import MosaicCore
 
 @MainActor
@@ -7,13 +8,19 @@ final class CanvasNodeHostView: NSView {
   private(set) var tier: NodeRenderTier
   private(set) var contentView: NSView?
   private let scaleView = FlippedView(frame: .zero)
+  private let haloChrome = CALayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
+  private var theme = MosaicTheme.standard
   private var isHovered = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
+  }
+
+  var focusHaloLayer: CALayer? {
+    haloChrome.isHidden ? nil : haloChrome
   }
 
   func prepareForRemoval() {
@@ -32,8 +39,10 @@ final class CanvasNodeHostView: NSView {
     scaleView.autoresizingMask = []
     scaleView.wantsLayer = true
     addSubview(scaleView)
-    // Host-level hover: content views often return nil from hitTest so the
-    // canvas owns the click, but stickies still need hover for their swatches.
+    haloChrome.name = MosaicSelectionChrome.haloLayerName
+    haloChrome.masksToBounds = false
+    haloChrome.isHidden = true
+    layer?.insertSublayer(haloChrome, at: 0)
     addTrackingArea(
       NSTrackingArea(
         rect: .zero,
@@ -59,10 +68,17 @@ final class CanvasNodeHostView: NSView {
 
   var terminalText: String? { (contentView as? TerminalNodeView)?.terminalText }
 
-  func update(node: CanvasNode, tier: NodeRenderTier, isSelected: Bool, zoom: Double) {
+  func update(
+    node: CanvasNode,
+    tier: NodeRenderTier,
+    isSelected: Bool,
+    zoom: Double,
+    theme: MosaicTheme = .standard
+  ) {
     nodeID = node.id
     self.tier = tier
     self.zoom = zoom
+    self.theme = theme
     worldSize = CGSize(width: node.frame.width, height: node.frame.height)
 
     // Content views handle tier changes internally (a note swaps its own label
@@ -87,10 +103,12 @@ final class CanvasNodeHostView: NSView {
       contentFactory.updateContentView(contentView, node: node, tier: tier)
     }
 
-    layer?.shadowOpacity = isSelected ? 0.22 : 0.08
-    layer?.shadowRadius = isSelected ? 10 : 4
+    let lifted = isSelected || tier == .live
+    layer?.shadowOpacity = lifted ? 0.22 : 0.08
+    layer?.shadowRadius = lifted ? 10 : 4
     layer?.shadowOffset = CGSize(width: 0, height: -1)
     layer?.shadowColor = NSColor.black.cgColor
+    applyFocusHalo()
     pushHoverToContent()
   }
 
@@ -111,47 +129,70 @@ final class CanvasNodeHostView: NSView {
   override func layout() {
     super.layout()
     layoutContent()
+    applyFocusHalo()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyFocusHalo()
   }
 
   /// Content follows the host's size the moment it changes, not at the next
   /// layout pass. The canvas sets `update(node:…)` and `frame` in that order,
   /// so on the way into fullscreen the update would otherwise size the content
-  /// against the tile's *old* on-screen box — the tile drawn small in a
-  /// window-sized host, with its buttons hit-testing where they are no longer
-  /// drawn.
+  /// against the tile's *old* on-screen box.
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     layoutContent()
+    applyFocusHalo()
   }
 
   /// Content is authored in world units and shown at canvas zoom without reflow.
-  ///
-  /// The scale must live in AppKit geometry — `frame` (on-screen size) vs
-  /// `bounds` (world size) — not in a `CATransform3D`. Layer transforms paint
-  /// scaled pixels but leave `convert(_:from:)` and text selection in world
-  /// space, so a drag that starts on a glyph several lines up lands the
-  /// highlight lower on the canvas.
-  ///
-  /// It cannot live on the content view itself: Auto Layout solves a view's
-  /// constraints against its `frame` and writes the results into its `bounds`,
-  /// so a scaled content view puts every edge-anchored subview at `1 / zoom` of
-  /// where it belongs. `scaleView` carries the scale and lays out its one
-  /// subview by hand; content always sees `frame == bounds`.
+  /// `scaleView.frame` is the on-screen box and `scaleView.bounds` is the world
+  /// box. Both must be written every layout: setting `frame` can reset `bounds`
+  /// to match, and skipping a "same" bounds write lets Auto Layout solve chrome
+  /// against the screen size so title-bar buttons swim while zooming.
   private func layoutContent() {
     guard let contentView, worldSize.width > 0, worldSize.height > 0 else { return }
     let viewSize = bounds.size
     guard viewSize.width > 0, viewSize.height > 0 else { return }
 
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     scaleView.frame = CGRect(origin: .zero, size: viewSize)
     scaleView.bounds = CGRect(origin: .zero, size: worldSize)
     contentView.frame = CGRect(origin: .zero, size: scaleView.bounds.size)
 
     let backing = window?.backingScaleFactor ?? 2
     contentView.layer?.contentsScale = backing * max(1, zoom)
+    CATransaction.commit()
   }
 
-  /// Forward right-clicks to the canvas so context menus work over tiles too.
-  /// AppKit does not bubble mouse events to the superview automatically.
+  private func applyFocusHalo() {
+    if haloChrome.superlayer != layer {
+      layer?.insertSublayer(haloChrome, at: 0)
+    }
+    let showing = tier == .live
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    haloChrome.isHidden = !showing
+    if showing {
+      let scale =
+        worldSize.width > 0
+        ? bounds.width / worldSize.width
+        : CGFloat(zoom)
+      let spread = MosaicSelectionChrome.haloSpread * scale
+      haloChrome.frame = bounds.insetBy(dx: -spread, dy: -spread)
+      haloChrome.cornerRadius =
+        (theme.cornerRadiusMedium + MosaicSelectionChrome.haloSpread) * scale
+      haloChrome.borderWidth = spread
+      withEffectiveAppearance {
+        haloChrome.borderColor = theme.colors.accentMuted.cgColor
+      }
+    }
+    CATransaction.commit()
+  }
+
   override func rightMouseDown(with event: NSEvent) {
     if let canvas = enclosingCanvas {
       canvas.rightMouseDown(with: event)

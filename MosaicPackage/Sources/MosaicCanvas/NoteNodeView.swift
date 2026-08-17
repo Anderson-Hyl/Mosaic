@@ -289,6 +289,7 @@ final class NoteNodeView: NSView {
 
     let scroll = NSScrollView(frame: .zero)
     scroll.drawsBackground = false
+    scroll.focusRingType = .none
     scroll.hasVerticalScroller = true
     scroll.hasHorizontalScroller = false
     scroll.autohidesScrollers = true
@@ -309,6 +310,7 @@ final class NoteNodeView: NSView {
     text.usesFontPanel = true
     text.allowsUndo = true
     text.drawsBackground = false
+    text.focusRingType = .none
     text.isVerticallyResizable = true
     text.isHorizontallyResizable = false
 
