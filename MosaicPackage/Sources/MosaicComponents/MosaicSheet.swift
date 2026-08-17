@@ -9,6 +9,8 @@ import AppKit
 /// Subclass and fill `contentView`; the header and footer are provided.
 @MainActor
 open class MosaicSheetViewController: NSViewController {
+  public static let pickAccessibilityIdentifier = "mosaic.sheet.pick"
+
   public struct Action {
     public var title: String
     public var style: MosaicButtonStyle
@@ -36,33 +38,50 @@ open class MosaicSheetViewController: NSViewController {
   public let contentView = NSView(frame: .zero)
   public private(set) var confirmButton: MosaicButton?
   public private(set) var cancelButton: MosaicButton?
+  public private(set) var isMaximized = false
+  public var headerUsesAccent = false {
+    didSet {
+      guard isViewLoaded else { return }
+      applyTheme()
+    }
+  }
 
   private let sheetTitle: String
   private let sheetSubtitle: String?
   private let sheetSymbol: String?
   private let panelWidth: CGFloat
+  private let allowsMaximize: Bool
 
   private let backdrop = NSView(frame: .zero)
   private let panel = NSView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
   private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
   private let iconView = NSImageView(frame: .zero)
+  private let maximizeButton = MosaicButton(
+    title: "",
+    systemImage: "arrow.up.left.and.arrow.down.right",
+    style: .plain
+  )
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
   private let footerStack = NSStackView()
 
   private var onCancel: (() -> Void)?
+  private var compactPanelConstraints: [NSLayoutConstraint] = []
+  private var maximizedPanelConstraints: [NSLayoutConstraint] = []
 
   public init(
     title: String,
     subtitle: String? = nil,
     systemImage: String? = nil,
     width: CGFloat = 480,
+    allowsMaximize: Bool = false,
     theme: MosaicTheme = .standard
   ) {
     self.sheetTitle = title
     self.sheetSubtitle = subtitle
     self.sheetSymbol = systemImage
     self.panelWidth = width
+    self.allowsMaximize = allowsMaximize
     self.theme = theme
     super.init(nibName: nil, bundle: nil)
   }
@@ -78,6 +97,8 @@ open class MosaicSheetViewController: NSViewController {
     // NSViewController has no appearance hook of its own, so the root view
     // forwards it.
     root.onAppearanceChange = { [weak self] in self?.applyTheme() }
+    root.onBackdropClick = { [weak self] in self?.cancel() }
+    root.panel = panel
 
     backdrop.wantsLayer = true
     backdrop.translatesAutoresizingMaskIntoConstraints = false
@@ -108,6 +129,11 @@ open class MosaicSheetViewController: NSViewController {
     closeButton.onActivate = { [weak self] in self?.cancel() }
     closeButton.setAccessibilityLabel("Close")
 
+    maximizeButton.translatesAutoresizingMaskIntoConstraints = false
+    maximizeButton.onActivate = { [weak self] in self?.toggleMaximize() }
+    maximizeButton.setAccessibilityLabel("Maximize")
+    maximizeButton.isHidden = !allowsMaximize
+
     contentView.translatesAutoresizingMaskIntoConstraints = false
 
     footerStack.orientation = .horizontal
@@ -118,21 +144,33 @@ open class MosaicSheetViewController: NSViewController {
     panel.addSubview(iconView)
     panel.addSubview(titleLabel)
     panel.addSubview(subtitleLabel)
+    if allowsMaximize {
+      panel.addSubview(maximizeButton)
+    }
     panel.addSubview(closeButton)
     panel.addSubview(contentView)
     panel.addSubview(footerStack)
 
-    NSLayoutConstraint.activate([
-      backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      backdrop.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      backdrop.topAnchor.constraint(equalTo: root.topAnchor),
-      backdrop.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-
+    compactPanelConstraints = [
       panel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
       panel.centerYAnchor.constraint(equalTo: root.centerYAnchor),
       panel.widthAnchor.constraint(equalToConstant: panelWidth),
       panel.topAnchor.constraint(greaterThanOrEqualTo: root.topAnchor, constant: 24),
       panel.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -24),
+    ]
+    maximizedPanelConstraints = [
+      panel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+      panel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+      panel.topAnchor.constraint(equalTo: root.topAnchor, constant: 24),
+      panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -24),
+    ]
+
+    let titleTrailingAnchor = allowsMaximize ? maximizeButton.leadingAnchor : closeButton.leadingAnchor
+    var headerConstraints: [NSLayoutConstraint] = [
+      backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      backdrop.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      backdrop.topAnchor.constraint(equalTo: root.topAnchor),
+      backdrop.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
       iconView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
       iconView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -141,15 +179,22 @@ open class MosaicSheetViewController: NSViewController {
 
       titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
       titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 20),
-      titleLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: closeButton.leadingAnchor,
-        constant: -8
-      ),
+      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleTrailingAnchor, constant: -8),
 
       closeButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
       closeButton.widthAnchor.constraint(equalToConstant: 28),
-
+    ]
+    if allowsMaximize {
+      headerConstraints.append(contentsOf: [
+        maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+        maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+        maximizeButton.widthAnchor.constraint(equalToConstant: 28),
+      ])
+    }
+    NSLayoutConstraint.activate(headerConstraints)
+    NSLayoutConstraint.activate(isMaximized ? maximizedPanelConstraints : compactPanelConstraints)
+    NSLayoutConstraint.activate([
       subtitleLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
       subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
@@ -173,6 +218,24 @@ open class MosaicSheetViewController: NSViewController {
   open override func viewDidLoad() {
     super.viewDidLoad()
     applyTheme()
+  }
+
+  /// A single trailing dismiss button. Esc and the close control use the same handler.
+  public func setDismissAction(_ action: Action) {
+    onCancel = action.handler
+
+    let dismissButton = MosaicButton(title: action.title, style: action.style)
+    dismissButton.theme = theme
+    dismissButton.onActivate = action.handler
+    dismissButton.isEnabled = action.isEnabledInitially
+
+    footerStack.arrangedSubviews.forEach {
+      footerStack.removeArrangedSubview($0)
+      $0.removeFromSuperview()
+    }
+    footerStack.addArrangedSubview(dismissButton)
+    cancelButton = nil
+    confirmButton = dismissButton
   }
 
   /// Cancel on the left, confirm on the right.
@@ -211,11 +274,25 @@ open class MosaicSheetViewController: NSViewController {
     }
     titleLabel.textColor = theme.colors.text
     subtitleLabel.textColor = theme.colors.grayText
-    iconView.contentTintColor = theme.colors.grayText
+    iconView.contentTintColor = headerUsesAccent ? theme.colors.accent : theme.colors.grayText
+    maximizeButton.theme = theme
     closeButton.theme = theme
     cancelButton?.theme = theme
     confirmButton?.theme = theme
   }
+
+  public func toggleMaximize() {
+    setMaximized(!isMaximized)
+  }
+
+  public func setMaximized(_ maximized: Bool) {
+    guard allowsMaximize, isMaximized != maximized else { return }
+    isMaximized = maximized
+    guard isViewLoaded else { return }
+    applyMaximizeState(animated: view.window != nil)
+  }
+
+  open func sheetDidChangeMaximized(_ isMaximized: Bool) {}
 
   public func cancel() {
     onCancel?()
@@ -230,20 +307,67 @@ open class MosaicSheetViewController: NSViewController {
     super.viewDidAppear()
     view.window?.makeFirstResponder(self)
   }
+
+  private func applyMaximizeState(animated: Bool) {
+    refreshMaximizeButton()
+    if isMaximized {
+      NSLayoutConstraint.deactivate(compactPanelConstraints)
+      NSLayoutConstraint.activate(maximizedPanelConstraints)
+    } else {
+      NSLayoutConstraint.deactivate(maximizedPanelConstraints)
+      NSLayoutConstraint.activate(compactPanelConstraints)
+    }
+    sheetDidChangeMaximized(isMaximized)
+    let layout = { self.view.layoutSubtreeIfNeeded() }
+    if animated {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.2
+        context.allowsImplicitAnimation = true
+        layout()
+      }
+    } else {
+      layout()
+    }
+  }
+
+  private func refreshMaximizeButton() {
+    maximizeButton.systemImage =
+      isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+    maximizeButton.setAccessibilityLabel(isMaximized ? "Restore" : "Maximize")
+  }
+}
+
+extension MosaicSheetViewController {
+  var panelFrameForTesting: NSRect { panel.frame }
+  var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
 }
 
 /// Swallows everything behind the sheet: clicks must not reach the canvas, and
 /// it forwards appearance changes since `NSViewController` has no hook for them.
+/// A click on the dimmed area outside the panel dismisses.
 @MainActor
 public final class MosaicSheetHostView: NSView {
   public var onAppearanceChange: (() -> Void)?
+  public var onBackdropClick: (() -> Void)?
+  public weak var panel: NSView?
 
   public override func hitTest(_ point: NSPoint) -> NSView? {
-    super.hitTest(point) ?? self
+    if let panel {
+      let local = convert(point, to: panel)
+      if panel.bounds.contains(local) {
+        return panel.hitTest(local) ?? panel
+      }
+    }
+    return self
   }
 
-  public override func mouseDown(with event: NSEvent) {}
+  public override func mouseDown(with event: NSEvent) {
+    onBackdropClick?()
+  }
+
   public override func rightMouseDown(with event: NSEvent) {}
+
+  public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()

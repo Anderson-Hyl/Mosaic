@@ -84,7 +84,7 @@ struct RoomStoreTests {
   }
 
   @Test
-  func updateRoomPersistsSoundtrackAndCanvasSaveLeavesIt() async throws {
+  func appSoundtrackSurvivesCanvasSave() async throws {
     let snapshot = try await RoomStore.loadOrCreateActiveRoom()
     let soundtrack = RoomSoundtrack(
       id: "song.7",
@@ -93,35 +93,22 @@ struct RoomStoreTests {
       url: URL(string: "https://music.apple.com/us/song/helplessness-blues/7")!
     )
 
-    _ = try await RoomStore.updateRoom(
-      roomID: snapshot.roomID,
-      name: snapshot.roomName,
-      directoryPath: snapshot.roomDirectory,
-      soundtrack: .set(soundtrack)
-    )
-
-    let bound = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(bound.soundtrack == soundtrack)
+    try await AppSettingsStore.setSoundtrack(soundtrack)
+    #expect(try await AppSettingsStore.loadSoundtrack() == soundtrack)
 
     try await RoomStore.persistCanvas(
-      roomID: bound.roomID,
-      workspaceID: bound.workspaceID,
-      viewport: bound.viewport,
+      roomID: snapshot.roomID,
+      workspaceID: snapshot.workspaceID,
+      viewport: snapshot.viewport,
       backgroundStyle: .dots,
-      nodes: bound.nodes
+      nodes: snapshot.nodes
     )
 
+    #expect(try await AppSettingsStore.loadSoundtrack() == soundtrack)
     let afterCanvas = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(afterCanvas.soundtrack == soundtrack)
     #expect(afterCanvas.backgroundStyle == .dots)
 
-    _ = try await RoomStore.updateRoom(
-      roomID: bound.roomID,
-      name: bound.roomName,
-      directoryPath: bound.roomDirectory,
-      soundtrack: .set(nil)
-    )
-    let cleared = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(cleared.soundtrack == nil)
+    try await AppSettingsStore.setSoundtrack(nil)
+    #expect(try await AppSettingsStore.loadSoundtrack() == nil)
   }
 }

@@ -97,7 +97,7 @@ REQUIRED_TOOLS = {
     "mosaic_open_room",
     "mosaic_update_room",
     "mosaic_list_soundtracks",
-    "mosaic_set_room_soundtrack",
+    "mosaic_set_soundtrack",
     "mosaic_update_workspace",
     "mosaic_delete_workspace",
     "mosaic_create_tile",
@@ -838,8 +838,8 @@ def reset_tour_room(session: MCPSession, room_id: str, director: Director) -> No
         session,
         room_id,
         "clearing the tour soundtrack",
-        "mosaic_set_room_soundtrack",
-        {"catalog_id": "", "room_id": room_id},
+        "mosaic_set_soundtrack",
+        {"catalog_id": ""},
     )
     call_in_room(
         session,
@@ -1124,7 +1124,7 @@ def create_text(
 
 
 def wait_sheet_idle(control: Control, timeout: float = 20.0) -> dict:
-    """Wait until Room Settings is open and not still loading a MusicKit page."""
+    """Wait until the soundtrack picker is open and not still loading a MusicKit page."""
     deadline = time.monotonic() + timeout
     last: dict = {}
     while time.monotonic() < deadline:
@@ -1138,8 +1138,21 @@ def wait_sheet_idle(control: Control, timeout: float = 20.0) -> dict:
         if not last.get("open"):
             time.sleep(0.15)
             continue
+        if int(last.get("row_count") or 0) > 0:
+            return last
         status = str(last.get("status") or "").lower()
-        if "loading" not in status:
+        if any(
+            token in status
+            for token in (
+                "denied",
+                "restricted",
+                "unavailable",
+                "could not",
+                "no albums",
+                "no songs",
+                "no mix",
+            )
+        ):
             return last
         time.sleep(0.2)
     return last
@@ -1363,15 +1376,15 @@ def pick_room_soundtrack(
     muted: bool,
     room_id: str,
 ) -> None:
-    """Open Room Settings and bind a song the way a person does."""
-    director.beat("the room pill opens Room Settings")
-    control.call("control.click", {"id": "room"})
+    """Open the soundtrack picker and bind a song the way a person does."""
+    director.beat("the soundtrack pill opens the picker")
+    control.call("control.click", {"id": "soundtrack"})
     wait_sheet(control, open=True, timeout=12)
     wait_sheet_idle(control, timeout=20)
     director.hold(0.8)
     if soundtrack is None:
-        director.beat("no Apple Music pick this take — leaving the room as it is")
-        control.call("control.click", {"id": "cancel"})
+        director.beat("no Apple Music pick this take — leaving Mosaic quiet")
+        control.call("control.click", {"id": "done"})
         wait_sheet(control, open=False)
         return
 
@@ -1401,22 +1414,12 @@ def pick_room_soundtrack(
             type_with_sound(control, query, cps, muted or director.smoke)
             control.call("key", {"name": "return"})
             wait_sheet_rows(control, match=row_match, timeout=16)
-            # A MusicKit resolve can stall past its in-app timeout; the sheet
-            # then clears the dead selection, so a second click on the row is
-            # a fresh selection and a fresh resolve.
             for attempt in range(2):
                 await_control(control, timeout=8)
                 control.call("sheet.row", {"match": row_match})
-                try:
-                    wait_sheet_status(
-                        control,
-                        ("selected", row_match.casefold(), "thrupence"),
-                        timeout=16,
-                    )
-                    picked = True
-                    break
-                except TourError as exc:
-                    director.warn(f"draft never resolved (attempt {attempt + 1}): {exc}")
+                director.hold(0.8)
+                picked = True
+                break
         except TourError as exc:
             director.warn(f"search did not list {query!r}: {exc}")
 
@@ -1424,7 +1427,7 @@ def pick_room_soundtrack(
         try:
             wait_sheet_rows(control, timeout=8)
             control.call("sheet.row", {})
-            wait_sheet_status(control, ("selected",), timeout=12)
+            director.hold(0.8)
             picked = True
             director.beat("took the first listed soundtrack")
         except TourError as exc:
@@ -1433,42 +1436,40 @@ def pick_room_soundtrack(
     if picked:
         director.hold(0.5)
         await_control(control, timeout=8)
-        control.call("control.click", {"id": "save"})
+        control.call("control.click", {"id": "done"})
         try:
             wait_sheet(control, open=False, timeout=12)
         except TourError:
-            director.warn("Save did not dismiss Room Settings")
+            director.warn("Done did not dismiss the soundtrack picker")
             try:
                 await_control(control, timeout=4)
-                control.call("control.click", {"id": "cancel"})
+                control.call("key", {"name": "escape"})
                 wait_sheet(control, open=False, timeout=4)
             except TourError:
                 pass
         bound = require_room(session, room_id, "reading the bound soundtrack")
-        room = bound.get("room") or {}
-        if room.get("soundtrack"):
-            director.beat("Room soundtrack bound from Settings; playback stays in-process")
+        if bound.get("soundtrack"):
+            director.beat("Soundtrack bound; playback stays in-process")
         else:
-            director.warn("Settings closed without a bound soundtrack")
+            director.warn("Picker closed without a bound soundtrack")
         director.hold(1.6)
         return
 
-    control.call("control.click", {"id": "cancel"})
+    control.call("control.click", {"id": "done"})
     wait_sheet(control, open=False)
     catalog_id = str(soundtrack.get("catalog_id") or "")
     if not catalog_id:
-        director.warn("no soundtrack row to bind; leaving the room quiet")
+        director.warn("no soundtrack row to bind; leaving Mosaic quiet")
         return
-    director.warn("falling back to mosaic_set_room_soundtrack")
+    director.warn("falling back to mosaic_set_soundtrack")
     call_in_room(
         session,
         room_id,
-        "starting the Room soundtrack",
-        "mosaic_set_room_soundtrack",
+        "starting the soundtrack",
+        "mosaic_set_soundtrack",
         {
             "catalog_id": catalog_id,
             "kind": soundtrack.get("kind", "song"),
-            "room_id": room_id,
         },
     )
     director.hold(1.4)
@@ -2527,7 +2528,7 @@ def record_take(
         control,
         camera,
         director,
-        "How about some music? 🎧\nThis room can keep a song.",
+        "How about some music? 🎧\nMosaic can keep a song.",
         music_frame,
         args.mute_typewriter,
         room_id,
@@ -2666,7 +2667,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--soundtrack-match",
         default=DEFAULT_SOUNDTRACK_MATCH,
-        help="search Room Settings for this title or artist (default: Voyages Thrupence)",
+        help="search the soundtrack picker for this title or artist (default: Voyages Thrupence)",
     )
     parser.add_argument("--soundtrack-id")
     parser.add_argument(

@@ -81,8 +81,8 @@ do — the durable structure, and the *presentation*: what the user is looking a
 
 | Tool | Effect |
 | ---- | ------ |
-| `mosaic_overview` | rooms → workspaces tree with live tile counts and ids |
-| `mosaic_read_canvas` | loaded room: regions, tiles, geometry, content, chords, and what is on screen |
+| `mosaic_overview` | rooms → workspaces tree with live tile counts and ids; app soundtrack |
+| `mosaic_read_canvas` | loaded room: regions, tiles, geometry, content, chords, what is on screen, and the app soundtrack |
 
 **Rooms**
 
@@ -91,6 +91,13 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | `mosaic_create_room` | a whole canvas of its own, with one placed workspace; opens it |
 | `mosaic_open_room` | switch the canvas to another room, flushing this one first; works with free-tile-only rooms (no workspace) |
 | `mosaic_update_room` | rename the loaded room, rebind its project folder |
+
+**Soundtrack** — an app property. Switching rooms does not change the song.
+
+| Tool | Effect |
+| ---- | ------ |
+| `mosaic_list_soundtracks` | recently added albums and playlists the app can play |
+| `mosaic_set_soundtrack` | bind a catalog song, album, or playlist, or pass an empty `catalog_id` to clear it |
 
 **Workspaces**
 
@@ -174,8 +181,8 @@ Files / Git / Tests / Agent / Web are gathered, the focused tests run, and the
 fullscreen walk handles the evidence — scrolls the docs, opens a file, picks a
 commit — before the verdict sticky is typed on camera and dragged into line.
 Text tiles narrate the take through real character events with a synchronized
-typewriter and mouse-click sounds. Room Settings is opened through the real
-room pill so the soundtrack pick is visible. The take ends by locking Mosaic
+typewriter and mouse-click sounds. The soundtrack picker is opened through the
+chrome music pill so the pick is visible. The take ends by locking Mosaic
 after a last rest note.
 
 ```sh

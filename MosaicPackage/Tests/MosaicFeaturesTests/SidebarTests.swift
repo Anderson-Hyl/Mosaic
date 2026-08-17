@@ -257,7 +257,7 @@ struct SidebarTests {
     #expect(store.state.roomSettings?.roomID == roomID)
 
     await store.send(
-      .roomSettingsSubmitted(name: "Ship Room", directoryPath: "/tmp", soundtrack: nil)
+      .roomSettingsSubmitted(name: "Ship Room", directoryPath: "/tmp")
     )
     await store.receive(\.outlineLoaded)
     await store.finish()
@@ -269,11 +269,10 @@ struct SidebarTests {
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(reloaded.roomName == "Ship Room")
     #expect(reloaded.roomDirectory == "/tmp")
-    #expect(reloaded.soundtrack == nil)
   }
 
   @Test
-  func roomSettingsSoundtrackPersistsOnTheOpenRoom() async throws {
+  func soundtrackSetPersistsAcrossRooms() async throws {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
 
@@ -281,62 +280,41 @@ struct SidebarTests {
     await store.receive(\.roomLoaded)
     await store.receive(\.outlineLoaded)
 
-    let roomID = try #require(store.state.roomID)
-    let soundtrack = RoomSoundtrack(
-      id: "song.9",
-      title: "Grown Ocean",
-      artistName: "Fleet Foxes",
-      url: URL(string: "https://music.apple.com/us/song/grown-ocean/9")!
-    )
-    await store.send(.roomSettingsTapped(roomID: roomID))
-    await store.send(
-      .roomSettingsSubmitted(
-        name: "Main Room",
-        directoryPath: store.state.roomDirectory,
-        soundtrack: soundtrack
-      )
-    )
-    await store.receive(\.outlineLoaded)
-    await store.finish()
-
-    #expect(store.state.soundtrack == soundtrack)
-    #expect(store.state.outline.first?.soundtrack == soundtrack)
-
-    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.soundtrack == soundtrack)
-  }
-
-  @Test
-  func roomSoundtrackSetPersistsWithoutOpeningSettings() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
-
-    let roomID = try #require(store.state.roomID)
+    let firstRoom = try #require(store.state.roomID)
     let soundtrack = RoomSoundtrack(
       id: "song.11",
       title: "Montezuma",
       artistName: "Fleet Foxes",
       url: URL(string: "https://music.apple.com/us/song/montezuma/11")!
     )
-    await store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: soundtrack))
-    await store.receive(\.outlineLoaded)
+    await store.send(.soundtrackPickerTapped)
+    #expect(store.state.isSoundtrackPickerPresented)
+    await store.send(.soundtrackSet(soundtrack))
+    await store.send(.soundtrackPickerDismissed)
     await store.finish()
 
     #expect(store.state.soundtrack == soundtrack)
-    #expect(store.state.outline.first?.soundtrack == soundtrack)
-    #expect(store.state.roomSettings == nil)
+    #expect(store.state.isSoundtrackPickerPresented == false)
+    #expect(try await AppSettingsStore.loadSoundtrack() == soundtrack)
 
-    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.soundtrack == soundtrack)
+    let outline = try await RoomStore.createRoom(name: "Second", directoryPath: "/tmp")
+    let second = try #require(outline.last { $0.id != firstRoom })
+    await store.send(
+      .workspaceSelected(
+        roomID: second.id,
+        workspaceID: second.workspaces.first?.id,
+        source: .sidebar
+      )
+    )
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomID == second.id)
+    #expect(store.state.soundtrack == soundtrack)
+    #expect(try await AppSettingsStore.loadSoundtrack() == soundtrack)
 
-    await store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: nil))
-    await store.receive(\.outlineLoaded)
+    await store.send(.soundtrackSet(nil))
     await store.finish()
     #expect(store.state.soundtrack == nil)
+    #expect(try await AppSettingsStore.loadSoundtrack() == nil)
   }
 
   @Test

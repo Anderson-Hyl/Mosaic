@@ -10,7 +10,7 @@ public final class CanvasWorkspaceNSView: NSView {
   public let minimapView = CanvasMinimapView(frame: .zero)
   /// Top-right: the room this canvas belongs to, and its settings.
   private let roomButton = CanvasRoomButton(frame: .zero)
-  /// Left of the room pill: now-playing for the room soundtrack.
+  /// Left of the room pill: now-playing for the app soundtrack.
   public let soundtrackTransport = SoundtrackTransportView(frame: .zero)
   /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
   /// sidebar lives outside this view, so the action only travels up.
@@ -21,10 +21,11 @@ public final class CanvasWorkspaceNSView: NSView {
   )
 
   public var onRoomSettings: (() -> Void)? {
-    didSet {
-      roomButton.onActivate = onRoomSettings
-      soundtrackTransport.onOpenSettings = onRoomSettings
-    }
+    didSet { roomButton.onActivate = onRoomSettings }
+  }
+
+  public var onSoundtrackPicker: (() -> Void)? {
+    didSet { soundtrackTransport.onOpenPicker = onSoundtrackPicker }
   }
 
   public var onSoundtrackToggle: (() -> Void)? {
@@ -214,10 +215,11 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func renderSoundtrackTransport() {
-    if isPresentingMaximize || transportSoundtrack == nil {
+    if isPresentingMaximize {
       soundtrackTransport.isHidden = true
       return
     }
+    soundtrackTransport.isHidden = false
     soundtrackTransport.apply(
       soundtrack: transportSoundtrack,
       artwork: transportArtwork,

@@ -1477,23 +1477,20 @@ struct AgentToolTests {
   func setRoomSoundtrackBindsACatalogSongAndReadCanvasReportsIt() async throws {
     let song = CatalogSongHit.fixture()
     let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
-    let roomID = try #require(harness.store.roomID)
 
     let payload = try await harness.call(
-      "mosaic_set_room_soundtrack",
+      "mosaic_set_soundtrack",
       ["catalog_id": .string(song.id)]
     )
-    #expect(payload["room_id"]?.stringValue == roomID.uuidString)
     #expect(payload["soundtrack"]?["id"]?.stringValue == song.id)
     #expect(payload["soundtrack"]?["title"]?.stringValue == song.title)
     #expect(harness.store.soundtrack?.id == song.id)
 
     let canvas = try await harness.call("mosaic_read_canvas")
-    #expect(canvas["room"]?["soundtrack"]?["id"]?.stringValue == song.id)
+    #expect(canvas["soundtrack"]?["id"]?.stringValue == song.id)
 
     let overview = try await harness.call("mosaic_overview")
-    let room = try #require(overview["rooms"]?.arrayValue?.first)
-    #expect(room["soundtrack"]?["id"]?.stringValue == song.id)
+    #expect(overview["soundtrack"]?["id"]?.stringValue == song.id)
   }
 
   @Test
@@ -1501,12 +1498,12 @@ struct AgentToolTests {
     let song = CatalogSongHit.fixture()
     let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
     _ = try await harness.call(
-      "mosaic_set_room_soundtrack",
+      "mosaic_set_soundtrack",
       ["catalog_id": .string(song.id)]
     )
 
     let payload = try await harness.call(
-      "mosaic_set_room_soundtrack",
+      "mosaic_set_soundtrack",
       ["catalog_id": ""]
     )
     #expect(payload["soundtrack"] == .null)
@@ -1518,7 +1515,7 @@ struct AgentToolTests {
     let harness = try await makeHarness(catalog: .fake())
     await #expect(throws: MCPToolFailure.self) {
       _ = try await harness.call(
-        "mosaic_set_room_soundtrack",
+        "mosaic_set_soundtrack",
         ["catalog_id": "missing.song"]
       )
     }
@@ -1526,22 +1523,11 @@ struct AgentToolTests {
   }
 
   @Test
-  func setRoomSoundtrackNeedsALoadedRoomUnlessRoomIdIsPassed() async throws {
-    let harness = try await makeHarness(roomLoaded: false)
-    await #expect(throws: MCPToolFailure.self) {
-      _ = try await harness.call(
-        "mosaic_set_room_soundtrack",
-        ["catalog_id": "448545206"]
-      )
-    }
-  }
-
-  @Test
-  func setRoomSoundtrackBindsAnAlbumWhenKindIsAlbum() async throws {
+  func setSoundtrackBindsAnAlbumWhenKindIsAlbum() async throws {
     let song = CatalogSongHit.fixture()
     let harness = try await makeHarness(catalog: .fake(songs: [song.id: song]))
     let payload = try await harness.call(
-      "mosaic_set_room_soundtrack",
+      "mosaic_set_soundtrack",
       [
         "catalog_id": .string(song.id),
         "kind": "album",

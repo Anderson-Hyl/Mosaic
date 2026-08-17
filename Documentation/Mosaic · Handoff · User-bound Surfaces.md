@@ -10,7 +10,7 @@
 [`Mosaic · User-bound Surfaces.md`](./Mosaic%20%C2%B7%20User-bound%20Surfaces.md)
 (the design; implement from it) → this file.
 
-Room soundtrack / MusicKit is a **room property** on this branch — see
+Room soundtrack / MusicKit is an **app property** on this branch — see
 [`Mosaic · Handoff · Room Soundtrack.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Room%20Soundtrack.md).
 Do not add `CanvasNodeKind.music`. Do not fold it into `createBoundSurface`.
 
@@ -31,9 +31,9 @@ Wonderful collisions come from sharing a **room**, not from official pairings
 (rain × Music). Plugin SDK stays an open question in Decisions — **do not
 invent one**. User-authored recipes stay open in Workflow Recipes.
 
-**Room soundtrack** is a **room property**, like wallpaper: enter the room
-and sound starts. MusicKit is the implementation *for that*, not for a
-Music tile. White noise as a Fun tile is the anti-pattern.
+**Soundtrack** is an **app property**: it keeps playing when you switch
+rooms. MusicKit is the implementation *for that*, not for a Music tile.
+White noise as a Fun tile is the anti-pattern.
 
 Rain Metal streaks were judged “not quite right” and left as-is this session.
 
@@ -124,9 +124,8 @@ gear (PR 1 deliberately left those off).
 
 ## Parallel work (other worktree) — do not collide
 
-Room soundtrack: room-level intent + MusicKit player. Must **not** appear in
-the create menu and must **not** be a kind. Likely touches `Room` /
-`RoomSettings` / `Schema` / `RoomStore`. Shared hot files if both land:
+Soundtrack: app-level intent + MusicKit player. Must **not** appear in
+the create menu and must **not** be a kind. Shared hot files if both land:
 `AppFeature.swift`, `MosaicRootViewController.swift`. Stay off the create menu
 and web/window empty states here.
 

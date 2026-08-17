@@ -133,48 +133,44 @@ public enum UIDriver {
     guard let sheet = findSheet(in: window.contentView) else {
       return ["ok": true, "open": false, "title": "", "status": "", "row_count": 0, "rows": []]
     }
-    let table = firstTable(in: sheet.view)
-    let titles = rowTitles(in: table)
+    let picks = sheetPicks(in: sheet.view)
     return [
       "ok": true,
       "open": true,
       "title": sheetTitle(from: sheet),
       "status": sheetStatus(from: sheet),
-      "row_count": table?.numberOfRows ?? 0,
-      "rows": titles,
+      "row_count": picks.count,
+      "rows": picks.map(\.title),
     ]
   }
 
-  /// Clicks a soundtrack (or other) table row. Prefer the title, not the
-  /// cover — a cover click saves immediately and skips the draft + Save beat.
+  /// Clicks a soundtrack pick. Prefer the title, not the cover — a cover
+  /// click is the hover-play target.
   public static func clickSheetRow(matching match: String?, index: Int?) throws {
     guard let window else { throw Failure.noWindow }
     guard let sheet = findSheet(in: window.contentView) else { throw Failure.noSheet }
-    guard let table = firstTable(in: sheet.view) else {
-      throw Failure.noSheetRow(match ?? "any")
-    }
-    let titles = rowTitles(in: table)
+    let picks = sheetPicks(in: sheet.view)
     let row: Int
     if let match, !match.isEmpty {
       let needle = match.lowercased()
-      guard let found = titles.firstIndex(where: { $0.lowercased().contains(needle) }) else {
+      guard let found = picks.firstIndex(where: { $0.title.lowercased().contains(needle) }) else {
         throw Failure.noSheetRow(match)
       }
       row = found
     } else if let index {
-      guard titles.indices.contains(index) else {
+      guard picks.indices.contains(index) else {
         throw Failure.noSheetRow("index \(index)")
       }
       row = index
-    } else if !titles.isEmpty {
+    } else if !picks.isEmpty {
       row = 0
     } else {
       throw Failure.noSheetRow("any")
     }
-    let rect = table.rect(ofRow: row)
-    // Stay off the 32pt cover so we draft instead of hover-play/save.
-    let local = NSPoint(x: min(rect.maxX - 24, rect.minX + 72), y: rect.midY)
-    let point = table.convert(local, to: nil)
+    let pick = picks[row]
+    pick.view.scrollToVisible(pick.view.bounds)
+    let local = draftClickPoint(in: pick.view)
+    let point = pick.view.convert(local, to: nil)
     send(.init(down: .leftMouseDown), at: point, in: window, [])
     send(.init(down: .leftMouseUp), at: point, in: window, [])
   }
@@ -603,7 +599,9 @@ public enum UIDriver {
 
   private static let controlAliases: [String: [String]] = [
     "room": ["room settings"],
+    "soundtrack": ["soundtrack", "choose a soundtrack"],
     "save": ["save"],
+    "done": ["done"],
     "cancel": ["cancel"],
     "search": ["search apple music", "search"],
     "songs": ["songs"],
@@ -726,6 +724,49 @@ public enum UIDriver {
     return found
   }
 
+  private struct SheetPick {
+    var title: String
+    var view: NSView
+  }
+
+  private static func sheetPicks(in root: NSView) -> [SheetPick] {
+    var labeled: [SheetPick] = []
+    visit(root) { view in
+      guard view.accessibilityIdentifier() == MosaicSheetViewController.pickAccessibilityIdentifier
+      else { return }
+      guard !view.isHidden else { return }
+      let title = (view.accessibilityLabel() ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      labeled.append(SheetPick(title: title, view: view))
+    }
+    if !labeled.isEmpty {
+      return labeled.sorted { readingOrder($0.view, precedes: $1.view) }
+    }
+    guard let table = firstTable(in: root) else { return [] }
+    return (0..<table.numberOfRows).map { row in
+      let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+      let title = (cell as? NSTableCellView)?.textField?.stringValue ?? ""
+      return SheetPick(title: title, view: cell ?? table)
+    }
+  }
+
+  private static func readingOrder(_ a: NSView, precedes b: NSView) -> Bool {
+    let fa = a.convert(a.bounds, to: nil)
+    let fb = b.convert(b.bounds, to: nil)
+    if abs(fa.midY - fb.midY) > 12 {
+      return fa.midY > fb.midY
+    }
+    return fa.minX < fb.minX
+  }
+
+  private static func draftClickPoint(in view: NSView) -> NSPoint {
+    let bounds = view.bounds
+    if bounds.width > bounds.height * 1.3 {
+      return NSPoint(x: min(bounds.maxX - 24, bounds.minX + 72), y: bounds.midY)
+    }
+    return NSPoint(x: bounds.midX, y: bounds.minY + 10)
+  }
+
   private static func firstOutline(in root: NSView?) -> NSOutlineView? {
     guard let root else { return nil }
     var found: NSOutlineView?
@@ -735,14 +776,6 @@ public enum UIDriver {
       }
     }
     return found
-  }
-
-  private static func rowTitles(in table: NSTableView?) -> [String] {
-    guard let table else { return [] }
-    return (0..<table.numberOfRows).map { row in
-      let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
-      return cell?.textField?.stringValue ?? ""
-    }
   }
 
   private static func sheetTitle(from sheet: MosaicSheetViewController) -> String {

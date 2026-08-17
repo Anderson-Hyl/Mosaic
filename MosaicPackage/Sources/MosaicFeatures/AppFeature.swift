@@ -235,18 +235,15 @@ public struct RoomSettingsTarget: Equatable, Sendable {
   public var roomID: UUID
   public var name: String
   public var directoryPath: String?
-  public var soundtrack: RoomSoundtrack?
 
   public init(
     roomID: UUID,
     name: String,
-    directoryPath: String?,
-    soundtrack: RoomSoundtrack? = nil
+    directoryPath: String?
   ) {
     self.roomID = roomID
     self.name = name
     self.directoryPath = directoryPath
-    self.soundtrack = soundtrack
   }
 }
 
@@ -286,7 +283,7 @@ public struct AppFeature {
     public var activeWorkspaceDirectory: String?
     /// Project folder of the room. Tiles outside every region inherit it.
     public var roomDirectory: String?
-    /// Apple Music catalog binding for the loaded room. Playback is a session.
+    /// Apple Music catalog binding for the app. Playback is a session.
     public var soundtrack: RoomSoundtrack?
     /// The sidebar tree. Tiles are counted here, never listed.
     public var outline: [RoomOutline]
@@ -317,6 +314,8 @@ public struct AppFeature {
     public var isPRReviewEditorPresented: Bool
     /// Validation / create failure shown on the still-open PR Review sheet.
     public var prReviewEditorError: String?
+    /// True while the soundtrack picker is up.
+    public var isSoundtrackPickerPresented: Bool
     /// Non-nil while the room-settings sheet is up.
     public var roomSettings: RoomSettingsTarget?
     /// Non-nil while the close-room confirmation is up.
@@ -363,6 +362,7 @@ public struct AppFeature {
       roomEditorError: String? = nil,
       isPRReviewEditorPresented: Bool = false,
       prReviewEditorError: String? = nil,
+      isSoundtrackPickerPresented: Bool = false,
       roomSettings: RoomSettingsTarget? = nil,
       roomClose: RoomCloseTarget? = nil,
       undoStack: [CanvasMemento] = [],
@@ -394,6 +394,7 @@ public struct AppFeature {
       self.roomEditorError = roomEditorError
       self.isPRReviewEditorPresented = isPRReviewEditorPresented
       self.prReviewEditorError = prReviewEditorError
+      self.isSoundtrackPickerPresented = isSoundtrackPickerPresented
       self.roomSettings = roomSettings
       self.roomClose = roomClose
       self.undoStack = undoStack
@@ -484,6 +485,7 @@ public struct AppFeature {
     case viewAppeared
     case roomLoaded(RoomSnapshot)
     case roomLoadFailed
+    case soundtrackLoaded(RoomSoundtrack?)
     case outlineLoaded([RoomOutline])
     case tintChanged(MosaicRGBA)
     case persistContentDebounced
@@ -575,11 +577,11 @@ public struct AppFeature {
     case webAddressSubmitted(nodeID: CanvasNodeID, address: WebAddress)
     /// Opens room settings for a specific room — canvas pill or sidebar.
     case roomSettingsTapped(roomID: UUID)
-    case roomSettingsSubmitted(
-      name: String, directoryPath: String?, soundtrack: RoomSoundtrack?
-    )
+    case roomSettingsSubmitted(name: String, directoryPath: String?)
     case roomSettingsCancelled
-    case roomSoundtrackSet(roomID: UUID, soundtrack: RoomSoundtrack?)
+    case soundtrackPickerTapped
+    case soundtrackPickerDismissed
+    case soundtrackSet(RoomSoundtrack?)
     case roomPinChanged(roomID: UUID, tint: WorkspaceAccent?)
     /// Sidebar "Close Room": opens the confirmation sheet.
     case closeRoomTapped(roomID: UUID)
@@ -779,6 +781,10 @@ public struct AppFeature {
           } else {
             await send(.roomLoadFailed)
           }
+          let soundtrack = await withErrorReporting {
+            try await AppSettingsStore.loadSoundtrack()
+          }
+          await send(.soundtrackLoaded(soundtrack ?? nil))
           // After the seed, so a first launch sees the room it just created.
           let outline = await withErrorReporting {
             try await RoomStore.loadOutline()
@@ -787,6 +793,10 @@ public struct AppFeature {
             await send(.outlineLoaded(outline))
           }
         }
+
+      case let .soundtrackLoaded(soundtrack):
+        state.soundtrack = soundtrack
+        return .none
 
       case let .outlineLoaded(outline):
         state.outline = outline
@@ -937,7 +947,6 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
-        state.soundtrack = snapshot.soundtrack
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
           workspaces: snapshot.workspaces,
@@ -1686,15 +1695,13 @@ public struct AppFeature {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: room.name,
-            directoryPath: room.directoryPath,
-            soundtrack: room.soundtrack
+            directoryPath: room.directoryPath
           )
         } else if state.roomID == roomID {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: state.roomName ?? "",
-            directoryPath: state.roomDirectory,
-            soundtrack: state.soundtrack
+            directoryPath: state.roomDirectory
           )
         }
         return .none
@@ -1713,27 +1720,24 @@ public struct AppFeature {
           }
         }
 
-      case let .roomSettingsSubmitted(name, directoryPath, soundtrack):
+      case let .roomSettingsSubmitted(name, directoryPath):
         let roomID = state.roomSettings?.roomID ?? state.roomID
         guard let roomID else { return .none }
         state.roomSettings = nil
         if state.roomID == roomID {
           state.roomName = name
           state.roomDirectory = directoryPath
-          state.soundtrack = soundtrack
         }
         if let index = state.outline.firstIndex(where: { $0.id == roomID }) {
           state.outline[index].name = name
           state.outline[index].directoryPath = directoryPath
-          state.outline[index].soundtrack = soundtrack
         }
         return .run { send in
           let outline = await withErrorReporting {
             try await RoomStore.updateRoom(
               roomID: roomID,
               name: name,
-              directoryPath: directoryPath,
-              soundtrack: .set(soundtrack)
+              directoryPath: directoryPath
             )
           }
           if let outline {
@@ -1741,38 +1745,19 @@ public struct AppFeature {
           }
         }
 
-      case let .roomSoundtrackSet(roomID, soundtrack):
-        let name: String
-        let directory: String?
-        if state.roomID == roomID {
-          name =
-            state.roomName
-            ?? state.outline.first { $0.id == roomID }?.name
-            ?? ""
-          directory =
-            state.roomDirectory
-            ?? state.outline.first { $0.id == roomID }?.directoryPath
-          state.soundtrack = soundtrack
-        } else if let room = state.outline.first(where: { $0.id == roomID }) {
-          name = room.name
-          directory = room.directoryPath
-        } else {
-          return .none
-        }
-        if let index = state.outline.firstIndex(where: { $0.id == roomID }) {
-          state.outline[index].soundtrack = soundtrack
-        }
-        return .run { send in
-          let outline = await withErrorReporting {
-            try await RoomStore.updateRoom(
-              roomID: roomID,
-              name: name,
-              directoryPath: directory,
-              soundtrack: .set(soundtrack)
-            )
-          }
-          if let outline {
-            await send(.outlineLoaded(outline))
+      case .soundtrackPickerTapped:
+        state.isSoundtrackPickerPresented = true
+        return .none
+
+      case .soundtrackPickerDismissed:
+        state.isSoundtrackPickerPresented = false
+        return .none
+
+      case let .soundtrackSet(soundtrack):
+        state.soundtrack = soundtrack
+        return .run { _ in
+          await withErrorReporting {
+            try await AppSettingsStore.setSoundtrack(soundtrack)
           }
         }
 
@@ -2029,8 +2014,7 @@ public struct AppFeature {
         return .send(
           .roomSettingsSubmitted(
             name: name,
-            directoryPath: directoryPath,
-            soundtrack: state.soundtrack
+            directoryPath: directoryPath
           )
         )
 
@@ -2200,7 +2184,6 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
-        state.soundtrack = snapshot.soundtrack
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []

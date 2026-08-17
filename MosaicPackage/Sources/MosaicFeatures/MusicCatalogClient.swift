@@ -36,14 +36,6 @@ public enum SoundtrackBrowse: String, Equatable, Sendable, CaseIterable {
     case .mix: "No Mixes in Apple Music yet."
     }
   }
-
-  public var loadedStatus: String {
-    switch self {
-    case .albums: "Albums. Select one, then Save."
-    case .songs: "Songs. Select one, then Save."
-    case .mix: "Mixes. Select one, then Save."
-    }
-  }
 }
 
 public struct CatalogSongHit: Equatable, Sendable, Identifiable {
