@@ -13,7 +13,7 @@
 功能只在任务需要时出现：
 
 - 清晨下雨，所以开场白刚落，画布上就出现 Rain tile，并在镜头里被拨到 Heavy、点亮雷暴。
-- 需要进入工作状态，所以给 Room 绑定 Apple Music soundtrack。
+- 需要进入工作状态，所以给 Mosaic 绑定 Apple Music soundtrack。
 - 需要审查合并，所以画出一个 Workspace。
 - 需要证据，所以加入 Note、Files、Git、Terminal、Agent 和 Web。
 - 需要继续工作，所以这些资源同时运行，而不是轮流替换窗口。
@@ -31,7 +31,7 @@
 | 5–27s | Morning | 清晨字幕落下，Rain tile 立即出现；镜头里点 Heavy、点亮雷暴，再写今早的计划。 |
 | 27–35s | Floor | 打开左上角 Canvas 控件，把地板从 grid 换成 dots，再收起卡片。 |
 | 35–51s | Room | 侧栏 + 打开 New Room sheet，建好工作用的房间并进去；暴雨和字幕留在原来的房间，新房间同样是点阵地板。 |
-| 43–65s | Soundtrack | Text 问 How about some music?；UIDriver 点开右上角 Room Settings，搜索/点选，再 Save。 |
+| 43–65s | Soundtrack | Text 问 How about some music?；UIDriver 点开右上角配乐药丸，搜索/点选一张封面，再 Done。 |
 | 65–77s | Place | 真实 ⌘-drag 画出 Workspace，在 sheet 中输入 `MusicKit release check`。 |
 | 77–101s | Gather | Review、Files、Git、Focused tests、Reviewer、MusicKit docs 逐步到位。 |
 | 101–109s | Arrange | 原本略有重叠的工作材料切换为 `grid3x2`。 |
@@ -57,7 +57,7 @@ One small thing before breakfast:
 check yesterday's MusicKit merge 🎵
 
 How about some music? 🎧
-This room can keep a song.
+Mosaic can keep a song.
 
 Source, history, tests, context —
 all sitting with the work ✨
@@ -89,15 +89,15 @@ Everything's waiting right here.
 
 ### 1. 建立场景
 
-默认 take 先在**当前已经打开的 Room**里打出清晨字幕，紧接着从 Fun 菜单落下 Rain tile，并点它自己的天气控制板：Heavy → 雷暴；然后写下今早的计划。再镜头建房：侧栏 **+** → New Room sheet → 打出房间名和仓库路径 → **Create** → 点开新房间。暴雨和两块字幕留在原来的房间里，所以切换瞬间画布明显一次清空；Settings / Workspace 之后都发生在新 Room。脚本在切换后还会用 `canvas.tiles` 校验画布视图确实清空，避免把旧房间误拍成新房间。`--reuse-room` 和 `--smoke` 跳过建房 UI。
+默认 take 先在**当前已经打开的 Room**里打出清晨字幕，紧接着从 Fun 菜单落下 Rain tile，并点它自己的天气控制板：Heavy → 雷暴；然后写下今早的计划。再镜头建房：侧栏 **+** → New Room sheet → 打出房间名和仓库路径 → **Create** → 点开新房间。暴雨和两块字幕留在原来的房间里，所以切换瞬间画布明显一次清空；配乐 picker / Workspace 之后都发生在新 Room。脚本在切换后还会用 `canvas.tiles` 校验画布视图确实清空，避免把旧房间误拍成新房间。`--reuse-room` 和 `--smoke` 跳过建房 UI。
 
 房间 id 和目录记入 `~/Library/Application Support/<Mosaic>/rain-check-tour-rooms.json`；以后只有 id、名称和目录同时匹配才会被当成可清空的 tour Room。一个恰好同名、同目录但未被脚本认领的 Room 仍会被拒绝。
 
 从旧版 tour 迁移已存在的专用 Room 时，只能显式运行一次 `--adopt-room`。这个参数表示“我确认它是可清空的巡演 Room”，不能用于普通工作 Room。
 
-开场 Text 与 Rain 是 free tiles。Soundtrack 默认搜索 **Voyages Thrupence**（可用 `--soundtrack-match` 改）；Voyages 是专辑，脚本按专辑处理，停在默认的 Albums 分区搜索，不再误切到 Songs 后被分区过滤清空结果。然后 **UIDriver 打开 Room Settings**：点右上角房间药丸 → 搜索 → 点选一行（点标题，不点封面）→ 等 status 变成 Selected → Save。点行只是草稿；Save 之前 resolve 没完成就不会写入 Room。MusicKit 解析在 app 内有 10 秒超时：超时会提示、清掉失去意义的选中行，脚本因此可以重点一次同一行重试，而不是停在一张永远等不到 Selected 的表上。
+开场 Text 与 Rain 是 free tiles。Soundtrack 默认搜索 **Voyages Thrupence**（可用 `--soundtrack-match` 改）；Voyages 是专辑，脚本按专辑处理，停在默认的 Albums 分区搜索，不再误切到 Songs 后被分区过滤清空结果。然后 **UIDriver 打开 soundtrack picker**：点右上角配乐药丸 → 搜索 → 点选一张封面（点标题，不点封面播放钮）→ 等 status 变成 Playing → Done。点封面即绑定并开播，没有草稿 / Save。MusicKit 解析在 app 内有 10 秒超时：超时会提示、清掉失去意义的选中行，脚本因此可以重点一次同一行重试。
 
-Soundtrack 是 Room 属性，由进程内 `ApplicationMusicPlayer` 播放，不创建 music tile，也不把 Music.app 拉到前台。列表加载失败时脚本会警告并回退到 `mosaic_set_room_soundtrack`，避免整条 take 停在空表上。`--no-music` 仍会打开 Settings 看一眼，然后 Cancel。
+Soundtrack 是应用属性，由进程内 `ApplicationMusicPlayer` 播放，不创建 music tile，也不把 Music.app 拉到前台。列表加载失败时脚本会警告并回退到 `mosaic_set_soundtrack`，避免整条 take 停在空表上。`--no-music` 仍会打开 picker 看一眼，然后 Done。
 
 ### 2. 画出任务边界
 
@@ -144,7 +144,7 @@ Agent 的完成 token 不会以字面量出现在输入 prompt 中，因此终�
 | 表面 | 在 tour 中负责 |
 | --- | --- |
 | Semantic MCP | Room / soundtrack、持久化 tile、layout、shortcuts、presentation、camera state、terminal runtime、读回结果。 |
-| UIDriver / control socket | 右键菜单、Fun submenu、Rain 天气控制板（Heavy / 雷暴）、Text 与 Sticky 真打字、⌘-drag、Workspace / Web sheet、Room Settings 选歌、tile 内表格行点击（Files / Git）、Web 滚动、⌘数字键、Sticky 真拖拽。 |
+| UIDriver / control socket | 右键菜单、Fun submenu、Rain 天气控制板（Heavy / 雷暴）、Text 与 Sticky 真打字、⌘-drag、Workspace / Web sheet、chrome 配乐药丸选歌、tile 内表格行点击（Files / Git）、Web 滚动、⌘数字键、Sticky 真拖拽。 |
 
 这个分工是产品边界，不是实现偶然：MCP 表达 Agent 可以依赖的语义操作；UIDriver 只用于 tour 和 UI 证明，不暴露给 Agent。
 
@@ -222,7 +222,7 @@ Scripts/tour --no-lock                           # 排练：不锁，便于回�
 “完整”指一个任务从开始到交接的完整闭环，不是把所有 tile kind 都点一次：
 
 - Window Stream 依赖 Screen Recording 权限，会让可重复拍摄变脆；保留在 `Scripts/demo-video` 专项演示。
-- White Noise 与 Apple Music 会争夺听觉焦点；主线只保留 Rain 视觉和 Room soundtrack。
+- White Noise 与 Apple Music 会争夺听觉焦点；主线只保留 Rain 视觉和 app soundtrack。
 - PR Review recipe 是一键建房能力；本片需要观众看见空间逐渐形成，因此有意逐步搭建。
 - 自动 findings 尚未实现，不进入镜头。
 - Agent 的只读边界目前由 prompt 约束；正式拍摄应使用可信 CLI 配置。`swift test` 会正常写入 `MosaicPackage/.build`，但 tour 编排本身不改源文件。

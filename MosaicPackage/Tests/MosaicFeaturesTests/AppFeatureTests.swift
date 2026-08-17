@@ -38,6 +38,7 @@ struct AppFeatureTests {
       $0.activeWorkspaceDirectory = seededDirectory
       $0.roomDirectory = seededDirectory
     }
+    await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = seededOutline()
     }
@@ -60,6 +61,7 @@ struct AppFeatureTests {
       $0.activeWorkspaceDirectory = seededDirectory
       $0.roomDirectory = seededDirectory
     }
+    await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = seededOutline()
     }
@@ -110,6 +112,7 @@ struct AppFeatureTests {
       $0.activeWorkspaceDirectory = seededDirectory
       $0.roomDirectory = seededDirectory
     }
+    await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = seededOutline()
     }

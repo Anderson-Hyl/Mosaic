@@ -127,6 +127,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onRoomSettings = onRoomSettings }
   }
 
+  public var onSoundtrackPicker: (() -> Void)? {
+    didSet { workspaceView?.onSoundtrackPicker = onSoundtrackPicker }
+  }
+
   public var onSoundtrackToggle: (() -> Void)? {
     didSet { workspaceView?.onSoundtrackToggle = onSoundtrackToggle }
   }
@@ -313,6 +317,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       self?.store.send(.backgroundStyleChanged(style))
     }
     workspace.onRoomSettings = onRoomSettings
+    workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
     workspace.onToggleSidebar = onToggleSidebar
     workspace.roomName = roomName

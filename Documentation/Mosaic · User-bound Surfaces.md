@@ -27,7 +27,8 @@ Mosaic 无法、也不该枚举每一种外部表面（Music、Calendar、Weathe
 - 用户自由是 **binding a surface**，不是 authoring a renderer。
 - Mosaic 已有三个通用宿主：`windowStream`（任意 App 像素）、`web`（任意 URL）、`terminal` / `agent`（任意 CLI）。
 - 好的碰撞来自**共享一个房间**，不是官方配对（rain × Music）。已知碰撞以后由 workflow recipe 收编；用户随手绑的保持自由形。
-- 声音（雨声、白噪声、未来的音乐）更接近**房间属性**，不是新 kind。房间配乐 / Now Playing / MusicKit 一律推迟。
+- 声音不是新 kind。白噪声仍是 Fun tile；配乐是应用属性，见
+  `Documentation/Mosaic · Handoff · Room Soundtrack.md`。不要为 Music 长 kind。
 - 插件 SDK 在 `Documentation/Mosaic · Decisions & Open Questions.md` 仍是未决项（`是否支持插件/自定义 tile`）。`Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md` 写明 **do not invent a plugin system**。这里也不发明。
 - 用户自写 recipe 在 `Documentation/Mosaic · Workflow Recipes.md` 仍是开放项。这里不扩张。`prReview` 已经通过 `slot.content` + `storedContent` 种带 homepage 的 web tile；那条路保持不动。
 
@@ -87,7 +88,7 @@ Agent 侧更裂：`AppFeature.storedContent(for:_:)` **已经**接受 web 的 UR
 
 | 推迟项 | 原因 |
 | --- | --- |
-| MusicKit / Now Playing / 房间配乐 | 声音是房间属性；不要为 Music 长 kind |
+| MusicKit / Now Playing tile | 配乐已是应用属性，不是 tile；不要为 Music 长 kind |
 | 插件 SDK / 自定义 tile / 用户写 renderer | Decisions 仍开放；rain handoff 禁止在这里发明 |
 | App Intents / Shortcuts 卡片 | 另一条系统集成，不是画布绑定 |
 | Tile-to-tile findings | Workflow Recipes 的后续阶段 |

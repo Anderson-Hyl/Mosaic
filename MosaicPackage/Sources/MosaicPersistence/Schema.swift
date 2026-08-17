@@ -187,6 +187,32 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Move soundtrack to app settings v7") { db in
+      try #sql(
+        """
+        CREATE TABLE "appSettings" (
+          "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+          "soundtrackRaw" TEXT,
+          "updatedAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP
+        ) STRICT
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        INSERT INTO "appSettings" ("id", "soundtrackRaw", "updatedAt")
+        VALUES ('00000000-0000-4000-8000-000000000001', NULL, CURRENT_TIMESTAMP)
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        ALTER TABLE "rooms" DROP COLUMN "soundtrackRaw"
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

@@ -8,10 +8,12 @@ import Testing
 @MainActor
 struct SoundtrackTransportTests {
   @Test
-  func pillShowsTheBoundSongAndHidesWithoutOne() {
+  func pillShowsTheBoundSongAndStaysVisibleWithoutOne() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()
-    #expect(workspace.soundtrackTransport.isHidden)
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    #expect(workspace.soundtrackTransport.isHidden == false)
+    #expect(workspace.soundtrackTransport.titleText == "Soundtrack")
 
     let song = RoomSoundtrack(
       id: "song.1",
@@ -26,7 +28,8 @@ struct SoundtrackTransportTests {
     #expect(workspace.soundtrackTransport.isPlaying)
 
     workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
-    #expect(workspace.soundtrackTransport.isHidden)
+    #expect(workspace.soundtrackTransport.isHidden == false)
+    #expect(workspace.soundtrackTransport.titleText == "Soundtrack")
   }
 
   @Test
@@ -75,7 +78,32 @@ struct SoundtrackTransportTests {
   }
 
   @Test
-  func playButtonTogglesWithoutOpeningSettings() {
+  func emptyPillUsesTheAppleMusicMarkAndBoundArtworkFillsIt() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    #expect(workspace.soundtrackTransport.showsBoundArtworkMark == false)
+
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
+    #expect(workspace.soundtrackTransport.showsBoundArtworkMark == false)
+
+    let artwork = NSImage(size: NSSize(width: 16, height: 16))
+    artwork.lockFocus()
+    NSColor.red.setFill()
+    NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
+    artwork.unlockFocus()
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: artwork, isPlaying: true)
+    #expect(workspace.soundtrackTransport.showsBoundArtworkMark)
+  }
+
+  @Test
+  func playButtonTogglesWithoutOpeningPicker() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()
     let song = RoomSoundtrack(
@@ -85,18 +113,18 @@ struct SoundtrackTransportTests {
       url: URL(string: "https://music.apple.com/us/song/song.1")!
     )
     var toggles = 0
-    var settings = 0
+    var picker = 0
     workspace.onSoundtrackToggle = { toggles += 1 }
-    workspace.onRoomSettings = { settings += 1 }
+    workspace.onSoundtrackPicker = { picker += 1 }
     workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
     workspace.layoutSubtreeIfNeeded()
 
     workspace.soundtrackTransport.onTogglePlayback?()
     #expect(toggles == 1)
-    #expect(settings == 0)
+    #expect(picker == 0)
 
-    workspace.soundtrackTransport.onOpenSettings?()
-    #expect(settings == 1)
+    workspace.soundtrackTransport.onOpenPicker?()
+    #expect(picker == 1)
     #expect(toggles == 1)
   }
 

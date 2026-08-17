@@ -5,12 +5,12 @@ import MosaicCore
 @MainActor
 public final class SoundtrackTransportView: NSView {
   public var onTogglePlayback: (() -> Void)?
-  public var onOpenSettings: (() -> Void)?
+  public var onOpenPicker: (() -> Void)?
 
   public private(set) var isPlaying = false
   public private(set) var titleText = ""
 
-  private let artworkView = NSImageView(frame: .zero)
+  private let markView = AppleMusicMarkView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
   private let playButton = TileTitleBarButton(
     systemImage: "pause.fill",
@@ -19,16 +19,15 @@ public final class SoundtrackTransportView: NSView {
   private var theme = MosaicTheme.standard
   private var isHovered = false
   private var isPressed = false
+  private var titleToPlayConstraint: NSLayoutConstraint?
+  private var titleToTrailingConstraint: NSLayoutConstraint?
+  private var playTrailingConstraint: NSLayoutConstraint?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
 
-    artworkView.imageScaling = .scaleProportionallyUpOrDown
-    artworkView.wantsLayer = true
-    artworkView.layer?.cornerRadius = 4
-    artworkView.layer?.masksToBounds = true
-    artworkView.translatesAutoresizingMaskIntoConstraints = false
+    markView.translatesAutoresizingMaskIntoConstraints = false
 
     titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
     titleLabel.lineBreakMode = .byTruncatingTail
@@ -44,22 +43,35 @@ public final class SoundtrackTransportView: NSView {
       self?.onTogglePlayback?()
     }
 
-    addSubview(artworkView)
+    addSubview(markView)
     addSubview(titleLabel)
     addSubview(playButton)
 
-    NSLayoutConstraint.activate([
-      artworkView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      artworkView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      artworkView.widthAnchor.constraint(equalToConstant: 18),
-      artworkView.heightAnchor.constraint(equalToConstant: 18),
+    titleToPlayConstraint = playButton.leadingAnchor.constraint(
+      equalTo: titleLabel.trailingAnchor,
+      constant: 6
+    )
+    playTrailingConstraint = playButton.trailingAnchor.constraint(
+      equalTo: trailingAnchor,
+      constant: -8
+    )
+    titleToTrailingConstraint = titleLabel.trailingAnchor.constraint(
+      equalTo: trailingAnchor,
+      constant: -12
+    )
 
-      titleLabel.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 7),
+    NSLayoutConstraint.activate([
+      markView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+      markView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      markView.widthAnchor.constraint(equalToConstant: 20),
+      markView.heightAnchor.constraint(equalToConstant: 20),
+
+      titleLabel.leadingAnchor.constraint(equalTo: markView.trailingAnchor, constant: 7),
       titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
       titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 168),
 
-      playButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-      playButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+      titleToPlayConstraint!,
+      playTrailingConstraint!,
       playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
       playButton.widthAnchor.constraint(equalToConstant: 18),
       playButton.heightAnchor.constraint(equalToConstant: 18),
@@ -78,10 +90,9 @@ public final class SoundtrackTransportView: NSView {
 
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
-    setAccessibilityLabel("Room Soundtrack")
+    setAccessibilityLabel("Soundtrack")
     setAccessibilityChildren([playButton])
-    toolTip = "Room soundtrack"
-    isHidden = true
+    toolTip = "Choose a soundtrack"
   }
 
   @available(*, unavailable)
@@ -100,21 +111,27 @@ public final class SoundtrackTransportView: NSView {
     if let soundtrack {
       titleText = soundtrack.displayName
       titleLabel.stringValue = titleText
-      artworkView.image =
-        artwork
-        ?? NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)
+      markView.apply(artwork: artwork, isBound: true)
+      playButton.isHidden = false
+      titleToPlayConstraint?.isActive = true
+      playTrailingConstraint?.isActive = true
+      titleToTrailingConstraint?.isActive = false
       playButton.setSystemImage(
         isPlaying ? "pause.fill" : "play.fill",
         accessibilityLabel: isPlaying ? "Pause Soundtrack" : "Play Soundtrack"
       )
       toolTip = soundtrack.displayName
-      setAccessibilityLabel("Room Soundtrack, \(soundtrack.displayName)")
-      isHidden = false
+      setAccessibilityLabel("Soundtrack, \(soundtrack.displayName)")
     } else {
-      titleText = ""
-      titleLabel.stringValue = ""
-      artworkView.image = nil
-      isHidden = true
+      titleText = "Soundtrack"
+      titleLabel.stringValue = "Soundtrack"
+      markView.apply(artwork: nil, isBound: false)
+      playButton.isHidden = true
+      titleToPlayConstraint?.isActive = false
+      playTrailingConstraint?.isActive = false
+      titleToTrailingConstraint?.isActive = true
+      toolTip = "Choose a soundtrack"
+      setAccessibilityLabel("Soundtrack")
     }
     refresh()
   }
@@ -136,7 +153,6 @@ public final class SoundtrackTransportView: NSView {
     let engaged = isHovered || isPressed
     let glyph = engaged ? theme.colors.text : theme.colors.grayText
     titleLabel.textColor = glyph
-    artworkView.contentTintColor = glyph
     playButton.apply(tint: glyph)
   }
 
@@ -167,10 +183,12 @@ public final class SoundtrackTransportView: NSView {
     guard wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
     if bounds.contains(local) {
-      SoundtrackDebugLog.notice("chrome pill open settings title=\(titleText)")
-      onOpenSettings?()
+      SoundtrackDebugLog.notice("chrome pill open picker title=\(titleText)")
+      onOpenPicker?()
     }
   }
+
+  var showsBoundArtworkMark: Bool { markView.showsArtwork }
 
   public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

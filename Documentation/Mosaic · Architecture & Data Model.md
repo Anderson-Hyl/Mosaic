@@ -3,15 +3,18 @@
 ## 核心实体
 
 ```text
+App
+ └─ Soundtrack (optional catalog binding)
+
 Room
  ├─ Viewport / background style
- ├─ Soundtrack (optional catalog binding)
  └─ Workspace
      └─ Tile
 ```
 
-- **Room**：画布房间；持有 viewport、背景风格，以及可选的配乐绑定
-  （`soundtrackRaw`：目录 kind / id / url / 封面模板，不是播放器）。可包含多个 Workspace。
+- **Room**：画布房间；持有 viewport、背景风格。可包含多个 Workspace。
+- **Soundtrack**：应用级配乐绑定（`appSettings.soundtrackRaw`：目录 kind / id /
+  url / 封面模板，不是播放器）。换房间不换歌。
 - **Workspace**：房间内的项目绑定区域（目录、布局槽位等），Tile 归属在此。
 - **Tile**：画布节点（note / terminal / web / agent / …）。
 - 运行时会话（PTY、窗口引用等）不进数据库，见下方持久化边界。
@@ -26,7 +29,7 @@ SQLiteData 是持久化事实来源，StructuredQueries 负责类型安全的 sc
 - `Tile` 的稳定身份、类型、标题、配置、几何位置和尺寸
 - `Edge`、Group 成员关系
 - 房间的已保存 `Viewport`
-- 房间配乐绑定（`RoomSoundtrack` JSON：`kind` / catalog `id` / title /
+- 应用配乐绑定（`RoomSoundtrack` JSON：`kind` / catalog `id` / title /
   artist / url / optional `artworkURL` 模板）。封面像素与播放头不写库。
 - Agent/worktree 的路径、显示名称、最近状态摘要
 - 用户设置和可恢复的任务元数据

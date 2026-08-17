@@ -15,8 +15,8 @@
 - Git tile 是容器（workspace，否则 room）的镜头，不是自带仓库的浏览器。目录
   不匹配时改放置位置或改容器绑定；`rootPath` 只用于跨 Room 搬迁后保身份，不
   做 tile 级文件夹选择器
-- 房间配乐是 Room 属性（Apple Music / MusicKit），不是新 `CanvasNodeKind`。
-  库里只存绑定意图；播放器和封面像素不进 SQLite。平台配置见
+- 配乐是应用属性（Apple Music / MusicKit），不是 Room 字段，也不是新
+  `CanvasNodeKind`。库里只存绑定意图；播放器和封面像素不进 SQLite。平台配置见
   `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
   MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
 
@@ -27,15 +27,16 @@
   `paused` / `rate == 0`；设 `playbackRate = 1` 再 `play()` 一次即可。
   不要把 Music.app 拉到前台，不要对商店页发空格或点 Play。
 - `SystemMusicPlayer` 在 macOS 上仍不可用。
-- 绑定是 Room 属性（`soundtrackRaw` v6），不是 tile。产品路径在 Room Settings。
+- 绑定是应用属性（`appSettings.soundtrackRaw` v7），不是 tile，也不是 Room
+  字段。v6 的 `rooms.soundtrackRaw` 在迁移时丢弃。产品路径是 chrome 配乐药丸。
 - 资料库列表用 `MusicDataRequest`，每页 10 条；**不要** `MusicLibraryRequest.sort(by:)`（本机 abort）。
 - Albums 走 `/v1/me/library/albums`。`/v1/me/library/recently-added` 官方分页是 10，`limit=100` 会 400。
-- 设置里点行是草稿；封面 hover 播放与 Save 一样写入绑定并开播。
+- 配乐药丸打开独立 picker。点封面或标题即绑定并开播；Done 只关 sheet。换房间不换歌。
 - 没有 `include=catalog` 时，库 id（`i.…` / `l.…` / `p.…`）仍可绑定：
   打开 `music.apple.com/library/…`。封面模板替换 `{w}` `{h}` `{c}` `{f}`。
 - Mix 先走个人推荐；空则回落到资料库播放列表里的 Mix / Replay。
 - DEBUG `Try Room Soundtrack…` / `MusicKitSpike.swift` 已删；产品路径是
-  Room Settings。
+  chrome 配乐药丸。
 
 ## 已验证（Window Stream spike, 2026-08-09）
 

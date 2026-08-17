@@ -98,7 +98,7 @@ public final class MosaicAgentServer {
       openRoomTool(),
       updateRoomTool(),
       listSoundtracksTool(),
-      setRoomSoundtrackTool(),
+      setSoundtrackTool(),
       // Workspaces
       createWorkspaceTool(),
       updateWorkspaceTool(),
@@ -164,7 +164,6 @@ public final class MosaicAgentServer {
                 "name": .string(room.name),
                 "pinned": .bool(room.isPinned),
                 "tint": room.tint.map { .string($0.rawValue) } ?? .null,
-                "soundtrack": room.soundtrack.map(soundtrackJSON) ?? .null,
                 "workspaces": .array(
                   room.workspaces.map { workspace in
                     .object([
@@ -190,6 +189,7 @@ public final class MosaicAgentServer {
           ),
         "loaded_room_id": state.roomID.map { .string($0.uuidString) } ?? .null,
         "active_workspace_id": state.activeWorkspaceID.map { .string($0.uuidString) } ?? .null,
+        "soundtrack": state.soundtrack.map(soundtrackJSON) ?? .null,
       ])
     }
   }
@@ -216,8 +216,8 @@ public final class MosaicAgentServer {
             "id": .string(roomID.uuidString),
             "name": .string(state.roomName ?? ""),
             "directory": state.roomDirectory.map(JSONValue.string) ?? .null,
-            "soundtrack": state.soundtrack.map(soundtrackJSON) ?? .null,
           ]),
+          "soundtrack": state.soundtrack.map(soundtrackJSON) ?? .null,
           "active_workspace_id": state.activeWorkspaceID.map { .string($0.uuidString) } ?? .null,
           "viewport": .object([
             "center_x": .number(state.canvas.viewport.center.x),
@@ -521,8 +521,6 @@ public final class MosaicAgentServer {
         "directory": directory.map(JSONValue.string) ?? .null,
         "pinned": .bool(room?.isPinned ?? false),
         "tint": room?.tint.map { .string($0.rawValue) } ?? .null,
-        "soundtrack": (room?.soundtrack ?? (loadedID == roomID ? store.state.soundtrack : nil))
-          .map(soundtrackJSON) ?? .null,
       ])
     }
   }
@@ -532,9 +530,9 @@ public final class MosaicAgentServer {
       name: "mosaic_list_soundtracks",
       description: """
         List recently added albums and playlists from the user's Apple Music \
-        library. Each item is a container the room can play in Music.app \
-        (album or playlist URL). Stations and radio are omitted. Bind with \
-        mosaic_set_room_soundtrack using catalog_id and kind.
+        library. Each item is a container Mosaic can play (album or playlist \
+        URL). Stations and radio are omitted. Bind with mosaic_set_soundtrack \
+        using catalog_id and kind.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
     ) { @MainActor [catalog] _ in
@@ -573,14 +571,14 @@ public final class MosaicAgentServer {
     }
   }
 
-  private func setRoomSoundtrackTool() -> MCPTool {
+  private func setSoundtrackTool() -> MCPTool {
     MCPTool(
-      name: "mosaic_set_room_soundtrack",
+      name: "mosaic_set_soundtrack",
       description: """
-        Bind an Apple Music catalog song, album, or playlist as a room's \
-        soundtrack, or pass an empty catalog_id to clear it. Defaults to the \
-        loaded room. An album or playlist plays in order in Music.app. \
-        Discover ids with mosaic_list_soundtracks.
+        Bind an Apple Music catalog song, album, or playlist as Mosaic's \
+        soundtrack, or pass an empty catalog_id to clear it. Plays across \
+        every room. An album or playlist plays in order. Discover ids with \
+        mosaic_list_soundtracks.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -591,27 +589,10 @@ public final class MosaicAgentServer {
             "What catalog_id names. Defaults to song.",
             values: RoomSoundtrack.Kind.allCases.map(\.rawValue)
           ),
-          "room_id": stringProperty(
-            "Room to bind; defaults to the loaded room. From mosaic_overview."
-          ),
         ],
         required: ["catalog_id"]
       )
     ) { @MainActor [store, catalog] arguments in
-      let loadedID = store.state.roomID
-      let roomID: UUID
-      if arguments["room_id"] != nil {
-        roomID = try parseUUID(arguments["room_id"], field: "room_id")
-        guard store.state.outline.contains(where: { $0.id == roomID }) || loadedID == roomID
-        else {
-          throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
-        }
-      } else if let loadedID {
-        roomID = loadedID
-      } else {
-        throw MCPToolFailure("No room is loaded yet; pass room_id or try again shortly.")
-      }
-
       let rawID = arguments["catalog_id"]?.stringValue ?? ""
       let catalogID = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
       let soundtrack: RoomSoundtrack?
@@ -637,16 +618,11 @@ public final class MosaicAgentServer {
         }
       }
 
-      store.send(.roomSoundtrackSet(roomID: roomID, soundtrack: soundtrack))
-      try await waitFor("room \(roomID.uuidString) soundtrack to match") {
-        let outlined = store.state.outline.first { $0.id == roomID }?.soundtrack == soundtrack
-        if store.state.roomID == roomID {
-          return store.state.soundtrack == soundtrack && outlined
-        }
-        return outlined
+      store.send(.soundtrackSet(soundtrack))
+      try await waitFor("soundtrack to match") {
+        store.state.soundtrack == soundtrack
       }
       return .object([
-        "room_id": .string(roomID.uuidString),
         "soundtrack": soundtrack.map(soundtrackJSON) ?? .null,
       ])
     }
