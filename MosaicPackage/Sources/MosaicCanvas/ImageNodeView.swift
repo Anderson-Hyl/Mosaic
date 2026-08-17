@@ -34,7 +34,7 @@ final class ImageNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   private let padding: CGFloat = 12
@@ -51,7 +51,7 @@ final class ImageNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -203,18 +203,12 @@ final class ImageNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = 1
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
-      case .preview:
-        layer?.borderWidth = 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     titleLabel.textColor = theme.colors.text
     statusLabel.textColor = theme.colors.grayText

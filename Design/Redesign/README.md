@@ -1,0 +1,17 @@
+# Redesign sources
+
+Original Claude Design export (2026-08-17).
+
+| File | What |
+| --- | --- |
+| `Mosaic 设计检视.dc.html` | Token audit and landing order |
+| `Canvas Redesign v2.html` | Interactive canvas mock |
+| `export-src-v2.html` | Editable source of that mock |
+| `uploads/` | Screenshots of the app before the redesign |
+
+Implementation status and the remaining steps:
+
+- [`Documentation/Mosaic · Handoff · UI Redesign.md`](../../Documentation/Mosaic%20%C2%B7%20Handoff%20%C2%B7%20UI%20Redesign.md)
+- [`Design/Mosaic Design Audit.dc.html`](../Mosaic%20Design%20Audit.dc.html) (living board)
+
+Do not treat this folder as the tracker. Tick steps on the audit page after they land.

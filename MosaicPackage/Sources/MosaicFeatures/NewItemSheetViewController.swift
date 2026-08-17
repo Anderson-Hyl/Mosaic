@@ -511,7 +511,7 @@ private final class NewItemSheetCellView: NSView {
     well.addSubview(iconView)
 
     titleLabel.stringValue = item.title
-    titleLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+    titleLabel.font = theme.fontRegular
     titleLabel.alignment = .center
     titleLabel.maximumNumberOfLines = 2
     titleLabel.lineBreakMode = .byWordWrapping
@@ -575,8 +575,6 @@ private final class NewItemSheetCellView: NSView {
     let content: NSColor =
       if !enabled {
         theme.colors.tertiaryText
-      } else if selected {
-        .white
       } else {
         theme.colors.text
       }
@@ -584,15 +582,19 @@ private final class NewItemSheetCellView: NSView {
     titleLabel.textColor = content
 
     withEffectiveAppearance {
-      layer?.cornerRadius = 10
-      layer?.borderWidth = selected ? 1 : 0
-      layer?.borderColor = selected
-        ? theme.colors.accent.withAlphaComponent(0.55).cgColor
-        : nil
-      layer?.backgroundColor = selected
-        ? theme.colors.accent.withAlphaComponent(isPressed ? 0.34 : 0.24).cgColor
-        : NSColor.clear.cgColor
-      well.layer?.cornerRadius = 12
+      layer?.cornerRadius = theme.cornerRadiusMedium
+      if let layer {
+        theme.paintSelection(
+          on: layer,
+          isSelected: selected,
+          isHovered: isHovered && enabled && !selected,
+          isPressed: isPressed && enabled && !selected,
+          plate: .clear,
+          idleBorder: .clear,
+          idleBorderWidth: 0
+        )
+      }
+      well.layer?.cornerRadius = theme.cornerRadiusMedium
       well.layer?.borderWidth = 1
       well.layer?.borderColor = theme.colors.sheetHairline.cgColor
       let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

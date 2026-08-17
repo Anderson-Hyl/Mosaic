@@ -1,0 +1,81 @@
+import AppKit
+import Testing
+
+@testable import MosaicComponents
+
+@MainActor
+@Suite
+struct MosaicThemeScaleTests {
+  @Test func radiusScaleIsFourSteps() {
+    let theme = MosaicTheme.standard
+    #expect(theme.cornerRadiusNested == 4)
+    #expect(theme.cornerRadiusSmall == 6)
+    #expect(theme.cornerRadiusMedium == 10)
+    #expect(theme.cornerRadiusLarge == 14)
+  }
+
+  @Test func typeScaleDropsTenPoint() {
+    let theme = MosaicTheme.standard
+    #expect(theme.fontSizeCaption == 11)
+    #expect(theme.fontSizeBody == 12)
+    #expect(theme.fontSizeHeadline == 13)
+    #expect(theme.fontSizeTitle == 16)
+    #expect(theme.fontSizeDisplay == 22)
+    #expect(theme.fontSizeLock == 28)
+    #expect(theme.fontCaption.pointSize == 11)
+    #expect(theme.fontTitle.pointSize == 16)
+    #expect(theme.fontMonoCaption.pointSize == 11)
+  }
+
+  @Test func washScaleIsFiveSteps() {
+    let theme = MosaicTheme.standard
+    #expect(theme.alphaSubtle == 0.06)
+    #expect(theme.alphaHover == 0.12)
+    #expect(theme.alphaPressed == 0.18)
+    #expect(theme.alphaSelected == 0.24)
+    #expect(theme.alphaStroke == 0.34)
+  }
+}
+
+@MainActor
+@Suite
+struct MosaicPaletteTests {
+  @Test func successHexMatchesTheAuditSteps() {
+    #expect(MosaicPalette.successDark == 0x6F_BF8A)
+    #expect(MosaicPalette.successLight == 0x2E_7D4F)
+  }
+
+  @Test(arguments: [
+    (NSAppearance.Name.darkAqua, MosaicPalette.successDark),
+    (NSAppearance.Name.aqua, MosaicPalette.successLight),
+  ])
+  func successTokenResolvesToThePaletteStep(
+    appearanceName: NSAppearance.Name,
+    hex: UInt32
+  ) {
+    let appearance = NSAppearance(named: appearanceName)!
+    appearance.performAsCurrentDrawingAppearance {
+      let painted = MosaicTheme.standard.colors.success.usingColorSpace(.sRGB)
+      let expected = MosaicPalette.color(hex).usingColorSpace(.sRGB)
+      #expect(painted?.redComponent == expected?.redComponent)
+      #expect(painted?.greenComponent == expected?.greenComponent)
+      #expect(painted?.blueComponent == expected?.blueComponent)
+    }
+  }
+
+  @Test func successIsNotSystemGreen() {
+    NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+      let success = MosaicTheme.standard.colors.success.usingColorSpace(.sRGB)
+      let system = NSColor.systemGreen.usingColorSpace(.sRGB)
+      #expect(success?.redComponent != system?.redComponent)
+    }
+  }
+
+  @Test func dangerIsNotSystemRed() {
+    NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+      let danger = MosaicTheme.standard.colors.danger.usingColorSpace(.sRGB)
+      let system = NSColor.systemRed.usingColorSpace(.sRGB)
+      #expect(danger?.redComponent != system?.redComponent)
+    }
+  }
+}

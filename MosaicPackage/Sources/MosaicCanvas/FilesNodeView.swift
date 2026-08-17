@@ -42,7 +42,7 @@ final class FilesNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   private let rootLabel = NSTextField(labelWithString: "")
@@ -83,7 +83,7 @@ final class FilesNodeView: NSView {
     self.sessions = sessions
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -92,7 +92,7 @@ final class FilesNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(shortcutBadge)
@@ -144,7 +144,7 @@ final class FilesNodeView: NSView {
     outlineScroll.translatesAutoresizingMaskIntoConstraints = false
     addSubview(outlineScroll)
 
-    treeCap.font = .systemFont(ofSize: 10, weight: .regular)
+    treeCap.font = theme.fontCaption
     treeCap.translatesAutoresizingMaskIntoConstraints = false
     addSubview(treeCap)
 
@@ -469,20 +469,12 @@ final class FilesNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-      case .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
       divider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
       headerDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
     }

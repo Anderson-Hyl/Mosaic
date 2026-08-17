@@ -234,7 +234,7 @@ private final class ChromePillView: NSView {
   private func refresh() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = 13
+      layer?.cornerRadius = theme.cornerRadiusLarge
       layer?.shadowColor = NSColor.black.cgColor
       layer?.shadowOpacity = 0.22
       layer?.shadowRadius = 10

@@ -57,13 +57,13 @@ public final class MosaicLockOverlay: NSView {
     iconView.translatesAutoresizingMaskIntoConstraints = false
     plate.addSubview(iconView)
 
-    prompt.font = .systemFont(ofSize: 28, weight: .semibold)
+    prompt.font = theme.fontLock
     prompt.textColor = .white
     prompt.alignment = .center
     prompt.translatesAutoresizingMaskIntoConstraints = false
     plate.addSubview(prompt)
 
-    hint.font = .systemFont(ofSize: 13, weight: .regular)
+    hint.font = theme.fontMenu
     hint.textColor = NSColor.white.withAlphaComponent(0.72)
     hint.alignment = .center
     hint.translatesAutoresizingMaskIntoConstraints = false

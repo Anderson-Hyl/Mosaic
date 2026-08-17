@@ -47,7 +47,7 @@ final class WindowStreamNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   /// The captured window.
@@ -89,7 +89,7 @@ final class WindowStreamNodeView: NSView {
     self.sessions = sessions
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     buildChrome()
@@ -119,7 +119,7 @@ final class WindowStreamNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     addSubview(shortcutBadge)
@@ -156,7 +156,7 @@ final class WindowStreamNodeView: NSView {
     placeholderStack.addArrangedSubview(placeholderButton)
     addSubview(placeholderStack)
 
-    statusLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+    statusLabel.font = theme.fontMono
     statusLabel.lineBreakMode = .byTruncatingTail
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(statusLabel)
@@ -560,23 +560,12 @@ final class WindowStreamNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      // Selection is the accent at full strength on every tier — the same rule
-      // the other tile kinds follow.
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-      case .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
-      // A dark plate behind the picture, so a letterboxed window does not sit
-      // on the tile's own surface with two different greys meeting mid-frame.
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
       previewHost.layer?.backgroundColor = theme.colors.controlTrack.cgColor
     }
     titleLabel.textColor = theme.colors.text
@@ -618,7 +607,7 @@ private final class WindowStreamPreviewView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = true
-    layer?.cornerRadius = 6
+    layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     // Letterbox rather than crop or stretch: a window's shape is not the
     // tile's, and showing part of it or a distorted one would both be worse
     // than bars.

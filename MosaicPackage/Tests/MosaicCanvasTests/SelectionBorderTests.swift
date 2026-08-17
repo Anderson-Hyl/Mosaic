@@ -5,9 +5,8 @@ import Testing
 
 @testable import MosaicCanvas
 
-/// A selected tile must read as selected — a full-strength accent border — at
-/// every render tier and for every tile kind. The placeholder kinds (web,
-/// agent, placeholder) once ignored selection entirely, and thumbnails did too.
+/// Selected = 2px accent + 12% plate wash. Live/focused uses the same plate
+/// chrome so typing into a tile is not the same drawing as merely selecting it.
 @MainActor
 @Suite(.serialized)
 struct SelectionBorderTests {
@@ -22,6 +21,7 @@ struct SelectionBorderTests {
     for tier in [NodeRenderTier.thumbnail, .preview] {
       view.apply(node: node, tier: tier, theme: .standard, isSelected: false)
       let unselectedColor = view.layer?.borderColor
+      let unselectedFill = view.layer?.backgroundColor
       #expect(view.layer?.borderWidth == 1)
 
       view.apply(node: node, tier: tier, theme: .standard, isSelected: true)
@@ -30,7 +30,20 @@ struct SelectionBorderTests {
         view.layer?.borderColor != unselectedColor,
         "the selected border is the accent, not the resting border, in \(tier)"
       )
+      #expect(
+        view.layer?.backgroundColor != unselectedFill,
+        "selected tiles carry the 12% plate wash in \(tier)"
+      )
     }
+  }
+
+  @Test func liveFocusUsesSelectedChromeEvenWhenUnselected() {
+    let view = NoteNodeView(node: node, tier: .preview, theme: .standard)
+    view.apply(node: node, tier: .preview, theme: .standard, isSelected: false)
+    #expect(view.layer?.borderWidth == 1)
+
+    view.apply(node: node, tier: .live, theme: .standard, isSelected: false)
+    #expect(view.layer?.borderWidth == 2)
   }
 
   @Test func placeholderSelectionShowsTheAccent() {

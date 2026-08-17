@@ -27,7 +27,7 @@ final class TextNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 8
+    layer?.cornerRadius = theme.cornerRadiusSmall
     layer?.masksToBounds = true
 
     bodyLabel.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
@@ -172,11 +172,12 @@ final class TextNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      let selected = isSelected || tier == .live
-      layer?.borderWidth = selected ? 2 : 1
-      layer?.borderColor =
-        (selected ? theme.colors.accent : theme.colors.border).cgColor
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     let empty = storedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     bodyLabel.textColor = empty ? theme.colors.tertiaryText : theme.colors.text

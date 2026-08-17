@@ -46,7 +46,7 @@ final class StickyNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
   private let shortcutBadge = NSTextField(labelWithString: "")
 
@@ -62,7 +62,7 @@ final class StickyNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -80,7 +80,7 @@ final class StickyNodeView: NSView {
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     swatchRow.translatesAutoresizingMaskIntoConstraints = false
     addSubview(copyButton)
@@ -351,19 +351,15 @@ final class StickyNodeView: NSView {
   private func applyColors() {
     let ink = Self.nsColor(StickyColor.ink)
     let fadedInk = Self.nsColor(StickyColor.ink, alpha: 0.65)
-    layer?.backgroundColor = Self.nsColor(color.fill).cgColor
     withEffectiveAppearance {
-      // Selection stays on the theme accent so a selected sticky reads like
-      // every other selected tile; at rest the border is the color's own edge.
-      switch tier {
-      case .thumbnail, .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          isSelected ? theme.colors.accent.cgColor : Self.nsColor(color.edge).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected,
+        plate: Self.nsColor(color.fill),
+        idleBorder: Self.nsColor(color.edge)
+      )
     }
     titleLabel.textColor = ink
     bodyLabel.textColor = ink

@@ -1,0 +1,213 @@
+# Handoff · UI redesign (token audit → canvas)
+
+> **Session 2026-08-17.** Claude Design inspected the live UI against
+> `MosaicTheme` / `MosaicPalette`. The diagnosis and the canvas mock live in
+> `Design/Redesign/`. Implementation is stepwise on `ui-design`.
+
+**Branch:** `ui-design`
+
+Read when resuming: `Agents.md` → this file →
+[`Design/Redesign/Mosaic 设计检视.dc.html`](../Design/Redesign/Mosaic%20设计检视.dc.html) →
+[`Design/Mosaic Design Audit.dc.html`](../Design/Mosaic%20Design%20Audit.dc.html) →
+(for step 4) [`Design/Redesign/Canvas Redesign v2.html`](../Design/Redesign/Canvas%20Redesign%20v2.html).
+
+The Telegram visual baseline is still
+[`Mosaic · Telegram Component Reference.md`](./Mosaic%20%C2%B7%20Telegram%20Component%20Reference.md).
+
+---
+
+## Thesis
+
+The token system is good. Implementation drifted: selected-ness has five
+spellings, live vs selected look the same, workspace title bands ignore the
+accent luminance clamp, and radii / type / alpha leaked into magic numbers.
+
+Do **not** invent a second palette. Expand `MosaicTheme` and walk every
+surface onto it.
+
+---
+
+## Source materials
+
+| File | Role |
+| --- | --- |
+| `Design/Redesign/Mosaic 设计检视.dc.html` | Original audit (token baseline, 14 findings, proposal, landing order) |
+| `Design/Redesign/Canvas Redesign v2.html` | Interactive canvas mock (chip header, selection matrix, chrome) |
+| `Design/Redesign/export-src-v2.html` | Editable source of that mock |
+| `Design/Redesign/uploads/` | 2026-08-17 screenshots of the pre-redesign app |
+| `Design/Mosaic Design Audit.dc.html` | Repo-owned tracker: citations re-checked on `ui-design`, step status |
+| `Design/Audit/` | Screenshots used by the tracker page |
+
+`Design/Mosaic Design Audit.dc.html` is the living status board. Update the
+landing-order row when a step lands.
+
+---
+
+## Settled tokens (do not reopen)
+
+Slate hue 215°, anchor `slate800` `#29303A`. Accent is the same hue at full
+saturation (`accent500` `#2D74CC` is the brand tint). Danger and success are
+the only hues that leave 215°.
+
+| Scale | Values | Notes |
+| --- | --- | --- |
+| Radius | 4 nested / 6 small / 10 medium / 14 large | Nested rule: outer = inner + gap (workspace 14 = tile 10 + 4) |
+| Type | 11 / 12 / 13 / 16 / 22 / 28 | 10pt abolished. 28 is lock overlay only |
+| Alpha | 6 / 12 / 18 / 24 / 34 % | Area / hover / pressed / selected wash / stroke |
+| Success | dark `#6FBF8A` / light `#2E7D4F` | Saturation matched to danger |
+
+Code: `MosaicTheme` stored fields (`cornerRadius*`, `fontSize*`, `alpha*`) and
+`MosaicPalette.successDark` / `successLight`. Interaction fills:
+
+- `hoverFill` = accent @ 12%
+- `pressedFill` = accent @ 18%
+- `accentMuted` = accent @ 24%
+
+Same alphas in dark and light. Accent *colour* still goes through
+`MosaicPalette.accent` (brightness clamp).
+
+---
+
+## Landing order
+
+| Step | Status | What |
+| --- | --- | --- |
+| 0 | **Done** | Audit tracker page in `Design/` |
+| 1 | **Done** | `systemRed` → `colors.danger`; add success; Git additions use it |
+| 2 | **Done** | Radius / type / alpha scales in `MosaicTheme`; replace naked numbers |
+| 3 | **Done** | One selection grammar on tile, sheet, minimap, sidebar; split selected vs focused |
+| 4 | Next | Workspace title band → colour chip (mock in Canvas Redesign v2; A/B allowed) |
+| 5 | Open | `MosaicTextField` height 33 → 28; floating chrome (toast / sheet / pills) share radius, hairline, shadow tokens |
+| 6 | Last | Merge four icon-button implementations into one `MosaicGlyphButton` (18 / 22 / 28) |
+
+One class of token per step. Do not start step 6 before 3 is stable.
+
+---
+
+## Done — do not re-do
+
+### Step 1 · Semantic colour
+
+- `MosaicPalette.successDark` / `successLight`
+- `MosaicColorTokens.success` / `successMuted` / `successPressed` (washes 18 / 24, same as danger)
+- 12 tile close buttons: `hoverTint: MosaicTheme.standard.colors.danger`
+- `GitDiffRenderer.attributedDiff`: additions use success, not `systemGreen`
+
+Tests: `MosaicPaletteTests`, `GitTileViewTests.attributedDiffUsesSuccessAndDangerTokens`.
+
+### Step 2 · Three scales in the theme
+
+Naked **10pt / 12.5 / 15** and corner radii **5 / 8 / 12 / 13 / 14** are gone
+from `MosaicPackage/Sources`. Call sites use `theme.cornerRadius*`,
+`theme.fontSize*` / `theme.font*`, `theme.alpha*`.
+
+Notable mappings:
+
+- Tile plates → `cornerRadiusMedium` (10)
+- Sheet / chrome pills / workspace plate / marquee → `cornerRadiusLarge` (14)
+- Text field / checkbox / title-bar glyph → `cornerRadiusSmall` / `Nested`
+- Shortcut badges and git captions → 11 (`fontMonoCaptionMedium` / `fontCaption`)
+- Sheet title → `fontTitle` (16); launch title → `fontDisplay` (22); lock → `fontLock` (28)
+
+Tests: `MosaicThemeScaleTests` in `MosaicPaletteTests.swift`.
+
+`MosaicTheme(tint:)` grew defaulted fields. Incremental SPM links can still
+see the old init in stale `.o` files; touch the caller or rebuild the module.
+
+### Step 3 · Selection grammar
+
+One syntax on every surface:
+
+```
+hover 12% → pressed 18% → selected = 2px accent + 24% wash → focus = selected + outer halo
+drop target = 18% + dashed 2px
+```
+
+- `MosaicSelectionChrome` + `MosaicTheme.selectionChrome` / `paintSelection` / `paintFocusHalo`
+- Tiles: `TileSelectionChrome` from `applyColors()`. Selected = 2px + 12% plate wash (`alphaHover`; canvas mock is 10%). `.live` is focused: same plate chrome. Compact rows (sheet / sidebar) keep the 24% selected wash. The outer focus halo is a follow-up on the host, not the tile plate.
+- New-item sheet cells and sidebar rows: 2px + 24% wash. Selected label ink stays `colors.text` (no more white-on-solid-accent)
+- Minimap: idle workspace = 6% + 1px @ 34%; active workspace = selected chrome. Selected tiles are accent marks
+- Workspace drop target: 18% + dashed 2px. Title band unchanged
+
+Tests: `MosaicSelectionChromeTests`, `SelectionBorderTests`.
+
+---
+
+## Next — step 4 (workspace chip)
+
+Mock: `Design/Redesign/export-src-v2.html` (`wsChip`, `chipText` for black/white
+on the user colour). User colour becomes a chip on a neutral header; selected
+workspace uses the step-3 grammar. Text no longer sits on an unclamped fill.
+
+`InfiniteCanvasNSView` title band (~2641–2697) and the minimap sliver.
+
+Do not fold soundtrack or user-bound surfaces into this track. A/B against
+the current solid band is allowed.
+
+---
+
+## Later steps (sketch only)
+
+### Step 5 · Controls and floating chrome
+
+`MosaicTextField` is still 33pt tall (`controlHeight` is 28). Toast / sheet /
+zoom pill / room pill should read as one family: radius 10 or 14, hairline,
+shadow S / M / L (proposed `0.22/10`, `0.28/14`, `0.50/40`). Shadow tokens are
+not in the theme yet.
+
+### Step 6 · Glyph button
+
+`TileTitleBarButton`, `MosaicIconButton`, the 28pt control in
+`CanvasWorkspaceNSView`, `CanvasRoomButton`. Sizes 18 / 22 / 28, hover from
+`alphaHover`. Last because it is a rewrite.
+
+---
+
+## How to look at what shipped
+
+```sh
+# Contract tests for steps 1–3
+swift test --package-path MosaicPackage \
+  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests'
+
+# App
+xcodegen generate
+xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Debug \
+  -derivedDataPath .build/DerivedData build
+open .build/DerivedData/Build/Products/Debug/Mosaic.app
+# or Scripts/run (watch loop) / Scripts/launch (already built)
+```
+
+Visual smoke (steps 1–3):
+
+1. Hover a tile close button — Mosaic danger `#F26D6A`, not system red.
+2. Git tile on a dirty repo — additions `#6FBF8A`, deletions danger.
+3. Shortcut badges read as 11pt, not 10.
+4. New-item sheet / room pill corners are 14; field corners are 6.
+5. Hover wash is quieter than the old 22% fill.
+6. System appearance Light: success and danger deepen (`#2E7D4F` / `#C83A34`).
+7. Click a tile — 2px accent + quiet wash. Double-click / focus it — same
+   chrome plus a 3px halo. A selected-but-not-live neighbour has no halo.
+8. ⌘N sheet highlight and sidebar row use 2px + 24% wash, not a solid fill.
+9. Drag a tile onto a workspace — dashed 2px drop ring, not a solid stroke.
+
+---
+
+## Do not
+
+- Do not add a second palette or a “redesign theme” beside `MosaicTheme`.
+- Do not treat `NSColor.systemRed` / `systemGreen` as semantic colour again.
+- Do not reintroduce 10pt or radius 5 / 8 / 12 / 13.
+- Do not fold soundtrack or user-bound surfaces into this track.
+- Do not “fix” `TileTitleBarTests.everyTitleBarControlDrawsInTheSameBox` as
+  part of redesign — it looks at `canvas.subviews` while hosts live on
+  `cameraHostContainer`. Separate bug.
+
+---
+
+## Suggested next session
+
+1. Confirm the step-3 smoke list against the running Debug app.
+2. Decide whether step 4 (workspace chip) is an A/B or a straight replace.
+3. Implement the chip + walk selected workspace onto the step-3 grammar.
+4. Tick the step-4 row in `Design/Mosaic Design Audit.dc.html`.

@@ -34,7 +34,7 @@ final class ParticleNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   private let padding: CGFloat = 12
@@ -51,7 +51,7 @@ final class ParticleNodeView: NSView {
     self.particleView = ParticleHostView(seed: WeatherSeed.stable(for: node.id))
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -62,12 +62,12 @@ final class ParticleNodeView: NSView {
 
     particleView.translatesAutoresizingMaskIntoConstraints = false
     particleView.wantsLayer = true
-    particleView.layer?.cornerRadius = 6
+    particleView.layer?.cornerRadius = theme.cornerRadiusSmall
     particleView.layer?.masksToBounds = true
     addSubview(particleView)
 
     intensityPlate.wantsLayer = true
-    intensityPlate.layer?.cornerRadius = 8
+    intensityPlate.layer?.cornerRadius = theme.cornerRadiusSmall
     intensityPlate.appearance = NSAppearance(named: .darkAqua)
     intensityPlate.translatesAutoresizingMaskIntoConstraints = false
     addSubview(intensityPlate)
@@ -271,18 +271,12 @@ final class ParticleNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = 1
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
-      case .preview:
-        layer?.borderWidth = 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     titleLabel.textColor = theme.colors.text
     var pickerTheme = theme
@@ -303,7 +297,7 @@ final class RainStormToggle: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 6
+    layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     appearance = NSAppearance(named: .darkAqua)
 
     iconView.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Thunderstorm")

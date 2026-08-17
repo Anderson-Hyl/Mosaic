@@ -91,7 +91,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     nowPlayingLabel.font = .systemFont(ofSize: 12, weight: .medium)
     nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    heroArtwork.cornerRadius = 8
+    heroArtwork.cornerRadius = theme.cornerRadiusSmall
     heroArtwork.translatesAutoresizingMaskIntoConstraints = false
     heroArtwork.onPlay = { [weak self] in
       guard let self, let bound else { return }
@@ -99,7 +99,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       self.onBind(bound)
     }
 
-    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+    titleLabel.font = theme.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 

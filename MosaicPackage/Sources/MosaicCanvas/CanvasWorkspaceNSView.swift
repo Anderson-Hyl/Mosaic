@@ -170,7 +170,8 @@ public final class CanvasWorkspaceNSView: NSView {
           width: self.canvasView.bounds.width,
           height: self.canvasView.bounds.height
         ),
-        theme: self.theme
+        theme: self.theme,
+        activeWorkspaceID: self.canvasView.activeWorkspaceID
       )
     }
 
@@ -309,7 +310,7 @@ final class CanvasIconButton: NSView {
   private func refresh() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = 14
+      layer?.cornerRadius = theme.cornerRadiusLarge
       layer?.shadowColor = NSColor.black.cgColor
       layer?.shadowOpacity = isEnabled ? 0.22 : 0.1
       layer?.shadowRadius = 10
@@ -436,7 +437,7 @@ private final class CanvasRoomButton: NSView {
   private func refresh() {
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = 14
+      layer?.cornerRadius = theme.cornerRadiusLarge
       layer?.shadowColor = NSColor.black.cgColor
       layer?.shadowOpacity = 0.22
       layer?.shadowRadius = 10

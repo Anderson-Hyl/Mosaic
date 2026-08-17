@@ -36,11 +36,14 @@ public enum MosaicPalette {
   public static let accent600: UInt32 = 0x23_5A9E
   public static let accent700: UInt32 = 0x18_3F70
 
-  /// Destructive role — the one token that leaves the slate hue. Lifted on dark
-  /// so it clears the plate (4.5:1 on `slate800`), deepened on light so it
-  /// clears white (5.1:1).
+  /// Destructive role. Lifted on dark so it clears the plate (4.5:1 on
+  /// `slate800`), deepened on light so it clears white (5.1:1).
   public static let dangerDark: UInt32 = 0xF2_6D6A
   public static let dangerLight: UInt32 = 0xC8_3A34
+
+  /// Success role, saturation matched to danger. Dark on plate, deep on white.
+  public static let successDark: UInt32 = 0x6F_BF8A
+  public static let successLight: UInt32 = 0x2E_7D4F
 
   public static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
     NSColor(

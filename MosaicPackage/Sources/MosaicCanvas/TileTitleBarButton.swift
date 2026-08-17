@@ -35,7 +35,7 @@ final class TileTitleBarButton: NSView {
     self.currentAccessibilityLabel = accessibilityLabel
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 4
+    layer?.cornerRadius = MosaicTheme.standard.cornerRadiusNested
 
     // Every glyph fills the same square, so a row of these reads as one set:
     // `xmark` is 14×13 at the same point size the gear is 16×16, and letting
@@ -105,8 +105,11 @@ final class TileTitleBarButton: NSView {
     let hovered = isHovered || isPressed
     imageView.contentTintColor = hovered ? (hoverTint ?? tint) : tint
     let backgroundTint = hoverTint ?? tint
+    let wash = MosaicTheme.standard
     layer?.backgroundColor =
-      hovered ? backgroundTint.withAlphaComponent(isPressed ? 0.22 : 0.14).cgColor : NSColor.clear.cgColor
+      hovered
+      ? backgroundTint.withAlphaComponent(isPressed ? wash.alphaPressed : wash.alphaHover).cgColor
+      : NSColor.clear.cgColor
   }
 
   override func mouseEntered(with event: NSEvent) {

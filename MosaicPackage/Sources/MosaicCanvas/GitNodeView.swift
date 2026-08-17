@@ -41,7 +41,7 @@ final class GitNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
   private let refreshButton = TileTitleBarButton(
     systemImage: "arrow.clockwise",
@@ -81,7 +81,7 @@ final class GitNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -90,7 +90,7 @@ final class GitNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(shortcutBadge)
@@ -115,7 +115,7 @@ final class GitNodeView: NSView {
     countsLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(countsLabel)
 
-    trackingLabel.font = .systemFont(ofSize: 10, weight: .regular)
+    trackingLabel.font = theme.fontCaption
     trackingLabel.lineBreakMode = .byTruncatingMiddle
     trackingLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(trackingLabel)
@@ -705,7 +705,6 @@ final class GitNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
       divider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
       headerDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
 
@@ -728,17 +727,12 @@ final class GitNodeView: NSView {
         countsLabel.textColor = theme.colors.accent
       }
 
-      switch tier {
-      case .thumbnail:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .preview:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .live:
-        layer?.borderColor = theme.colors.accent.cgColor
-        layer?.borderWidth = 2
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     refreshButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
@@ -881,7 +875,7 @@ private final class GitRowView: NSTableCellView {
     case .leaf:
       detailLabel.isHidden = false
       detailLabel.stringValue = node.detail
-      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.font = theme.fontMonoMedium
       detailLabel.textColor = theme.colors.accent
       nameLabel.stringValue = node.title
       nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
@@ -889,7 +883,7 @@ private final class GitRowView: NSTableCellView {
     case .commit:
       detailLabel.isHidden = false
       detailLabel.stringValue = String(node.detail.prefix(8))
-      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.font = theme.fontMonoMedium
       detailLabel.textColor = theme.colors.accent
       nameLabel.stringValue = node.title
       nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
@@ -926,9 +920,9 @@ enum GitDiffRenderer {
 
   static func attributedDiff(_ diff: String, theme: MosaicTheme) -> NSAttributedString {
     let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-    let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    let numberFont = theme.fontMonoCaption
     let result = NSMutableAttributedString()
-    let additionFill = NSColor.systemGreen.withAlphaComponent(0.12)
+    let additionFill = theme.colors.successMuted
     let deletionFill = theme.colors.dangerMuted
     for line in GitInspect.parseDiff(diff) {
       if line.kind == .header { continue }
@@ -942,7 +936,7 @@ enum GitDiffRenderer {
         fill = nil
       case .addition:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = NSColor.systemGreen
+        color = theme.colors.success
         fill = additionFill
       case .deletion:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "

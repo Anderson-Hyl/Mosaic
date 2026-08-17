@@ -55,6 +55,16 @@ When working on **user-bound surfaces** (web URL / window bind at create,
 Do not fold soundtrack into `createBoundSurface`. Binding a page or
 window is a separate line from the app's song.
 
+When working on **UI redesign**, design tokens, selection language, workspace
+chrome, or `MosaicTheme` scales, also read:
+
+14. `Documentation/Mosaic · Handoff · UI Redesign.md`
+15. `Design/Redesign/Mosaic 设计检视.dc.html` (original audit)
+16. `Design/Mosaic Design Audit.dc.html` (living step board)
+
+Do not invent a second palette. Expand `MosaicTheme` and walk surfaces onto
+it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13.
+
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window
 capture ships in the app, true window reparenting is not available on public

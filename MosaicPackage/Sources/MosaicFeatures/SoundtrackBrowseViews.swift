@@ -241,7 +241,7 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
     setAccessibilityRole(.button)
     setAccessibilityIdentifier(MosaicSheetViewController.pickAccessibilityIdentifier)
 
-    artworkPoster.cornerRadius = 8
+    artworkPoster.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     artworkPoster.translatesAutoresizingMaskIntoConstraints = false
 
     titleField.lineBreakMode = .byTruncatingTail

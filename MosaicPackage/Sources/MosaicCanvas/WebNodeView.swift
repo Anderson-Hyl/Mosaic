@@ -46,7 +46,7 @@ final class WebNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   private let backButton = TileTitleBarButton(
@@ -96,7 +96,7 @@ final class WebNodeView: NSView {
     self.sessions = sessions
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     buildChrome()
@@ -125,7 +125,7 @@ final class WebNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     addSubview(shortcutBadge)
@@ -144,7 +144,7 @@ final class WebNodeView: NSView {
 
     addressBar.translatesAutoresizingMaskIntoConstraints = false
     addressBar.wantsLayer = true
-    addressBar.layer?.cornerRadius = 6
+    addressBar.layer?.cornerRadius = theme.cornerRadiusSmall
     addressBar.layer?.masksToBounds = true
     addSubview(addressBar)
 
@@ -179,7 +179,7 @@ final class WebNodeView: NSView {
 
     pageHost.translatesAutoresizingMaskIntoConstraints = false
     pageHost.wantsLayer = true
-    pageHost.layer?.cornerRadius = 6
+    pageHost.layer?.cornerRadius = theme.cornerRadiusSmall
     pageHost.layer?.masksToBounds = true
     addSubview(pageHost)
 
@@ -443,7 +443,7 @@ final class WebNodeView: NSView {
     webView.translatesAutoresizingMaskIntoConstraints = true
     webView.autoresizingMask = [.width, .height]
     webView.frame = pageHost.bounds
-    webView.layer?.cornerRadius = 6
+    webView.layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     webView.layer?.masksToBounds = true
     pageHost.addSubview(webView, positioned: .below, relativeTo: placeholderStack)
     attachedPage = webView
@@ -647,19 +647,12 @@ final class WebNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-      case .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
       pageHost.layer?.backgroundColor = theme.colors.controlTrack.cgColor
       addressBar.layer?.backgroundColor = theme.colors.controlTrack.cgColor
     }

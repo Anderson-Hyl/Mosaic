@@ -125,11 +125,11 @@ open class MosaicSheetViewController: NSViewController {
     root.addSubview(panel)
 
     titleLabel.stringValue = sheetTitle
-    titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+    titleLabel.font = theme.fontTitle
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
     subtitleLabel.stringValue = sheetSubtitle ?? ""
-    subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    subtitleLabel.font = theme.fontRegular
     subtitleLabel.isHidden = sheetSubtitle == nil
     subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -370,7 +370,7 @@ open class MosaicSheetViewController: NSViewController {
     guard isViewLoaded else { return }
     view.withEffectiveAppearance {
       backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
-      panel.layer?.cornerRadius = 12
+      panel.layer?.cornerRadius = theme.cornerRadiusLarge
       panel.layer?.backgroundColor = theme.colors.sheetBackground.cgColor
       panel.layer?.borderWidth = 1
       panel.layer?.borderColor = theme.colors.sheetHairline.cgColor
@@ -379,7 +379,7 @@ open class MosaicSheetViewController: NSViewController {
       panel.layer?.shadowRadius = 40
       panel.layer?.shadowOffset = CGSize(width: 0, height: -12)
       footerBar.layer?.backgroundColor = theme.colors.sheetFooterFill.cgColor
-      footerBar.layer?.cornerRadius = 12
+      footerBar.layer?.cornerRadius = theme.cornerRadiusLarge
       footerBar.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
     }
     titleLabel.textColor = theme.colors.text

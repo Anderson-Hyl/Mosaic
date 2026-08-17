@@ -67,6 +67,7 @@ public final class InfiniteCanvasNSView: NSView {
     didSet {
       guard activeWorkspaceID != oldValue else { return }
       redrawRegions()
+      onSceneUpdated?(currentSnapshot)
     }
   }
 
@@ -1050,8 +1051,8 @@ public final class InfiniteCanvasNSView: NSView {
     marqueeLayer.frame = bounds
     marqueeLayer.path = CGPath(
       roundedRect: transform.viewRect(for: rect),
-      cornerWidth: 12,
-      cornerHeight: 12,
+      cornerWidth: theme.cornerRadiusLarge,
+      cornerHeight: theme.cornerRadiusLarge,
       transform: nil
     )
     marqueeLayer.isHidden = false
@@ -2646,9 +2647,9 @@ public final class InfiniteCanvasNSView: NSView {
           blue: region.accent.rgba.blue,
           alpha: 1
         )
-        let fill = accent.withAlphaComponent(0.06).cgColor
-        let stroke = accent.withAlphaComponent(0.34).cgColor
-        let dropFill = accent.withAlphaComponent(0.18).cgColor
+        let fill = accent.withAlphaComponent(theme.alphaSubtle).cgColor
+        let stroke = accent.withAlphaComponent(theme.alphaStroke).cgColor
+        let dropFill = accent.withAlphaComponent(theme.alphaPressed).cgColor
         let dropStroke = accent.cgColor
         // Name and controls sit on the filled title strip, so they read in
         // white against the saturated band, whatever the appearance.
@@ -2660,8 +2661,8 @@ public final class InfiniteCanvasNSView: NSView {
         plate.frame = bounds
         plate.path = CGPath(
           roundedRect: rect,
-          cornerWidth: 12,
-          cornerHeight: 12,
+          cornerWidth: theme.cornerRadiusLarge,
+          cornerHeight: theme.cornerRadiusLarge,
           transform: nil
         )
         // A tile dragged over the region lights it up, so the drop is not a
@@ -2679,7 +2680,8 @@ public final class InfiniteCanvasNSView: NSView {
           plate.fillColor = isDropTarget ? dropFill : fill
         }
         plate.strokeColor = isDropTarget ? dropStroke : stroke
-        plate.lineWidth = isDropTarget ? 2 : 1
+        plate.lineWidth = isDropTarget ? MosaicSelectionChrome.selectedBorderWidth : 1
+        plate.lineDashPattern = isDropTarget ? [6, 4] : nil
         plate.contentsScale = scale
 
         // The title strip is a solid band of the accent — Campus's colored
@@ -2692,7 +2694,7 @@ public final class InfiniteCanvasNSView: NSView {
         )
         band.path = topRoundedRectPath(
           in: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: bandHeight),
-          cornerRadius: 12
+          cornerRadius: theme.cornerRadiusLarge
         )
         band.fillColor = accent.withAlphaComponent(isDropTarget || isSelected ? 1 : 0.85).cgColor
         band.contentsScale = scale
@@ -2808,7 +2810,12 @@ public final class InfiniteCanvasNSView: NSView {
   private func buttonChip(rect: CGRect, tint: CGColor, scale: CGFloat) -> CAShapeLayer {
     let chip = CAShapeLayer()
     chip.frame = bounds
-    chip.path = CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil)
+    chip.path = CGPath(
+      roundedRect: rect,
+      cornerWidth: theme.cornerRadiusNested,
+      cornerHeight: theme.cornerRadiusNested,
+      transform: nil
+    )
     chip.fillColor = tint.copy(alpha: 0.12)
     chip.contentsScale = scale
     return chip

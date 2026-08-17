@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+<template id="__bundler_thumbnail" data-bg-color="#15191F">
+  <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+    <rect x="14" y="30" width="26" height="20" rx="4" fill="#1E242B" stroke="#38404D"/>
+    <rect x="14" y="58" width="22" height="16" rx="4" fill="#1E242B" stroke="#38404D"/>
+    <rect x="48" y="26" width="58" height="52" rx="8" fill="none" stroke="#2D74CC" stroke-width="2"/>
+    <rect x="54" y="34" width="22" height="10" rx="3" fill="#2D74CC"/>
+    <rect x="54" y="50" width="21" height="22" rx="4" fill="#1E242B" stroke="#38404D"/>
+    <rect x="80" y="50" width="21" height="22" rx="4" fill="#1E242B" stroke="#38404D"/>
+    <rect x="14" y="86" width="92" height="8" rx="4" fill="#29303A"/>
+  </svg>
+</template>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+html,body{margin:0;overflow:hidden}
+body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',Helvetica,sans-serif;background:#15191F;-webkit-font-smoothing:antialiased}
+a{color:#6FADF7}a:hover{color:#9CC6FA}
+</style>
+</helmet>
+<div onClick="{{ deselect }}" style="position:relative;width:100vw;height:100vh;overflow:hidden;background-color:#15191F;background-image:radial-gradient(rgba(56,64,77,0.5) 1px,transparent 1px);background-size:26px 26px">
+
+  <div onClick="{{ stop }}" onMouseEnter="{{ sbEnter }}" onMouseLeave="{{ sbLeave }}" style="position:absolute;left:16px;top:16px;z-index:20">
+  <sc-if value="{{ sbOpen }}" hint-placeholder-val="{{ true }}">
+  <div style="width:218px;border-radius:14px;background:#29303A;border:1px solid #38404D;box-shadow:0 10px 30px rgba(0,0,0,0.22);padding:6px">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px 8px">
+      <div style="font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:#818B99">Rooms</div>
+      <div style="display:flex;gap:2px">
+        <button onClick="{{ togglePin }}" title="{{ pinTitle }}" style="{{ pinStyle }}" style-hover="background:rgba(226,230,237,0.10)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 17v5"></path><path d="M8 3h8l-1 7 3 3H6l3-3z"></path></svg></button>
+        <button onClick="{{ sbCollapse }}" title="收起（⌘\）" style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#818B99;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#E1E6ED"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><line x1="9.5" y1="4" x2="9.5" y2="20"></line><path d="M6 9.5l0 0"></path></svg></button>
+        <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#818B99;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#E1E6ED"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+    </div>
+    <button onClick="{{ r_main.click }}" style="{{ r_main.style }}" style-hover="background:rgba(68,146,242,0.12)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect></svg>
+      <span style="flex:1;text-align:left">Main Room</span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 10l5 5 5-5"></path></svg>
+    </button>
+    <button onClick="{{ r_project.click }}" style="{{ r_project.style }}" style-hover="background:rgba(68,146,242,0.12)">
+      <span style="{{ wsChipDotSmall }}"></span>
+      <span style="flex:1;text-align:left">Project</span>
+      <span style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#818B99;background:rgba(226,230,237,0.08);border-radius:9px;padding:1px 7px">2</span>
+    </button>
+    <button onClick="{{ r_scratch.click }}" style="{{ r_scratch.style }}" style-hover="background:rgba(68,146,242,0.12)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 9.5h8M8 13h5"></path></svg>
+      <span style="flex:1;text-align:left">Scratch</span>
+    </button>
+    <button onClick="{{ r_far.click }}" style="{{ r_far.style }}" style-hover="background:rgba(68,146,242,0.12)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"></rect></svg>
+      <span style="flex:1;text-align:left">Far tile</span>
+    </button>
+  </div>
+  </sc-if>
+  <sc-if value="{{ sbClosed }}" hint-placeholder-val="{{ false }}">
+    <button onClick="{{ sbExpand }}" title="展开 Rooms（⌘\）" style="display:flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:14px;background:#29303A;border:1px solid #38404D;box-shadow:0 10px 30px rgba(0,0,0,0.22);font-size:12px;font-weight:500;font-family:inherit;color:#C5CCD6;cursor:default" style-hover="color:#F2F5FA">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><line x1="9.5" y1="4" x2="9.5" y2="20"></line></svg>
+      Main Room
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#818B99" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"></path></svg>
+    </button>
+  </sc-if>
+  </div>
+
+  <div onClick="{{ stop }}" style="position:absolute;right:16px;top:16px;display:flex;gap:8px;z-index:20">
+    <div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 6px;border-radius:14px;background:#29303A;border:1px solid #38404D;box-shadow:0 10px 30px rgba(0,0,0,0.22)">
+      <div style="width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#4A5361,#38404D);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:600;color:#F2F5FA">S</div>
+      <span style="font-size:12px;font-weight:500;color:#C5CCD6">Seorae · Cho Young Wook</span>
+      <button style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#818B99;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#E1E6ED"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg></button>
+    </div>
+    <button style="display:flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:14px;background:#29303A;border:1px solid #38404D;box-shadow:0 10px 30px rgba(0,0,0,0.22);font-size:12px;font-weight:500;font-family:inherit;color:#C5CCD6;cursor:default" style-hover="color:#F2F5FA">
+      Main Room
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"></path></svg>
+    </button>
+  </div>
+
+  <div style="position:absolute;left:400px;top:300px;width:210px">
+    <div onClick="{{ t_scratch.click }}" onMouseEnter="{{ t_scratch.enter }}" onMouseLeave="{{ t_scratch.leave }}" style="{{ t_scratch.style }}">
+      <div style="display:flex;align-items:center;justify-content:space-between;height:22px">
+        <div style="display:flex;align-items:baseline;gap:6px;min-width:0"><div style="font-size:13px;font-weight:600;color:#F2F5FA;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Scratch</div><div style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#818B99;flex-shrink:0">⌘1</div></div>
+        <div style="{{ t_scratch.icons }}">
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15L4 20M4 20v-5M4 20h5M15 9l5-5M20 4v5M20 4h-5"></path></svg></button>
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;margin-left:2px" style-hover="background:rgba(242,109,106,0.14);color:#F26D6A"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        </div>
+      </div>
+      <div style="font-size:12px;line-height:1.55;color:#A2ABB8;margin-top:6px">A free tile: it belongs to the room, not to any workspace.</div>
+    </div>
+  </div>
+
+  <div style="position:absolute;left:400px;top:496px;width:176px">
+    <div onClick="{{ t_far.click }}" onMouseEnter="{{ t_far.enter }}" onMouseLeave="{{ t_far.leave }}" style="{{ t_far.style }}">
+      <div style="display:flex;align-items:center;justify-content:space-between;height:22px">
+        <div style="display:flex;align-items:baseline;gap:6px"><div style="font-size:13px;font-weight:600;color:#F2F5FA">Far tile</div><div style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#818B99">⌘2</div></div>
+        <div style="{{ t_far.icons }}">
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default" style-hover="background:rgba(242,109,106,0.14);color:#F26D6A"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        </div>
+      </div>
+      <div style="font-size:12px;color:#A2ABB8;margin-top:6px">Placeholder</div>
+      <div style="font-size:11px;color:#818B99;margin-top:24px">Preview</div>
+    </div>
+  </div>
+
+  <div style="position:absolute;left:700px;top:268px;width:544px">
+    <div onClick="{{ ws.click }}" onMouseEnter="{{ ws.enter }}" onMouseLeave="{{ ws.leave }}" style="{{ ws.style }}">
+      <div style="display:flex;align-items:center;justify-content:space-between;height:24px;padding:0 2px;margin-bottom:8px">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <div style="{{ wsChip }}">Project</div>
+          <div style="font-size:11px;color:#818B99;white-space:nowrap">2 tiles</div>
+        </div>
+        <div style="{{ ws.icons }}">
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"></rect><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"></rect></svg></button>
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;margin-left:2px" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"></path></svg></button>
+          <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;margin-left:10px" style-hover="background:rgba(242,109,106,0.14);color:#F26D6A"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div onClick="{{ t_readme.click }}" onMouseEnter="{{ t_readme.enter }}" onMouseLeave="{{ t_readme.leave }}" style="{{ t_readme.style }}">
+          <div style="display:flex;align-items:center;justify-content:space-between;height:22px">
+            <div style="display:flex;align-items:baseline;gap:6px;min-width:0"><div style="font-size:13px;font-weight:600;color:#F2F5FA;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Readme</div><div style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#818B99;flex-shrink:0">⌘3</div></div>
+            <div style="{{ t_readme.icons }}">
+              <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15L4 20M4 20v-5M4 20h5M15 9l5-5M20 4v5M20 4h-5"></path></svg></button>
+              <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;margin-left:2px" style-hover="background:rgba(242,109,106,0.14);color:#F26D6A"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </div>
+          </div>
+          <div style="font-size:12px;line-height:1.55;color:#A2ABB8;margin-top:6px">This note sits inside the Project workspace.<br><br>Drag it out and it becomes free; drag a tile in and it snaps to a slot.</div>
+        </div>
+        <div onClick="{{ t_shell.click }}" onMouseEnter="{{ t_shell.enter }}" onMouseLeave="{{ t_shell.leave }}" style="{{ t_shell.style }}">
+          <div style="display:flex;align-items:center;justify-content:space-between;height:22px">
+            <div style="display:flex;align-items:baseline;gap:6px;min-width:0"><div style="font-size:13px;font-weight:600;color:#F2F5FA;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Repo shell</div><div style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#818B99;flex-shrink:0">⌘4</div></div>
+            <div style="{{ t_shell.icons }}">
+              <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15L4 20M4 20v-5M4 20h5M15 9l5-5M20 4v5M20 4h-5"></path></svg></button>
+              <button style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;margin-left:2px" style-hover="background:rgba(242,109,106,0.14);color:#F26D6A"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </div>
+          </div>
+          <sc-if value="{{ shellIdle }}" hint-placeholder-val="{{ true }}">
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#626C7A" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"></rect><path d="M7 9.5l3 2.5-3 2.5"></path><path d="M12.5 15.5H17"></path></svg>
+              <button onClick="{{ startShell }}" style="height:28px;padding:0 12px;border-radius:6px;border:1px solid #4A5361;background:#38404D;color:#F2F5FA;font-size:12px;font-weight:500;font-family:inherit;cursor:default" style-hover="background:#4A5361" style-active="background:#626C7A">Start shell</button>
+            </div>
+          </sc-if>
+          <sc-if value="{{ shellRunning }}" hint-placeholder-val="{{ false }}">
+            <div style="flex:1;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:11px;line-height:1.7;color:#C5CCD6;margin-top:8px">~/project %<span style="display:inline-block;width:7px;height:12px;background:#2D74CC;margin-left:5px;vertical-align:-2px"></span></div>
+          </sc-if>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div onClick="{{ stop }}" style="position:absolute;right:16px;bottom:16px;border-radius:14px;background:#29303A;border:1px solid #38404D;box-shadow:0 10px 30px rgba(0,0,0,0.22);padding:8px;z-index:20">
+    <div style="width:168px;height:104px;border-radius:6px;background:#15191F;border:1px solid #38404D;position:relative;overflow:hidden">
+      <div style="{{ miniScratch }}"></div>
+      <div style="{{ miniFar }}"></div>
+      <div style="{{ miniWs }}"></div>
+      <div style="position:absolute;left:14px;top:22px;width:118px;height:64px;border-radius:4px;border:1.5px solid rgba(226,230,237,0.35)"></div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;padding:0 2px">
+      <button onClick="{{ zoomOut }}" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;font-size:15px;font-family:inherit" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA">−</button>
+      <span style="font-size:11px;font-family:ui-monospace,Menlo,monospace;color:#C5CCD6">{{ zoomLabel }}</span>
+      <button onClick="{{ zoomIn }}" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;border:none;background:transparent;border-radius:4px;color:#A2ABB8;cursor:default;font-size:15px;font-family:inherit" style-hover="background:rgba(226,230,237,0.10);color:#F2F5FA">+</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1440,&quot;height&quot;:900},&quot;accent&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#2D74CC&quot;,&quot;options&quot;:[&quot;#2D74CC&quot;,&quot;#4492F2&quot;,&quot;#6FADF7&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;系统 accent（tint）&quot;},&quot;workspaceColor&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#2D74CC&quot;,&quot;options&quot;:[&quot;#2D74CC&quot;,&quot;#BF5AF2&quot;,&quot;#30D158&quot;,&quot;#FF9F0A&quot;],&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Workspace 用户色（色签 chip）&quot;}}">
+class Component extends DCLogic {
+  state = { sel: null, hov: null, zoom: 79, shellOn: false, sbOpen: true, pinned: true };
+  componentDidMount() {
+    this._kd = (e) => {
+      if (e.key === 'Escape') this.setState({ sel: null });
+      if (e.key === '\\' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); this.setState((s) => ({ sbOpen: !s.sbOpen })); }
+    };
+    window.addEventListener('keydown', this._kd);
+  }
+  componentWillUnmount() { window.removeEventListener('keydown', this._kd); clearTimeout(this._sbT); }
+  accent() { return this.props.accent ?? '#2D74CC'; }
+  wsColor() { return this.props.workspaceColor ?? '#2D74CC'; }
+  chipText(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const L = 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
+    return L > 150 ? '#15191F' : '#FFFFFF';
+  }
+  tile(id, extra) {
+    const acc = this.accent();
+    const on = this.state.sel === id, hov = this.state.hov === id;
+    const focused = id === 'shell' && this.state.shellOn && on;
+    return {
+      click: (e) => { e.stopPropagation(); this.setState({ sel: id }); },
+      enter: () => this.setState({ hov: id }),
+      leave: () => this.setState((s) => (s.hov === id ? { hov: null } : null)),
+      style: Object.assign({
+        display: 'flex', flexDirection: 'column', borderRadius: '10px', padding: '10px 12px', boxSizing: 'border-box',
+        background: on ? `color-mix(in srgb, ${acc} 10%, #1E242B)` : '#1E242B',
+        transition: 'border-color 0.12s, box-shadow 0.12s, background 0.12s',
+        border: on ? `2px solid ${acc}` : '1px solid #38404D',
+        margin: on ? '-1px' : '0',
+        boxShadow: focused
+          ? `0 0 0 3px color-mix(in srgb, ${acc} 28%, transparent), 0 10px 30px rgba(0,0,0,0.22)`
+          : on ? '0 10px 30px rgba(0,0,0,0.22)' : '0 4px 12px rgba(0,0,0,0.08)',
+      }, extra),
+      icons: { display: 'flex', opacity: (hov || on) ? 1 : 0, transition: 'opacity 0.12s' },
+    };
+  }
+  renderVals() {
+    const acc = this.accent();
+    const wsc = this.wsColor();
+    const row = (id, active) => ({
+      click: (e) => { e.stopPropagation(); this.setState({ sel: id }); },
+      style: {
+        display: 'flex', alignItems: 'center', gap: '9px', width: '100%', boxSizing: 'border-box',
+        padding: '7px 8px', borderRadius: '6px', border: 'none', fontFamily: 'inherit', fontSize: '13px',
+        fontWeight: active ? 600 : 400, cursor: 'default', transition: 'background 0.1s',
+        background: active ? acc : 'transparent',
+        color: active ? '#FFFFFF' : '#C5CCD6',
+      },
+    });
+    const wsOn = this.state.sel === 'project', wsHov = this.state.hov === 'project';
+    return {
+      stop: (e) => e.stopPropagation(),
+      deselect: () => this.setState((s) => ({ sel: null, sbOpen: s.pinned ? s.sbOpen : false })),
+      sbOpen: this.state.sbOpen,
+      sbClosed: !this.state.sbOpen,
+      sbExpand: (e) => { e.stopPropagation(); clearTimeout(this._sbT); this.setState({ sbOpen: true }); },
+      sbCollapse: (e) => { e.stopPropagation(); this.setState({ sbOpen: false }); },
+      sbEnter: () => clearTimeout(this._sbT),
+      sbLeave: () => {
+        if (this.state.pinned || !this.state.sbOpen) return;
+        clearTimeout(this._sbT);
+        this._sbT = setTimeout(() => this.setState({ sbOpen: false }), 350);
+      },
+      togglePin: (e) => { e.stopPropagation(); this.setState((s) => ({ pinned: !s.pinned })); },
+      pinTitle: this.state.pinned ? '已固定 — 点击改为自动隐藏' : '自动隐藏中 — 点击固定',
+      pinStyle: {
+        width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        border: 'none', borderRadius: '4px', cursor: 'default', transition: 'background 0.1s',
+        background: this.state.pinned ? `color-mix(in srgb, ${acc} 18%, transparent)` : 'transparent',
+        color: this.state.pinned ? '#6FADF7' : '#818B99',
+        transform: this.state.pinned ? 'none' : 'rotate(45deg)',
+      },
+      r_main: row('main', this.state.sel === 'main' || this.state.sel === null),
+      r_project: row('project', wsOn),
+      r_scratch: row('scratch', this.state.sel === 'scratch'),
+      r_far: row('far', this.state.sel === 'far'),
+      t_scratch: this.tile('scratch', { minHeight: '108px' }),
+      t_far: this.tile('far'),
+      t_readme: this.tile('readme', { minHeight: '218px' }),
+      t_shell: this.tile('shell', { minHeight: '218px' }),
+      wsChip: {
+        padding: '2px 9px', borderRadius: '6px', fontSize: '11px', fontWeight: 600,
+        background: wsc, color: this.chipText(wsc),
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      },
+      wsChipDotSmall: {
+        width: '10px', height: '10px', borderRadius: '3px', background: wsc, flexShrink: 0,
+        display: 'inline-block', marginLeft: '2px', marginRight: '2px',
+      },
+      ws: {
+        click: (e) => { e.stopPropagation(); this.setState({ sel: 'project' }); },
+        enter: () => this.setState({ hov: 'project' }),
+        leave: () => this.setState((s) => (s.hov === 'project' ? { hov: null } : null)),
+        style: {
+          borderRadius: '14px', padding: '8px', boxSizing: 'border-box',
+          background: `color-mix(in srgb, ${wsc} 6%, transparent)`,
+          transition: 'border-color 0.12s, box-shadow 0.12s',
+          border: wsOn ? `2px solid ${acc}` : `1px solid color-mix(in srgb, ${wsc} 34%, transparent)`,
+          margin: wsOn ? '-1px' : '0',
+          boxShadow: wsOn ? `0 0 0 3px color-mix(in srgb, ${acc} 22%, transparent)` : 'none',
+        },
+        icons: { display: 'flex', opacity: (wsHov || wsOn) ? 1 : 0, transition: 'opacity 0.12s' },
+      },
+      miniScratch: { position: 'absolute', left: '24px', top: '34px', width: '16px', height: '12px', borderRadius: '2px', background: this.state.sel === 'scratch' ? acc : 'rgba(226,230,237,0.25)' },
+      miniFar: { position: 'absolute', left: '24px', top: '52px', width: '13px', height: '9px', borderRadius: '2px', background: this.state.sel === 'far' ? acc : 'rgba(226,230,237,0.25)' },
+      miniWs: {
+        position: 'absolute', left: '68px', top: '30px', width: '42px', height: '26px', borderRadius: '3px',
+        background: `color-mix(in srgb, ${wsc} ${wsOn ? 45 : 22}%, transparent)`,
+        border: wsOn ? `1px solid ${acc}` : `1px solid color-mix(in srgb, ${wsc} 40%, transparent)`,
+      },
+      shellIdle: !this.state.shellOn,
+      shellRunning: this.state.shellOn,
+      startShell: (e) => { e.stopPropagation(); this.setState({ shellOn: true, sel: 'shell' }); },
+      zoomLabel: this.state.zoom + '%',
+      zoomIn: () => this.setState((s) => ({ zoom: Math.min(200, s.zoom + 10) })),
+      zoomOut: () => this.setState((s) => ({ zoom: Math.max(20, s.zoom - 10) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

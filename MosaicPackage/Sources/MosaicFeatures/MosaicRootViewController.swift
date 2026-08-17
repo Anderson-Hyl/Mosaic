@@ -426,7 +426,7 @@ public final class MosaicRootViewController: NSViewController {
       icon.translatesAutoresizingMaskIntoConstraints = false
 
       let title = NSTextField(labelWithString: "Mosaic")
-      title.font = .systemFont(ofSize: 22, weight: .semibold)
+      title.font = theme.fontDisplay
       title.textColor = theme.colors.text
       title.alignment = .center
 

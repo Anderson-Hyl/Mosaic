@@ -348,10 +348,18 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
   override func drawSelection(in dirtyRect: NSRect) {
     guard selectionHighlightStyle != .none else { return }
     let inset = bounds.insetBy(dx: 6, dy: 2)
-    let path = NSBezierPath(roundedRect: inset, xRadius: 6, yRadius: 6)
+    let path = NSBezierPath(
+      roundedRect: inset,
+      xRadius: theme.cornerRadiusSmall,
+      yRadius: theme.cornerRadiusSmall
+    )
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      theme.colors.accent.setFill()
+      let chrome = theme.selectionChrome(isSelected: true)
+      theme.selectionFill(plate: .clear, washAlpha: chrome.washAlpha).setFill()
       path.fill()
+      theme.colors.accent.setStroke()
+      path.lineWidth = chrome.borderWidth
+      path.stroke()
     }
   }
 }
@@ -492,12 +500,10 @@ private final class MosaicOutlineRowView: NSTableCellView {
       case .leaf: theme.colors.text
       case .info: theme.colors.grayText
       }
-    let content = selected ? MosaicPalette.color(MosaicPalette.slate50) : normal
+    let content = selected ? theme.colors.text : normal
     titleLabel.textColor = content
     let iconColor: NSColor
-    if selected {
-      iconColor = content
-    } else if let tint {
+    if let tint {
       iconColor = NSColor(
         srgbRed: tint.red,
         green: tint.green,
@@ -505,10 +511,10 @@ private final class MosaicOutlineRowView: NSTableCellView {
         alpha: tint.alpha
       )
     } else {
-      iconColor = theme.colors.grayText
+      iconColor = selected ? theme.colors.text : theme.colors.grayText
     }
     iconView.contentTintColor = iconColor
-    badgeLabel.textColor = selected ? content : theme.colors.tertiaryText
+    badgeLabel.textColor = selected ? theme.colors.text : theme.colors.tertiaryText
   }
 
   override var backgroundStyle: NSView.BackgroundStyle {
