@@ -38,6 +38,14 @@ struct TileMaximizeTests {
     CanvasNode(kind: .note, title: title, frame: frame, content: "body")
   }
 
+  private func firstHost(in view: NSView, id: CanvasNodeID? = nil) -> CanvasNodeHostView? {
+    if let host = view as? CanvasNodeHostView, id == nil || host.nodeID == id { return host }
+    for child in view.subviews {
+      if let found = firstHost(in: child, id: id) { return found }
+    }
+    return nil
+  }
+
   /// Walks the real view tree to find a tile's title-bar button by its
   /// accessibility label, the same way VoiceOver would — proof the button is
   /// actually there, laid out, and reachable, not just present in source.
@@ -55,9 +63,7 @@ struct TileMaximizeTests {
       }
       return nil
     }
-    guard
-      let host = canvas.subviews.first(where: { ($0 as? CanvasNodeHostView)?.nodeID == id })
-    else { return nil }
+    guard let host = firstHost(in: canvas, id: id) else { return nil }
     return walk(host)
   }
 
@@ -99,7 +105,7 @@ struct TileMaximizeTests {
       forceViewport: true
     )
 
-    let host = try #require(canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first)
+    let host = try #require(firstHost(in: canvas))
     // The strip across the top is the header naming the tile's workspace; the
     // tile itself owns everything below it.
     let headerHeight = host.frame.minY
@@ -188,9 +194,7 @@ struct TileMaximizeTests {
     canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
 
     let button = try #require(titleBarButton("Maximize", on: canvas, forNode: node.id))
-    let host = try #require(
-      canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first { $0.nodeID == node.id }
-    )
+    let host = try #require(firstHost(in: canvas, id: node.id))
     // Where the button is *drawn*: its world-unit frame scaled by the zoom,
     // offset by the host's place on the canvas.
     let buttonWorldFrame = button.convert(button.bounds, to: host.contentView)

@@ -46,7 +46,7 @@ final class WebNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   private let backButton = TileTitleBarButton(
@@ -63,9 +63,7 @@ final class WebNodeView: NSView {
 
   private let pageHost = NSView(frame: .zero)
   private let snapshotView = NSImageView(frame: .zero)
-  private let placeholderStack = NSStackView()
-  private let placeholderIcon = NSImageView(frame: .zero)
-  private let placeholderLabel = NSTextField(labelWithString: "")
+  private let emptyState = TileEmptyState()
 
   private var homepage: WebAddress?
   private var status: WebSessionStore.Status = .blank
@@ -78,9 +76,6 @@ final class WebNodeView: NSView {
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
   private let addressBarHeight: CGFloat = 24
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private var reloadWidthConstraint: NSLayoutConstraint?
   private var addressBarHeightConstraint: NSLayoutConstraint?
 
@@ -96,7 +91,7 @@ final class WebNodeView: NSView {
     self.sessions = sessions
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     buildChrome()
@@ -125,7 +120,7 @@ final class WebNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     addSubview(shortcutBadge)
@@ -144,7 +139,7 @@ final class WebNodeView: NSView {
 
     addressBar.translatesAutoresizingMaskIntoConstraints = false
     addressBar.wantsLayer = true
-    addressBar.layer?.cornerRadius = 6
+    addressBar.layer?.cornerRadius = theme.cornerRadiusSmall
     addressBar.layer?.masksToBounds = true
     addSubview(addressBar)
 
@@ -162,7 +157,7 @@ final class WebNodeView: NSView {
     }
 
     lockIcon.imageScaling = .scaleProportionallyUpOrDown
-    lockIcon.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+    lockIcon.symbolConfiguration = .init(pointSize: MosaicTheme.standard.fontSizeCaption, weight: .medium)
     lockIcon.translatesAutoresizingMaskIntoConstraints = false
     addressBar.addSubview(lockIcon)
 
@@ -179,7 +174,7 @@ final class WebNodeView: NSView {
 
     pageHost.translatesAutoresizingMaskIntoConstraints = false
     pageHost.wantsLayer = true
-    pageHost.layer?.cornerRadius = 6
+    pageHost.layer?.cornerRadius = theme.cornerRadiusSmall
     pageHost.layer?.masksToBounds = true
     addSubview(pageHost)
 
@@ -187,22 +182,14 @@ final class WebNodeView: NSView {
     snapshotView.translatesAutoresizingMaskIntoConstraints = false
     pageHost.addSubview(snapshotView)
 
-    placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
-    placeholderIcon.symbolConfiguration = .init(pointSize: 22, weight: .regular)
-    placeholderLabel.font = .systemFont(ofSize: 11, weight: .medium)
-    placeholderLabel.alignment = .center
-    placeholderLabel.lineBreakMode = .byTruncatingTail
-    placeholderLabel.maximumNumberOfLines = 2
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+    emptyState.onAction = { [weak self] in self?.beginAddressEntry() }
+    pageHost.addSubview(emptyState)
 
-    placeholderStack.orientation = .vertical
-    placeholderStack.alignment = .centerX
-    placeholderStack.spacing = 8
-    placeholderStack.translatesAutoresizingMaskIntoConstraints = false
-    placeholderStack.addArrangedSubview(placeholderIcon)
-    placeholderStack.addArrangedSubview(placeholderLabel)
-    pageHost.addSubview(placeholderStack)
-
-    let reloadWidth = reloadButton.widthAnchor.constraint(equalToConstant: titleBarButtonSize)
+    reloadButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let reloadWidth = reloadButton.widthAnchor.constraint(
+      equalToConstant: MosaicGlyphButtonSize.small.side
+    )
     reloadWidthConstraint = reloadWidth
     let addressHeight = addressBar.heightAnchor.constraint(equalToConstant: addressBarHeight)
     addressBarHeightConstraint = addressHeight
@@ -236,13 +223,13 @@ final class WebNodeView: NSView {
 
       backButton.leadingAnchor.constraint(equalTo: addressBar.leadingAnchor, constant: 4),
       backButton.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-      backButton.widthAnchor.constraint(equalToConstant: 16),
-      backButton.heightAnchor.constraint(equalToConstant: 16),
+      backButton.widthAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
+      backButton.heightAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
 
       forwardButton.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 2),
       forwardButton.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-      forwardButton.widthAnchor.constraint(equalToConstant: 16),
-      forwardButton.heightAnchor.constraint(equalToConstant: 16),
+      forwardButton.widthAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
+      forwardButton.heightAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
 
       lockIcon.leadingAnchor.constraint(equalTo: forwardButton.trailingAnchor, constant: 4),
       lockIcon.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
@@ -264,25 +251,11 @@ final class WebNodeView: NSView {
       snapshotView.topAnchor.constraint(equalTo: pageHost.topAnchor),
       snapshotView.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
 
-      placeholderStack.centerXAnchor.constraint(equalTo: pageHost.centerXAnchor),
-      placeholderStack.centerYAnchor.constraint(equalTo: pageHost.centerYAnchor),
-      placeholderStack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: pageHost.leadingAnchor,
-        constant: 8
-      ),
-      placeholderStack.trailingAnchor.constraint(
-        lessThanOrEqualTo: pageHost.trailingAnchor,
-        constant: -8
-      ),
+      emptyState.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor, constant: 8),
+      emptyState.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor, constant: -8),
+      emptyState.topAnchor.constraint(equalTo: pageHost.topAnchor),
+      emptyState.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap {
-      button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
   }
 
   // MARK: - Model
@@ -326,13 +299,9 @@ final class WebNodeView: NSView {
     let canReload = hasPage && !isThumbnail
     reloadButton.isHidden = !canReload
     reloadWidthConstraint?.constant = canReload
-      ? (isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize)
+      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
       : 0
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     reloadButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
@@ -443,9 +412,9 @@ final class WebNodeView: NSView {
     webView.translatesAutoresizingMaskIntoConstraints = true
     webView.autoresizingMask = [.width, .height]
     webView.frame = pageHost.bounds
-    webView.layer?.cornerRadius = 6
+    webView.layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     webView.layer?.masksToBounds = true
-    pageHost.addSubview(webView, positioned: .below, relativeTo: placeholderStack)
+    pageHost.addSubview(webView, positioned: .below, relativeTo: emptyState)
     attachedPage = webView
   }
 
@@ -488,13 +457,14 @@ final class WebNodeView: NSView {
     let hasPage = sessions.hasLoadedPage(for: nodeID)
     let canBack = hasPage && pageState.canGoBack
     let canForward = hasPage && pageState.canGoForward
-    backButton.alphaValue = canBack ? 1 : 0.35
-    forwardButton.alphaValue = canForward ? 1 : 0.35
+    backButton.alphaValue = canBack ? 1 : theme.alphaStroke
+    forwardButton.alphaValue = canForward ? 1 : theme.alphaStroke
   }
 
   struct Placeholder: Equatable {
     var symbol: String
     var message: String
+    var actionTitle: String? = nil
   }
 
   static func placeholder(
@@ -526,7 +496,8 @@ final class WebNodeView: NSView {
       if homepage == nil {
         return Placeholder(
           symbol: "globe",
-          message: "Bind a page to this tile."
+          message: "Bind a page to this tile.",
+          actionTitle: "Enter address"
         )
       }
       return Placeholder(symbol: "globe", message: "Open to load this page.")
@@ -541,7 +512,7 @@ final class WebNodeView: NSView {
       case .failed, .interrupted:
         break
       default:
-        placeholderStack.isHidden = true
+        emptyState.isHidden = true
         return
       }
     }
@@ -553,17 +524,21 @@ final class WebNodeView: NSView {
         hasPage: sessions.hasLoadedPage(for: nodeID)
       )
     else {
-      placeholderStack.isHidden = true
+      emptyState.isHidden = true
       return
     }
-    placeholderStack.isHidden = false
-    placeholderIcon.image = NSImage(
-      systemSymbolName: placeholder.symbol,
-      accessibilityDescription: nil
+    emptyState.isHidden = false
+    emptyState.apply(
+      symbol: placeholder.symbol,
+      message: placeholder.message,
+      actionTitle: placeholder.actionTitle,
+      theme: theme,
+      compact: TileChrome.isEmptyStateCompact(in: pageHost.bounds)
     )
-    placeholderLabel.stringValue = placeholder.message
-    let compact = pageHost.bounds.height < 80 || pageHost.bounds.width < 140
-    placeholderLabel.isHidden = compact
+  }
+
+  private func beginAddressEntry() {
+    addressField.focus()
   }
 
   // MARK: - Input
@@ -577,6 +552,7 @@ final class WebNodeView: NSView {
       return super.hitTest(point)
     }
     if !addressBar.isHidden, addressBar.frame.contains(local) {
+      guard tier == .live else { return nil }
       return super.hitTest(point)
     }
     if titleBarRect.contains(local) { return nil }
@@ -647,26 +623,18 @@ final class WebNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-      case .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
       pageHost.layer?.backgroundColor = theme.colors.controlTrack.cgColor
       addressBar.layer?.backgroundColor = theme.colors.controlTrack.cgColor
     }
     titleLabel.textColor = theme.colors.text
     shortcutBadge.textColor = theme.colors.tertiaryText
-    placeholderLabel.textColor = theme.colors.grayText
-    placeholderIcon.contentTintColor = theme.colors.tertiaryText
+    emptyState.applyColors()
     lockIcon.contentTintColor = theme.colors.tertiaryText
     addressField.apply(theme: theme)
     reloadButton.apply(tint: theme.colors.grayText)

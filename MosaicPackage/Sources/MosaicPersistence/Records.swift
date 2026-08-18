@@ -83,15 +83,18 @@ public nonisolated struct AppSettings: Hashable, Identifiable, Sendable {
 
   public let id: UUID
   public var soundtrackRaw: String?
+  public var isSidebarPinned: Bool
   public var updatedAt: Date
 
   public init(
     id: UUID = AppSettings.singletonID,
     soundtrackRaw: String? = nil,
+    isSidebarPinned: Bool = false,
     updatedAt: Date
   ) {
     self.id = id
     self.soundtrackRaw = soundtrackRaw
+    self.isSidebarPinned = isSidebarPinned
     self.updatedAt = updatedAt
   }
 

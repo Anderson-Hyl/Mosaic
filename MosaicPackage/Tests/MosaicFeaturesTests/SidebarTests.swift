@@ -1,8 +1,10 @@
+import AppKit
 import ComposableArchitecture
 import Dependencies
 import DependenciesTestSupport
 import Foundation
 import IdentifiedCollections
+import MosaicCanvas
 import MosaicComponents
 import MosaicCore
 import MosaicPersistence
@@ -434,6 +436,121 @@ struct SidebarTests {
     #expect(items.first(where: { $0.id == "delete-tile" })?.isDestructive == true)
     #expect(!ids.contains("close-room"))
     #expect(!ids.contains("delete-workspace"))
+  }
+
+  @Test
+  func sidebarPinPersistsInAppSettings() throws {
+    #expect(try AppSettingsStore.loadSidebarPinned() == false)
+    try AppSettingsStore.setSidebarPinned(true)
+    #expect(try AppSettingsStore.loadSidebarPinned() == true)
+    try AppSettingsStore.setSidebarPinned(false)
+    #expect(try AppSettingsStore.loadSidebarPinned() == false)
+  }
+
+  @Test
+  func emptyOutlineHasNoRows() {
+    #expect(SidebarViewController.outlineItems(for: []).isEmpty)
+  }
+
+  @Test
+  func overlayCollapsesForAWorkspaceOrTileButNotARoom() {
+    let roomID = UUID(70)
+    let workspaceID = UUID(71)
+    let tileID = UUID(72)
+    #expect(
+      SidebarViewController.collapsesOverlay(
+        afterSelecting: SidebarID.workspace(roomID: roomID, workspaceID: workspaceID)
+      )
+    )
+    #expect(
+      SidebarViewController.collapsesOverlay(
+        afterSelecting: SidebarID.tile(roomID: roomID, tileID: tileID)
+      )
+    )
+    #expect(
+      !SidebarViewController.collapsesOverlay(
+        afterSelecting: SidebarID.room(roomID: roomID)
+      )
+    )
+  }
+
+  @Test
+  func overlayHeightCoversRoomAndTileRows() {
+    let outlineHeight: CGFloat = 4 * 28 + 3 * 2
+    let card = SidebarViewController.overlayHeight(outlineHeight: outlineHeight)
+    #expect(card == 12 + 13 + 8 + outlineHeight + 8)
+    #expect(card > outlineHeight, "the card must include the header, not hug the first row")
+  }
+
+  @Test
+  func overlayRoomAndTileRowsStayHittable() throws {
+    _ = NSApplication.shared
+    let roomID = UUID(60)
+    let workspaceID = UUID(61)
+    let tileID = UUID(62)
+    let state = AppFeature.State(
+      outline: [
+        RoomOutline(
+          id: roomID,
+          name: "Lab",
+          workspaces: [
+            WorkspaceOutline(id: workspaceID, roomID: roomID, name: "Desk", tileCount: 0)
+          ],
+          freeTiles: [FreeTileOutline(id: tileID, title: "Git", kind: .git)]
+        )
+      ]
+    )
+    let store = Store(initialState: state) { AppFeature() }
+    let sidebar = SidebarViewController(store: store)
+    sidebar.loadViewIfNeeded()
+    sidebar.chromePresentation = .overlay
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let workspace = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    window.contentView = workspace
+    workspace.attachSidebarOverlay(sidebar.view, animated: false)
+    window.makeKeyAndOrderFront(nil)
+    window.layoutIfNeeded()
+    sidebar.view.layoutSubtreeIfNeeded()
+    defer { window.orderOut(nil) }
+
+    #expect(sidebar.overlayHeightForTesting > 100)
+    #expect(
+      abs(sidebar.view.bounds.height - sidebar.overlayHeightForTesting) < 2,
+      "overlay bounds must match the content height so rows stay hittable"
+    )
+
+    let list = try #require(
+      sidebar.view.subviews
+        .flatMap(\.subviews)
+        .compactMap { $0 as? MosaicOutlineView }
+        .first
+        .flatMap { outline in
+          outline.subviews
+            .compactMap { $0 as? NSScrollView }
+            .first?.documentView as? NSOutlineView
+        }
+    )
+    #expect(list.numberOfRows >= 3, "room, workspace, free tile")
+
+    for row in 0..<list.numberOfRows {
+      let rect = list.rect(ofRow: row)
+      let inSidebar = list.convert(NSPoint(x: rect.midX, y: rect.midY), to: sidebar.view)
+      #expect(
+        sidebar.view.bounds.contains(inSidebar),
+        "row \(row) must sit inside the overlay bounds so it can receive clicks"
+      )
+      let inWorkspace = list.convert(NSPoint(x: rect.midX, y: rect.midY), to: workspace)
+      let hit = workspace.hitTest(inWorkspace)
+      #expect(hit !== workspace.canvasView, "row \(row) must not fall through to the canvas")
+      #expect(hit != nil)
+    }
   }
 
   @Test

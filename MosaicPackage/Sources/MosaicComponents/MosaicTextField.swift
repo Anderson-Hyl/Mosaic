@@ -81,7 +81,7 @@ public final class MosaicTextField: NSView {
     leadingIconView.isHidden = true
     addSubview(leadingIconView)
 
-    let height = heightAnchor.constraint(equalToConstant: 33)
+    let height = heightAnchor.constraint(equalToConstant: theme.controlHeight)
     heightConstraint = height
     let fieldLeading = field.leadingAnchor.constraint(
       equalTo: leadingAnchor,
@@ -122,7 +122,8 @@ public final class MosaicTextField: NSView {
   }
 
   private func applyTheme() {
-    field.font = .systemFont(ofSize: 13, weight: .regular)
+    field.font = theme.fontRegular
+    heightConstraint?.constant = theme.controlHeight
     refreshAppearance()
   }
 
@@ -139,7 +140,7 @@ public final class MosaicTextField: NSView {
       }
 
     withEffectiveAppearance {
-      layer?.cornerRadius = 8
+      layer?.cornerRadius = theme.cornerRadiusSmall
       layer?.backgroundColor = theme.colors.controlTrack.cgColor
       layer?.borderWidth = isFocused ? 2 : 1
       layer?.borderColor = border.cgColor

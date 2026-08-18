@@ -6,6 +6,7 @@ import os
 
 @MainActor
 public final class SoundtrackPickerViewController: MosaicSheetViewController {
+  private let heroCluster = NSView(frame: .zero)
   private let heroArtwork = SoundtrackPosterView(frame: .zero)
   private let nowPlayingLabel = NSTextField(labelWithString: "Now playing")
   private let titleLabel = NSTextField(labelWithString: "")
@@ -13,8 +14,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let clearButton = MosaicButton(title: "Clear", style: .secondary)
   private let browseControl = MosaicSegmentedControl(frame: .zero)
   private let searchField = MosaicTextField(frame: .zero)
+  private let statusPill = NSView(frame: .zero)
   private let statusLabel = NSTextField(wrappingLabelWithString: "")
-  private let spinner = NSProgressIndicator()
   private let scrollView = NSScrollView()
   private let grid = SoundtrackCoverGridView(frame: .zero)
 
@@ -22,8 +23,6 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private var selectedPickID: String?
   private var browseBelowHero: NSLayoutConstraint?
   private var browseAtTop: NSLayoutConstraint?
-  private var statusBelowSearch: NSLayoutConstraint?
-  private var scrollBelowStatus: NSLayoutConstraint?
   private var scrollBelowSearch: NSLayoutConstraint?
   private var picks: [SoundtrackPick] = []
   private var browseSection: SoundtrackBrowse = .albums
@@ -35,9 +34,19 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private var artworkByURL: [URL: NSImage] = [:]
   private var artworkLoads: [URL: Task<Void, Never>] = [:]
   private var compactScrollHeight: NSLayoutConstraint?
+  private var compactToolbarConstraints: [NSLayoutConstraint] = []
+  private var maximizedToolbarConstraints: [NSLayoutConstraint] = []
+  private var compactHeroConstraints: [NSLayoutConstraint] = []
+  private var maximizedHeroConstraints: [NSLayoutConstraint] = []
   private let catalog: MusicCatalogClient
   private let onBind: (RoomSoundtrack?) -> Void
   private let onDismiss: () -> Void
+  static let maximizedSearchWidth: CGFloat = 380
+  static let heroClusterMaxWidth: CGFloat = 480
+  static let heroBarHeight: CGFloat = 60
+  static let heroBarArtSize: CGFloat = 40
+  static let compactArtSize: CGFloat = 72
+  static let maximizedContentInset: CGFloat = 28
 
   public init(
     theme: MosaicTheme,
@@ -56,9 +65,11 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       systemImage: "music.note",
       width: 520,
       allowsMaximize: true,
-      theme: theme.replacingTint(MosaicBrand.appleMusicTint)
+      theme: theme
     )
     headerUsesAccent = true
+    headerAccent = MosaicBrand.appleMusicTint
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)
@@ -88,10 +99,14 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   }
 
   private func buildContent() {
-    nowPlayingLabel.font = .systemFont(ofSize: 12, weight: .medium)
+    heroCluster.wantsLayer = true
+    heroCluster.translatesAutoresizingMaskIntoConstraints = false
+
+    nowPlayingLabel.font = theme.fontCaption
     nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    heroArtwork.cornerRadius = 8
+    heroArtwork.cornerRadius = theme.cornerRadiusNested
+    heroArtwork.playBadgeFill = MosaicPalette.color(MosaicBrand.appleMusicTint)
     heroArtwork.translatesAutoresizingMaskIntoConstraints = false
     heroArtwork.onPlay = { [weak self] in
       guard let self, let bound else { return }
@@ -99,20 +114,25 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       self.onBind(bound)
     }
 
-    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+    titleLabel.font = theme.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    detailLabel.font = .systemFont(ofSize: 12)
+    detailLabel.font = theme.fontRegular
     detailLabel.lineBreakMode = .byTruncatingTail
+    detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
     clearButton.theme = theme
+    clearButton.setContentHuggingPriority(.required, for: .horizontal)
+    clearButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     clearButton.translatesAutoresizingMaskIntoConstraints = false
 
     searchField.placeholder = "Search Apple Music"
     searchField.theme = theme
     searchField.translatesAutoresizingMaskIntoConstraints = false
+    searchField.setContentHuggingPriority(.init(100), for: .horizontal)
 
     browseControl.items = SoundtrackBrowse.allCases.enumerated().map { index, section in
       MosaicSegmentItem(title: section.title, tag: index)
@@ -123,15 +143,18 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     }
     browseControl.theme = theme
     browseControl.translatesAutoresizingMaskIntoConstraints = false
+    browseControl.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    browseControl.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-    statusLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    statusPill.wantsLayer = true
+    statusPill.translatesAutoresizingMaskIntoConstraints = false
+    statusPill.isHidden = true
+
+    statusLabel.font = theme.fontRegular
+    statusLabel.alignment = .center
     statusLabel.maximumNumberOfLines = 3
+    statusLabel.preferredMaxLayoutWidth = 360
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    spinner.style = .spinning
-    spinner.controlSize = .regular
-    spinner.isDisplayedWhenStopped = false
-    spinner.translatesAutoresizingMaskIntoConstraints = false
 
     grid.theme = theme
     grid.onSelect = { [weak self] index in self?.selectPick(at: index) }
@@ -150,29 +173,22 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     compactScrollHeight = scrollHeight
     scrollHeight.isActive = !isMaximized
 
-    contentView.addSubview(nowPlayingLabel)
-    contentView.addSubview(heroArtwork)
-    contentView.addSubview(titleLabel)
-    contentView.addSubview(detailLabel)
-    contentView.addSubview(clearButton)
+    heroCluster.addSubview(heroArtwork)
+    heroCluster.addSubview(nowPlayingLabel)
+    heroCluster.addSubview(titleLabel)
+    heroCluster.addSubview(detailLabel)
+    heroCluster.addSubview(clearButton)
+    contentView.addSubview(heroCluster)
     contentView.addSubview(browseControl)
     contentView.addSubview(searchField)
-    contentView.addSubview(statusLabel)
     contentView.addSubview(scrollView)
-    contentView.addSubview(spinner)
+    contentView.addSubview(statusPill)
+    statusPill.addSubview(statusLabel)
 
     browseAtTop = browseControl.topAnchor.constraint(equalTo: contentView.topAnchor)
     browseBelowHero = browseControl.topAnchor.constraint(
-      equalTo: heroArtwork.bottomAnchor,
+      equalTo: heroCluster.bottomAnchor,
       constant: 16
-    )
-    statusBelowSearch = statusLabel.topAnchor.constraint(
-      equalTo: searchField.bottomAnchor,
-      constant: 8
-    )
-    scrollBelowStatus = scrollView.topAnchor.constraint(
-      equalTo: statusLabel.bottomAnchor,
-      constant: 8
     )
     scrollBelowSearch = scrollView.topAnchor.constraint(
       equalTo: searchField.bottomAnchor,
@@ -180,46 +196,107 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     )
     setStatus("")
 
-    NSLayoutConstraint.activate([
-      nowPlayingLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      nowPlayingLabel.topAnchor.constraint(equalTo: contentView.topAnchor),
-
-      heroArtwork.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      heroArtwork.topAnchor.constraint(equalTo: nowPlayingLabel.bottomAnchor, constant: 8),
-      heroArtwork.widthAnchor.constraint(equalToConstant: 72),
-      heroArtwork.heightAnchor.constraint(equalToConstant: 72),
-
-      titleLabel.leadingAnchor.constraint(equalTo: heroArtwork.trailingAnchor, constant: 12),
-      titleLabel.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
-      titleLabel.topAnchor.constraint(equalTo: heroArtwork.topAnchor, constant: 10),
-
-      detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-      detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
-
-      clearButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-      clearButton.centerYAnchor.constraint(equalTo: heroArtwork.centerYAnchor),
-
-      browseControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+    compactToolbarConstraints = [
       browseControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-
       searchField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       searchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       searchField.topAnchor.constraint(equalTo: browseControl.bottomAnchor, constant: 8),
+    ]
+    maximizedToolbarConstraints = [
+      browseControl.trailingAnchor.constraint(
+        lessThanOrEqualTo: searchField.leadingAnchor,
+        constant: -10
+      ),
+      searchField.centerYAnchor.constraint(equalTo: browseControl.centerYAnchor),
+      searchField.widthAnchor.constraint(equalToConstant: Self.maximizedSearchWidth),
+      searchField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+    ]
 
-      statusLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-      statusLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+    let clusterCap = heroCluster.widthAnchor.constraint(
+      lessThanOrEqualToConstant: Self.heroClusterMaxWidth
+    )
+    let clusterPreferred = heroCluster.widthAnchor.constraint(
+      equalToConstant: Self.heroClusterMaxWidth
+    )
+    clusterPreferred.priority = .defaultHigh
+    compactHeroConstraints = [
+      heroCluster.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
+      clusterCap,
+      clusterPreferred,
+      heroArtwork.topAnchor.constraint(equalTo: heroCluster.topAnchor, constant: theme.spacingS),
+      heroArtwork.bottomAnchor.constraint(
+        equalTo: heroCluster.bottomAnchor,
+        constant: -theme.spacingS
+      ),
+      heroArtwork.widthAnchor.constraint(equalToConstant: Self.compactArtSize),
+      heroArtwork.heightAnchor.constraint(equalToConstant: Self.compactArtSize),
+      nowPlayingLabel.topAnchor.constraint(equalTo: heroArtwork.topAnchor, constant: 4),
+      titleLabel.topAnchor.constraint(equalTo: nowPlayingLabel.bottomAnchor, constant: 2),
+      detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+      detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: heroArtwork.bottomAnchor),
+    ]
+    maximizedHeroConstraints = [
+      heroCluster.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+      heroCluster.heightAnchor.constraint(equalToConstant: Self.heroBarHeight),
+      heroArtwork.centerYAnchor.constraint(equalTo: heroCluster.centerYAnchor),
+      heroArtwork.widthAnchor.constraint(equalToConstant: Self.heroBarArtSize),
+      heroArtwork.heightAnchor.constraint(equalToConstant: Self.heroBarArtSize),
+      nowPlayingLabel.topAnchor.constraint(equalTo: heroArtwork.topAnchor),
+      titleLabel.topAnchor.constraint(equalTo: nowPlayingLabel.bottomAnchor, constant: 1),
+    ]
+
+    NSLayoutConstraint.activate([
+      heroCluster.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+      heroCluster.topAnchor.constraint(equalTo: contentView.topAnchor),
+
+      heroArtwork.leadingAnchor.constraint(
+        equalTo: heroCluster.leadingAnchor,
+        constant: theme.spacingS
+      ),
+
+      nowPlayingLabel.leadingAnchor.constraint(
+        equalTo: heroArtwork.trailingAnchor,
+        constant: theme.spacingM
+      ),
+      nowPlayingLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: clearButton.leadingAnchor,
+        constant: -theme.spacingS
+      ),
+
+      titleLabel.leadingAnchor.constraint(equalTo: nowPlayingLabel.leadingAnchor),
+      titleLabel.trailingAnchor.constraint(
+        equalTo: clearButton.leadingAnchor,
+        constant: -theme.spacingS
+      ),
+
+      detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+      detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+
+      clearButton.trailingAnchor.constraint(
+        equalTo: heroCluster.trailingAnchor,
+        constant: -theme.spacingS
+      ),
+      clearButton.centerYAnchor.constraint(equalTo: heroArtwork.centerYAnchor),
+
+      browseControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
 
       scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-      spinner.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-      spinner.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+      scrollBelowSearch!,
 
       grid.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
-    ])
 
+      statusPill.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+      statusPill.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+
+      statusLabel.leadingAnchor.constraint(equalTo: statusPill.leadingAnchor, constant: 14),
+      statusLabel.trailingAnchor.constraint(equalTo: statusPill.trailingAnchor, constant: -14),
+      statusLabel.topAnchor.constraint(equalTo: statusPill.topAnchor, constant: 5),
+      statusLabel.bottomAnchor.constraint(equalTo: statusPill.bottomAnchor, constant: -5),
+    ])
+    applyToolbarLayout()
+    applyHeroLayout()
     applySheetColors()
   }
 
@@ -231,6 +308,34 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   public override func sheetDidChangeMaximized(_ isMaximized: Bool) {
     compactScrollHeight?.isActive = !isMaximized
+    contentInset = isMaximized ? Self.maximizedContentInset : 20
+    footerInset = isMaximized ? Self.maximizedContentInset : 20
+    applyToolbarLayout()
+    applyHeroLayout()
+    refreshHero()
+    if showsLoading, picks.isEmpty {
+      showLoadingSkeletons()
+    }
+  }
+
+  private func applyToolbarLayout() {
+    if isMaximized {
+      NSLayoutConstraint.deactivate(compactToolbarConstraints)
+      NSLayoutConstraint.activate(maximizedToolbarConstraints)
+    } else {
+      NSLayoutConstraint.deactivate(maximizedToolbarConstraints)
+      NSLayoutConstraint.activate(compactToolbarConstraints)
+    }
+  }
+
+  private func applyHeroLayout() {
+    if isMaximized {
+      NSLayoutConstraint.deactivate(compactHeroConstraints)
+      NSLayoutConstraint.activate(maximizedHeroConstraints)
+    } else {
+      NSLayoutConstraint.deactivate(maximizedHeroConstraints)
+      NSLayoutConstraint.activate(compactHeroConstraints)
+    }
   }
 
   private func applySheetColors() {
@@ -240,6 +345,17 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     browseControl.theme = theme
     clearButton.theme = theme
     grid.theme = theme
+    heroCluster.withEffectiveAppearance {
+      heroCluster.layer?.backgroundColor = theme.colors.controlTrack.cgColor
+      heroCluster.layer?.cornerRadius = theme.cornerRadiusMedium
+    }
+    statusPill.withEffectiveAppearance {
+      statusPill.layer?.backgroundColor = theme.colors.sheetBackground.withAlphaComponent(0.88)
+        .cgColor
+      statusPill.layer?.cornerRadius = 15
+      statusPill.layer?.borderWidth = 1
+      statusPill.layer?.borderColor = theme.colors.sheetHairline.cgColor
+    }
     if !picks.isEmpty {
       reloadBrowsePresentation()
     }
@@ -248,6 +364,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   private func refreshHero() {
     let playing = bound != nil
+    heroCluster.isHidden = !playing
     nowPlayingLabel.isHidden = !playing
     heroArtwork.isHidden = !playing
     titleLabel.isHidden = !playing
@@ -261,12 +378,19 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       browseAtTop?.isActive = true
     }
     if let bound {
-      titleLabel.stringValue = bound.title
       titleLabel.textColor = theme.colors.text
       let artist = bound.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-      detailLabel.stringValue =
-        artist.isEmpty ? bound.kindLabel : "\(bound.kindLabel)  ·  \(artist)"
-      detailLabel.textColor = theme.colors.grayText
+      let meta = artist.isEmpty ? bound.kindLabel : "\(bound.kindLabel)  ·  \(artist)"
+      if isMaximized {
+        titleLabel.stringValue = "\(bound.title)  ·  \(meta)"
+        detailLabel.stringValue = ""
+        detailLabel.isHidden = true
+      } else {
+        titleLabel.stringValue = bound.title
+        detailLabel.stringValue = meta
+        detailLabel.textColor = theme.colors.grayText
+        detailLabel.isHidden = false
+      }
     } else {
       titleLabel.stringValue = ""
       detailLabel.stringValue = ""
@@ -292,26 +416,25 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   private func setLoading(_ loading: Bool) {
     showsLoading = loading
-    if loading {
-      spinner.startAnimation(nil)
-    } else {
-      spinner.stopAnimation(nil)
+    if loading, picks.isEmpty {
+      showLoadingSkeletons()
+      setStatus("Loading \(browseSection.title.lowercased())…")
+    } else if !loading, picks.isEmpty, grid.isShowingSkeletons {
+      grid.apply(picks: [])
     }
+  }
+
+  private func showLoadingSkeletons() {
+    let width = max(grid.bounds.width, scrollView.bounds.width)
+    let columns = SoundtrackCoverGridView.columns(forWidth: width)
+    grid.showSkeletons(count: columns * 2)
   }
 
   private func setStatus(_ text: String) {
     let show = !text.isEmpty
     statusLabel.stringValue = text
+    statusPill.isHidden = !show
     statusLabel.isHidden = !show
-    if show {
-      scrollBelowSearch?.isActive = false
-      statusBelowSearch?.isActive = true
-      scrollBelowStatus?.isActive = true
-    } else {
-      scrollBelowStatus?.isActive = false
-      statusBelowSearch?.isActive = false
-      scrollBelowSearch?.isActive = true
-    }
   }
 
   private func applyBound(_ next: RoomSoundtrack?) {
@@ -678,14 +801,23 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 }
 
 extension SoundtrackPickerViewController {
-  var isHeroVisibleForTesting: Bool { !heroArtwork.isHidden }
+  var isHeroVisibleForTesting: Bool { !heroCluster.isHidden }
   var heroTitleForTesting: String { titleLabel.stringValue }
+  var heroPosterForTesting: SoundtrackPosterView { heroArtwork }
+  var heroClusterFrameForTesting: NSRect { heroCluster.frame }
+  var clearButtonFrameForTesting: NSRect { clearButton.frame }
   var coverCardsForTesting: [SoundtrackCoverCard] { grid.cards }
   var pickCountForTesting: Int { picks.count }
   var coverGridForTesting: SoundtrackCoverGridView { grid }
-  var isStatusVisibleForTesting: Bool { !statusLabel.isHidden }
+  var isStatusVisibleForTesting: Bool { !statusPill.isHidden }
   var statusTextForTesting: String { statusLabel.stringValue }
   var isLoadingIndicatorVisibleForTesting: Bool { showsLoading }
+  var isShowingSkeletonsForTesting: Bool { grid.isShowingSkeletons }
+  var heroArtSizeForTesting: CGSize { heroArtwork.bounds.size }
+  var browseControlFrameForTesting: NSRect { browseControl.frame }
+  var searchFieldFrameForTesting: NSRect { searchField.frame }
+  var statusLabelFrameForTesting: NSRect { statusLabel.frame }
+  var browseControlForTesting: MosaicSegmentedControl { browseControl }
 
   func applyPicksForTesting(_ picks: [SoundtrackPick]) {
     self.picks = picks

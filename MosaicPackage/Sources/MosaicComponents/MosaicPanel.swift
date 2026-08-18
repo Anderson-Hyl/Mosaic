@@ -38,14 +38,12 @@ public final class MosaicPanel: NSView {
 
   private func applyTheme() {
     withEffectiveAppearance {
-      // Floating plate, matched to the context menu: no stroke, depth from shadow.
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = theme.cornerRadiusMedium
-      layer?.borderWidth = 0
-      layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = 0.22
-      layer?.shadowRadius = 14
-      layer?.shadowOffset = CGSize(width: 0, height: -2)
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowSmall
+      )
     }
   }
 }

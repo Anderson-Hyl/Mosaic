@@ -7,6 +7,44 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MosaicSheetTests {
+  @Test func headerAccentTintsOnlyTheSymbol() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Sheet",
+      systemImage: "music.note",
+      width: 360
+    )
+    _ = sheet.view
+    sheet.headerUsesAccent = true
+    sheet.headerAccent = MosaicBrand.appleMusicTint
+    let tint = sheet.headerIconTintForTesting
+    #expect(tint != nil)
+    #expect(colorsMatch(tint!, MosaicPalette.color(MosaicBrand.appleMusicTint)))
+    #expect(sheet.theme.tint == MosaicBrand.tint)
+  }
+
+  @Test func formSheetsLeaveAGapAboveTheFooter() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    let probe = NSView(frame: .zero)
+    probe.translatesAutoresizingMaskIntoConstraints = false
+    sheet.contentView.addSubview(probe)
+    NSLayoutConstraint.activate([
+      probe.leadingAnchor.constraint(equalTo: sheet.contentView.leadingAnchor),
+      probe.trailingAnchor.constraint(equalTo: sheet.contentView.trailingAnchor),
+      probe.topAnchor.constraint(equalTo: sheet.contentView.topAnchor),
+      probe.bottomAnchor.constraint(equalTo: sheet.contentView.bottomAnchor),
+      probe.heightAnchor.constraint(equalToConstant: 80),
+    ])
+    let host = sheet.view
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    #expect(sheet.contentBottomInset == 16)
+    let gap = sheet.contentView.frame.minY - sheet.footerFrameForTesting.maxY
+    #expect(abs(gap - 16) < 1)
+  }
+
   @Test func maximizeExpandsAndRestoresThePanel() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 480, allowsMaximize: true)
@@ -122,6 +160,19 @@ struct MosaicSheetTests {
     #expect(sheet.footerNoteForTesting == "Double-click an item to add it instantly")
   }
 
+  @Test func floatingChromeUsesTheLargeShadowAndHairline() {
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    _ = sheet.view
+    sheet.applyTheme()
+    let theme = MosaicTheme.standard
+    let layer = sheet.panelLayerForTesting
+    #expect(layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(layer?.borderWidth == 1)
+    #expect(layer?.shadowOpacity == theme.shadowLarge.opacity)
+    #expect(layer?.shadowRadius == theme.shadowLarge.radius)
+    #expect(layer?.shadowOffset.height == theme.shadowLarge.offsetY)
+  }
+
   @Test func sheetsWithoutMaximizeStayCompact() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
@@ -130,6 +181,97 @@ struct MosaicSheetTests {
     #expect(sheet.isMaximizeControlVisibleForTesting == false)
     sheet.setMaximized(true)
     #expect(sheet.isMaximized == false)
+  }
+}
+
+@MainActor
+@Suite
+struct MosaicFloatingChromeTests {
+  @Test func textFieldMatchesControlHeight() {
+    let field = MosaicTextField(frame: .zero)
+    field.translatesAutoresizingMaskIntoConstraints = false
+    #expect(field.fittingSize.height == MosaicTheme.standard.controlHeight)
+    #expect(field.layer?.cornerRadius == MosaicTheme.standard.cornerRadiusSmall)
+  }
+
+  @Test func glyphButtonUsesTheThreeSizesAndHoverWash() {
+    let theme = MosaicTheme.standard
+    let button = MosaicGlyphButton(
+      systemImage: "xmark",
+      accessibilityLabel: "Close",
+      hoverTint: theme.colors.danger
+    )
+    #expect(button.size == .small)
+    #expect(button.intrinsicContentSize == NSSize(width: 18, height: 18))
+    button.setProminent(true)
+    #expect(button.size == .medium)
+    #expect(button.intrinsicContentSize.width == 22)
+
+    let large = MosaicGlyphButton(
+      systemImage: "sidebar.leading",
+      accessibilityLabel: "Toggle Sidebar",
+      size: .large,
+      chrome: .floating
+    )
+    large.layoutSubtreeIfNeeded()
+    #expect(large.intrinsicContentSize.width == 28)
+    #expect(large.layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(large.layer?.borderWidth == 1)
+
+    let hover = MosaicGlyphButton(
+      systemImage: "xmark",
+      accessibilityLabel: "Close",
+      hoverTint: theme.colors.danger
+    )
+    hover.setFrameSize(NSSize(width: 18, height: 18))
+    let event = NSEvent.enterExitEvent(
+      with: .mouseEntered,
+      location: .zero,
+      modifierFlags: [],
+      timestamp: 0,
+      windowNumber: 0,
+      context: nil,
+      eventNumber: 0,
+      trackingNumber: 0,
+      userData: nil
+    )!
+    hover.mouseEntered(with: event)
+    hover.withEffectiveAppearance {
+      #expect(abs((hover.layer?.backgroundColor?.alpha ?? 0) - theme.alphaHover) < 0.001)
+    }
+  }
+
+  @Test func glyphButtonsShareABox() throws {
+    let gear = MosaicGlyphButton(systemImage: "gearshape", accessibilityLabel: "Settings")
+    let close = MosaicGlyphButton(systemImage: "xmark", accessibilityLabel: "Close")
+    for button in [gear, close] {
+      button.setFrameSize(NSSize(width: 18, height: 18))
+      button.layoutSubtreeIfNeeded()
+    }
+    let gearGlyph = try #require(gear.subviews.first as? NSImageView)
+    let closeGlyph = try #require(close.subviews.first as? NSImageView)
+    #expect(gearGlyph.frame.size == closeGlyph.frame.size)
+    #expect(abs(gearGlyph.frame.midY - closeGlyph.frame.midY) < 0.01)
+    #expect(abs(gearGlyph.frame.midX - closeGlyph.frame.midX) < 0.01)
+  }
+
+  @Test func panelUsesFloatingChromeTokens() {
+    let panel = MosaicPanel(frame: .zero)
+    panel.theme = .standard
+    let theme = MosaicTheme.standard
+    #expect(panel.layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(panel.layer?.borderWidth == 1)
+    #expect(panel.layer?.shadowOpacity == theme.shadowSmall.opacity)
+    #expect(panel.layer?.shadowRadius == theme.shadowSmall.radius)
+  }
+
+  @Test func toastUsesMediumChrome() {
+    let toast = MosaicToastView(message: "Copied")
+    let theme = MosaicTheme.standard
+    #expect(toast.layer?.cornerRadius == theme.cornerRadiusMedium)
+    #expect(toast.layer?.borderWidth == 1)
+    #expect(toast.layer?.shadowOpacity == theme.shadowMedium.opacity)
+    #expect(toast.layer?.shadowRadius == theme.shadowMedium.radius)
   }
 }
 
@@ -156,4 +298,13 @@ struct AppleMusicMarkTests {
     mark.layoutSubtreeIfNeeded()
     #expect(abs(mark.cornerRadiusForTesting - 10) < 0.01)
   }
+}
+
+func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.02) -> Bool {
+  guard let lhs = lhs.usingColorSpace(.sRGB), let rhs = rhs.usingColorSpace(.sRGB) else {
+    return false
+  }
+  return abs(lhs.redComponent - rhs.redComponent) < epsilon
+    && abs(lhs.greenComponent - rhs.greenComponent) < epsilon
+    && abs(lhs.blueComponent - rhs.blueComponent) < epsilon
 }

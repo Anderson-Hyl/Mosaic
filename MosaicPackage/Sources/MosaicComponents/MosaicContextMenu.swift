@@ -606,9 +606,9 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
 /// converted to points). Retune the menu from here rather than inline.
 @MainActor
 private enum MenuMetrics {
-  static let cornerRadius: CGFloat = 10
+  static var cornerRadius: CGFloat { MosaicTheme.standard.cornerRadiusMedium }
   static let rowHeight: CGFloat = 28
-  static let rowCornerRadius: CGFloat = 6
+  static var rowCornerRadius: CGFloat { MosaicTheme.standard.cornerRadiusSmall }
   static let plateInsetH: CGFloat = 6
   static let plateInsetV: CGFloat = 4
   static let rowLeading: CGFloat = 10
@@ -631,7 +631,9 @@ private enum MenuMetrics {
   static let maxListHeight: CGFloat = 400
   static let searchHeight: CGFloat = 28
 
-  static var titleFont: NSFont { .systemFont(ofSize: 13, weight: .regular) }
+  static var titleFont: NSFont {
+    .systemFont(ofSize: MosaicTheme.standard.fontSizeHeadline, weight: .regular)
+  }
   static var sectionFont: NSFont { .systemFont(ofSize: 11, weight: .medium) }
 }
 
@@ -669,14 +671,14 @@ private struct MenuSurface {
 
   var rowHover: NSColor {
     isDark
-      ? NSColor.white.withAlphaComponent(0.10)
-      : NSColor.black.withAlphaComponent(0.05)
+      ? NSColor.white.withAlphaComponent(MosaicTheme.standard.alphaHover)
+      : NSColor.black.withAlphaComponent(MosaicTheme.standard.alphaSubtle)
   }
 
   var rowActive: NSColor {
     isDark
-      ? NSColor.white.withAlphaComponent(0.14)
-      : NSColor.black.withAlphaComponent(0.08)
+      ? NSColor.white.withAlphaComponent(MosaicTheme.standard.alphaPressed)
+      : NSColor.black.withAlphaComponent(MosaicTheme.standard.alphaHover)
   }
 
   var searchFill: NSColor { rowHover }

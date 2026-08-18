@@ -135,6 +135,113 @@ struct MosaicOutlineViewTests {
     )
   }
 
+  @Test func appearanceChangeKeepsRowsAndSelection() throws {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.selectedItemID = "First"
+    view.layoutSubtreeIfNeeded()
+    let list = try #require(outline(in: view))
+    let rowsBefore = list.numberOfRows
+    view.appearance = NSAppearance(named: .aqua)
+    view.viewDidChangeEffectiveAppearance()
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.viewDidChangeEffectiveAppearance()
+    #expect(list.numberOfRows == rowsBefore)
+    #expect(view.selectedItemID == "First")
+  }
+
+  @Test func contentHeightMatchesVisibleRows() {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.layoutSubtreeIfNeeded()
+    #expect(abs(view.contentHeight - 88) < 0.5)
+    view.items = items(["First"])
+    view.layoutSubtreeIfNeeded()
+    #expect(abs(view.contentHeight - 58) < 0.5)
+  }
+
+  @Test func arrowsMoveSelectionAndReturnActivates() throws {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.layoutSubtreeIfNeeded()
+    var activated: [String] = []
+    view.onSelect = { activated.append($0) }
+
+    func key(_ code: UInt16) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown,
+        location: .zero,
+        modifierFlags: [],
+        timestamp: 0,
+        windowNumber: 0,
+        context: nil,
+        characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false,
+        keyCode: code
+      )!
+    }
+
+    view.performKeyDownForTesting(key(125))
+    #expect(view.selectedItemID == "room")
+    #expect(activated.isEmpty, "arrows only highlight")
+    view.performKeyDownForTesting(key(125))
+    #expect(view.selectedItemID == "First")
+    view.performKeyDownForTesting(key(36))
+    #expect(activated == ["First"])
+  }
+
+  @Test func aRightClickReportsTheRoomAndTileRows() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = [
+      MosaicOutlineItem(
+        id: "room",
+        title: "Room",
+        kind: .group,
+        children: [MosaicOutlineItem(id: "tile", title: "Tile", kind: .leaf)]
+      )
+    ]
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    var reported: [String?] = []
+    view.onContextMenu = { id, _ in reported.append(id) }
+
+    func click(row: Int) -> NSEvent {
+      let rect = list.rect(ofRow: row)
+      let local = NSPoint(x: rect.midX, y: rect.midY)
+      let windowPoint = list.convert(local, to: nil)
+      return NSEvent.mouseEvent(
+        with: .rightMouseDown,
+        location: windowPoint,
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: host.windowNumber,
+        context: nil,
+        eventNumber: row + 1,
+        clickCount: 1,
+        pressure: 1
+      )!
+    }
+
+    view.performContextMenuForTesting(click(row: 0))
+    view.performContextMenuForTesting(click(row: 1))
+    #expect(reported == ["room", "tile"])
+  }
+
   @Test func collapsingAGroupSurvivesAReload() throws {
     _ = NSApplication.shared
     let host = NSWindow(

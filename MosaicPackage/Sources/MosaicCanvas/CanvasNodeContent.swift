@@ -468,16 +468,19 @@ final class PlaceholderNodeView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = MosaicTheme.standard.cornerRadiusMedium
     layer?.borderWidth = 1
 
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    titleLabel.font = MosaicTheme.standard.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
 
-    kindLabel.font = .systemFont(ofSize: 11, weight: .medium)
+    kindLabel.font = .systemFont(
+      ofSize: MosaicTheme.standard.fontSizeCaption,
+      weight: .medium
+    )
 
-    tierLabel.font = .systemFont(ofSize: 10, weight: .regular)
+    tierLabel.font = MosaicTheme.standard.fontCaption
 
     for label in [titleLabel, kindLabel, tierLabel] {
       label.translatesAutoresizingMaskIntoConstraints = false
@@ -516,22 +519,13 @@ final class PlaceholderNodeView: NSView {
     kindLabel.isHidden = isThumbnail
     tierLabel.isHidden = isThumbnail
 
-    // Tiles are the raised surface above the canvas floor; every tier stays on
-    // `background` so none of them dissolve into the canvas. Selection is the
-    // accent at full strength on every tier, same as the real tile kinds.
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .preview:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .live:
-        layer?.borderColor = theme.colors.accent.cgColor
-        layer?.borderWidth = 2
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
   }
 

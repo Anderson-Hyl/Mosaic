@@ -37,6 +37,14 @@ struct TileTitleBarTests {
     return (window, canvas)
   }
 
+  private func firstHost(in view: NSView, id: CanvasNodeID) -> CanvasNodeHostView? {
+    if let host = view as? CanvasNodeHostView, host.nodeID == id { return host }
+    for child in view.subviews {
+      if let found = firstHost(in: child, id: id) { return found }
+    }
+    return nil
+  }
+
   private func titleBarButtons(in view: NSView) -> [TileTitleBarButton] {
     if let button = view as? TileTitleBarButton { return [button] }
     return view.subviews.flatMap(titleBarButtons(in:))
@@ -81,9 +89,7 @@ struct TileTitleBarTests {
 
     // Scoped to the tile itself: the fullscreen header and the canvas chrome
     // use the same control, and they are laid out on their own terms.
-    let host = try #require(
-      canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first { $0.nodeID == node.id }
-    )
+    let host = try #require(firstHost(in: canvas, id: node.id))
     let tile = try #require(host.contentView)
     let buttons = titleBarButtons(in: tile).filter { !$0.isHidden }
     #expect(buttons.count == 4, "a bound window tile shows focus, settings, maximize and close")

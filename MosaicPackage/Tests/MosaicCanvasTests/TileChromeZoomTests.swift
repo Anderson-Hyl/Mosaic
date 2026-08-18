@@ -51,8 +51,7 @@ struct TileChromeZoomTests {
       }
       return nil
     }
-    guard let host = canvas.subviews.first(where: { ($0 as? CanvasNodeHostView)?.nodeID == id })
-    else { return nil }
+    guard let host = hostView(for: id, in: canvas) else { return nil }
     return walk(host)
   }
 
@@ -60,7 +59,14 @@ struct TileChromeZoomTests {
     for id: CanvasNodeID,
     in canvas: InfiniteCanvasNSView
   ) -> CanvasNodeHostView? {
-    canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first { $0.nodeID == id }
+    func walk(_ view: NSView) -> CanvasNodeHostView? {
+      if let host = view as? CanvasNodeHostView, host.nodeID == id { return host }
+      for child in view.subviews {
+        if let found = walk(child) { return found }
+      }
+      return nil
+    }
+    return walk(canvas)
   }
 
   /// Where the button is drawn, as a fraction of the tile's on-screen box. The

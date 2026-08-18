@@ -63,7 +63,7 @@ public enum WorkspaceLayout: String, Equatable, Sendable, CaseIterable, Codable 
   /// Strip at the top of a region, left clear for its name. Slots start below
   /// it, and the canvas uses the same band as the region's drag handle — what
   /// you grab is exactly the part no tile can occupy.
-  public static let titleInset: Double = 26
+  public static let titleInset: Double = 34
 
   /// Slot rectangles in reading order, inset from the region's edges.
   ///

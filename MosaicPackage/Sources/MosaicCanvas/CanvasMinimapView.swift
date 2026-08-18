@@ -11,15 +11,13 @@ public final class CanvasMinimapView: NSView {
   private var snapshot = CanvasSceneSnapshot()
   private var canvasViewSize = CanvasSize.zero
   private var theme = MosaicTheme.standard
+  private var activeWorkspaceID: UUID?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = false
-    layer?.shadowOpacity = 0.22
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -2)
-    layer?.shadowColor = NSColor.black.cgColor
+    applyChrome()
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
     setAccessibilityLabel("Canvas Overview")
@@ -32,11 +30,24 @@ public final class CanvasMinimapView: NSView {
 
   public override var isFlipped: Bool { true }
 
-  public func apply(snapshot: CanvasSceneSnapshot, canvasViewSize: CanvasSize, theme: MosaicTheme) {
+  public func apply(
+    snapshot: CanvasSceneSnapshot,
+    canvasViewSize: CanvasSize,
+    theme: MosaicTheme,
+    activeWorkspaceID: UUID? = nil
+  ) {
     self.snapshot = snapshot
     self.canvasViewSize = canvasViewSize
     self.theme = theme
+    self.activeWorkspaceID = activeWorkspaceID
+    applyChrome()
     needsDisplay = true
+  }
+
+  private func applyChrome() {
+    if let layer {
+      theme.paintShadow(theme.shadowSmall, on: layer)
+    }
   }
 
   /// The map is chrome over the canvas; its clicks must not fall through and
@@ -92,27 +103,51 @@ public final class CanvasMinimapView: NSView {
       let accent = NSColor(
         srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: 1
       )
+      let selected = region.id == activeWorkspaceID
+      let chrome = theme.selectionChrome(isSelected: selected)
       let rect = mapped(region.frame)
       let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
-      accent.withAlphaComponent(0.16).setFill()
+      accent.withAlphaComponent(selected ? chrome.washAlpha : theme.alphaSubtle).setFill()
       path.fill()
-      accent.withAlphaComponent(0.7).setStroke()
-      path.lineWidth = 1
+      // Selection speaks the system accent here as on the canvas; the
+      // workspace's own colour stays in the wash and the chip mark.
+      if selected {
+        theme.colors.accent.setStroke()
+      } else {
+        accent.withAlphaComponent(theme.alphaStroke).setStroke()
+      }
+      path.lineWidth = chrome.borderWidth
       path.stroke()
-      // The title band, echoed as a solid sliver so each block reads as a
-      // workspace and carries its color even at this size.
-      let band = NSBezierPath(
-        roundedRect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(3, rect.height)),
-        xRadius: 1.5,
-        yRadius: 1.5
-      )
-      accent.setFill()
-      band.fill()
+      // The canvas header's name chip at map scale: a small solid mark in
+      // the top-left corner, not the old full-width band sliver.
+      if rect.width >= 10, rect.height >= 8 {
+        let chip = NSBezierPath(
+          roundedRect: CGRect(
+            x: rect.minX + 2,
+            y: rect.minY + 2,
+            width: min(10, rect.width * 0.4),
+            height: 3
+          ),
+          xRadius: 1.5,
+          yRadius: 1.5
+        )
+        accent.setFill()
+        chip.fill()
+      }
     }
 
-    theme.colors.grayText.withAlphaComponent(0.55).setFill()
     for node in snapshot.nodes {
-      NSBezierPath(roundedRect: mapped(node.frame), xRadius: 1.5, yRadius: 1.5).fill()
+      let mark = NSBezierPath(roundedRect: mapped(node.frame), xRadius: 1.5, yRadius: 1.5)
+      if snapshot.selection.contains(node.id) {
+        theme.colors.accent.withAlphaComponent(theme.alphaSelected).setFill()
+        mark.fill()
+        theme.colors.accent.setStroke()
+        mark.lineWidth = MosaicSelectionChrome.selectedBorderWidth
+        mark.stroke()
+      } else {
+        theme.colors.grayText.withAlphaComponent(0.55).setFill()
+        mark.fill()
+      }
     }
 
     // Where the camera is, clamped into the map when it wanders past the

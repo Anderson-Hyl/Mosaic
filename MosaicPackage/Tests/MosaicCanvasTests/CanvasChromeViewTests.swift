@@ -1,0 +1,118 @@
+import AppKit
+import MosaicComponents
+import MosaicCore
+import Testing
+
+@testable import MosaicCanvas
+
+@MainActor
+@Suite
+struct CanvasChromeViewTests {
+  private func makeChrome(
+    zoom: Double = 1.12,
+    nodeCount: Int = 5,
+    selectionCount: Int = 0,
+    expanded: Bool = true
+  ) -> CanvasChromeView {
+    _ = NSApplication.shared
+    let chrome = CanvasChromeView(frame: .zero)
+    chrome.translatesAutoresizingMaskIntoConstraints = false
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.addSubview(chrome)
+    NSLayoutConstraint.activate([
+      chrome.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
+      chrome.topAnchor.constraint(equalTo: host.topAnchor, constant: 12),
+    ])
+    chrome.update(
+      backgroundStyle: .dots,
+      zoom: zoom,
+      nodeCount: nodeCount,
+      selectionCount: selectionCount
+    )
+    chrome.setExpanded(expanded, animated: false)
+    host.layoutSubtreeIfNeeded()
+    return chrome
+  }
+
+  @Test
+  func collapsedPillShowsOnlyTheZoomReading() {
+    let chrome = makeChrome(expanded: false)
+    #expect(chrome.zoomPercentTextForTesting == "112%")
+    #expect(!chrome.isExpanded)
+    #expect(chrome.fittingSize.height == 26)
+    #expect(chrome.fittingSize.width < 120)
+  }
+
+  @Test
+  func expandedPanelPlacesReadingsAndHidesTheOldStatusLine() {
+    let chrome = makeChrome()
+    #expect(chrome.isExpanded)
+    #expect(chrome.tileCountTextForTesting == "5 tiles")
+    #expect(chrome.metaTextForTesting == "0 selected")
+    #expect(chrome.zoomPercentTextForTesting == "112%")
+    #expect(!chrome.metaTextForTesting.contains("zoom"))
+    #expect(!chrome.metaTextForTesting.contains("dots"))
+    #expect(!chrome.isShortcutsOpenForTesting)
+    #expect(abs(chrome.fittingSize.width - 272) < 0.5)
+  }
+
+  @Test
+  func emptyCanvasMovesTheCountToMetaAndDisablesFit() {
+    let chrome = makeChrome(nodeCount: 0, selectionCount: 0)
+    #expect(chrome.tileCountTextForTesting.isEmpty)
+    #expect(chrome.metaTextForTesting == "0 tiles")
+    #expect(!chrome.isFitEnabledForTesting)
+    var fitted = false
+    chrome.onFitAll = { fitted = true }
+    chrome.clickFitForTesting()
+    #expect(!fitted)
+  }
+
+  @Test
+  func zoomRowFiresTheVisibleCommands() {
+    let chrome = makeChrome()
+    var zoomIn = 0
+    var zoomOut = 0
+    var reset = 0
+    var fit = 0
+    chrome.onZoomIn = { zoomIn += 1 }
+    chrome.onZoomOut = { zoomOut += 1 }
+    chrome.onResetZoom = { reset += 1 }
+    chrome.onFitAll = { fit += 1 }
+    chrome.clickZoomInForTesting()
+    chrome.clickZoomOutForTesting()
+    chrome.clickZoomResetForTesting()
+    chrome.clickFitForTesting()
+    #expect(zoomIn == 1)
+    #expect(zoomOut == 1)
+    #expect(reset == 1)
+    #expect(fit == 1)
+  }
+
+  @Test
+  func shortcutsOpenAsATwoColumnCheatsheet() {
+    let chrome = makeChrome()
+    chrome.toggleShortcutsForTesting()
+    chrome.superview?.layoutSubtreeIfNeeded()
+    #expect(chrome.isShortcutsOpenForTesting)
+    #expect(
+      chrome.shortcutHintsForTesting.map(\.0) == [
+        "scroll",
+        "⌥/⌘ scroll",
+        "space-drag",
+        "⌘-drag",
+      ]
+    )
+  }
+
+  @Test
+  func plateUsesFloatingChromeTokens() {
+    let chrome = makeChrome()
+    let theme = MosaicTheme.standard
+    let layer = chrome.plateLayerForTesting
+    #expect(layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(layer?.borderWidth == 1)
+    #expect(layer?.shadowOpacity == theme.shadowSmall.opacity)
+    #expect(layer?.shadowRadius == theme.shadowSmall.radius)
+  }
+}

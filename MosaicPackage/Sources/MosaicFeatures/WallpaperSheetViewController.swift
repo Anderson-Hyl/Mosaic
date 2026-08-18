@@ -26,6 +26,7 @@ public final class WallpaperSheetViewController: MosaicSheetViewController {
       width: 480,
       theme: theme
     )
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)

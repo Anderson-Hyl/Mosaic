@@ -514,9 +514,10 @@ struct UIDriverTests {
     let (window, workspace) = makeHost()
     defer { tearDownHost(window) }
     var tapped = false
-    let button = MosaicIconButton(
+    let button = MosaicGlyphButton(
       systemImage: "plus",
       accessibilityLabel: "Add room",
+      size: .large,
       toolTip: "New Room"
     )
     button.onActivate = { tapped = true }

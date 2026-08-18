@@ -40,11 +40,15 @@ When working on **room soundtrack**, MusicKit, or a canvas song poster,
 also read:
 
 11. `Documentation/Mosaic · Handoff · Room Soundtrack.md`
+    and `Design/Redesign/Soundtrack Picker 提案（离线版）.html` when
+    changing the picker sheet.
 
 Do not add a music tile kind. Soundtrack is an app property. Playback
 is in-process `ApplicationMusicPlayer` (set the queue, `play()`, then
 `playbackRate = 1` if it returns paused). Do not bring Music.app
 forward. `SystemMusicPlayer` is still unavailable on macOS.
+Brand red marks the header note and the hero play badge only — picker
+controls stay on the app accent.
 
 When working on **user-bound surfaces** (web URL / window bind at create,
 `createBoundSurface`, or one-shot `mosaic_create_tile`), also read:
@@ -54,6 +58,23 @@ When working on **user-bound surfaces** (web URL / window bind at create,
 
 Do not fold soundtrack into `createBoundSurface`. Binding a page or
 window is a separate line from the app's song.
+
+When working on **UI redesign**, design tokens, selection language, workspace
+chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
+state, NodeView metrics), also read:
+
+14. `Documentation/Mosaic · Handoff · UI Redesign.md`
+15. `Design/Redesign/Mosaic 设计检视.dc.html` (original audit)
+16. `Design/Mosaic Design Audit.dc.html` (living step board)
+17. `Design/Redesign/Mosaic Tile 检视（离线版）.html`
+18. `Design/Redesign/Mosaic Tile 设计图（离线版）.html`
+19. `Design/Redesign/Canvas Chrome 提案（离线版）.html` (canvas configuration card)
+20. `Design/Redesign/Sidebar 设计（离线版）.html` (sidebar modes, rows, menus)
+
+Do not invent a second palette. Expand `MosaicTheme` and walk surfaces onto
+it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13. Tile design
+mocks are schematic: apply the principles on the current implementation;
+do not replace live content with the drawings.
 
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window

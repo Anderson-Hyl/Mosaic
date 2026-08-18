@@ -157,10 +157,18 @@ public struct CanvasFeature {
   /// Fitting never zooms *in* past this — a small region filling a large
   /// window at 3–4× would be a wall of huge chrome, not "a comfortable size".
   static let maximumFitZoom: Double = 1.5
-  /// One keyboard zoom step (⌘±). Gesture zoom stays continuous under the cursor.
+  /// Legacy multiplicative step, kept for `zoomBy`. ⌘± and the chrome
+  /// − / + row walk `zoomStops` instead. Gesture zoom stays continuous.
   static let keyboardZoomFactor: Double = 1.25
+  /// Discrete stops for the chrome − / + row and ⌘±. Gesture zoom stays free.
+  static let zoomStops: [Double] = [0.25, 0.50, 0.75, 1.0, 1.5, 2.0]
   /// Keyboard zoom glide — shorter than sidebar focus (0.9s), still eased.
   static let keyboardZoomDuration: TimeInterval = 0.28
+
+  public enum ZoomStepDirection: Equatable, Sendable {
+    case inward
+    case outward
+  }
 
   /// Offset between tiles when several arrive in one drop, so they land as a
   /// readable stack rather than exactly on top of each other.
@@ -477,8 +485,32 @@ public struct CanvasFeature {
     factor: Double,
     subject: CanvasRect?
   ) -> CanvasViewport {
+    viewportBySettingZoom(
+      current: current,
+      zoom: current.zoom * factor,
+      subject: subject
+    )
+  }
+
+  /// Next stop on `zoomStops` in `direction`. Already past the last stop
+  /// keeps the current zoom — pinch can still go further.
+  static func nextZoomStop(from zoom: Double, direction: ZoomStepDirection) -> Double {
+    let epsilon = 0.001
+    switch direction {
+    case .inward:
+      return zoomStops.first { $0 > zoom + epsilon } ?? zoom
+    case .outward:
+      return zoomStops.last { $0 < zoom - epsilon } ?? zoom
+    }
+  }
+
+  static func viewportBySettingZoom(
+    current: CanvasViewport,
+    zoom: Double,
+    subject: CanvasRect?
+  ) -> CanvasViewport {
     var next = current
-    next.zoom = current.zoom * factor
+    next.zoom = zoom
     if let subject, subject.width > 0, subject.height > 0 {
       next.center = subject.center
     }
@@ -490,7 +522,35 @@ public struct CanvasFeature {
     nodes: IdentifiedArrayOf<CanvasNode>,
     selection: Set<CanvasNodeID>
   ) -> CanvasRect? {
-    let frames = selection.compactMap { nodes[id: $0]?.frame }
+    unionFrame(nodes.compactMap { selection.contains($0.id) ? $0.frame : nil })
+  }
+
+  /// Bounding frame of every tile, if any.
+  static func nodesFrame(nodes: some Sequence<CanvasNode>) -> CanvasRect? {
+    unionFrame(nodes.map(\.frame))
+  }
+
+  /// Selection, else the active workspace, else nil (zoom about camera center).
+  static func zoomSubject(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    selection: Set<CanvasNodeID>,
+    workspaces: [CanvasWorkspaceRegion],
+    activeWorkspaceID: UUID?
+  ) -> CanvasRect? {
+    if let selection = selectionFrame(nodes: nodes, selection: selection) {
+      return selection
+    }
+    if let workspaceID = activeWorkspaceID,
+      let region = workspaces.first(where: { $0.id == workspaceID }),
+      region.frame.width > 0,
+      region.frame.height > 0
+    {
+      return region.frame
+    }
+    return nil
+  }
+
+  private static func unionFrame(_ frames: [CanvasRect]) -> CanvasRect? {
     guard let first = frames.first else { return nil }
     return frames.dropFirst().reduce(first) { $0.union($1) }
   }

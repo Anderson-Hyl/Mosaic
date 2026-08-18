@@ -27,7 +27,7 @@ final class TextNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 8
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     bodyLabel.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
@@ -97,6 +97,12 @@ final class TextNodeView: NSView {
       makeTextViewIfNeeded()
       if let textView, textView.string != node.content, !textView.isUserEditing {
         textView.string = node.content
+        if let style = textView.defaultParagraphStyle, let storage = textView.textStorage {
+          let range = NSRange(location: 0, length: storage.length)
+          if range.length > 0 {
+            storage.addAttribute(.paragraphStyle, value: style, range: range)
+          }
+        }
       }
     }
 
@@ -135,6 +141,7 @@ final class TextNodeView: NSView {
     text.usesFontPanel = false
     text.allowsUndo = true
     text.drawsBackground = false
+    text.focusRingType = .none
     text.isVerticallyResizable = true
     text.isHorizontallyResizable = false
     text.isContinuousSpellCheckingEnabled = false
@@ -145,7 +152,15 @@ final class TextNodeView: NSView {
     text.textContainerInset = NSSize(width: 0, height: 0)
     text.textContainer?.widthTracksTextView = true
     text.textContainer?.lineFragmentPadding = 0
-    text.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
+    let font = NSFont.systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
+    text.font = font
+    text.defaultParagraphStyle = TileChrome.bodyParagraphStyle(
+      lineHeightMultiple: TileChrome.textBodyLineHeightMultiple
+    )
+    var typing = text.typingAttributes
+    typing[.font] = font
+    typing[.paragraphStyle] = text.defaultParagraphStyle
+    text.typingAttributes = typing
     text.translatesAutoresizingMaskIntoConstraints = false
     text.onTextChange = { [weak self] string in
       guard let self else { return }
@@ -172,11 +187,12 @@ final class TextNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      let selected = isSelected || tier == .live
-      layer?.borderWidth = selected ? 2 : 1
-      layer?.borderColor =
-        (selected ? theme.colors.accent : theme.colors.border).cgColor
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     let empty = storedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     bodyLabel.textColor = empty ? theme.colors.tertiaryText : theme.colors.text

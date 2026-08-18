@@ -15,6 +15,7 @@ final class RainNodeView: NSView {
   private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   let rainView = DigitalRainView()
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -27,13 +28,10 @@ final class RainNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
+  private let padding = TileChrome.padding
 
   var isAnimating: Bool { rainView.isAnimating }
 
@@ -43,7 +41,7 @@ final class RainNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -52,9 +50,11 @@ final class RainNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
+    addSubview(shortcutBadge)
+
     rainView.translatesAutoresizingMaskIntoConstraints = false
     rainView.wantsLayer = true
-    rainView.layer?.cornerRadius = 6
+    rainView.layer?.cornerRadius = theme.cornerRadiusSmall
     rainView.layer?.masksToBounds = true
     addSubview(rainView)
 
@@ -73,28 +73,40 @@ final class RainNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
-      rainView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      rainView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      rainView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-      rainView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
+      ),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      rainView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.mediaInset),
+      rainView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.mediaInset),
+      rainView.topAnchor.constraint(
+        equalTo: titleLabel.bottomAnchor,
+        constant: TileChrome.mediaInset
+      ),
+      rainView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -TileChrome.mediaInset),
+
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
 
@@ -119,14 +131,17 @@ final class RainNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
-    titleLabel.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
+    let chromeHidden = tier == .thumbnail
+    titleLabel.isHidden = chromeHidden
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -150,19 +165,17 @@ final class RainNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = 1
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
-      case .preview:
-        layer?.borderWidth = 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     titleLabel.textColor = theme.colors.text
+    shortcutBadge.textColor = theme.colors.tertiaryText
+    settingsButton.apply(tint: theme.colors.grayText)
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
   }
 }

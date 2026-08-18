@@ -1,7 +1,6 @@
 import AppKit
 
-/// Transient notification card: a short message and an optional action button,
-/// styled like the rest of the floating chrome (panel plate, shadow, no stroke).
+/// Transient notification card: a short message and an optional action button.
 ///
 /// The view is passive — presentation, positioning and the dismissal timer
 /// belong to whoever installs it. A status toast (copy succeeded, etc.) uses
@@ -78,12 +77,12 @@ public final class MosaicToastView: NSView {
     messageLabel.font = theme.fontRegular
     messageLabel.textColor = theme.colors.text
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = theme.cornerRadiusMedium
-      layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = 0.28
-      layer?.shadowRadius = 14
-      layer?.shadowOffset = CGSize(width: 0, height: -2)
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusMedium,
+        shadow: theme.shadowMedium
+      )
     }
   }
 

@@ -51,6 +51,7 @@ public final class WindowPickerViewController: MosaicSheetViewController {
       width: 720,
       theme: theme
     )
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)
@@ -433,11 +434,11 @@ final class WindowPickerCardView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 8
+    layer?.cornerRadius = theme.cornerRadiusSmall
     layer?.masksToBounds = true
 
     preview.wantsLayer = true
-    preview.layer?.cornerRadius = 6
+    preview.layer?.cornerRadius = theme.cornerRadiusSmall
     preview.layer?.masksToBounds = true
     imageLayer.contentsGravity = .resizeAspect
     preview.layer?.addSublayer(imageLayer)
@@ -453,7 +454,7 @@ final class WindowPickerCardView: NSView {
 
     subtitleLabel.stringValue =
       source.width > 0 ? "\(Int(source.width))×\(Int(source.height))" : source.applicationName
-    subtitleLabel.font = .systemFont(ofSize: 10, weight: .regular)
+    subtitleLabel.font = theme.fontCaption
     subtitleLabel.lineBreakMode = .byTruncatingTail
     subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(subtitleLabel)

@@ -23,7 +23,9 @@ final class CodeNodeView: NSView {
   private var text: String?
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   private let previewLabel = NSTextField(wrappingLabelWithString: "")
+  private let emptyState = TileEmptyState()
   private var scrollView: NSScrollView?
   private var textView: NSTextView?
   private let copyButton = TileTitleBarButton(
@@ -41,14 +43,11 @@ final class CodeNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
-  private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
+  private let padding = TileChrome.padding
+  private let titleToBody = TileChrome.titleToBody
   /// Lines the static preview draws. Enough to recognise a file, few enough
   /// that an unfocused tile costs almost nothing.
   private let previewLineLimit = 40
@@ -59,7 +58,7 @@ final class CodeNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -68,10 +67,14 @@ final class CodeNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    previewLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+    previewLabel.font = theme.fontMono
     previewLabel.lineBreakMode = .byClipping
     previewLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(previewLabel)
+
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(emptyState)
+    addSubview(shortcutBadge)
 
     copyButton.translatesAutoresizingMaskIntoConstraints = false
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
@@ -91,7 +94,14 @@ final class CodeNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: copyButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
+      ),
+
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: copyButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
       ),
 
       previewLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
@@ -99,26 +109,32 @@ final class CodeNodeView: NSView {
       previewLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
       previewLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -padding),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      emptyState.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      emptyState.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      emptyState.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      emptyState.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
+
+      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.buttonTrailing),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
+      copyButton.trailingAnchor.constraint(
+        equalTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -144,14 +160,17 @@ final class CodeNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
-    copyButton.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
+    let chromeHidden = tier == .thumbnail
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    copyButton.isHidden = chromeHidden
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
@@ -169,15 +188,29 @@ final class CodeNodeView: NSView {
     switch tier {
     case .thumbnail:
       previewLabel.isHidden = true
+      emptyState.isHidden = true
       teardownTextView()
     case .preview:
-      previewLabel.isHidden = false
-      previewLabel.stringValue = previewText()
       teardownTextView()
+      let missing = loadedText() == nil
+      previewLabel.isHidden = missing
+      emptyState.isHidden = !missing
+      if missing {
+        showMissingEmptyState()
+      } else {
+        previewLabel.stringValue = previewText()
+      }
     case .live:
       previewLabel.isHidden = true
-      buildTextViewIfNeeded()
-      textView?.string = loadedText() ?? missingText()
+      let missing = loadedText() == nil
+      emptyState.isHidden = !missing
+      if missing {
+        teardownTextView()
+        showMissingEmptyState()
+      } else {
+        buildTextViewIfNeeded()
+        textView?.string = loadedText() ?? ""
+      }
     }
 
     applyColors()
@@ -190,9 +223,17 @@ final class CodeNodeView: NSView {
     return text
   }
 
-  // TODO: localize once a String Catalog is in place.
   private func missingText() -> String {
-    path.isEmpty ? "no file" : "file not found · \(path)"
+    path.isEmpty ? "No file" : "file not found · \(path)"
+  }
+
+  private func showMissingEmptyState() {
+    emptyState.apply(
+      symbol: "doc.text",
+      message: missingText(),
+      theme: theme,
+      compact: TileChrome.isEmptyStateCompact(in: bounds)
+    )
   }
 
   private func previewText() -> String {
@@ -214,6 +255,7 @@ final class CodeNodeView: NSView {
     view.isSelectable = true
     view.isRichText = false
     view.drawsBackground = false
+    view.focusRingType = .none
     view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
     view.textContainerInset = NSSize(width: 0, height: 2)
     scroll.documentView = view
@@ -265,27 +307,28 @@ final class CodeNodeView: NSView {
   }
 
   private var resizeHandleRect: NSRect {
-    NSRect(x: bounds.maxX - 16, y: bounds.maxY - 16, width: 16, height: 16)
+    NSRect(
+      x: bounds.maxX - TileChrome.resizeHandle,
+      y: bounds.maxY - TileChrome.resizeHandle,
+      width: TileChrome.resizeHandle,
+      height: TileChrome.resizeHandle
+    )
   }
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = 1
-        layer?.borderColor = theme.colors.subtleBorder.cgColor
-      case .preview:
-        layer?.borderWidth = 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     titleLabel.textColor = theme.colors.text
+    shortcutBadge.textColor = theme.colors.tertiaryText
     previewLabel.textColor = theme.colors.grayText
     textView?.textColor = theme.colors.text
+    emptyState.applyColors()
     copyButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)

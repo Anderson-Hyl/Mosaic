@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 
 /// Modal sheet: a centred panel over a dimmed backdrop.
 ///
@@ -46,6 +47,13 @@ open class MosaicSheetViewController: NSViewController {
     }
   }
 
+  public var headerAccent: MosaicRGBA? {
+    didSet {
+      guard isViewLoaded else { return }
+      applyTheme()
+    }
+  }
+
   public var showsCloseButton = true {
     didSet {
       guard isViewLoaded else { return }
@@ -80,6 +88,33 @@ open class MosaicSheetViewController: NSViewController {
   private var titleTrailingToPanel: NSLayoutConstraint?
   private var contentTopToSubtitle: NSLayoutConstraint?
   private var contentTopToTitle: NSLayoutConstraint?
+  private var contentLeadingConstraint: NSLayoutConstraint?
+  private var contentTrailingConstraint: NSLayoutConstraint?
+  private var footerNoteLeadingConstraint: NSLayoutConstraint?
+  private var footerStackTrailingConstraint: NSLayoutConstraint?
+  private var footerStackLeadingMinConstraint: NSLayoutConstraint?
+  private var footerTopConstraint: NSLayoutConstraint?
+
+  public var contentInset: CGFloat = 20 {
+    didSet {
+      guard contentInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
+
+  public var footerInset: CGFloat = 20 {
+    didSet {
+      guard footerInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
+
+  public var contentBottomInset: CGFloat = 16 {
+    didSet {
+      guard contentBottomInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
 
   private var onCancel: (() -> Void)?
   private var compactPanelConstraints: [NSLayoutConstraint] = []
@@ -125,11 +160,11 @@ open class MosaicSheetViewController: NSViewController {
     root.addSubview(panel)
 
     titleLabel.stringValue = sheetTitle
-    titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+    titleLabel.font = theme.fontTitle
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
     subtitleLabel.stringValue = sheetSubtitle ?? ""
-    subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    subtitleLabel.font = theme.fontRegular
     subtitleLabel.isHidden = sheetSubtitle == nil
     subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -270,28 +305,57 @@ open class MosaicSheetViewController: NSViewController {
       subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
 
-      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
-
       footerBar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
       footerBar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
       footerBar.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
-      footerBar.topAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-      footerNoteLabel.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 20),
       footerNoteLabel.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
       footerNoteLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: footerStack.leadingAnchor,
         constant: -12
       ),
 
-      footerStack.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -20),
-      footerStack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: footerBar.leadingAnchor,
-        constant: 20
-      ),
       footerStack.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 13),
       footerStack.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -13),
+    ])
+
+    let contentLeading = contentView.leadingAnchor.constraint(
+      equalTo: panel.leadingAnchor,
+      constant: contentInset
+    )
+    let contentTrailing = contentView.trailingAnchor.constraint(
+      equalTo: panel.trailingAnchor,
+      constant: -contentInset
+    )
+    let footerNoteLeading = footerNoteLabel.leadingAnchor.constraint(
+      equalTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    let footerStackTrailing = footerStack.trailingAnchor.constraint(
+      equalTo: footerBar.trailingAnchor,
+      constant: -footerInset
+    )
+    let footerStackLeadingMin = footerStack.leadingAnchor.constraint(
+      greaterThanOrEqualTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    let footerTop = footerBar.topAnchor.constraint(
+      equalTo: contentView.bottomAnchor,
+      constant: contentBottomInset
+    )
+    contentLeadingConstraint = contentLeading
+    contentTrailingConstraint = contentTrailing
+    footerNoteLeadingConstraint = footerNoteLeading
+    footerStackTrailingConstraint = footerStackTrailing
+    footerStackLeadingMinConstraint = footerStackLeadingMin
+    footerTopConstraint = footerTop
+    NSLayoutConstraint.activate([
+      contentLeading,
+      contentTrailing,
+      footerNoteLeading,
+      footerStackTrailing,
+      footerStackLeadingMin,
+      footerTop,
     ])
 
     closeButton.isHidden = !showsCloseButton
@@ -370,22 +434,25 @@ open class MosaicSheetViewController: NSViewController {
     guard isViewLoaded else { return }
     view.withEffectiveAppearance {
       backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
-      panel.layer?.cornerRadius = 12
-      panel.layer?.backgroundColor = theme.colors.sheetBackground.cgColor
-      panel.layer?.borderWidth = 1
-      panel.layer?.borderColor = theme.colors.sheetHairline.cgColor
-      panel.layer?.shadowColor = NSColor.black.cgColor
-      panel.layer?.shadowOpacity = 0.5
-      panel.layer?.shadowRadius = 40
-      panel.layer?.shadowOffset = CGSize(width: 0, height: -12)
+      theme.paintFloatingChrome(
+        on: panel.layer,
+        plate: theme.colors.sheetBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowLarge
+      )
       footerBar.layer?.backgroundColor = theme.colors.sheetFooterFill.cgColor
-      footerBar.layer?.cornerRadius = 12
+      footerBar.layer?.cornerRadius = theme.cornerRadiusLarge
       footerBar.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
     }
     titleLabel.textColor = theme.colors.text
     subtitleLabel.textColor = theme.colors.grayText
     footerNoteLabel.textColor = theme.colors.grayText
-    iconView.contentTintColor = headerUsesAccent ? theme.colors.accent : theme.colors.grayText
+    if headerUsesAccent {
+      iconView.contentTintColor =
+        headerAccent.map(MosaicPalette.color) ?? theme.colors.accent
+    } else {
+      iconView.contentTintColor = theme.colors.grayText
+    }
     maximizeButton.theme = theme
     closeButton.theme = theme
     cancelButton?.theme = theme
@@ -447,6 +514,16 @@ open class MosaicSheetViewController: NSViewController {
     maximizeButton.setAccessibilityLabel(isMaximized ? "Restore" : "Maximize")
   }
 
+  private func applyEdgeInsets() {
+    contentLeadingConstraint?.constant = contentInset
+    contentTrailingConstraint?.constant = -contentInset
+    footerNoteLeadingConstraint?.constant = footerInset
+    footerStackTrailingConstraint?.constant = -footerInset
+    footerStackLeadingMinConstraint?.constant = footerInset
+    footerLeadingEqual?.constant = footerInset
+    footerTopConstraint?.constant = contentBottomInset
+  }
+
   private func refreshHeaderControls() {
     closeButton.isHidden = !showsCloseButton
     let showsTrailing = showsCloseButton || allowsMaximize
@@ -457,9 +534,12 @@ open class MosaicSheetViewController: NSViewController {
 
 extension MosaicSheetViewController {
   var panelFrameForTesting: NSRect { panel.frame }
+  var panelLayerForTesting: CALayer? { panel.layer }
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
   var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
+  var footerFrameForTesting: NSRect { footerBar.frame }
+  public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }
 }
 
 /// Swallows everything behind the sheet: clicks must not reach the canvas, and

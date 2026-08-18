@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<style>
+  html, body { margin:0; background:#15191F; }
+  x-dc { display:block; }
+  a { color:#4492F2; text-decoration:none; }
+  a:hover { color:#6FADF7; }
+</style>
+</helmet>
+
+<div style="width:1180px;margin:0 auto;padding:64px 56px 96px;box-sizing:border-box;background:#15191F;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',Helvetica,sans-serif;color:#F2F5FA;-webkit-font-smoothing:antialiased">
+
+  <div style="display:flex;flex-direction:column;gap:14px;max-width:760px">
+    <div style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#818B99">Mosaic · design audit · 2026-08-17 · ui-design</div>
+    <div style="font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.1">Token 基线是对的。<br>实现在各说各话。</div>
+    <div style="font-size:15px;line-height:1.65;color:#A2ABB8;text-wrap:pretty">代码里已经有一套设计系统（<span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:13px;color:#C5CCD6">MosaicTheme</span> / <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:13px;color:#C5CCD6">MosaicPalette</span> / <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:13px;color:#C5CCD6">MosaicColorTokens</span>）。本页以它为基准：先陈列基线，再列出实现层偏离 token 的证据，最后给出统一提案和落地顺序。行号已对照当前分支复核。</div>
+  </div>
+
+  <div style="display:flex;gap:10px;margin-top:28px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:8px;height:8px;border-radius:99px;background:#F26D6A"></span>高 · 4</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:8px;height:8px;border-radius:99px;background:#6FADF7"></span>中 · 6</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8"><span style="width:8px;height:8px;border-radius:99px;background:#818B99"></span>低 · 4</div>
+    <div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:#1E242B;border:1px solid #38404D;font-size:11px;color:#A2ABB8">14 项偏离 · 6 步落地</div>
+  </div>
+
+  <!-- ── 1 Token baseline ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">1 · Token 基线</div>
+    <div style="font-size:13px;color:#818B99">现状，设计良好，不要重做</div>
+  </div>
+
+  <div style="margin-top:22px;background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:22px">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:12px">SLATE — 全部 hue 215°，锚点 slate800（Telegram 菜单底板）</div>
+    <div style="display:flex;gap:4px">
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#F2F5FA"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">50<br>F2F5FA</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#E1E6ED"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">100<br>E1E6ED</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#C5CCD6"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">200<br>C5CCD6</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#A2ABB8"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">300<br>A2ABB8</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#818B99"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">400<br>818B99</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#626C7A"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">500<br>626C7A</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#4A5361"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">600<br>4A5361</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#38404D"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">700<br>38404D</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#29303A;box-shadow:inset 0 0 0 1px #4A5361"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#C5CCD6;margin-top:6px">800 ★<br>29303A</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#1E242B;box-shadow:inset 0 0 0 1px #38404D"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">900<br>1E242B</div></div>
+      <div style="flex:1"><div style="height:48px;border-radius:6px;background:#15191F;box-shadow:inset 0 0 0 1px #38404D"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:6px">950<br>15191F</div></div>
+    </div>
+
+    <div style="display:flex;gap:36px;margin-top:22px;flex-wrap:wrap">
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:10px">ACCENT — 同一色相的全饱和端</div>
+        <div style="display:flex;gap:4px">
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#6FADF7"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">300</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#4492F2"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">400</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#2D74CC"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#C5CCD6;margin-top:5px">500 ★tint</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#235A9E"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">600</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#183F70"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">700</div></div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:10px">DANGER — 唯一离开 215°</div>
+        <div style="display:flex;gap:4px">
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#F26D6A"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">dark</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#C83A34"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">light</div></div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:10px">THEME 现有档</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8;color:#C5CCD6">radius 6 / 10<br>spacing 4 / 8 / 12 / 16<br>controlHeight 28<br>type 11 / 12 / 13</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 2 Findings ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">2 · 偏离与问题</div>
+    <div style="font-size:13px;color:#818B99">按严重度，行号已复核</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:22px">
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(242,109,106,0.16);color:#F26D6A">高</span><span style="font-size:13.5px;font-weight:600">选中语言有 5 种互不相同的写法</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">同一个「被选中」概念，五个表面各说各话，用户建立不起预期：</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.85;color:#818B99;margin-top:10px">tile　　2px accent 边框 ＋ 阴影抬升<br>workspace　实色 accent 标题带，无边框<br>sheet 项　accent 24% 填充 ＋ 55% 边框<br>minimap　16% 填充 ＋ 70% 描边<br>sidebar　selectedFill 全强度填充</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">统一为「2px accent 边框 + 24% 内洗」。见 §3 矩阵。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(242,109,106,0.16);color:#F26D6A">高</span><span style="font-size:13.5px;font-weight:600">「选中」与「聚焦」不可区分</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8"><span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">NoteNodeView.applyColors()</span> 在 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">.live</span> 恒画 2px accent 边框，与选中态同款。正在打字的 tile 和只是被点了一下的 tile 看起来一样。Rain / Noise / Particle / Text 同构。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">NoteNodeView.swift:373–390</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">选中 = 2px 边框；聚焦 = 边框 + accentMuted 外圈光晕。两态可叠加。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(242,109,106,0.16);color:#F26D6A">高</span><span style="font-size:13.5px;font-weight:600">Workspace 标题带：对比度无护栏</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">标题带直接用用户任选的 accent 原色（注释写明 deliberately absolute），文字固定 white 0.92。用户选浅黄 / 浅青时文字不可读——<span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">MosaicPalette.accent()</span> 的亮度钳制恰好没有应用在这里。视觉上它也是画面中最重的常驻元素。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">InfiniteCanvasNSView.swift:2641–2697</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">改为「色签 chip + 中性头部」。用户颜色仍是身份标识，但不再整条压屏。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(242,109,106,0.16);color:#F26D6A">高</span><span style="font-size:13.5px;font-weight:600">危险色绕过自己的 token</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">danger token（#F26D6A）连对比度论证都写在注释里，但 12 个 tile 的关闭按钮 hover 用的是 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">NSColor.systemRed</span>。Git 加行绿色同理用了 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">systemGreen</span>——palette 里没有 success token。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">各 NodeView hoverTint · GitNodeView.swift:931 / 945</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">hoverTint 换 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px">colors.danger</span>；补 success token（dark #6FBF8A / light #2E7D4F）。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">圆角：token 定义 2 档，实装 7 档</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">theme 只有 6 / 10，但代码里 4、8、12、13、14 全是裸数字。13 和 14 出现在同类浮动 chrome 上——同一排控件圆角都不一致。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.85;color:#818B99;margin-top:10px">4　TileTitleBarButton:38<br>8　TextNodeView:30 · MosaicTextField:142<br>12　InfiniteCanvas:2663 · MosaicSheet:373<br>13　CanvasChromeView:237<br>14　CanvasWorkspaceNSView:312 · SoundtrackTransport:147</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">定档 4 / 6 / 10 / 14 并入 theme。嵌套规则：外层 = 内层 + 间隙。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">字号：token 3 档，实装 8 档，10pt 泛滥</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">theme 定义 11 / 12 / 13，但 10pt 出现约 16 处（快捷键徽标、git 明细、层级标签），低于 macOS 可读下限；15 / 16 / 22 / 28 各自为政。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.85;color:#818B99;margin-top:10px">10　shortcutBadge × 多处 · GitNodeView:118/884/929<br>12.5　NewItemSheet:514<br>15　SoundtrackPicker:102<br>16　MosaicSheet:128<br>22　RootVC:429 · 28 LockOverlay:60</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">定阶 11 / 12 / 13 / 16 / 22 / 28 并入 theme；10pt 一律升 11。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">Alpha 洗染无阶：14 个魔法数</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">0.06 / 0.10 / 0.14 / 0.16 / 0.18 / 0.22 / 0.24 / 0.28 / 0.34 / 0.42 / 0.55 / 0.78 / 0.85 / 0.92 散落各处。现有 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">hoverFill</span> 暗色已是 22%，<span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">pressedFill</span> 是 34%——token 自己也不在提案阶上。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.85;color:#818B99;margin-top:10px">MosaicContextMenu:670–678 · MosaicLockOverlay<br>ParticleNodeView · StickyNodeView · NewItemSheet:593</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">定阶 6 / 12 / 18 / 24 / 34（%）。交互三连 hover → pressed → selected 固定取 12 / 18 / 24。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">四套 icon-button 各自实现，已经漂移</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8"><span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">TileTitleBarButton</span>、<span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">MosaicIconButton</span>、WorkspaceNSView 私有 28pt 按钮、<span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">CanvasRoomButton</span> 各自维护 tracking / hover / press——圆角已经分裂为 4 / 13 / 14，hover 洗染也不同源。</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">归并为一个 MosaicGlyphButton，size 18 / 22 / 28 三档，hover 洗染统一走 token。重构，放最后。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(129,139,153,0.18);color:#A2ABB8">低</span><span style="font-size:13.5px;font-weight:600">对比度边缘案例</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">tertiaryText（slate400 #818B99）用在 10pt 快捷键徽标上，于 slate900 底约 4.3:1——小字号应 ≥ 4.5:1。字号升 11 或色升 slate300 即达标。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">NoteNodeView.swift:93 + shortcutBadge 同构 × 8</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(129,139,153,0.18);color:#A2ABB8">低</span><span style="font-size:13.5px;font-weight:600">命中目标与阴影</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">标题栏按钮 18pt（建议 ≥ 22，26pt 标题条放得下 22）。阴影有 4 套参数（tile 0.08/4 → 选中 0.22/10、chrome 0.22/10、菜单 0.28、sheet 遮罩 0.42）但无 token。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">TileTitleBarButton:28 · CanvasNodeHostView:90–93</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">定 shadow S / M / L 三档并入 theme。</div>
+    </div>
+  </div>
+
+  <!-- ── 2b Interaction ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">2b · 交互表面</div>
+    <div style="font-size:13px;color:#818B99">sheets / 菜单 / toast / 输入控件</div>
+  </div>
+  <div style="font-size:13px;line-height:1.6;color:#818B99;margin-top:14px;max-width:760px">MosaicSheet 基座本身做得好：Esc 与关闭按钮同一 handler、footer 独立分区着色、各表单 sheet 的「12 medium 标签 + 12 regular 正文」高度一致。以下是控件层的偏离。</div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px">
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">输入框与按钮高度打架</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">MosaicTextField 高 33 / 圆角 8 / 字号 13；token <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#C5CCD6">controlHeight = 28</span>（按钮遵守）。同一个 sheet 里输入框、popup、按钮三种高度并存，行对不齐。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">MosaicTextField.swift:84 / 125 / 142</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">输入框归 28，圆角归 6。或升 <span style="font-family:ui-monospace,Menlo,monospace;font-size:12px">controlHeightL 32</span> 双档。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(68,146,242,0.16);color:#6FADF7">中</span><span style="font-size:13.5px;font-weight:600">浮动面板：4 种圆角、3 套阴影、描边有无不一</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">同为「浮在画布上的板子」：toast r10 无描边、sheet r12 有 hairline、缩放 pill r13、房间 pill r14；阴影分别 0.28/14、0.5/40、0.22/10。同族控件应读作一族。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;line-height:1.85;color:#818B99;margin-top:10px">MosaicToastView:83–88 · MosaicSheet:373–381<br>CanvasChromeView:237 · CanvasWorkspaceNSView:312</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">pill / toast / sheet 圆角归 10 / 14 两档；浮动面板一律 hairline 描边。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(129,139,153,0.18);color:#A2ABB8">低</span><span style="font-size:13.5px;font-weight:600">字号散档继续：12.5 / 15 / 10</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">⌘N sheet 的项目标签 12.5（半点，渲染发虚）；SoundtrackPicker 在 16pt sheet 标题体系内自带 15pt 二级标题；WindowPicker 副标题 10pt。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">NewItemSheet:514 · SoundtrackPicker:102 · WindowPicker:456</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">12.5 → 12、15 → 13 或 16、10 → 11，全部落回字阶。</div>
+    </div>
+
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:18px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:9px;background:rgba(129,139,153,0.18);color:#A2ABB8">低</span><span style="font-size:13.5px;font-weight:600">菜单与勾选框的孤档</span></div>
+      <div style="font-size:13px;line-height:1.6;color:#A2ABB8">右键菜单行 13 regular——theme 里没有这一档（13 只有 semibold），正文却是 12。Checkbox 圆角 5，又一个孤档。菜单 hover 走白 10% / 14%，绕开 hoverFill / pressedFill。</div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:#818B99;margin-top:10px">MosaicContextMenu:634 / 670–678 · MosaicCheckbox:91</div>
+      <div style="font-size:13px;color:#C5CCD6;margin-top:12px">加 fontMenu(13 regular) 或菜单降 12；checkbox 圆角归 4。</div>
+    </div>
+  </div>
+
+  <!-- ── Evidence ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">现场</div>
+    <div style="font-size:13px;color:#818B99">2026-08-17 截图，问题在画面里</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:12px;margin-top:22px">
+    <div>
+      <div style="border-radius:10px;overflow:hidden;border:1px solid #38404D;background:#15191F">
+        <img src="./Audit/canvas-overview.png" alt="Canvas overview: solid accent workspace title band, sidebar selected fill, floating chrome pills" style="display:block;width:100%;height:auto">
+      </div>
+      <div style="font-size:12px;color:#818B99;margin-top:8px;line-height:1.5">选中的 workspace 用整条实色标题带；sidebar 用全强度 accent 填充；右上 / 左下浮动 chrome 圆角和描边各走各的。</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div>
+        <div style="border-radius:10px;overflow:hidden;border:1px solid #38404D;background:#15191F">
+          <img src="./Audit/workspace-band.png" alt="Workspace title band at full accent with white text" style="display:block;width:100%;height:auto">
+        </div>
+        <div style="font-size:12px;color:#818B99;margin-top:8px;line-height:1.5">标题带是画面最重的常驻色块。用户色一浅，白字就没有对比度护栏。</div>
+      </div>
+      <div>
+        <div style="border-radius:10px;overflow:hidden;border:1px solid #38404D;background:#15191F">
+          <img src="./Audit/new-item-sheet.png" alt="New item sheet with 33pt filter field against 28pt buttons" style="display:block;width:100%;height:auto">
+        </div>
+        <div style="font-size:12px;color:#818B99;margin-top:8px;line-height:1.5">Filter 33pt / 圆角 8，Cancel 28pt / 圆角 6。同一张 sheet 里对不齐。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 3 Proposal ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">3 · 统一提案</div>
+    <div style="font-size:13px;color:#818B99">扩 theme，不要另起一套</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:22px">
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:20px">
+      <div style="font-size:13px;font-weight:600;margin-bottom:16px">圆角阶 + 嵌套规则</div>
+      <div style="display:flex;align-items:flex-end;gap:18px">
+        <div style="text-align:center"><div style="width:44px;height:44px;border-radius:4px;background:#38404D;border:1px solid #4A5361"></div><div style="font-size:11px;color:#818B99;margin-top:8px">4 嵌套</div></div>
+        <div style="text-align:center"><div style="width:52px;height:52px;border-radius:6px;background:#38404D;border:1px solid #4A5361"></div><div style="font-size:11px;color:#818B99;margin-top:8px">6 输入 / 小件</div></div>
+        <div style="text-align:center"><div style="width:64px;height:64px;border-radius:10px;background:#38404D;border:1px solid #4A5361"></div><div style="font-size:11px;color:#818B99;margin-top:8px">10 tile / 卡片</div></div>
+        <div style="text-align:center"><div style="width:76px;height:76px;border-radius:14px;background:#38404D;border:1px solid #4A5361"></div><div style="font-size:11px;color:#818B99;margin-top:8px">14 浮动 chrome</div></div>
+      </div>
+      <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#A2ABB8;margin-top:16px">外层 = 内层 + 间隙<br>workspace 14 = tile 10 + gap 4</div>
+    </div>
+    <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:20px">
+      <div style="font-size:13px;font-weight:600;margin-bottom:12px">字阶（10pt 废止）</div>
+      <div style="line-height:2.15">
+        <span style="font-size:11px;color:#C5CCD6">11 caption / 徽标</span><span style="color:#626C7A"> · </span>
+        <span style="font-size:12px;color:#C5CCD6">12 body</span><span style="color:#626C7A"> · </span>
+        <span style="font-size:13px;font-weight:600">13 headline</span><span style="color:#626C7A"> · </span>
+        <span style="font-size:16px;font-weight:600">16 sheet 标题</span><span style="color:#626C7A"> · </span>
+        <span style="font-size:22px;font-weight:600;white-space:nowrap">22 display</span>
+      </div>
+      <div style="font-size:12px;color:#818B99;margin-top:6px">28 只给锁屏提示，不进常规字阶</div>
+      <div style="font-size:13px;font-weight:600;margin:18px 0 10px">Alpha 阶（%）</div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <div style="width:48px;height:30px;border-radius:6px;background:rgba(68,146,242,0.06);border:1px solid #38404D;display:flex;align-items:center;justify-content:center;font-size:11px;color:#A2ABB8">6</div>
+        <div style="width:48px;height:30px;border-radius:6px;background:rgba(68,146,242,0.12);display:flex;align-items:center;justify-content:center;font-size:11px;color:#C5CCD6">12</div>
+        <div style="width:48px;height:30px;border-radius:6px;background:rgba(68,146,242,0.18);display:flex;align-items:center;justify-content:center;font-size:11px;color:#E1E6ED">18</div>
+        <div style="width:48px;height:30px;border-radius:6px;background:rgba(68,146,242,0.24);display:flex;align-items:center;justify-content:center;font-size:11px;color:#F2F5FA">24</div>
+        <div style="width:48px;height:30px;border-radius:6px;background:rgba(68,146,242,0.34);display:flex;align-items:center;justify-content:center;font-size:11px;color:#F2F5FA">34</div>
+      </div>
+      <div style="font-size:12px;color:#818B99;margin-top:10px">区域洗 6 · hover 12 · pressed 18 · 选中洗 24 · 描边 34</div>
+    </div>
+  </div>
+
+  <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:20px;margin-top:12px">
+    <div style="font-size:13px;font-weight:600;margin-bottom:4px">选中语言矩阵 — 一种语法，所有表面</div>
+    <div style="font-size:12px;color:#818B99;margin-bottom:16px">hover 洗 12% → pressed 洗 18% → 选中 = 2px accent 边框 + 24% 内洗 → 聚焦 = 选中 + 外圈光晕</div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <div style="width:168px;height:80px;border-radius:10px;background:#1E242B;border:1px solid #4A5361;display:flex;align-items:center;justify-content:center;font-size:12px;color:#A2ABB8">默认</div>
+      <div style="width:168px;height:80px;border-radius:10px;background:rgba(68,146,242,0.12);border:1px solid #4A5361;display:flex;align-items:center;justify-content:center;font-size:12px;color:#C5CCD6">hover 12%</div>
+      <div style="width:168px;height:80px;border-radius:10px;background:rgba(68,146,242,0.24);border:2px solid #2D74CC;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">选中 2px + 24%</div>
+      <div style="width:168px;height:80px;border-radius:10px;background:rgba(68,146,242,0.24);border:2px solid #2D74CC;box-shadow:0 0 0 3px rgba(45,116,204,0.28);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">聚焦 + 光晕</div>
+      <div style="width:168px;height:80px;border-radius:10px;background:rgba(68,146,242,0.18);border:2px dashed #2D74CC;display:flex;align-items:center;justify-content:center;font-size:12px;color:#C5CCD6">拖放目标</div>
+    </div>
+  </div>
+
+  <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:20px;margin-top:12px">
+    <div style="font-size:13px;font-weight:600;margin-bottom:4px">Workspace 头部 — 现状 vs 色签 chip</div>
+    <div style="font-size:12px;color:#818B99;margin-bottom:16px">用户色仍是身份标识，但不再整条压屏。文字落在中性表面上，对比度不再取决于用户选了多浅的颜色。</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:8px">现在</div>
+        <div style="border-radius:14px;overflow:hidden;border:1px solid rgba(45,116,204,0.34);background:rgba(45,116,204,0.06)">
+          <div style="height:28px;background:#2D74CC;display:flex;align-items:center;padding:0 12px;font-size:11px;font-weight:600;color:rgba(255,255,255,0.92)">Project</div>
+          <div style="height:88px;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px">
+            <div style="border-radius:10px;background:#1E242B;border:1px solid #38404D"></div>
+            <div style="border-radius:10px;background:#1E242B;border:1px solid #38404D"></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:8px">提案</div>
+        <div style="border-radius:14px;border:2px solid #2D74CC;background:rgba(45,116,204,0.06);box-shadow:0 0 0 3px rgba(45,116,204,0.22);padding:8px">
+          <div style="height:24px;display:flex;align-items:center;gap:8px;padding:0 2px;margin-bottom:8px">
+            <div style="padding:2px 9px;border-radius:6px;background:#2D74CC;color:#F2F5FA;font-size:11px;font-weight:600">Project</div>
+            <div style="font-size:11px;color:#818B99">2 tiles</div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;height:76px">
+            <div style="border-radius:10px;background:#1E242B;border:1px solid #38404D"></div>
+            <div style="border-radius:10px;background:#1E242B;border:1px solid #38404D"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="background:#1E242B;border:1px solid #38404D;border-radius:10px;padding:20px;margin-top:12px">
+    <div style="font-size:13px;font-weight:600;margin-bottom:4px">还要补进 palette 的</div>
+    <div style="font-size:12px;color:#818B99;margin-bottom:16px">现在只有 danger 离开 215°。Git 加行、sticky 绿、成功态都在借 systemGreen。</div>
+    <div style="display:flex;gap:28px;flex-wrap:wrap">
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:8px">SUCCESS — 饱和度对齐 danger</div>
+        <div style="display:flex;gap:4px">
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#6FBF8A"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">dark</div></div>
+          <div><div style="width:68px;height:36px;border-radius:6px;background:#2E7D4F"></div><div style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:#818B99;margin-top:5px">light</div></div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#818B99;margin-bottom:8px">SHADOW</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.8;color:#C5CCD6">S　0.22 / 10　tile 选中、chrome<br>M　0.28 / 14　菜单、toast<br>L　0.50 / 40　sheet 遮罩</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 4 Landing order ── -->
+  <div style="margin-top:56px;display:flex;align-items:baseline;gap:14px;padding-bottom:12px;border-bottom:1px solid #29303A">
+    <div style="font-size:18px;font-weight:600;letter-spacing:-.01em">4 · 落地顺序</div>
+    <div style="font-size:13px;color:#818B99">一次只动一类 token，避免大爆炸重构</div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;margin-top:8px">
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">0 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">检视结果总结页</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">本页。基线、偏离、提案、顺序先写成仓库里的对照底稿，后面每一步对着改。</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">1 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">systemRed → colors.danger，补 success token</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">关闭按钮 hover 走 danger。Git 加行走 success（dark #6FBF8A / light #2E7D4F）。不改布局。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">MosaicPalette · MosaicColorTokens · 12 × NodeView · GitNodeView</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">2 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">圆角 / 字号 / alpha 三阶并入 MosaicTheme</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">圆角 4 / 6 / 10 / 14，字阶 11–28（10pt 废止），alpha 6 / 12 / 18 / 24 / 34。hoverFill / pressedFill / accentMuted 已改到 12 / 18 / 24。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">MosaicTheme · MosaicColorTokens · 各表面裸数字</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">3 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">统一选中语法</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">tile、sheet、minimap、sidebar 改走同一套。同时把 live / selected 拆开：聚焦加光晕。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">各 NodeView.applyColors · NewItemSheet · CanvasMinimapView · MosaicOutlineView</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">4 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">Workspace 标题带改色签 chip</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">直接替换落地（分支即对照）。用户色 = chip（圆角 6、11pt semibold，MosaicPalette.ink 按亮度切黑白字）+「N tiles」计数；选中 = 2px 系统 accent + 3px 光晕，走 §3 矩阵。Minimap 色条改为左上角 chip 记号，选中描边同走系统 accent。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">InfiniteCanvasNSView 标题带 · CanvasMinimapView 色条 · theActiveWorkspaceDrawsSelectionChromeInsteadOfABand · chipInkFlipsWithTheAccentLuma</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">5 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">输入框高度归 28，浮动面板圆角 / 阴影 / 描边统一</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">MosaicTextField 对齐 controlHeight。shadow S/M/L 入 theme。toast / sheet / chrome pill 一律 hairline，圆角 10 / 14。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">MosaicTheme.shadow* · MosaicTextField · MosaicSheet · MosaicToastView · CanvasChromeView · CanvasWorkspaceNSView · SoundtrackTransportView</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">6 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">四个 icon-button 归并 MosaicGlyphButton</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">size 18 / 22 / 28。ghost hover 走 alphaHover；canvas sidebar toggle 走 step-5 floating chrome。房间药丸仍是带标题的 pill。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">MosaicGlyphButton · TileTitleBarButton / MosaicIconButton typealias · CanvasIconButton removed</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">7 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">Tile 检视：徽标、空态、度量、warning</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">⌘ 徽标补齐 chrome tile；空态统一为图标 + 文案 + 可选胶囊；Files refresh 入标题簇；Rain/Drops inset 12；Web 导航 18 / 禁用 34 阶。雷暴钮走 warning（#EDD147 / #B8860B）。设计图是示意图，不替换内容。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">TileChrome · TileEmptyState · TileChromeTests · 13 × NodeView</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">8 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">画布配置面板：zoom 行、读数归位、速查折叠、原位生长</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">pill 仍是 26pt zoom 读数。展开从原位向右下生长。− / % / + / Fit 与背景分段同一 track。tile 计数上移到标题，selected 留在 meta；Shortcuts 按需展开两列。空画布 Fit 禁用。⌘± 走同一档位；⌘0 仍是 fit subject（⌘1 是 tile 快捷键）。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">CanvasChromeView · CanvasFeature.zoomStops · CanvasChromeViewTests</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">9 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">侧边栏：房间 pill + 浮层、行 hover、pin 持久化、空态</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">未固定默认收成「当前房间」pill；点开盖在画布上的 248 浮层，点外 / Esc / ⌘\ 收起。固定成 split 列，pin 着 accent。列表行走填充 pill + 12/18 hover/pressed。空态与活 shell 删除走 Mosaic sheet。Pin 入 AppSettings。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">SidebarViewController · MosaicOutlineView · CurrentRoomPill · AppSettings.isSidebarPinned</div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+</x-dc>
+</body>
+</html>

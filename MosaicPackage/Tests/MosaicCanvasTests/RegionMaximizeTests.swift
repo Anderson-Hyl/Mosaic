@@ -144,12 +144,27 @@ struct RegionMaximizeTests {
     )
   }
 
+  private func firstDescendant<T: NSView>(in view: NSView, as type: T.Type) -> T? {
+    if let match = view as? T { return match }
+    for child in view.subviews {
+      if let found = firstDescendant(in: child, as: type) { return found }
+    }
+    return nil
+  }
+
   private func host(for id: CanvasNodeID, in canvas: InfiniteCanvasNSView) -> CanvasNodeHostView? {
-    canvas.subviews.compactMap { $0 as? CanvasNodeHostView }.first { $0.nodeID == id }
+    func walk(_ view: NSView) -> CanvasNodeHostView? {
+      if let host = view as? CanvasNodeHostView, host.nodeID == id { return host }
+      for child in view.subviews {
+        if let found = walk(child) { return found }
+      }
+      return nil
+    }
+    return walk(canvas)
   }
 
   private func header(in canvas: InfiniteCanvasNSView) -> MaximizeHeaderView? {
-    canvas.subviews.compactMap { $0 as? MaximizeHeaderView }.first
+    firstDescendant(in: canvas, as: MaximizeHeaderView.self)
   }
 
   private func expectClose(

@@ -46,15 +46,12 @@ final class StickyNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
   private let shortcutBadge = NSTextField(labelWithString: "")
 
-  private let padding: CGFloat = 12
-  private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
+  private let padding = TileChrome.padding
+  private let titleToBody = TileChrome.titleToBody
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -62,16 +59,16 @@ final class StickyNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    titleLabel.font = theme.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    bodyLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    bodyLabel.font = theme.fontRegular
     bodyLabel.lineBreakMode = .byWordWrapping
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
@@ -80,7 +77,7 @@ final class StickyNodeView: NSView {
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     swatchRow.translatesAutoresizingMaskIntoConstraints = false
     addSubview(copyButton)
@@ -110,7 +107,7 @@ final class StickyNodeView: NSView {
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: copyButton.leadingAnchor,
-        constant: -8
+        constant: -TileChrome.titleToButtons
       ),
 
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
@@ -130,14 +127,6 @@ final class StickyNodeView: NSView {
       copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     // The swatch pill floats over the body's top-right corner, Campus-style.
     addSubview(swatchRow)
@@ -215,10 +204,6 @@ final class StickyNodeView: NSView {
     shortcutBadge.isHidden = tier == .thumbnail
     swatchRow.current = color
     refreshSwatchVisibility()
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
@@ -236,13 +221,13 @@ final class StickyNodeView: NSView {
     case .preview:
       teardownTextView()
       bodyLabel.isHidden = false
-      bodyLabel.stringValue = node.content
+      TileChrome.applyBodyCopy(bodyLabel, string: node.content, color: Self.nsColor(StickyColor.ink))
 
     case .live:
       bodyLabel.isHidden = true
       makeTextViewIfNeeded()
       if let textView, textView.string != node.content, !textView.isUserEditing {
-        textView.string = node.content
+        TileChrome.applyNoteEditorString(textView, node.content)
       }
     }
 
@@ -277,6 +262,7 @@ final class StickyNodeView: NSView {
 
     let scroll = NSScrollView(frame: .zero)
     scroll.drawsBackground = false
+    scroll.focusRingType = .none
     scroll.hasVerticalScroller = true
     scroll.hasHorizontalScroller = false
     scroll.autohidesScrollers = true
@@ -291,6 +277,7 @@ final class StickyNodeView: NSView {
     text.usesFontPanel = true
     text.allowsUndo = true
     text.drawsBackground = false
+    text.focusRingType = .none
     text.isVerticallyResizable = true
     text.isHorizontallyResizable = false
     text.isContinuousSpellCheckingEnabled = true
@@ -303,7 +290,11 @@ final class StickyNodeView: NSView {
     text.isIncrementalSearchingEnabled = true
     text.textContainerInset = NSSize(width: 0, height: 0)
     text.textContainer?.widthTracksTextView = true
-    text.font = .systemFont(ofSize: 12, weight: .regular)
+    TileChrome.configureNoteEditor(
+      text,
+      font: theme.fontRegular,
+      color: Self.nsColor(StickyColor.ink)
+    )
     text.onTextChange = { [weak self] string in
       guard let self else { return }
       self.onContentChange?(self.nodeID, string)
@@ -351,24 +342,22 @@ final class StickyNodeView: NSView {
   private func applyColors() {
     let ink = Self.nsColor(StickyColor.ink)
     let fadedInk = Self.nsColor(StickyColor.ink, alpha: 0.65)
-    layer?.backgroundColor = Self.nsColor(color.fill).cgColor
     withEffectiveAppearance {
-      // Selection stays on the theme accent so a selected sticky reads like
-      // every other selected tile; at rest the border is the color's own edge.
-      switch tier {
-      case .thumbnail, .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          isSelected ? theme.colors.accent.cgColor : Self.nsColor(color.edge).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected,
+        plate: Self.nsColor(color.fill),
+        idleBorder: Self.nsColor(color.edge)
+      )
     }
     titleLabel.textColor = ink
     bodyLabel.textColor = ink
-    textView?.textColor = ink
-    textView?.insertionPointColor = ink
+    if let textView {
+      TileChrome.configureNoteEditor(textView, font: theme.fontRegular, color: ink)
+      textView.insertionPointColor = ink
+    }
     shortcutBadge.textColor = fadedInk
     copyButton.apply(tint: fadedInk)
     settingsButton.apply(tint: fadedInk)

@@ -89,6 +89,7 @@ struct WebNodePlaceholderTests {
     let placeholder = WebNodeView.placeholder(status: .blank, homepage: nil, hasPage: false)
     #expect(placeholder?.symbol == "globe")
     #expect(placeholder?.message.contains("page") == true)
+    #expect(placeholder?.actionTitle == "Enter address")
   }
 
   @Test

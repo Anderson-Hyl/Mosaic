@@ -36,11 +36,19 @@ public enum MosaicPalette {
   public static let accent600: UInt32 = 0x23_5A9E
   public static let accent700: UInt32 = 0x18_3F70
 
-  /// Destructive role — the one token that leaves the slate hue. Lifted on dark
-  /// so it clears the plate (4.5:1 on `slate800`), deepened on light so it
-  /// clears white (5.1:1).
+  /// Destructive role. Lifted on dark so it clears the plate (4.5:1 on
+  /// `slate800`), deepened on light so it clears white (5.1:1).
   public static let dangerDark: UInt32 = 0xF2_6D6A
   public static let dangerLight: UInt32 = 0xC8_3A34
+
+  /// Success role, saturation matched to danger. Dark on plate, deep on white.
+  public static let successDark: UInt32 = 0x6F_BF8A
+  public static let successLight: UInt32 = 0x2E_7D4F
+
+  /// Warning role — the only other hue that leaves 215°, used by the rain
+  /// storm toggle. Dark on plate, deepened on white.
+  public static let warningDark: UInt32 = 0xED_D147
+  public static let warningLight: UInt32 = 0xB8_860B
 
   public static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
     NSColor(
@@ -48,6 +56,15 @@ public enum MosaicPalette {
       green: CGFloat((hex >> 8) & 0xFF) / 255,
       blue: CGFloat(hex & 0xFF) / 255,
       alpha: alpha
+    )
+  }
+
+  public static func color(_ rgba: MosaicRGBA) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat(rgba.red),
+      green: CGFloat(rgba.green),
+      blue: CGFloat(rgba.blue),
+      alpha: CGFloat(rgba.alpha)
     )
   }
 
@@ -63,8 +80,30 @@ public enum MosaicPalette {
 
   public static func resolving(_ make: @escaping @Sendable (Bool) -> NSColor) -> NSColor {
     NSColor(name: nil) { appearance in
-      make(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+      make(isDark(appearance))
     }
+  }
+
+  public static func isDark(_ appearance: NSAppearance = .currentDrawing()) -> Bool {
+    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+  }
+
+  public static func resolved(_ color: NSColor) -> NSColor {
+    color.usingColorSpace(.sRGB) ?? color
+  }
+
+  public static func relativeLuma(_ color: NSColor) -> CGFloat {
+    let srgb = resolved(color)
+    return 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+  }
+
+  /// Black-or-white ink for text sitting on an absolute tint — the workspace
+  /// chip, whose fill is the user's colour verbatim in either appearance.
+  /// Light tints (Rec. 709 luma above 150/255) take `slate950`, the rest take
+  /// white: the contrast guardrail the old full-strength title band lacked.
+  public static func ink(on tint: MosaicRGBA) -> NSColor {
+    let luma = 0.2126 * tint.red + 0.7152 * tint.green + 0.0722 * tint.blue
+    return color(luma > 150.0 / 255.0 ? slate950 : white)
   }
 
   /// Resolves a tint into a usable fill per appearance.

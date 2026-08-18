@@ -10,19 +10,28 @@ import MosaicPersistence
 /// Workspace tiles are counted on the workspace row; free tiles each get a row.
 @MainActor
 public final class SidebarViewController: NSViewController {
+  public enum ChromePresentation: Equatable {
+    case column
+    case overlay
+  }
+
   private let store: StoreOf<AppFeature>
   private var theme: MosaicTheme
+  private let hostView = SidebarHostView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
+  private let emptyState = SidebarEmptyState(frame: .zero)
   private let headerLabel = NSTextField(labelWithString: "Rooms")
-  private let pinSidebarButton = MosaicIconButton(
+  private let pinSidebarButton = MosaicGlyphButton(
     systemImage: "pin",
     accessibilityLabel: "Pin sidebar",
+    size: .large,
     toolTip: "Keep sidebar open"
   )
-  private let addRoomButton = MosaicIconButton(
+  private let addRoomButton = MosaicGlyphButton(
     systemImage: "plus",
     accessibilityLabel: "Add room",
+    size: .large,
     toolTip: "New Room"
   )
   /// Live shell / agent check lives above the sidebar (session stores do).
@@ -30,8 +39,13 @@ public final class SidebarViewController: NSViewController {
   public var liveShellWarning: ((CanvasNodeID) -> String?)?
   /// Ends sessions for a tile about to be removed — only the root owns stores.
   public var onWillDeleteTile: ((CanvasNodeID) -> Void)?
+  /// Live-shell tiles need a Mosaic confirm sheet, presented by the root.
+  public var onConfirmDeleteTile: ((CanvasNodeID, String, String) -> Void)?
   /// Pin lives on the root (split item ownership); the button only signals.
   public var onToggleSidebarPin: (() -> Void)?
+  /// A workspace or free-tile row: the user picked something on the canvas.
+  /// The overlay collapses; a pinned column stays.
+  public var onChoseCanvasDestination: (() -> Void)?
   /// Session-only pin: when true the pin glyph is filled and the split cannot
   /// collapse. Pushed down from the root.
   public var isSidebarPinned: Bool = false {
@@ -40,6 +54,17 @@ public final class SidebarViewController: NSViewController {
       refreshPinButton()
     }
   }
+
+  public var chromePresentation: ChromePresentation = .column {
+    didSet {
+      guard chromePresentation != oldValue else { return }
+      applyChromePresentation()
+    }
+  }
+
+  private var columnFillConstraints: [NSLayoutConstraint] = []
+  private var overlayHugConstraints: [NSLayoutConstraint] = []
+  private var outlineHeightConstraint: NSLayoutConstraint?
 
   public init(store: StoreOf<AppFeature>, theme: MosaicTheme = .standard) {
     self.store = store
@@ -53,14 +78,13 @@ public final class SidebarViewController: NSViewController {
   }
 
   public override func loadView() {
-    let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-    root.wantsLayer = true
+    hostView.wantsLayer = true
 
     // The panel floats on the canvas colour rather than filling the column, so
     // the sidebar reads as a card instead of a grey gutter.
     panel.wantsLayer = true
     panel.translatesAutoresizingMaskIntoConstraints = false
-    root.addSubview(panel)
+    hostView.addSubview(panel)
 
     headerLabel.translatesAutoresizingMaskIntoConstraints = false
     pinSidebarButton.translatesAutoresizingMaskIntoConstraints = false
@@ -95,27 +119,50 @@ public final class SidebarViewController: NSViewController {
           .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
         )
       }
+      if Self.collapsesOverlay(afterSelecting: id) {
+        self.onChoseCanvasDestination?()
+      }
     }
     outlineView.onContextMenu = { [weak self] id, event in
       self?.presentContextMenu(for: id, event: event)
     }
 
+    emptyState.onCreateRoom = { [weak self] in
+      self?.store.send(.createRoomTapped)
+    }
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+
     panel.addSubview(headerLabel)
     panel.addSubview(pinSidebarButton)
     panel.addSubview(addRoomButton)
     panel.addSubview(outlineView)
+    panel.addSubview(emptyState)
 
     let inset: CGFloat = 8
-    NSLayoutConstraint.activate([
-      panel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: inset),
-      panel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -inset),
-      panel.topAnchor.constraint(equalTo: root.topAnchor, constant: inset),
-      panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -inset),
+    let outlineHeight = outlineView.heightAnchor.constraint(equalToConstant: 0)
+    outlineHeight.priority = .defaultHigh
+    outlineHeightConstraint = outlineHeight
 
+    columnFillConstraints = [
+      panel.leadingAnchor.constraint(equalTo: hostView.leadingAnchor, constant: inset),
+      panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor, constant: -inset),
+      panel.topAnchor.constraint(equalTo: hostView.topAnchor, constant: inset),
+      panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor, constant: -inset),
+      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+    ]
+    overlayHugConstraints = [
+      panel.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+      panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+      panel.topAnchor.constraint(equalTo: hostView.topAnchor),
+      panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+      outlineHeight,
+    ]
+
+    NSLayoutConstraint.activate([
       headerLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
       headerLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
 
-      // Pin sits just left of + so both stay on the Rooms header row.
       addRoomButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
       addRoomButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
       pinSidebarButton.trailingAnchor.constraint(equalTo: addRoomButton.leadingAnchor, constant: -2),
@@ -124,18 +171,101 @@ public final class SidebarViewController: NSViewController {
       outlineView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 4),
       outlineView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -4),
       outlineView.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
-      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+
+      emptyState.leadingAnchor.constraint(equalTo: outlineView.leadingAnchor),
+      emptyState.trailingAnchor.constraint(equalTo: outlineView.trailingAnchor),
+      emptyState.topAnchor.constraint(equalTo: outlineView.topAnchor),
+      emptyState.bottomAnchor.constraint(equalTo: outlineView.bottomAnchor),
     ])
 
-    view = root
+    view = hostView
+    hostView.onAppearanceChange = { [weak self] in
+      self?.applyPanelChrome()
+      self?.applyHostFill()
+    }
     refreshPinButton()
+    applyChromePresentation()
+    refreshEmptyState()
+  }
+
+  var overlayHeightForTesting: CGFloat {
+    hostView.intrinsicContentSize.height
   }
 
   private func refreshPinButton() {
-    // TODO: localize once a String Catalog is in place.
     pinSidebarButton.systemImage = isSidebarPinned ? "pin.fill" : "pin"
     pinSidebarButton.toolTip = isSidebarPinned ? "Unpin sidebar" : "Keep sidebar open"
     pinSidebarButton.setAccessibilityLabel(isSidebarPinned ? "Unpin sidebar" : "Pin sidebar")
+    pinSidebarButton.apply(
+      tint: isSidebarPinned ? theme.colors.accent : theme.colors.grayText
+    )
+  }
+
+  private func applyChromePresentation() {
+    guard isViewLoaded else { return }
+    let overlay = chromePresentation == .overlay
+    NSLayoutConstraint.deactivate(overlay ? columnFillConstraints : overlayHugConstraints)
+    NSLayoutConstraint.activate(overlay ? overlayHugConstraints : columnFillConstraints)
+    view.setContentHuggingPriority(overlay ? .required : .defaultLow, for: .vertical)
+    view.setContentCompressionResistancePriority(
+      overlay ? .defaultHigh : .defaultLow,
+      for: .vertical
+    )
+    hostView.usesOverlaySize = overlay
+    refreshOverlayContentHeight()
+    applyPanelChrome()
+    applyHostFill()
+    view.invalidateIntrinsicContentSize()
+  }
+
+  private func refreshOverlayContentHeight() {
+    let empty = outlineView.items.isEmpty
+    let outlineHeight =
+      empty ? SidebarEmptyState.preferredHeight : outlineView.contentHeight
+    outlineHeightConstraint?.constant = outlineHeight
+    hostView.usesOverlaySize = chromePresentation == .overlay
+    let headerHeight = max(headerLabel.intrinsicContentSize.height, 13)
+    hostView.overlayHeight = Self.overlayHeight(
+      outlineHeight: outlineHeight,
+      headerHeight: headerHeight
+    )
+    view.invalidateIntrinsicContentSize()
+  }
+
+  static func overlayHeight(outlineHeight: CGFloat, headerHeight: CGFloat = 13) -> CGFloat {
+    12 + headerHeight + 8 + outlineHeight + 8
+  }
+
+  private func applyPanelChrome() {
+    view.withEffectiveAppearance {
+      panel.layer?.cornerRadius = theme.cornerRadiusMedium
+      panel.layer?.backgroundColor = theme.colors.panelBackground.cgColor
+      if let layer = panel.layer {
+        let shadow =
+          chromePresentation == .overlay ? theme.shadowMedium : theme.shadowSmall
+        theme.paintFloatingChrome(
+          on: layer,
+          plate: theme.colors.panelBackground,
+          cornerRadius: theme.cornerRadiusMedium,
+          shadow: shadow
+        )
+      }
+    }
+  }
+
+  private func applyHostFill() {
+    let overlay = chromePresentation == .overlay
+    view.withEffectiveAppearance {
+      view.layer?.backgroundColor =
+        overlay ? NSColor.clear.cgColor : theme.colors.canvasBackground.cgColor
+    }
+  }
+
+  private func refreshEmptyState() {
+    let empty = outlineView.items.isEmpty
+    emptyState.isHidden = !empty
+    outlineView.isHidden = empty
+    refreshOverlayContentHeight()
   }
 
   public override func viewDidLoad() {
@@ -145,6 +275,7 @@ public final class SidebarViewController: NSViewController {
     observe { [weak self] in
       guard let self else { return }
       self.outlineView.items = Self.outlineItems(for: self.store.outlineWithLiveCounts)
+      self.refreshEmptyState()
       self.outlineView.selectedItemID = Self.selectedItemID(
         roomID: self.store.roomID,
         activeWorkspaceID: self.store.activeWorkspaceID,
@@ -155,6 +286,7 @@ public final class SidebarViewController: NSViewController {
           selection: self.store.canvas.selection
         )
       )
+      self.refreshOverlayContentHeight()
     }
   }
 
@@ -195,18 +327,17 @@ public final class SidebarViewController: NSViewController {
     outlineView.theme = theme
     pinSidebarButton.theme = theme
     addRoomButton.theme = theme
-    headerLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+    emptyState.apply(theme: theme)
+    headerLabel.font = theme.fontCaption
+    headerLabel.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
     headerLabel.textColor = theme.colors.tertiaryText
-    view.withEffectiveAppearance {
-      // Behind the panel is the canvas colour, so the card appears to float.
-      view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
-      panel.layer?.cornerRadius = theme.cornerRadiusMedium
-      panel.layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      panel.layer?.shadowColor = NSColor.black.cgColor
-      panel.layer?.shadowOpacity = 0.24
-      panel.layer?.shadowRadius = 14
-      panel.layer?.shadowOffset = CGSize(width: 0, height: -2)
-    }
+    refreshPinButton()
+    applyPanelChrome()
+    applyHostFill()
+  }
+
+  static func collapsesOverlay(afterSelecting id: String) -> Bool {
+    SidebarID.workspace(from: id) != nil || SidebarID.tile(from: id) != nil
   }
 
   /// Maps the persistence outline onto generic tree rows.
@@ -285,6 +416,7 @@ public final class SidebarViewController: NSViewController {
       roomTint: roomTint
     )
 
+    outlineView.contextAnchoredItemID = id
     MosaicContextMenu.present(
       entries: entries,
       theme: theme,
@@ -344,6 +476,9 @@ public final class SidebarViewController: NSViewController {
             }
           }
         }
+      },
+      onDismiss: { [weak self] in
+        self?.outlineView.contextAnchoredItemID = nil
       }
     )
   }
@@ -500,20 +635,102 @@ public final class SidebarViewController: NSViewController {
   }
 
   private func requestDeleteTile(_ id: CanvasNodeID) {
+    let name = store.canvas.nodes[id: id]?.title
+    let display = (name?.isEmpty == false) ? name! : "Untitled Tile"
     if let warning = liveShellWarning?(id) {
-      let name = store.canvas.nodes[id: id]?.title
-      let display = (name?.isEmpty == false) ? name! : "Untitled Tile"
-      let alert = NSAlert()
-      // TODO: localize once a String Catalog is in place.
-      alert.messageText = "Delete “\(display)”?"
-      alert.informativeText = warning
-      alert.alertStyle = .warning
-      alert.addButton(withTitle: "Delete")
-      alert.addButton(withTitle: "Cancel")
-      guard alert.runModal() == .alertFirstButtonReturn else { return }
+      onConfirmDeleteTile?(id, display, warning)
+      return
     }
+    deleteTile(id)
+  }
+
+  func deleteTile(_ id: CanvasNodeID) {
     onWillDeleteTile?(id)
     store.send(.canvas(.closeNode(id)))
+  }
+}
+
+@MainActor
+private final class SidebarHostView: NSView {
+  var usesOverlaySize = false {
+    didSet {
+      guard usesOverlaySize != oldValue else { return }
+      invalidateIntrinsicContentSize()
+    }
+  }
+
+  var overlayHeight: CGFloat = 0 {
+    didSet {
+      guard overlayHeight != oldValue else { return }
+      invalidateIntrinsicContentSize()
+    }
+  }
+
+  var onAppearanceChange: (() -> Void)?
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    onAppearanceChange?()
+  }
+
+  override var intrinsicContentSize: NSSize {
+    guard usesOverlaySize else {
+      return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+    return NSSize(width: 248, height: max(overlayHeight, 1))
+  }
+}
+
+@MainActor
+private final class SidebarEmptyState: NSView {
+  static let preferredHeight: CGFloat = 120
+  var onCreateRoom: (() -> Void)?
+
+  private let iconView = NSImageView(frame: .zero)
+  private let label = NSTextField(labelWithString: "No rooms yet.")
+  private let button = MosaicButton(title: "New Room", style: .secondary)
+  private let stack = NSStackView()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    iconView.image = NSImage(
+      systemSymbolName: "plus.square",
+      accessibilityDescription: nil
+    )
+    iconView.symbolConfiguration = .init(pointSize: 22, weight: .regular)
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+
+    label.alignment = .center
+    label.font = .systemFont(ofSize: MosaicTheme.standard.fontSizeCaption, weight: .medium)
+
+    button.onActivate = { [weak self] in self?.onCreateRoom?() }
+
+    stack.orientation = .vertical
+    stack.alignment = .centerX
+    stack.spacing = 8
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    stack.addArrangedSubview(iconView)
+    stack.addArrangedSubview(label)
+    stack.addArrangedSubview(button)
+    addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+      stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(theme: MosaicTheme) {
+    label.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .medium)
+    label.textColor = theme.colors.grayText
+    iconView.contentTintColor = theme.colors.tertiaryText
+    button.theme = theme
   }
 }
 

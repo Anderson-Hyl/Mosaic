@@ -47,7 +47,7 @@ final class WindowStreamNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
 
   /// The captured window.
@@ -68,11 +68,6 @@ final class WindowStreamNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  /// At window scale the 18pt buttons read too small; a maximized tile steps
-  /// them up. Same rule as the terminal tile.
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private let statusLineHeight: CGFloat = 13
   private var statusLineHeightConstraint: NSLayoutConstraint?
   private var focusSourceWidthConstraint: NSLayoutConstraint?
@@ -89,7 +84,7 @@ final class WindowStreamNodeView: NSView {
     self.sessions = sessions
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     buildChrome()
@@ -119,7 +114,7 @@ final class WindowStreamNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     addSubview(shortcutBadge)
@@ -156,7 +151,7 @@ final class WindowStreamNodeView: NSView {
     placeholderStack.addArrangedSubview(placeholderButton)
     addSubview(placeholderStack)
 
-    statusLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+    statusLabel.font = theme.fontMono
     statusLabel.lineBreakMode = .byTruncatingTail
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(statusLabel)
@@ -166,8 +161,9 @@ final class WindowStreamNodeView: NSView {
     statusLineHeightConstraint = statusHeight
     // Collapsed rather than merely hidden: an unbound tile has no app to raise,
     // and a hidden button would still hold its width open in the cluster.
+    focusSourceButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let focusSourceWidth = focusSourceButton.widthAnchor.constraint(
-      equalToConstant: titleBarButtonSize
+      equalToConstant: MosaicGlyphButtonSize.small.side
     )
     focusSourceWidthConstraint = focusSourceWidth
 
@@ -217,13 +213,6 @@ final class WindowStreamNodeView: NSView {
         constant: -8
       ),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
   }
 
   // MARK: - Model
@@ -262,14 +251,12 @@ final class WindowStreamNodeView: NSView {
     shortcutBadge.isHidden = isThumbnail
     statusLabel.isHidden = isThumbnail
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     // Only a bound tile has an app to raise.
     let canFocusSource = binding != nil && !isThumbnail
     focusSourceButton.isHidden = !canFocusSource
-    focusSourceWidthConstraint?.constant = canFocusSource ? buttonSize : 0
+    focusSourceWidthConstraint?.constant = canFocusSource
+      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
+      : 0
     focusSourceButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
@@ -441,7 +428,7 @@ final class WindowStreamNodeView: NSView {
     placeholderAction = placeholder.action
     // Below a certain size the stack is bigger than the tile it sits in; the
     // icon alone still says what kind of tile this is.
-    let compact = previewHost.bounds.height < 92 || previewHost.bounds.width < 160
+    let compact = TileChrome.isEmptyStateCompact(in: previewHost.bounds)
     placeholderLabel.isHidden = compact
     placeholderButton.isHidden = compact || placeholder.actionTitle == nil
     refreshStatusLine()
@@ -560,23 +547,12 @@ final class WindowStreamNodeView: NSView {
 
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
-      // Selection is the accent at full strength on every tier — the same rule
-      // the other tile kinds follow.
-      switch tier {
-      case .thumbnail:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor =
-          (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-      case .preview:
-        layer?.borderWidth = isSelected ? 2 : 1
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-      case .live:
-        layer?.borderWidth = 2
-        layer?.borderColor = theme.colors.accent.cgColor
-      }
-      // A dark plate behind the picture, so a letterboxed window does not sit
-      // on the tile's own surface with two different greys meeting mid-frame.
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
       previewHost.layer?.backgroundColor = theme.colors.controlTrack.cgColor
     }
     titleLabel.textColor = theme.colors.text
@@ -618,7 +594,7 @@ private final class WindowStreamPreviewView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = true
-    layer?.cornerRadius = 6
+    layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     // Letterbox rather than crop or stretch: a window's shape is not the
     // tile's, and showing part of it or a distorted one would both be worse
     // than bars.

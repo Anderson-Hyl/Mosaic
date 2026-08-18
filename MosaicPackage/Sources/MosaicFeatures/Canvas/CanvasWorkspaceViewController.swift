@@ -157,6 +157,21 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
   }
 
+  public var roomTint: MosaicRGBA? {
+    didSet {
+      guard roomTint != oldValue else { return }
+      workspaceView?.roomTint = roomTint
+    }
+  }
+
+  public var onExpandSidebarOverlay: (() -> Void)? {
+    didSet { workspaceView?.onExpandSidebarOverlay = onExpandSidebarOverlay }
+  }
+
+  public var onDismissSidebarOverlay: (() -> Void)? {
+    didSet { workspaceView?.onDismissSidebarOverlay = onDismissSidebarOverlay }
+  }
+
   /// Shown on the room pill; pushed down from the app feature.
   public var roomName: String? {
     didSet {
@@ -316,11 +331,27 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
       self?.store.send(.backgroundStyleChanged(style))
     }
+    workspace.chromeView.onZoomIn = { [weak self] in
+      self?.performSteppedZoom(direction: .inward)
+    }
+    workspace.chromeView.onZoomOut = { [weak self] in
+      self?.performSteppedZoom(direction: .outward)
+    }
+    workspace.chromeView.onResetZoom = { [weak self] in
+      self?.performResetZoom()
+    }
+    workspace.chromeView.onFitAll = { [weak self] in
+      self?.performFitAllTiles()
+    }
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
     workspace.onToggleSidebar = onToggleSidebar
+    workspace.onExpandSidebarOverlay = onExpandSidebarOverlay
+    workspace.onDismissSidebarOverlay = onDismissSidebarOverlay
     workspace.roomName = roomName
+    workspace.roomTint = roomTint
+    workspace.isSidebarPinned = isSidebarPinned
     workspace.canvasView.soundtrackPoster = soundtrackPoster
     workspaceView = workspace
 
@@ -491,12 +522,65 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// Animated camera move (keyboard zoom, scripted focus). Settles into the
   /// store via `viewportSettled` when the glide ends — same path as gestures.
+  public func attachSidebarOverlay(_ overlay: NSView, animated: Bool) {
+    workspaceView?.attachSidebarOverlay(overlay, animated: animated)
+  }
+
+  public func detachSidebarOverlay(_ overlay: NSView, animated: Bool) {
+    workspaceView?.detachSidebarOverlay(overlay, animated: animated)
+  }
+
+  public func flashRoomPill() {
+    workspaceView?.flashRoomPill()
+  }
+
   public func moveCamera(
     to target: CanvasViewport,
     duration: TimeInterval = 0.9,
     completion: (@MainActor () -> Void)? = nil
   ) {
     workspaceView?.canvasView.moveCamera(to: target, duration: duration, completion: completion)
+  }
+
+  public func performSteppedZoom(direction: CanvasFeature.ZoomStepDirection) {
+    guard !store.isPresentingMaximize else { return }
+    let start = cameraViewport ?? store.viewport
+    let target = CanvasFeature.viewportBySettingZoom(
+      current: start,
+      zoom: CanvasFeature.nextZoomStop(from: start.zoom, direction: direction),
+      subject: zoomSubject()
+    )
+    guard target != start else { return }
+    moveCamera(to: target, duration: CanvasFeature.keyboardZoomDuration)
+  }
+
+  public func performResetZoom() {
+    guard !store.isPresentingMaximize else { return }
+    let start = cameraViewport ?? store.viewport
+    let target = CanvasFeature.viewportBySettingZoom(current: start, zoom: 1, subject: nil)
+    guard target != start else { return }
+    moveCamera(to: target, duration: CanvasFeature.keyboardZoomDuration)
+  }
+
+  public func performFitAllTiles() {
+    guard !store.isPresentingMaximize else { return }
+    guard let frame = CanvasFeature.nodesFrame(nodes: store.nodes) else { return }
+    let start = cameraViewport ?? store.viewport
+    let target = CanvasViewport(
+      center: frame.center,
+      zoom: CanvasFeature.fitZoom(for: frame, in: store.viewSize, fallback: start.zoom)
+    ).clamped()
+    guard target != start else { return }
+    moveCamera(to: target, duration: CanvasFeature.keyboardZoomDuration)
+  }
+
+  private func zoomSubject() -> CanvasRect? {
+    CanvasFeature.zoomSubject(
+      nodes: store.nodes,
+      selection: store.selection,
+      workspaces: store.workspaces,
+      activeWorkspaceID: activeWorkspaceID
+    )
   }
 
   /// The declutter choreography, in three acts: pull back until both the old

@@ -88,7 +88,7 @@ public final class MosaicCheckbox: NSControl {
       }
 
     withEffectiveAppearance {
-      layer?.cornerRadius = 5
+      layer?.cornerRadius = theme.cornerRadiusNested
       layer?.backgroundColor = fill.cgColor
       layer?.borderWidth = isOn ? 0 : 1
       layer?.borderColor = border.cgColor
@@ -135,7 +135,11 @@ public final class MosaicCheckbox: NSControl {
   }
 
   public override func drawFocusRingMask() {
-    NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    NSBezierPath(
+      roundedRect: bounds,
+      xRadius: theme.cornerRadiusNested,
+      yRadius: theme.cornerRadiusNested
+    ).fill()
   }
 
   public override var focusRingMaskBounds: NSRect { bounds }

@@ -25,6 +25,7 @@ final class GitNodeView: NSView {
   private var lastProbePath = ""
   private var lastPreferredBase: String?
   private var previewedItem: String?
+  private var cachedPreview: GitPreview?
   private var listRoots: [GitListNode] = []
   private var listFingerprint = ""
 
@@ -41,7 +42,7 @@ final class GitNodeView: NSView {
   private let closeButton = TileTitleBarButton(
     systemImage: "xmark",
     accessibilityLabel: "Close",
-    hoverTint: NSColor.systemRed
+    hoverTint: MosaicTheme.standard.colors.danger
   )
   private let refreshButton = TileTitleBarButton(
     systemImage: "arrow.clockwise",
@@ -70,9 +71,6 @@ final class GitNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private let treeFraction: CGFloat = 0.38
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
@@ -81,7 +79,7 @@ final class GitNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -90,7 +88,7 @@ final class GitNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    shortcutBadge.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(shortcutBadge)
@@ -115,7 +113,7 @@ final class GitNodeView: NSView {
     countsLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(countsLabel)
 
-    trackingLabel.font = .systemFont(ofSize: 10, weight: .regular)
+    trackingLabel.font = theme.fontCaption
     trackingLabel.lineBreakMode = .byTruncatingMiddle
     trackingLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(trackingLabel)
@@ -160,7 +158,7 @@ final class GitNodeView: NSView {
     previewText.isEditable = false
     previewText.isSelectable = true
     previewText.isRichText = true
-    previewText.drawsBackground = false
+    previewText.drawsBackground = true
     previewText.isVerticallyResizable = true
     previewText.isHorizontallyResizable = true
     previewText.textContainerInset = NSSize(width: 0, height: 4)
@@ -175,7 +173,7 @@ final class GitNodeView: NSView {
     previewScroll.hasHorizontalScroller = true
     previewScroll.autohidesScrollers = true
     previewScroll.scrollerStyle = .overlay
-    previewScroll.drawsBackground = false
+    previewScroll.drawsBackground = true
     previewScroll.borderType = .noBorder
     previewScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
     previewScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -221,14 +219,14 @@ final class GitNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-      shortcutBadge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
       closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -292,14 +290,6 @@ final class GitNodeView: NSView {
       toItem: self, attribute: .trailing, multiplier: treeFraction, constant: 0
     ).isActive = true
 
-    titleBarButtonSizeConstraints = [refreshButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -354,7 +344,7 @@ final class GitNodeView: NSView {
       snapshot = nil
       lastProbePath = ""
       lastPreferredBase = nil
-      previewedItem = nil
+      invalidatePreview()
       listRoots = []
       listFingerprint = ""
     }
@@ -365,17 +355,13 @@ final class GitNodeView: NSView {
     configuration = GitTileConfiguration.parse(content: node.content)
 
     titleLabel.stringValue = node.title.isEmpty ? "Git" : node.title
-    if let digit = node.shortcutDigit {
-      shortcutBadge.stringValue = "⌘\(digit)"
-      shortcutBadge.isHidden = false
-    } else {
-      shortcutBadge.isHidden = true
-    }
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: tier == .thumbnail,
+      theme: theme
+    )
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     let hideChrome = tier == .thumbnail
     refreshButton.isHidden = hideChrome
     settingsButton.isHidden = hideChrome
@@ -483,7 +469,7 @@ final class GitNodeView: NSView {
     lastProbePath = probe
     lastPreferredBase = preferred
     snapshot = GitInspect.snapshot(probePath: probe, preferredBase: preferred)
-    previewedItem = nil
+    invalidatePreview()
   }
 
   private func renderHeaders() {
@@ -654,6 +640,7 @@ final class GitNodeView: NSView {
     let itemID = resolvedSelectionID()
     guard itemID != previewedItem else { return }
     previewedItem = itemID
+    cachedPreview = nil
 
     headingLabel.stringValue = ""
     bodyLabel.stringValue = ""
@@ -680,13 +667,29 @@ final class GitNodeView: NSView {
       repositoryRoot: snapshot.repositoryRoot,
       selection: selection
     )
+    cachedPreview = preview
+    paintPreview(preview)
+  }
+
+  private func restyleCachedPreview() {
+    guard let cachedPreview else { return }
+    paintPreview(cachedPreview)
+  }
+
+  private func paintPreview(_ preview: GitPreview) {
     headingLabel.stringValue = preview.heading
     headingLabel.isHidden = preview.heading.isEmpty
     bodyLabel.stringValue = preview.body
     bodyLabel.isHidden = preview.body.isEmpty
 
-    let rendered = GitDiffRenderer.attributedString(from: preview, theme: theme)
+    var rendered = NSAttributedString()
+    withEffectiveAppearance {
+      rendered = GitDiffRenderer.attributedString(from: preview, theme: theme)
+    }
     if rendered.length == 0 {
+      previewText.textStorage?.setAttributedString(NSAttributedString())
+      previewScroll.isHidden = true
+      previewPlaceholder.isHidden = false
       previewPlaceholder.stringValue = "No diff"
       return
     }
@@ -698,19 +701,23 @@ final class GitNodeView: NSView {
   private func persistSelection(_ itemID: String) {
     guard configuration.selectedItem != itemID else { return }
     configuration.selectedItem = itemID
-    previewedItem = nil
+    invalidatePreview()
     renderPreview()
     onStateChange?(nodeID, configuration.contentValue)
   }
 
+  private func invalidatePreview() {
+    previewedItem = nil
+    cachedPreview = nil
+  }
+
   private func applyColors() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.background.cgColor
       divider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
       headerDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
 
       titleLabel.textColor = theme.colors.text
-      shortcutBadge.textColor = theme.colors.grayText
+      shortcutBadge.textColor = theme.colors.tertiaryText
       trackingLabel.textColor = theme.colors.tertiaryText
       placementHeadline.textColor = theme.colors.danger
       placementDetail.textColor = theme.colors.grayText
@@ -718,7 +725,8 @@ final class GitNodeView: NSView {
       headingLabel.textColor = theme.colors.text
       bodyLabel.textColor = theme.colors.grayText
       previewPlaceholder.textColor = theme.colors.tertiaryText
-      previewText.textColor = theme.colors.text
+      previewText.backgroundColor = theme.colors.controlTrack
+      previewScroll.backgroundColor = theme.colors.controlTrack
 
       if let snapshot, snapshot.error != nil {
         branchLabel.textColor = theme.colors.danger
@@ -728,17 +736,12 @@ final class GitNodeView: NSView {
         countsLabel.textColor = theme.colors.accent
       }
 
-      switch tier {
-      case .thumbnail:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .preview:
-        layer?.borderColor = (isSelected ? theme.colors.accent : theme.colors.border).cgColor
-        layer?.borderWidth = isSelected ? 2 : 1
-      case .live:
-        layer?.borderColor = theme.colors.accent.cgColor
-        layer?.borderWidth = 2
-      }
+      TileSelectionChrome.apply(
+        to: layer,
+        theme: theme,
+        tier: tier,
+        isSelected: isSelected
+      )
     }
     refreshButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
@@ -751,10 +754,9 @@ final class GitNodeView: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    previewedItem = nil
     applyColors()
     if tier != .thumbnail {
-      renderPreview()
+      restyleCachedPreview()
     }
   }
 }
@@ -881,7 +883,7 @@ private final class GitRowView: NSTableCellView {
     case .leaf:
       detailLabel.isHidden = false
       detailLabel.stringValue = node.detail
-      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.font = theme.fontMonoMedium
       detailLabel.textColor = theme.colors.accent
       nameLabel.stringValue = node.title
       nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
@@ -889,7 +891,7 @@ private final class GitRowView: NSTableCellView {
     case .commit:
       detailLabel.isHidden = false
       detailLabel.stringValue = String(node.detail.prefix(8))
-      detailLabel.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+      detailLabel.font = theme.fontMonoMedium
       detailLabel.textColor = theme.colors.accent
       nameLabel.stringValue = node.title
       nameLabel.font = .systemFont(ofSize: 11, weight: .regular)
@@ -912,7 +914,7 @@ enum GitDiffRenderer {
             string: section.path + "\n",
             attributes: [
               .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-              .foregroundColor: theme.colors.grayText,
+              .foregroundColor: MosaicPalette.resolved(theme.colors.grayText),
             ]
           )
         )
@@ -926,10 +928,21 @@ enum GitDiffRenderer {
 
   static func attributedDiff(_ diff: String, theme: MosaicTheme) -> NSAttributedString {
     let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-    let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    let numberFont = theme.fontMonoCaption
     let result = NSMutableAttributedString()
-    let additionFill = NSColor.systemGreen.withAlphaComponent(0.12)
-    let deletionFill = theme.colors.dangerMuted
+    let well = MosaicPalette.resolved(theme.colors.controlTrack)
+    let text = MosaicPalette.resolved(theme.colors.text)
+    let tertiary = MosaicPalette.resolved(theme.colors.tertiaryText)
+    let additionFill = theme.selectionFill(
+      plate: well,
+      washAlpha: theme.alphaPressed,
+      accent: theme.colors.success
+    )
+    let deletionFill = theme.selectionFill(
+      plate: well,
+      washAlpha: theme.alphaPressed,
+      accent: theme.colors.danger
+    )
     for line in GitInspect.parseDiff(diff) {
       if line.kind == .header { continue }
       let prefix: String
@@ -938,19 +951,19 @@ enum GitDiffRenderer {
       switch line.kind {
       case .hunk, .meta:
         prefix = "         "
-        color = theme.colors.tertiaryText
+        color = tertiary
         fill = nil
       case .addition:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = NSColor.systemGreen
+        color = text
         fill = additionFill
       case .deletion:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.danger
+        color = text
         fill = deletionFill
       case .context:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.text
+        color = text
         fill = nil
       case .header:
         continue

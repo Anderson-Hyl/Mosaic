@@ -647,7 +647,7 @@ public enum UIDriver {
     var current: NSView? = view
     while let seen = current {
       if seen is MosaicButton { return seen }
-      if seen is MosaicIconButton { return seen }
+      if seen is MosaicGlyphButton { return seen }
       if seen.accessibilityRole() == .button { return seen }
       if seen is MosaicTextField { return seen }
       current = seen.superview
@@ -658,7 +658,7 @@ public enum UIDriver {
   private static func controlScore(_ view: NSView) -> Int {
     var score = 0
     if view is MosaicButton { score += 8 }
-    if view is MosaicIconButton { score += 8 }
+    if view is MosaicGlyphButton { score += 8 }
     if view is MosaicTextField { score += 6 }
     if view.accessibilityRole() == .button { score += 5 }
     if view.isAccessibilityElement() { score += 2 }
