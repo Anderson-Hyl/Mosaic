@@ -388,6 +388,56 @@ struct RegionInteractionTests {
     )
   }
 
+  @Test func theNameChipScalesWithTheHeaderWhenZoomed() {
+    let target = region(accent: .orange)
+    let (window, canvas) = makeCanvas(nodes: [], workspaces: [target])
+    defer { window.orderOut(nil) }
+
+    func chipMetrics() -> (leading: CGFloat, top: CGFloat, width: CGFloat, height: CGFloat) {
+      let shapes =
+        (canvas.layer?.sublayers ?? [])
+        .flatMap { $0.sublayers ?? [] }
+        .compactMap { $0 as? CAShapeLayer }
+      let chips = shapes.filter { ($0.fillColor?.alpha ?? 0) > 0.5 }
+      let plates = shapes.filter {
+        ($0.fillColor?.alpha ?? 0) > 0 && ($0.fillColor?.alpha ?? 0) < 0.2
+      }
+      guard
+        let chip = chips.first?.path?.boundingBoxOfPath,
+        let plate = plates.max(by: {
+          ($0.path?.boundingBoxOfPath.width ?? 0) < ($1.path?.boundingBoxOfPath.width ?? 0)
+        })?.path?.boundingBoxOfPath
+      else { return (-1, -1, -1, -1) }
+      return (
+        chip.minX - plate.minX,
+        chip.minY - plate.minY,
+        chip.width,
+        chip.height
+      )
+    }
+
+    let atOne = chipMetrics()
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [target],
+        nodes: [],
+        viewport: CanvasViewport(center: .zero, zoom: 2)
+      ),
+      forceViewport: true
+    )
+    canvas.layoutSubtreeIfNeeded()
+    let atTwo = chipMetrics()
+
+    #expect(atOne.leading >= MosaicTheme.standard.cornerRadiusLarge - 0.5)
+    #expect(atOne.top >= MosaicTheme.standard.spacingS)
+    #expect(atOne.width > 0)
+    #expect(atOne.height > 0)
+    #expect(abs(atTwo.leading / atOne.leading - 2) < 0.15)
+    #expect(abs(atTwo.top / atOne.top - 2) < 0.15)
+    #expect(abs(atTwo.width / atOne.width - 2) < 0.25)
+    #expect(abs(atTwo.height / atOne.height - 2) < 0.15)
+  }
+
   /// A workspace is activated by using it: a click anywhere inside its
   /// rectangle selects it, not just the title strip.
   @Test func clickingTheRegionBodySelectsTheRegion() {

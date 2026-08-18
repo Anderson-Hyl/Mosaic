@@ -2758,20 +2758,19 @@ public final class InfiniteCanvasNSView: NSView {
         // The name rides in a chip of the user's colour on the neutral strip —
         // identity shrinks to a label instead of a full-strength band, and the
         // ink flips black/white with the tint so any accent stays readable.
+        let zoom = CGFloat(transform.zoom)
         let stripHeight = min(
           rect.height,
-          CGFloat(WorkspaceLayout.titleInset) * CGFloat(transform.zoom)
+          CGFloat(WorkspaceLayout.titleInset) * zoom
         )
-        let fontScale = max(0.6, min(1.6, transform.zoom))
-        let chipFontSize = theme.fontSizeCaption * fontScale
+        let chipFontSize = theme.fontSizeCaption * zoom
         let chipLabelHeight = chipFontSize * 1.4
-        let chipPadding = theme.spacingS * fontScale
-        let idealChipHeight = chipLabelHeight + 2 * 2 * fontScale
-        // Far enough out that the name would not fit its strip, the chip
-        // stays as a bare colour mark — the same reading as the minimap's.
-        let showsName = stripHeight >= idealChipHeight
-        let chipHeight = min(idealChipHeight, max(4, stripHeight - 2))
-        let chipX = rect.minX + 10
+        let chipPadding = theme.spacingS * zoom
+        let showsName = zoom >= 0.45
+        let buttonRow = transform.viewRect(for: regionCloseButtonRect(of: region))
+        let chipHeight = min(max(buttonRow.height, 4), max(4, stripHeight - 2 * zoom))
+        let chipLeading = theme.cornerRadiusLarge * zoom
+        let chipX = rect.minX + chipLeading
         let controlsMinX = transform.viewRect(for: regionLayoutButtonRect(of: region)).minX
         let chipMaxWidth = max(0, controlsMinX - chipPadding - chipX)
 
@@ -2787,7 +2786,7 @@ public final class InfiniteCanvasNSView: NSView {
 
         let chipRect = CGRect(
           x: chipX,
-          y: rect.minY + max(0, (stripHeight - chipHeight) / 2),
+          y: buttonRow.midY - chipHeight / 2,
           width: chipWidth,
           height: chipHeight
         )
@@ -2796,8 +2795,8 @@ public final class InfiniteCanvasNSView: NSView {
           chip.frame = bounds
           chip.path = CGPath(
             roundedRect: chipRect,
-            cornerWidth: min(theme.cornerRadiusSmall * fontScale, chipHeight / 2),
-            cornerHeight: min(theme.cornerRadiusSmall * fontScale, chipHeight / 2),
+            cornerWidth: min(theme.cornerRadiusSmall * zoom, chipHeight / 2),
+            cornerHeight: min(theme.cornerRadiusSmall * zoom, chipHeight / 2),
             transform: nil
           )
           chip.fillColor = accent.cgColor
