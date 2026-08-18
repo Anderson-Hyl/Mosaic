@@ -16,6 +16,7 @@ final class ParticleNodeView: NSView {
   private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   let particleView: ParticleHostView
   private let intensityPlate = NSView(frame: .zero)
   let intensityControl = MosaicSegmentedControl(frame: .zero)
@@ -37,7 +38,7 @@ final class ParticleNodeView: NSView {
     hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
+  private let padding = TileChrome.padding
 
   var isAnimating: Bool { particleView.isAnimating }
 
@@ -56,6 +57,8 @@ final class ParticleNodeView: NSView {
     titleLabel.maximumNumberOfLines = 1
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
+
+    addSubview(shortcutBadge)
 
     particleView.translatesAutoresizingMaskIntoConstraints = false
     particleView.wantsLayer = true
@@ -110,13 +113,29 @@ final class ParticleNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
-      particleView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      particleView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      particleView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-      particleView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
+      ),
+
+      particleView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.mediaInset),
+      particleView.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.mediaInset
+      ),
+      particleView.topAnchor.constraint(
+        equalTo: titleLabel.bottomAnchor,
+        constant: TileChrome.mediaInset
+      ),
+      particleView.bottomAnchor.constraint(
+        equalTo: bottomAnchor,
+        constant: -TileChrome.mediaInset
+      ),
 
       intensityPlate.centerXAnchor.constraint(equalTo: particleView.centerXAnchor),
       intensityPlate.bottomAnchor.constraint(equalTo: particleView.bottomAnchor, constant: -10),
@@ -141,11 +160,20 @@ final class ParticleNodeView: NSView {
       stormToggle.widthAnchor.constraint(equalToConstant: 24),
       stormToggle.heightAnchor.constraint(equalToConstant: 24),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
     let preferredPickerWidth = intensityControl.widthAnchor.constraint(equalToConstant: 208)
@@ -186,10 +214,17 @@ final class ParticleNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
-    titleLabel.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
+    let chromeHidden = tier == .thumbnail
+    titleLabel.isHidden = chromeHidden
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     weather = RainTileConfiguration.parse(content: node.content)
     applyWeather(weather, animated: false)
     settingsButton.setProminent(isMaximized)
@@ -250,7 +285,9 @@ final class ParticleNodeView: NSView {
 
   private func applyIntensityPlateFill() {
     withEffectiveAppearance {
-      intensityPlate.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+      intensityPlate.layer?.backgroundColor = NSColor.black
+        .withAlphaComponent(theme.alphaSelected)
+        .cgColor
     }
   }
 
@@ -264,9 +301,14 @@ final class ParticleNodeView: NSView {
       )
     }
     titleLabel.textColor = theme.colors.text
+    shortcutBadge.textColor = theme.colors.tertiaryText
     var pickerTheme = theme
     pickerTheme.controlHeight = 24
     intensityControl.theme = pickerTheme
+    stormToggle.apply(theme: theme)
+    settingsButton.apply(tint: theme.colors.grayText)
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
     applyIntensityPlateFill()
   }
 }
@@ -277,6 +319,7 @@ final class RainStormToggle: NSView {
   private(set) var isOn = false
   private var isHovered = false
   private var isPressed = false
+  private var theme = MosaicTheme.standard
   private let iconView = NSImageView(frame: .zero)
 
   override init(frame frameRect: NSRect) {
@@ -316,6 +359,11 @@ final class RainStormToggle: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    refresh()
+  }
+
   func setOn(_ on: Bool) {
     isOn = on
     setAccessibilityValue(on ? "on" : "off")
@@ -353,11 +401,13 @@ final class RainStormToggle: NSView {
   private func refresh() {
     withEffectiveAppearance {
       if isOn {
-        layer?.backgroundColor = NSColor(srgbRed: 0.93, green: 0.82, blue: 0.28, alpha: 0.92)
-          .cgColor
-        iconView.contentTintColor = NSColor(srgbRed: 0.16, green: 0.13, blue: 0.05, alpha: 1)
+        layer?.backgroundColor = theme.colors.warning.cgColor
+        iconView.contentTintColor = MosaicPalette.color(MosaicPalette.slate950)
       } else {
-        let wash = isPressed ? 0.28 : (isHovered ? 0.20 : 0.12)
+        let wash =
+          isPressed
+          ? theme.alphaSelected
+          : (isHovered ? theme.alphaPressed : theme.alphaHover)
         layer?.backgroundColor = NSColor.white.withAlphaComponent(wash).cgColor
         iconView.contentTintColor = NSColor.white.withAlphaComponent(0.82)
       }

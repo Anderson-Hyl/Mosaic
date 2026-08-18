@@ -23,7 +23,7 @@ final class TerminalNodeView: NSView {
   private let sessions: TerminalSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
-  private let statusLabel = NSTextField(labelWithString: "")
+  private let emptyState = TileEmptyState()
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
     accessibilityLabel: "Tile Settings"
@@ -79,10 +79,9 @@ final class TerminalNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    statusLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-    statusLabel.lineBreakMode = .byTruncatingTail
-    statusLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(statusLabel)
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+    emptyState.onAction = { [weak self] in self?.startFreshSession() }
+    addSubview(emptyState)
 
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -112,9 +111,10 @@ final class TerminalNodeView: NSView {
         constant: -8
       ),
 
-      statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      statusLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      emptyState.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      emptyState.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      emptyState.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      emptyState.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
 
       closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -193,36 +193,30 @@ final class TerminalNodeView: NSView {
 
     switch tier {
     case .thumbnail:
-      // Too small to read anything, so stop paying to draw it.
       wantsTerminal = false
       detachTerminal()
-      statusLabel.isHidden = true
+      emptyState.isHidden = true
 
     case .preview:
-      // A running session stays on screen after the tile loses focus: a build
-      // or a long task has to remain watchable. Only the keyboard goes away.
-      // A tile that never started stays a placeholder — showing it must not be
-      // what spawns a shell.
       if sessions.hasSession(for: node.id) {
         wantsTerminal = true
         mayStartSession = false
         attachTerminalIfSized()
-        statusLabel.isHidden = true
+        emptyState.isHidden = true
       } else {
         wantsTerminal = false
         detachTerminal()
-        statusLabel.isHidden = false
+        emptyState.isHidden = false
       }
 
     case .live:
       if shellDidExit {
-        // Focused, but the user ended this shell. Wait to be asked for another.
         wantsTerminal = false
         mayStartSession = false
         detachTerminal()
-        statusLabel.isHidden = false
+        emptyState.isHidden = false
       } else {
-        statusLabel.isHidden = true
+        emptyState.isHidden = true
         wantsTerminal = true
         mayStartSession = true
         attachTerminalIfSized()
@@ -233,17 +227,30 @@ final class TerminalNodeView: NSView {
     restoreFirstResponderIfNeeded()
   }
 
-  /// Placeholder copy, which doubles as the affordance for starting a shell.
   private func updateStatusText() {
-    // TODO: localize once a String Catalog is in place.
     let subject = startupCommand ?? "shell"
+    let message: String
+    let action: String
     if let lastExitCode {
-      statusLabel.stringValue = "\(subject) exited (\(lastExitCode)) · click to restart"
+      message = "\(subject) exited (\(lastExitCode))"
+      action = "Restart"
     } else if shellDidExit {
-      statusLabel.stringValue = "\(subject) exited · click to restart"
+      message = "\(subject) exited"
+      action = "Restart"
+    } else if startupCommand == nil {
+      message = "Start a shell."
+      action = "Start shell"
     } else {
-      statusLabel.stringValue = "\(subject) · click to start"
+      message = "Start \(subject)."
+      action = "Start"
     }
+    emptyState.apply(
+      symbol: "apple.terminal",
+      message: message,
+      actionTitle: action,
+      theme: theme,
+      compact: TileChrome.isEmptyStateCompact(in: bounds)
+    )
   }
 
   /// Starts a shell on a tile that has none — after `exit`, or on a tile that
@@ -254,7 +261,7 @@ final class TerminalNodeView: NSView {
     wantsTerminal = true
     mayStartSession = true
     attachTerminalIfSized()
-    statusLabel.isHidden = attachedTerminal != nil
+    emptyState.isHidden = attachedTerminal != nil
     updateStatusText()
     applyColors()
     beginEditing()
@@ -279,6 +286,9 @@ final class TerminalNodeView: NSView {
     if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
       || closeButton.frame.contains(local)
     {
+      return super.hitTest(point)
+    }
+    if !emptyState.isHidden, emptyState.frame.contains(local) {
       return super.hitTest(point)
     }
     if titleBarRect.contains(local) { return nil }
@@ -421,8 +431,9 @@ final class TerminalNodeView: NSView {
 
   override func layout() {
     super.layout()
-    // The tile only gets its real bounds here, so this is where a deferred
-    // attach finally happens.
+    if !emptyState.isHidden {
+      updateStatusText()
+    }
     attachTerminalIfSized()
     guard let attachedTerminal, attachedTerminal.superview === self else { return }
     // Laid out by frame rather than constraints: the terminal is repeatedly
@@ -442,7 +453,7 @@ final class TerminalNodeView: NSView {
       )
     }
     titleLabel.textColor = theme.colors.text
-    statusLabel.textColor = theme.colors.grayText
+    emptyState.applyColors()
     shortcutBadge.textColor = theme.colors.tertiaryText
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
@@ -491,7 +502,7 @@ extension TerminalNodeView: @preconcurrency LocalProcessTerminalViewDelegate {
     detachTerminal()
     wantsTerminal = false
     mayStartSession = false
-    statusLabel.isHidden = false
+    emptyState.isHidden = tier == .thumbnail
     updateStatusText()
     applyColors()
   }

@@ -123,6 +123,9 @@ public struct MosaicColorTokens {
   public var success: NSColor
   public var successMuted: NSColor
   public var successPressed: NSColor
+  public var warning: NSColor
+  public var warningMuted: NSColor
+  public var warningPressed: NSColor
   public var border: NSColor
   public var subtleBorder: NSColor
   public var selectedFill: NSColor
@@ -231,6 +234,20 @@ public struct MosaicColorTokens {
         light: MosaicPalette.successLight,
         alpha: 0.24
       ),
+      warning: MosaicPalette.dynamic(
+        dark: MosaicPalette.warningDark,
+        light: MosaicPalette.warningLight
+      ),
+      warningMuted: MosaicPalette.dynamic(
+        dark: MosaicPalette.warningDark,
+        light: MosaicPalette.warningLight,
+        alpha: 0.18
+      ),
+      warningPressed: MosaicPalette.dynamic(
+        dark: MosaicPalette.warningDark,
+        light: MosaicPalette.warningLight,
+        alpha: 0.24
+      ),
       border: MosaicPalette.dynamic(dark: MosaicPalette.slate600, light: MosaicPalette.slate200),
       subtleBorder: MosaicPalette.dynamic(
         dark: MosaicPalette.slate700,
@@ -270,6 +287,9 @@ public struct MosaicColorTokens {
     success: NSColor,
     successMuted: NSColor,
     successPressed: NSColor,
+    warning: NSColor,
+    warningMuted: NSColor,
+    warningPressed: NSColor,
     border: NSColor,
     subtleBorder: NSColor,
     selectedFill: NSColor,
@@ -303,6 +323,9 @@ public struct MosaicColorTokens {
     self.success = success
     self.successMuted = successMuted
     self.successPressed = successPressed
+    self.warning = warning
+    self.warningMuted = warningMuted
+    self.warningPressed = warningPressed
     self.border = border
     self.subtleBorder = subtleBorder
     self.selectedFill = selectedFill

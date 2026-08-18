@@ -428,7 +428,7 @@ final class WindowStreamNodeView: NSView {
     placeholderAction = placeholder.action
     // Below a certain size the stack is bigger than the tile it sits in; the
     // icon alone still says what kind of tile this is.
-    let compact = previewHost.bounds.height < 92 || previewHost.bounds.width < 160
+    let compact = TileChrome.isEmptyStateCompact(in: previewHost.bounds)
     placeholderLabel.isHidden = compact
     placeholderButton.isHidden = compact || placeholder.actionTitle == nil
     refreshStatusLine()

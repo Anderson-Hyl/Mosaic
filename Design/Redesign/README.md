@@ -8,6 +8,8 @@ Original Claude Design export (2026-08-17).
 | `Canvas Redesign v2.html` | Interactive canvas mock |
 | `export-src-v2.html` | Editable source of that mock |
 | `uploads/` | Screenshots of the app before the redesign |
+| `Mosaic Tile 检视（离线版）.html` | 2026-08-18 tile audit (13 NodeViews) |
+| `Mosaic Tile 设计图（离线版）.html` | Per-tile target states. Schematic — do not paste content |
 
 Implementation status and the remaining steps:
 

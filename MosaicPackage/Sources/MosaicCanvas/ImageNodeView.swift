@@ -21,7 +21,8 @@ final class ImageNodeView: NSView {
   private var imagePath = ""
 
   private let titleLabel = NSTextField(labelWithString: "")
-  private let statusLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
+  private let emptyState = TileEmptyState()
   private let imageView = NSImageView()
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -37,8 +38,8 @@ final class ImageNodeView: NSView {
     hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
-  private let titleToBody: CGFloat = 6
+  private let padding = TileChrome.padding
+  private let titleToBody = TileChrome.titleToBody
 
   private static var cache: [String: NSImage] = [:]
 
@@ -57,10 +58,9 @@ final class ImageNodeView: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    statusLabel.font = .systemFont(ofSize: 11, weight: .regular)
-    statusLabel.lineBreakMode = .byTruncatingMiddle
-    statusLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(statusLabel)
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(emptyState)
+    addSubview(shortcutBadge)
 
     imageView.imageScaling = .scaleProportionallyUpOrDown
     imageView.imageAlignment = .alignCenter
@@ -91,25 +91,42 @@ final class ImageNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
-      statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
-      statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      statusLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
+      ),
+
+      emptyState.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      emptyState.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
+      emptyState.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
+      emptyState.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
 
       imageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       imageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
       imageView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody),
       imageView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
 
@@ -139,10 +156,17 @@ final class ImageNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
-    titleLabel.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
+    let chromeHidden = tier == .thumbnail
+    titleLabel.isHidden = chromeHidden
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -159,10 +183,17 @@ final class ImageNodeView: NSView {
     // as they do everywhere else.
     imageView.animates = tier != .thumbnail
     let isMissing = imageView.image == nil
-    statusLabel.isHidden = !isMissing
     imageView.isHidden = isMissing
-    // TODO: localize once a String Catalog is in place.
-    statusLabel.stringValue = node.content.isEmpty ? "no image" : "image not found · \(node.content)"
+    emptyState.isHidden = !isMissing
+    if isMissing {
+      let message = node.content.isEmpty ? "No image" : "image not found · \(node.content)"
+      emptyState.apply(
+        symbol: "photo",
+        message: message,
+        theme: theme,
+        compact: chromeHidden || TileChrome.isEmptyStateCompact(in: bounds)
+      )
+    }
 
     applyColors()
   }
@@ -197,7 +228,8 @@ final class ImageNodeView: NSView {
       )
     }
     titleLabel.textColor = theme.colors.text
-    statusLabel.textColor = theme.colors.grayText
+    shortcutBadge.textColor = theme.colors.tertiaryText
+    emptyState.applyColors()
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)

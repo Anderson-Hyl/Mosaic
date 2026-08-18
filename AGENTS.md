@@ -56,14 +56,19 @@ Do not fold soundtrack into `createBoundSurface`. Binding a page or
 window is a separate line from the app's song.
 
 When working on **UI redesign**, design tokens, selection language, workspace
-chrome, or `MosaicTheme` scales, also read:
+chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
+state, NodeView metrics), also read:
 
 14. `Documentation/Mosaic · Handoff · UI Redesign.md`
 15. `Design/Redesign/Mosaic 设计检视.dc.html` (original audit)
 16. `Design/Mosaic Design Audit.dc.html` (living step board)
+17. `Design/Redesign/Mosaic Tile 检视（离线版）.html`
+18. `Design/Redesign/Mosaic Tile 设计图（离线版）.html`
 
 Do not invent a second palette. Expand `MosaicTheme` and walk surfaces onto
-it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13.
+it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13. Tile design
+mocks are schematic: apply the principles on the current implementation;
+do not replace live content with the drawings.
 
 Do not re-prove ScreenCaptureKit feasibility from scratch, and do not redesign
 the `windowStream` tile from first principles. Both are settled: single-window

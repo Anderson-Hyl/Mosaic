@@ -63,9 +63,7 @@ final class WebNodeView: NSView {
 
   private let pageHost = NSView(frame: .zero)
   private let snapshotView = NSImageView(frame: .zero)
-  private let placeholderStack = NSStackView()
-  private let placeholderIcon = NSImageView(frame: .zero)
-  private let placeholderLabel = NSTextField(labelWithString: "")
+  private let emptyState = TileEmptyState()
 
   private var homepage: WebAddress?
   private var status: WebSessionStore.Status = .blank
@@ -184,20 +182,9 @@ final class WebNodeView: NSView {
     snapshotView.translatesAutoresizingMaskIntoConstraints = false
     pageHost.addSubview(snapshotView)
 
-    placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
-    placeholderIcon.symbolConfiguration = .init(pointSize: 22, weight: .regular)
-    placeholderLabel.font = .systemFont(ofSize: 11, weight: .medium)
-    placeholderLabel.alignment = .center
-    placeholderLabel.lineBreakMode = .byTruncatingTail
-    placeholderLabel.maximumNumberOfLines = 2
-
-    placeholderStack.orientation = .vertical
-    placeholderStack.alignment = .centerX
-    placeholderStack.spacing = 8
-    placeholderStack.translatesAutoresizingMaskIntoConstraints = false
-    placeholderStack.addArrangedSubview(placeholderIcon)
-    placeholderStack.addArrangedSubview(placeholderLabel)
-    pageHost.addSubview(placeholderStack)
+    emptyState.translatesAutoresizingMaskIntoConstraints = false
+    emptyState.onAction = { [weak self] in self?.beginAddressEntry() }
+    pageHost.addSubview(emptyState)
 
     reloadButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let reloadWidth = reloadButton.widthAnchor.constraint(
@@ -236,13 +223,13 @@ final class WebNodeView: NSView {
 
       backButton.leadingAnchor.constraint(equalTo: addressBar.leadingAnchor, constant: 4),
       backButton.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-      backButton.widthAnchor.constraint(equalToConstant: 16),
-      backButton.heightAnchor.constraint(equalToConstant: 16),
+      backButton.widthAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
+      backButton.heightAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
 
       forwardButton.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 2),
       forwardButton.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-      forwardButton.widthAnchor.constraint(equalToConstant: 16),
-      forwardButton.heightAnchor.constraint(equalToConstant: 16),
+      forwardButton.widthAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
+      forwardButton.heightAnchor.constraint(equalToConstant: MosaicGlyphButtonSize.small.side),
 
       lockIcon.leadingAnchor.constraint(equalTo: forwardButton.trailingAnchor, constant: 4),
       lockIcon.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
@@ -264,16 +251,10 @@ final class WebNodeView: NSView {
       snapshotView.topAnchor.constraint(equalTo: pageHost.topAnchor),
       snapshotView.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
 
-      placeholderStack.centerXAnchor.constraint(equalTo: pageHost.centerXAnchor),
-      placeholderStack.centerYAnchor.constraint(equalTo: pageHost.centerYAnchor),
-      placeholderStack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: pageHost.leadingAnchor,
-        constant: 8
-      ),
-      placeholderStack.trailingAnchor.constraint(
-        lessThanOrEqualTo: pageHost.trailingAnchor,
-        constant: -8
-      ),
+      emptyState.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor, constant: 8),
+      emptyState.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor, constant: -8),
+      emptyState.topAnchor.constraint(equalTo: pageHost.topAnchor),
+      emptyState.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
     ])
   }
 
@@ -433,7 +414,7 @@ final class WebNodeView: NSView {
     webView.frame = pageHost.bounds
     webView.layer?.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
     webView.layer?.masksToBounds = true
-    pageHost.addSubview(webView, positioned: .below, relativeTo: placeholderStack)
+    pageHost.addSubview(webView, positioned: .below, relativeTo: emptyState)
     attachedPage = webView
   }
 
@@ -476,13 +457,14 @@ final class WebNodeView: NSView {
     let hasPage = sessions.hasLoadedPage(for: nodeID)
     let canBack = hasPage && pageState.canGoBack
     let canForward = hasPage && pageState.canGoForward
-    backButton.alphaValue = canBack ? 1 : 0.35
-    forwardButton.alphaValue = canForward ? 1 : 0.35
+    backButton.alphaValue = canBack ? 1 : theme.alphaStroke
+    forwardButton.alphaValue = canForward ? 1 : theme.alphaStroke
   }
 
   struct Placeholder: Equatable {
     var symbol: String
     var message: String
+    var actionTitle: String? = nil
   }
 
   static func placeholder(
@@ -514,7 +496,8 @@ final class WebNodeView: NSView {
       if homepage == nil {
         return Placeholder(
           symbol: "globe",
-          message: "Bind a page to this tile."
+          message: "Bind a page to this tile.",
+          actionTitle: "Enter address"
         )
       }
       return Placeholder(symbol: "globe", message: "Open to load this page.")
@@ -529,7 +512,7 @@ final class WebNodeView: NSView {
       case .failed, .interrupted:
         break
       default:
-        placeholderStack.isHidden = true
+        emptyState.isHidden = true
         return
       }
     }
@@ -541,17 +524,21 @@ final class WebNodeView: NSView {
         hasPage: sessions.hasLoadedPage(for: nodeID)
       )
     else {
-      placeholderStack.isHidden = true
+      emptyState.isHidden = true
       return
     }
-    placeholderStack.isHidden = false
-    placeholderIcon.image = NSImage(
-      systemSymbolName: placeholder.symbol,
-      accessibilityDescription: nil
+    emptyState.isHidden = false
+    emptyState.apply(
+      symbol: placeholder.symbol,
+      message: placeholder.message,
+      actionTitle: placeholder.actionTitle,
+      theme: theme,
+      compact: TileChrome.isEmptyStateCompact(in: pageHost.bounds)
     )
-    placeholderLabel.stringValue = placeholder.message
-    let compact = pageHost.bounds.height < 80 || pageHost.bounds.width < 140
-    placeholderLabel.isHidden = compact
+  }
+
+  private func beginAddressEntry() {
+    addressField.focus()
   }
 
   // MARK: - Input
@@ -565,6 +552,7 @@ final class WebNodeView: NSView {
       return super.hitTest(point)
     }
     if !addressBar.isHidden, addressBar.frame.contains(local) {
+      guard tier == .live else { return nil }
       return super.hitTest(point)
     }
     if titleBarRect.contains(local) { return nil }
@@ -646,8 +634,7 @@ final class WebNodeView: NSView {
     }
     titleLabel.textColor = theme.colors.text
     shortcutBadge.textColor = theme.colors.tertiaryText
-    placeholderLabel.textColor = theme.colors.grayText
-    placeholderIcon.contentTintColor = theme.colors.tertiaryText
+    emptyState.applyColors()
     lockIcon.contentTintColor = theme.colors.tertiaryText
     addressField.apply(theme: theme)
     reloadButton.apply(tint: theme.colors.grayText)

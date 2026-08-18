@@ -45,6 +45,11 @@ public enum MosaicPalette {
   public static let successDark: UInt32 = 0x6F_BF8A
   public static let successLight: UInt32 = 0x2E_7D4F
 
+  /// Warning role — the only other hue that leaves 215°, used by the rain
+  /// storm toggle. Dark on plate, deepened on white.
+  public static let warningDark: UInt32 = 0xED_D147
+  public static let warningLight: UInt32 = 0xB8_860B
+
   public static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
     NSColor(
       srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,

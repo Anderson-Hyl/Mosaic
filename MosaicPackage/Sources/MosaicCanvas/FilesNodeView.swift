@@ -94,22 +94,19 @@ final class FilesNodeView: NSView {
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     addSubview(shortcutBadge)
 
-    for button in [settingsButton, maximizeButton, closeButton] {
+    for button in [refreshButton, settingsButton, maximizeButton, closeButton] {
       button.translatesAutoresizingMaskIntoConstraints = false
       addSubview(button)
     }
+    refreshButton.onActivate = { [weak self] in self?.refresh() }
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
-    rootLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+    rootLabel.font = .systemFont(ofSize: 12, weight: .semibold)
     rootLabel.lineBreakMode = .byTruncatingMiddle
     rootLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(rootLabel)
-
-    refreshButton.translatesAutoresizingMaskIntoConstraints = false
-    refreshButton.onActivate = { [weak self] in self?.refresh() }
-    addSubview(refreshButton)
 
     pathLabel.font = .systemFont(ofSize: 11, weight: .regular)
     pathLabel.lineBreakMode = .byTruncatingMiddle
@@ -186,30 +183,45 @@ final class FilesNodeView: NSView {
     NSLayoutConstraint.activate([
       titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
+      titleLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: refreshButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
+      ),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
-        lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -8
+        lessThanOrEqualTo: refreshButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
       ),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      refreshButton.trailingAnchor.constraint(
+        equalTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
+      refreshButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
       rootLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       rootLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: titleToBody + 2),
       rootLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: refreshButton.leadingAnchor,
-        constant: -4
+        lessThanOrEqualTo: divider.leadingAnchor,
+        constant: -6
       ),
-
-      refreshButton.centerYAnchor.constraint(equalTo: rootLabel.centerYAnchor),
-      refreshButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -6),
 
       pathLabel.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 10),
       pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
@@ -277,8 +289,8 @@ final class FilesNodeView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
-      || closeButton.frame.contains(local)
+    if refreshButton.frame.contains(local) || settingsButton.frame.contains(local)
+      || maximizeButton.frame.contains(local) || closeButton.frame.contains(local)
     {
       return super.hitTest(point)
     }
@@ -317,12 +329,18 @@ final class FilesNodeView: NSView {
     configuration = FilesTileConfiguration.parse(content: node.content)
 
     titleLabel.stringValue = node.title
-    shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
     let chromeHidden = tier == .thumbnail
-    shortcutBadge.isHidden = chromeHidden
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    refreshButton.isHidden = chromeHidden
     settingsButton.isHidden = chromeHidden
     maximizeButton.isHidden = chromeHidden
     closeButton.isHidden = chromeHidden
+    refreshButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -333,7 +351,7 @@ final class FilesNodeView: NSView {
 
     let bodyHidden = tier == .thumbnail
     for view in [
-      rootLabel, refreshButton, pathLabel, outlineScroll, divider, headerDivider,
+      rootLabel, pathLabel, outlineScroll, divider, headerDivider,
       previewScroll, previewImage, previewPlaceholder, treeCap,
     ] as [NSView] {
       view.isHidden = bodyHidden
@@ -539,7 +557,7 @@ extension FilesNodeView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
 /// One tree row: a glyph and a name in the tile's own type ramp.
 @MainActor
-private final class FilesRowView: NSTableCellView {
+final class FilesRowView: NSTableCellView {
   private let icon = NSImageView()
   private let name = NSTextField(labelWithString: "")
 
@@ -547,7 +565,7 @@ private final class FilesRowView: NSTableCellView {
     super.init(frame: .zero)
     self.identifier = identifier
     icon.translatesAutoresizingMaskIntoConstraints = false
-    name.font = .systemFont(ofSize: 11.5, weight: .regular)
+    name.font = .systemFont(ofSize: MosaicTheme.standard.fontSizeCaption, weight: .regular)
     name.lineBreakMode = .byTruncatingMiddle
     name.translatesAutoresizingMaskIntoConstraints = false
     addSubview(icon)
@@ -570,6 +588,7 @@ private final class FilesRowView: NSTableCellView {
 
   func configure(with item: FileSystemItem, theme: MosaicTheme) {
     name.stringValue = item.name
+    name.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .regular)
     name.textColor = theme.colors.text
     icon.image = NSImage(
       systemSymbolName: item.isDirectory ? "folder" : "doc",

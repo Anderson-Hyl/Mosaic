@@ -9,7 +9,9 @@
 Read when resuming: `Agents.md` → this file →
 [`Design/Redesign/Mosaic 设计检视.dc.html`](../Design/Redesign/Mosaic%20设计检视.dc.html) →
 [`Design/Mosaic Design Audit.dc.html`](../Design/Mosaic%20Design%20Audit.dc.html) →
-(for step 4) [`Design/Redesign/Canvas Redesign v2.html`](../Design/Redesign/Canvas%20Redesign%20v2.html).
+(for step 4) [`Design/Redesign/Canvas Redesign v2.html`](../Design/Redesign/Canvas%20Redesign%20v2.html) →
+(for tiles) [`Design/Redesign/Mosaic Tile 检视（离线版）.html`](../Design/Redesign/Mosaic%20Tile%20检视（离线版）.html) →
+[`Design/Redesign/Mosaic Tile 设计图（离线版）.html`](../Design/Redesign/Mosaic%20Tile%20设计图（离线版）.html).
 
 The Telegram visual baseline is still
 [`Mosaic · Telegram Component Reference.md`](./Mosaic%20%C2%B7%20Telegram%20Component%20Reference.md).
@@ -35,6 +37,8 @@ surface onto it.
 | `Design/Redesign/Canvas Redesign v2.html` | Interactive canvas mock (chip header, selection matrix, chrome) |
 | `Design/Redesign/export-src-v2.html` | Editable source of that mock |
 | `Design/Redesign/uploads/` | 2026-08-17 screenshots of the pre-redesign app |
+| `Design/Redesign/Mosaic Tile 检视（离线版）.html` | 2026-08-18 tile audit: 13 NodeViews, selection / badge / empty-state / metrics |
+| `Design/Redesign/Mosaic Tile 设计图（离线版）.html` | Target-state mock per tile. Schematic copy — apply principles, do not paste content |
 | `Design/Mosaic Design Audit.dc.html` | Repo-owned tracker: citations re-checked on `ui-design`, step status |
 | `Design/Audit/` | Screenshots used by the tracker page |
 
@@ -46,8 +50,8 @@ landing-order row when a step lands.
 ## Settled tokens (do not reopen)
 
 Slate hue 215°, anchor `slate800` `#29303A`. Accent is the same hue at full
-saturation (`accent500` `#2D74CC` is the brand tint). Danger and success are
-the only hues that leave 215°.
+saturation (`accent500` `#2D74CC` is the brand tint). Danger, success, and
+warning are the only hues that leave 215°.
 
 | Scale | Values | Notes |
 | --- | --- | --- |
@@ -56,9 +60,11 @@ the only hues that leave 215°.
 | Alpha | 6 / 12 / 18 / 24 / 34 % | Area / hover / pressed / selected wash / stroke |
 | Shadow | S `0.22/10/−2` · M `0.28/14/−2` · L `0.50/40/−12` | Toast / sheet / pills |
 | Success | dark `#6FBF8A` / light `#2E7D4F` | Saturation matched to danger |
+| Warning | dark `#EDD147` / light `#B8860B` | Storm toggle on-state. Same muted / pressed alphas as danger |
 
 Code: `MosaicTheme` stored fields (`cornerRadius*`, `fontSize*`, `alpha*`) and
-`MosaicPalette.successDark` / `successLight`. Interaction fills:
+`MosaicPalette.successDark` / `successLight` / `warningDark` / `warningLight`.
+Interaction fills:
 
 - `hoverFill` = accent @ 12%
 - `pressedFill` = accent @ 18%
@@ -80,8 +86,10 @@ Same alphas in dark and light. Accent *colour* still goes through
 | 4 | **Done** | Workspace title band → colour chip; selected workspace on the step-3 grammar |
 | 5 | **Done** | `MosaicTextField` 33 → 28; toast / sheet / pills share radius, hairline, shadow S/M/L |
 | 6 | **Done** | One `MosaicGlyphButton` (18 / 22 / 28); hover from `alphaHover` |
+| 7 | **Done** | Tile audit: ⌘ badges, empty states, chrome metrics, warning token |
 
-One class of token per step. The six-step landing is complete.
+One class of token per step. The six-step token walk is complete. Step 7
+walks the 13 NodeViews onto that grammar.
 
 ---
 
@@ -192,14 +200,42 @@ Tests: `shadowScaleIsThreeSteps`, `textFieldMatchesControlHeight`,
 Tests: `glyphButtonScaleIsThreeSteps`,
 `glyphButtonUsesTheThreeSizesAndHoverWash`, `glyphButtonsShareABox`.
 
+### Step 7 · Tile audit
+
+The 2026-08-18 tile audit found the shared skeleton sound and the drift in
+three places: selection (already step 3), ⌘ coverage, and empty states.
+Mocks are schematic — keep live content, apply the principles.
+
+- `TileChrome` holds padding / title-to-buttons / media inset / compact
+  empty-state thresholds. `TileEmptyState` is the WindowStream shape:
+  22pt icon + 11 medium copy + optional `TileActionButton`.
+- ⌘ badges on Code / Image / Rain / Noise / Particle. Text stays chrome-less
+  (no badge slot). Git badge is `firstBaseline` + `tertiaryText`, hidden on
+  thumbnail like the others.
+- Empty states: Terminal `Start shell` / `Restart` (card click still starts);
+  Web unbound `Enter address`; Code / Image missing = icon + copy, no action.
+- Metrics: title-to-buttons −8; Rain / Drops inset 12; Files refresh in the
+  title cluster; Files tree 11; Files header 12sb + 11r; Web nav 18pt,
+  disabled `alphaStroke`.
+- Web address bar only takes hits when `.live` (click-to-activate first).
+- Warning token for the storm toggle. Intensity plate black @ 24%.
+- Noise thumbnail keeps the waveform; paused waveform is `tertiary`.
+- Image missing thumbnail is icon-only — no leaked path.
+
+Not extracted: a full `TileChromeBar`. Title rows are still copied per
+NodeView. Image static cache is still unbounded (engineering note).
+
+Tests: `TileChromeTests`, `warningHexMatchesTheTileAuditSteps`,
+`WebNodePlaceholderTests.emptyTileOffersAnAddress`.
+
 ---
 
 ## How to look at what shipped
 
 ```sh
-# Contract tests for steps 1–3
+# Contract tests for steps 1–3 and 7
 swift test --package-path MosaicPackage \
-  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests|glyphButton'
+  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests|glyphButton|TileChromeTests'
 
 # App
 xcodegen generate
@@ -251,6 +287,19 @@ Visual smoke (step 6):
     canvas one still has the pill hairline and S shadow; the sidebar ones
     are ghost plates that only wash on hover.
 
+Visual smoke (step 7):
+
+19. Assign ⌘5 to a Code / Image / Rain / Noise / Drops tile — the badge
+    sits on the title baseline in preview, and disappears at thumbnail.
+20. A terminal with no shell shows icon + “Start a shell.” + Start shell.
+    After `exit`, the capsule reads Restart. Whole-card click still starts.
+21. An unbound web tile offers Enter address. Preview clicks on the
+    address bar select the tile first; only `.live` edits the field.
+22. Files refresh sits in the title cluster, same row as gear / maximize /
+    close. Tree rows are 11pt.
+23. Drops on Heavy: the storm toggle on-state is Mosaic warning yellow,
+    not a hardcoded RGB. Intensity plate is a 24% black wash.
+
 ---
 
 ## Do not
@@ -267,7 +316,7 @@ Visual smoke (step 6):
 
 ## Suggested next session
 
-1. Confirm the step-6 smoke items (16–18) against the running Debug app.
-2. The six-step token walk is done. Leftover plates (sidebar / panel / minimap)
-   now use the shadow tokens; tile rest-shadow `0.08/4` is still a local rest
-   state, not a fourth token. Next work is outside this track.
+1. Confirm the step-7 smoke items (19–23) against `/Applications/Mosaic Debug.app`.
+2. Extract `TileChromeBar` so title + badge + button cluster stop being
+   copied across 13 NodeViews. That is the audit's remaining root-cause fix.
+3. Image static cache has no cap (`ImageNodeView`) — engineering, not design.

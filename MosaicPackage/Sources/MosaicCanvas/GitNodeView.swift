@@ -218,14 +218,14 @@ final class GitNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-      shortcutBadge.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
       closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -354,12 +354,12 @@ final class GitNodeView: NSView {
     configuration = GitTileConfiguration.parse(content: node.content)
 
     titleLabel.stringValue = node.title.isEmpty ? "Git" : node.title
-    if let digit = node.shortcutDigit {
-      shortcutBadge.stringValue = "⌘\(digit)"
-      shortcutBadge.isHidden = false
-    } else {
-      shortcutBadge.isHidden = true
-    }
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: tier == .thumbnail,
+      theme: theme
+    )
 
     let hideChrome = tier == .thumbnail
     refreshButton.isHidden = hideChrome
@@ -694,7 +694,7 @@ final class GitNodeView: NSView {
       headerDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
 
       titleLabel.textColor = theme.colors.text
-      shortcutBadge.textColor = theme.colors.grayText
+      shortcutBadge.textColor = theme.colors.tertiaryText
       trackingLabel.textColor = theme.colors.tertiaryText
       placementHeadline.textColor = theme.colors.danger
       placementDetail.textColor = theme.colors.grayText

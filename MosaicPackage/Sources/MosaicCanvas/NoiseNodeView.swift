@@ -15,6 +15,7 @@ final class NoiseNodeView: NSView {
   private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   private let iconView = NSImageView(frame: .zero)
   private let statusLabel = NSTextField(labelWithString: "Playing")
   private let settingsButton = TileTitleBarButton(
@@ -31,7 +32,8 @@ final class NoiseNodeView: NSView {
     hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
+  private let padding = TileChrome.padding
+  private var isPaused = false
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -57,10 +59,11 @@ final class NoiseNodeView: NSView {
     iconView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(iconView)
 
-    statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
+    statusLabel.font = .systemFont(ofSize: theme.fontSizeBody, weight: .medium)
     statusLabel.alignment = .center
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(statusLabel)
+    addSubview(shortcutBadge)
 
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -77,7 +80,14 @@ final class NoiseNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
+      ),
+
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
       ),
 
       iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -90,11 +100,20 @@ final class NoiseNodeView: NSView {
       statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
       statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
     apply(node: node, tier: tier, theme: theme, isSelected: false)
@@ -121,14 +140,22 @@ final class NoiseNodeView: NSView {
     self.isSelected = isSelected
     self.isMaximized = isMaximized
 
+    self.isPaused = isPaused
     titleLabel.stringValue = node.title
     statusLabel.stringValue = isPaused ? "Paused" : "Playing"
-    titleLabel.isHidden = tier == .thumbnail
-    statusLabel.isHidden = tier == .thumbnail
-    iconView.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
+    let chromeHidden = tier == .thumbnail
+    titleLabel.isHidden = chromeHidden
+    statusLabel.isHidden = chromeHidden
+    iconView.isHidden = false
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -159,7 +186,11 @@ final class NoiseNodeView: NSView {
       )
     }
     titleLabel.textColor = theme.colors.text
+    shortcutBadge.textColor = theme.colors.tertiaryText
     statusLabel.textColor = theme.colors.grayText
-    iconView.contentTintColor = theme.colors.accent
+    iconView.contentTintColor = isPaused ? theme.colors.tertiaryText : theme.colors.accent
+    settingsButton.apply(tint: theme.colors.grayText)
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
   }
 }

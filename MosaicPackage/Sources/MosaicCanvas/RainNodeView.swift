@@ -15,6 +15,7 @@ final class RainNodeView: NSView {
   private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   let rainView = DigitalRainView()
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -30,7 +31,7 @@ final class RainNodeView: NSView {
     hoverTint: MosaicTheme.standard.colors.danger
   )
 
-  private let padding: CGFloat = 12
+  private let padding = TileChrome.padding
 
   var isAnimating: Bool { rainView.isAnimating }
 
@@ -48,6 +49,8 @@ final class RainNodeView: NSView {
     titleLabel.maximumNumberOfLines = 1
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
+
+    addSubview(shortcutBadge)
 
     rainView.translatesAutoresizingMaskIntoConstraints = false
     rainView.wantsLayer = true
@@ -70,19 +73,38 @@ final class RainNodeView: NSView {
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -4
+        constant: -TileChrome.titleToButtons
       ),
 
-      rainView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      rainView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      rainView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-      rainView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+      shortcutBadge.trailingAnchor.constraint(
+        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        constant: -TileChrome.titleToButtons
+      ),
 
-      closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      rainView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.mediaInset),
+      rainView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.mediaInset),
+      rainView.topAnchor.constraint(
+        equalTo: titleLabel.bottomAnchor,
+        constant: TileChrome.mediaInset
+      ),
+      rainView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -TileChrome.mediaInset),
+
+      closeButton.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -TileChrome.buttonTrailing
+      ),
       closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
+      maximizeButton.trailingAnchor.constraint(
+        equalTo: closeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
+      settingsButton.trailingAnchor.constraint(
+        equalTo: maximizeButton.leadingAnchor,
+        constant: -TileChrome.buttonSpacing
+      ),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
     apply(node: node, tier: tier, theme: theme, isSelected: false)
@@ -109,10 +131,17 @@ final class RainNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
-    titleLabel.isHidden = tier == .thumbnail
-    settingsButton.isHidden = tier == .thumbnail
-    maximizeButton.isHidden = tier == .thumbnail
-    closeButton.isHidden = tier == .thumbnail
+    let chromeHidden = tier == .thumbnail
+    titleLabel.isHidden = chromeHidden
+    TileChrome.applyShortcut(
+      shortcutBadge,
+      digit: node.shortcutDigit,
+      hidden: chromeHidden,
+      theme: theme
+    )
+    settingsButton.isHidden = chromeHidden
+    maximizeButton.isHidden = chromeHidden
+    closeButton.isHidden = chromeHidden
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)
@@ -144,5 +173,9 @@ final class RainNodeView: NSView {
       )
     }
     titleLabel.textColor = theme.colors.text
+    shortcutBadge.textColor = theme.colors.tertiaryText
+    settingsButton.apply(tint: theme.colors.grayText)
+    maximizeButton.apply(tint: theme.colors.grayText)
+    closeButton.apply(tint: theme.colors.grayText)
   }
 }

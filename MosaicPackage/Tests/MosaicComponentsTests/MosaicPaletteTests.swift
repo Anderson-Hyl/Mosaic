@@ -65,6 +65,29 @@ struct MosaicPaletteTests {
     #expect(MosaicPalette.successLight == 0x2E_7D4F)
   }
 
+  @Test func warningHexMatchesTheTileAuditSteps() {
+    #expect(MosaicPalette.warningDark == 0xED_D147)
+    #expect(MosaicPalette.warningLight == 0xB8_860B)
+  }
+
+  @Test(arguments: [
+    (NSAppearance.Name.darkAqua, MosaicPalette.warningDark),
+    (NSAppearance.Name.aqua, MosaicPalette.warningLight),
+  ])
+  func warningTokenResolvesToThePaletteStep(
+    appearanceName: NSAppearance.Name,
+    hex: UInt32
+  ) {
+    let appearance = NSAppearance(named: appearanceName)!
+    appearance.performAsCurrentDrawingAppearance {
+      let painted = MosaicTheme.standard.colors.warning.usingColorSpace(.sRGB)
+      let expected = MosaicPalette.color(hex).usingColorSpace(.sRGB)
+      #expect(painted?.redComponent == expected?.redComponent)
+      #expect(painted?.greenComponent == expected?.greenComponent)
+      #expect(painted?.blueComponent == expected?.blueComponent)
+    }
+  }
+
   @Test(arguments: [
     (NSAppearance.Name.darkAqua, MosaicPalette.successDark),
     (NSAppearance.Name.aqua, MosaicPalette.successLight),
