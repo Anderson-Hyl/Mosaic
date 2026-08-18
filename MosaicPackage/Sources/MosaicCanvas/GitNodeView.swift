@@ -157,7 +157,7 @@ final class GitNodeView: NSView {
     previewText.isEditable = false
     previewText.isSelectable = true
     previewText.isRichText = true
-    previewText.drawsBackground = false
+    previewText.drawsBackground = true
     previewText.isVerticallyResizable = true
     previewText.isHorizontallyResizable = true
     previewText.textContainerInset = NSSize(width: 0, height: 4)
@@ -172,7 +172,7 @@ final class GitNodeView: NSView {
     previewScroll.hasHorizontalScroller = true
     previewScroll.autohidesScrollers = true
     previewScroll.scrollerStyle = .overlay
-    previewScroll.drawsBackground = false
+    previewScroll.drawsBackground = true
     previewScroll.borderType = .noBorder
     previewScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
     previewScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -702,7 +702,8 @@ final class GitNodeView: NSView {
       headingLabel.textColor = theme.colors.text
       bodyLabel.textColor = theme.colors.grayText
       previewPlaceholder.textColor = theme.colors.tertiaryText
-      previewText.textColor = theme.colors.text
+      previewText.backgroundColor = theme.colors.controlTrack
+      previewScroll.backgroundColor = theme.colors.controlTrack
 
       if let snapshot, snapshot.error != nil {
         branchLabel.textColor = theme.colors.danger
@@ -907,8 +908,17 @@ enum GitDiffRenderer {
     let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     let numberFont = theme.fontMonoCaption
     let result = NSMutableAttributedString()
-    let additionFill = theme.colors.successMuted
-    let deletionFill = theme.colors.dangerMuted
+    let well = theme.colors.controlTrack
+    let additionFill = theme.selectionFill(
+      plate: well,
+      washAlpha: theme.alphaPressed,
+      accent: theme.colors.success
+    )
+    let deletionFill = theme.selectionFill(
+      plate: well,
+      washAlpha: theme.alphaPressed,
+      accent: theme.colors.danger
+    )
     for line in GitInspect.parseDiff(diff) {
       if line.kind == .header { continue }
       let prefix: String
@@ -921,11 +931,11 @@ enum GitDiffRenderer {
         fill = nil
       case .addition:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.success
+        color = theme.colors.text
         fill = additionFill
       case .deletion:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.danger
+        color = theme.colors.text
         fill = deletionFill
       case .context:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "

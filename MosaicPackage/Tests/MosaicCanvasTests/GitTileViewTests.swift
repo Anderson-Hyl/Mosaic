@@ -12,23 +12,44 @@ struct GitTileViewTests {
   func attributedDiffUsesSuccessAndDangerTokens() {
     let theme = MosaicTheme.standard
     let painted = GitDiffRenderer.attributedDiff("+first\n-gone\n", theme: theme)
-    var addition: NSColor?
-    var deletion: NSColor?
+    var additionInk: NSColor?
+    var deletionInk: NSColor?
+    var additionFill: NSColor?
+    var deletionFill: NSColor?
     let full = NSRange(location: 0, length: painted.length)
-    painted.enumerateAttribute(.foregroundColor, in: full) { value, range, _ in
+    painted.enumerateAttributes(in: full) { attributes, range, _ in
       let text = (painted.string as NSString).substring(with: range)
-      if text.contains("+first") { addition = value as? NSColor }
-      if text.contains("-gone") { deletion = value as? NSColor }
+      if text.contains("+first") {
+        additionInk = attributes[.foregroundColor] as? NSColor
+        additionFill = attributes[.backgroundColor] as? NSColor
+      }
+      if text.contains("-gone") {
+        deletionInk = attributes[.foregroundColor] as? NSColor
+        deletionFill = attributes[.backgroundColor] as? NSColor
+      }
     }
 
     NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
-      let success = theme.colors.success.usingColorSpace(.sRGB)
-      let danger = theme.colors.danger.usingColorSpace(.sRGB)
-      #expect(addition?.usingColorSpace(.sRGB)?.redComponent == success?.redComponent)
-      #expect(addition?.usingColorSpace(.sRGB)?.greenComponent == success?.greenComponent)
-      #expect(deletion?.usingColorSpace(.sRGB)?.redComponent == danger?.redComponent)
-      #expect(deletion?.usingColorSpace(.sRGB)?.greenComponent == danger?.greenComponent)
-      #expect(addition?.usingColorSpace(.sRGB)?.redComponent != NSColor.systemGreen.usingColorSpace(.sRGB)?.redComponent)
+      let well = theme.colors.controlTrack
+      let expectedAdd = theme.selectionFill(
+        plate: well,
+        washAlpha: theme.alphaPressed,
+        accent: theme.colors.success
+      ).usingColorSpace(.sRGB)
+      let expectedDel = theme.selectionFill(
+        plate: well,
+        washAlpha: theme.alphaPressed,
+        accent: theme.colors.danger
+      ).usingColorSpace(.sRGB)
+      let text = theme.colors.text.usingColorSpace(.sRGB)
+      #expect(additionInk?.usingColorSpace(.sRGB)?.redComponent == text?.redComponent)
+      #expect(deletionInk?.usingColorSpace(.sRGB)?.redComponent == text?.redComponent)
+      #expect(additionFill?.usingColorSpace(.sRGB)?.greenComponent == expectedAdd?.greenComponent)
+      #expect(deletionFill?.usingColorSpace(.sRGB)?.redComponent == expectedDel?.redComponent)
+      #expect(
+        additionFill?.usingColorSpace(.sRGB)?.alphaComponent == 1,
+        "fills bake onto the well so the live plate wash cannot mute them"
+      )
     }
   }
 

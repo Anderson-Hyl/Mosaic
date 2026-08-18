@@ -69,6 +69,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     )
     headerUsesAccent = true
     headerAccent = MosaicBrand.appleMusicTint
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)

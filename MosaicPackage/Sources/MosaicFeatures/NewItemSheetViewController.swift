@@ -47,6 +47,7 @@ public final class NewItemSheetViewController: MosaicSheetViewController {
       theme: theme
     )
     showsCloseButton = false
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)

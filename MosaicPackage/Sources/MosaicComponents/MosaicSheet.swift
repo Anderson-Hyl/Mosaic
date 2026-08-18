@@ -93,6 +93,7 @@ open class MosaicSheetViewController: NSViewController {
   private var footerNoteLeadingConstraint: NSLayoutConstraint?
   private var footerStackTrailingConstraint: NSLayoutConstraint?
   private var footerStackLeadingMinConstraint: NSLayoutConstraint?
+  private var footerTopConstraint: NSLayoutConstraint?
 
   public var contentInset: CGFloat = 20 {
     didSet {
@@ -104,6 +105,13 @@ open class MosaicSheetViewController: NSViewController {
   public var footerInset: CGFloat = 20 {
     didSet {
       guard footerInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
+
+  public var contentBottomInset: CGFloat = 16 {
+    didSet {
+      guard contentBottomInset != oldValue else { return }
       applyEdgeInsets()
     }
   }
@@ -300,7 +308,6 @@ open class MosaicSheetViewController: NSViewController {
       footerBar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
       footerBar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
       footerBar.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
-      footerBar.topAnchor.constraint(equalTo: contentView.bottomAnchor),
 
       footerNoteLabel.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
       footerNoteLabel.trailingAnchor.constraint(
@@ -332,17 +339,23 @@ open class MosaicSheetViewController: NSViewController {
       greaterThanOrEqualTo: footerBar.leadingAnchor,
       constant: footerInset
     )
+    let footerTop = footerBar.topAnchor.constraint(
+      equalTo: contentView.bottomAnchor,
+      constant: contentBottomInset
+    )
     contentLeadingConstraint = contentLeading
     contentTrailingConstraint = contentTrailing
     footerNoteLeadingConstraint = footerNoteLeading
     footerStackTrailingConstraint = footerStackTrailing
     footerStackLeadingMinConstraint = footerStackLeadingMin
+    footerTopConstraint = footerTop
     NSLayoutConstraint.activate([
       contentLeading,
       contentTrailing,
       footerNoteLeading,
       footerStackTrailing,
       footerStackLeadingMin,
+      footerTop,
     ])
 
     closeButton.isHidden = !showsCloseButton
@@ -508,6 +521,7 @@ open class MosaicSheetViewController: NSViewController {
     footerStackTrailingConstraint?.constant = -footerInset
     footerStackLeadingMinConstraint?.constant = footerInset
     footerLeadingEqual?.constant = footerInset
+    footerTopConstraint?.constant = contentBottomInset
   }
 
   private func refreshHeaderControls() {
@@ -524,6 +538,7 @@ extension MosaicSheetViewController {
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
   var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
+  var footerFrameForTesting: NSRect { footerBar.frame }
   public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }
 }
 

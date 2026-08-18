@@ -17,6 +17,7 @@ public final class SidebarViewController: NSViewController {
 
   private let store: StoreOf<AppFeature>
   private var theme: MosaicTheme
+  private let hostView = SidebarHostView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let emptyState = SidebarEmptyState(frame: .zero)
@@ -42,6 +43,9 @@ public final class SidebarViewController: NSViewController {
   public var onConfirmDeleteTile: ((CanvasNodeID, String, String) -> Void)?
   /// Pin lives on the root (split item ownership); the button only signals.
   public var onToggleSidebarPin: (() -> Void)?
+  /// A workspace or free-tile row: the user picked something on the canvas.
+  /// The overlay collapses; a pinned column stays.
+  public var onChoseCanvasDestination: (() -> Void)?
   /// Session-only pin: when true the pin glyph is filled and the split cannot
   /// collapse. Pushed down from the root.
   public var isSidebarPinned: Bool = false {
@@ -74,14 +78,13 @@ public final class SidebarViewController: NSViewController {
   }
 
   public override func loadView() {
-    let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-    root.wantsLayer = true
+    hostView.wantsLayer = true
 
     // The panel floats on the canvas colour rather than filling the column, so
     // the sidebar reads as a card instead of a grey gutter.
     panel.wantsLayer = true
     panel.translatesAutoresizingMaskIntoConstraints = false
-    root.addSubview(panel)
+    hostView.addSubview(panel)
 
     headerLabel.translatesAutoresizingMaskIntoConstraints = false
     pinSidebarButton.translatesAutoresizingMaskIntoConstraints = false
@@ -116,6 +119,9 @@ public final class SidebarViewController: NSViewController {
           .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
         )
       }
+      if Self.collapsesOverlay(afterSelecting: id) {
+        self.onChoseCanvasDestination?()
+      }
     }
     outlineView.onContextMenu = { [weak self] id, event in
       self?.presentContextMenu(for: id, event: event)
@@ -138,17 +144,17 @@ public final class SidebarViewController: NSViewController {
     outlineHeightConstraint = outlineHeight
 
     columnFillConstraints = [
-      panel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: inset),
-      panel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -inset),
-      panel.topAnchor.constraint(equalTo: root.topAnchor, constant: inset),
-      panel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -inset),
+      panel.leadingAnchor.constraint(equalTo: hostView.leadingAnchor, constant: inset),
+      panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor, constant: -inset),
+      panel.topAnchor.constraint(equalTo: hostView.topAnchor, constant: inset),
+      panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor, constant: -inset),
       outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ]
     overlayHugConstraints = [
-      panel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      panel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      panel.topAnchor.constraint(equalTo: root.topAnchor),
-      panel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      panel.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+      panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+      panel.topAnchor.constraint(equalTo: hostView.topAnchor),
+      panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
       outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
       outlineHeight,
     ]
@@ -172,10 +178,14 @@ public final class SidebarViewController: NSViewController {
       emptyState.bottomAnchor.constraint(equalTo: outlineView.bottomAnchor),
     ])
 
-    view = root
+    view = hostView
     refreshPinButton()
     applyChromePresentation()
     refreshEmptyState()
+  }
+
+  var overlayHeightForTesting: CGFloat {
+    hostView.intrinsicContentSize.height
   }
 
   private func refreshPinButton() {
@@ -199,17 +209,28 @@ public final class SidebarViewController: NSViewController {
       overlay ? .defaultHigh : .defaultLow,
       for: .vertical
     )
+    hostView.usesOverlaySize = overlay
     refreshOverlayContentHeight()
     applyPanelChrome()
     view.invalidateIntrinsicContentSize()
   }
 
   private func refreshOverlayContentHeight() {
-    guard chromePresentation == .overlay else { return }
     let empty = outlineView.items.isEmpty
-    outlineHeightConstraint?.constant =
+    let outlineHeight =
       empty ? SidebarEmptyState.preferredHeight : outlineView.contentHeight
+    outlineHeightConstraint?.constant = outlineHeight
+    hostView.usesOverlaySize = chromePresentation == .overlay
+    let headerHeight = max(headerLabel.intrinsicContentSize.height, 13)
+    hostView.overlayHeight = Self.overlayHeight(
+      outlineHeight: outlineHeight,
+      headerHeight: headerHeight
+    )
     view.invalidateIntrinsicContentSize()
+  }
+
+  static func overlayHeight(outlineHeight: CGFloat, headerHeight: CGFloat = 13) -> CGFloat {
+    12 + headerHeight + 8 + outlineHeight + 8
   }
 
   private func applyPanelChrome() {
@@ -301,6 +322,10 @@ public final class SidebarViewController: NSViewController {
     headerLabel.textColor = theme.colors.tertiaryText
     refreshPinButton()
     applyChromePresentation()
+  }
+
+  static func collapsesOverlay(afterSelecting id: String) -> Bool {
+    SidebarID.workspace(from: id) != nil || SidebarID.tile(from: id) != nil
   }
 
   /// Maps the persistence outline onto generic tree rows.
@@ -610,6 +635,30 @@ public final class SidebarViewController: NSViewController {
   func deleteTile(_ id: CanvasNodeID) {
     onWillDeleteTile?(id)
     store.send(.canvas(.closeNode(id)))
+  }
+}
+
+@MainActor
+private final class SidebarHostView: NSView {
+  var usesOverlaySize = false {
+    didSet {
+      guard usesOverlaySize != oldValue else { return }
+      invalidateIntrinsicContentSize()
+    }
+  }
+
+  var overlayHeight: CGFloat = 0 {
+    didSet {
+      guard overlayHeight != oldValue else { return }
+      invalidateIntrinsicContentSize()
+    }
+  }
+
+  override var intrinsicContentSize: NSSize {
+    guard usesOverlaySize else {
+      return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+    return NSSize(width: 248, height: max(overlayHeight, 1))
   }
 }
 

@@ -51,6 +51,7 @@ public final class WindowPickerViewController: MosaicSheetViewController {
       width: 720,
       theme: theme
     )
+    contentBottomInset = 0
   }
 
   @available(*, unavailable)

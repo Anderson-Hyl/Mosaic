@@ -178,6 +178,54 @@ struct MosaicOutlineViewTests {
     #expect(activated == ["First"])
   }
 
+  @Test func aRightClickReportsTheRoomAndTileRows() throws {
+    _ = NSApplication.shared
+    let host = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 400),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    host.contentView = view
+    view.items = [
+      MosaicOutlineItem(
+        id: "room",
+        title: "Room",
+        kind: .group,
+        children: [MosaicOutlineItem(id: "tile", title: "Tile", kind: .leaf)]
+      )
+    ]
+    view.layoutSubtreeIfNeeded()
+    defer { host.orderOut(nil) }
+
+    let list = try #require(outline(in: view))
+    var reported: [String?] = []
+    view.onContextMenu = { id, _ in reported.append(id) }
+
+    func click(row: Int) -> NSEvent {
+      let rect = list.rect(ofRow: row)
+      let local = NSPoint(x: rect.midX, y: rect.midY)
+      let windowPoint = list.convert(local, to: nil)
+      return NSEvent.mouseEvent(
+        with: .rightMouseDown,
+        location: windowPoint,
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: host.windowNumber,
+        context: nil,
+        eventNumber: row + 1,
+        clickCount: 1,
+        pressure: 1
+      )!
+    }
+
+    view.performContextMenuForTesting(click(row: 0))
+    view.performContextMenuForTesting(click(row: 1))
+    #expect(reported == ["room", "tile"])
+  }
+
   @Test func collapsingAGroupSurvivesAReload() throws {
     _ = NSApplication.shared
     let host = NSWindow(

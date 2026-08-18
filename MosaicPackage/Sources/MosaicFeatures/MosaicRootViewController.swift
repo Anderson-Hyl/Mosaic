@@ -610,6 +610,9 @@ public final class MosaicRootViewController: NSViewController {
     sidebar.onToggleSidebarPin = { [weak self] in
       self?.toggleSidebarPin()
     }
+    sidebar.onChoseCanvasDestination = { [weak self] in
+      self?.setSidebarOverlayExpanded(false, animated: true)
+    }
 
     let split = NSSplitViewController()
     let column = SidebarColumnController()

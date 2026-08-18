@@ -468,8 +468,10 @@ final class CurrentRoomPill: NSView {
     didSet { refresh() }
   }
 
-  private let dot = NSView(frame: .zero)
+  private let pinView = NSImageView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "Room")
+  private var pinWidth: NSLayoutConstraint!
+  private var titleAfterPin: NSLayoutConstraint!
   private var theme = MosaicTheme.standard
   private var isHovered = false
   private var isPressed = false
@@ -478,9 +480,11 @@ final class CurrentRoomPill: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    dot.wantsLayer = true
-    dot.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(dot)
+    pinView.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+    pinView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+    pinView.imageScaling = .scaleProportionallyDown
+    pinView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(pinView)
 
     titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     titleLabel.lineBreakMode = .byTruncatingTail
@@ -488,13 +492,16 @@ final class CurrentRoomPill: NSView {
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    NSLayoutConstraint.activate([
-      dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-      dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-      dot.widthAnchor.constraint(equalToConstant: 6),
-      dot.heightAnchor.constraint(equalToConstant: 6),
+    pinWidth = pinView.widthAnchor.constraint(equalToConstant: 0)
+    titleAfterPin = titleLabel.leadingAnchor.constraint(equalTo: pinView.trailingAnchor, constant: 0)
 
-      titleLabel.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 6),
+    NSLayoutConstraint.activate([
+      pinView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      pinView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      pinWidth,
+      pinView.heightAnchor.constraint(equalToConstant: 11),
+
+      titleAfterPin,
       titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
       titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
@@ -516,12 +523,15 @@ final class CurrentRoomPill: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel("Current room")
     toolTip = "Show rooms"
+    refresh()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
   }
+
+  var showsPinForTesting: Bool { !pinView.isHidden }
 
   func apply(theme: MosaicTheme) {
     self.theme = theme
@@ -542,6 +552,10 @@ final class CurrentRoomPill: NSView {
   }
 
   private func refresh() {
+    let pinned = tint != nil
+    pinView.isHidden = !pinned
+    pinWidth.constant = pinned ? 11 : 0
+    titleAfterPin.constant = pinned ? 6 : 0
     withEffectiveAppearance {
       theme.paintFloatingChrome(
         on: layer,
@@ -549,18 +563,17 @@ final class CurrentRoomPill: NSView {
         cornerRadius: theme.cornerRadiusLarge,
         shadow: theme.shadowSmall
       )
-      let fill = tint.map {
-        NSColor(
-          srgbRed: CGFloat($0.red),
-          green: CGFloat($0.green),
-          blue: CGFloat($0.blue),
+      if let tint {
+        pinView.contentTintColor = NSColor(
+          srgbRed: CGFloat(tint.red),
+          green: CGFloat(tint.green),
+          blue: CGFloat(tint.blue),
           alpha: 1
         )
-      } ?? theme.colors.accent
-      dot.layer?.backgroundColor = fill.cgColor
-      dot.layer?.cornerRadius = 3
+      }
     }
     titleLabel.textColor = isHovered || isPressed ? theme.colors.text : theme.colors.grayText
+    invalidateIntrinsicContentSize()
   }
 
   override func viewDidChangeEffectiveAppearance() {

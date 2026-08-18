@@ -161,6 +161,10 @@ public final class MosaicOutlineView: NSView {
     outlineView.keyDown(with: event)
   }
 
+  public func performContextMenuForTesting(_ event: NSEvent) {
+    outlineView.rightMouseDown(with: event)
+  }
+
   public override var intrinsicContentSize: NSSize {
     NSSize(width: NSView.noIntrinsicMetric, height: contentHeight)
   }
@@ -351,6 +355,7 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
 private final class SidebarOutlineView: NSOutlineView {
   var onContextMenu: ((Int?, NSEvent) -> Void)?
   weak var owner: MosaicOutlineView?
+  private var lastContextMenuEvent: (TimeInterval, Int)?
 
   override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
     var frame = super.frameOfCell(atColumn: column, row: row)
@@ -370,11 +375,22 @@ private final class SidebarOutlineView: NSOutlineView {
     return slot
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    presentContextMenu(for: event)
+  }
+
   override func menu(for event: NSEvent) -> NSMenu? {
+    presentContextMenu(for: event)
+    return nil
+  }
+
+  fileprivate func presentContextMenu(for event: NSEvent) {
+    let key = (event.timestamp, event.eventNumber)
+    if let last = lastContextMenuEvent, last == key { return }
+    lastContextMenuEvent = key
     let point = convert(event.locationInWindow, from: nil)
     let row = self.row(at: point)
     onContextMenu?(row >= 0 ? row : nil, event)
-    return nil
   }
 
   override var acceptsFirstResponder: Bool { true }
@@ -517,6 +533,10 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
   override func mouseUp(with event: NSEvent) {
     isPressed = false
     super.mouseUp(with: event)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    (superview as? SidebarOutlineView)?.rightMouseDown(with: event)
   }
 
   override func drawBackground(in dirtyRect: NSRect) {

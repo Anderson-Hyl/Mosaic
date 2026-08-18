@@ -23,6 +23,28 @@ struct MosaicSheetTests {
     #expect(sheet.theme.tint == MosaicBrand.tint)
   }
 
+  @Test func formSheetsLeaveAGapAboveTheFooter() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    let probe = NSView(frame: .zero)
+    probe.translatesAutoresizingMaskIntoConstraints = false
+    sheet.contentView.addSubview(probe)
+    NSLayoutConstraint.activate([
+      probe.leadingAnchor.constraint(equalTo: sheet.contentView.leadingAnchor),
+      probe.trailingAnchor.constraint(equalTo: sheet.contentView.trailingAnchor),
+      probe.topAnchor.constraint(equalTo: sheet.contentView.topAnchor),
+      probe.bottomAnchor.constraint(equalTo: sheet.contentView.bottomAnchor),
+      probe.heightAnchor.constraint(equalToConstant: 80),
+    ])
+    let host = sheet.view
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    #expect(sheet.contentBottomInset == 16)
+    let gap = sheet.contentView.frame.minY - sheet.footerFrameForTesting.maxY
+    #expect(abs(gap - 16) < 1)
+  }
+
   @Test func maximizeExpandsAndRestoresThePanel() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 480, allowsMaximize: true)
