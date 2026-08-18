@@ -52,9 +52,6 @@ final class StickyNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -130,14 +127,6 @@ final class StickyNodeView: NSView {
       copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     // The swatch pill floats over the body's top-right corner, Campus-style.
     addSubview(swatchRow)
@@ -215,10 +204,6 @@ final class StickyNodeView: NSView {
     shortcutBadge.isHidden = tier == .thumbnail
     swatchRow.current = color
     refreshSwatchVisibility()
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)

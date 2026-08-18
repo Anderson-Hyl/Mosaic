@@ -70,9 +70,6 @@ final class GitNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private let treeFraction: CGFloat = 0.38
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
@@ -292,14 +289,6 @@ final class GitNodeView: NSView {
       toItem: self, attribute: .trailing, multiplier: treeFraction, constant: 0
     ).isActive = true
 
-    titleBarButtonSizeConstraints = [refreshButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -372,10 +361,6 @@ final class GitNodeView: NSView {
       shortcutBadge.isHidden = true
     }
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     let hideChrome = tier == .thumbnail
     refreshButton.isHidden = hideChrome
     settingsButton.isHidden = hideChrome

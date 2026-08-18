@@ -46,9 +46,6 @@ final class CodeNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   /// Lines the static preview draws. Enough to recognise a file, few enough
   /// that an unfocused tile costs almost nothing.
   private let previewLineLimit = 40
@@ -111,14 +108,6 @@ final class CodeNodeView: NSView {
       copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -148,10 +137,6 @@ final class CodeNodeView: NSView {
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)

@@ -39,9 +39,6 @@ final class ImageNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   private static var cache: [String: NSImage] = [:]
 
@@ -115,13 +112,6 @@ final class ImageNodeView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -153,10 +143,6 @@ final class ImageNodeView: NSView {
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)

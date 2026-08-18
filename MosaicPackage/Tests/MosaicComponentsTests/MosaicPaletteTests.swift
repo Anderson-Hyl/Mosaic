@@ -37,6 +37,12 @@ struct MosaicThemeScaleTests {
     #expect(theme.alphaStroke == 0.34)
   }
 
+  @Test func glyphButtonScaleIsThreeSteps() {
+    #expect(MosaicGlyphButtonSize.small.side == 18)
+    #expect(MosaicGlyphButtonSize.medium.side == 22)
+    #expect(MosaicGlyphButtonSize.large.side == 28)
+  }
+
   @Test func shadowScaleIsThreeSteps() {
     let theme = MosaicTheme.standard
     #expect(theme.shadowSmall.opacity == 0.22)

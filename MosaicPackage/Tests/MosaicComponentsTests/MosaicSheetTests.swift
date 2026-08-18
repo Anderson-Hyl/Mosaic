@@ -156,6 +156,67 @@ struct MosaicFloatingChromeTests {
     #expect(field.layer?.cornerRadius == MosaicTheme.standard.cornerRadiusSmall)
   }
 
+  @Test func glyphButtonUsesTheThreeSizesAndHoverWash() {
+    let theme = MosaicTheme.standard
+    let button = MosaicGlyphButton(
+      systemImage: "xmark",
+      accessibilityLabel: "Close",
+      hoverTint: theme.colors.danger
+    )
+    #expect(button.size == .small)
+    #expect(button.intrinsicContentSize == NSSize(width: 18, height: 18))
+    button.setProminent(true)
+    #expect(button.size == .medium)
+    #expect(button.intrinsicContentSize.width == 22)
+
+    let large = MosaicGlyphButton(
+      systemImage: "sidebar.leading",
+      accessibilityLabel: "Toggle Sidebar",
+      size: .large,
+      chrome: .floating
+    )
+    large.layoutSubtreeIfNeeded()
+    #expect(large.intrinsicContentSize.width == 28)
+    #expect(large.layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(large.layer?.borderWidth == 1)
+
+    let hover = MosaicGlyphButton(
+      systemImage: "xmark",
+      accessibilityLabel: "Close",
+      hoverTint: theme.colors.danger
+    )
+    hover.setFrameSize(NSSize(width: 18, height: 18))
+    let event = NSEvent.enterExitEvent(
+      with: .mouseEntered,
+      location: .zero,
+      modifierFlags: [],
+      timestamp: 0,
+      windowNumber: 0,
+      context: nil,
+      eventNumber: 0,
+      trackingNumber: 0,
+      userData: nil
+    )!
+    hover.mouseEntered(with: event)
+    hover.withEffectiveAppearance {
+      #expect(abs((hover.layer?.backgroundColor?.alpha ?? 0) - theme.alphaHover) < 0.001)
+    }
+  }
+
+  @Test func glyphButtonsShareABox() throws {
+    let gear = MosaicGlyphButton(systemImage: "gearshape", accessibilityLabel: "Settings")
+    let close = MosaicGlyphButton(systemImage: "xmark", accessibilityLabel: "Close")
+    for button in [gear, close] {
+      button.setFrameSize(NSSize(width: 18, height: 18))
+      button.layoutSubtreeIfNeeded()
+    }
+    let gearGlyph = try #require(gear.subviews.first as? NSImageView)
+    let closeGlyph = try #require(close.subviews.first as? NSImageView)
+    #expect(gearGlyph.frame.size == closeGlyph.frame.size)
+    #expect(abs(gearGlyph.frame.midY - closeGlyph.frame.midY) < 0.01)
+    #expect(abs(gearGlyph.frame.midX - closeGlyph.frame.midX) < 0.01)
+  }
+
   @Test func toastUsesMediumChrome() {
     let toast = MosaicToastView(message: "Copied")
     let theme = MosaicTheme.standard

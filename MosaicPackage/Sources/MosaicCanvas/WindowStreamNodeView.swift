@@ -68,11 +68,6 @@ final class WindowStreamNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  /// At window scale the 18pt buttons read too small; a maximized tile steps
-  /// them up. Same rule as the terminal tile.
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private let statusLineHeight: CGFloat = 13
   private var statusLineHeightConstraint: NSLayoutConstraint?
   private var focusSourceWidthConstraint: NSLayoutConstraint?
@@ -166,8 +161,9 @@ final class WindowStreamNodeView: NSView {
     statusLineHeightConstraint = statusHeight
     // Collapsed rather than merely hidden: an unbound tile has no app to raise,
     // and a hidden button would still hold its width open in the cluster.
+    focusSourceButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     let focusSourceWidth = focusSourceButton.widthAnchor.constraint(
-      equalToConstant: titleBarButtonSize
+      equalToConstant: MosaicGlyphButtonSize.small.side
     )
     focusSourceWidthConstraint = focusSourceWidth
 
@@ -217,13 +213,6 @@ final class WindowStreamNodeView: NSView {
         constant: -8
       ),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
   }
 
   // MARK: - Model
@@ -262,14 +251,12 @@ final class WindowStreamNodeView: NSView {
     shortcutBadge.isHidden = isThumbnail
     statusLabel.isHidden = isThumbnail
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     // Only a bound tile has an app to raise.
     let canFocusSource = binding != nil && !isThumbnail
     focusSourceButton.isHidden = !canFocusSource
-    focusSourceWidthConstraint?.constant = canFocusSource ? buttonSize : 0
+    focusSourceWidthConstraint?.constant = canFocusSource
+      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
+      : 0
     focusSourceButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)

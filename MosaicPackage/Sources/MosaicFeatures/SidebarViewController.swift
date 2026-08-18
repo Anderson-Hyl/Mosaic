@@ -15,14 +15,16 @@ public final class SidebarViewController: NSViewController {
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let headerLabel = NSTextField(labelWithString: "Rooms")
-  private let pinSidebarButton = MosaicIconButton(
+  private let pinSidebarButton = MosaicGlyphButton(
     systemImage: "pin",
     accessibilityLabel: "Pin sidebar",
+    size: .large,
     toolTip: "Keep sidebar open"
   )
-  private let addRoomButton = MosaicIconButton(
+  private let addRoomButton = MosaicGlyphButton(
     systemImage: "plus",
     accessibilityLabel: "Add room",
+    size: .large,
     toolTip: "New Room"
   )
   /// Live shell / agent check lives above the sidebar (session stores do).

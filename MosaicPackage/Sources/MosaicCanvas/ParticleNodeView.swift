@@ -38,9 +38,6 @@ final class ParticleNodeView: NSView {
   )
 
   private let padding: CGFloat = 12
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   var isAnimating: Bool { particleView.isAnimating }
 
@@ -151,14 +148,6 @@ final class ParticleNodeView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap {
-      button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
     let preferredPickerWidth = intensityControl.widthAnchor.constraint(equalToConstant: 208)
     preferredPickerWidth.priority = .defaultHigh
     preferredPickerWidth.isActive = true
@@ -203,10 +192,6 @@ final class ParticleNodeView: NSView {
     closeButton.isHidden = tier == .thumbnail
     weather = RainTileConfiguration.parse(content: node.content)
     applyWeather(weather, animated: false)
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)

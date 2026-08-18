@@ -32,9 +32,6 @@ final class NoiseNodeView: NSView {
   )
 
   private let padding: CGFloat = 12
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -100,13 +97,6 @@ final class NoiseNodeView: NSView {
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap { button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
 
@@ -139,10 +129,6 @@ final class NoiseNodeView: NSView {
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)

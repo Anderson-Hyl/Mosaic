@@ -14,9 +14,11 @@ public final class CanvasWorkspaceNSView: NSView {
   public let soundtrackTransport = SoundtrackTransportView(frame: .zero)
   /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
   /// sidebar lives outside this view, so the action only travels up.
-  let sidebarButton = CanvasIconButton(
+  let sidebarButton = MosaicGlyphButton(
     systemImage: "sidebar.leading",
     accessibilityLabel: "Toggle Sidebar",
+    size: .large,
+    chrome: .floating,
     toolTip: "Show or hide the sidebar"
   )
 
@@ -228,141 +230,6 @@ public final class CanvasWorkspaceNSView: NSView {
       theme: theme
     )
   }
-}
-
-/// A single-glyph square pill floating on the canvas, built like the room
-/// pill: panel plate, shadow, content that brightens when engaged.
-@MainActor
-final class CanvasIconButton: NSView {
-  var onActivate: (() -> Void)?
-  var isEnabled: Bool = true {
-    didSet {
-      guard isEnabled != oldValue else { return }
-      refresh()
-    }
-  }
-
-  private let iconView = NSImageView(frame: .zero)
-  private var theme = MosaicTheme.standard
-  private var isHovered = false
-  private var isPressed = false
-  private var symbolName: String
-  private var accessibilityName: String
-
-  init(systemImage: String, accessibilityLabel: String, toolTip: String) {
-    self.symbolName = systemImage
-    self.accessibilityName = accessibilityLabel
-    super.init(frame: .zero)
-    wantsLayer = true
-
-    iconView.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(iconView)
-    applySymbol()
-
-    NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: 28),
-      heightAnchor.constraint(equalToConstant: 28),
-      iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-    ])
-
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero,
-        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-        owner: self,
-        userInfo: nil
-      )
-    )
-
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
-    setAccessibilityLabel(accessibilityLabel)
-    self.toolTip = toolTip
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  func setSystemImage(_ systemImage: String, accessibilityLabel: String, toolTip: String) {
-    symbolName = systemImage
-    accessibilityName = accessibilityLabel
-    setAccessibilityLabel(accessibilityLabel)
-    self.toolTip = toolTip
-    applySymbol()
-  }
-
-  func apply(theme: MosaicTheme) {
-    self.theme = theme
-    refresh()
-  }
-
-  private func applySymbol() {
-    iconView.image = NSImage(
-      systemSymbolName: symbolName,
-      accessibilityDescription: accessibilityName
-    )
-  }
-
-  private func refresh() {
-    withEffectiveAppearance {
-      theme.paintFloatingChrome(
-        on: layer,
-        plate: theme.colors.panelBackground,
-        cornerRadius: theme.cornerRadiusLarge,
-        shadow: isEnabled ? theme.shadowSmall : theme.shadowSmall.withOpacity(0.1)
-      )
-    }
-    let engaged = isEnabled && (isHovered || isPressed)
-    let tint = engaged ? theme.colors.text : theme.colors.grayText
-    iconView.contentTintColor = isEnabled ? tint : tint.withAlphaComponent(0.45)
-    alphaValue = isEnabled ? 1 : 0.7
-    setAccessibilityEnabled(isEnabled)
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    refresh()
-  }
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, frame.contains(point) else { return nil }
-    return self
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    isHovered = true
-    refresh()
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    isHovered = false
-    isPressed = false
-    refresh()
-  }
-
-  override func mouseDown(with event: NSEvent) {
-    // Absorbed: a press on the pill must not fall through to the canvas.
-    guard isEnabled else { return }
-    isPressed = true
-    refresh()
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    let wasPressed = isPressed
-    isPressed = false
-    refresh()
-    guard isEnabled, wasPressed else { return }
-    let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
-      onActivate?()
-    }
-  }
-
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Top-right room pill: the room's name and the way to its settings sheet.

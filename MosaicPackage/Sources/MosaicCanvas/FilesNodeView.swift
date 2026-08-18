@@ -65,9 +65,6 @@ final class FilesNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   /// The tree pane's share of the width — the sample's proportions.
   private let treeFraction: CGFloat = 0.44
 
@@ -213,8 +210,6 @@ final class FilesNodeView: NSView {
 
       refreshButton.centerYAnchor.constraint(equalTo: rootLabel.centerYAnchor),
       refreshButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -6),
-      refreshButton.widthAnchor.constraint(equalToConstant: 18),
-      refreshButton.heightAnchor.constraint(equalToConstant: 18),
 
       pathLabel.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 10),
       pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
@@ -262,14 +257,6 @@ final class FilesNodeView: NSView {
       toItem: self, attribute: .trailing, multiplier: treeFraction, constant: 0
     ).isActive = true
 
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -336,10 +323,6 @@ final class FilesNodeView: NSView {
     settingsButton.isHidden = chromeHidden
     maximizeButton.isHidden = chromeHidden
     closeButton.isHidden = chromeHidden
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)
     closeButton.setProminent(isMaximized)

@@ -53,11 +53,6 @@ final class NoteNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
-  private let titleBarButtonSize: CGFloat = 18
-  /// At window scale the 18pt buttons read too small; a maximized tile steps
-  /// them up.
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private var bodyFillConstraint: NSLayoutConstraint?
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
@@ -140,14 +135,6 @@ final class NoteNodeView: NSView {
       copyButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       copyButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
-    titleBarButtonSizeConstraints = [copyButton, settingsButton, maximizeButton, closeButton]
-      .flatMap { button in
-        [
-          button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-          button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-        ]
-      }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
 
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
@@ -219,10 +206,6 @@ final class NoteNodeView: NSView {
     shortcutBadge.isHidden = tier == .thumbnail
     // A maximized tile is laid out at window size, where the small canvas
     // buttons read undersized.
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     copyButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)

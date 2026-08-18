@@ -96,8 +96,6 @@ public final class CanvasChromeView: NSView {
 
       collapseButton.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor),
       collapseButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      collapseButton.widthAnchor.constraint(equalToConstant: 18),
-      collapseButton.heightAnchor.constraint(equalToConstant: 18),
     ])
 
     // Both children hang off the top-left; whichever is visible defines this

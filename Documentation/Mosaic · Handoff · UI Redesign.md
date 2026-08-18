@@ -79,9 +79,9 @@ Same alphas in dark and light. Accent *colour* still goes through
 | 3 | **Done** | One selection grammar on tile, sheet, minimap, sidebar; split selected vs focused |
 | 4 | **Done** | Workspace title band → colour chip; selected workspace on the step-3 grammar |
 | 5 | **Done** | `MosaicTextField` 33 → 28; toast / sheet / pills share radius, hairline, shadow S/M/L |
-| 6 | Last | Merge four icon-button implementations into one `MosaicGlyphButton` (18 / 22 / 28) |
+| 6 | **Done** | One `MosaicGlyphButton` (18 / 22 / 28); hover from `alphaHover` |
 
-One class of token per step. Do not start step 6 before 5 is stable.
+One class of token per step. The six-step landing is complete.
 
 ---
 
@@ -174,15 +174,21 @@ ea7cd74): `RegionMaximizeTests` (4), `TileMaximizeTests` (3),
 Tests: `shadowScaleIsThreeSteps`, `textFieldMatchesControlHeight`,
 `toastUsesMediumChrome`, `floatingChromeUsesTheLargeShadowAndHairline`.
 
----
-
-## Later steps (sketch only)
-
 ### Step 6 · Glyph button
 
-`TileTitleBarButton`, `MosaicIconButton`, the 28pt control in
-`CanvasWorkspaceNSView`, `CanvasRoomButton`. Sizes 18 / 22 / 28, hover from
-`alphaHover`. Last because it is a rewrite.
+- `MosaicGlyphButton` is the one square icon control. Sizes `small` 18 /
+  `medium` 22 / `large` 28. Ghost chrome (title bar, sidebar) washes
+  `alphaHover` / `alphaPressed` of the tint; floating chrome (canvas sidebar
+  toggle) reuses step-5 `paintFloatingChrome`. Close still takes
+  `hoverTint: colors.danger`.
+- `TileTitleBarButton` and `MosaicIconButton` are typealiases.
+  `CanvasIconButton` is gone. Maximized / fullscreen header buttons step to
+  22 (was 24).
+- `CanvasRoomButton` stays a labelled pill — it is step-5 chrome, not an
+  icon button.
+
+Tests: `glyphButtonScaleIsThreeSteps`,
+`glyphButtonUsesTheThreeSizesAndHoverWash`, `glyphButtonsShareABox`.
 
 ---
 
@@ -191,7 +197,7 @@ Tests: `shadowScaleIsThreeSteps`, `textFieldMatchesControlHeight`,
 ```sh
 # Contract tests for steps 1–3
 swift test --package-path MosaicPackage \
-  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests'
+  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests|glyphButton'
 
 # App
 xcodegen generate
@@ -234,6 +240,15 @@ Visual smoke (step 5):
 15. Sheet shadow is the deep L step; toast is M; the pills are the quiet S
     step. They should read as one family, not three unrelated cards.
 
+Visual smoke (step 6):
+
+16. Tile close / settings / maximize sit on one line and share a box. Hover
+    is a 12% wash, not a solid fill; close hover is Mosaic danger.
+17. A maximized tile's title-bar glyphs step to 22, not 24.
+18. Sidebar pin / add-room and the canvas sidebar toggle are 28pt. The
+    canvas one still has the pill hairline and S shadow; the sidebar ones
+    are ghost plates that only wash on hover.
+
 ---
 
 ## Do not
@@ -250,8 +265,5 @@ Visual smoke (step 5):
 
 ## Suggested next session
 
-1. Confirm the step-5 smoke items (13–15) against the running Debug app.
-2. Step 6: merge `TileTitleBarButton`, `MosaicIconButton`, the 28pt control
-   in `CanvasWorkspaceNSView`, and `CanvasRoomButton` into one
-   `MosaicGlyphButton` (18 / 22 / 28), hover from `alphaHover`.
-3. Tick the step-6 row in `Design/Mosaic Design Audit.dc.html`.
+1. Confirm the step-6 smoke items (16–18) against the running Debug app.
+2. The six-step token walk is done. Next work is outside this track.

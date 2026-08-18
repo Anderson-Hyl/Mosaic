@@ -78,9 +78,6 @@ final class WebNodeView: NSView {
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
   private let addressBarHeight: CGFloat = 24
-  private let titleBarButtonSize: CGFloat = 18
-  private let maximizedTitleBarButtonSize: CGFloat = 24
-  private var titleBarButtonSizeConstraints: [NSLayoutConstraint] = []
   private var reloadWidthConstraint: NSLayoutConstraint?
   private var addressBarHeightConstraint: NSLayoutConstraint?
 
@@ -202,7 +199,10 @@ final class WebNodeView: NSView {
     placeholderStack.addArrangedSubview(placeholderLabel)
     pageHost.addSubview(placeholderStack)
 
-    let reloadWidth = reloadButton.widthAnchor.constraint(equalToConstant: titleBarButtonSize)
+    reloadButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let reloadWidth = reloadButton.widthAnchor.constraint(
+      equalToConstant: MosaicGlyphButtonSize.small.side
+    )
     reloadWidthConstraint = reloadWidth
     let addressHeight = addressBar.heightAnchor.constraint(equalToConstant: addressBarHeight)
     addressBarHeightConstraint = addressHeight
@@ -275,14 +275,6 @@ final class WebNodeView: NSView {
         constant: -8
       ),
     ])
-    titleBarButtonSizeConstraints = [settingsButton, maximizeButton, closeButton].flatMap {
-      button in
-      [
-        button.widthAnchor.constraint(equalToConstant: titleBarButtonSize),
-        button.heightAnchor.constraint(equalToConstant: titleBarButtonSize),
-      ]
-    }
-    NSLayoutConstraint.activate(titleBarButtonSizeConstraints)
   }
 
   // MARK: - Model
@@ -326,13 +318,9 @@ final class WebNodeView: NSView {
     let canReload = hasPage && !isThumbnail
     reloadButton.isHidden = !canReload
     reloadWidthConstraint?.constant = canReload
-      ? (isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize)
+      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
       : 0
 
-    let buttonSize = isMaximized ? maximizedTitleBarButtonSize : titleBarButtonSize
-    for constraint in titleBarButtonSizeConstraints {
-      constraint.constant = buttonSize
-    }
     reloadButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
     maximizeButton.setProminent(isMaximized)

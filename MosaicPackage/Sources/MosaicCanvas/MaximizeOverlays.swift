@@ -17,20 +17,20 @@ final class MaximizeHeaderView: NSView {
   private let pathLabel = NSTextField(labelWithString: "")
   private let layoutButton = TileTitleBarButton(
     systemImage: "square.grid.2x2",
-    accessibilityLabel: "Workspace Layout"
+    accessibilityLabel: "Workspace Layout",
+    size: .medium
   )
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
-    accessibilityLabel: "Workspace Settings"
+    accessibilityLabel: "Workspace Settings",
+    size: .medium
   )
   private let exitButton = TileTitleBarButton(
     systemImage: "arrow.down.right.and.arrow.up.left",
-    accessibilityLabel: "Exit Full Screen"
+    accessibilityLabel: "Exit Full Screen",
+    size: .medium
   )
   private let separator = NSView()
-  /// The header lives at window scale, never at canvas zoom, so its controls
-  /// run a step larger than the 18pt they get on a tile strip.
-  private let buttonSize: CGFloat = 24
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -61,9 +61,6 @@ final class MaximizeHeaderView: NSView {
     layoutButton.onActivateEvent = { [weak self] event in self?.onLayoutMenu?(event) }
     settingsButton.onActivateEvent = { [weak self] event in self?.onSettingsMenu?(event) }
     exitButton.onActivate = { [weak self] in self?.onExit?() }
-    for button in [layoutButton, settingsButton, exitButton] {
-      button.setProminent(true)
-    }
 
     var constraints: [NSLayoutConstraint] = [
       nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
@@ -92,8 +89,6 @@ final class MaximizeHeaderView: NSView {
     ]
     for button in [layoutButton, settingsButton, exitButton] {
       constraints.append(button.centerYAnchor.constraint(equalTo: centerYAnchor))
-      constraints.append(button.widthAnchor.constraint(equalToConstant: buttonSize))
-      constraints.append(button.heightAnchor.constraint(equalToConstant: buttonSize))
     }
     NSLayoutConstraint.activate(constraints)
   }

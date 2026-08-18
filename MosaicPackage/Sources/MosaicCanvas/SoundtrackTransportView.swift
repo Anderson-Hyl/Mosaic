@@ -73,8 +73,6 @@ public final class SoundtrackTransportView: NSView {
       titleToPlayConstraint!,
       playTrailingConstraint!,
       playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-      playButton.widthAnchor.constraint(equalToConstant: 18),
-      playButton.heightAnchor.constraint(equalToConstant: 18),
 
       heightAnchor.constraint(equalToConstant: 28),
     ])
