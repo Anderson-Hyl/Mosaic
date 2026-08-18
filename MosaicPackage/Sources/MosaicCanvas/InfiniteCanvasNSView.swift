@@ -2650,6 +2650,15 @@ public final class InfiniteCanvasNSView: NSView {
     withEffectiveAppearance {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
+      // Tile membership is geometric, so each header's count is derived here
+      // rather than stored anywhere.
+      var tileCounts: [UUID: Int] = [:]
+      for node in snapshot.nodes {
+        if let holder = snapshot.workspaces.region(containing: node.frame) {
+          tileCounts[holder.id, default: 0] += 1
+        }
+      }
+
       // Do not cull by the live viewport: interactive camera slides these
       // layers with an affine transform, so plates just off-screen still need
       // to exist or they pop in on settle only.
@@ -2659,6 +2668,8 @@ public final class InfiniteCanvasNSView: NSView {
 
         // Each workspace paints with its own accent, deliberately absolute —
         // the color is a label the user picked, the same in either appearance.
+        // Since the chip redesign the colour is an identity mark only; being
+        // *selected* speaks the system accent, like every other surface.
         let accent = NSColor(
           srgbRed: region.accent.rgba.red,
           green: region.accent.rgba.green,
@@ -2669,12 +2680,46 @@ public final class InfiniteCanvasNSView: NSView {
         let stroke = accent.withAlphaComponent(theme.alphaStroke).cgColor
         let dropFill = accent.withAlphaComponent(theme.alphaPressed).cgColor
         let dropStroke = accent.cgColor
-        // Name and controls sit on the filled title strip, so they read in
-        // white against the saturated band, whatever the appearance.
-        let onAccent = NSColor.white.withAlphaComponent(0.92).cgColor
+        // Header ink sits on the neutral plate now, not on a saturated band.
+        // Wallpapers are absolute fills, so their ink resolves by luma the
+        // same way the chip's does instead of following the appearance.
+        let controlsInk: CGColor
+        let countInk: CGColor
+        if let wallpaper = region.wallpaper.rgba {
+          let ink = MosaicPalette.ink(on: wallpaper)
+          controlsInk = ink.withAlphaComponent(0.92).cgColor
+          countInk = ink.withAlphaComponent(0.65).cgColor
+        } else {
+          controlsInk = theme.colors.grayText.cgColor
+          countInk = theme.colors.tertiaryText.cgColor
+        }
 
         let isDropTarget = region.id == dropTargetRegionID
         let isSelected = region.id == activeWorkspaceID
+        var layers: [CALayer] = []
+
+        // Selected reads as everywhere else since step 3: 2px accent border
+        // plus the outer halo. The halo ring starts at the border's outside
+        // edge, so its stroke is centred half a border plus half a spread out.
+        if isSelected && !isDropTarget {
+          let spread = MosaicSelectionChrome.haloSpread
+          let haloInset = (MosaicSelectionChrome.selectedBorderWidth + spread) / 2
+          let halo = CAShapeLayer()
+          halo.name = MosaicSelectionChrome.haloLayerName
+          halo.frame = bounds
+          halo.path = CGPath(
+            roundedRect: rect.insetBy(dx: -haloInset, dy: -haloInset),
+            cornerWidth: theme.cornerRadiusLarge + haloInset,
+            cornerHeight: theme.cornerRadiusLarge + haloInset,
+            transform: nil
+          )
+          halo.fillColor = nil
+          halo.strokeColor = theme.colors.accentMuted.cgColor
+          halo.lineWidth = spread
+          halo.contentsScale = scale
+          layers.append(halo)
+        }
+
         let plate = CAShapeLayer()
         plate.frame = bounds
         plate.path = CGPath(
@@ -2684,9 +2729,7 @@ public final class InfiniteCanvasNSView: NSView {
           transform: nil
         )
         // A tile dragged over the region lights it up, so the drop is not a
-        // guess. The *active* workspace deliberately gets no border of its
-        // own (Campus draws none) — its full-strength title band below is the
-        // only cue, so the user's chosen color stays the loudest thing.
+        // guess.
         if let color = region.wallpaper.rgba {
           plate.fillColor = NSColor(
             srgbRed: color.red,
@@ -2697,40 +2740,117 @@ public final class InfiniteCanvasNSView: NSView {
         } else {
           plate.fillColor = isDropTarget ? dropFill : fill
         }
-        plate.strokeColor = isDropTarget ? dropStroke : stroke
-        plate.lineWidth = isDropTarget ? MosaicSelectionChrome.selectedBorderWidth : 1
-        plate.lineDashPattern = isDropTarget ? [6, 4] : nil
+        if isDropTarget {
+          plate.strokeColor = dropStroke
+          plate.lineWidth = MosaicSelectionChrome.selectedBorderWidth
+          plate.lineDashPattern = [6, 4]
+        } else if isSelected {
+          plate.strokeColor = theme.colors.accent.cgColor
+          plate.lineWidth = MosaicSelectionChrome.selectedBorderWidth
+        } else {
+          plate.strokeColor = stroke
+          plate.lineWidth = MosaicSelectionChrome.idleBorderWidth
+        }
         plate.contentsScale = scale
+        layers.append(plate)
 
-        // The title strip is a solid band of the accent — Campus's colored
-        // workspace header — rounded to hug the plate's own top corners.
-        let band = CAShapeLayer()
-        band.frame = bounds
-        let bandHeight = min(
+        // The name rides in a chip of the user's colour on the neutral strip —
+        // identity shrinks to a label instead of a full-strength band, and the
+        // ink flips black/white with the tint so any accent stays readable.
+        let stripHeight = min(
           rect.height,
           CGFloat(WorkspaceLayout.titleInset) * CGFloat(transform.zoom)
         )
-        band.path = topRoundedRectPath(
-          in: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: bandHeight),
-          cornerRadius: theme.cornerRadiusLarge
-        )
-        band.fillColor = accent.withAlphaComponent(isDropTarget || isSelected ? 1 : 0.85).cgColor
-        band.contentsScale = scale
+        let fontScale = max(0.6, min(1.6, transform.zoom))
+        let chipFontSize = theme.fontSizeCaption * fontScale
+        let chipLabelHeight = chipFontSize * 1.4
+        let chipPadding = theme.spacingS * fontScale
+        let idealChipHeight = chipLabelHeight + 2 * 2 * fontScale
+        // Far enough out that the name would not fit its strip, the chip
+        // stays as a bare colour mark — the same reading as the minimap's.
+        let showsName = stripHeight >= idealChipHeight
+        let chipHeight = min(idealChipHeight, max(4, stripHeight - 2))
+        let chipX = rect.minX + 10
+        let controlsMinX = transform.viewRect(for: regionLayoutButtonRect(of: region)).minX
+        let chipMaxWidth = max(0, controlsMinX - chipPadding - chipX)
 
-        let label = CATextLayer()
-        label.string = region.name.isEmpty ? "Untitled Workspace" : region.name
-        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        label.fontSize = 11 * max(0.6, min(1.6, transform.zoom))
-        label.foregroundColor = onAccent
-        label.contentsScale = scale
-        label.truncationMode = .end
-        let labelHeight = label.fontSize * 1.4
-        label.frame = CGRect(
-          x: rect.minX + 10,
-          y: rect.minY + max(0, (bandHeight - labelHeight) / 2),
-          width: max(0, rect.width - 20),
-          height: labelHeight
+        let name = region.name.isEmpty ? "Untitled Workspace" : region.name
+        let chipFont = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
+        let measuredName = NSAttributedString(
+          string: name,
+          attributes: [.font: NSFont.systemFont(ofSize: chipFontSize, weight: .semibold)]
+        ).size().width
+        let chipWidth = showsName
+          ? min(chipMaxWidth, ceil(measuredName) + 2 * chipPadding)
+          : min(chipMaxWidth, chipHeight * 2.6)
+
+        let chipRect = CGRect(
+          x: chipX,
+          y: rect.minY + max(0, (stripHeight - chipHeight) / 2),
+          width: chipWidth,
+          height: chipHeight
         )
+        if chipRect.width > 4 {
+          let chip = CAShapeLayer()
+          chip.frame = bounds
+          chip.path = CGPath(
+            roundedRect: chipRect,
+            cornerWidth: min(theme.cornerRadiusSmall * fontScale, chipHeight / 2),
+            cornerHeight: min(theme.cornerRadiusSmall * fontScale, chipHeight / 2),
+            transform: nil
+          )
+          chip.fillColor = accent.cgColor
+          chip.contentsScale = scale
+          layers.append(chip)
+        }
+
+        if showsName, chipRect.width > 2 * chipPadding {
+          let label = CATextLayer()
+          label.string = name
+          label.font = chipFont
+          label.fontSize = chipFontSize
+          label.foregroundColor = MosaicPalette.ink(on: region.accent.rgba).cgColor
+          label.contentsScale = scale
+          label.truncationMode = .end
+          label.frame = CGRect(
+            x: chipRect.minX + chipPadding,
+            y: chipRect.midY - chipLabelHeight / 2,
+            width: max(0, chipRect.width - 2 * chipPadding),
+            height: chipLabelHeight
+          )
+          layers.append(label)
+
+          // "N tiles" keeps the header honest about what the region holds;
+          // it yields silently when the strip runs out of room.
+          let count = tileCounts[region.id] ?? 0
+          let countString = count == 1 ? "1 tile" : "\(count) tiles"
+          let countX = chipRect.maxX + chipPadding
+          let countWidth = min(
+            ceil(
+              NSAttributedString(
+                string: countString,
+                attributes: [.font: NSFont.systemFont(ofSize: chipFontSize)]
+              ).size().width
+            ),
+            controlsMinX - chipPadding - countX
+          )
+          if countWidth > 24 {
+            let countLabel = CATextLayer()
+            countLabel.string = countString
+            countLabel.font = NSFont.systemFont(ofSize: theme.fontSizeCaption)
+            countLabel.fontSize = chipFontSize
+            countLabel.foregroundColor = countInk
+            countLabel.contentsScale = scale
+            countLabel.truncationMode = .end
+            countLabel.frame = CGRect(
+              x: countX,
+              y: chipRect.midY - chipLabelHeight / 2,
+              width: countWidth,
+              height: chipLabelHeight
+            )
+            layers.append(countLabel)
+          }
+        }
 
         // Corner mark for the resize handle: an arc concentric with the plate's
         // own rounded corner, a little inside it, so it reads as an echo of the
@@ -2750,37 +2870,47 @@ public final class InfiniteCanvasNSView: NSView {
         )
         grip.path = gripPath
         grip.fillColor = nil
-        grip.strokeColor = isDropTarget ? dropStroke : stroke
+        // The grip echoes the border's curve, so it takes the border's colour.
+        grip.strokeColor = plate.strokeColor
         grip.lineWidth = 2
         grip.lineCap = .round
         grip.contentsScale = scale
+        layers.append(grip)
 
         let isMaximized = region.id == snapshot.maximizedRegionID
-        let closeGlyph = closeButtonLayer(
-          rect: transform.viewRect(for: regionCloseButtonRect(of: region)),
-          tint: onAccent,
-          scale: scale
+        layers.append(
+          closeButtonLayer(
+            rect: transform.viewRect(for: regionCloseButtonRect(of: region)),
+            tint: controlsInk,
+            scale: scale
+          )
         )
-        let maximizeGlyph = maximizeButtonLayer(
-          rect: transform.viewRect(for: regionMaximizeButtonRect(of: region)),
-          isMaximized: isMaximized,
-          tint: onAccent,
-          scale: scale
+        layers.append(
+          maximizeButtonLayer(
+            rect: transform.viewRect(for: regionMaximizeButtonRect(of: region)),
+            isMaximized: isMaximized,
+            tint: controlsInk,
+            scale: scale
+          )
         )
-        let settingsGlyph = symbolButtonLayer(
-          "gearshape",
-          rect: transform.viewRect(for: regionSettingsButtonRect(of: region)),
-          tint: onAccent,
-          scale: scale
+        layers.append(
+          symbolButtonLayer(
+            "gearshape",
+            rect: transform.viewRect(for: regionSettingsButtonRect(of: region)),
+            tint: controlsInk,
+            scale: scale
+          )
         )
-        let layoutGlyph = symbolButtonLayer(
-          "square.grid.2x2",
-          rect: transform.viewRect(for: regionLayoutButtonRect(of: region)),
-          tint: onAccent,
-          scale: scale
+        layers.append(
+          symbolButtonLayer(
+            "square.grid.2x2",
+            rect: transform.viewRect(for: regionLayoutButtonRect(of: region)),
+            tint: controlsInk,
+            scale: scale
+          )
         )
 
-        return [plate, band, label, grip, closeGlyph, maximizeGlyph, settingsGlyph, layoutGlyph]
+        return layers
       }
 
       if useCrossfade {
@@ -2792,33 +2922,6 @@ public final class InfiniteCanvasNSView: NSView {
         CATransaction.commit()
       }
     }
-  }
-
-  /// Rounded only at the top: the title band hugs the plate's top corners and
-  /// meets the region body with a straight edge.
-  private func topRoundedRectPath(in rect: CGRect, cornerRadius: CGFloat) -> CGPath {
-    let radius = min(cornerRadius, min(rect.width, rect.height) / 2)
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-    path.addArc(
-      center: CGPoint(x: rect.minX + radius, y: rect.minY + radius),
-      radius: radius,
-      startAngle: .pi,
-      endAngle: .pi * 1.5,
-      clockwise: false
-    )
-    path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-    path.addArc(
-      center: CGPoint(x: rect.maxX - radius, y: rect.minY + radius),
-      radius: radius,
-      startAngle: .pi * 1.5,
-      endAngle: 0,
-      clockwise: false
-    )
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-    path.closeSubpath()
-    return path
   }
 
   /// A small rounded chip with a hand-drawn glyph, matching the grip mark's

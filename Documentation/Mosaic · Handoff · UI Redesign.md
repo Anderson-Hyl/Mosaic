@@ -76,8 +76,8 @@ Same alphas in dark and light. Accent *colour* still goes through
 | 1 | **Done** | `systemRed` → `colors.danger`; add success; Git additions use it |
 | 2 | **Done** | Radius / type / alpha scales in `MosaicTheme`; replace naked numbers |
 | 3 | **Done** | One selection grammar on tile, sheet, minimap, sidebar; split selected vs focused |
-| 4 | Next | Workspace title band → colour chip (mock in Canvas Redesign v2; A/B allowed) |
-| 5 | Open | `MosaicTextField` height 33 → 28; floating chrome (toast / sheet / pills) share radius, hairline, shadow tokens |
+| 4 | **Done** | Workspace title band → colour chip; selected workspace on the step-3 grammar |
+| 5 | Next | `MosaicTextField` height 33 → 28; floating chrome (toast / sheet / pills) share radius, hairline, shadow tokens |
 | 6 | Last | Merge four icon-button implementations into one `MosaicGlyphButton` (18 / 22 / 28) |
 
 One class of token per step. Do not start step 6 before 3 is stable.
@@ -132,18 +132,32 @@ drop target = 18% + dashed 2px
 
 Tests: `MosaicSelectionChromeTests`, `SelectionBorderTests`.
 
----
+### Step 4 · Workspace chip (straight replace — the branch is the A/B)
 
-## Next — step 4 (workspace chip)
+- Solid title band is gone from `InfiniteCanvasNSView.redrawRegions`. The name
+  rides in a chip: user colour verbatim, `cornerRadiusSmall`, 11pt semibold,
+  ink via `MosaicPalette.ink(on:)` (Rec. 709 luma, threshold 150/255 — orange /
+  green / pink get slate950 ink, blue / teal / red get white). Beside it a
+  quiet `"N tiles"` count (`tertiaryText`; membership computed geometrically).
+- Selected workspace speaks the step-3 grammar: 2px `colors.accent` border +
+  3px `accentMuted` halo ring. The user colour stays identity only (6% plate
+  wash, 34% idle stroke). Drop target unchanged (18% + dashed 2px, region
+  colour). Grip echoes whatever the border colour resolved to.
+- Region header buttons re-inked: `grayText` on normal plates; on wallpaper
+  plates `MosaicPalette.ink(on: wallpaper)` at 0.92 / count at 0.65.
+- Far out (strip shorter than the chip, ~zoom 0.45) the chip drops its text
+  and stays a colour mark — same reading as the minimap.
+- Minimap: full-width solid sliver → chip-sized mark top-left; selected
+  workspace stroke is the system accent now (wash stays the region colour).
+- `topRoundedRectPath` deleted (band was its only caller).
 
-Mock: `Design/Redesign/export-src-v2.html` (`wsChip`, `chipText` for black/white
-on the user colour). User colour becomes a chip on a neutral header; selected
-workspace uses the step-3 grammar. Text no longer sits on an unclamped fill.
+Tests: `chipInkFlipsWithTheAccentLuma` (MosaicPaletteTests),
+`theActiveWorkspaceDrawsSelectionChromeInsteadOfABand` (replaced
+`theActiveWorkspaceBrightensItsTitleBandInsteadOfABorder`).
 
-`InfiniteCanvasNSView` title band (~2641–2697) and the minimap sliver.
-
-Do not fold soundtrack or user-bound surfaces into this track. A/B against
-the current solid band is allowed.
+Known pre-existing failures on `ui-design`, unrelated (verified on clean
+ea7cd74): `RegionMaximizeTests` (4), `TileMaximizeTests` (3),
+`ContextMenuPresentationTests` (2), `TerminalSessionTests` (1).
 
 ---
 
@@ -192,6 +206,17 @@ Visual smoke (steps 1–3):
 8. ⌘N sheet highlight and sidebar row use 2px + 24% wash, not a solid fill.
 9. Drag a tile onto a workspace — dashed 2px drop ring, not a solid stroke.
 
+Visual smoke (step 4):
+
+10. Workspace header: no solid band — name chip + "N tiles" count on the
+    plate. Orange / green / pink workspaces show dark chip text, the rest
+    white.
+11. Click a workspace — 2px *system* accent border + halo, whatever the
+    workspace's own colour; idle neighbours keep a 1px stroke of their own
+    colour at 34%.
+12. Minimap: small colour mark top-left of each workspace block, no
+    full-width sliver; the active block's stroke is the system accent.
+
 ---
 
 ## Do not
@@ -208,7 +233,9 @@ Visual smoke (steps 1–3):
 
 ## Suggested next session
 
-1. Confirm the step-3 smoke list against the running Debug app.
-2. Decide whether step 4 (workspace chip) is an A/B or a straight replace.
-3. Implement the chip + walk selected workspace onto the step-3 grammar.
-4. Tick the step-4 row in `Design/Mosaic Design Audit.dc.html`.
+1. Confirm the step-4 smoke items (10–12) against the running Debug app.
+2. Step 5: `MosaicTextField` 33 → `controlHeight` 28, corner 8 → 6.
+3. Step 5: shadow tokens S `0.22/10` / M `0.28/14` / L `0.50/40` into
+   `MosaicTheme`; toast / sheet / zoom pill / room pill onto radius 10 / 14 +
+   hairline + those shadows.
+4. Tick the step-5 row in `Design/Mosaic Design Audit.dc.html`.

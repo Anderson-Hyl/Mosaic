@@ -105,16 +105,31 @@ public final class CanvasMinimapView: NSView {
       let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
       accent.withAlphaComponent(selected ? chrome.washAlpha : theme.alphaSubtle).setFill()
       path.fill()
-      accent.withAlphaComponent(selected ? 1 : theme.alphaStroke).setStroke()
+      // Selection speaks the system accent here as on the canvas; the
+      // workspace's own colour stays in the wash and the chip mark.
+      if selected {
+        theme.colors.accent.setStroke()
+      } else {
+        accent.withAlphaComponent(theme.alphaStroke).setStroke()
+      }
       path.lineWidth = chrome.borderWidth
       path.stroke()
-      let band = NSBezierPath(
-        roundedRect: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(3, rect.height)),
-        xRadius: 1.5,
-        yRadius: 1.5
-      )
-      accent.setFill()
-      band.fill()
+      // The canvas header's name chip at map scale: a small solid mark in
+      // the top-left corner, not the old full-width band sliver.
+      if rect.width >= 10, rect.height >= 8 {
+        let chip = NSBezierPath(
+          roundedRect: CGRect(
+            x: rect.minX + 2,
+            y: rect.minY + 2,
+            width: min(10, rect.width * 0.4),
+            height: 3
+          ),
+          xRadius: 1.5,
+          yRadius: 1.5
+        )
+        accent.setFill()
+        chip.fill()
+      }
     }
 
     for node in snapshot.nodes {

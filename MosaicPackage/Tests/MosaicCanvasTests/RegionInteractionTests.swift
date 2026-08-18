@@ -1,4 +1,5 @@
 import AppKit
+import MosaicComponents
 import MosaicCore
 import Testing
 
@@ -15,14 +16,16 @@ struct RegionInteractionTests {
 
   private func region(
     layout: WorkspaceLayout = .freeform,
-    frame: CanvasRect? = nil
+    frame: CanvasRect? = nil,
+    accent: WorkspaceAccent = .standard
   ) -> CanvasWorkspaceRegion {
     CanvasWorkspaceRegion(
       id: UUID(),
       name: "API",
       directoryPath: "/tmp/api",
       frame: frame ?? regionFrame,
-      layout: layout
+      layout: layout,
+      accent: accent
     )
   }
 
@@ -329,11 +332,11 @@ struct RegionInteractionTests {
     #expect(selected == target.id)
   }
 
-  /// The active workspace gets no border of its own — Campus draws none, and
-  /// the user's chosen color should stay the loudest thing. Its only cue is
-  /// the title band at full strength, against 0.85 on the others.
-  @Test func theActiveWorkspaceBrightensItsTitleBandInsteadOfABorder() throws {
-    let target = region()
+  /// Since the chip redesign the user's colour is identity, not state: the
+  /// name chip is the only full-strength fill, and being active speaks the
+  /// step-3 grammar — 2px system-accent border plus the outer halo.
+  @Test func theActiveWorkspaceDrawsSelectionChromeInsteadOfABand() throws {
+    let target = region(accent: .orange)
     let other = region(frame: CanvasRect(x: 300, y: -150, width: 200, height: 150))
     let (window, canvas) = makeCanvas(nodes: [], workspaces: [target, other])
     defer { window.orderOut(nil) }
@@ -345,22 +348,44 @@ struct RegionInteractionTests {
       (canvas.layer?.sublayers ?? [])
       .flatMap { $0.sublayers ?? [] }
       .compactMap { $0 as? CAShapeLayer }
-      .filter { $0.fillColor != nil }
 
-    // No plate uses the bold stroke while nothing is being dragged over it.
+    // Exactly one plate wears the selected border, and its stroke is the
+    // system accent — not the workspace's own orange.
+    let selectedPlates = shapeLayers.filter {
+      $0.fillColor != nil && $0.lineWidth == 2 && $0.lineDashPattern == nil
+    }
+    #expect(selectedPlates.count == 1, "one selected plate")
+    let stroke = try #require(selectedPlates.first?.strokeColor)
+    let strokeRed = try #require(
+      NSColor(cgColor: stroke)?.usingColorSpace(.sRGB)
+    ).redComponent
+    let orangeRed = WorkspaceAccent.orange.rgba.red
+    #expect(abs(strokeRed - orangeRed) > 0.2, "selection speaks the system accent")
+
+    // The focus halo rings the selected plate.
     #expect(
-      !shapeLayers.contains { $0.lineWidth == 2 },
-      "selection must not draw a border"
+      shapeLayers.contains {
+        $0.name == MosaicSelectionChrome.haloLayerName
+          && $0.lineWidth == MosaicSelectionChrome.haloSpread
+      },
+      "selected workspace draws the halo"
     )
 
-    // The bands are the saturated fills; the active one is full strength.
-    let bandAlphas = shapeLayers
-      .compactMap(\.fillColor?.alpha)
-      .filter { $0 > 0.5 }
-      .sorted()
-    #expect(bandAlphas.count == 2, "one band per region")
-    #expect(abs((bandAlphas.first ?? 0) - 0.85) < 0.01, "inactive band stays at 0.85")
-    #expect(abs((bandAlphas.last ?? 0) - 1.0) < 0.01, "active band runs full strength")
+    // The full-strength fills are the name chips, never a full-width band.
+    let solidFills = shapeLayers.filter { ($0.fillColor?.alpha ?? 0) > 0.5 }
+    #expect(solidFills.count == 2, "one chip per region")
+    for chip in solidFills {
+      let width = chip.path?.boundingBox.width ?? .infinity
+      #expect(width < 100, "the chip is a label, not a band")
+    }
+
+    // The idle plate keeps its hairline.
+    #expect(
+      shapeLayers.contains {
+        $0.fillColor != nil && $0.strokeColor != nil && $0.lineWidth == 1
+      },
+      "inactive workspace stays at 1px"
+    )
   }
 
   /// A workspace is activated by using it: a click anywhere inside its

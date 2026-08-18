@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 import Testing
 
 @testable import MosaicComponents
@@ -77,5 +78,17 @@ struct MosaicPaletteTests {
       let system = NSColor.systemRed.usingColorSpace(.sRGB)
       #expect(danger?.redComponent != system?.redComponent)
     }
+  }
+
+  /// The workspace chip paints the user's colour verbatim, so its ink has to
+  /// flip with the tint's luma — the light accents were exactly the ones the
+  /// old white-on-band title strip could not carry.
+  @Test(arguments: WorkspaceAccent.allCases)
+  func chipInkFlipsWithTheAccentLuma(accent: WorkspaceAccent) {
+    let lightAccents: Set<WorkspaceAccent> = [.orange, .green, .pink]
+    let expected = lightAccents.contains(accent)
+      ? MosaicPalette.color(MosaicPalette.slate950)
+      : MosaicPalette.color(MosaicPalette.white)
+    #expect(MosaicPalette.ink(on: accent.rgba) == expected)
   }
 }

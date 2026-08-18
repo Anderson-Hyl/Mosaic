@@ -70,6 +70,15 @@ public enum MosaicPalette {
     }
   }
 
+  /// Black-or-white ink for text sitting on an absolute tint — the workspace
+  /// chip, whose fill is the user's colour verbatim in either appearance.
+  /// Light tints (Rec. 709 luma above 150/255) take `slate950`, the rest take
+  /// white: the contrast guardrail the old full-strength title band lacked.
+  public static func ink(on tint: MosaicRGBA) -> NSColor {
+    let luma = 0.2126 * tint.red + 0.7152 * tint.green + 0.0722 * tint.blue
+    return color(luma > 150.0 / 255.0 ? slate950 : white)
+  }
+
   /// Resolves a tint into a usable fill per appearance.
   ///
   /// The clamps only *rescue* a tint that would be unreadable on the surface —
