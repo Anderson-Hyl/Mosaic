@@ -370,14 +370,12 @@ open class MosaicSheetViewController: NSViewController {
     guard isViewLoaded else { return }
     view.withEffectiveAppearance {
       backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
-      panel.layer?.cornerRadius = theme.cornerRadiusLarge
-      panel.layer?.backgroundColor = theme.colors.sheetBackground.cgColor
-      panel.layer?.borderWidth = 1
-      panel.layer?.borderColor = theme.colors.sheetHairline.cgColor
-      panel.layer?.shadowColor = NSColor.black.cgColor
-      panel.layer?.shadowOpacity = 0.5
-      panel.layer?.shadowRadius = 40
-      panel.layer?.shadowOffset = CGSize(width: 0, height: -12)
+      theme.paintFloatingChrome(
+        on: panel.layer,
+        plate: theme.colors.sheetBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowLarge
+      )
       footerBar.layer?.backgroundColor = theme.colors.sheetFooterFill.cgColor
       footerBar.layer?.cornerRadius = theme.cornerRadiusLarge
       footerBar.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
@@ -457,6 +455,7 @@ open class MosaicSheetViewController: NSViewController {
 
 extension MosaicSheetViewController {
   var panelFrameForTesting: NSRect { panel.frame }
+  var panelLayerForTesting: CALayer? { panel.layer }
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
   var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }

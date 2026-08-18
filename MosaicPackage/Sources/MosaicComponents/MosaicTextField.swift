@@ -81,7 +81,7 @@ public final class MosaicTextField: NSView {
     leadingIconView.isHidden = true
     addSubview(leadingIconView)
 
-    let height = heightAnchor.constraint(equalToConstant: 33)
+    let height = heightAnchor.constraint(equalToConstant: theme.controlHeight)
     heightConstraint = height
     let fieldLeading = field.leadingAnchor.constraint(
       equalTo: leadingAnchor,
@@ -123,6 +123,7 @@ public final class MosaicTextField: NSView {
 
   private func applyTheme() {
     field.font = theme.fontRegular
+    heightConstraint?.constant = theme.controlHeight
     refreshAppearance()
   }
 

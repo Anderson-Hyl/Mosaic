@@ -233,12 +233,12 @@ private final class ChromePillView: NSView {
 
   private func refresh() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = theme.cornerRadiusLarge
-      layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = 0.22
-      layer?.shadowRadius = 10
-      layer?.shadowOffset = CGSize(width: 0, height: -2)
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowSmall
+      )
     }
     iconView.contentTintColor = isHovered || isPressed ? theme.colors.text : theme.colors.grayText
     zoomLabel.textColor = isHovered || isPressed ? theme.colors.text : theme.colors.grayText

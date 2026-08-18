@@ -54,6 +54,7 @@ the only hues that leave 215°.
 | Radius | 4 nested / 6 small / 10 medium / 14 large | Nested rule: outer = inner + gap (workspace 14 = tile 10 + 4) |
 | Type | 11 / 12 / 13 / 16 / 22 / 28 | 10pt abolished. 28 is lock overlay only |
 | Alpha | 6 / 12 / 18 / 24 / 34 % | Area / hover / pressed / selected wash / stroke |
+| Shadow | S `0.22/10/−2` · M `0.28/14/−2` · L `0.50/40/−12` | Toast / sheet / pills |
 | Success | dark `#6FBF8A` / light `#2E7D4F` | Saturation matched to danger |
 
 Code: `MosaicTheme` stored fields (`cornerRadius*`, `fontSize*`, `alpha*`) and
@@ -77,10 +78,10 @@ Same alphas in dark and light. Accent *colour* still goes through
 | 2 | **Done** | Radius / type / alpha scales in `MosaicTheme`; replace naked numbers |
 | 3 | **Done** | One selection grammar on tile, sheet, minimap, sidebar; split selected vs focused |
 | 4 | **Done** | Workspace title band → colour chip; selected workspace on the step-3 grammar |
-| 5 | Next | `MosaicTextField` height 33 → 28; floating chrome (toast / sheet / pills) share radius, hairline, shadow tokens |
+| 5 | **Done** | `MosaicTextField` 33 → 28; toast / sheet / pills share radius, hairline, shadow S/M/L |
 | 6 | Last | Merge four icon-button implementations into one `MosaicGlyphButton` (18 / 22 / 28) |
 
-One class of token per step. Do not start step 6 before 3 is stable.
+One class of token per step. Do not start step 6 before 5 is stable.
 
 ---
 
@@ -159,16 +160,23 @@ Known pre-existing failures on `ui-design`, unrelated (verified on clean
 ea7cd74): `RegionMaximizeTests` (4), `TileMaximizeTests` (3),
 `ContextMenuPresentationTests` (2), `TerminalSessionTests` (1).
 
+### Step 5 · Controls and floating chrome
+
+- `MosaicTextField` height is `theme.controlHeight` (28). Corner was already
+  `cornerRadiusSmall` (6).
+- Shadow tokens on `MosaicTheme`: S `0.22/10/−2`, M `0.28/14/−2`, L
+  `0.50/40/−12`. `paintShadow` / `paintFloatingChrome` write plate + 1px
+  `sheetHairline` + the chosen shadow.
+- Family: toast = medium radius + M shadow; sheet = large + L; zoom / room /
+  soundtrack pills and the 28pt chrome glyph plate = large + S. Disabled
+  chrome glyph keeps S radius and drops opacity to 0.1.
+
+Tests: `shadowScaleIsThreeSteps`, `textFieldMatchesControlHeight`,
+`toastUsesMediumChrome`, `floatingChromeUsesTheLargeShadowAndHairline`.
+
 ---
 
 ## Later steps (sketch only)
-
-### Step 5 · Controls and floating chrome
-
-`MosaicTextField` is still 33pt tall (`controlHeight` is 28). Toast / sheet /
-zoom pill / room pill should read as one family: radius 10 or 14, hairline,
-shadow S / M / L (proposed `0.22/10`, `0.28/14`, `0.50/40`). Shadow tokens are
-not in the theme yet.
 
 ### Step 6 · Glyph button
 
@@ -183,7 +191,7 @@ not in the theme yet.
 ```sh
 # Contract tests for steps 1–3
 swift test --package-path MosaicPackage \
-  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests'
+  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests'
 
 # App
 xcodegen generate
@@ -217,6 +225,15 @@ Visual smoke (step 4):
 12. Minimap: small colour mark top-left of each workspace block, no
     full-width sliver; the active block's stroke is the system accent.
 
+Visual smoke (step 5):
+
+13. A sheet field and its neighbour button share a 28pt row. Field corners
+    are 6.
+14. Toast, zoom pill, room pill, soundtrack pill and the sheet plate all
+    carry a 1px hairline. Toast is radius 10; the rest are 14.
+15. Sheet shadow is the deep L step; toast is M; the pills are the quiet S
+    step. They should read as one family, not three unrelated cards.
+
 ---
 
 ## Do not
@@ -233,9 +250,8 @@ Visual smoke (step 4):
 
 ## Suggested next session
 
-1. Confirm the step-4 smoke items (10–12) against the running Debug app.
-2. Step 5: `MosaicTextField` 33 → `controlHeight` 28, corner 8 → 6.
-3. Step 5: shadow tokens S `0.22/10` / M `0.28/14` / L `0.50/40` into
-   `MosaicTheme`; toast / sheet / zoom pill / room pill onto radius 10 / 14 +
-   hairline + those shadows.
-4. Tick the step-5 row in `Design/Mosaic Design Audit.dc.html`.
+1. Confirm the step-5 smoke items (13–15) against the running Debug app.
+2. Step 6: merge `TileTitleBarButton`, `MosaicIconButton`, the 28pt control
+   in `CanvasWorkspaceNSView`, and `CanvasRoomButton` into one
+   `MosaicGlyphButton` (18 / 22 / 28), hover from `alphaHover`.
+3. Tick the step-6 row in `Design/Mosaic Design Audit.dc.html`.

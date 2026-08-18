@@ -23,6 +23,9 @@ public struct MosaicTheme: Equatable, Sendable {
   public var fontSizeTitle: CGFloat
   public var fontSizeDisplay: CGFloat
   public var fontSizeLock: CGFloat
+  public var shadowSmall: MosaicShadow
+  public var shadowMedium: MosaicShadow
+  public var shadowLarge: MosaicShadow
 
   public init(
     tint: MosaicRGBA = MosaicBrand.tint,
@@ -45,7 +48,10 @@ public struct MosaicTheme: Equatable, Sendable {
     fontSizeHeadline: CGFloat = 13,
     fontSizeTitle: CGFloat = 16,
     fontSizeDisplay: CGFloat = 22,
-    fontSizeLock: CGFloat = 28
+    fontSizeLock: CGFloat = 28,
+    shadowSmall: MosaicShadow = MosaicShadow(opacity: 0.22, radius: 10, offsetY: -2),
+    shadowMedium: MosaicShadow = MosaicShadow(opacity: 0.28, radius: 14, offsetY: -2),
+    shadowLarge: MosaicShadow = MosaicShadow(opacity: 0.50, radius: 40, offsetY: -12)
   ) {
     self.tint = tint
     self.cornerRadiusNested = cornerRadiusNested
@@ -68,6 +74,9 @@ public struct MosaicTheme: Equatable, Sendable {
     self.fontSizeTitle = fontSizeTitle
     self.fontSizeDisplay = fontSizeDisplay
     self.fontSizeLock = fontSizeLock
+    self.shadowSmall = shadowSmall
+    self.shadowMedium = shadowMedium
+    self.shadowLarge = shadowLarge
   }
 
   public static let standard = MosaicTheme()
@@ -361,5 +370,42 @@ public extension MosaicTheme {
 
   var fontMonoMedium: NSFont {
     .monospacedSystemFont(ofSize: fontSizeCaption, weight: .medium)
+  }
+
+  func paintShadow(_ shadow: MosaicShadow, on layer: CALayer) {
+    layer.shadowColor = NSColor.black.cgColor
+    layer.shadowOpacity = shadow.opacity
+    layer.shadowRadius = shadow.radius
+    layer.shadowOffset = CGSize(width: 0, height: shadow.offsetY)
+  }
+
+  func paintFloatingChrome(
+    on layer: CALayer?,
+    plate: NSColor,
+    cornerRadius: CGFloat,
+    shadow: MosaicShadow
+  ) {
+    guard let layer else { return }
+    layer.backgroundColor = plate.cgColor
+    layer.cornerRadius = cornerRadius
+    layer.borderWidth = 1
+    layer.borderColor = colors.sheetHairline.cgColor
+    paintShadow(shadow, on: layer)
+  }
+}
+
+public struct MosaicShadow: Equatable, Sendable {
+  public var opacity: Float
+  public var radius: CGFloat
+  public var offsetY: CGFloat
+
+  public init(opacity: Float, radius: CGFloat, offsetY: CGFloat) {
+    self.opacity = opacity
+    self.radius = radius
+    self.offsetY = offsetY
+  }
+
+  public func withOpacity(_ opacity: Float) -> MosaicShadow {
+    MosaicShadow(opacity: opacity, radius: radius, offsetY: offsetY)
   }
 }

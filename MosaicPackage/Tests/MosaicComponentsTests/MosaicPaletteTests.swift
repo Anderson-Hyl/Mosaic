@@ -36,6 +36,19 @@ struct MosaicThemeScaleTests {
     #expect(theme.alphaSelected == 0.24)
     #expect(theme.alphaStroke == 0.34)
   }
+
+  @Test func shadowScaleIsThreeSteps() {
+    let theme = MosaicTheme.standard
+    #expect(theme.shadowSmall.opacity == 0.22)
+    #expect(theme.shadowSmall.radius == 10)
+    #expect(theme.shadowSmall.offsetY == -2)
+    #expect(theme.shadowMedium.opacity == 0.28)
+    #expect(theme.shadowMedium.radius == 14)
+    #expect(theme.shadowMedium.offsetY == -2)
+    #expect(theme.shadowLarge.opacity == 0.50)
+    #expect(theme.shadowLarge.radius == 40)
+    #expect(theme.shadowLarge.offsetY == -12)
+  }
 }
 
 @MainActor

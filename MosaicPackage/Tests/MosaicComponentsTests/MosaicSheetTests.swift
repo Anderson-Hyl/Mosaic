@@ -122,6 +122,19 @@ struct MosaicSheetTests {
     #expect(sheet.footerNoteForTesting == "Double-click an item to add it instantly")
   }
 
+  @Test func floatingChromeUsesTheLargeShadowAndHairline() {
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    _ = sheet.view
+    sheet.applyTheme()
+    let theme = MosaicTheme.standard
+    let layer = sheet.panelLayerForTesting
+    #expect(layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(layer?.borderWidth == 1)
+    #expect(layer?.shadowOpacity == theme.shadowLarge.opacity)
+    #expect(layer?.shadowRadius == theme.shadowLarge.radius)
+    #expect(layer?.shadowOffset.height == theme.shadowLarge.offsetY)
+  }
+
   @Test func sheetsWithoutMaximizeStayCompact() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
@@ -130,6 +143,26 @@ struct MosaicSheetTests {
     #expect(sheet.isMaximizeControlVisibleForTesting == false)
     sheet.setMaximized(true)
     #expect(sheet.isMaximized == false)
+  }
+}
+
+@MainActor
+@Suite
+struct MosaicFloatingChromeTests {
+  @Test func textFieldMatchesControlHeight() {
+    let field = MosaicTextField(frame: .zero)
+    field.translatesAutoresizingMaskIntoConstraints = false
+    #expect(field.fittingSize.height == MosaicTheme.standard.controlHeight)
+    #expect(field.layer?.cornerRadius == MosaicTheme.standard.cornerRadiusSmall)
+  }
+
+  @Test func toastUsesMediumChrome() {
+    let toast = MosaicToastView(message: "Copied")
+    let theme = MosaicTheme.standard
+    #expect(toast.layer?.cornerRadius == theme.cornerRadiusMedium)
+    #expect(toast.layer?.borderWidth == 1)
+    #expect(toast.layer?.shadowOpacity == theme.shadowMedium.opacity)
+    #expect(toast.layer?.shadowRadius == theme.shadowMedium.radius)
   }
 }
 

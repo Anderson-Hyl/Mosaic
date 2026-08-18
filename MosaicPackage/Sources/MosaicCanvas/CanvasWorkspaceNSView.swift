@@ -309,12 +309,12 @@ final class CanvasIconButton: NSView {
 
   private func refresh() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = theme.cornerRadiusLarge
-      layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = isEnabled ? 0.22 : 0.1
-      layer?.shadowRadius = 10
-      layer?.shadowOffset = CGSize(width: 0, height: -2)
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: isEnabled ? theme.shadowSmall : theme.shadowSmall.withOpacity(0.1)
+      )
     }
     let engaged = isEnabled && (isHovered || isPressed)
     let tint = engaged ? theme.colors.text : theme.colors.grayText
@@ -436,12 +436,12 @@ private final class CanvasRoomButton: NSView {
 
   private func refresh() {
     withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      layer?.cornerRadius = theme.cornerRadiusLarge
-      layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = 0.22
-      layer?.shadowRadius = 10
-      layer?.shadowOffset = CGSize(width: 0, height: -2)
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowSmall
+      )
     }
     let engaged = isHovered || isPressed
     titleLabel.textColor = engaged ? theme.colors.text : theme.colors.grayText
