@@ -12,6 +12,8 @@ public final class CanvasWorkspaceNSView: NSView {
   private let roomButton = CanvasRoomButton(frame: .zero)
   /// Left of the room pill: now-playing for the app soundtrack.
   public let soundtrackTransport = SoundtrackTransportView(frame: .zero)
+  /// Left of the soundtrack pill: who is waiting on you.
+  public let attentionPill = AttentionPillView(frame: .zero)
   /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
   /// sidebar lives outside this view, so the action only travels up.
   let sidebarButton = MosaicGlyphButton(
@@ -34,6 +36,10 @@ public final class CanvasWorkspaceNSView: NSView {
 
   public var onSoundtrackToggle: (() -> Void)? {
     didSet { soundtrackTransport.onTogglePlayback = onSoundtrackToggle }
+  }
+
+  public var onJumpNextWaiting: (() -> Void)? {
+    didSet { attentionPill.onJump = onJumpNextWaiting }
   }
 
   public var onToggleSidebar: (() -> Void)? {
@@ -78,6 +84,9 @@ public final class CanvasWorkspaceNSView: NSView {
   private var transportSoundtrack: RoomSoundtrack?
   private var transportArtwork: NSImage?
   private var transportIsPlaying = false
+  private var attentionCount = 0
+  private var attentionTitles: [String] = []
+  private var attentionToSoundtrack: NSLayoutConstraint?
 
   /// Injected from above the canvas so sessions survive this view being rebuilt.
   public var terminalSessions: TerminalSessionStore {
@@ -133,6 +142,7 @@ public final class CanvasWorkspaceNSView: NSView {
     minimapView.translatesAutoresizingMaskIntoConstraints = false
     roomButton.translatesAutoresizingMaskIntoConstraints = false
     soundtrackTransport.translatesAutoresizingMaskIntoConstraints = false
+    attentionPill.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     roomPill.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
@@ -140,6 +150,7 @@ public final class CanvasWorkspaceNSView: NSView {
     addSubview(minimapView)
     addSubview(roomButton)
     addSubview(soundtrackTransport)
+    addSubview(attentionPill)
     addSubview(sidebarButton)
     addSubview(roomPill)
 
@@ -179,6 +190,8 @@ public final class CanvasWorkspaceNSView: NSView {
       ),
       soundtrackTransport.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
+      attentionPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
       minimapView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       minimapView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
       minimapView.widthAnchor.constraint(equalToConstant: 190),
@@ -215,6 +228,12 @@ public final class CanvasWorkspaceNSView: NSView {
         activeWorkspaceID: self.canvasView.activeWorkspaceID
       )
     }
+
+    attentionToSoundtrack = attentionPill.trailingAnchor.constraint(
+      equalTo: soundtrackTransport.leadingAnchor,
+      constant: -8
+    )
+    attentionToSoundtrack?.isActive = true
 
     applyTheme()
     refreshSidebarChrome()
@@ -403,6 +422,7 @@ public final class CanvasWorkspaceNSView: NSView {
     roomPill.apply(theme: theme)
     roomButton.apply(theme: theme)
     soundtrackTransport.apply(theme: theme)
+    attentionPill.apply(theme: theme)
     sidebarButton.apply(theme: theme)
   }
 
@@ -433,6 +453,7 @@ public final class CanvasWorkspaceNSView: NSView {
       refreshSidebarChrome()
     }
     renderSoundtrackTransport()
+    renderAttentionPill()
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
       zoom: snapshot.viewport.zoom,
@@ -453,6 +474,22 @@ public final class CanvasWorkspaceNSView: NSView {
       isPlaying: transportIsPlaying,
       theme: theme
     )
+  }
+
+  public func applyAttention(count: Int, titles: [String]) {
+    attentionCount = count
+    attentionTitles = titles
+    renderAttentionPill()
+  }
+
+  private func renderAttentionPill() {
+    if isPresentingMaximize {
+      attentionPill.isHidden = true
+      attentionToSoundtrack?.constant = 0
+      return
+    }
+    attentionPill.apply(count: attentionCount, titles: attentionTitles, theme: theme)
+    attentionToSoundtrack?.constant = attentionCount > 0 ? -8 : 0
   }
 }
 

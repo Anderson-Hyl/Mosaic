@@ -59,17 +59,30 @@ When working on **user-bound surfaces** (web URL / window bind at create,
 Do not fold soundtrack into `createBoundSurface`. Binding a page or
 window is a separate line from the app's song.
 
+When working on the **attention layer** (tile status, waiting pill, BEL,
+`mosaic_set_tile_status`, MRU, glance overview), also read:
+
+14. `Documentation/Mosaic · Handoff · Attention Layer.md`
+15. `Documentation/Mosaic · Attention Layer & Lobby.md`
+16. `Design/Redesign/注意力层 设计（离线版）.html`
+
+Status is runtime only — not SQLite, not undo. Waiting needs an explicit
+signal. The pill counts waiting tiles on the loaded room. A grok (or other
+agent) REPL that still owns the TTY is **running**, not quiet and not
+waiting. Do not turn the silent heuristic on by default. Do not
+reintroduce 10pt type.
+
 When working on **UI redesign**, design tokens, selection language, workspace
 chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
 state, NodeView metrics), also read:
 
-14. `Documentation/Mosaic · Handoff · UI Redesign.md`
-15. `Design/Redesign/Mosaic 设计检视.dc.html` (original audit)
-16. `Design/Mosaic Design Audit.dc.html` (living step board)
-17. `Design/Redesign/Mosaic Tile 检视（离线版）.html`
-18. `Design/Redesign/Mosaic Tile 设计图（离线版）.html`
-19. `Design/Redesign/Canvas Chrome 提案（离线版）.html` (canvas configuration card)
-20. `Design/Redesign/Sidebar 设计（离线版）.html` (sidebar modes, rows, menus)
+17. `Documentation/Mosaic · Handoff · UI Redesign.md`
+18. `Design/Redesign/Mosaic 设计检视.dc.html` (original audit)
+19. `Design/Mosaic Design Audit.dc.html` (living step board)
+20. `Design/Redesign/Mosaic Tile 检视（离线版）.html`
+21. `Design/Redesign/Mosaic Tile 设计图（离线版）.html`
+22. `Design/Redesign/Canvas Chrome 提案（离线版）.html` (canvas configuration card)
+23. `Design/Redesign/Sidebar 设计（离线版）.html` (sidebar modes, rows, menus)
 
 Do not invent a second palette. Expand `MosaicTheme` and walk surfaces onto
 it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13. Tile design

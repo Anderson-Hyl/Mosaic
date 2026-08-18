@@ -28,6 +28,7 @@ struct AgentToolTests {
     let tools: [MCPTool]
     let fakeTerminal: FakeTerminalRuntime
     let fakeWindow: FakeWindowRuntime
+    let attention: TileAttentionStore
 
     func tool(_ name: String) throws -> MCPTool {
       try #require(tools.first { $0.name == name })
@@ -218,13 +219,21 @@ struct AgentToolTests {
     }
     let fake = FakeTerminalRuntime()
     let fakeWindow = FakeWindowRuntime()
+    let attention = TileAttentionStore()
     let tools = MosaicAgentServer(
       store: store,
       terminalRuntime: fake.client(),
       windowRuntime: fakeWindow.client(),
-      catalog: catalog
+      catalog: catalog,
+      attention: attention
     ).makeTools()
-    return Harness(store: store, tools: tools, fakeTerminal: fake, fakeWindow: fakeWindow)
+    return Harness(
+      store: store,
+      tools: tools,
+      fakeTerminal: fake,
+      fakeWindow: fakeWindow,
+      attention: attention
+    )
   }
 
   // MARK: - mosaic_read_canvas
@@ -300,6 +309,70 @@ struct AgentToolTests {
     await #expect(throws: MCPToolFailure.self) {
       _ = try await harness.call("mosaic_focus_tile", ["tile_id": "not-a-uuid"])
     }
+  }
+
+  // MARK: - mosaic_set_tile_status
+
+  @Test
+  func setTileStatusWritesRuntimeAttentionAndReadCanvasReportsIt() async throws {
+    let harness = try await makeHarness()
+    let node = try #require(harness.store.canvas.nodes.first { $0.kind == .terminal })
+
+    let payload = try await harness.call(
+      "mosaic_set_tile_status",
+      [
+        "tile_id": .string(node.id.rawValue.uuidString),
+        "status": "waiting",
+        "note": "Allow?",
+      ]
+    )
+    #expect(payload["status"]?.stringValue == "waiting")
+    #expect(payload["status_note"]?.stringValue == "Allow?")
+    #expect(harness.attention.status(for: node.id) == .waiting)
+
+    let canvas = try await harness.call("mosaic_read_canvas")
+    let tiles = try #require(canvas["tiles"]?.arrayValue)
+    let tile = try #require(
+      tiles.first { $0["id"]?.stringValue == node.id.rawValue.uuidString }
+    )
+    #expect(tile["status"]?.stringValue == "waiting")
+    #expect(tile["status_note"]?.stringValue == "Allow?")
+
+    _ = try await harness.call(
+      "mosaic_set_tile_status",
+      [
+        "tile_id": .string(node.id.rawValue.uuidString),
+        "status": "clear",
+      ]
+    )
+    #expect(harness.attention.status(for: node.id) == .quiet)
+  }
+
+  @Test
+  func setTileStatusRejectsANoteTile() async throws {
+    let harness = try await makeHarness()
+    let note = try #require(harness.store.canvas.nodes.first { $0.kind == .note })
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_tile_status",
+        [
+          "tile_id": .string(note.id.rawValue.uuidString),
+          "status": "waiting",
+        ]
+      )
+    }
+  }
+
+  @Test
+  func readCanvasOmitsStatusOnTilesThatDoNotCarryAProcess() async throws {
+    let harness = try await makeHarness()
+    let note = try #require(harness.store.canvas.nodes.first { $0.kind == .note })
+    let canvas = try await harness.call("mosaic_read_canvas")
+    let tiles = try #require(canvas["tiles"]?.arrayValue)
+    let tile = try #require(
+      tiles.first { $0["id"]?.stringValue == note.id.rawValue.uuidString }
+    )
+    #expect(tile["status"] == nil)
   }
 
   // MARK: - mosaic_set_tile_shortcut

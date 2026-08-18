@@ -66,6 +66,8 @@ public final class MosaicRootViewController: NSViewController {
   private var tileDeleteSheet: TileDeleteViewController?
   private var lastFlashedRoomID: UUID?
   private var lockOverlays: [MosaicLockOverlay] = []
+  private var attentionObserver: UUID?
+  private var lastFocusedForAttention: CanvasNodeID?
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -135,7 +137,13 @@ public final class MosaicRootViewController: NSViewController {
       self.musicSession.observe(self.store.soundtrack)
       self.applySoundtrackPoster(self.store.soundtrack)
       self.applySoundtrackTransport(self.store.soundtrack)
+      self.syncAttentionFocus()
+      self.refreshAttentionPill()
       self.syncLockOverlay()
+    }
+
+    attentionObserver = terminalSessions.attention.observeAll { [weak self] in
+      self?.refreshAttentionPill()
     }
 
     store.send(.viewAppeared)
@@ -162,7 +170,8 @@ public final class MosaicRootViewController: NSViewController {
         terminalRuntime: .live(terminalSessions),
         windowRuntime: .live(windowStreams),
         noiseSessions: noiseSessions,
-        catalog: .live
+        catalog: .live,
+        attention: terminalSessions.attention
       )
       agentServer.performCanvasUndoRedo = { [weak self] action in
         self?.performCanvasUndoRedo(action)
@@ -185,6 +194,9 @@ public final class MosaicRootViewController: NSViewController {
     MainActor.assumeIsolated {
       if let shortcutKeyMonitor {
         NSEvent.removeMonitor(shortcutKeyMonitor)
+      }
+      if let attentionObserver {
+        terminalSessions.attention.unobserveAll(attentionObserver)
       }
     }
   }
@@ -215,7 +227,8 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// and ⌘U soundtrack picker. Same window and sheet gates as camera shortcuts.
+  /// ⌘U soundtrack picker, and ⌥` jump to the next waiting tile. Same window
+  /// and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -238,6 +251,8 @@ public final class MosaicRootViewController: NSViewController {
       openNewItemSheet()
     case .openSoundtrack:
       openSoundtrackPickerFromKeyboard()
+    case .jumpNextWaiting:
+      jumpNextWaiting()
     }
     return true
   }
@@ -280,6 +295,7 @@ public final class MosaicRootViewController: NSViewController {
     case fit
     case newItem
     case openSoundtrack
+    case jumpNextWaiting
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
@@ -297,6 +313,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == [.command, .shift], scalar == "e" || scalar == "E" {
       return .moveToOpenSpace
+    }
+    if flags == .option, scalar == "`" {
+      return .jumpNextWaiting
     }
     guard flags == .command else { return nil }
     switch scalar {
@@ -597,6 +616,9 @@ public final class MosaicRootViewController: NSViewController {
       )
       self.musicSession.togglePlayback()
       self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+    canvas.onJumpNextWaiting = { [weak self] in
+      self?.jumpNextWaiting()
     }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
@@ -1311,6 +1333,38 @@ public final class MosaicRootViewController: NSViewController {
   private func applySoundtrackPoster(_ soundtrack: RoomSoundtrack?) {
     posterLoader.apply(soundtrack) { [weak self] image in
       self?.canvasController?.soundtrackPoster = image
+    }
+  }
+
+  private func processTileIDs() -> [CanvasNodeID] {
+    store.canvas.nodes.filter { $0.kind.carriesProcess }.map(\.id)
+  }
+
+  private func refreshAttentionPill() {
+    let ids = processTileIDs()
+    let waiting = terminalSessions.attention.waitingIDs(in: ids)
+    let titles = waiting.compactMap { id -> String? in
+      store.canvas.nodes[id: id]?.title
+    }
+    canvasController?.applyAttention(count: waiting.count, titles: titles)
+  }
+
+  private func jumpNextWaiting() {
+    let next = terminalSessions.attention.nextWaitingID(
+      in: processTileIDs(),
+      after: store.canvas.focusedNodeID
+    )
+    guard let next else { return }
+    terminalSessions.attention.focus(for: next)
+    store.send(.canvas(.focusTile(next, fit: true)))
+  }
+
+  private func syncAttentionFocus() {
+    let focused = store.canvas.focusedNodeID
+    guard focused != lastFocusedForAttention else { return }
+    lastFocusedForAttention = focused
+    if let focused {
+      terminalSessions.attention.focus(for: focused)
     }
   }
 

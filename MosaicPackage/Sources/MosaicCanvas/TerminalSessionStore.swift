@@ -120,7 +120,12 @@ public final class TerminalSessionStore {
     configuration.workingDirectory = path
   }
 
-  private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
+  /// Runtime attention for these sessions. Owned here so a canvas rebuild
+  /// cannot drop "waiting" the way it used to drop a shell.
+  public let attention: TileAttentionStore
+
+  private var sessions: [CanvasNodeID: MosaicTerminalView] = [:]
+  private var foregroundProbe: Timer?
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
   /// Rewrites Shift+Enter for every live session. SwiftTerm cannot be
@@ -128,9 +133,14 @@ public final class TerminalSessionStore {
   /// overrides, not `open`), so a local event monitor is the seam.
   private var shiftEnterMonitor: Any?
 
-  public init(configuration: Configuration = Configuration()) {
+  public init(
+    configuration: Configuration = Configuration(),
+    attention: TileAttentionStore = TileAttentionStore()
+  ) {
     self.configuration = configuration
+    self.attention = attention
     installShiftEnterMonitor()
+    installForegroundProbe()
   }
 
   deinit {
@@ -138,6 +148,7 @@ public final class TerminalSessionStore {
       if let shiftEnterMonitor {
         NSEvent.removeMonitor(shiftEnterMonitor)
       }
+      foregroundProbe?.invalidate()
     }
   }
 
@@ -177,14 +188,17 @@ public final class TerminalSessionStore {
   ) -> LocalProcessTerminalView {
     if let existing = sessions[id] {
       existing.processDelegate = delegate
+      bindAttention(existing, id: id)
       return existing
     }
 
     let directory = resolvedDirectory(workingDirectory)
-    let view = LocalProcessTerminalView(
+    let view = MosaicTerminalView(
       frame: NSRect(origin: .zero, size: initialSize)
     )
     view.processDelegate = delegate
+    attention.clear(for: id)
+    bindAttention(view, id: id)
     sessions[id] = view
     sessionDirectories[id] = directory
     view.startProcess(
@@ -342,6 +356,7 @@ public final class TerminalSessionStore {
     view.processDelegate = nil
     view.terminate()
     view.removeFromSuperview()
+    attention.clear(for: id)
   }
 
   public func closeSessions(for ids: some Sequence<CanvasNodeID>) {
@@ -352,6 +367,49 @@ public final class TerminalSessionStore {
 
   public func closeAll() {
     closeSessions(for: Array(sessions.keys))
+    attention.clearAll()
+  }
+
+  private func bindAttention(_ view: MosaicTerminalView, id: CanvasNodeID) {
+    view.onBell = { [weak self] in
+      self?.attention.bell(for: id)
+    }
+    view.onUserInput = { [weak self] in
+      self?.attention.userInput(for: id)
+    }
+    view.onProcessTerminated = { [weak self] code in
+      self?.attention.processExited(for: id, exitCode: code)
+    }
+  }
+
+  private func installForegroundProbe() {
+    guard foregroundProbe == nil else { return }
+    let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
+      Task { @MainActor in
+        self?.probeForeground()
+      }
+    }
+    timer.tolerance = 0.2
+    RunLoop.main.add(timer, forMode: .common)
+    foregroundProbe = timer
+  }
+
+  private func probeForeground() {
+    for (id, view) in sessions {
+      guard view.process.running else { continue }
+      switch ProcessAttention.foreground(
+        fd: view.process.childfd,
+        shellPid: view.process.shellPid
+      ) {
+      case .awayFromShell:
+        attention.markRunning(for: id)
+      case .atShell:
+        attention.markIdle(for: id)
+      case .unknown:
+        break
+      }
+    }
+    attention.applyDecay()
   }
 
   /// UTF-8-safe suffix of at most `maxBytes`. Trims back to a code-point

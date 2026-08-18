@@ -135,6 +135,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onSoundtrackToggle = onSoundtrackToggle }
   }
 
+  public var onJumpNextWaiting: (() -> Void)? {
+    didSet { workspaceView?.onJumpNextWaiting = onJumpNextWaiting }
+  }
+
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
@@ -206,6 +210,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       artwork: artwork,
       isPlaying: isPlaying
     )
+  }
+
+  public func applyAttention(count: Int, titles: [String]) {
+    workspaceView?.applyAttention(count: count, titles: titles)
   }
 
   public init(
@@ -346,6 +354,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
+    workspace.onJumpNextWaiting = onJumpNextWaiting
     workspace.onToggleSidebar = onToggleSidebar
     workspace.onExpandSidebarOverlay = onExpandSidebarOverlay
     workspace.onDismissSidebarOverlay = onDismissSidebarOverlay

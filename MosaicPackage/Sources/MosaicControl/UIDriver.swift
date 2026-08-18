@@ -600,6 +600,7 @@ public enum UIDriver {
   private static let controlAliases: [String: [String]] = [
     "room": ["room settings"],
     "soundtrack": ["soundtrack", "choose a soundtrack"],
+    "waiting": ["waiting"],
     "save": ["save"],
     "done": ["done"],
     "cancel": ["cancel"],

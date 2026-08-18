@@ -39,6 +39,10 @@ final class TerminalNodeView: NSView {
   )
   /// The tile's ⌘-digit camera shortcut, shown so the chord is discoverable.
   private let shortcutBadge = NSTextField(labelWithString: "")
+  /// Process attention. Stays visible at thumbnail — the selected stroke
+  /// precedent: a status mark has to survive zoom.
+  private let attentionDot = TileAttentionDot()
+  private let attentionTag = TileAttentionTag()
   /// Borrowed, never owned — the store keeps it alive across rebuilds.
   private weak var attachedTerminal: LocalProcessTerminalView?
   /// Folder this tile's shell should open in, resolved from the workspace
@@ -57,6 +61,9 @@ final class TerminalNodeView: NSView {
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
+  private var titleToBadgeConstraint: NSLayoutConstraint?
+  private var titleToTagConstraint: NSLayoutConstraint?
+  private var tagToBadgeConstraint: NSLayoutConstraint?
 
   init(
     node: CanvasNode,
@@ -88,23 +95,50 @@ final class TerminalNodeView: NSView {
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     shortcutBadge.font = theme.fontMonoCaptionMedium
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
+    attentionDot.translatesAutoresizingMaskIntoConstraints = false
+    attentionTag.translatesAutoresizingMaskIntoConstraints = false
     addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
     addSubview(shortcutBadge)
+    addSubview(attentionDot)
+    addSubview(attentionTag)
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
     // The chord reads as part of the title — "Repo shell ⌘3" — not as another
-    // control in the button cluster. The badge never truncates; a long title
-    // does.
+    // control in the button cluster. Truncation order: title, then tag, never
+    // the badge or the buttons.
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+    titleToBadgeConstraint = shortcutBadge.leadingAnchor.constraint(
+      equalTo: titleLabel.trailingAnchor,
+      constant: 6
+    )
+    titleToTagConstraint = attentionTag.leadingAnchor.constraint(
+      equalTo: titleLabel.trailingAnchor,
+      constant: 6
+    )
+    tagToBadgeConstraint = shortcutBadge.leadingAnchor.constraint(
+      equalTo: attentionTag.trailingAnchor,
+      constant: 6
+    )
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      attentionDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      attentionDot.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      attentionDot.widthAnchor.constraint(equalToConstant: TileAttentionDot.side),
+      attentionDot.heightAnchor.constraint(equalToConstant: TileAttentionDot.side),
+
+      titleLabel.leadingAnchor.constraint(
+        equalTo: attentionDot.trailingAnchor,
+        constant: 7
+      ),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
-      shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+      titleToBadgeConstraint!,
+      attentionTag.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
@@ -126,6 +160,7 @@ final class TerminalNodeView: NSView {
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
 
+    observeAttention(for: node.id)
     apply(node: node, tier: tier, theme: theme, isSelected: false)
   }
 
@@ -140,6 +175,7 @@ final class TerminalNodeView: NSView {
   /// view that is about to be released.
   deinit {
     MainActor.assumeIsolated {
+      sessions.attention.unobserve(nodeID)
       detachTerminal()
     }
   }
@@ -154,11 +190,13 @@ final class TerminalNodeView: NSView {
     if nodeID != node.id {
       // Recycled onto a different tile: the previous tile's exit state is not
       // this one's.
+      sessions.attention.unobserve(nodeID)
       shellDidExit = false
       lastExitCode = nil
       attachedTerminal = nil
     }
     self.nodeID = node.id
+    observeAttention(for: node.id)
     self.tier = tier
     self.theme = theme
     self.isSelected = isSelected
@@ -171,6 +209,8 @@ final class TerminalNodeView: NSView {
     closeButton.isHidden = tier == .thumbnail
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
     shortcutBadge.isHidden = tier == .thumbnail
+    // The attention mark is the selected-stroke exception: thumbnail hides
+    // buttons and the ⌘ badge, never the status.
     // A maximized tile is laid out at window size, where the small canvas
     // buttons read undersized.
     settingsButton.setProminent(isMaximized)
@@ -187,6 +227,7 @@ final class TerminalNodeView: NSView {
     // attaches a dead terminal and can never start another shell.
     if sessions.reapFinishedSession(for: node.id) {
       shellDidExit = true
+      lastExitCode = sessions.attention.record(for: node.id)?.exitCode
       attachedTerminal = nil
     }
     updateStatusText()
@@ -225,6 +266,36 @@ final class TerminalNodeView: NSView {
 
     applyColors()
     restoreFirstResponderIfNeeded()
+  }
+
+  private func observeAttention(for id: CanvasNodeID) {
+    sessions.attention.observe(id) { [weak self] in
+      self?.applyAttention()
+    }
+  }
+
+  private func applyAttention() {
+    let record = sessions.attention.record(for: nodeID)
+    attentionDot.apply(status: record?.status ?? .quiet, theme: theme)
+    let showTag = tier != .thumbnail
+    if showTag {
+      attentionTag.apply(record: record, now: sessions.attention.now(), theme: theme)
+    } else {
+      attentionTag.isHidden = true
+    }
+    relayoutTitleChrome(tagVisible: showTag && !attentionTag.isHidden)
+  }
+
+  private func relayoutTitleChrome(tagVisible: Bool) {
+    if tagVisible {
+      titleToBadgeConstraint?.isActive = false
+      titleToTagConstraint?.isActive = true
+      tagToBadgeConstraint?.isActive = true
+    } else {
+      titleToTagConstraint?.isActive = false
+      tagToBadgeConstraint?.isActive = false
+      titleToBadgeConstraint?.isActive = true
+    }
   }
 
   private func updateStatusText() {
@@ -452,6 +523,7 @@ final class TerminalNodeView: NSView {
         isSelected: isSelected
       )
     }
+    applyAttention()
     titleLabel.textColor = theme.colors.text
     emptyState.applyColors()
     shortcutBadge.textColor = theme.colors.tertiaryText

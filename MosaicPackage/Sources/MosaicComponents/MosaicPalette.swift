@@ -45,10 +45,20 @@ public enum MosaicPalette {
   public static let successDark: UInt32 = 0x6F_BF8A
   public static let successLight: UInt32 = 0x2E_7D4F
 
-  /// Warning role — the only other hue that leaves 215°, used by the rain
-  /// storm toggle. Dark on plate, deepened on white.
+  /// Warning role. Leaves 215° — used by the rain storm toggle. Dark on
+  /// plate, deepened on white.
   public static let warningDark: UInt32 = 0xED_D147
   public static let warningLight: UInt32 = 0xB8_860B
+
+  /// Attention-layer waiting mark. Leaves 215° (with danger, success,
+  /// warning). Dark `#F5B441` as specified; light deepened to clear white.
+  public static let attentionAmberDark: UInt32 = 0xF5_B441
+  public static let attentionAmberLight: UInt32 = 0xC4_8A12
+
+  /// Attention-layer succeeded mark. Distinct from `successDark` (`#6FBF8A`)
+  /// so the "just finished" tag matches the mock (`#4FB477` on plate).
+  public static let attentionGreenDark: UInt32 = 0x4F_B477
+  public static let attentionGreenLight: UInt32 = 0x2A_7A4E
 
   public static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
     NSColor(
