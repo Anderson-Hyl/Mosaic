@@ -107,10 +107,16 @@ final class CanvasNodeHostView: NSView {
     }
 
     let lifted = isSelected || tier == .live
-    layer?.shadowOpacity = lifted ? 0.22 : 0.08
-    layer?.shadowRadius = lifted ? 10 : 4
-    layer?.shadowOffset = CGSize(width: 0, height: -1)
-    layer?.shadowColor = NSColor.black.cgColor
+    if let layer {
+      if lifted {
+        theme.paintShadow(theme.shadowSmall, on: layer)
+      } else {
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = 0.08
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: -1)
+      }
+    }
     applyFocusHalo()
     pushHoverToContent()
   }

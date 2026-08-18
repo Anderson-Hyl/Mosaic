@@ -156,8 +156,10 @@ Tests: `chipInkFlipsWithTheAccentLuma` (MosaicPaletteTests),
 `theActiveWorkspaceDrawsSelectionChromeInsteadOfABand` (replaced
 `theActiveWorkspaceBrightensItsTitleBandInsteadOfABorder`).
 
-Known pre-existing failures on `ui-design`, unrelated (verified on clean
-ea7cd74): `RegionMaximizeTests` (4), `TileMaximizeTests` (3),
+Host lookup in title-bar / maximize tests now walks `cameraHostContainer`, so
+`TileTitleBarTests.everyTitleBarControlDrawsInTheSameBox` and
+`TileMaximizeTests` pass. Remaining known failures, unrelated:
+`RegionMaximizeTests.draggingATileInFullscreenMovesItInTheWorld` (1),
 `ContextMenuPresentationTests` (2), `TerminalSessionTests` (1).
 
 ### Step 5 · Controls and floating chrome
@@ -257,13 +259,15 @@ Visual smoke (step 6):
 - Do not treat `NSColor.systemRed` / `systemGreen` as semantic colour again.
 - Do not reintroduce 10pt or radius 5 / 8 / 12 / 13.
 - Do not fold soundtrack or user-bound surfaces into this track.
-- Do not “fix” `TileTitleBarTests.everyTitleBarControlDrawsInTheSameBox` as
-  part of redesign — it looks at `canvas.subviews` while hosts live on
-  `cameraHostContainer`. Separate bug.
+- `TileTitleBarTests.everyTitleBarControlDrawsInTheSameBox` now walks
+  descendants (hosts live on `cameraHostContainer`). Do not revert that
+  to `canvas.subviews`.
 
 ---
 
 ## Suggested next session
 
 1. Confirm the step-6 smoke items (16–18) against the running Debug app.
-2. The six-step token walk is done. Next work is outside this track.
+2. The six-step token walk is done. Leftover plates (sidebar / panel / minimap)
+   now use the shadow tokens; tile rest-shadow `0.08/4` is still a local rest
+   state, not a fourth token. Next work is outside this track.

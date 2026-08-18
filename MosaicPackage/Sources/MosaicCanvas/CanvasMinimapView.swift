@@ -17,10 +17,7 @@ public final class CanvasMinimapView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = false
-    layer?.shadowOpacity = 0.22
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -2)
-    layer?.shadowColor = NSColor.black.cgColor
+    applyChrome()
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
     setAccessibilityLabel("Canvas Overview")
@@ -43,7 +40,14 @@ public final class CanvasMinimapView: NSView {
     self.canvasViewSize = canvasViewSize
     self.theme = theme
     self.activeWorkspaceID = activeWorkspaceID
+    applyChrome()
     needsDisplay = true
+  }
+
+  private func applyChrome() {
+    if let layer {
+      theme.paintShadow(theme.shadowSmall, on: layer)
+    }
   }
 
   /// The map is chrome over the canvas; its clicks must not fall through and

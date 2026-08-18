@@ -672,13 +672,13 @@ private struct MenuSurface {
   var rowHover: NSColor {
     isDark
       ? NSColor.white.withAlphaComponent(MosaicTheme.standard.alphaHover)
-      : NSColor.black.withAlphaComponent(0.05)
+      : NSColor.black.withAlphaComponent(MosaicTheme.standard.alphaSubtle)
   }
 
   var rowActive: NSColor {
     isDark
       ? NSColor.white.withAlphaComponent(MosaicTheme.standard.alphaPressed)
-      : NSColor.black.withAlphaComponent(0.08)
+      : NSColor.black.withAlphaComponent(MosaicTheme.standard.alphaHover)
   }
 
   var searchFill: NSColor { rowHover }

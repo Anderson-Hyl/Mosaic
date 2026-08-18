@@ -200,14 +200,12 @@ public final class SidebarViewController: NSViewController {
     headerLabel.font = .systemFont(ofSize: 11, weight: .semibold)
     headerLabel.textColor = theme.colors.tertiaryText
     view.withEffectiveAppearance {
-      // Behind the panel is the canvas colour, so the card appears to float.
       view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
       panel.layer?.cornerRadius = theme.cornerRadiusMedium
       panel.layer?.backgroundColor = theme.colors.panelBackground.cgColor
-      panel.layer?.shadowColor = NSColor.black.cgColor
-      panel.layer?.shadowOpacity = 0.24
-      panel.layer?.shadowRadius = 14
-      panel.layer?.shadowOffset = CGSize(width: 0, height: -2)
+      if let layer = panel.layer {
+        theme.paintShadow(theme.shadowMedium, on: layer)
+      }
     }
   }
 

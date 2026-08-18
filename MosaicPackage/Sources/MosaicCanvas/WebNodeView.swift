@@ -159,7 +159,7 @@ final class WebNodeView: NSView {
     }
 
     lockIcon.imageScaling = .scaleProportionallyUpOrDown
-    lockIcon.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+    lockIcon.symbolConfiguration = .init(pointSize: MosaicTheme.standard.fontSizeCaption, weight: .medium)
     lockIcon.translatesAutoresizingMaskIntoConstraints = false
     addressBar.addSubview(lockIcon)
 
