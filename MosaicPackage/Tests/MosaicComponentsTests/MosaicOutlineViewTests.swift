@@ -135,6 +135,22 @@ struct MosaicOutlineViewTests {
     )
   }
 
+  @Test func appearanceChangeKeepsRowsAndSelection() throws {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.selectedItemID = "First"
+    view.layoutSubtreeIfNeeded()
+    let list = try #require(outline(in: view))
+    let rowsBefore = list.numberOfRows
+    view.appearance = NSAppearance(named: .aqua)
+    view.viewDidChangeEffectiveAppearance()
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.viewDidChangeEffectiveAppearance()
+    #expect(list.numberOfRows == rowsBefore)
+    #expect(view.selectedItemID == "First")
+  }
+
   @Test func contentHeightMatchesVisibleRows() {
     _ = NSApplication.shared
     let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))

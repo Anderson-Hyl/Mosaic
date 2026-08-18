@@ -50,8 +50,8 @@ final class StickyNodeView: NSView {
   )
   private let shortcutBadge = NSTextField(labelWithString: "")
 
-  private let padding: CGFloat = 12
-  private let titleToBody: CGFloat = 6
+  private let padding = TileChrome.padding
+  private let titleToBody = TileChrome.titleToBody
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
     self.nodeID = node.id
@@ -62,13 +62,13 @@ final class StickyNodeView: NSView {
     layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    titleLabel.font = theme.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
 
-    bodyLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    bodyLabel.font = theme.fontRegular
     bodyLabel.lineBreakMode = .byWordWrapping
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
@@ -107,7 +107,7 @@ final class StickyNodeView: NSView {
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
         lessThanOrEqualTo: copyButton.leadingAnchor,
-        constant: -8
+        constant: -TileChrome.titleToButtons
       ),
 
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
@@ -221,13 +221,13 @@ final class StickyNodeView: NSView {
     case .preview:
       teardownTextView()
       bodyLabel.isHidden = false
-      bodyLabel.stringValue = node.content
+      TileChrome.applyBodyCopy(bodyLabel, string: node.content, color: Self.nsColor(StickyColor.ink))
 
     case .live:
       bodyLabel.isHidden = true
       makeTextViewIfNeeded()
       if let textView, textView.string != node.content, !textView.isUserEditing {
-        textView.string = node.content
+        TileChrome.applyNoteEditorString(textView, node.content)
       }
     }
 
@@ -290,7 +290,11 @@ final class StickyNodeView: NSView {
     text.isIncrementalSearchingEnabled = true
     text.textContainerInset = NSSize(width: 0, height: 0)
     text.textContainer?.widthTracksTextView = true
-    text.font = .systemFont(ofSize: 12, weight: .regular)
+    TileChrome.configureNoteEditor(
+      text,
+      font: theme.fontRegular,
+      color: Self.nsColor(StickyColor.ink)
+    )
     text.onTextChange = { [weak self] string in
       guard let self else { return }
       self.onContentChange?(self.nodeID, string)
@@ -350,8 +354,10 @@ final class StickyNodeView: NSView {
     }
     titleLabel.textColor = ink
     bodyLabel.textColor = ink
-    textView?.textColor = ink
-    textView?.insertionPointColor = ink
+    if let textView {
+      TileChrome.configureNoteEditor(textView, font: theme.fontRegular, color: ink)
+      textView.insertionPointColor = ink
+    }
     shortcutBadge.textColor = fadedInk
     copyButton.apply(tint: fadedInk)
     settingsButton.apply(tint: fadedInk)

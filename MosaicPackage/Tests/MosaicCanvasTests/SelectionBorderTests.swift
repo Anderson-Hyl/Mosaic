@@ -5,9 +5,10 @@ import Testing
 
 @testable import MosaicCanvas
 
-/// Selected = 2px accent + 12% plate wash (canvas mock). Live/focused uses
-/// the same plate chrome; the outer halo is a CALayer on the host so zoom
-/// does not add a second NSView into the scaled content tree.
+/// Selected = 2px accent. Dark plates also take the 12% wash; light keeps
+/// the white paper. Live/focused uses the same plate chrome; the outer halo
+/// is a CALayer on the host so zoom does not add a second NSView into the
+/// scaled content tree.
 @MainActor
 @Suite(.serialized)
 struct SelectionBorderTests {
@@ -28,6 +29,7 @@ struct SelectionBorderTests {
 
   @Test func noteSelectionShowsTheAccentAtEveryNonLiveTier() {
     let view = NoteNodeView(node: node, tier: .preview, theme: .standard)
+    view.appearance = NSAppearance(named: .darkAqua)
     for tier in [NodeRenderTier.thumbnail, .preview] {
       view.apply(node: node, tier: tier, theme: .standard, isSelected: false)
       let unselectedColor = view.layer?.borderColor
@@ -42,9 +44,22 @@ struct SelectionBorderTests {
       )
       #expect(
         view.layer?.backgroundColor != unselectedFill,
-        "selected tiles carry the 12% plate wash in \(tier)"
+        "selected tiles carry the 12% plate wash in \(tier) dark"
       )
     }
+  }
+
+  @Test func lightSelectionKeepsTheWhitePlate() {
+    let view = NoteNodeView(node: node, tier: .preview, theme: .standard)
+    view.appearance = NSAppearance(named: .aqua)
+    view.apply(node: node, tier: .preview, theme: .standard, isSelected: false)
+    let unselectedFill = view.layer?.backgroundColor
+    view.apply(node: node, tier: .preview, theme: .standard, isSelected: true)
+    #expect(view.layer?.borderWidth == 2)
+    #expect(
+      view.layer?.backgroundColor == unselectedFill,
+      "light selected tiles keep the white paper; the 2px ring speaks selection"
+    )
   }
 
   @Test func liveFocusUsesSelectedChromeEvenWhenUnselected() {

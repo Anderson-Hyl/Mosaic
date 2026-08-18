@@ -60,6 +60,15 @@ struct MosaicThemeScaleTests {
 @MainActor
 @Suite
 struct MosaicPaletteTests {
+  @Test func drawingAppearanceDetectsAquaAndDarkAqua() {
+    NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
+      #expect(!MosaicPalette.isDark())
+    }
+    NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+      #expect(MosaicPalette.isDark())
+    }
+  }
+
   @Test func successHexMatchesTheAuditSteps() {
     #expect(MosaicPalette.successDark == 0x6F_BF8A)
     #expect(MosaicPalette.successLight == 0x2E_7D4F)

@@ -490,7 +490,6 @@ final class FilesNodeView: NSView {
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)
     refreshButton.apply(tint: theme.colors.grayText)
-    outline.reloadData()
   }
 
   override func viewDidChangeEffectiveAppearance() {

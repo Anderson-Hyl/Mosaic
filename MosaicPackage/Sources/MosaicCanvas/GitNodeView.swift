@@ -25,6 +25,7 @@ final class GitNodeView: NSView {
   private var lastProbePath = ""
   private var lastPreferredBase: String?
   private var previewedItem: String?
+  private var cachedPreview: GitPreview?
   private var listRoots: [GitListNode] = []
   private var listFingerprint = ""
 
@@ -343,7 +344,7 @@ final class GitNodeView: NSView {
       snapshot = nil
       lastProbePath = ""
       lastPreferredBase = nil
-      previewedItem = nil
+      invalidatePreview()
       listRoots = []
       listFingerprint = ""
     }
@@ -468,7 +469,7 @@ final class GitNodeView: NSView {
     lastProbePath = probe
     lastPreferredBase = preferred
     snapshot = GitInspect.snapshot(probePath: probe, preferredBase: preferred)
-    previewedItem = nil
+    invalidatePreview()
   }
 
   private func renderHeaders() {
@@ -639,6 +640,7 @@ final class GitNodeView: NSView {
     let itemID = resolvedSelectionID()
     guard itemID != previewedItem else { return }
     previewedItem = itemID
+    cachedPreview = nil
 
     headingLabel.stringValue = ""
     bodyLabel.stringValue = ""
@@ -665,13 +667,29 @@ final class GitNodeView: NSView {
       repositoryRoot: snapshot.repositoryRoot,
       selection: selection
     )
+    cachedPreview = preview
+    paintPreview(preview)
+  }
+
+  private func restyleCachedPreview() {
+    guard let cachedPreview else { return }
+    paintPreview(cachedPreview)
+  }
+
+  private func paintPreview(_ preview: GitPreview) {
     headingLabel.stringValue = preview.heading
     headingLabel.isHidden = preview.heading.isEmpty
     bodyLabel.stringValue = preview.body
     bodyLabel.isHidden = preview.body.isEmpty
 
-    let rendered = GitDiffRenderer.attributedString(from: preview, theme: theme)
+    var rendered = NSAttributedString()
+    withEffectiveAppearance {
+      rendered = GitDiffRenderer.attributedString(from: preview, theme: theme)
+    }
     if rendered.length == 0 {
+      previewText.textStorage?.setAttributedString(NSAttributedString())
+      previewScroll.isHidden = true
+      previewPlaceholder.isHidden = false
       previewPlaceholder.stringValue = "No diff"
       return
     }
@@ -683,9 +701,14 @@ final class GitNodeView: NSView {
   private func persistSelection(_ itemID: String) {
     guard configuration.selectedItem != itemID else { return }
     configuration.selectedItem = itemID
-    previewedItem = nil
+    invalidatePreview()
     renderPreview()
     onStateChange?(nodeID, configuration.contentValue)
+  }
+
+  private func invalidatePreview() {
+    previewedItem = nil
+    cachedPreview = nil
   }
 
   private func applyColors() {
@@ -731,10 +754,9 @@ final class GitNodeView: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    previewedItem = nil
     applyColors()
     if tier != .thumbnail {
-      renderPreview()
+      restyleCachedPreview()
     }
   }
 }
@@ -892,7 +914,7 @@ enum GitDiffRenderer {
             string: section.path + "\n",
             attributes: [
               .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-              .foregroundColor: theme.colors.grayText,
+              .foregroundColor: MosaicPalette.resolved(theme.colors.grayText),
             ]
           )
         )
@@ -908,7 +930,9 @@ enum GitDiffRenderer {
     let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     let numberFont = theme.fontMonoCaption
     let result = NSMutableAttributedString()
-    let well = theme.colors.controlTrack
+    let well = MosaicPalette.resolved(theme.colors.controlTrack)
+    let text = MosaicPalette.resolved(theme.colors.text)
+    let tertiary = MosaicPalette.resolved(theme.colors.tertiaryText)
     let additionFill = theme.selectionFill(
       plate: well,
       washAlpha: theme.alphaPressed,
@@ -927,19 +951,19 @@ enum GitDiffRenderer {
       switch line.kind {
       case .hunk, .meta:
         prefix = "         "
-        color = theme.colors.tertiaryText
+        color = tertiary
         fill = nil
       case .addition:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.text
+        color = text
         fill = additionFill
       case .deletion:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.text
+        color = text
         fill = deletionFill
       case .context:
         prefix = "\(pad(line.oldLine)) \(pad(line.newLine)) "
-        color = theme.colors.text
+        color = text
         fill = nil
       case .header:
         continue

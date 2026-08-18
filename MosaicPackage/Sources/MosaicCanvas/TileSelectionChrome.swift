@@ -22,13 +22,15 @@ enum TileSelectionChrome {
       idle = theme.colors.border
     }
     let fill = plate ?? theme.colors.background
+    let engaged = isSelected || tier == .live
+    let wash = engaged && MosaicPalette.isDark() ? theme.alphaHover : 0
     theme.paintSelection(
       on: layer,
       isSelected: isSelected,
       isFocused: tier == .live,
       plate: fill,
       idleBorder: idle,
-      washAlpha: (isSelected || tier == .live) ? theme.alphaHover : 0
+      washAlpha: wash
     )
   }
 }

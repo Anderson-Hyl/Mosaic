@@ -179,6 +179,10 @@ public final class SidebarViewController: NSViewController {
     ])
 
     view = hostView
+    hostView.onAppearanceChange = { [weak self] in
+      self?.applyPanelChrome()
+      self?.applyHostFill()
+    }
     refreshPinButton()
     applyChromePresentation()
     refreshEmptyState()
@@ -200,8 +204,6 @@ public final class SidebarViewController: NSViewController {
   private func applyChromePresentation() {
     guard isViewLoaded else { return }
     let overlay = chromePresentation == .overlay
-    view.layer?.backgroundColor =
-      overlay ? NSColor.clear.cgColor : theme.colors.canvasBackground.cgColor
     NSLayoutConstraint.deactivate(overlay ? columnFillConstraints : overlayHugConstraints)
     NSLayoutConstraint.activate(overlay ? overlayHugConstraints : columnFillConstraints)
     view.setContentHuggingPriority(overlay ? .required : .defaultLow, for: .vertical)
@@ -212,6 +214,7 @@ public final class SidebarViewController: NSViewController {
     hostView.usesOverlaySize = overlay
     refreshOverlayContentHeight()
     applyPanelChrome()
+    applyHostFill()
     view.invalidateIntrinsicContentSize()
   }
 
@@ -247,6 +250,14 @@ public final class SidebarViewController: NSViewController {
           shadow: shadow
         )
       }
+    }
+  }
+
+  private func applyHostFill() {
+    let overlay = chromePresentation == .overlay
+    view.withEffectiveAppearance {
+      view.layer?.backgroundColor =
+        overlay ? NSColor.clear.cgColor : theme.colors.canvasBackground.cgColor
     }
   }
 
@@ -321,7 +332,8 @@ public final class SidebarViewController: NSViewController {
     headerLabel.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
     headerLabel.textColor = theme.colors.tertiaryText
     refreshPinButton()
-    applyChromePresentation()
+    applyPanelChrome()
+    applyHostFill()
   }
 
   static func collapsesOverlay(afterSelecting id: String) -> Bool {
@@ -652,6 +664,13 @@ private final class SidebarHostView: NSView {
       guard overlayHeight != oldValue else { return }
       invalidateIntrinsicContentSize()
     }
+  }
+
+  var onAppearanceChange: (() -> Void)?
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    onAppearanceChange?()
   }
 
   override var intrinsicContentSize: NSSize {

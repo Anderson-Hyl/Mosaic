@@ -84,17 +84,13 @@ public extension MosaicTheme {
   }
 
   func selectionFill(plate: NSColor, washAlpha: CGFloat, accent: NSColor? = nil) -> NSColor {
-    guard washAlpha > 0 else { return plate }
-    let tint: NSColor
-    if let accent {
-      tint = accent
-    } else {
-      tint = colors.accent
-    }
-    if plate.alphaComponent < 0.01 {
+    let base = MosaicPalette.resolved(plate)
+    guard washAlpha > 0 else { return base }
+    let tint = MosaicPalette.resolved(accent ?? colors.accent)
+    if base.alphaComponent < 0.01 {
       return tint.withAlphaComponent(washAlpha)
     }
-    return plate.blended(withFraction: washAlpha, of: tint) ?? plate
+    return base.blended(withFraction: washAlpha, of: tint) ?? base
   }
 
   func paintSelection(

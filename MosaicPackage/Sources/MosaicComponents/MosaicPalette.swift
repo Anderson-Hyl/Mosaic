@@ -80,8 +80,21 @@ public enum MosaicPalette {
 
   public static func resolving(_ make: @escaping @Sendable (Bool) -> NSColor) -> NSColor {
     NSColor(name: nil) { appearance in
-      make(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+      make(isDark(appearance))
     }
+  }
+
+  public static func isDark(_ appearance: NSAppearance = .currentDrawing()) -> Bool {
+    appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+  }
+
+  public static func resolved(_ color: NSColor) -> NSColor {
+    color.usingColorSpace(.sRGB) ?? color
+  }
+
+  public static func relativeLuma(_ color: NSColor) -> CGFloat {
+    let srgb = resolved(color)
+    return 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
   }
 
   /// Black-or-white ink for text sitting on an absolute tint — the workspace

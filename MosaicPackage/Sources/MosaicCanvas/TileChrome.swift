@@ -15,6 +15,53 @@ enum TileChrome {
   static let emptyStackSpacing: CGFloat = 8
   static let emptyCompactHeight: CGFloat = 92
   static let emptyCompactWidth: CGFloat = 160
+  static let noteBodyLineHeightMultiple: CGFloat = 1.55
+  static let textBodyLineHeightMultiple: CGFloat = 1.5
+
+  static func bodyParagraphStyle(
+    lineHeightMultiple: CGFloat = noteBodyLineHeightMultiple
+  ) -> NSParagraphStyle {
+    let style = NSMutableParagraphStyle()
+    style.lineHeightMultiple = lineHeightMultiple
+    return style
+  }
+
+  static func applyBodyCopy(_ field: NSTextField, string: String, color: NSColor) {
+    field.attributedStringValue = NSAttributedString(
+      string: string,
+      attributes: [
+        .font: field.font ?? MosaicTheme.standard.fontRegular,
+        .foregroundColor: color,
+        .paragraphStyle: bodyParagraphStyle(),
+      ]
+    )
+  }
+
+  static func configureNoteEditor(_ text: NSTextView, font: NSFont, color: NSColor) {
+    text.textContainer?.lineFragmentPadding = 0
+    text.font = font
+    text.textColor = color
+    text.defaultParagraphStyle = bodyParagraphStyle()
+    var typing = text.typingAttributes
+    typing[.font] = font
+    typing[.foregroundColor] = color
+    typing[.paragraphStyle] = bodyParagraphStyle()
+    text.typingAttributes = typing
+  }
+
+  static func applyNoteEditorString(_ text: NSTextView, _ string: String) {
+    text.string = string
+    let length = (text.string as NSString).length
+    guard length > 0, let storage = text.textStorage else { return }
+    let range = NSRange(location: 0, length: length)
+    storage.addAttribute(.paragraphStyle, value: bodyParagraphStyle(), range: range)
+    if let font = text.font {
+      storage.addAttribute(.font, value: font, range: range)
+    }
+    if let color = text.textColor {
+      storage.addAttribute(.foregroundColor, value: color, range: range)
+    }
+  }
 
   static func makeShortcutBadge(theme: MosaicTheme) -> NSTextField {
     let badge = NSTextField(labelWithString: "")

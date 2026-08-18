@@ -45,7 +45,10 @@ public struct MosaicOutlineItem: Equatable, Identifiable, Sendable {
 @MainActor
 public final class MosaicOutlineView: NSView {
   public var theme: MosaicTheme = .standard {
-    didSet { applyTheme() }
+    didSet {
+      guard theme != oldValue else { return }
+      restyleVisibleRows()
+    }
   }
 
   public var items: [MosaicOutlineItem] = [] {
@@ -154,7 +157,7 @@ public final class MosaicOutlineView: NSView {
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
 
-    applyTheme()
+    restyleVisibleRows()
   }
 
   public func performKeyDownForTesting(_ event: NSEvent) {
@@ -178,19 +181,17 @@ public final class MosaicOutlineView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    applyTheme()
+    restyleVisibleRows()
   }
 
-  private func applyTheme() {
-    // Transparent: the hosting panel paints the surface, so the list doesn't
-    // stack a second plate on top of it.
+  private func restyleVisibleRows() {
     withEffectiveAppearance {
       layer?.backgroundColor = NSColor.clear.cgColor
     }
-    applyingSelection {
-      outlineView.reloadData()
-      expandGroups()
-      restoreSelection()
+    outlineView.needsDisplay = true
+    outlineView.enumerateAvailableRowViews { rowView, _ in
+      (rowView as? MosaicOutlineTableRowView)?.apply(theme: theme)
+      (rowView.view(atColumn: 0) as? MosaicOutlineRowView)?.apply(theme: theme)
     }
   }
 
@@ -466,7 +467,7 @@ private final class SidebarOutlineView: NSOutlineView {
 /// List rows use a filled pill, not the canvas 2px-border grammar.
 @MainActor
 private final class MosaicOutlineTableRowView: NSTableRowView {
-  private let theme: MosaicTheme
+  private var theme: MosaicTheme
   var allowsInteraction = true
   var isContextAnchored = false {
     didSet {
@@ -495,6 +496,12 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
   init(theme: MosaicTheme) {
     self.theme = theme
     super.init(frame: .zero)
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    needsDisplay = true
+    refreshCell()
   }
 
   @available(*, unavailable)
@@ -708,6 +715,11 @@ private final class MosaicOutlineRowView: NSTableCellView {
   }
 
   func refreshInteraction() {
+    applyColors(theme: theme)
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
     applyColors(theme: theme)
   }
 

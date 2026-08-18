@@ -80,6 +80,19 @@ struct TileChromeTests {
   }
 
   @Test
+  func noteEditorUsesDesignLineHeight() throws {
+    let node = node(.note, title: "Scratch", content: "A free tile.")
+    let view = NoteNodeView(node: node, tier: .live, theme: .standard)
+    view.frame = NSRect(x: 0, y: 0, width: 260, height: 180)
+    view.layoutSubtreeIfNeeded()
+    let editor = try #require(first(in: view, as: NSTextView.self))
+    #expect(editor.textContainer?.lineFragmentPadding == 0)
+    #expect(
+      abs((editor.defaultParagraphStyle?.lineHeightMultiple ?? 0) - 1.55) < 0.001
+    )
+  }
+
+  @Test
   func shortcutBadgesHideOnThumbnail() {
     var node = node(.code)
     node.shortcutDigit = 3
