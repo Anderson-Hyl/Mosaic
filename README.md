@@ -320,3 +320,5 @@ file changed. Both scripts target the same fixed DerivedData path
 7. `Mosaic · Product Tour.md`
 8. `Mosaic · Window Stream Investigation.md`
 9. `Mosaic · Terminal Tile Investigation.md` — in progress, not acted on
+10. `Mosaic · Attention Layer & Lobby.md` — design, not scheduled; mocks in
+    `Design/Attention Layer & Lobby Mocks.html`

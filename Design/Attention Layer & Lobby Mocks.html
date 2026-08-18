@@ -1,0 +1,760 @@
+<title>Mosaic · 注意力层 Mock</title>
+<meta charset="utf-8">
+<style>
+  :root {
+    --canvas: #15191F;
+    --tile: #1E242B;
+    --panel: #29303A;
+    --sheet: #292B2F;
+    --line: #38404D;
+    --line2: #4A5361;
+    --text: #F2F5FA;
+    --text2: #A2ABB8;
+    --text3: #818B99;
+    --accent: #4492F2;
+    --accent-soft: #6FADF7;
+    --accent-deep: #2D74CC;
+    --amber: #F5B441;
+    --green: #4FB477;
+    --red: #F26D6A;
+    --idle: #626C7A;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--text);
+    font: 400 15px/1.75 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1128px; margin: 0 auto; padding: 56px 32px 88px; }
+
+  .eyebrow {
+    font: 600 11px var(--mono);
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--text3);
+  }
+  h1 {
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    margin: 10px 0 14px;
+    text-wrap: balance;
+  }
+  .intro { color: var(--text2); max-width: 66ch; margin: 0; }
+
+  .legend {
+    margin-top: 30px;
+    padding: 14px 18px 12px;
+    background: var(--tile);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .legrow { display: flex; flex-wrap: wrap; gap: 8px 26px; font-size: 12.5px; color: var(--text2); align-items: center; }
+  .legrow span { display: inline-flex; align-items: center; gap: 7px; }
+  .legnote { font-size: 12px; color: var(--text3); margin: 8px 0 0; max-width: 78ch; line-height: 1.7; }
+
+  .sec { margin-top: 72px; }
+  .chip {
+    display: inline-block;
+    font: 600 10.5px var(--mono);
+    letter-spacing: .14em;
+    color: var(--accent-soft);
+    background: rgba(68,146,242,.10);
+    border: 1px solid rgba(68,146,242,.32);
+    padding: 2px 9px;
+    border-radius: 5px;
+  }
+  .sec h2 { font-size: 21px; font-weight: 600; letter-spacing: -.01em; margin: 12px 0 4px; }
+  .ans { color: var(--text2); font-size: 14px; margin: 0; max-width: 70ch; }
+
+  .mockwrap { margin-top: 18px; overflow-x: auto; padding-bottom: 4px; }
+  .stage {
+    position: relative;
+    width: 1060px;
+    background: var(--canvas);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    font-size: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.35);
+    flex: none;
+  }
+  .field { position: absolute; inset: 42px 0 0 0; background-image: radial-gradient(#333B47 1px, transparent 1.2px); background-size: 26px 26px; background-position: 8px 6px; }
+
+  .winbar {
+    position: absolute; top: 0; left: 0; right: 0; height: 42px;
+    background: #1B212A;
+    border-bottom: 1px solid rgba(56,64,77,.65);
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 14px;
+    z-index: 4;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+  .tl.r { background: #F0605A; } .tl.y { background: #F0B93B; } .tl.g { background: #38BE4E; }
+  .wname { font-size: 12.5px; font-weight: 600; color: #DEE5EE; margin-left: 6px; }
+  .wname i { font-style: normal; color: var(--text3); font-weight: 400; }
+  .sp { flex: 1; }
+  .pill {
+    height: 24px; display: inline-flex; align-items: center; gap: 7px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 0 11px;
+    font-size: 11px; color: var(--text2); flex: none;
+  }
+  .pill.attn { border-color: rgba(245,180,65,.5); color: #EAD9B4; }
+  .k {
+    font: 600 10px var(--mono); background: var(--line); color: #DEE5EE;
+    border: 1px solid var(--line2); border-radius: 4px; padding: 0 5px; line-height: 15px;
+  }
+  .ico { width: 15px; height: 15px; flex: none; }
+  .ico.dim { color: var(--text3); }
+
+  .plate { position: absolute; background: #1C2531; border: 1px solid rgba(68,146,242,.30); border-radius: 10px; }
+  .band {
+    height: 24px; background: var(--accent); border-radius: 9px 9px 0 0;
+    color: #0B1B30; font-size: 11px; font-weight: 600;
+    display: flex; align-items: center; gap: 8px; padding: 0 10px; white-space: nowrap; overflow: hidden;
+  }
+  .band i { font-style: normal; font-weight: 500; opacity: .65; }
+  .plate.grape { background: #211F30; border-color: rgba(142,124,217,.32); }
+  .plate.grape .band { background: #8E7CD9; color: #1C1533; }
+  .plate.ghost { opacity: .45; }
+
+  .tile { position: absolute; background: var(--tile); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+  .thead {
+    height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 9px;
+    border-bottom: 1px solid rgba(56,64,77,.55); background: rgba(41,48,58,.38);
+  }
+  .tname { font-size: 11.5px; font-weight: 500; color: #DEE5EE; white-space: nowrap; }
+  .badge { font: 600 9.5px var(--mono); color: var(--text3); background: var(--panel); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; margin-left: auto; }
+  .tbtns { display: flex; gap: 6px; margin-left: 8px; }
+  .tbtns i { width: 5px; height: 5px; border-radius: 50%; background: var(--line2); }
+  .badge + .tbtns { margin-left: 8px; }
+  .tbody { margin: 0; padding: 9px 11px; font: 10.5px/1.65 var(--mono); color: #8E99A8; white-space: pre; overflow: hidden; }
+  .tbody .hi { color: #C9D3DF; }
+  .tbody .ok { color: var(--green); }
+  .tbody .er { color: var(--red); }
+  .tbody .wt { color: var(--amber); }
+  .tbody .cm { color: var(--idle); }
+  .tbody .ac { color: var(--accent-soft); }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .d-wait { background: var(--amber); box-shadow: 0 0 0 3px rgba(245,180,65,.15); }
+  .d-run  { background: var(--accent); box-shadow: 0 0 0 3px rgba(68,146,242,.14); }
+  .d-ok   { background: var(--green); }
+  .d-err  { background: var(--red); }
+  .d-idle { background: var(--line2); }
+  @media (prefers-reduced-motion: no-preference) {
+    .d-wait, .d-run { animation: pulse 1.7s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  }
+
+  .tag { font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  .tag.wt { color: #F5C878; background: rgba(245,180,65,.14); }
+  .tag.er { color: #F58B88; background: rgba(242,109,106,.15); }
+  .tag.ok { color: #7FD3A8; background: rgba(79,180,119,.15); }
+
+  .card {
+    position: absolute; background: var(--tile); border: 1px solid var(--line); border-radius: 9px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; overflow: hidden;
+  }
+  .card .ci { color: var(--text3); height: 17px; }
+  .card .ct { font-size: 12.5px; font-weight: 600; color: #E8EDF4; line-height: 1.3; }
+  .card .cs { font-size: 9.5px; color: var(--text3); line-height: 1.4; }
+  .card > .dot { position: absolute; top: 10px; right: 10px; }
+  .card.big .ct { font-size: 14px; }
+  .card.big .ci { height: 19px; }
+  .card.big .ci .ico { width: 17px; height: 17px; }
+  .card.glow { border-color: rgba(245,180,65,.55); box-shadow: 0 0 0 1px rgba(245,180,65,.30), 0 0 26px rgba(245,180,65,.16); }
+  .card.pick { box-shadow: 0 0 0 1.5px var(--accent), 0 0 26px rgba(245,180,65,.16), 0 14px 30px rgba(0,0,0,.4); border-color: rgba(245,180,65,.55); }
+
+  .hint {
+    position: absolute; background: rgba(27,33,42,.94); border: 1px solid var(--line);
+    color: var(--text2); font-size: 11px; line-height: 1;
+    padding: 7px 13px; border-radius: 15px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 7px; z-index: 5;
+  }
+
+  .callout {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent-deep); color: #fff;
+    font: 600 10.5px/18px var(--sans); text-align: center;
+    box-shadow: 0 0 0 3px rgba(45,116,204,.28); z-index: 6;
+  }
+  .notes { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; max-width: 74ch; }
+  .notes li { color: var(--text2); font-size: 13.5px; line-height: 1.7; padding-left: 28px; position: relative; }
+  .notes .n {
+    position: absolute; left: 0; top: 3px; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent-deep); color: #fff; text-align: center;
+    font: 600 10.5px/18px var(--sans); font-style: normal;
+  }
+
+  .dim { position: absolute; inset: 42px 0 0 0; background: rgba(21,25,31,.58); z-index: 2; }
+
+  .hud {
+    position: absolute; left: 50%; top: 148px; transform: translateX(-50%);
+    width: 660px; background: rgba(41,48,58,.97);
+    border: 1px solid var(--line2); border-radius: 14px;
+    box-shadow: 0 34px 90px rgba(0,0,0,.55); padding: 16px; z-index: 3;
+  }
+  .hrow { display: flex; gap: 12px; justify-content: center; }
+  .hcard {
+    position: relative; width: 112px; height: 86px; flex: none;
+    background: var(--tile); border: 1px solid var(--line); border-radius: 9px;
+    padding: 9px 10px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .hcard .ci { color: var(--text3); height: 16px; }
+  .hcard .ct { font-size: 11px; font-weight: 600; color: #E8EDF4; line-height: 1.3; }
+  .hcard .cs { font-size: 9px; color: var(--text3); }
+  .hcard .dot { position: absolute; top: 8px; right: 8px; width: 6px; height: 6px; }
+  .hcard.sel { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
+  .hsel { margin-top: 13px; text-align: center; font-size: 12.5px; color: var(--text); }
+  .hsel i { font-style: normal; color: var(--text3); }
+  .hfoot {
+    margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(74,83,97,.5);
+    display: flex; justify-content: center; gap: 20px; font-size: 11px; color: var(--text3);
+    align-items: center;
+  }
+  .hfoot span { display: inline-flex; gap: 6px; align-items: center; }
+
+  .pal {
+    position: absolute; left: 50%; top: 64px; transform: translateX(-50%);
+    width: 560px; background: rgba(41,43,47,.98);
+    border: 1px solid var(--line2); border-radius: 12px; overflow: hidden;
+    box-shadow: 0 34px 90px rgba(0,0,0,.55); z-index: 3;
+  }
+  .pin { display: flex; align-items: center; gap: 10px; padding: 13px 16px; font-size: 14px; color: var(--text); border-bottom: 1px solid rgba(74,83,97,.45); }
+  .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--accent-soft); }
+  @media (prefers-reduced-motion: no-preference) {
+    .caret { animation: blink 1.1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+  }
+  .pin .ph { color: var(--text3); }
+  .prow { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 40px; font-size: 12.5px; color: var(--text2); }
+  .prow .ci { color: var(--text3); height: 16px; }
+  .prow.sel { background: rgba(68,146,242,.14); color: var(--text); }
+  .prow em { font-style: normal; color: var(--accent-soft); }
+  .pmeta { margin-left: auto; display: inline-flex; gap: 9px; align-items: center; color: var(--text3); font-size: 10.5px; }
+  .pfoot { padding: 10px 16px; border-top: 1px solid rgba(74,83,97,.45); display: flex; gap: 18px; font-size: 10.5px; color: var(--text3); }
+
+  .stlabel { margin: 22px 0 0; font: 600 10.5px var(--mono); letter-spacing: .15em; color: var(--text3); text-transform: uppercase; }
+  .stlabel + .mockwrap { margin-top: 10px; }
+  .qhead { position: absolute; left: 0; right: 0; text-align: center; font-size: 17px; font-weight: 600; color: #DEE5EE; }
+  .qsub { position: absolute; left: 0; right: 0; text-align: center; font-size: 11.5px; color: var(--text3); }
+  .qrow { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; white-space: nowrap; }
+  .qbtn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px; background: var(--panel); border: 1px solid var(--line2); border-radius: 7px; font-size: 11.5px; color: #DEE5EE; flex: none; }
+  .qbtn .ico { width: 13px; height: 13px; color: var(--text3); }
+  .qlabel { position: absolute; left: 0; right: 0; text-align: center; font: 600 10px var(--mono); letter-spacing: .18em; color: var(--text3); text-transform: uppercase; }
+  .rrow { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; }
+  .rcard { width: 170px; height: 74px; background: var(--tile); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; flex: none; }
+  .rband { height: 16px; background: var(--accent); }
+  .rband.grape { background: #8E7CD9; }
+  .rband.slate { background: var(--line2); }
+  .rname { font-size: 11.5px; font-weight: 600; color: #E8EDF4; padding: 7px 10px 0; }
+  .rmeta { font-size: 9.5px; color: var(--text3); padding: 2px 10px 0; }
+  .marquee { position: absolute; border: 1.5px dashed var(--accent); background: rgba(68,146,242,.06); border-radius: 12px; }
+  .menu { position: absolute; width: 190px; background: var(--panel); border: 1px solid var(--line2); border-radius: 9px; box-shadow: 0 18px 50px rgba(0,0,0,.5); padding: 5px; z-index: 5; }
+  .mrow { height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; color: #DEE5EE; }
+  .mrow.sel { background: var(--accent); color: #0B1B30; font-weight: 600; }
+  .mrow .mk { margin-left: auto; opacity: .55; font-size: 10px; }
+  .msep { height: 1px; background: rgba(74,83,97,.5); margin: 5px 8px; }
+  .tbody.sans { font-family: var(--sans); font-size: 10.5px; line-height: 1.7; white-space: pre-line; }
+
+  .foot {
+    margin-top: 76px; padding-top: 22px; border-top: 1px solid var(--line);
+    color: var(--text3); font-size: 12.5px; max-width: 80ch; line-height: 1.8;
+  }
+</style>
+
+<svg style="display:none" aria-hidden="true">
+  <defs>
+    <symbol id="i-term" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4.5l3.5 3.5-3.5 3.5"/><path d="M9.5 12h3.5"/></g></symbol>
+    <symbol id="i-agent" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1.6 9.5 6.5 14.4 8 9.5 9.5 8 14.4 6.5 9.5 1.6 8 6.5 6.5Z"/></symbol>
+    <symbol id="i-web" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="5.7"/><path d="M2.3 8h11.4M8 2.3c2.1 1.9 2.1 9.5 0 11.4M8 2.3c-2.1 1.9-2.1 9.5 0 11.4"/></g></symbol>
+    <symbol id="i-files" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 1.9h5.4L13 5.5v7.9a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V2.6a.7.7 0 0 1 .7-.7Z"/><path d="M9.3 2v3.6H13"/></g></symbol>
+    <symbol id="i-git" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4.5" cy="3.6" r="1.7"/><circle cx="4.5" cy="12.4" r="1.7"/><circle cx="11.5" cy="5.8" r="1.7"/><path d="M4.5 5.3v5.4M11.5 7.5c0 2.6-3.2 2.2-5 3.4"/></g></symbol>
+    <symbol id="i-note" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5h9M3.5 7h9M3.5 10.5h5.5"/></g></symbol>
+    <symbol id="i-rain" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 2.5v3M8 2v4.5M12 2.5v3M4 9.5v3M8 9v4.5M12 9.5v3"/></g></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/></g></symbol>
+    <symbol id="i-music" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6.3 12.3V4.2l6.5-1.4v8"/><circle cx="4.6" cy="12.4" r="1.7"/><circle cx="11" cy="10.9" r="1.7"/></g></symbol>
+    <symbol id="i-side" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><path d="M6.2 3v10"/></g></symbol>
+    <symbol id="i-cursor" viewBox="0 0 16 16"><path fill="#F2F5FA" stroke="#15191F" stroke-width="1" d="M4.5 2.2 12.6 9l-3.9.7 2 4-1.9.9-2-4.1-2.3 2.6Z"/></symbol>
+    <symbol id="i-act" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.8v10.4M2.8 8h10.4"/></g></symbol>
+    <symbol id="i-home" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 8.2 8 3.2l5.2 5M4.4 7.4V13h7.2V7.4"/></g></symbol>
+  </defs>
+</svg>
+
+<main class="page">
+  <header>
+    <p class="eyebrow">Mosaic · 设计探索 · 2026-08-18</p>
+    <h1>五张 Mock：注意力层 + 常驻门厅</h1>
+    <p class="intro">Room 与 Workspace 回答「东西放在哪」；A–D 回答另一个每天发生几百次的问题——「现在看哪、谁在等我、怎么最快过去」，按杠杆排序、可独立分期。E 是这一切站立的地面：一块不可删除的常驻画布，新用户从这里 quick start，老用户在这里长住，长出来的结构从这里毕业成 Room。视觉全部沿用现行 MosaicTheme token（215° slate 阶、同色相 accent、6/10 圆角、系统字），整套提案只新增下面这组状态色。</p>
+
+    <div class="legend">
+      <div class="legrow">
+        <span><i class="dot d-run"></i>运行中</span>
+        <span><i class="dot d-wait"></i>等你（要输入 / 要确认）</span>
+        <span><i class="dot d-err"></i>失败退出</span>
+        <span><i class="dot d-ok"></i>刚完成 · 数分钟后转灰</span>
+        <span><i class="dot d-idle"></i>安静</span>
+      </div>
+      <p class="legnote">palette 里 danger 曾是唯一离开 215° 色相的 token；这组状态色再放行两个——琥珀「等你」与绿「刚完成」（红复用 danger、蓝复用 accent、灰复用 slate）。琥珀是主角，红与绿只在事件刚发生的几分钟里出现。</p>
+    </div>
+  </header>
+
+  <!-- ============ MOCK A ============ -->
+  <section class="sec" id="mock-a">
+    <span class="chip">Mock A · 谁在等我</span>
+    <h2>状态点 + 注意力药丸</h2>
+    <p class="ans">回答：不用逐个扫 tile，一眼知道哪个在等我。画的是你日常那间房：Agent 大位 + Diff / Run / Launch 右列 + 自由区的 worktree agent 和新闻。</p>
+
+    <div class="mockwrap"><div class="stage" style="height:640px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <span class="wname">Mosaic <i>▾</i></span>
+        <span class="sp"></span>
+        <span class="pill attn"><i class="dot d-wait"></i>2 在等你<span class="k">⌥Tab</span></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>月の光 — Debussy</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+
+      <div class="plate" style="left:36px; top:74px; width:600px; height:508px">
+        <div class="band">Mosaic <i>~/Developer/Mosaic</i></div>
+      </div>
+
+      <div class="tile" style="left:52px; top:116px; width:356px; height:448px">
+        <div class="thead"><i class="dot d-wait"></i><span class="tname">Agent · terminal</span><span class="tag wt">等输入</span><span class="badge">⌘1</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="cm">❯ claude</span>
+<span class="ac">✳</span> <span class="hi">给 TerminalNodeView 加状态环…</span>
+  ⎿ Edited <span class="hi">TerminalNodeView.swift</span>
+  ⎿ Edited <span class="hi">TerminalSessionStore.swift</span>
+
+<span class="ac">●</span> Bash(<span class="hi">git push origin feature/status-ring</span>)
+
+  <span class="wt">Allow? 已等待 4 分钟 [y/N] █</span></pre>
+      </div>
+
+      <div class="tile" style="left:422px; top:116px; width:200px; height:138px">
+        <div class="thead"><i class="dot d-idle"></i><span class="tname">Diff · enter</span><span class="badge">⌘2</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="cm">❯ Scripts/diff</span>
+ M TerminalNodeView.swift
+ M AppFeature.swift
+<span class="cm">Enter 刷新 · HEAD +214 −38</span></pre>
+      </div>
+
+      <div class="tile" style="left:422px; top:268px; width:200px; height:138px">
+        <div class="thead"><i class="dot d-err"></i><span class="tname">Run · Mosaic</span><span class="tag er">exit 65</span><span class="badge">⌘3</span></div>
+        <pre class="tbody"><span class="cm">❯ Scripts/run</span>
+▸ xcodebuild -scheme Mosaic
+<span class="er">✖ TerminalNodeView.swift:181</span>
+<span class="er">** BUILD FAILED **</span></pre>
+      </div>
+
+      <div class="tile" style="left:422px; top:420px; width:200px; height:144px">
+        <div class="thead"><i class="dot d-idle"></i><span class="tname">Launch · Mosaic</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="cm">❯ Scripts/launch</span>
+Mosaic Debug.app 已打开
+<span class="cm">Enter 重开 · 不触发重建</span></pre>
+      </div>
+
+      <div class="tile" style="left:664px; top:86px; width:356px; height:190px">
+        <div class="thead"><i class="dot d-ok"></i><span class="tname">Agent · pr/8 worktree</span><span class="tag ok">完成 · 2 分前</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="ac">✳</span> <span class="hi">PR #8 评审完成</span>
+  ⎿ <span class="ok">12 tests passed</span>
+  ⎿ 评审稿已写入 Review note
+  ⎿ 2 blockers → 黄色 sticky</pre>
+      </div>
+
+      <div class="tile" style="left:664px; top:292px; width:356px; height:290px">
+        <div class="thead"><svg class="ico dim" style="width:13px;height:13px"><use href="#i-web"/></svg><span class="tname">Hacker News</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="hi">1. Show HN: A terminal grid for agents</span>
+<span class="cm">   412 points · 208 comments</span>
+<span class="hi">2. SwiftTerm 3.0 released</span>
+<span class="cm">   187 points · 64 comments</span>
+<span class="hi">3. Ask HN: One screen or many?</span>
+<span class="cm">   96 points · 151 comments</span>
+<span class="hi">4. The lost art of spatial interfaces</span>
+<span class="cm">   354 points · 122 comments</span></pre>
+      </div>
+
+      <i class="callout" style="left:762px; top:33px">1</i>
+      <i class="callout" style="left:27px; top:120px">2</i>
+      <i class="callout" style="left:613px; top:260px">3</i>
+      <i class="callout" style="left:1011px; top:78px">4</i>
+    </div></div>
+
+    <ol class="notes">
+      <li><i class="n">1</i>注意力药丸进 chrome：数字 = 正在等你的 tile 数。点击或 <b>⌥Tab</b> 直接飞到下一个等你的 tile——常驻的「谁在等我」收件箱。</li>
+      <li><i class="n">2</i>状态点长在 tile chrome 上，任何 zoom 都可见。琥珀 = 在等输入（agent 要确认、提示符空闲）。信号源都是现成的：PTY 已知进程退出、SwiftTerm 有 bell、agent tile 还能经 MCP 自报语义状态。</li>
+      <li><i class="n">3</i>非零退出 = 红，退出码写进 tag。「Run 挂了」自己来找你，而不是等你想起去看它。</li>
+      <li><i class="n">4</i>完成 = 绿，数分钟后衰减回灰：状态只在「刚发生」时喊你，不堆成永久徽章墙。web / note 这类无进程 tile 没有状态点。</li>
+    </ol>
+  </section>
+
+  <!-- ============ MOCK B ============ -->
+  <section class="sec" id="mock-b">
+    <span class="chip">Mock B · 总览</span>
+    <h2>「上滑」的画布直译</h2>
+    <p class="ans">回答：tile 多到看不清时怎么选。相机 fit 整间房，远景不渲染内容、只渲染身份——同事的「上滑 → 点选」，发生在画布里。</p>
+
+    <div class="mockwrap"><div class="stage" style="height:620px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <span class="wname">Mosaic <i>▾</i></span>
+        <span class="pill" style="margin-left:4px">38%</span>
+        <span class="sp"></span>
+        <span class="pill attn"><i class="dot d-wait"></i>2 在等你<span class="k">⌥Tab</span></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>月の光 — Debussy</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+
+      <span class="hint" style="left:50%; top:54px; transform:translateX(-50%)">三指上滑 或 按住 <span class="k">⌥Space</span> — 总览整间房</span>
+
+      <div class="plate" style="left:36px; top:96px; width:470px; height:318px">
+        <div class="band">Mosaic <i>~/Developer/Mosaic</i></div>
+        <div class="card big pick" style="left:14px; top:38px; width:212px; height:118px">
+          <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+          <span class="ct">Agent · terminal</span>
+          <span class="cs">等输入 · 4 分钟</span>
+          <i class="dot d-wait"></i>
+        </div>
+        <div class="card big" style="left:240px; top:38px; width:212px; height:118px">
+          <span class="ci"><svg class="ico"><use href="#i-term"/></svg></span>
+          <span class="ct">Diff · enter</span>
+          <span class="cs">安静</span>
+          <i class="dot d-idle"></i>
+        </div>
+        <div class="card big" style="left:14px; top:170px; width:212px; height:118px">
+          <span class="ci"><svg class="ico"><use href="#i-term"/></svg></span>
+          <span class="ct">Run · Mosaic</span>
+          <span class="cs">exit 65 · BUILD FAILED</span>
+          <i class="dot d-err"></i>
+        </div>
+        <div class="card big" style="left:240px; top:170px; width:212px; height:118px">
+          <span class="ci"><svg class="ico"><use href="#i-term"/></svg></span>
+          <span class="ct">Launch · Mosaic</span>
+          <span class="cs">安静</span>
+          <i class="dot d-idle"></i>
+        </div>
+      </div>
+
+      <div class="plate grape" style="left:526px; top:96px; width:330px; height:318px">
+        <div class="band">pr/8 · new-item-sheet <i>worktree</i></div>
+        <div class="card" style="left:14px; top:38px; width:302px; height:78px">
+          <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+          <span class="ct">Agent · review</span>
+          <i class="dot d-ok"></i>
+        </div>
+        <div class="card" style="left:14px; top:126px; width:302px; height:78px">
+          <span class="ci"><svg class="ico"><use href="#i-files"/></svg></span>
+          <span class="ct">Files</span>
+        </div>
+        <div class="card" style="left:14px; top:214px; width:302px; height:78px">
+          <span class="ci"><svg class="ico"><use href="#i-git"/></svg></span>
+          <span class="ct">Git</span>
+          <i class="dot d-idle"></i>
+        </div>
+      </div>
+
+      <div class="card" style="left:880px; top:96px; width:140px; height:96px">
+        <span class="ci"><svg class="ico"><use href="#i-web"/></svg></span>
+        <span class="ct">Hacker News</span>
+        <span class="cs">自由 tile</span>
+      </div>
+      <div class="card" style="left:880px; top:208px; width:140px; height:96px">
+        <span class="ci"><svg class="ico"><use href="#i-web"/></svg></span>
+        <span class="ct">科技爱好者周刊</span>
+        <span class="cs">自由 tile</span>
+      </div>
+      <div class="card" style="left:880px; top:320px; width:140px; height:96px">
+        <span class="ci"><svg class="ico"><use href="#i-rain"/></svg></span>
+        <span class="ct">Digital Rain</span>
+      </div>
+
+      <div class="card glow" style="left:36px; top:452px; width:180px; height:92px">
+        <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+        <span class="ct">Agent · rebase</span>
+        <span class="cs">等输入 · 26 秒</span>
+        <i class="dot d-wait"></i>
+      </div>
+      <div class="card" style="left:232px; top:452px; width:180px; height:92px">
+        <span class="ci"><svg class="ico"><use href="#i-note"/></svg></span>
+        <span class="ct">发布 checklist</span>
+      </div>
+      <div class="card" style="left:428px; top:452px; width:180px; height:92px">
+        <span class="ci"><svg class="ico"><use href="#i-side"/></svg></span>
+        <span class="ct">窗口 · Figma</span>
+        <span class="cs">windowStream</span>
+      </div>
+
+      <svg class="ico" style="position:absolute; left:196px; top:186px; width:20px; height:20px; z-index:5"><use href="#i-cursor"/></svg>
+      <span class="hint" style="left:50%; bottom:16px; transform:translateX(-50%)">点击飞入 1:1 · <span class="k">Esc</span> 回到原视角</span>
+
+      <i class="callout" style="left:242px; top:88px">1</i>
+      <i class="callout" style="left:27px; top:444px">2</i>
+      <i class="callout" style="left:846px; top:88px">3</i>
+      <i class="callout" style="left:376px; top:582px">4</i>
+    </div></div>
+
+    <ol class="notes">
+      <li><i class="n">1</i>总览里 tile 不渲染内容，只渲染身份：图标 + 大标题 + 一行状态。正好绕开缩略图下限（zoom &lt; 0.36 内容全瞎，Open Issues T4）和多路 live 渲染的性能压力——远景本来就不该画真像素。</li>
+      <li><i class="n">2</i>等你的 tile 在总览里发光。「上滑」之后的动作从<b>找窗口</b>变成<b>看谁亮</b>。</li>
+      <li><i class="n">3</i>Workspace 的板和色带仍在：组织层没有被绕开，而是在总览里被一眼读取——你花在摆放上的心思在这层兑现。</li>
+      <li><i class="n">4</i>点击飞入 1:1，Esc 回到原视角。手势与键位是示意，落地前避开系统与现有绑定再定。</li>
+    </ol>
+  </section>
+
+  <!-- ============ MOCK C ============ -->
+  <section class="sec" id="mock-c">
+    <span class="chip">Mock C · 最近弹跳</span>
+    <h2>⌥Tab — 回「刚才那个」，不经过思考</h2>
+    <p class="ans">回答：你说的「切换前还需要思考一下」。⌘1–9 要先想数字；MRU 不用想——顺序就是你的最近注意力。</p>
+
+    <div class="mockwrap"><div class="stage" style="height:560px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <span class="wname">Mosaic <i>▾</i></span>
+        <span class="sp"></span>
+        <span class="pill attn"><i class="dot d-wait"></i>2 在等你<span class="k">⌥Tab</span></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>月の光 — Debussy</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+
+      <div class="plate ghost" style="left:36px; top:84px; width:600px; height:430px"><div class="band">Mosaic</div></div>
+      <div class="plate ghost grape" style="left:664px; top:84px; width:356px; height:280px"><div class="band">pr/8 · new-item-sheet</div></div>
+      <div class="dim"></div>
+
+      <div class="hud">
+        <div class="hrow">
+          <div class="hcard sel">
+            <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+            <span class="ct">Agent · terminal</span>
+            <span class="cs">Mosaic</span>
+            <i class="dot d-wait"></i>
+          </div>
+          <div class="hcard">
+            <span class="ci"><svg class="ico"><use href="#i-web"/></svg></span>
+            <span class="ct">Hacker News</span>
+            <span class="cs">自由 tile</span>
+          </div>
+          <div class="hcard">
+            <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+            <span class="ct">Agent · rebase</span>
+            <span class="cs">自由 tile</span>
+            <i class="dot d-wait"></i>
+          </div>
+          <div class="hcard">
+            <span class="ci"><svg class="ico"><use href="#i-term"/></svg></span>
+            <span class="ct">Run · Mosaic</span>
+            <span class="cs">Mosaic</span>
+            <i class="dot d-err"></i>
+          </div>
+          <div class="hcard">
+            <span class="ci"><svg class="ico"><use href="#i-term"/></svg></span>
+            <span class="ct">Diff · enter</span>
+            <span class="cs">Mosaic</span>
+            <i class="dot d-idle"></i>
+          </div>
+        </div>
+        <p class="hsel">Agent · terminal — <i>等输入 · Mosaic workspace</i></p>
+        <div class="hfoot">
+          <span><span class="k">⌥Tab</span>弹跳到上一个</span>
+          <span>按住 <span class="k">⌥</span> 连按 <span class="k">Tab</span> 继续选</span>
+          <span>松开 <span class="k">⌥</span> 飞入</span>
+        </div>
+      </div>
+
+      <i class="callout" style="left:216px; top:140px">1</i>
+      <i class="callout" style="left:576px; top:140px">2</i>
+      <i class="callout" style="left:512px; top:346px">3</i>
+    </div></div>
+
+    <ol class="notes">
+      <li><i class="n">1</i>顺序 = 最近 focus（MRU），不是空间位置。回「刚才那个」不需要想它在哪——这正是要消掉的那次思考。⌘1–9 继续服务刻意布置的工位（prReview 已在用 ⌘1/⌘2/⌘3），MRU 服务没布置过的日常。</li>
+      <li><i class="n">2</i>状态点跟进 HUD：还没切过去，就已经看到 rebase 那个 agent 在等你。</li>
+      <li><i class="n">3</i>按一下 = 在最近两个之间弹跳（agent ↔ 新闻、agent A ↔ agent B——80% 的切换是二元的）；按住 ⌥ 连按 Tab 才展开选择。与 ⌘Tab 的肌肉记忆同构。</li>
+    </ol>
+  </section>
+
+  <!-- ============ MOCK D ============ -->
+  <section class="sec" id="mock-d">
+    <span class="chip">Mock D · 跳转面板</span>
+    <h2>键盘形态的总览（排最后）</h2>
+    <p class="ans">回答：知道名字时，输入即达。tile、room、recipe 动作同一入口——Workflow Recipes 里已标 Later 的 command palette。</p>
+
+    <div class="mockwrap"><div class="stage" style="height:430px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <span class="wname">Mosaic <i>▾</i></span>
+        <span class="sp"></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>月の光 — Debussy</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+      <div class="dim"></div>
+
+      <div class="pal">
+        <div class="pin"><svg class="ico dim"><use href="#i-search"/></svg>ag<span class="caret"></span><span class="ph"> 跳转到 tile、room 或动作…</span></div>
+        <div class="prow sel">
+          <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+          <span><em>Ag</em>ent · rebase</span>
+          <span class="pmeta"><i class="dot d-wait"></i>等输入 · 26 秒<span class="k">↵</span></span>
+        </div>
+        <div class="prow">
+          <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+          <span><em>Ag</em>ent · terminal — Mosaic</span>
+          <span class="pmeta"><i class="dot d-wait"></i>等输入<span class="k">⌘1</span></span>
+        </div>
+        <div class="prow">
+          <span class="ci"><svg class="ico"><use href="#i-agent"/></svg></span>
+          <span><em>Ag</em>ent · pr/8 worktree</span>
+          <span class="pmeta"><i class="dot d-ok"></i>2 分前完成</span>
+        </div>
+        <div class="prow">
+          <span class="ci"><svg class="ico"><use href="#i-act"/></svg></span>
+          <span>动作：新建 Worktree 房间…</span>
+          <span class="pmeta">recipe</span>
+        </div>
+        <div class="pfoot"><span>↑↓ 选择</span><span>↵ 飞入</span><span>⌘↵ 全屏打开</span><span>esc 关闭</span></div>
+      </div>
+
+      <i class="callout" style="left:242px; top:96px">1</i>
+      <i class="callout" style="left:776px; top:148px">2</i>
+    </div></div>
+
+    <ol class="notes">
+      <li><i class="n">1</i>输入即筛，回车飞入。它是总览的键盘形态，也是 tile / room / recipe 的统一入口。</li>
+      <li><i class="n">2</i>结果行带状态点和已有的 ⌘digit——三层信息（名字、状态、快捷键）在一行里对齐。排在 A/B/C 之后：前三件解决的是「不知道名字、不想打字」的 90%。</li>
+    </ol>
+  </section>
+
+  <!-- ============ MOCK E ============ -->
+  <section class="sec" id="mock-e">
+    <span class="chip">Mock E · 常驻门厅</span>
+    <h2>不可删除的出发点</h2>
+    <p class="ans">回答：新用户从哪开始、老用户住在哪。它把「长住一间房」从习惯变成正式规则：一块永远在、不用命名、不用先做任何结构决定的地面；结构长出来之后，从这里圈选毕业成 Room。</p>
+
+    <p class="stlabel">状态一 · 第一次打开 — Quick Start</p>
+    <div class="mockwrap"><div class="stage" style="height:480px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <svg class="ico" style="color:#DEE5EE"><use href="#i-home"/></svg>
+        <span class="wname" style="margin-left:0">门厅</span>
+        <span class="sp"></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>未绑定配乐</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+
+      <p class="qhead" style="top:128px">拖进来，就开始了</p>
+      <p class="qsub" style="top:164px">文件夹 → 绑定目录的 workspace　·　网址 → 网页 tile　·　粘贴 → note</p>
+      <div class="qrow" style="top:204px">
+        <span class="qbtn"><svg class="ico"><use href="#i-term"/></svg>终端</span>
+        <span class="qbtn"><svg class="ico"><use href="#i-agent"/></svg>Agent</span>
+        <span class="qbtn"><svg class="ico"><use href="#i-note"/></svg>Note</span>
+        <span class="qbtn"><svg class="ico"><use href="#i-web"/></svg>网页</span>
+        <span class="qbtn"><svg class="ico"><use href="#i-git"/></svg>Worktree…</span>
+        <span class="qbtn"><svg class="ico"><use href="#i-act"/></svg>PR Review…<span class="k">⇧⌘R</span></span>
+      </div>
+      <p class="qlabel" style="top:278px">最近的房间</p>
+      <div class="rrow" style="top:300px">
+        <div class="rcard"><div class="rband"></div><div class="rname">Mosaic</div><div class="rmeta">昨天 · 6 tiles</div></div>
+        <div class="rcard"><div class="rband grape"></div><div class="rname">pr/8 · new-item-sheet</div><div class="rmeta">3 天前 · worktree</div></div>
+        <div class="rcard"><div class="rband slate"></div><div class="rname">Rain Check Tour</div><div class="rmeta">上周</div></div>
+      </div>
+
+      <i class="callout" style="left:158px; top:12px">1</i>
+      <i class="callout" style="left:218px; top:210px">2</i>
+      <i class="callout" style="left:244px; top:306px">3</i>
+    </div></div>
+
+    <p class="stlabel">状态二 · 三周之后 — 结构毕业</p>
+    <div class="mockwrap"><div class="stage" style="height:520px">
+      <div class="field"></div>
+      <div class="winbar">
+        <i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>
+        <svg class="ico dim" style="margin-left:8px"><use href="#i-side"/></svg>
+        <svg class="ico" style="color:#DEE5EE"><use href="#i-home"/></svg>
+        <span class="wname" style="margin-left:0">门厅</span>
+        <span class="sp"></span>
+        <span class="pill"><svg class="ico dim"><use href="#i-music"/></svg>月の光 — Debussy</span>
+        <svg class="ico dim"><use href="#i-search"/></svg>
+      </div>
+
+      <div class="marquee" style="left:82px; top:82px; width:420px; height:320px"></div>
+
+      <div class="tile" style="left:96px; top:96px; width:180px; height:160px">
+        <div class="thead"><svg class="ico dim" style="width:13px;height:13px"><use href="#i-note"/></svg><span class="tname">MusicKit 调研</span></div>
+        <pre class="tbody sans">SystemMusicPlayer 在 macOS 不可用
+playbackRate = 1 再 play()
+下一步：fade in / out</pre>
+      </div>
+      <div class="tile" style="left:292px; top:96px; width:194px; height:160px">
+        <div class="thead"><i class="dot d-run"></i><span class="tname">Agent · musickit</span></div>
+        <pre class="tbody"><span class="ac">✳</span> 正在写 crossfade spike…
+  ⎿ <span class="hi">MusicAppPlayback.swift</span>
+  ⎿ 47s</pre>
+      </div>
+      <div class="tile" style="left:96px; top:272px; width:194px; height:114px">
+        <div class="thead"><i class="dot d-idle"></i><span class="tname">试验 · fade</span></div>
+        <pre class="tbody"><span class="cm">❯ swift run FadeDemo</span>
+▸ 0.8s crossfade <span class="ok">✓</span></pre>
+      </div>
+      <div class="tile" style="left:306px; top:272px; width:180px; height:114px">
+        <div class="thead"><svg class="ico dim" style="width:13px;height:13px"><use href="#i-note"/></svg><span class="tname">歌单想法</span></div>
+        <pre class="tbody sans">雨天 → Debussy
+深夜 build → lo-fi</pre>
+      </div>
+
+      <div class="menu" style="left:508px; top:210px">
+        <div class="mrow sel">拆成新 Room…</div>
+        <div class="mrow">圈成 Workspace</div>
+        <div class="mrow">移入 Room<span class="mk">▸</span></div>
+        <div class="msep"></div>
+        <div class="mrow">对齐 tiles</div>
+      </div>
+
+      <div class="tile" style="left:700px; top:96px; width:320px; height:180px">
+        <div class="thead"><svg class="ico dim" style="width:13px;height:13px"><use href="#i-web"/></svg><span class="tname">Hacker News</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="hi">1. Show HN: A terminal grid for agents</span>
+<span class="cm">   412 points · 208 comments</span>
+<span class="hi">2. SwiftTerm 3.0 released</span>
+<span class="cm">   187 points · 64 comments</span>
+<span class="hi">3. The lost art of spatial interfaces</span>
+<span class="cm">   354 points · 122 comments</span></pre>
+      </div>
+      <div class="tile" style="left:700px; top:296px; width:320px; height:150px">
+        <div class="thead"><svg class="ico dim" style="width:13px;height:13px"><use href="#i-web"/></svg><span class="tname">科技爱好者周刊</span><span class="tbtns"><i></i><i></i><i></i></span></div>
+        <pre class="tbody"><span class="hi">#312 为什么终端又流行起来了</span>
+<span class="cm">   本周话题 · 工具与工作流</span>
+<span class="hi">#311 独立开发者的一年</span></pre>
+      </div>
+
+      <i class="callout" style="left:74px; top:74px">4</i>
+      <i class="callout" style="left:490px; top:214px">5</i>
+      <i class="callout" style="left:1012px; top:88px">6</i>
+    </div></div>
+
+    <ol class="notes">
+      <li><i class="n">1</i>门厅不可删除，固定在 sidebar 顶端；从任何房间一键回来（房名旁的小房子，键位待定）。app 醒来先到门厅还是回上次房间——开放问题。模型基础已有：free-tile-only room 已支持（M1）。</li>
+      <li><i class="n">2</i>空态就是 quick start：动作行是 ⌘N picker 的平铺，加三条拖放路径。零命名、零结构决定——新用户 30 秒进入工作，而不是先学会 Room 和 Workspace。</li>
+      <li><i class="n">3</i>最近的房间摆在门厅里，是画布上的卡片不是导航列表——回项目像回房间。</li>
+      <li><i class="n">4</i>长出来的簇圈选一次就能毕业。用了三周的门厅不是混乱，是还没被认领的结构——「结构后置」的正门，与 recipe 的「结构预生成」互为两条产房。</li>
+      <li><i class="n">5</i>「拆成新 Room…」默认高亮：最常走的路最短。「圈成 Workspace」留给不想搬家、只想圈地的场合。</li>
+      <li><i class="n">6</i>新闻、周刊这类不属于任何项目的住民就留在门厅——它们本来就不该被塞进项目结构。你现在「一间房打天下」里最合理的部分，在这个设计里原样保留。</li>
+    </ol>
+  </section>
+
+  <p class="foot">五张图与分析的对应：A =「谁在等我」，B = Mission Control 的画布直译，C = ⌘Tab 的直译，D = command palette，E = 门厅——把「长住一间房」变成正式规则，兼作新用户 quick start 与结构涌现的产地。E 还解开一个旧结：有了永久的门厅，其他 Room 才敢变得可删除、可归档（今天 Room 尚不能删，C8）——项目房变轻，连续性由门厅承担。落地顺序建议 A 先行（最小、最独特，B 的远景卡片正需要 A 的状态作内容），E 可与之并行小步。所有键位（⌥Tab、⌥Space）与文案均为示意，需避开系统及 app 现有绑定后再定；本页未改动任何代码。</p>
+</main>
