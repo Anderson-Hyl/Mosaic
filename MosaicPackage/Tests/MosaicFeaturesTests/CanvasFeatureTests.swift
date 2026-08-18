@@ -436,3 +436,78 @@ func selectionFrameUnionsSelectedTiles() {
   let frame = CanvasFeature.selectionFrame(nodes: [a, b], selection: [a.id, b.id])
   #expect(frame == CanvasRect(x: 0, y: 0, width: 250, height: 130))
 }
+
+@Test
+func nextZoomStopWalksTheChromeNotches() {
+  #expect(CanvasFeature.nextZoomStop(from: 1.12, direction: .inward) == 1.5)
+  #expect(CanvasFeature.nextZoomStop(from: 1.12, direction: .outward) == 1.0)
+  #expect(CanvasFeature.nextZoomStop(from: 1.0, direction: .inward) == 1.5)
+  #expect(CanvasFeature.nextZoomStop(from: 1.0, direction: .outward) == 0.75)
+  #expect(CanvasFeature.nextZoomStop(from: 2.0, direction: .inward) == 2.0)
+  #expect(CanvasFeature.nextZoomStop(from: 0.25, direction: .outward) == 0.25)
+  #expect(CanvasFeature.nextZoomStop(from: 0.18, direction: .inward) == 0.25)
+  #expect(CanvasFeature.nextZoomStop(from: 0.18, direction: .outward) == 0.18)
+}
+
+@Test
+func nodesFrameUnionsEveryTile() {
+  let a = CanvasNode(
+    kind: .note,
+    title: "A",
+    frame: CanvasRect(x: 0, y: 0, width: 100, height: 80)
+  )
+  let b = CanvasNode(
+    kind: .note,
+    title: "B",
+    frame: CanvasRect(x: 150, y: 50, width: 100, height: 80)
+  )
+  #expect(CanvasFeature.nodesFrame(nodes: [a, b]) == CanvasRect(x: 0, y: 0, width: 250, height: 130))
+  #expect(CanvasFeature.nodesFrame(nodes: [CanvasNode]()) == nil)
+}
+
+@Test
+func zoomSubjectPrefersSelectionThenActiveWorkspace() {
+  let node = CanvasNode(
+    kind: .note,
+    title: "A",
+    frame: CanvasRect(x: 10, y: 20, width: 100, height: 80)
+  )
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "Desk",
+    frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
+  )
+  #expect(
+    CanvasFeature.zoomSubject(
+      nodes: [node],
+      selection: [node.id],
+      workspaces: [region],
+      activeWorkspaceID: region.id
+    ) == node.frame
+  )
+  #expect(
+    CanvasFeature.zoomSubject(
+      nodes: [node],
+      selection: [],
+      workspaces: [region],
+      activeWorkspaceID: region.id
+    ) == region.frame
+  )
+  #expect(
+    CanvasFeature.zoomSubject(
+      nodes: [node],
+      selection: [],
+      workspaces: [region],
+      activeWorkspaceID: nil
+    ) == nil
+  )
+}
+
+@Test
+func viewportBySettingZoomRecentersOnSubject() {
+  let current = CanvasViewport(center: .zero, zoom: 1.12)
+  let subject = CanvasRect(x: 40, y: 10, width: 80, height: 60)
+  let next = CanvasFeature.viewportBySettingZoom(current: current, zoom: 1, subject: subject)
+  #expect(next.zoom == 1)
+  #expect(next.center == subject.center)
+}

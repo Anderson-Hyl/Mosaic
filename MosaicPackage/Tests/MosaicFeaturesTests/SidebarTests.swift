@@ -437,6 +437,20 @@ struct SidebarTests {
   }
 
   @Test
+  func sidebarPinPersistsInAppSettings() throws {
+    #expect(try AppSettingsStore.loadSidebarPinned() == false)
+    try AppSettingsStore.setSidebarPinned(true)
+    #expect(try AppSettingsStore.loadSidebarPinned() == true)
+    try AppSettingsStore.setSidebarPinned(false)
+    #expect(try AppSettingsStore.loadSidebarPinned() == false)
+  }
+
+  @Test
+  func emptyOutlineHasNoRows() {
+    #expect(SidebarViewController.outlineItems(for: []).isEmpty)
+  }
+
+  @Test
   func closeRoomConfirmationCopyNamesWhatIsRemoved() {
     #expect(
       RoomCloseViewController.detail(workspaceCount: 2, tileCount: 5)

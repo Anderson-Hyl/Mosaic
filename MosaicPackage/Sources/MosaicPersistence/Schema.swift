@@ -213,6 +213,15 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add sidebar pin to app settings v8") { db in
+      try #sql(
+        """
+        ALTER TABLE "appSettings" ADD COLUMN "isSidebarPinned" INTEGER NOT NULL ON CONFLICT REPLACE DEFAULT 0
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

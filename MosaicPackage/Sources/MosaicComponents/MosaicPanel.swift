@@ -38,12 +38,12 @@ public final class MosaicPanel: NSView {
 
   private func applyTheme() {
     withEffectiveAppearance {
-      if let layer {
-        layer.backgroundColor = theme.colors.panelBackground.cgColor
-        layer.cornerRadius = theme.cornerRadiusMedium
-        layer.borderWidth = 0
-        theme.paintShadow(theme.shadowMedium, on: layer)
-      }
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowSmall
+      )
     }
   }
 }

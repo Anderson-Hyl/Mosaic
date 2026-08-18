@@ -60,8 +60,11 @@ public final class MosaicRootViewController: NSViewController {
   /// because the fullscreen presentation lives in its own key window and the
   /// chord must keep working there.
   private var shortcutKeyMonitor: Any?
-  /// Session-only: pinned sidebar cannot collapse. Persistence is a follow-up.
   private var isSidebarPinned = false
+  private var isSidebarOverlayExpanded = false
+  private var overlayDismissMonitor: Any?
+  private var tileDeleteSheet: TileDeleteViewController?
+  private var lastFlashedRoomID: UUID?
   private var lockOverlays: [MosaicLockOverlay] = []
 
   /// How long the undo card stays up before dismissing itself.
@@ -112,6 +115,14 @@ public final class MosaicRootViewController: NSViewController {
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.canvasController?.roomName = self.store.roomName
+      self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?
+        .rgba
+      if self.lastFlashedRoomID != self.store.roomID {
+        self.lastFlashedRoomID = self.store.roomID
+        if !self.isSidebarPinned, !self.isSidebarOverlayExpanded {
+          self.canvasController?.flashRoomPill()
+        }
+      }
       self.canvasController?.moveDestinations = self.store.outline.compactMap { room in
         guard room.id != self.store.roomID else { return nil }
         return (room.id, room.name)
@@ -203,7 +214,7 @@ public final class MosaicRootViewController: NSViewController {
     return true
   }
 
-  /// ⌘± zoom about selection / active workspace, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
+  /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
   /// and ⌘U soundtrack picker. Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
@@ -214,9 +225,9 @@ public final class MosaicRootViewController: NSViewController {
     guard let chord = Self.canvasChromeChord(from: event) else { return false }
     switch chord {
     case .zoomIn:
-      performKeyboardZoom(factor: CanvasFeature.keyboardZoomFactor)
+      canvasController?.performSteppedZoom(direction: .inward)
     case .zoomOut:
-      performKeyboardZoom(factor: 1 / CanvasFeature.keyboardZoomFactor)
+      canvasController?.performSteppedZoom(direction: .outward)
     case .toggleMaximize:
       toggleMaximizeFromKeyboard()
     case .moveToOpenSpace:
@@ -254,24 +265,6 @@ public final class MosaicRootViewController: NSViewController {
       center: frame.center,
       zoom: CanvasFeature.fitZoom(for: frame, in: store.canvas.viewSize, fallback: start.zoom)
     ).clamped()
-    guard target != start else { return }
-    canvasController?.moveCamera(
-      to: target,
-      duration: CanvasFeature.keyboardZoomDuration
-    )
-  }
-
-  /// Glides the camera via `moveCamera` (same easing as scripted focus). The
-  /// store learns the final frame through `viewportSettled` when the glide ends.
-  private func performKeyboardZoom(factor: Double) {
-    guard !store.canvas.isPresentingMaximize, factor > 0, factor != 1 else { return }
-    // Live camera so repeated ⌘± during a glide stacks on what is on screen.
-    let start = canvasController?.cameraViewport ?? store.canvas.viewport
-    let target = CanvasFeature.viewportAfterKeyboardZoom(
-      current: start,
-      factor: factor,
-      subject: keyboardZoomSubject()
-    )
     guard target != start else { return }
     canvasController?.moveCamera(
       to: target,
@@ -322,23 +315,13 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
-  /// Union of selected tiles, else the active workspace region, else nil
-  /// (zoom about the current camera center).
   private func keyboardZoomSubject() -> CanvasRect? {
-    if let selection = CanvasFeature.selectionFrame(
+    CanvasFeature.zoomSubject(
       nodes: store.canvas.nodes,
-      selection: store.canvas.selection
-    ) {
-      return selection
-    }
-    if let workspaceID = store.activeWorkspaceID,
-      let region = store.canvas.workspaces.first(where: { $0.id == workspaceID }),
-      region.frame.width > 0,
-      region.frame.height > 0
-    {
-      return region.frame
-    }
-    return nil
+      selection: store.canvas.selection,
+      workspaces: store.canvas.workspaces,
+      activeWorkspaceID: store.activeWorkspaceID
+    )
   }
 
   /// Matches title-bar maximize: restore if already presenting; otherwise
@@ -405,11 +388,15 @@ public final class MosaicRootViewController: NSViewController {
 
   private func showLaunching(theme: MosaicTheme) {
     if let splitController {
+      removeOverlayDismissMonitor()
+      sidebarController?.view.removeFromSuperview()
+      sidebarController?.removeFromParent()
       splitController.view.removeFromSuperview()
       splitController.removeFromParent()
       self.splitController = nil
       canvasController = nil
       sidebarController = nil
+      isSidebarOverlayExpanded = false
     }
 
     if launchingView == nil {
@@ -472,10 +459,15 @@ public final class MosaicRootViewController: NSViewController {
       canvasController.apply(theme: theme)
       sidebarController?.apply(theme: theme)
       applySplitDivider(theme: theme)
+      applySidebarPinToSplit()
       return
     }
 
+    isSidebarPinned = (try? AppSettingsStore.loadSidebarPinned()) ?? false
+    isSidebarOverlayExpanded = false
+
     let sidebar = SidebarViewController(store: store, theme: theme)
+    addChild(sidebar)
     sidebar.liveShellWarning = { [weak self] id in
       guard let self, self.terminalSessions.isRunning(id) else { return nil }
       // TODO: localize once a String Catalog is in place.
@@ -491,6 +483,9 @@ public final class MosaicRootViewController: NSViewController {
       self.webSessions.close(id)
       self.filesSessions.close(id)
       self.noiseSessions.close(id)
+    }
+    sidebar.onConfirmDeleteTile = { [weak self] id, name, warning in
+      self?.presentTileDeleteSheet(id: id, name: name, warning: warning)
     }
     let canvas = CanvasWorkspaceViewController(
       store: store.scope(state: \.canvas, action: \.canvas),
@@ -606,23 +601,24 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
     }
+    canvas.onExpandSidebarOverlay = { [weak self] in
+      self?.setSidebarOverlayExpanded(true, animated: true)
+    }
+    canvas.onDismissSidebarOverlay = { [weak self] in
+      self?.setSidebarOverlayExpanded(false, animated: true)
+    }
     sidebar.onToggleSidebarPin = { [weak self] in
       self?.toggleSidebarPin()
     }
 
     let split = NSSplitViewController()
-    // A plain split item, not `sidebarWithViewController`: that one installs the
-    // system's translucent sidebar material, which shows through as a grey
-    // frame around our own panel. Owning the background is what lets the
-    // sidebar float on the canvas colour.
-    let sidebarItem = NSSplitViewItem(viewController: sidebar)
+    let column = SidebarColumnController()
+    let sidebarItem = NSSplitViewItem(viewController: column)
     sidebarItem.minimumThickness = 200
     sidebarItem.maximumThickness = 360
     sidebarItem.canCollapse = !isSidebarPinned
     sidebarItem.holdingPriority = .defaultLow
-    if isSidebarPinned {
-      sidebarItem.isCollapsed = false
-    }
+    sidebarItem.isCollapsed = !isSidebarPinned
     split.addSplitViewItem(sidebarItem)
     split.addSplitViewItem(NSSplitViewItem(viewController: canvas))
     split.splitView.dividerStyle = .thin
@@ -643,8 +639,15 @@ public final class MosaicRootViewController: NSViewController {
     splitController = split
     sidebarController = sidebar
     canvasController = canvas
+    if isSidebarPinned {
+      embedSidebarInColumn()
+    }
+    applySidebarPinToSplit()
     applySidebarPinToChrome()
     applySplitDivider(theme: theme)
+    DispatchQueue.main.async { [weak self] in
+      self?.applySidebarPinToSplit()
+    }
   }
 
   /// Presents sheets as child controllers covering the split, so they dim the
@@ -1123,6 +1126,7 @@ public final class MosaicRootViewController: NSViewController {
       prReviewEditor,
       wallpaperSheet,
       newItemSheet,
+      tileDeleteSheet,
     ]
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
@@ -1171,8 +1175,7 @@ public final class MosaicRootViewController: NSViewController {
   /// the responder chain. No-ops while pinned.
   @objc public func toggleMosaicSidebar(_ sender: Any?) {
     guard !isSidebarPinned else { return }
-    guard let item = splitController?.splitViewItems.first else { return }
-    item.animator().isCollapsed = !item.isCollapsed
+    setSidebarOverlayExpanded(!isSidebarOverlayExpanded, animated: true)
   }
 
   public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -1200,17 +1203,28 @@ public final class MosaicRootViewController: NSViewController {
   /// Pin / unpin the sidebar for this session. Pinned: column stays open and
   /// cannot collapse via button, gesture, or menu.
   @objc public func toggleSidebarPin(_ sender: Any? = nil) {
-    isSidebarPinned.toggle()
-    applySidebarPinToSplit()
+    if isSidebarPinned {
+      isSidebarPinned = false
+      try? AppSettingsStore.setSidebarPinned(false)
+      detachSidebarFromColumn()
+      applySidebarPinToSplit()
+      setSidebarOverlayExpanded(true, animated: false)
+    } else {
+      setSidebarOverlayExpanded(false, animated: false)
+      isSidebarPinned = true
+      try? AppSettingsStore.setSidebarPinned(true)
+      embedSidebarInColumn()
+      applySidebarPinToSplit()
+    }
     applySidebarPinToChrome()
   }
 
   @objc public func mosaicZoomIn(_ sender: Any?) {
-    performKeyboardZoom(factor: CanvasFeature.keyboardZoomFactor)
+    canvasController?.performSteppedZoom(direction: .inward)
   }
 
   @objc public func mosaicZoomOut(_ sender: Any?) {
-    performKeyboardZoom(factor: 1 / CanvasFeature.keyboardZoomFactor)
+    canvasController?.performSteppedZoom(direction: .outward)
   }
 
   @objc public func mosaicToggleMaximize(_ sender: Any?) {
@@ -1362,14 +1376,107 @@ public final class MosaicRootViewController: NSViewController {
     MosaicLockFlag.isLocked = false
   }
 
+  public override func viewDidAppear() {
+    super.viewDidAppear()
+    applySidebarPinToSplit()
+  }
+
   private func applySidebarPinToSplit() {
     guard let item = splitController?.splitViewItems.first else { return }
     if isSidebarPinned {
-      item.animator().isCollapsed = false
+      item.minimumThickness = 200
       item.canCollapse = false
+      item.isCollapsed = false
     } else {
+      item.minimumThickness = 0
       item.canCollapse = true
+      item.isCollapsed = true
+      item.viewController.view.isHidden = true
     }
+    if isSidebarPinned {
+      item.viewController.view.isHidden = false
+    }
+  }
+
+  private func embedSidebarInColumn() {
+    guard let column = splitController?.splitViewItems.first?.viewController,
+      let sidebar = sidebarController
+    else { return }
+    sidebar.chromePresentation = .column
+    sidebar.view.removeFromSuperview()
+    sidebar.view.translatesAutoresizingMaskIntoConstraints = false
+    column.view.addSubview(sidebar.view)
+    NSLayoutConstraint.activate([
+      sidebar.view.leadingAnchor.constraint(equalTo: column.view.leadingAnchor),
+      sidebar.view.trailingAnchor.constraint(equalTo: column.view.trailingAnchor),
+      sidebar.view.topAnchor.constraint(equalTo: column.view.topAnchor),
+      sidebar.view.bottomAnchor.constraint(equalTo: column.view.bottomAnchor),
+    ])
+  }
+
+  private func detachSidebarFromColumn() {
+    sidebarController?.view.removeFromSuperview()
+  }
+
+  private func setSidebarOverlayExpanded(_ expanded: Bool, animated: Bool) {
+    guard !isSidebarPinned, let sidebar = sidebarController else { return }
+    guard expanded != isSidebarOverlayExpanded else { return }
+    isSidebarOverlayExpanded = expanded
+    if expanded {
+      sidebar.chromePresentation = .overlay
+      canvasController?.attachSidebarOverlay(sidebar.view, animated: animated)
+      installOverlayDismissMonitor()
+    } else {
+      removeOverlayDismissMonitor()
+      canvasController?.detachSidebarOverlay(sidebar.view, animated: animated)
+    }
+  }
+
+  private func installOverlayDismissMonitor() {
+    removeOverlayDismissMonitor()
+    overlayDismissMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown]
+    ) { [weak self] event in
+      guard let self, self.isSidebarOverlayExpanded, let sidebar = self.sidebarController else {
+        return event
+      }
+      let point = sidebar.view.convert(event.locationInWindow, from: nil)
+      if !sidebar.view.bounds.contains(point), event.window === sidebar.view.window {
+        self.setSidebarOverlayExpanded(false, animated: true)
+      }
+      return event
+    }
+  }
+
+  private func removeOverlayDismissMonitor() {
+    if let overlayDismissMonitor {
+      NSEvent.removeMonitor(overlayDismissMonitor)
+      self.overlayDismissMonitor = nil
+    }
+  }
+
+  private func presentTileDeleteSheet(id: CanvasNodeID, name: String, warning: String) {
+    guard tileDeleteSheet == nil else { return }
+    let sheet = TileDeleteViewController(
+      theme: MosaicTheme(tint: store.tint),
+      tileName: name,
+      warning: warning,
+      onConfirm: { [weak self] in
+        guard let self else { return }
+        self.sidebarController?.deleteTile(id)
+        if let open = self.tileDeleteSheet {
+          self.dismiss(sheet: open)
+        }
+        self.tileDeleteSheet = nil
+      },
+      onCancel: { [weak self] in
+        guard let self, let open = self.tileDeleteSheet else { return }
+        self.dismiss(sheet: open)
+        self.tileDeleteSheet = nil
+      }
+    )
+    tileDeleteSheet = sheet
+    install(sheet: sheet)
   }
 
   private func applySidebarPinToChrome() {
@@ -1393,5 +1500,14 @@ public final class MosaicRootViewController: NSViewController {
       splitController.splitView.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
       splitController.view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
     }
+  }
+}
+
+@MainActor
+private final class SidebarColumnController: NSViewController {
+  override func loadView() {
+    let root = NSView(frame: .zero)
+    root.wantsLayer = true
+    view = root
   }
 }

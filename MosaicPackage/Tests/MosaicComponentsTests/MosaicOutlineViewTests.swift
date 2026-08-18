@@ -135,6 +135,49 @@ struct MosaicOutlineViewTests {
     )
   }
 
+  @Test func contentHeightMatchesVisibleRows() {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.layoutSubtreeIfNeeded()
+    #expect(abs(view.contentHeight - 88) < 0.5)
+    view.items = items(["First"])
+    view.layoutSubtreeIfNeeded()
+    #expect(abs(view.contentHeight - 58) < 0.5)
+  }
+
+  @Test func arrowsMoveSelectionAndReturnActivates() throws {
+    _ = NSApplication.shared
+    let view = MosaicOutlineView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
+    view.items = items(["First", "Second"])
+    view.layoutSubtreeIfNeeded()
+    var activated: [String] = []
+    view.onSelect = { activated.append($0) }
+
+    func key(_ code: UInt16) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown,
+        location: .zero,
+        modifierFlags: [],
+        timestamp: 0,
+        windowNumber: 0,
+        context: nil,
+        characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false,
+        keyCode: code
+      )!
+    }
+
+    view.performKeyDownForTesting(key(125))
+    #expect(view.selectedItemID == "room")
+    #expect(activated.isEmpty, "arrows only highlight")
+    view.performKeyDownForTesting(key(125))
+    #expect(view.selectedItemID == "First")
+    view.performKeyDownForTesting(key(36))
+    #expect(activated == ["First"])
+  }
+
   @Test func collapsingAGroupSurvivesAReload() throws {
     _ = NSApplication.shared
     let host = NSWindow(

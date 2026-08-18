@@ -392,12 +392,30 @@
       </div>
     </div>
 
-    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0">
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
       <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">7 · 完成</div>
       <div style="flex:1">
         <div style="font-size:14px;font-weight:600">Tile 检视：徽标、空态、度量、warning</div>
         <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">⌘ 徽标补齐 chrome tile；空态统一为图标 + 文案 + 可选胶囊；Files refresh 入标题簇；Rain/Drops inset 12；Web 导航 18 / 禁用 34 阶。雷暴钮走 warning（#EDD147 / #B8860B）。设计图是示意图，不替换内容。</div>
         <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">TileChrome · TileEmptyState · TileChromeTests · 13 × NodeView</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0;border-bottom:1px solid #1E242B">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">8 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">画布配置面板：zoom 行、读数归位、速查折叠、原位生长</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">pill 仍是 26pt zoom 读数。展开从原位向右下生长。− / % / + / Fit 与背景分段同一 track。tile 计数上移到标题，selected 留在 meta；Shortcuts 按需展开两列。空画布 Fit 禁用。⌘± 走同一档位；⌘0 仍是 fit subject（⌘1 是 tile 快捷键）。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">CanvasChromeView · CanvasFeature.zoomStops · CanvasChromeViewTests</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:20px;align-items:flex-start;padding:18px 0">
+      <div style="width:72px;flex:none;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#6FBF8A;padding-top:2px">9 · 完成</div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">侧边栏：房间 pill + 浮层、行 hover、pin 持久化、空态</div>
+        <div style="font-size:13px;line-height:1.6;color:#A2ABB8;margin-top:4px">未固定默认收成「当前房间」pill；点开盖在画布上的 248 浮层，点外 / Esc / ⌘\ 收起。固定成 split 列，pin 着 accent。列表行走填充 pill + 12/18 hover/pressed。空态与活 shell 删除走 Mosaic sheet。Pin 入 AppSettings。</div>
+        <div style="font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#818B99;margin-top:6px">SidebarViewController · MosaicOutlineView · CurrentRoomPill · AppSettings.isSidebarPinned</div>
       </div>
     </div>
 

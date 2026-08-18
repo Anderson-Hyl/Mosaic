@@ -143,10 +143,12 @@ public final class InfiniteCanvasNSView: NSView {
 
   /// View-level hooks for sibling chrome inside `CanvasWorkspaceNSView` —
   /// deliberately not part of `callbacks`, which belong to the feature layer.
-  /// A click on the canvas floor (outside every region) collapses the chrome
+  /// A click on the canvas (outside the chrome card) collapses the chrome
   /// card; scene updates keep the minimap in step, including mid-pan frames
-  /// the store never sees.
+  /// the store never sees. Esc asks `onEscapeChrome` first — true means the
+  /// chrome consumed it.
   public var onCanvasFloorClick: (() -> Void)?
+  public var onEscapeChrome: (() -> Bool)?
   public var onSceneUpdated: ((CanvasSceneSnapshot) -> Void)?
 
   /// A ⌘-drag in flight: the sketch of a new workspace.
@@ -923,6 +925,7 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Input
 
   public override func mouseDown(with event: NSEvent) {
+    onCanvasFloorClick?()
     if event.modifierFlags.contains(.control) {
       // macOS convention: control-click is the context-menu gesture.
       presentContextMenu(for: event)
@@ -1016,10 +1019,6 @@ public final class InfiniteCanvasNSView: NSView {
     // way — activation is a mousedown effect, the drag stays free.
     let bodyRegion = hitTestRegionBody(at: worldPoint)
     callbacks.regionSelected(bodyRegion?.id)
-    if bodyRegion == nil {
-      // The canvas floor proper: the chrome card gives the space back.
-      onCanvasFloorClick?()
-    }
     beginPan(at: viewPoint)
   }
 
@@ -2073,6 +2072,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func rightMouseDown(with event: NSEvent) {
+    onCanvasFloorClick?()
     presentContextMenu(for: event)
   }
 
@@ -2130,6 +2130,7 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
     if event.keyCode == 53 {  // esc
+      if onEscapeChrome?() == true { return }
       // Innermost out: first the editing session, then the presentation. A
       // second press with nothing focused is what leaves fullscreen.
       if snapshot.focusedNodeID != nil {

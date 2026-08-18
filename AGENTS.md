@@ -64,6 +64,8 @@ state, NodeView metrics), also read:
 16. `Design/Mosaic Design Audit.dc.html` (living step board)
 17. `Design/Redesign/Mosaic Tile 检视（离线版）.html`
 18. `Design/Redesign/Mosaic Tile 设计图（离线版）.html`
+19. `Design/Redesign/Canvas Chrome 提案（离线版）.html` (canvas configuration card)
+20. `Design/Redesign/Sidebar 设计（离线版）.html` (sidebar modes, rows, menus)
 
 Do not invent a second palette. Expand `MosaicTheme` and walk surfaces onto
 it. Do not reintroduce 10pt type or radius 5 / 8 / 12 / 13. Tile design

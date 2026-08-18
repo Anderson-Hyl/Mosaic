@@ -39,6 +39,8 @@ surface onto it.
 | `Design/Redesign/uploads/` | 2026-08-17 screenshots of the pre-redesign app |
 | `Design/Redesign/Mosaic Tile 检视（离线版）.html` | 2026-08-18 tile audit: 13 NodeViews, selection / badge / empty-state / metrics |
 | `Design/Redesign/Mosaic Tile 设计图（离线版）.html` | Target-state mock per tile. Schematic copy — apply principles, do not paste content |
+| `Design/Redesign/Canvas Chrome 提案（离线版）.html` | Step 8: zoom pill → Canvas panel (zoom row, readings, shortcuts, grow) |
+| `Design/Redesign/Sidebar 设计（离线版）.html` | Step 9: sidebar modes, rows, menus, overlay |
 | `Design/Mosaic Design Audit.dc.html` | Repo-owned tracker: citations re-checked on `ui-design`, step status |
 | `Design/Audit/` | Screenshots used by the tracker page |
 
@@ -87,9 +89,12 @@ Same alphas in dark and light. Accent *colour* still goes through
 | 5 | **Done** | `MosaicTextField` 33 → 28; toast / sheet / pills share radius, hairline, shadow S/M/L |
 | 6 | **Done** | One `MosaicGlyphButton` (18 / 22 / 28); hover from `alphaHover` |
 | 7 | **Done** | Tile audit: ⌘ badges, empty states, chrome metrics, warning token |
+| 8 | **Done** | Canvas chrome panel: zoom row, readings, shortcuts disclosure, grow |
+| 9 | **Done** | Sidebar: room pill + overlay, row hover, pin persist, empty state |
 
 One class of token per step. The six-step token walk is complete. Step 7
-walks the 13 NodeViews onto that grammar.
+walked the 13 NodeViews onto that grammar. Step 8 is the canvas
+configuration card from `Design/Redesign/Canvas Chrome 提案（离线版）.html`.
 
 ---
 
@@ -228,6 +233,48 @@ NodeView. Image static cache is still unbounded (engineering note).
 Tests: `TileChromeTests`, `warningHexMatchesTheTileAuditSteps`,
 `WebNodePlaceholderTests.emptyTileOffersAnAddress`.
 
+### Step 8 · Canvas configuration panel
+
+The collapsed pill stays the glanceable zoom reading (26pt, icon + mono %).
+The plate itself grows down-right (~120ms; instant under Reduce Motion).
+Expanded card:
+
+- Title row: `Canvas` + `N tiles` (11 mono). Empty canvas omits the count.
+- Zoom track (same well as the background segmented control): `−` / `%` / `+` / `Fit`.
+  Click `%` = 100%. `−` / `+` step 25 / 50 / 75 / 100 / 150 / 200. Fit frames
+  every tile. Fit is disabled (34% ink) when the canvas is empty.
+- Background segmented control unchanged.
+- Meta: `N selected` (tertiary when 0). Empty canvas shows `0 tiles` instead.
+- `Shortcuts ›` discloses a two-column cheatsheet. Default collapsed.
+
+Esc or a click on the canvas collapses the card. ⌘± uses the same stops as
+`−` / `+`. ⌘0 stays fit-subject (selection, else active workspace) — ⌘1 is
+already a tile camera shortcut, so it is not remapped. Clicking `%` is 100%.
+
+`MosaicPanel` now paints the floating-chrome family (large + S + hairline).
+
+Tests: `CanvasChromeViewTests`, `nextZoomStopWalksTheChromeNotches`,
+`nodesFrameUnionsEveryTile`, `panelUsesFloatingChromeTokens`.
+
+### Step 9 · Sidebar
+
+Three modes from `Design/Redesign/Sidebar 设计（离线版）.html`:
+
+- **Pinned** — split column (200–360, autosave). Pin glyph is accent-filled.
+  ⌘\\ is disabled (menu: Sidebar Pinned).
+- **Unpinned overlay** — 248pt card over the canvas, shadow one step up.
+  Click outside / Esc / ⌘\\ collapses. Selecting a row does not.
+- **Unpinned collapsed (default)** — current-room pill (tint dot + name)
+  beside the zoom pill. Click or ⌘\\ grows the overlay.
+
+Also: list rows use a filled accent pill (not the canvas 2px grammar);
+hover 12% / pressed 18%; context-menu anchor = wash + 1.5px stroke;
+empty state; live-shell delete uses a Mosaic sheet; pin persists in
+`AppSettings`. ↑↓ skip info rows; ←→ expand/collapse; Return opens.
+
+Tests: `sidebarPinPersistsInAppSettings`, `emptyOutlineHasNoRows`,
+`arrowsMoveSelectionAndReturnActivates`.
+
 ---
 
 ## How to look at what shipped
@@ -235,7 +282,7 @@ Tests: `TileChromeTests`, `warningHexMatchesTheTileAuditSteps`,
 ```sh
 # Contract tests for steps 1–3 and 7
 swift test --package-path MosaicPackage \
-  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests|glyphButton|TileChromeTests'
+  --filter 'MosaicThemeScaleTests|MosaicPaletteTests|MosaicSelectionChromeTests|SelectionBorderTests|attributedDiffUsesSuccess|MosaicButtonTests|MosaicSheetTests|MosaicFloatingChromeTests|glyphButton|TileChromeTests|CanvasChromeViewTests|nextZoomStop|nodesFrameUnions|zoomSubjectPrefers|viewportBySettingZoom'
 
 # App
 xcodegen generate
@@ -314,9 +361,33 @@ Visual smoke (step 7):
 
 ---
 
+Visual smoke (step 8):
+
+24. Click the zoom pill — it grows in place into a Canvas card. The title
+    row sits where the pill was. Esc or a click on the canvas collapses it.
+25. `−` / `+` land on 25 / 50 / 75 / 100 / 150 / 200. Click the percentage
+    to return to 100%. Fit frames every tile; it is quiet and inert on an
+    empty canvas.
+26. Tile count rides next to the title. Selected sits on the meta row and
+    fades at 0. Shortcuts stay closed until asked.
+
+---
+
+Visual smoke (step 9):
+
+27. Launch unpinned: left chrome is a room pill + zoom pill, no split column.
+    Click the room pill — overlay grows over the canvas. Click the canvas or
+    press Esc — it collapses. Selecting a workspace inside does not.
+28. Pin the sidebar — it becomes a column and the canvas yields. Pin glyph
+    is accent. Unpin — it stays as an overlay until the next outside click.
+29. Hover a row: 12% wash. Right-click: wash + thin stroke while the menu
+    is open. Selected row is a solid accent pill with light ink.
+
+---
+
 ## Suggested next session
 
-1. Confirm the step-7 smoke items (19–23) against `/Applications/Mosaic Debug.app`.
+1. Confirm the step-9 smoke items (27–29) against a Debug build.
 2. Extract `TileChromeBar` so title + badge + button cluster stop being
    copied across 13 NodeViews. That is the audit's remaining root-cause fix.
 3. Image static cache has no cap (`ImageNodeView`) — engineering, not design.

@@ -60,6 +60,7 @@ public final class MosaicOutlineView: NSView {
         expandGroups()
         restoreSelection()
       }
+      invalidateIntrinsicContentSize()
     }
   }
 
@@ -74,6 +75,22 @@ public final class MosaicOutlineView: NSView {
   public var onSelect: ((String) -> Void)?
   /// Right-click on a row (or on empty space, where `id` is nil).
   public var onContextMenu: ((_ id: String?, _ event: NSEvent) -> Void)?
+  /// Row the open context menu is anchored on — wash + stroke while the menu lives.
+  public var contextAnchoredItemID: String? {
+    didSet {
+      guard contextAnchoredItemID != oldValue else { return }
+      outlineView.enumerateAvailableRowViews { rowView, _ in
+        (rowView as? MosaicOutlineTableRowView)?.isContextAnchored = false
+      }
+      guard let contextAnchoredItemID else { return }
+      let row = outlineView.row(forItem: contextAnchoredItemID)
+      guard row >= 0,
+        let rowView = outlineView.rowView(atRow: row, makeIfNecessary: false)
+          as? MosaicOutlineTableRowView
+      else { return }
+      rowView.isContextAnchored = true
+    }
+  }
 
   public static let groupIconLeading: CGFloat = 12
   public static let leafIconLeading: CGFloat = 4
@@ -114,6 +131,7 @@ public final class MosaicOutlineView: NSView {
     outlineView.autoresizesOutlineColumn = false
     outlineView.dataSource = self
     outlineView.delegate = self
+    outlineView.owner = self
     outlineView.onContextMenu = { [weak self] row, event in
       guard let self else { return }
       let id = row.flatMap { self.outlineView.item(atRow: $0) as? String }
@@ -137,6 +155,21 @@ public final class MosaicOutlineView: NSView {
     ])
 
     applyTheme()
+  }
+
+  public func performKeyDownForTesting(_ event: NSEvent) {
+    outlineView.keyDown(with: event)
+  }
+
+  public override var intrinsicContentSize: NSSize {
+    NSSize(width: NSView.noIntrinsicMetric, height: contentHeight)
+  }
+
+  public var contentHeight: CGFloat {
+    let rows = CGFloat(outlineView.numberOfRows)
+    guard rows > 0 else { return 0 }
+    return rows * outlineView.rowHeight
+      + max(0, rows - 1) * outlineView.intercellSpacing.height
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -197,8 +230,17 @@ public final class MosaicOutlineView: NSView {
     outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
   }
 
-  private func item(for id: String) -> MosaicOutlineItem? {
+  fileprivate func item(for id: String) -> MosaicOutlineItem? {
     flatCache[id]
+  }
+
+  fileprivate func highlightWithoutActivating(_ id: String) {
+    selectedItemID = id
+  }
+
+  fileprivate func noteKeyboardActivate(_ id: String) {
+    selectedItemID = id
+    onSelect?(id)
   }
 
   private func liveItem(matching id: String) -> Any? {
@@ -265,14 +307,21 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
 
   public func outlineViewItemDidExpand(_ notification: Notification) {
     recordExpansion()
+    invalidateIntrinsicContentSize()
   }
 
   public func outlineViewItemDidCollapse(_ notification: Notification) {
     recordExpansion()
+    invalidateIntrinsicContentSize()
   }
 
   public func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-    MosaicOutlineTableRowView(theme: theme)
+    let id = item as? String
+    let kind = id.flatMap(self.item(for:))?.kind ?? .leaf
+    let row = MosaicOutlineTableRowView(theme: theme)
+    row.allowsInteraction = kind != .info
+    row.isContextAnchored = id == contextAnchoredItemID
+    return row
   }
 
   /// Leaves and groups navigate (a room header opens the room, including
@@ -301,6 +350,7 @@ extension MosaicOutlineView: NSOutlineViewDelegate {
 @MainActor
 private final class SidebarOutlineView: NSOutlineView {
   var onContextMenu: ((Int?, NSEvent) -> Void)?
+  weak var owner: MosaicOutlineView?
 
   override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
     var frame = super.frameOfCell(atColumn: column, row: row)
@@ -328,12 +378,103 @@ private final class SidebarOutlineView: NSOutlineView {
   }
 
   override var acceptsFirstResponder: Bool { true }
+
+  override func keyDown(with event: NSEvent) {
+    switch event.keyCode {
+    case 125:
+      moveSelectableSelection(by: 1)
+    case 126:
+      moveSelectableSelection(by: -1)
+    case 123:
+      collapseOrSelectParent()
+    case 124:
+      expandCurrentGroup()
+    case 36, 76:
+      activateCurrentRow()
+    default:
+      super.keyDown(with: event)
+    }
+  }
+
+  private func isSelectable(_ item: Any) -> Bool {
+    guard let owner, let id = item as? String, let model = owner.item(for: id) else {
+      return false
+    }
+    switch model.kind {
+    case .leaf, .group: return true
+    case .info: return false
+    }
+  }
+
+  private func moveSelectableSelection(by delta: Int) {
+    let start = selectedRow >= 0 ? selectedRow : (delta > 0 ? -1 : numberOfRows)
+    var row = start + delta
+    while row >= 0, row < numberOfRows {
+      if let item = item(atRow: row), isSelectable(item), let id = item as? String {
+        owner?.highlightWithoutActivating(id)
+        scrollRowToVisible(row)
+        return
+      }
+      row += delta
+    }
+  }
+
+  private func collapseOrSelectParent() {
+    guard selectedRow >= 0, let item = item(atRow: selectedRow) else { return }
+    if isExpandable(item), isItemExpanded(item) {
+      animator().collapseItem(item)
+      return
+    }
+    let parent = parent(forItem: item)
+    guard let parent else { return }
+    let row = self.row(forItem: parent)
+    guard row >= 0 else { return }
+    if let id = parent as? String {
+      owner?.highlightWithoutActivating(id)
+    }
+    scrollRowToVisible(row)
+  }
+
+  private func expandCurrentGroup() {
+    guard selectedRow >= 0, let item = item(atRow: selectedRow) else { return }
+    guard isExpandable(item), !isItemExpanded(item) else { return }
+    animator().expandItem(item)
+  }
+
+  private func activateCurrentRow() {
+    guard selectedRow >= 0, let id = item(atRow: selectedRow) as? String else { return }
+    owner?.noteKeyboardActivate(id)
+  }
 }
 
-/// Draws the selection pill; `NSTableRowView` otherwise paints a system colour.
+/// List rows use a filled pill, not the canvas 2px-border grammar.
 @MainActor
 private final class MosaicOutlineTableRowView: NSTableRowView {
   private let theme: MosaicTheme
+  var allowsInteraction = true
+  var isContextAnchored = false {
+    didSet {
+      guard isContextAnchored != oldValue else { return }
+      needsDisplay = true
+      refreshCell()
+    }
+  }
+
+  private(set) var isHovered = false {
+    didSet {
+      guard isHovered != oldValue else { return }
+      needsDisplay = true
+      refreshCell()
+    }
+  }
+
+  private var isPressed = false {
+    didSet {
+      guard isPressed != oldValue else { return }
+      needsDisplay = true
+      refreshCell()
+    }
+  }
 
   init(theme: MosaicTheme) {
     self.theme = theme
@@ -345,8 +486,58 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard allowsInteraction else { return }
+    isHovered = true
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    isPressed = false
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if allowsInteraction { isPressed = true }
+    super.mouseDown(with: event)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    isPressed = false
+    super.mouseUp(with: event)
+  }
+
+  override func drawBackground(in dirtyRect: NSRect) {
+    super.drawBackground(in: dirtyRect)
+    guard !isSelected, allowsInteraction else { return }
+    if isPressed {
+      fillPill(theme.colors.pressedFill, stroke: nil)
+    } else if isHovered || isContextAnchored {
+      fillPill(
+        theme.colors.hoverFill,
+        stroke: isContextAnchored ? theme.colors.accent : nil
+      )
+    }
+  }
+
   override func drawSelection(in dirtyRect: NSRect) {
     guard selectionHighlightStyle != .none else { return }
+    fillPill(theme.colors.accent, stroke: nil)
+  }
+
+  private func fillPill(_ fill: NSColor, stroke: NSColor?) {
     let inset = bounds.insetBy(dx: 6, dy: 2)
     let path = NSBezierPath(
       roundedRect: inset,
@@ -354,13 +545,18 @@ private final class MosaicOutlineTableRowView: NSTableRowView {
       yRadius: theme.cornerRadiusSmall
     )
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      let chrome = theme.selectionChrome(isSelected: true)
-      theme.selectionFill(plate: .clear, washAlpha: chrome.washAlpha).setFill()
+      fill.setFill()
       path.fill()
-      theme.colors.accent.setStroke()
-      path.lineWidth = chrome.borderWidth
-      path.stroke()
+      if let stroke {
+        stroke.setStroke()
+        path.lineWidth = 1.5
+        path.stroke()
+      }
     }
+  }
+
+  private func refreshCell() {
+    (view(atColumn: 0) as? MosaicOutlineRowView)?.refreshInteraction()
   }
 }
 
@@ -491,30 +687,45 @@ private final class MosaicOutlineRowView: NSTableCellView {
     return convert(disclosureSlot.frame, to: outline)
   }
 
+  func refreshInteraction() {
+    applyColors(theme: theme)
+  }
+
   private func applyColors(theme: MosaicTheme) {
-    let selected = backgroundStyle == .emphasized
-      || (superview as? NSTableRowView)?.isSelected == true
+    let row = superview as? MosaicOutlineTableRowView
+    let selected = backgroundStyle == .emphasized || row?.isSelected == true
+    let engaged = row?.isHovered == true || row?.isContextAnchored == true
+    let selectedInk = MosaicPalette.color(MosaicPalette.slate50)
     let normal: NSColor =
       switch kind {
       case .group: theme.colors.tertiaryText
       case .leaf: theme.colors.text
       case .info: theme.colors.grayText
       }
-    let content = selected ? theme.colors.text : normal
+    let content: NSColor
+    if selected {
+      content = selectedInk
+    } else if engaged, kind != .info {
+      content = theme.colors.text
+    } else {
+      content = normal
+    }
     titleLabel.textColor = content
     let iconColor: NSColor
-    if let tint {
+    if selected {
+      iconColor = selectedInk
+    } else if let tint {
       iconColor = NSColor(
-        srgbRed: tint.red,
-        green: tint.green,
-        blue: tint.blue,
-        alpha: tint.alpha
+        srgbRed: CGFloat(tint.red),
+        green: CGFloat(tint.green),
+        blue: CGFloat(tint.blue),
+        alpha: CGFloat(tint.alpha)
       )
     } else {
-      iconColor = selected ? theme.colors.text : theme.colors.grayText
+      iconColor = theme.colors.grayText
     }
     iconView.contentTintColor = iconColor
-    badgeLabel.textColor = selected ? theme.colors.text : theme.colors.tertiaryText
+    badgeLabel.textColor = selected ? selectedInk : theme.colors.tertiaryText
   }
 
   override var backgroundStyle: NSView.BackgroundStyle {

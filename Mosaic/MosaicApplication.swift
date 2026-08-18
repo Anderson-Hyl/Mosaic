@@ -101,9 +101,9 @@ enum MosaicApplication {
     let toggleSidebar = NSMenuItem(
       title: "Toggle Sidebar",
       action: #selector(MosaicRootViewController.toggleMosaicSidebar(_:)),
-      keyEquivalent: "s"
+      keyEquivalent: "\\"
     )
-    toggleSidebar.keyEquivalentModifierMask = [.control, .command]
+    toggleSidebar.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(toggleSidebar)
     viewMenu.addItem(.separator())
     let zoomIn = NSMenuItem(

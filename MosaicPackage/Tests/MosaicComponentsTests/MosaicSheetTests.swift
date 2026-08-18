@@ -217,6 +217,16 @@ struct MosaicFloatingChromeTests {
     #expect(abs(gearGlyph.frame.midX - closeGlyph.frame.midX) < 0.01)
   }
 
+  @Test func panelUsesFloatingChromeTokens() {
+    let panel = MosaicPanel(frame: .zero)
+    panel.theme = .standard
+    let theme = MosaicTheme.standard
+    #expect(panel.layer?.cornerRadius == theme.cornerRadiusLarge)
+    #expect(panel.layer?.borderWidth == 1)
+    #expect(panel.layer?.shadowOpacity == theme.shadowSmall.opacity)
+    #expect(panel.layer?.shadowRadius == theme.shadowSmall.radius)
+  }
+
   @Test func toastUsesMediumChrome() {
     let toast = MosaicToastView(message: "Copied")
     let theme = MosaicTheme.standard

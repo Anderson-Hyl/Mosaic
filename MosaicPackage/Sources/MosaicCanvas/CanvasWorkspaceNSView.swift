@@ -21,6 +21,8 @@ public final class CanvasWorkspaceNSView: NSView {
     chrome: .floating,
     toolTip: "Show or hide the sidebar"
   )
+  /// Unpinned-and-collapsed chrome: the current room, where the overlay grows.
+  let roomPill = CurrentRoomPill(frame: .zero)
 
   public var onRoomSettings: (() -> Void)? {
     didSet { roomButton.onActivate = onRoomSettings }
@@ -41,23 +43,31 @@ public final class CanvasWorkspaceNSView: NSView {
   /// When true the canvas sidebar control cannot collapse the column (pin is
   /// active). Glyph and enablement update so the pin state is visible.
   public var isSidebarPinned: Bool = false {
-    didSet {
-      guard isSidebarPinned != oldValue else { return }
-      sidebarButton.isEnabled = !isSidebarPinned
-      sidebarButton.setSystemImage(
-        isSidebarPinned ? "pin.fill" : "sidebar.leading",
-        accessibilityLabel: isSidebarPinned ? "Sidebar pinned" : "Toggle Sidebar",
-        toolTip: isSidebarPinned
-          ? "Sidebar is pinned — unpin from the sidebar header"
-          : "Show or hide the sidebar"
-      )
-    }
+    didSet { refreshSidebarChrome() }
   }
+
+  /// Unpinned overlay is open over the canvas.
+  public var isSidebarOverlayExpanded: Bool = false {
+    didSet { refreshSidebarChrome() }
+  }
+
+  public var onExpandSidebarOverlay: (() -> Void)? {
+    didSet { roomPill.onActivate = onExpandSidebarOverlay }
+  }
+
+  public var onDismissSidebarOverlay: (() -> Void)?
 
   /// Shown on the room button. Pushed down from the app layer — the canvas
   /// only knows tiles and regions, not which room it is.
   public var roomName: String? {
-    didSet { roomButton.title = roomName ?? "Room" }
+    didSet {
+      roomButton.title = roomName ?? "Room"
+      roomPill.title = roomName ?? "Room"
+    }
+  }
+
+  public var roomTint: MosaicRGBA? {
+    didSet { roomPill.tint = roomTint }
   }
 
   public var theme: MosaicTheme = .standard {
@@ -124,12 +134,27 @@ public final class CanvasWorkspaceNSView: NSView {
     roomButton.translatesAutoresizingMaskIntoConstraints = false
     soundtrackTransport.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
+    roomPill.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
     addSubview(chromeView)
     addSubview(minimapView)
     addSubview(roomButton)
     addSubview(soundtrackTransport)
     addSubview(sidebarButton)
+    addSubview(roomPill)
+
+    chromeAfterSidebar = chromeView.leadingAnchor.constraint(
+      equalTo: sidebarButton.trailingAnchor,
+      constant: 8
+    )
+    chromeAfterRoomPill = chromeView.leadingAnchor.constraint(
+      equalTo: roomPill.trailingAnchor,
+      constant: 8
+    )
+    chromeAgainstLeading = chromeView.leadingAnchor.constraint(
+      equalTo: leadingAnchor,
+      constant: 12
+    )
 
     NSLayoutConstraint.activate([
       canvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -140,7 +165,9 @@ public final class CanvasWorkspaceNSView: NSView {
       sidebarButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       sidebarButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      chromeView.leadingAnchor.constraint(equalTo: sidebarButton.trailingAnchor, constant: 8),
+      roomPill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      roomPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -158,9 +185,21 @@ public final class CanvasWorkspaceNSView: NSView {
       minimapView.heightAnchor.constraint(equalToConstant: 132),
     ])
 
-    // The canvas floor click gives the chrome's space back to the canvas.
     canvasView.onCanvasFloorClick = { [weak self] in
       self?.chromeView.setExpanded(false)
+      self?.onDismissSidebarOverlay?()
+    }
+    canvasView.onEscapeChrome = { [weak self] in
+      guard let self else { return false }
+      if self.chromeView.isExpanded {
+        self.chromeView.setExpanded(false)
+        return true
+      }
+      if self.isSidebarOverlayExpanded {
+        self.onDismissSidebarOverlay?()
+        return true
+      }
+      return false
     }
     // Mid-gesture frames (pans, zooms) never reach the store; the minimap
     // follows the canvas directly.
@@ -178,11 +217,190 @@ public final class CanvasWorkspaceNSView: NSView {
     }
 
     applyTheme()
+    refreshSidebarChrome()
+  }
+
+  private var chromeAfterSidebar: NSLayoutConstraint?
+  private var chromeAfterRoomPill: NSLayoutConstraint?
+  private var chromeAgainstLeading: NSLayoutConstraint?
+  private var overlayConstraints: [NSLayoutConstraint] = []
+  private var isAnimatingOverlay = false
+  private let overlayExpansionDuration: TimeInterval = 0.12
+  private var pendingGrownConstraints: [NSLayoutConstraint] = []
+  private var pendingSettledConstraints: [NSLayoutConstraint] = []
+  private var pendingOverlayCompletion: (() -> Void)?
+  private weak var animatingOverlay: NSView?
+
+  private func refreshSidebarChrome() {
+    sidebarButton.isHidden = true
+    chromeAfterSidebar?.isActive = false
+    if isSidebarPinned {
+      roomPill.isHidden = true
+      chromeAfterRoomPill?.isActive = false
+      chromeAgainstLeading?.isActive = true
+      return
+    }
+    roomPill.isHidden = false
+    chromeAfterRoomPill?.isActive = true
+    chromeAgainstLeading?.isActive = false
+    if !isAnimatingOverlay {
+      roomPill.alphaValue = isSidebarOverlayExpanded ? 0 : 1
+    }
+  }
+
+  public func attachSidebarOverlay(_ overlay: NSView, animated: Bool) {
+    overlay.translatesAutoresizingMaskIntoConstraints = false
+    overlay.wantsLayer = true
+    if overlay.superview !== self {
+      addSubview(overlay)
+    }
+    NSLayoutConstraint.deactivate(overlayConstraints)
+    overlay.isHidden = false
+    isAnimatingOverlay = true
+    isSidebarOverlayExpanded = true
+
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let shouldAnimate = animated && !reduceMotion && window != nil
+    if shouldAnimate {
+      growOverlay(overlay, expanding: true)
+    } else {
+      overlayConstraints = settledOverlayConstraints(for: overlay)
+      NSLayoutConstraint.activate(overlayConstraints)
+      overlay.alphaValue = 1
+      roomPill.alphaValue = 0
+      layoutSubtreeIfNeeded()
+    }
+  }
+
+  public func detachSidebarOverlay(_ overlay: NSView, animated: Bool) {
+    let finish = { [weak self] in
+      overlay.removeFromSuperview()
+      overlay.alphaValue = 1
+      overlay.clipsToBounds = false
+      self?.isAnimatingOverlay = false
+      self?.isSidebarOverlayExpanded = false
+      self?.roomPill.alphaValue = 1
+    }
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if animated, !reduceMotion, overlay.superview === self, window != nil {
+      growOverlay(overlay, expanding: false, completion: finish)
+    } else {
+      finish()
+    }
+  }
+
+  private func settledOverlayConstraints(for overlay: NSView) -> [NSLayoutConstraint] {
+    [
+      overlay.leadingAnchor.constraint(equalTo: roomPill.leadingAnchor),
+      overlay.topAnchor.constraint(equalTo: roomPill.topAnchor),
+      overlay.widthAnchor.constraint(equalToConstant: 248),
+      overlay.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
+    ]
+  }
+
+  private func pillOverlayConstraints(for overlay: NSView) -> [NSLayoutConstraint] {
+    let size = roomPill.fittingSize
+    let width = size.width > 1 ? size.width : roomPill.bounds.width
+    let height = size.height > 1 ? size.height : 26
+    return [
+      overlay.leadingAnchor.constraint(equalTo: roomPill.leadingAnchor),
+      overlay.topAnchor.constraint(equalTo: roomPill.topAnchor),
+      overlay.widthAnchor.constraint(equalToConstant: width),
+      overlay.heightAnchor.constraint(equalToConstant: height),
+    ]
+  }
+
+  private func growOverlay(
+    _ overlay: NSView,
+    expanding: Bool,
+    completion: (() -> Void)? = nil
+  ) {
+    isAnimatingOverlay = true
+    roomPill.isHidden = false
+    overlay.clipsToBounds = true
+
+    let pill = pillOverlayConstraints(for: overlay)
+    let targetHeight: CGFloat
+    if expanding {
+      NSLayoutConstraint.deactivate(overlayConstraints)
+      let measure = settledOverlayConstraints(for: overlay)
+      NSLayoutConstraint.activate(measure)
+      layoutSubtreeIfNeeded()
+      targetHeight = measuredOverlayHeight(overlay)
+      NSLayoutConstraint.deactivate(measure)
+      overlayConstraints = pill
+      NSLayoutConstraint.activate(pill)
+      overlay.alphaValue = 0
+      roomPill.alphaValue = 1
+      layoutSubtreeIfNeeded()
+    } else {
+      targetHeight = overlay.bounds.height
+    }
+    let grown = [
+      overlay.leadingAnchor.constraint(equalTo: roomPill.leadingAnchor),
+      overlay.topAnchor.constraint(equalTo: roomPill.topAnchor),
+      overlay.widthAnchor.constraint(equalToConstant: 248),
+      overlay.heightAnchor.constraint(equalToConstant: targetHeight),
+    ]
+
+    let next = expanding ? grown : pill
+    pendingGrownConstraints = next
+    pendingSettledConstraints = expanding ? settledOverlayConstraints(for: overlay) : []
+    pendingOverlayCompletion = completion
+    animatingOverlay = overlay
+    NSAnimationContext.runAnimationGroup(
+      { context in
+        context.duration = overlayExpansionDuration
+        context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        context.allowsImplicitAnimation = true
+        NSLayoutConstraint.deactivate(overlayConstraints)
+        overlayConstraints = next
+        NSLayoutConstraint.activate(next)
+        overlay.alphaValue = expanding ? 1 : 0
+        roomPill.alphaValue = expanding ? 0 : 1
+        layoutSubtreeIfNeeded()
+      },
+      completionHandler: { [weak self] in
+        self?.finishOverlayGrowth(expanding: expanding)
+      }
+    )
+  }
+
+  private func finishOverlayGrowth(expanding: Bool) {
+    let overlay = animatingOverlay
+    overlay?.clipsToBounds = false
+    isAnimatingOverlay = false
+    if expanding {
+      NSLayoutConstraint.deactivate(pendingGrownConstraints)
+      overlayConstraints = pendingSettledConstraints
+      NSLayoutConstraint.activate(pendingSettledConstraints)
+      overlay?.alphaValue = 1
+      roomPill.alphaValue = 0
+      layoutSubtreeIfNeeded()
+    }
+    let done = pendingOverlayCompletion
+    pendingOverlayCompletion = nil
+    pendingGrownConstraints = []
+    pendingSettledConstraints = []
+    animatingOverlay = nil
+    done?()
+  }
+
+  private func measuredOverlayHeight(_ overlay: NSView) -> CGFloat {
+    let maxHeight = max(26, bounds.height - 16)
+    let fitted = overlay.fittingSize.height
+    if fitted > 1 { return min(maxHeight, fitted) }
+    return min(maxHeight, 180)
+  }
+
+  public func flashRoomPill() {
+    roomPill.flash()
   }
 
   private func applyTheme() {
     canvasView.theme = theme
     chromeView.apply(theme: theme)
+    roomPill.apply(theme: theme)
     roomButton.apply(theme: theme)
     soundtrackTransport.apply(theme: theme)
     sidebarButton.apply(theme: theme)
@@ -202,12 +420,18 @@ public final class CanvasWorkspaceNSView: NSView {
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
     canvasView.apply(snapshot: snapshot, forceViewport: forceViewport)
     isPresentingMaximize = snapshot.isPresentingMaximize
-    // The floating canvas chrome has no place over a fullscreen workspace —
-    // and the fullscreen return thumbnail lives where the minimap does.
+    if snapshot.isPresentingMaximize {
+      onDismissSidebarOverlay?()
+    }
     chromeView.isHidden = snapshot.isPresentingMaximize
     minimapView.isHidden = snapshot.isPresentingMaximize
     roomButton.isHidden = snapshot.isPresentingMaximize
-    sidebarButton.isHidden = snapshot.isPresentingMaximize
+    sidebarButton.isHidden = true
+    if snapshot.isPresentingMaximize {
+      roomPill.isHidden = true
+    } else {
+      refreshSidebarChrome()
+    }
     renderSoundtrackTransport()
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
@@ -230,6 +454,147 @@ public final class CanvasWorkspaceNSView: NSView {
       theme: theme
     )
   }
+}
+
+/// Collapsed unpinned sidebar: tint dot + room name, same plate as the zoom pill.
+@MainActor
+final class CurrentRoomPill: NSView {
+  var onActivate: (() -> Void)?
+  var title: String = "Room" {
+    didSet { titleLabel.stringValue = title }
+  }
+
+  var tint: MosaicRGBA? {
+    didSet { refresh() }
+  }
+
+  private let dot = NSView(frame: .zero)
+  private let titleLabel = NSTextField(labelWithString: "Room")
+  private var theme = MosaicTheme.standard
+  private var isHovered = false
+  private var isPressed = false
+  private var flashWork: DispatchWorkItem?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    dot.wantsLayer = true
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(dot)
+
+    titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(titleLabel)
+
+    NSLayoutConstraint.activate([
+      dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+      dot.widthAnchor.constraint(equalToConstant: 6),
+      dot.heightAnchor.constraint(equalToConstant: 6),
+
+      titleLabel.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 6),
+      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
+
+      heightAnchor.constraint(equalToConstant: 26),
+    ])
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Current room")
+    toolTip = "Show rooms"
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    titleLabel.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
+    refresh()
+  }
+
+  func flash() {
+    flashWork?.cancel()
+    isHovered = true
+    refresh()
+    let work = DispatchWorkItem { [weak self] in
+      self?.isHovered = false
+      self?.refresh()
+    }
+    flashWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+  }
+
+  private func refresh() {
+    withEffectiveAppearance {
+      theme.paintFloatingChrome(
+        on: layer,
+        plate: theme.colors.panelBackground,
+        cornerRadius: theme.cornerRadiusLarge,
+        shadow: theme.shadowSmall
+      )
+      let fill = tint.map {
+        NSColor(
+          srgbRed: CGFloat($0.red),
+          green: CGFloat($0.green),
+          blue: CGFloat($0.blue),
+          alpha: 1
+        )
+      } ?? theme.colors.accent
+      dot.layer?.backgroundColor = fill.cgColor
+      dot.layer?.cornerRadius = 3
+    }
+    titleLabel.textColor = isHovered || isPressed ? theme.colors.text : theme.colors.grayText
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refresh()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    refresh()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    isPressed = true
+    refresh()
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    refresh()
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      onActivate?()
+    }
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Top-right room pill: the room's name and the way to its settings sheet.
