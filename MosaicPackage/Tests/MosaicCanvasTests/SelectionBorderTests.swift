@@ -81,6 +81,26 @@ struct SelectionBorderTests {
     #expect(host.focusHaloLayer == nil)
   }
 
+  @Test func textTilePlateUsesTheSameRadiusAsTheHalo() {
+    let text = CanvasNode(
+      kind: .text,
+      title: "Text",
+      frame: CanvasRect(x: 0, y: 0, width: 180, height: 38),
+      content: "Like the wind!"
+    )
+    let view = TextNodeView(node: text, tier: .live, theme: .standard)
+    #expect(view.layer?.cornerRadius == MosaicTheme.standard.cornerRadiusMedium)
+
+    let factory = DefaultCanvasNodeContentFactory()
+    let host = CanvasNodeHostView(node: text, tier: .live, contentFactory: factory)
+    host.frame = NSRect(x: 0, y: 0, width: 180, height: 38)
+    host.update(node: text, tier: .live, isSelected: true, zoom: 1)
+    #expect(
+      host.focusHaloLayer?.cornerRadius
+        == MosaicTheme.standard.cornerRadiusMedium + MosaicSelectionChrome.haloSpread
+    )
+  }
+
   @Test func placeholderSelectionShowsTheAccent() {
     let placeholder = CanvasNode(
       kind: .web,

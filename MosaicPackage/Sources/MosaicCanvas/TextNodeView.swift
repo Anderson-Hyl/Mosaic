@@ -27,7 +27,7 @@ final class TextNodeView: NSView {
     self.theme = theme
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = theme.cornerRadiusSmall
+    layer?.cornerRadius = theme.cornerRadiusMedium
     layer?.masksToBounds = true
 
     bodyLabel.font = .systemFont(ofSize: TextTileMetrics.fontSize, weight: .medium)
