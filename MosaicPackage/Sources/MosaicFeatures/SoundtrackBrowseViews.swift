@@ -11,6 +11,9 @@ protocol SoundtrackArtworkHost: AnyObject {
 @MainActor
 final class SoundtrackPosterView: NSView {
   var onPlay: (() -> Void)?
+  var playBadgeFill = SoundtrackPosterView.neutralPlayFill {
+    didSet { refreshOverlay() }
+  }
   var cornerRadius: CGFloat = 4 {
     didSet { layer?.cornerRadius = cornerRadius }
   }
@@ -108,6 +111,22 @@ final class SoundtrackPosterView: NSView {
     layer?.borderColor = selected ? accent.cgColor : nil
   }
 
+  func setSkeleton(_ skeleton: Bool, fill: NSColor) {
+    if skeleton {
+      showsPlaceholder = false
+      artworkView.image = nil
+      withEffectiveAppearance {
+        layer?.backgroundColor = fill.cgColor
+      }
+      isHovered = false
+      refreshOverlay()
+    } else {
+      withEffectiveAppearance {
+        layer?.backgroundColor = nil
+      }
+    }
+  }
+
   private func refreshPlaceholderSymbol() {
     guard showsPlaceholder else { return }
     let side = min(bounds.width, bounds.height)
@@ -151,7 +170,7 @@ final class SoundtrackPosterView: NSView {
     return path
   }
 
-  private static let badgeFill = NSColor(
+  static let neutralPlayFill = NSColor(
     srgbRed: 71 / 255,
     green: 71 / 255,
     blue: 70 / 255,
@@ -162,7 +181,7 @@ final class SoundtrackPosterView: NSView {
     dimView.isHidden = true
     playBadge.isHidden = !isHovered
     withEffectiveAppearance {
-      playBadge.layer?.backgroundColor = Self.badgeFill.cgColor
+      playBadge.layer?.backgroundColor = playBadgeFill.cgColor
       playBadge.layer?.borderWidth = 0
       playShape.fillColor = NSColor.white.cgColor
     }
@@ -208,6 +227,9 @@ final class SoundtrackPosterView: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   var hoverPlayFrameForTesting: NSRect { playBadge.frame }
+  var hoverPlayFillForTesting: NSColor? {
+    playBadge.layer?.backgroundColor.map { NSColor(cgColor: $0) ?? playBadgeFill }
+  }
   var hoverPlayHasOutlineForTesting: Bool { (playBadge.layer?.borderWidth ?? 0) > 0.01 }
   var hoverPlayCentroidForTesting: CGPoint {
     CGPoint(x: playBadge.bounds.midX, y: playBadge.bounds.midY)
@@ -225,8 +247,11 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   private let artworkPoster = SoundtrackPosterView(frame: .zero)
   private let titleField = NSTextField(labelWithString: "")
   private let artistField = NSTextField(labelWithString: "")
+  private let skeletonTitleBar = NSView(frame: .zero)
+  private let skeletonArtistBar = NSView(frame: .zero)
   private var isPressed = false
   private var isHovered = false
+  private var isSkeleton = false
 
   var pickID: String?
   var artworkURL: URL?
@@ -252,6 +277,13 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
     artistField.font = .systemFont(ofSize: 11, weight: .regular)
     artistField.translatesAutoresizingMaskIntoConstraints = false
 
+    for bar in [skeletonTitleBar, skeletonArtistBar] {
+      bar.wantsLayer = true
+      bar.isHidden = true
+      bar.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(bar)
+    }
+
     addSubview(artworkPoster)
     addSubview(titleField)
     addSubview(artistField)
@@ -269,6 +301,16 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
       artistField.trailingAnchor.constraint(equalTo: trailingAnchor),
       artistField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1),
       artistField.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+
+      skeletonTitleBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+      skeletonTitleBar.topAnchor.constraint(equalTo: artworkPoster.bottomAnchor, constant: 8),
+      skeletonTitleBar.heightAnchor.constraint(equalToConstant: 7),
+      skeletonTitleBar.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.72),
+
+      skeletonArtistBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+      skeletonArtistBar.topAnchor.constraint(equalTo: skeletonTitleBar.bottomAnchor, constant: 5),
+      skeletonArtistBar.heightAnchor.constraint(equalToConstant: 6),
+      skeletonArtistBar.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5),
     ])
 
     addTrackingArea(
@@ -287,15 +329,41 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   }
 
   func apply(pick: SoundtrackPick, theme: MosaicTheme, selected: Bool) {
+    isSkeleton = false
     pickID = pick.id
     titleField.stringValue = pick.title
     titleField.textColor = theme.colors.text
+    titleField.isHidden = false
     artistField.stringValue = pick.artistName
     artistField.textColor = theme.colors.grayText
     artistField.isHidden = pick.artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    skeletonTitleBar.isHidden = true
+    skeletonArtistBar.isHidden = true
+    setAccessibilityElement(true)
     setAccessibilityLabel(pick.displayName)
+    artworkPoster.setSkeleton(false, fill: .clear)
     artworkPoster.setArtwork(nil, placeholderTint: theme.colors.grayText)
     artworkPoster.setSelected(selected, accent: theme.colors.accent)
+  }
+
+  func applySkeleton(theme: MosaicTheme) {
+    isSkeleton = true
+    pickID = nil
+    artworkURL = nil
+    titleField.isHidden = true
+    artistField.isHidden = true
+    skeletonTitleBar.isHidden = false
+    skeletonArtistBar.isHidden = false
+    setAccessibilityElement(false)
+    let fill = theme.colors.controlTrack
+    artworkPoster.setSkeleton(true, fill: fill)
+    artworkPoster.setSelected(false, accent: theme.colors.accent)
+    withEffectiveAppearance {
+      skeletonTitleBar.layer?.backgroundColor = fill.cgColor
+      skeletonTitleBar.layer?.cornerRadius = 3
+      skeletonArtistBar.layer?.backgroundColor = fill.cgColor
+      skeletonArtistBar.layer?.cornerRadius = 3
+    }
   }
 
   func setArtwork(_ image: NSImage?) {
@@ -313,6 +381,7 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   }
 
   override func mouseEntered(with event: NSEvent) {
+    guard !isSkeleton else { return }
     isHovered = true
     MosaicHoverLift.apply(to: self, lifted: !isPressed)
   }
@@ -324,11 +393,13 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   }
 
   override func mouseDown(with event: NSEvent) {
+    guard !isSkeleton else { return }
     isPressed = true
     MosaicHoverLift.apply(to: self, lifted: false)
   }
 
   override func mouseUp(with event: NSEvent) {
+    guard !isSkeleton else { return }
     let wasPressed = isPressed
     isPressed = false
     MosaicHoverLift.apply(to: self, lifted: isHovered)
@@ -351,6 +422,7 @@ final class SoundtrackCoverGridView: NSView {
   static let targetCover: CGFloat = 148
 
   private(set) var cards: [SoundtrackCoverCard] = []
+  private(set) var isShowingSkeletons = false
   var selectedID: String? {
     didSet { refreshSelection() }
   }
@@ -384,14 +456,8 @@ final class SoundtrackCoverGridView: NSView {
   }
 
   func apply(picks: [SoundtrackPick]) {
-    while cards.count > picks.count {
-      cards.removeLast().removeFromSuperview()
-    }
-    while cards.count < picks.count {
-      let card = SoundtrackCoverCard(frame: .zero)
-      addSubview(card)
-      cards.append(card)
-    }
+    isShowingSkeletons = false
+    resizeCards(to: picks.count)
     for (index, pick) in picks.enumerated() {
       let card = cards[index]
       card.apply(pick: pick, theme: theme, selected: pick.id == selectedID)
@@ -400,6 +466,30 @@ final class SoundtrackCoverGridView: NSView {
     }
     refreshContentHeight(forWidth: bounds.width)
     needsLayout = true
+  }
+
+  func showSkeletons(count: Int) {
+    isShowingSkeletons = true
+    selectedID = nil
+    resizeCards(to: max(count, SoundtrackCoverGridView.minColumns))
+    for card in cards {
+      card.onSelect = nil
+      card.onPlay = nil
+      card.applySkeleton(theme: theme)
+    }
+    refreshContentHeight(forWidth: bounds.width)
+    needsLayout = true
+  }
+
+  private func resizeCards(to count: Int) {
+    while cards.count > count {
+      cards.removeLast().removeFromSuperview()
+    }
+    while cards.count < count {
+      let card = SoundtrackCoverCard(frame: .zero)
+      addSubview(card)
+      cards.append(card)
+    }
   }
 
   func visibleHosts(matching url: URL) -> [SoundtrackArtworkHost] {

@@ -51,6 +51,8 @@ Useful filters:
 
 ```sh
 swift test --package-path MosaicPackage --filter MusicCatalogClientTests
+swift test --package-path MosaicPackage --filter SoundtrackPickerTests
+swift test --package-path MosaicPackage --filter MosaicSegmentedControlTests
 swift test --package-path MosaicPackage --filter setSoundtrack
 swift test --package-path MosaicPackage --filter soundtrackSetPersists
 ```
@@ -68,7 +70,7 @@ swift test --package-path MosaicPackage --filter soundtrackSetPersists
 | Play path | MusicKit queue in-process. Do not activate Music.app. Do not AX-click Play. `SystemMusicPlayer` is unavailable on macOS. |
 | Persistence | `RoomSoundtrack` + `appSettings.soundtrackRaw` (v7). `rooms.soundtrackRaw` dropped. `kind`: `song` / `album` / `playlist`. |
 | Runtime session | App-wide. Room switch does not change the song. Chrome / lock / quit pauses. A row pick or cover play binds and starts play. |
-| Settings chrome | Dedicated Soundtrack sheet from the chrome pill, tinted Apple Music pink (`MosaicBrand.appleMusicTint` `#EA4359`). `MosaicSegmentedControl`: Albums, Songs, Mix. A spinning indicator sits in the grid while a page or search loads. Cover grid starts at 3 columns and adds columns when the sheet is maximized. Hover play is a `#474746` circle with a centered white triangle on the cover’s bottom-right and binds immediately. Clicking the dimmed area outside any Mosaic sheet dismisses it. Playlists segment removed. |
+| Settings chrome | Dedicated Soundtrack sheet from the chrome pill. Controls use the app accent (`MosaicBrand.tint`). Brand red (`MosaicBrand.appleMusicTint` `#EA4359`) is only the header note and the hero play badge — do not `replacingTint` the whole sheet. Full width is only for bands (now-playing bar, cover grid, footer). Compact hero is a 480pt card (art 72); maximized is a 60pt full-width bar (art 40, Clear on the right rail). Toolbar is Finder-style: segments hug left (≤160pt each), search is a fixed 380pt field on the right. Maximized content/footer inset is 28. Loading uses skeleton covers plus a centered pill, not a bare spinner. Cover hover play is a `#474746` circle with a centered white triangle. Clicking the dimmed area outside any Mosaic sheet dismisses it. Playlists segment removed. |
 | Canvas poster | Viewport-locked, z = −1.5, hidden when maximized. |
 | Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. ⌘U / View ▸ Soundtrack… opens the picker. |
 | MCP | `mosaic_list_soundtracks`, `mosaic_set_soundtrack` (`catalog_id` + `kind`). Overview / `read_canvas` report the binding at the top level. |
@@ -91,6 +93,7 @@ Soundtrack picker authorized
   → RecentlyAddedFeed.decode (lossy JSON, not MusicLibraryRequest)
   → SoundtrackBrowseSession (per segment, in the picker sheet)
   → cover grid (3 columns, more when maximized)
+  → maximized: now-playing bar + Finder toolbar (segments hug, search 380 right)
   → scroll near end → browse(section, next)
   → click a cover or its title → catalog.resolvePick → bind + play
   → hover play (ringed, bottom-right) → resolve + bind + play
@@ -122,7 +125,7 @@ MosaicComponents/MosaicSheet.swift           optional maximize (soundtrack picke
 MosaicFeatures/MusicAppPlayback.swift        ApplicationMusicPlayer queue + play
 MosaicFeatures/MusicCatalogClient.swift      browse / search / resolve / RecentlyAddedFeed
 MosaicFeatures/SoundtrackPosterLoader.swift  blur poster + thumb cache
-MosaicFeatures/SoundtrackPickerViewController.swift  AM tint, maximize, cover click = bind
+MosaicFeatures/SoundtrackPickerViewController.swift  header brand red, accent controls, maximize toolbar
 MosaicFeatures/SoundtrackBrowseViews.swift   cover grid + ringed hover play
 MosaicFeatures/AppFeature.swift              soundtrackSet / soundtrackPickerTapped
 MosaicFeatures/Agent/MosaicAgentServer.swift mosaic_list_soundtracks / mosaic_set_soundtrack

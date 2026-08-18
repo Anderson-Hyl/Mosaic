@@ -40,11 +40,15 @@ When working on **room soundtrack**, MusicKit, or a canvas song poster,
 also read:
 
 11. `Documentation/Mosaic · Handoff · Room Soundtrack.md`
+    and `Design/Redesign/Soundtrack Picker 提案（离线版）.html` when
+    changing the picker sheet.
 
 Do not add a music tile kind. Soundtrack is an app property. Playback
 is in-process `ApplicationMusicPlayer` (set the queue, `play()`, then
 `playbackRate = 1` if it returns paused). Do not bring Music.app
 forward. `SystemMusicPlayer` is still unavailable on macOS.
+Brand red marks the header note and the hero play badge only — picker
+controls stay on the app accent.
 
 When working on **user-bound surfaces** (web URL / window bind at create,
 `createBoundSurface`, or one-shot `mosaic_create_tile`), also read:

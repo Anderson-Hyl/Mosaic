@@ -31,9 +31,17 @@ public final class MosaicSegmentedControl: NSControl {
 
   public var onSelectionChange: ((Int) -> Void)?
 
+  public var maxSegmentWidth: CGFloat = 160 {
+    didSet {
+      guard maxSegmentWidth != oldValue else { return }
+      rebuildSegments()
+    }
+  }
+
   private var segmentButtons: [SegmentButton] = []
   private let trackView = NSView(frame: .zero)
   private var heightConstraint: NSLayoutConstraint?
+  private var trackWidthConstraint: NSLayoutConstraint?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -54,19 +62,28 @@ public final class MosaicSegmentedControl: NSControl {
 
     let height = heightAnchor.constraint(equalToConstant: theme.controlHeight)
     heightConstraint = height
+    let trackWidth = trackView.widthAnchor.constraint(equalToConstant: preferredTrackWidth)
+    trackWidth.priority = .defaultLow
+    trackWidthConstraint = trackWidth
+    setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
     NSLayoutConstraint.activate([
       trackView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      trackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      trackView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
       trackView.topAnchor.constraint(equalTo: topAnchor),
       trackView.bottomAnchor.constraint(equalTo: bottomAnchor),
       height,
+      trackWidth,
     ])
     applyTheme()
   }
 
   public override var intrinsicContentSize: NSSize {
-    NSSize(width: NSView.noIntrinsicMetric, height: theme.controlHeight)
+    NSSize(width: preferredTrackWidth, height: theme.controlHeight)
+  }
+
+  private var preferredTrackWidth: CGFloat {
+    theme.spacingXS + CGFloat(max(items.count, 1)) * maxSegmentWidth
   }
 
   public override var isEnabled: Bool {
@@ -92,6 +109,7 @@ public final class MosaicSegmentedControl: NSControl {
       return button
     }
 
+    refreshTrackWidth()
     guard let first = segmentButtons.first else { return }
 
     for (index, button) in segmentButtons.enumerated() {
@@ -102,6 +120,7 @@ public final class MosaicSegmentedControl: NSControl {
           constant: -theme.spacingXS / 2
         ),
       ]
+      constraints.append(button.widthAnchor.constraint(lessThanOrEqualToConstant: maxSegmentWidth))
       if index == 0 {
         constraints.append(
           button.leadingAnchor.constraint(
@@ -126,6 +145,7 @@ public final class MosaicSegmentedControl: NSControl {
       NSLayoutConstraint.activate(constraints)
     }
 
+    refreshTrackWidth()
     refreshSegmentAppearance()
   }
 
@@ -156,7 +176,12 @@ public final class MosaicSegmentedControl: NSControl {
       trackView.layer?.borderWidth = 0
     }
     segmentButtons.forEach { $0.theme = theme }
+    refreshTrackWidth()
     refreshSegmentAppearance()
+  }
+
+  private func refreshTrackWidth() {
+    trackWidthConstraint?.constant = preferredTrackWidth
     invalidateIntrinsicContentSize()
   }
 
@@ -322,4 +347,9 @@ private final class SegmentButton: NSView {
       onActivate?(item.tag)
     }
   }
+}
+
+extension MosaicSegmentedControl {
+  public var trackWidthForTesting: CGFloat { trackView.bounds.width }
+  public var segmentWidthsForTesting: [CGFloat] { segmentButtons.map(\.bounds.width) }
 }

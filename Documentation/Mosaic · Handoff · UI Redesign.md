@@ -41,6 +41,7 @@ surface onto it.
 | `Design/Redesign/Mosaic Tile 设计图（离线版）.html` | Target-state mock per tile. Schematic copy — apply principles, do not paste content |
 | `Design/Redesign/Canvas Chrome 提案（离线版）.html` | Step 8: zoom pill → Canvas panel (zoom row, readings, shortcuts, grow) |
 | `Design/Redesign/Sidebar 设计（离线版）.html` | Step 9: sidebar modes, rows, menus, overlay |
+| `Design/Redesign/Soundtrack Picker 提案（离线版）.html` | Soundtrack sheet: brand red as identity, accent on controls, maximized toolbar |
 | `Design/Mosaic Design Audit.dc.html` | Repo-owned tracker: citations re-checked on `ui-design`, step status |
 | `Design/Audit/` | Screenshots used by the tracker page |
 
@@ -388,6 +389,10 @@ Visual smoke (step 9):
 ## Suggested next session
 
 1. Confirm the step-9 smoke items (27–29) against a Debug build.
-2. Extract `TileChromeBar` so title + badge + button cluster stop being
+2. Soundtrack picker (separate track) landed from
+   `Design/Redesign/Soundtrack Picker 提案（离线版）.html` v2: brand red is
+   header + hero play only; maximized is a 60pt now-playing bar, Finder
+   toolbar (segments hug, search 380 right), skeleton loading, inset 28.
+3. Extract `TileChromeBar` so title + badge + button cluster stop being
    copied across 13 NodeViews. That is the audit's remaining root-cause fix.
-3. Image static cache has no cap (`ImageNodeView`) — engineering, not design.
+4. Image static cache has no cap (`ImageNodeView`) — engineering, not design.

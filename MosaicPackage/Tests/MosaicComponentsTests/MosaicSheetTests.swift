@@ -7,6 +7,22 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MosaicSheetTests {
+  @Test func headerAccentTintsOnlyTheSymbol() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Sheet",
+      systemImage: "music.note",
+      width: 360
+    )
+    _ = sheet.view
+    sheet.headerUsesAccent = true
+    sheet.headerAccent = MosaicBrand.appleMusicTint
+    let tint = sheet.headerIconTintForTesting
+    #expect(tint != nil)
+    #expect(colorsMatch(tint!, MosaicPalette.color(MosaicBrand.appleMusicTint)))
+    #expect(sheet.theme.tint == MosaicBrand.tint)
+  }
+
   @Test func maximizeExpandsAndRestoresThePanel() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 480, allowsMaximize: true)
@@ -260,4 +276,13 @@ struct AppleMusicMarkTests {
     mark.layoutSubtreeIfNeeded()
     #expect(abs(mark.cornerRadiusForTesting - 10) < 0.01)
   }
+}
+
+func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.02) -> Bool {
+  guard let lhs = lhs.usingColorSpace(.sRGB), let rhs = rhs.usingColorSpace(.sRGB) else {
+    return false
+  }
+  return abs(lhs.redComponent - rhs.redComponent) < epsilon
+    && abs(lhs.greenComponent - rhs.greenComponent) < epsilon
+    && abs(lhs.blueComponent - rhs.blueComponent) < epsilon
 }

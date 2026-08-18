@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCore
 
 /// Modal sheet: a centred panel over a dimmed backdrop.
 ///
@@ -46,6 +47,13 @@ open class MosaicSheetViewController: NSViewController {
     }
   }
 
+  public var headerAccent: MosaicRGBA? {
+    didSet {
+      guard isViewLoaded else { return }
+      applyTheme()
+    }
+  }
+
   public var showsCloseButton = true {
     didSet {
       guard isViewLoaded else { return }
@@ -80,6 +88,25 @@ open class MosaicSheetViewController: NSViewController {
   private var titleTrailingToPanel: NSLayoutConstraint?
   private var contentTopToSubtitle: NSLayoutConstraint?
   private var contentTopToTitle: NSLayoutConstraint?
+  private var contentLeadingConstraint: NSLayoutConstraint?
+  private var contentTrailingConstraint: NSLayoutConstraint?
+  private var footerNoteLeadingConstraint: NSLayoutConstraint?
+  private var footerStackTrailingConstraint: NSLayoutConstraint?
+  private var footerStackLeadingMinConstraint: NSLayoutConstraint?
+
+  public var contentInset: CGFloat = 20 {
+    didSet {
+      guard contentInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
+
+  public var footerInset: CGFloat = 20 {
+    didSet {
+      guard footerInset != oldValue else { return }
+      applyEdgeInsets()
+    }
+  }
 
   private var onCancel: (() -> Void)?
   private var compactPanelConstraints: [NSLayoutConstraint] = []
@@ -270,28 +297,52 @@ open class MosaicSheetViewController: NSViewController {
       subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
 
-      contentView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-      contentView.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
-
       footerBar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
       footerBar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
       footerBar.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
       footerBar.topAnchor.constraint(equalTo: contentView.bottomAnchor),
 
-      footerNoteLabel.leadingAnchor.constraint(equalTo: footerBar.leadingAnchor, constant: 20),
       footerNoteLabel.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
       footerNoteLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: footerStack.leadingAnchor,
         constant: -12
       ),
 
-      footerStack.trailingAnchor.constraint(equalTo: footerBar.trailingAnchor, constant: -20),
-      footerStack.leadingAnchor.constraint(
-        greaterThanOrEqualTo: footerBar.leadingAnchor,
-        constant: 20
-      ),
       footerStack.topAnchor.constraint(equalTo: footerBar.topAnchor, constant: 13),
       footerStack.bottomAnchor.constraint(equalTo: footerBar.bottomAnchor, constant: -13),
+    ])
+
+    let contentLeading = contentView.leadingAnchor.constraint(
+      equalTo: panel.leadingAnchor,
+      constant: contentInset
+    )
+    let contentTrailing = contentView.trailingAnchor.constraint(
+      equalTo: panel.trailingAnchor,
+      constant: -contentInset
+    )
+    let footerNoteLeading = footerNoteLabel.leadingAnchor.constraint(
+      equalTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    let footerStackTrailing = footerStack.trailingAnchor.constraint(
+      equalTo: footerBar.trailingAnchor,
+      constant: -footerInset
+    )
+    let footerStackLeadingMin = footerStack.leadingAnchor.constraint(
+      greaterThanOrEqualTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    contentLeadingConstraint = contentLeading
+    contentTrailingConstraint = contentTrailing
+    footerNoteLeadingConstraint = footerNoteLeading
+    footerStackTrailingConstraint = footerStackTrailing
+    footerStackLeadingMinConstraint = footerStackLeadingMin
+    NSLayoutConstraint.activate([
+      contentLeading,
+      contentTrailing,
+      footerNoteLeading,
+      footerStackTrailing,
+      footerStackLeadingMin,
     ])
 
     closeButton.isHidden = !showsCloseButton
@@ -383,7 +434,12 @@ open class MosaicSheetViewController: NSViewController {
     titleLabel.textColor = theme.colors.text
     subtitleLabel.textColor = theme.colors.grayText
     footerNoteLabel.textColor = theme.colors.grayText
-    iconView.contentTintColor = headerUsesAccent ? theme.colors.accent : theme.colors.grayText
+    if headerUsesAccent {
+      iconView.contentTintColor =
+        headerAccent.map(MosaicPalette.color) ?? theme.colors.accent
+    } else {
+      iconView.contentTintColor = theme.colors.grayText
+    }
     maximizeButton.theme = theme
     closeButton.theme = theme
     cancelButton?.theme = theme
@@ -445,6 +501,15 @@ open class MosaicSheetViewController: NSViewController {
     maximizeButton.setAccessibilityLabel(isMaximized ? "Restore" : "Maximize")
   }
 
+  private func applyEdgeInsets() {
+    contentLeadingConstraint?.constant = contentInset
+    contentTrailingConstraint?.constant = -contentInset
+    footerNoteLeadingConstraint?.constant = footerInset
+    footerStackTrailingConstraint?.constant = -footerInset
+    footerStackLeadingMinConstraint?.constant = footerInset
+    footerLeadingEqual?.constant = footerInset
+  }
+
   private func refreshHeaderControls() {
     closeButton.isHidden = !showsCloseButton
     let showsTrailing = showsCloseButton || allowsMaximize
@@ -459,6 +524,7 @@ extension MosaicSheetViewController {
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
   var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
+  public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }
 }
 
 /// Swallows everything behind the sheet: clicks must not reach the canvas, and

@@ -59,6 +59,15 @@ public enum MosaicPalette {
     )
   }
 
+  public static func color(_ rgba: MosaicRGBA) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat(rgba.red),
+      green: CGFloat(rgba.green),
+      blue: CGFloat(rgba.blue),
+      alpha: CGFloat(rgba.alpha)
+    )
+  }
+
   /// Appearance-adaptive colour.
   ///
   /// Note that `cgColor` is a *snapshot* of whatever appearance was current when

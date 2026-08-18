@@ -29,13 +29,110 @@ struct SoundtrackPickerTests {
     let picker = makePicker(soundtrack: song)
     #expect(picker.isHeroVisibleForTesting)
     #expect(picker.heroTitleForTesting == song.title)
+    #expect(
+      picker.heroClusterFrameForTesting.width
+        <= SoundtrackPickerViewController.heroClusterMaxWidth + 1
+    )
+    #expect(
+      abs(picker.heroArtSizeForTesting.width - SoundtrackPickerViewController.compactArtSize) < 1
+    )
   }
 
   @Test
-  func pickerUsesTheAppleMusicTint() {
+  func maximizeKeepsTheNowPlayingClusterFromStretching() {
+    _ = NSApplication.shared
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    let picker = makePicker(soundtrack: song)
+    let host = picker.view
+    host.setFrameSize(NSSize(width: 1600, height: 900))
+    picker.setMaximized(true)
+    host.layoutSubtreeIfNeeded()
+
+    let cluster = picker.heroClusterFrameForTesting
+    let clear = picker.clearButtonFrameForTesting
+    #expect(picker.isHeroVisibleForTesting)
+    #expect(cluster.width > SoundtrackPickerViewController.heroClusterMaxWidth + 40)
+    #expect(abs(cluster.height - SoundtrackPickerViewController.heroBarHeight) < 2)
+    #expect(abs(picker.heroArtSizeForTesting.width - SoundtrackPickerViewController.heroBarArtSize) < 1)
+    #expect(clear.width < 90)
+    #expect(clear.maxX <= cluster.width + 0.5)
+    #expect(picker.contentInset == SoundtrackPickerViewController.maximizedContentInset)
+  }
+
+  @Test
+  func pickerKeepsTheAppAccentAndBrandsOnlyTheHeader() throws {
     _ = NSApplication.shared
     let picker = makePicker(soundtrack: nil)
-    #expect(picker.theme.tint == MosaicBrand.appleMusicTint)
+    #expect(picker.theme.tint == MosaicBrand.tint)
+    #expect(picker.headerAccent == MosaicBrand.appleMusicTint)
+    #expect(picker.headerUsesAccent)
+    let icon = try #require(picker.headerIconTintForTesting)
+    #expect(colorsClose(icon, MosaicPalette.color(MosaicBrand.appleMusicTint)))
+  }
+
+  @Test
+  func maximizeCollapsesTheToolbarOntoOneRow() {
+    _ = NSApplication.shared
+    let picker = makePicker(soundtrack: nil)
+    picker.applyPicksForTesting(albumPicks(count: 12))
+    let host = picker.view
+    host.setFrameSize(NSSize(width: 1600, height: 900))
+    host.layoutSubtreeIfNeeded()
+
+    let compactBrowse = picker.browseControlFrameForTesting
+    let compactSearch = picker.searchFieldFrameForTesting
+    #expect(abs(compactBrowse.midY - compactSearch.midY) > 10)
+    #expect(abs(compactBrowse.width - compactSearch.width) < 2)
+
+    picker.setMaximized(true)
+    host.layoutSubtreeIfNeeded()
+
+    let browse = picker.browseControlFrameForTesting
+    let search = picker.searchFieldFrameForTesting
+    #expect(abs(browse.midY - search.midY) < 2)
+    #expect(browse.maxX + 8 < search.minX)
+    #expect(browse.width <= 3 * picker.browseControlForTesting.maxSegmentWidth + 8)
+    #expect(abs(search.width - SoundtrackPickerViewController.maximizedSearchWidth) < 1)
+    #expect(picker.browseControlForTesting.segmentWidthsForTesting.allSatisfy { width in
+      width <= picker.browseControlForTesting.maxSegmentWidth + 0.5
+    })
+    #expect(abs(search.maxX - picker.contentView.bounds.maxX) < 2)
+  }
+
+  @Test
+  func heroPlayBadgeUsesTheBrandAndCoversStayNeutral() {
+    _ = NSApplication.shared
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    let picker = makePicker(soundtrack: song)
+    picker.applyPicksForTesting(albumPicks(count: 3))
+    picker.view.layoutSubtreeIfNeeded()
+
+    let hero = picker.heroPosterForTesting
+    hero.setHoveredForTesting(true)
+    let brand = MosaicPalette.color(MosaicBrand.appleMusicTint)
+    hero.withEffectiveAppearance {
+      let fill = hero.hoverPlayFillForTesting
+      #expect(fill != nil)
+      #expect(colorsClose(fill!, brand))
+    }
+
+    let cover = picker.coverCardsForTesting[0].posterForTesting
+    cover.setHoveredForTesting(true)
+    cover.withEffectiveAppearance {
+      let fill = cover.hoverPlayFillForTesting
+      #expect(fill != nil)
+      #expect(colorsClose(fill!, SoundtrackPosterView.neutralPlayFill))
+    }
   }
 
   @Test
@@ -159,7 +256,7 @@ struct SoundtrackPickerTests {
   }
 
   @Test
-  func loadingShowsASpinnerUntilThePageArrives() async {
+  func loadingShowsSkeletonsUntilThePageArrives() async {
     _ = NSApplication.shared
     let page = albumPicks(count: 10)
     let catalog = MusicCatalogClient(
@@ -175,8 +272,11 @@ struct SoundtrackPickerTests {
     )
     let picker = makePicker(soundtrack: nil, catalog: catalog)
     #expect(picker.isLoadingIndicatorVisibleForTesting)
+    #expect(picker.isShowingSkeletonsForTesting)
+    #expect(picker.isStatusVisibleForTesting)
     await waitUntil { picker.pickCountForTesting == 10 }
     #expect(picker.isLoadingIndicatorVisibleForTesting == false)
+    #expect(picker.isShowingSkeletonsForTesting == false)
   }
 
   @Test
@@ -315,5 +415,14 @@ struct SoundtrackPickerTests {
       return true
     }
     return view.subviews.contains { containsLabel($0, needle) }
+  }
+
+  private func colorsClose(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.03) -> Bool {
+    guard let lhs = lhs.usingColorSpace(.sRGB), let rhs = rhs.usingColorSpace(.sRGB) else {
+      return false
+    }
+    return abs(lhs.redComponent - rhs.redComponent) < epsilon
+      && abs(lhs.greenComponent - rhs.greenComponent) < epsilon
+      && abs(lhs.blueComponent - rhs.blueComponent) < epsilon
   }
 }
