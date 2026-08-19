@@ -41,10 +41,42 @@ public struct WorkspaceDeleteTarget: Equatable, Sendable {
 public struct CanvasMemento: Equatable, Sendable {
   public var nodes: IdentifiedArrayOf<CanvasNode>
   public var workspaces: [CanvasWorkspaceRegion]
+  /// When set, restoring this snapshot also reverses or reapplies a split
+  /// into a new room. Tile ids stay, so PTYs do not restart.
+  public var split: CanvasSplit?
 
-  public init(nodes: IdentifiedArrayOf<CanvasNode>, workspaces: [CanvasWorkspaceRegion]) {
+  public init(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaces: [CanvasWorkspaceRegion],
+    split: CanvasSplit? = nil
+  ) {
     self.nodes = nodes
     self.workspaces = workspaces
+    self.split = split
+  }
+}
+
+/// One "Split to New Room" edit: the room that was created and the tiles
+/// that left this canvas.
+public struct CanvasSplit: Equatable, Sendable {
+  public var roomID: UUID
+  public var name: String
+  public var directoryPath: String?
+  public var tileIDs: [UUID]
+
+  public init(roomID: UUID, name: String, directoryPath: String? = nil, tileIDs: [UUID]) {
+    self.roomID = roomID
+    self.name = name
+    self.directoryPath = directoryPath
+    self.tileIDs = tileIDs
+  }
+
+  public var nodeIDs: [CanvasNodeID] {
+    tileIDs.map { CanvasNodeID(rawValue: $0) }
+  }
+
+  public func containsTiles(in nodes: IdentifiedArrayOf<CanvasNode>) -> Bool {
+    tileIDs.contains { nodes[id: CanvasNodeID(rawValue: $0)] != nil }
   }
 }
 
@@ -323,6 +355,9 @@ public struct AppFeature {
     public var worktreeSheetError: String?
     /// True while the new-room sheet is up.
     public var isRoomEditorPresented: Bool
+    /// Tiles waiting to follow the new-room sheet into a split. Empty when
+    /// the sheet is an ordinary New Room.
+    public var pendingGraduateTileIDs: [CanvasNodeID]
     /// Worktree (or other) create failure shown on the still-open room sheet.
     public var roomEditorError: String?
     /// True while the PR Review recipe sheet is up.
@@ -386,6 +421,7 @@ public struct AppFeature {
       worktreeSheet: WorktreeSheetTarget? = nil,
       worktreeSheetError: String? = nil,
       isRoomEditorPresented: Bool = false,
+      pendingGraduateTileIDs: [CanvasNodeID] = [],
       roomEditorError: String? = nil,
       isPRReviewEditorPresented: Bool = false,
       prReviewEditorError: String? = nil,
@@ -424,6 +460,7 @@ public struct AppFeature {
       self.worktreeSheet = worktreeSheet
       self.worktreeSheetError = worktreeSheetError
       self.isRoomEditorPresented = isRoomEditorPresented
+      self.pendingGraduateTileIDs = pendingGraduateTileIDs
       self.roomEditorError = roomEditorError
       self.isPRReviewEditorPresented = isPRReviewEditorPresented
       self.prReviewEditorError = prReviewEditorError
@@ -559,6 +596,13 @@ public struct AppFeature {
     case workspaceDeselected
     case workspaceActivated(RoomSnapshot)
     case createRoomTapped
+    /// Selection context menu: open the new-room sheet, then move these tiles.
+    case graduateSplitTapped(tileIDs: [CanvasNodeID])
+    /// Selection context menu: wrap the selected tiles in a workspace region.
+    case encloseSelectionAsWorkspace
+    case tilesGraduated(outline: [RoomOutline], split: CanvasSplit)
+    /// Redo of a split: the room is already recreated; apply the post-split canvas.
+    case graduateHistoryApplied(CanvasMemento, outline: [RoomOutline])
     /// File ▸ New / ⌘N: the same create list as the right-click menu.
     case newItemTapped(at: CanvasPoint)
     case newItemSheetCancelled
@@ -761,6 +805,7 @@ public struct AppFeature {
       .workspaceRenameSubmitted,
       .tileRenameSubmitted,
       .workspaceDeleteConfirmed,
+      .tilesGraduated,
       // Binding a tile to a window rewrites durable tile state, so ⌘Z has to
       // step back over it like any other tile edit.
       .windowPickerSubmitted,
@@ -1055,11 +1100,22 @@ public struct AppFeature {
         // Opens the sheet; nothing is created until it is submitted.
         state.isRoomEditorPresented = true
         state.roomEditorError = nil
+        state.pendingGraduateTileIDs = []
+        return .none
+
+      case let .graduateSplitTapped(tileIDs):
+        guard state.roomID != nil, !state.isModalSheetPresented else { return .none }
+        let present = tileIDs.filter { state.canvas.nodes[id: $0] != nil }
+        guard !present.isEmpty else { return .none }
+        state.pendingGraduateTileIDs = present
+        state.isRoomEditorPresented = true
+        state.roomEditorError = nil
         return .none
 
       case .roomEditorCancelled:
         state.isRoomEditorPresented = false
         state.roomEditorError = nil
+        state.pendingGraduateTileIDs = []
         return .none
 
       case let .roomEditorSubmitted(draft):
@@ -1069,7 +1125,7 @@ public struct AppFeature {
           state.isRoomEditorPresented = false
           let name = draft.name.isEmpty ? "New Room" : draft.name
           let directory = draft.directoryPath
-          return Self.createRoomEffect(name: name, directoryPath: directory)
+          return finishRoomEditor(state: &state, name: name, directoryPath: directory)
 
         case let .gitWorktree(repositoryPath, baseBranch, worktreeName):
           // Keep the sheet up until git finishes so failures can be shown on it.
@@ -1102,7 +1158,11 @@ public struct AppFeature {
       case let .roomEditorWorktreeReady(name, directoryPath):
         state.isRoomEditorPresented = false
         state.roomEditorError = nil
-        return Self.createRoomEffect(name: name, directoryPath: directoryPath)
+        return finishRoomEditor(
+          state: &state,
+          name: name.isEmpty ? "New Room" : name,
+          directoryPath: directoryPath
+        )
 
       case let .roomEditorFailed(message):
         guard state.isRoomEditorPresented else { return .none }
@@ -1468,6 +1528,59 @@ public struct AppFeature {
         state.redoStack = []
         state.pendingUndoCapture = nil
         return .none
+
+      case .encloseSelectionAsWorkspace:
+        guard let roomID = state.roomID, !state.isModalSheetPresented else { return .none }
+        let selected = state.canvas.nodes.filter { state.canvas.selection.contains($0.id) }
+        guard let frame = LobbyGraduate.encloseFrame(tiles: selected.map(\.frame)) else {
+          return .none
+        }
+        return .run { send in
+          let outline = await withErrorReporting {
+            try await RoomStore.createWorkspace(
+              roomID: roomID,
+              name: "New Workspace",
+              frame: frame
+            )
+          }
+          if let outline {
+            await send(.outlineLoaded(outline))
+          }
+          let regions = await withErrorReporting {
+            try await RoomStore.loadRegions(roomID: roomID)
+          }
+          if let regions {
+            await send(.canvas(.regionsLoaded(regions)))
+          }
+        }
+
+      case let .tilesGraduated(outline, split):
+        let doomed = Set(split.nodeIDs)
+        let present = doomed.filter { state.canvas.nodes[id: $0] != nil }
+        guard !present.isEmpty else {
+          state.outline = outline
+          return .none
+        }
+        state.pendingUndoCapture?.memento.split = split
+        for id in present {
+          _ = state.canvas.nodes.remove(id: id)
+        }
+        state.canvas.selection.subtract(present)
+        if let focused = state.canvas.focusedNodeID, present.contains(focused) {
+          state.canvas.focusedNodeID = nil
+        }
+        if let maximized = state.canvas.maximizedNodeID, present.contains(maximized) {
+          state.canvas.maximizedNodeID = nil
+        }
+        state.outline = outline
+        state.pruneFocusMRU()
+        return persistCanvasEffect(state: state)
+
+      case let .graduateHistoryApplied(memento, outline):
+        state.restore(memento)
+        state.outline = outline
+        state.pruneFocusMRU()
+        return persistCanvasEffect(state: state)
 
       case let .workspaceDeleteConfirmed(deleteTiles):
         guard let target = state.workspaceDelete,
@@ -1904,36 +2017,41 @@ public struct AppFeature {
         // Whatever the card offered to undo is being undone (or there is
         // nothing to undo) — either way it has no further business on screen.
         state.undoToast = nil
-        let current = CanvasMemento(
+        var current = CanvasMemento(
           nodes: state.canvas.nodes,
           workspaces: state.canvas.workspaces
         )
         // No-op edits can leave mementos identical to the present; they are
-        // not steps.
-        while let last = state.undoStack.last, last == current {
+        // not steps. Split metadata is ignored here so a post-split canvas
+        // still matches a snapshot of the same nodes.
+        while let last = state.undoStack.last,
+          last.nodes == current.nodes, last.workspaces == current.workspaces
+        {
           state.undoStack.removeLast()
         }
         guard let memento = state.undoStack.popLast() else { return .none }
+        current.split = memento.split
         state.redoStack.append(current)
-        state.restore(memento)
-        return persistCanvasEffect(state: state)
+        return applyHistory(memento, state: &state)
 
       case .undoToastDismissed:
         state.undoToast = nil
         return .none
 
       case .redoRequested:
-        let current = CanvasMemento(
+        var current = CanvasMemento(
           nodes: state.canvas.nodes,
           workspaces: state.canvas.workspaces
         )
-        while let last = state.redoStack.last, last == current {
+        while let last = state.redoStack.last,
+          last.nodes == current.nodes, last.workspaces == current.workspaces
+        {
           state.redoStack.removeLast()
         }
         guard let memento = state.redoStack.popLast() else { return .none }
+        current.split = memento.split
         state.undoStack.append(current)
-        state.restore(memento)
-        return persistCanvasEffect(state: state)
+        return applyHistory(memento, state: &state)
 
       case let .agent(.createTile(id, kind, workspaceID, title, content)):
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
@@ -2582,6 +2700,116 @@ public struct AppFeature {
         await send(.outlineLoaded(outline))
       }
     }
+  }
+
+  private func finishRoomEditor(
+    state: inout State,
+    name: String,
+    directoryPath: String?
+  ) -> Effect<Action> {
+    let tileIDs = state.pendingGraduateTileIDs
+    state.pendingGraduateTileIDs = []
+    let present = tileIDs.filter { state.canvas.nodes[id: $0] != nil }
+    guard !present.isEmpty else {
+      return Self.createRoomEffect(name: name, directoryPath: directoryPath)
+    }
+    return splitToNewRoomEffect(
+      state: state,
+      tileIDs: present,
+      name: name,
+      directoryPath: directoryPath
+    )
+  }
+
+  private func splitToNewRoomEffect(
+    state: State,
+    tileIDs: [CanvasNodeID],
+    name: String,
+    directoryPath: String?,
+    roomID: UUID? = nil
+  ) -> Effect<Action> {
+    let persist = persistCanvasEffect(state: state, cancellable: false)
+    let ids = tileIDs.map(\.rawValue)
+    return .concatenate(
+      persist,
+      .run { send in
+        let result = await withErrorReporting {
+          try await RoomStore.splitTilesToNewRoom(
+            tileIDs: ids,
+            name: name,
+            directoryPath: directoryPath,
+            id: roomID
+          )
+        }
+        guard let result else { return }
+        await send(
+          .tilesGraduated(
+            outline: result.outline,
+            split: CanvasSplit(
+              roomID: result.roomID,
+              name: name,
+              directoryPath: directoryPath,
+              tileIDs: ids
+            )
+          )
+        )
+      }
+    )
+  }
+
+  private func applyHistory(_ memento: CanvasMemento, state: inout State) -> Effect<Action> {
+    guard let split = memento.split else {
+      state.restore(memento)
+      return persistCanvasEffect(state: state)
+    }
+    if split.containsTiles(in: memento.nodes) {
+      state.restore(memento)
+      return unsplitEffect(split, state: state)
+    }
+    let persist = persistCanvasEffect(state: state, cancellable: false)
+    return .concatenate(
+      persist,
+      .run { send in
+        let result = await withErrorReporting {
+          try await RoomStore.splitTilesToNewRoom(
+            tileIDs: split.tileIDs,
+            name: split.name,
+            directoryPath: split.directoryPath,
+            id: split.roomID
+          )
+        }
+        guard let result else { return }
+        await send(.graduateHistoryApplied(memento, outline: result.outline))
+      }
+    )
+  }
+
+  private func unsplitEffect(_ split: CanvasSplit, state: State) -> Effect<Action> {
+    guard let sourceRoomID = state.roomID else {
+      return persistCanvasEffect(state: state)
+    }
+    let frames = Dictionary(
+      uniqueKeysWithValues: split.tileIDs.compactMap { id -> (UUID, CanvasRect)? in
+        guard let node = state.canvas.nodes[id: CanvasNodeID(rawValue: id)] else { return nil }
+        return (id, node.frame)
+      }
+    )
+    let persist = persistCanvasEffect(state: state, cancellable: false)
+    return .concatenate(
+      .run { send in
+        let outline = await withErrorReporting {
+          try await RoomStore.unsplitTiles(
+            fromRoom: split.roomID,
+            into: sourceRoomID,
+            frames: frames
+          )
+        }
+        if let outline {
+          await send(.outlineLoaded(outline))
+        }
+      },
+      persist
+    )
   }
 
   /// Dismisses the workspace sheet and creates either a room or a placed area.

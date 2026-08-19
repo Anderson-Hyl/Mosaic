@@ -490,6 +490,67 @@ struct RoomOutlineTests {
     #expect(room.workspaces.first?.id == workspaceID)
     #expect(room.tileCount == 4)
   }
+
+  @Test
+  func splittingTilesCreatesARoomAndKeepsTheSameIds() async throws {
+    let seeded = try await RoomStore.seedDemoRoom()
+    let free = try #require(
+      seeded.nodes.first { node in
+        seeded.workspaces.region(containing: node.frame) == nil
+      }
+    )
+    let result = try #require(
+      try await RoomStore.splitTilesToNewRoom(
+        tileIDs: [free.id.rawValue],
+        name: "Cluster"
+      )
+    )
+    let dest = try #require(result.outline.first { $0.id == result.roomID })
+    #expect(dest.name == "Cluster")
+    #expect(dest.workspaces.isEmpty)
+    #expect(dest.freeTiles.map(\.id) == [free.id.rawValue])
+
+    let destCanvas = try await RoomStore.activateWorkspace(
+      roomID: result.roomID,
+      workspaceID: nil
+    )
+    #expect(destCanvas.nodes.map(\.id) == [free.id])
+
+    let source = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    #expect(source.nodes.contains { $0.id == free.id } == false)
+  }
+
+  @Test
+  func unsplittingMovesTilesBackAndDeletesTheEmptyRoom() async throws {
+    let seeded = try await RoomStore.seedDemoRoom()
+    let free = try #require(
+      seeded.nodes.first { node in
+        seeded.workspaces.region(containing: node.frame) == nil
+      }
+    )
+    let original = free.frame
+    let split = try #require(
+      try await RoomStore.splitTilesToNewRoom(
+        tileIDs: [free.id.rawValue],
+        name: "Cluster"
+      )
+    )
+    let outline = try await RoomStore.unsplitTiles(
+      fromRoom: split.roomID,
+      into: seeded.roomID,
+      frames: [free.id.rawValue: original]
+    )
+    #expect(outline.contains { $0.id == split.roomID } == false)
+    let source = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    let restored = try #require(source.nodes.first { $0.id == free.id })
+    #expect(restored.frame == original)
+  }
 }
 
 private final class DateTicker: @unchecked Sendable {

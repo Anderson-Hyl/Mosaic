@@ -342,6 +342,18 @@ struct CanvasUndoSessionCloseTests {
   }
 
   @Test
+  func splitTilesAreNotTreatedAsDeletes() {
+    let frame = CanvasRect(x: 0, y: 0, width: 320, height: 240)
+    let gone = CanvasNode(kind: .web, title: "Moved", frame: frame)
+    let removed = CanvasUndoSessionClose.removedSurfaceIDs(
+      before: [gone],
+      after: [],
+      ignoring: [gone.id]
+    )
+    #expect(removed.isEmpty)
+  }
+
+  @Test
   func aRoomSwitchLooksLikeEverySurfaceLeft() {
     let frame = CanvasRect(x: 0, y: 0, width: 320, height: 240)
     let roomA = CanvasNode(kind: .web, title: "A", frame: frame)

@@ -1,9 +1,10 @@
-# Handoff · Attention layer (P0 + P1 + P2 + P3) + Lobby L0 + L1
+# Handoff · Attention layer (P0 + P1 + P2 + P3) + Lobby L0 + L1 + L2
 
 > **Session 2026-08-19.** Attention layer on `attention`:
 > P0 process-tile status + chrome pill, P1 MRU bounce (⌥Tab), P2
-> room overview / glance, P3 jump palette, **L0 lobby**, and **L1
-> quick-start empty state**. Graduate (L2) is **not** started.
+> room overview / glance, P3 jump palette, **L0 lobby**, **L1
+> quick-start empty state**, and **L2 graduate menu**. L3 (room
+> delete / archive, C8) is **not** started.
 
 **Branch:** `attention`
 
@@ -11,7 +12,7 @@
 [`Mosaic · Attention Layer & Lobby.md`](./Mosaic%20%C2%B7%20Attention%20Layer%20%26%20Lobby.md)
 (product design, still Draft) →
 [`Design/Redesign/注意力层 设计（离线版）.html`](../Design/Redesign/注意力层%20设计（离线版）.html)
-(1:1 pixels and timing for A–D). E (lobby) L0 + L1 are in the app; L2 graduate is still ahead.
+(1:1 pixels and timing for A–D). E (lobby) L0–L2 are in the app; L3 room delete is still ahead.
 
 Status, the focus stack, and overview are **runtime only**. Do not persist
 them, do not put them on undo, do not restore "waiting", MRU, or overview
@@ -50,6 +51,10 @@ for status; overview works on any room that has tiles or workspaces.
 | Click Agent | Same Claude / Codex / Grok menu as the create list |
 | Click PR Review… | Opens the PR Review sheet (`prReviewTapped`) |
 | Click a recent-room card | Opens that room (lobby is never in the list) |
+| Marquee / select tiles, right-click one | Graduate menu: **Split to New Room…** first, Enclose Workspace, Move to room |
+| Split to New Room…, name it, Create | New free-tile room gets the selection; you stay here; PTY keeps the same tile id |
+| ⌘Z after a split | Tiles return at their old frames; the empty room is deleted |
+| Enclose Workspace | New region around the selection (title strip + 12pt pad); membership is the tile centre |
 
 ---
 
@@ -57,7 +62,7 @@ for status; overview works on any room that has tiles or workspaces.
 
 | Item | Status |
 | --- | --- |
-| Product slice | **P0 + P1 + P2 + P3 + L0 + L1 shipped.** A–D as before. E L0: `isLobby`, sidebar first, undeletable, house navigation, first launch lands on lobby. E L1: lobby empty-state overlay (drop invitation, curated ⌘N actions, recent-room cards). Not L2 (graduate). |
+| Product slice | **P0 + P1 + P2 + P3 + L0 + L1 + L2 shipped.** A–D as before. E L0: `isLobby`, sidebar first, undeletable, house navigation, first launch lands on lobby. E L1: lobby empty-state overlay. E L2: selection graduate menu (split to new Room, enclose Workspace, existing move to Room). Not L3 (C8 delete). |
 | Persistence | **Settled.** `TileAttentionStore` is a sibling of `TerminalSessionStore`. `TileFocusMRU` lives on `AppFeature.State`. Restart is quiet and the stack is empty. |
 | Who has a status | `CanvasNodeKind.carriesProcess` — terminal and agent only. |
 | Waiting | Explicit only: BEL, `mosaic_set_tile_status`, (later) opt-in heuristic. Heuristic stays **off**. |
@@ -77,7 +82,7 @@ for status; overview works on any room that has tiles or workspaces.
 | Glance hit-testing | **Settled.** Keep `GlanceNodeView` out of the host tree unless overviewing. A hidden overlay that still claims `hitTest` steals title-bar buttons and the first responder (canvas `mouseDown` takes the keyboard; sheets still work). |
 | Glance icon | **Settled.** Size the card, then paint. A zero-frame first paint hid the icon as "compact" until hover. `layout()` must paint; empty bounds are not compact. |
 | Palette | Straw man **⌘K** (View ▸ Jump to…, chrome magnifying glass). Type-to-filter. Source order: loaded-room tiles (waiting oldest first, then title) → waiting tiles in other rooms (title carries the room name) → other rooms → recipe actions (`Open PR Review…`, `New Worktree…`). ↵ = fly in; ⌘↵ = maximize a tile (rooms / actions ignore the modifier). Esc / second ⌘K closes. Opening it does not dump overview; picking a tile does. Not persisted, not undo, no agent tool. |
-| Lobby | **L0 + L1.** `rooms.isLobby` + well-known `Room.lobbyID`. Migration v9 is idempotent. Sidebar order: lobby, then B6 pins, then the rest. Not a B6 pin (`setRoomPin` no-ops). Close / delete refused in the menu, reducer, and store. Name and folder are identity: Room Settings is read-only, `updateRoom` / `renameRoom` / `mosaic_update_room` refuse, `ensureLobby` restores `Lobby` and clears a bound folder. Chrome house (filled when already there) + View ▸ Go to Lobby. Straw man **⌥H** — ⌘0 is Fit (B7). Restore uses `appSettings.lastOpenedRoomID`; `rooms.lastOpenedAt` is on the outline for L1 recency. Upgrade with existing rooms and no pointer still opens the oldest ordinary room. Quick start is a screen-space overlay on the canvas (not a tile): shown only when the lobby has 0 nodes and 0 workspaces; first tile or workspace dismisses it. Actions share ⌘N IDs / `handleCreateMenuSelection` (Agent opens the same tool menu; PR Review is `prReviewTapped`). Recent cards exclude the lobby, sort by `lastOpenedAt`, cap at 4. Copy is English. Not L2. |
+| Lobby | **L0 + L1 + L2.** `rooms.isLobby` + well-known `Room.lobbyID`. Migration v9 is idempotent. Sidebar order: lobby, then B6 pins, then the rest. Not a B6 pin (`setRoomPin` no-ops). Close / delete refused in the menu, reducer, and store. Name and folder are identity: Room Settings is read-only, `updateRoom` / `renameRoom` / `mosaic_update_room` refuse, `ensureLobby` restores `Lobby` and clears a bound folder. Chrome house (filled when already there) + View ▸ Go to Lobby. Straw man **⌥H** — ⌘0 is Fit (B7). Restore uses `appSettings.lastOpenedRoomID`; `rooms.lastOpenedAt` is on the outline for L1 recency. Upgrade with existing rooms and no pointer still opens the oldest ordinary room. Quick start is a screen-space overlay on the canvas (not a tile): shown only when the lobby has 0 nodes and 0 workspaces; first tile or workspace dismisses it. Actions share ⌘N IDs / `handleCreateMenuSelection` (Agent opens the same tool menu; PR Review is `prReviewTapped`). Recent cards exclude the lobby, sort by `lastOpenedAt`, cap at 4. Copy is English. Graduate: right-click a tile (keeps a multi-select; replaces an unselected click with that tile). **Split to New Room…** reuses the New Room sheet, then `RoomStore.splitTilesToNewRoom` (one write). Stay on this canvas. One undo memento: ⌘Z unsplits and deletes the empty room; redo recreates the same room id. Enclose is `createWorkspace` with `LobbyGraduate.encloseFrame` (title inset + 12pt). Move to Room is the existing submenu. No agent tool. |
 
 ---
 
@@ -101,6 +106,10 @@ for status; overview works on any room that has tiles or workspaces.
 | Palette overlay | `JumpPaletteViewController` |
 | Jump, ⌥\`, ⌥Tab, ⌥O, ⌘K, ⌥H, clear-on-focus | `MosaicRootViewController` |
 | Lobby quick start | `MosaicCore/LobbyQuickStart.swift` + `LobbyQuickStartView` on `CanvasWorkspaceNSView` |
+| Graduate frame + menu ids | `MosaicCore/LobbyGraduate.swift` |
+| Split / unsplit | `RoomStore.splitTilesToNewRoom` / `unsplitTiles` |
+| Graduate reducer | `AppFeature` (`graduateSplitTapped`, `encloseSelectionAsWorkspace`, `CanvasSplit`) |
+| Graduate menu | `CanvasWorkspaceViewController.graduateMenuEntries` |
 | Lobby flag + last-opened | `Room.isLobby` / `Room.lobbyID` + `AppSettings.lastOpenedRoomID` (schema v9); `RoomOutline.lastOpenedAt` |
 | Agent write / read | `MosaicAgentServer` (`mosaic_set_tile_status`) |
 
@@ -116,6 +125,8 @@ swift test --package-path MosaicPackage --filter JumpPalette
 swift test --package-path MosaicPackage --filter setTileStatus
 swift test --package-path MosaicPackage --filter 'loadOrCreateSeedsLobby|deleteLobby|goHomeOpens|closeLobby|pinningTheLobby'
 swift test --package-path MosaicPackage --filter LobbyQuickStart
+swift test --package-path MosaicPackage --filter LobbyGraduate
+swift test --package-path MosaicPackage --filter 'splittingTiles|unsplittingMoves|enclosingSelection'
 ```
 
 ---
@@ -124,7 +135,7 @@ swift test --package-path MosaicPackage --filter LobbyQuickStart
 
 | Phase | What |
 | --- | --- |
-| **L2** | Graduate menu (split to Room, enclose Workspace, move to Room). |
+| **L3** | Room delete / archive (C8). Ordinary rooms only — the lobby stays. |
 
 Open questions still open: final key bindings (Q1 — ⌥Tab / ⌥O / ⌘K / ⌥H are straw men and are wired; ⌘0 is Fit), measured BEL coverage for claude / codex / grok (Q2), when to aggregate waiting across rooms (Q3 — palette already lists background waiting; the pill is still this room only). Q5 rename is **settled**: lobby name and folder cannot change.
 
@@ -149,3 +160,5 @@ Open questions still open: final key bindings (Q1 — ⌥Tab / ⌥O / ⌘K / ⌥
 - Bind Go to Lobby to ⌘0. That chord is Fit.
 - Draw the lobby empty state as a tile, or leave it up once tiles exist.
 - Flatten the entire ⌘N picker onto the canvas. The overlay is the mock's curated row; ⌘N is still the full catalog.
+- Close PTY / web / window sessions when graduating a tile. The id does not change.
+- Give agents a graduate tool. They already have `mosaic_create_room` / `mosaic_move_tile`.

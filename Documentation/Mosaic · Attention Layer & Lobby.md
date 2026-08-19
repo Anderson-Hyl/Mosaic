@@ -206,9 +206,9 @@ Track 1（注意力）与 Track 2（地面）可并行。
 | **P1** | C：MRU 弹跳 | 白名单事件才入栈；单击互换、按住走列表；Esc 取消回原位；栈不入库 |
 | **P2** | B：总览 | **Shipped 2026-08-19.** 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光。未做按住 peek / 三指上滑。 |
 | **P3** | D：palette | **Shipped 2026-08-19.** ⌘K / View ▸ Jump to… / chrome search. Type-to-filter. Order: loaded-room tiles (waiting first) → background waiting (room name) → other rooms → recipe actions (PR Review, Worktree). ↵ flies in (`focusTile(fit:)`); ⌘↵ maximizes a tile; Esc / second ⌘K closes. Not persisted, not undo, no agent tool. |
-| **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | **Shipped 2026-08-19.** 迁移 v9 幂等；`RoomClose` / `deleteRoom` / 菜单跳过门厅；sidebar 恒第一（在 B6 pin 之上）；首启落门厅；恢复上次 room（`lastOpenedRoomID`）。Chrome 小房子 + View ▸ Go to Lobby；⌘0 是 Fit，straw man **⌥H**。未做 L1 空态 / L2 毕业。 |
+| **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | **Shipped 2026-08-19.** 迁移 v9 幂等；`RoomClose` / `deleteRoom` / 菜单跳过门厅；sidebar 恒第一（在 B6 pin 之上）；首启落门厅；恢复上次 room（`lastOpenedRoomID`）。Chrome 小房子 + View ▸ Go to Lobby；⌘0 是 Fit，straw man **⌥H**。 |
 | **L1** | E：quick-start 空态 | **Shipped 2026-08-19.** 0 节点 + 0 workspace 显示；首个 tile / workspace 退场。动作行是 mock 的精简集（Terminal / Agent / Note / Web / Worktree… / PR Review…），ID 走 ⌘N 的 `handleCreateMenuSelection`；Agent 打开同一工具菜单；PR Review 走 `prReviewTapped`。最近房间排除门厅、按 `lastOpenedAt` 排序。未做粘贴 → note。 |
-| **L2** | E：毕业菜单 | 拆 Room 单 memento 撤销；PTY 不断线；圈 Workspace 几何归属正确 |
+| **L2** | E：毕业菜单 | **Shipped 2026-08-19.** 右键选中 tile：拆成新 Room…（复用 New Room sheet + 一次 `splitTilesToNewRoom`，留在本房，单 memento 撤销、PTY 按 tile id 不断线）/ 圈成 Workspace（选集外接矩形 + title inset + 12pt，成员按中心）/ 移入 Room（既有 submenu）。未做 L3。 |
 | **L3** | （本文档外）room 删除 / 归档 | 关联 C8 |
 
 推荐次序：P0 先行（最小、最独特，B 的 glance 卡正需要 A 的状态作内容）；L0 可与 P0 并行小步。

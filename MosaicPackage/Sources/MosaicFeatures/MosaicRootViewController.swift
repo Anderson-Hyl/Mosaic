@@ -616,6 +616,12 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onMoveTilesToRoom = { [weak self] tileIDs, roomID in
       self?.store.send(.moveTilesToRoom(tileIDs: tileIDs, destinationRoomID: roomID))
     }
+    canvas.onSplitToNewRoom = { [weak self] tileIDs in
+      self?.store.send(.graduateSplitTapped(tileIDs: tileIDs))
+    }
+    canvas.onEncloseWorkspace = { [weak self] in
+      self?.store.send(.encloseSelectionAsWorkspace)
+    }
     canvas.onWallpaperRequested = { [weak self] workspaceID in
       self?.presentWallpaperSheet(workspaceID: workspaceID)
     }
@@ -1267,11 +1273,15 @@ public final class MosaicRootViewController: NSViewController {
   func performCanvasUndoRedo(_ action: AppFeature.Action) {
     let before = Array(store.canvas.nodes)
     store.send(action)
+    let keep = Set(
+      (store.undoStack.last?.split?.nodeIDs ?? [])
+    )
     CanvasUndoSessionClose.closeRemoved(
       before: before,
       after: store.canvas.nodes,
       windowStreams: windowStreams,
-      webSessions: webSessions
+      webSessions: webSessions,
+      ignoring: keep
     )
   }
 

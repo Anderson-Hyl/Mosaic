@@ -2139,8 +2139,6 @@ public final class InfiniteCanvasNSView: NSView {
       """
     )
 
-    // Always offer the create menu for now (node-specific menus come later).
-    // Placement uses the click's world point whether empty or over a tile.
     callbacks.emptyCanvasContextMenu(worldPoint, event)
   }
 

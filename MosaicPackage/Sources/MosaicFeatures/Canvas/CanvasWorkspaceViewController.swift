@@ -168,6 +168,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
+  public var onSplitToNewRoom: (([CanvasNodeID]) -> Void)?
+  public var onEncloseWorkspace: (() -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
   public var onLockMosaic: ((LockVisual) -> Void)?
 
@@ -783,6 +785,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     menuLogger.notice("presentCreateMenu world=(\(worldPoint.x), \(worldPoint.y))")
 
+    if !store.isOverviewing, let hit = hitTile(at: worldPoint) {
+      presentGraduateMenu(hit: hit, at: worldPoint, event: event, relativeTo: canvasView)
+      return
+    }
+
     let region = store.workspaces.region(containing: CanvasRect(
       x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
     ))
@@ -793,6 +800,34 @@ public final class CanvasWorkspaceViewController: NSViewController {
       destinations: moveDestinations
     )
 
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] id in
+        self?.handleCreateMenuSelection(id, at: worldPoint)
+      }
+    )
+  }
+
+  private func hitTile(at worldPoint: CanvasPoint) -> CanvasNode? {
+    store.nodes.last { $0.frame.contains(worldPoint) }
+  }
+
+  private func presentGraduateMenu(
+    hit: CanvasNode,
+    at worldPoint: CanvasPoint,
+    event: NSEvent,
+    relativeTo canvasView: NSView
+  ) {
+    contextRegionID = nil
+    if !store.selection.contains(hit.id) {
+      store.send(.selectionChanged([hit.id]))
+      store.send(.focusNode(hit.id))
+    }
+    let entries = Self.graduateMenuEntries(destinations: moveDestinations)
     MosaicContextMenu.present(
       entries: entries,
       showsSearch: false,
@@ -848,6 +883,22 @@ public final class CanvasWorkspaceViewController: NSViewController {
       )
     {
       store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
+      return
+    }
+    if id == Self.splitToNewRoomItemID {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onSplitToNewRoom?(tileIDs)
+      return
+    }
+    if id == Self.encloseWorkspaceItemID {
+      onEncloseWorkspace?()
+      return
+    }
+    if let destination = Self.moveDestination(from: id), contextRegionID == nil {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onMoveTilesToRoom?(tileIDs, destination)
       return
     }
     if id == Self.newWorkspaceItemID {
@@ -1968,6 +2019,33 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let lockMosaicItemID = "mosaic.lock"
   static let moveToRoomMenuID = "mosaic.move-room"
   static let moveToRoomPrefix = "mosaic.move-room."
+  static let splitToNewRoomItemID = LobbyGraduate.splitRoomItemID
+  static let encloseWorkspaceItemID = LobbyGraduate.encloseWorkspaceItemID
+
+  static func graduateMenuEntries(
+    destinations: [(id: UUID, name: String)]
+  ) -> [MosaicContextMenuEntry] {
+    var entries: [MosaicContextMenuEntry] = [
+      .item(
+        MosaicContextMenuItem(
+          id: splitToNewRoomItemID,
+          title: "Split to New Room…",
+          systemImage: "square.split.2x1"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: encloseWorkspaceItemID,
+          title: "Enclose Workspace",
+          systemImage: "rectangle.dashed"
+        )
+      ),
+    ]
+    if let move = moveToRoomMenu(destinations: destinations) {
+      entries.append(move)
+    }
+    return entries
+  }
 
   static func moveDestination(from selected: String) -> UUID? {
     guard selected.hasPrefix(moveToRoomPrefix) else { return nil }
