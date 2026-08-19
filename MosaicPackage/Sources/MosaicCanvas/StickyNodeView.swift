@@ -25,6 +25,10 @@ final class StickyNodeView: NSView {
   private var isHovered = false
   private var color: StickyColor = .standard
   private var storedBody = ""
+  private var paintedTheme: MosaicTheme?
+  private var paintedTier: NodeRenderTier?
+  private var paintedSelected: Bool?
+  private var paintedColor: StickyColor?
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
@@ -231,7 +235,7 @@ final class StickyNodeView: NSView {
       }
     }
 
-    applyColors()
+    applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
   }
 
@@ -337,6 +341,17 @@ final class StickyNodeView: NSView {
   private func refreshSwatchVisibility() {
     let show = tier != .thumbnail && (isHovered || isSelected || tier == .live)
     swatchRow.isHidden = !show
+  }
+
+  private func applyColorsIfNeeded() {
+    guard paintedTheme != theme || paintedTier != tier || paintedSelected != isSelected
+      || paintedColor != color
+    else { return }
+    paintedTheme = theme
+    paintedTier = tier
+    paintedSelected = isSelected
+    paintedColor = color
+    applyColors()
   }
 
   private func applyColors() {

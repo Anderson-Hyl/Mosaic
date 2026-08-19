@@ -388,9 +388,11 @@ struct TerminalSessionTests {
     let layerColor = try #require(terminal.layer?.backgroundColor)
     let actual = try #require(NSColor(cgColor: layerColor)?.usingColorSpace(.sRGB))
 
-    let expected = try #require(
-      MosaicTheme.standard.colors.background.usingColorSpace(.sRGB)
-    )
+    var resolved: NSColor?
+    window.effectiveAppearance.performAsCurrentDrawingAppearance {
+      resolved = MosaicTheme.standard.colors.background.usingColorSpace(.sRGB)
+    }
+    let expected = try #require(resolved)
     let delta =
       abs(actual.redComponent - expected.redComponent)
       + abs(actual.greenComponent - expected.greenComponent)

@@ -18,6 +18,9 @@ final class CanvasNodeHostView: NSView {
   private var isOverviewing = false
   private var cameraScalesContent = false
   private var isSettingCameraFrame = false
+  private var appliedNode: CanvasNode?
+  private var appliedIsSelected = false
+  private var appliedInWindow = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -84,6 +87,22 @@ final class CanvasNodeHostView: NSView {
     isOverviewing: Bool = false,
     attention: TileAttentionStore? = nil
   ) {
+    // Skip until the host has been updated in a window — first responder
+    // restore only works after addSubview.
+    if contentView != nil,
+      appliedInWindow,
+      appliedNode == node,
+      self.tier == tier,
+      appliedIsSelected == isSelected,
+      self.zoom == zoom,
+      self.theme == theme,
+      self.isOverviewing == isOverviewing
+    {
+      return
+    }
+    appliedNode = node
+    appliedIsSelected = isSelected
+    appliedInWindow = window != nil
     nodeID = node.id
     self.tier = tier
     self.zoom = zoom

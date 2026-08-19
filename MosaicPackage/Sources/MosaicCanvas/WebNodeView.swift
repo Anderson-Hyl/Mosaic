@@ -27,6 +27,9 @@ final class WebNodeView: NSView {
   private var theme: MosaicTheme
   private var isSelected = false
   private var isMaximized = false
+  private var paintedTheme: MosaicTheme?
+  private var paintedTier: NodeRenderTier?
+  private var paintedSelected: Bool?
   private let sessions: WebSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
@@ -336,7 +339,7 @@ final class WebNodeView: NSView {
     refreshAddressField()
     refreshNavButtons()
     refreshPlaceholder()
-    applyColors()
+    applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
   }
 
@@ -621,6 +624,16 @@ final class WebNodeView: NSView {
     applyColors()
   }
 
+  private func applyColorsIfNeeded() {
+    guard paintedTheme != theme || paintedTier != tier || paintedSelected != isSelected else {
+      return
+    }
+    paintedTheme = theme
+    paintedTier = tier
+    paintedSelected = isSelected
+    applyColors()
+  }
+
   private func applyColors() {
     withEffectiveAppearance {
       TileSelectionChrome.apply(
@@ -664,7 +677,10 @@ final class WebAddressField: NSView, NSTextFieldDelegate {
 
   var stringValue: String {
     get { field.stringValue }
-    set { field.stringValue = newValue }
+    set {
+      guard field.stringValue != newValue else { return }
+      field.stringValue = newValue
+    }
   }
 
   var placeholderString: String = "" {
@@ -708,7 +724,9 @@ final class WebAddressField: NSView, NSTextFieldDelegate {
   }
 
   func apply(theme: MosaicTheme) {
-    field.textColor = theme.colors.text
+    if field.currentEditor() == nil {
+      field.textColor = theme.colors.text
+    }
     field.placeholderAttributedString = NSAttributedString(
       string: placeholderString,
       attributes: [

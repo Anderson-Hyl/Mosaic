@@ -77,7 +77,10 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   public var theme: MosaicTheme = .standard {
-    didSet { applyTheme() }
+    didSet {
+      guard theme != oldValue else { return }
+      applyTheme()
+    }
   }
 
   private var isPresentingMaximize = false

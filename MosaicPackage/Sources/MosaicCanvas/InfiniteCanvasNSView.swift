@@ -40,6 +40,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
   public var theme: MosaicTheme = .standard {
     didSet {
+      guard theme != oldValue else { return }
       applyThemeColors()
       redrawBackground()
       redrawRegions()
@@ -717,12 +718,15 @@ public final class InfiniteCanvasNSView: NSView {
       !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
       || marqueeStartWorldPoint != nil
     let selectionChanged = snapshot.selection != self.snapshot.selection
+    let focusChanged = snapshot.focusedNodeID != self.snapshot.focusedNodeID
     let nodesChanged = incomingNodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
     let regionsChanged = incomingRegions != self.snapshot.workspaces
     let maximizedChanged =
       snapshot.maximizedNodeID != self.snapshot.maximizedNodeID
       || snapshot.maximizedRegionID != self.snapshot.maximizedRegionID
+    let viewportChanged =
+      (forceViewport || !isInteracting) && snapshot.viewport != self.snapshot.viewport
 
     // Structure-only diff, computed against the pre-apply model so store echos
     // of a local drag (identical frames) produce an empty diff.
@@ -777,8 +781,10 @@ public final class InfiniteCanvasNSView: NSView {
       && sceneAnimationDuration > 0
       && !sceneDiff.isEmpty
 
-    if nodesChanged || selectionChanged || regionsChanged || maximizedChanged || overviewChanged
-      || forceViewport || !isInteracting
+    // Do not sync on every idle apply. Typing already wrote the body locally;
+    // rebuilding every host restyles every editor.
+    if nodesChanged || selectionChanged || focusChanged || regionsChanged || maximizedChanged
+      || overviewChanged || forceViewport || viewportChanged
     {
       syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()

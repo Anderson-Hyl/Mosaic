@@ -8,7 +8,10 @@ import AppKit
 @MainActor
 public final class MosaicTextField: NSView {
   public var theme: MosaicTheme = .standard {
-    didSet { applyTheme() }
+    didSet {
+      guard theme != oldValue else { return }
+      applyTheme()
+    }
   }
 
   public var placeholder: String = "" {
@@ -145,7 +148,10 @@ public final class MosaicTextField: NSView {
       layer?.borderWidth = isFocused ? 2 : 1
       layer?.borderColor = border.cgColor
     }
-    field.textColor = isEnabled ? theme.colors.text : theme.colors.tertiaryText
+    let color = isEnabled ? theme.colors.text : theme.colors.tertiaryText
+    if field.currentEditor() == nil {
+      field.textColor = color
+    }
     leadingIconView.contentTintColor = theme.colors.tertiaryText
   }
 

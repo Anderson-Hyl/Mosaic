@@ -13,6 +13,9 @@ final class TextNodeView: NSView {
   private var isSelected = false
   private var isMaximized = false
   private var storedBody = ""
+  private var paintedTheme: MosaicTheme?
+  private var paintedTier: NodeRenderTier?
+  private var paintedSelected: Bool?
 
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var textView: NoteTextView?
@@ -90,7 +93,12 @@ final class TextNodeView: NSView {
       bodyLabel.isHidden = false
       labelBottom?.isActive = true
       let display = node.content.trimmingCharacters(in: .whitespacesAndNewlines)
-      bodyLabel.stringValue = display.isEmpty ? "Text" : display
+      TileChrome.applyBodyCopy(
+        bodyLabel,
+        string: display.isEmpty ? "Text" : display,
+        color: display.isEmpty ? theme.colors.tertiaryText : theme.colors.text,
+        lineHeightMultiple: TileChrome.textBodyLineHeightMultiple
+      )
     case .live:
       bodyLabel.isHidden = true
       labelBottom?.isActive = false
@@ -106,7 +114,7 @@ final class TextNodeView: NSView {
       }
     }
 
-    applyColors()
+    applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
   }
 
@@ -185,6 +193,16 @@ final class TextNodeView: NSView {
     textView = nil
   }
 
+  private func applyColorsIfNeeded() {
+    guard paintedTheme != theme || paintedTier != tier || paintedSelected != isSelected else {
+      return
+    }
+    paintedTheme = theme
+    paintedTier = tier
+    paintedSelected = isSelected
+    applyColors()
+  }
+
   private func applyColors() {
     withEffectiveAppearance {
       TileSelectionChrome.apply(
@@ -196,8 +214,16 @@ final class TextNodeView: NSView {
     }
     let empty = storedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     bodyLabel.textColor = empty ? theme.colors.tertiaryText : theme.colors.text
-    textView?.textColor = theme.colors.text
-    textView?.insertionPointColor = theme.colors.accent
+    if let textView {
+      textView.textColor = theme.colors.text
+      textView.insertionPointColor = theme.colors.accent
+      if let style = textView.defaultParagraphStyle, let storage = textView.textStorage {
+        let range = NSRange(location: 0, length: storage.length)
+        if range.length > 0 {
+          storage.addAttribute(.paragraphStyle, value: style, range: range)
+        }
+      }
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {

@@ -20,6 +20,10 @@ final class TerminalNodeView: NSView {
   private var theme: MosaicTheme
   private var isSelected = false
   private var isMaximized = false
+  private var paintedTheme: MosaicTheme?
+  private var paintedTier: NodeRenderTier?
+  private var paintedSelected: Bool?
+  private var paintedTerminal: ObjectIdentifier?
   private let sessions: TerminalSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
@@ -264,7 +268,7 @@ final class TerminalNodeView: NSView {
       }
     }
 
-    applyColors()
+    applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
   }
 
@@ -475,6 +479,7 @@ final class TerminalNodeView: NSView {
       addSubview(terminal)
     }
     attachedTerminal = terminal
+    applyColorsIfNeeded()
   }
 
   /// Where the terminal sits inside the tile: below the title, inset by padding.
@@ -513,6 +518,18 @@ final class TerminalNodeView: NSView {
   }
 
   // MARK: - Appearance
+
+  private func applyColorsIfNeeded() {
+    let terminalID = attachedTerminal.map { ObjectIdentifier($0) }
+    guard paintedTheme != theme || paintedTier != tier || paintedSelected != isSelected
+      || paintedTerminal != terminalID
+    else { return }
+    paintedTheme = theme
+    paintedTier = tier
+    paintedSelected = isSelected
+    paintedTerminal = terminalID
+    applyColors()
+  }
 
   private func applyColors() {
     withEffectiveAppearance {
