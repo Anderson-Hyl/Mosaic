@@ -85,10 +85,14 @@ public final class CanvasWorkspaceNSView: NSView {
     didSet { lobbyButton.onActivate = onGoHome }
   }
 
+  public var onQuickStartAction: ((String) -> Void)?
+  public var onOpenRecentRoom: ((UUID) -> Void)?
+
   public var isLobby: Bool = false {
     didSet {
       guard isLobby != oldValue else { return }
       refreshLobbyButton()
+      refreshQuickStart()
     }
   }
 
@@ -115,6 +119,12 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private var isPresentingMaximize = false
+  private var isOverviewing = false
+  private var nodeCount = 0
+  private var workspaceCount = 0
+  private var recentRooms: [LobbyQuickStartRoom] = []
+  private let quickStartView = LobbyQuickStartView(frame: .zero)
+  private var quickStartConstraints: [NSLayoutConstraint] = []
   private var transportSoundtrack: RoomSoundtrack?
   private var transportArtwork: NSImage?
   private var transportIsPlaying = false
@@ -182,6 +192,12 @@ public final class CanvasWorkspaceNSView: NSView {
     lobbyButton.translatesAutoresizingMaskIntoConstraints = false
     jumpPaletteButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
+    quickStartView.onAction = { [weak self] id in
+      self?.onQuickStartAction?(id)
+    }
+    quickStartView.onOpenRoom = { [weak self] id in
+      self?.onOpenRecentRoom?(id)
+    }
     addSubview(chromeView)
     addSubview(minimapView)
     addSubview(roomButton)
@@ -282,6 +298,7 @@ public final class CanvasWorkspaceNSView: NSView {
     applyTheme()
     refreshLobbyButton()
     refreshSidebarChrome()
+    refreshQuickStart()
   }
 
   private var chromeAfterSidebar: NSLayoutConstraint?
@@ -480,8 +497,23 @@ public final class CanvasWorkspaceNSView: NSView {
     sidebarButton.apply(theme: theme)
     lobbyButton.apply(theme: theme)
     jumpPaletteButton.apply(theme: theme)
+    quickStartView.apply(theme: theme)
     refreshLobbyButton()
   }
+
+  public func applyQuickStart(rooms: [LobbyQuickStartRoom]) {
+    recentRooms = rooms
+    quickStartView.apply(rooms: rooms, theme: theme)
+    refreshQuickStart()
+  }
+
+  public var isQuickStartVisibleForTesting: Bool {
+    quickStartView.superview === self && !quickStartView.isHidden
+  }
+
+  public var quickStartAnchor: NSView { quickStartView }
+
+  public func quickStartViewForTesting() -> LobbyQuickStartView { quickStartView }
 
   public func applySoundtrackTransport(
     soundtrack: RoomSoundtrack?,
@@ -511,8 +543,12 @@ public final class CanvasWorkspaceNSView: NSView {
     } else {
       refreshSidebarChrome()
     }
+    nodeCount = snapshot.nodes.count
+    workspaceCount = snapshot.workspaces.count
+    isOverviewing = snapshot.isOverviewing
     renderSoundtrackTransport()
     renderAttentionPill()
+    refreshQuickStart()
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
       zoom: snapshot.viewport.zoom,
@@ -549,6 +585,50 @@ public final class CanvasWorkspaceNSView: NSView {
     }
     attentionPill.apply(count: attentionCount, titles: attentionTitles, theme: theme)
     attentionToSoundtrack?.constant = attentionCount > 0 ? -8 : 0
+  }
+
+  private func refreshQuickStart() {
+    let show = LobbyQuickStart.shouldShow(
+      isLobby: isLobby,
+      nodeCount: nodeCount,
+      workspaceCount: workspaceCount,
+      isPresentingMaximize: isPresentingMaximize,
+      isOverviewing: isOverviewing
+    )
+    if show {
+      attachQuickStart()
+      quickStartView.apply(rooms: recentRooms, theme: theme)
+      quickStartView.isHidden = false
+    } else {
+      detachQuickStart()
+    }
+  }
+
+  private func attachQuickStart() {
+    guard quickStartView.superview !== self else { return }
+    quickStartView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(quickStartView, positioned: .above, relativeTo: canvasView)
+    NSLayoutConstraint.deactivate(quickStartConstraints)
+    quickStartConstraints = [
+      quickStartView.centerXAnchor.constraint(equalTo: centerXAnchor),
+      quickStartView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 16),
+      quickStartView.leadingAnchor.constraint(
+        greaterThanOrEqualTo: leadingAnchor,
+        constant: 48
+      ),
+      quickStartView.trailingAnchor.constraint(
+        lessThanOrEqualTo: trailingAnchor,
+        constant: -48
+      ),
+    ]
+    NSLayoutConstraint.activate(quickStartConstraints)
+  }
+
+  private func detachQuickStart() {
+    guard quickStartView.superview != nil else { return }
+    NSLayoutConstraint.deactivate(quickStartConstraints)
+    quickStartConstraints = []
+    quickStartView.removeFromSuperview()
   }
 }
 

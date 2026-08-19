@@ -135,6 +135,9 @@ public final class MosaicRootViewController: NSViewController {
         guard room.id != self.store.roomID else { return nil }
         return (room.id, room.name)
       }
+      self.canvasController?.lobbyRecentRooms = LobbyQuickStartAssembly.recentRooms(
+        from: self.store.outline
+      )
       self.presentWorkspaceEditorIfNeeded()
       self.presentJumpPaletteIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
@@ -685,6 +688,14 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onGoHome = { [weak self] in
       self?.goHomeFromChrome()
+    }
+    canvas.onPRReview = { [weak self] in
+      self?.store.send(.prReviewTapped)
+    }
+    canvas.onOpenRecentRoom = { [weak self] roomID in
+      self?.store.send(
+        .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
+      )
     }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)

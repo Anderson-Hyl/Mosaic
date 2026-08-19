@@ -149,6 +149,16 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onGoHome = onGoHome }
   }
 
+  public var onPRReview: (() -> Void)?
+  public var onOpenRecentRoom: ((UUID) -> Void)?
+
+  public var lobbyRecentRooms: [LobbyQuickStartRoom] = [] {
+    didSet {
+      guard lobbyRecentRooms != oldValue else { return }
+      workspaceView?.applyQuickStart(rooms: lobbyRecentRooms)
+    }
+  }
+
   public var isLobby: Bool = false {
     didSet {
       guard isLobby != oldValue else { return }
@@ -377,6 +387,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onJumpNextWaiting = onJumpNextWaiting
     workspace.onJumpPalette = onJumpPalette
     workspace.onGoHome = onGoHome
+    workspace.onQuickStartAction = { [weak self] id in
+      self?.handleQuickStartAction(id)
+    }
+    workspace.onOpenRecentRoom = { [weak self] id in
+      self?.onOpenRecentRoom?(id)
+    }
+    workspace.applyQuickStart(rooms: lobbyRecentRooms)
     workspace.isLobby = isLobby
     workspace.onToggleSidebar = onToggleSidebar
     workspace.onExpandSidebarOverlay = onExpandSidebarOverlay
@@ -784,6 +801,34 @@ public final class CanvasWorkspaceViewController: NSViewController {
       event: event,
       onSelect: { [weak self] id in
         self?.handleCreateMenuSelection(id, at: worldPoint)
+      }
+    )
+  }
+
+  func handleQuickStartAction(_ id: String) {
+    let point = cameraViewport?.center ?? store.viewport.center
+    if id == LobbyQuickStart.prReviewActionID {
+      onPRReview?()
+      return
+    }
+    if id == LobbyQuickStart.agentActionID {
+      presentQuickStartAgentMenu()
+      return
+    }
+    handleCreateMenuSelection(id, at: point)
+  }
+
+  private func presentQuickStartAgentMenu() {
+    guard let workspaceView, let event = NSApp.currentEvent else { return }
+    MosaicContextMenu.present(
+      entries: AgentTool.allCases.map { .item(Self.agentItem($0)) },
+      showsSearch: false,
+      theme: theme,
+      relativeTo: workspaceView.quickStartAnchor,
+      event: event,
+      onSelect: { [weak self] id in
+        let point = self?.cameraViewport?.center ?? self?.store.viewport.center ?? .zero
+        self?.handleCreateMenuSelection(id, at: point)
       }
     )
   }

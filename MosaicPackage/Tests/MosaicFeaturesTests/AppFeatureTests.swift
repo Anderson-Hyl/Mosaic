@@ -38,7 +38,13 @@ struct AppFeatureTests {
     await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = [
-        RoomOutline(id: Room.lobbyID, name: Room.lobbyName, isLobby: true, workspaces: [])
+        RoomOutline(
+          id: Room.lobbyID,
+          name: Room.lobbyName,
+          isLobby: true,
+          lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000),
+          workspaces: []
+        )
       ]
     }
   }
@@ -113,7 +119,13 @@ struct AppFeatureTests {
     await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = [
-        RoomOutline(id: Room.lobbyID, name: Room.lobbyName, isLobby: true, workspaces: [])
+        RoomOutline(
+          id: Room.lobbyID,
+          name: Room.lobbyName,
+          isLobby: true,
+          lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000),
+          workspaces: []
+        )
       ]
     }
 
@@ -197,6 +209,7 @@ private func seededOutline(includingLobby: Bool = false) -> [RoomOutline] {
     id: UUID(0),
     name: "Main Room",
     directoryPath: seededDirectory,
+    lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000),
     workspaces: [
       WorkspaceOutline(
         id: UUID(1),

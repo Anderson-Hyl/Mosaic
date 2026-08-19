@@ -48,6 +48,11 @@ struct RoomStoreTests {
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(reloaded.roomID == studio.id)
     #expect(!reloaded.isLobby)
+
+    let outline = try await RoomStore.loadOutline()
+    let opened = try #require(outline.first { $0.id == studio.id })
+    #expect(opened.lastOpenedAt != nil)
+    #expect(outline.first { $0.isLobby }?.id == Room.lobbyID)
   }
 
   @Test

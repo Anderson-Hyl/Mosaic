@@ -56,6 +56,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var pinnedAt: Date?
   public var tint: WorkspaceAccent?
   public var isLobby: Bool
+  public var lastOpenedAt: Date?
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
@@ -67,6 +68,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     pinnedAt: Date? = nil,
     tint: WorkspaceAccent? = nil,
     isLobby: Bool = false,
+    lastOpenedAt: Date? = nil,
     workspaces: [WorkspaceOutline],
     freeTiles: [FreeTileOutline] = []
   ) {
@@ -76,6 +78,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     self.pinnedAt = pinnedAt
     self.tint = tint
     self.isLobby = isLobby
+    self.lastOpenedAt = lastOpenedAt
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
@@ -619,6 +622,7 @@ extension RoomStore {
           pinnedAt: room.pinnedAt,
           tint: room.pinnedAt == nil ? nil : (room.tint ?? .standard),
           isLobby: room.isLobby,
+          lastOpenedAt: room.lastOpenedAt,
           workspaces: workspaces
             .filter { $0.roomID == room.id }
             .map { workspace in
