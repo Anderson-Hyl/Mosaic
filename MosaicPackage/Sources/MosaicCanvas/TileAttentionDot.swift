@@ -8,15 +8,15 @@ import MosaicCore
 /// Halo is a 3pt wash around the core, not a radar pulse. World units stay
 /// 8pt: inverse-zoom here would swim the title bar (see TileChromeZoomTests).
 @MainActor
-final class TileAttentionDot: NSView {
-  static let side: CGFloat = 8
+public final class TileAttentionDot: NSView {
+  public static let side: CGFloat = 8
   static let haloSpread: CGFloat = 3
 
   private(set) var status: TileAttentionStatus = .quiet
   private var theme: MosaicTheme = .standard
   private let haloLayer = CALayer()
 
-  override init(frame: NSRect) {
+  public override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     layer?.masksToBounds = false
@@ -31,23 +31,23 @@ final class TileAttentionDot: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  override var intrinsicContentSize: NSSize {
+  public override var intrinsicContentSize: NSSize {
     NSSize(width: Self.side, height: Self.side)
   }
 
-  func apply(status: TileAttentionStatus, theme: MosaicTheme) {
+  public func apply(status: TileAttentionStatus, theme: MosaicTheme) {
     self.status = status
     self.theme = theme
     setAccessibilityLabel(status.accessibilityLabel)
     paint()
   }
 
-  override func layout() {
+  public override func layout() {
     super.layout()
     paint()
   }
 
-  override func viewDidChangeEffectiveAppearance() {
+  public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     paint()
   }

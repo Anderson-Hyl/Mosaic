@@ -5,7 +5,7 @@ extension AppFeature {
   /// Runtime focus bounce. Not persisted, not undoable, not on the agent
   /// surface — the user owns the camera.
   public enum MRUAction: Equatable, Sendable {
-    /// Explicit whitelist write (pill jump, later overview / palette).
+    /// Explicit whitelist write (pill jump, overview, palette).
     case record(CanvasNodeID)
     /// Tap ⌥Tab: swap the top two and point the camera at the new current.
     case bounce

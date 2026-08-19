@@ -354,6 +354,10 @@ public struct AppFeature {
     public var focusWalk: TileFocusWalk?
     /// In-flight room overview. Nil when looking at the canvas normally.
     public var overview: TileOverview?
+    /// Jump palette overlay. Runtime only — not persisted, not undoable.
+    public var isJumpPalettePresented: Bool
+    /// After a palette pick in another room, maximize once that canvas lands.
+    var pendingPaletteMaximize: Bool
 
     public init(
       phase: Phase = .launching,
@@ -390,7 +394,8 @@ public struct AppFeature {
       lockVisual: LockVisual = .digitalRain,
       focusMRU: TileFocusMRU = TileFocusMRU(),
       focusWalk: TileFocusWalk? = nil,
-      overview: TileOverview? = nil
+      overview: TileOverview? = nil,
+      isJumpPalettePresented: Bool = false
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -429,6 +434,8 @@ public struct AppFeature {
       self.focusMRU = focusMRU
       self.focusWalk = focusWalk
       self.overview = overview
+      self.isJumpPalettePresented = isJumpPalettePresented
+      self.pendingPaletteMaximize = false
     }
 
     /// Any store-owned modal is up. Wallpaper is presented locally and is
@@ -447,6 +454,7 @@ public struct AppFeature {
         || isSoundtrackPickerPresented
         || isRoomEditorPresented
         || isPRReviewEditorPresented
+        || isJumpPalettePresented
     }
 
     /// Live tile counts for the room on screen, so badges track drags without a
@@ -661,6 +669,7 @@ public struct AppFeature {
     case unlockMosaic
     case mru(MRUAction)
     case overview(OverviewAction)
+    case jumpPalette(JumpPaletteAction)
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -987,6 +996,7 @@ public struct AppFeature {
 
       case .sidebarTileFocusAbandoned:
         state.pendingSidebarFocusTileID = nil
+        state.pendingPaletteMaximize = false
         return .none
 
       case let .workspaceActivated(snapshot):
@@ -1005,7 +1015,9 @@ public struct AppFeature {
           viewSize: state.canvas.viewSize
         )
         let pending = state.pendingSidebarFocusTileID
+        let maximizePending = state.pendingPaletteMaximize
         state.pendingSidebarFocusTileID = nil
+        state.pendingPaletteMaximize = false
         if let pending {
           state.canvas.focusTile(pending, fit: true)
           state.recordFocus(pending)
@@ -1024,6 +1036,9 @@ public struct AppFeature {
           state.isPRReviewEditorPresented = false
           state.prReviewEditorError = nil
           return installPRReview(state: &state, spec: pending)
+        }
+        if let pending, maximizePending {
+          return .send(.canvas(.toggleMaximized(pending)))
         }
         return .none
 
@@ -2285,6 +2300,9 @@ public struct AppFeature {
       case let .overview(overviewAction):
         return applyOverview(overviewAction, state: &state)
 
+      case let .jumpPalette(paletteAction):
+        return applyJumpPalette(paletteAction, state: &state)
+
       case .canvas(.viewportSettled):
         if state.overview != nil { return .none }
         return persistCanvasEffect(state: state)
@@ -2782,6 +2800,58 @@ public struct AppFeature {
         return applyOverview(.exitRestore, state: &state)
       }
       return applyOverview(.enter(viewport: viewport), state: &state)
+    }
+  }
+
+  private func applyJumpPalette(_ action: JumpPaletteAction, state: inout State) -> Effect<Action> {
+    switch action {
+    case .opened:
+      guard !state.isAppLocked, state.phase == .ready, state.roomID != nil else {
+        return .none
+      }
+      if state.isJumpPalettePresented { return .none }
+      guard !state.isModalSheetPresented else { return .none }
+      state.cancelFocusWalk()
+      state.isJumpPalettePresented = true
+      return .none
+
+    case .dismissed:
+      state.isJumpPalettePresented = false
+      return .none
+
+    case let .pick(pick):
+      state.isJumpPalettePresented = false
+      switch pick {
+      case let .tile(id, fullscreen):
+        guard state.canvas.nodes[id: id] != nil else { return .none }
+        state.cancelOverview()
+        state.canvas.focusTile(id, fit: true)
+        state.recordFocus(id)
+        if fullscreen, !state.canvas.isPresentingMaximize {
+          return .merge(
+            persistCanvasEffect(state: state),
+            .send(.canvas(.toggleMaximized(id)))
+          )
+        }
+        return persistCanvasEffect(state: state)
+
+      case let .elsewhere(roomID, tileID, fullscreen):
+        state.cancelOverview()
+        state.pendingPaletteMaximize = fullscreen
+        return .send(.tileSelected(roomID: roomID, tileID: tileID))
+
+      case let .room(roomID):
+        state.cancelOverview()
+        return .send(
+          .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
+        )
+
+      case .action(.prReview):
+        return .send(.prReviewTapped)
+
+      case .action(.worktree):
+        return .send(.worktreeRequested(at: state.canvas.viewport.center))
+      }
     }
   }
 

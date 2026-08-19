@@ -141,6 +141,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onJumpNextWaiting = onJumpNextWaiting }
   }
 
+  public var onJumpPalette: (() -> Void)? {
+    didSet { workspaceView?.onJumpPalette = onJumpPalette }
+  }
+
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
@@ -360,6 +364,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
     workspace.onJumpNextWaiting = onJumpNextWaiting
+    workspace.onJumpPalette = onJumpPalette
     workspace.onToggleSidebar = onToggleSidebar
     workspace.onExpandSidebarOverlay = onExpandSidebarOverlay
     workspace.onDismissSidebarOverlay = onDismissSidebarOverlay

@@ -3,8 +3,8 @@ import MosaicCore
 
 /// Title-bar tag and pill copy. English to match the rest of chrome; 11pt
 /// caption, never 10pt.
-enum TileAttentionCopy {
-  static func tag(for record: TileAttentionStore.Record, now: Date) -> String? {
+public enum TileAttentionCopy {
+  public static func tag(for record: TileAttentionStore.Record, now: Date) -> String? {
     switch record.status {
     case .quiet, .running:
       return nil

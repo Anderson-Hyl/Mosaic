@@ -55,6 +55,10 @@ public final class TileAttentionStore {
     records[id]?.status ?? .quiet
   }
 
+  public func allWaitingIDs() -> [CanvasNodeID] {
+    waitingIDs(in: records.keys)
+  }
+
   /// Waiting tiles in `ids`, oldest first — the pill's jump order.
   public func waitingIDs(in ids: some Sequence<CanvasNodeID>) -> [CanvasNodeID] {
     ids.filter { records[$0]?.status == .waiting }

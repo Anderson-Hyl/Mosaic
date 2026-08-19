@@ -382,6 +382,22 @@ struct TileShortcutTests {
         from: keyEvent(characters: "o", modifiers: [.option, .shift])
       ) == nil
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "k", modifiers: .command)
+      ) == .jumpPalette
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "K", modifiers: .command)
+      ) == .jumpPalette
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "k", modifiers: [.command, .shift])
+      ) == nil,
+      "plain ⌘K opens the jump palette"
+    )
   }
 
   @Test

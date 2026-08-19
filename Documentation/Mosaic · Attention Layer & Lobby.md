@@ -67,7 +67,7 @@ macOS 对照：Spaces ≈ Room（少人用）；Mission Control / ⌘Tab / Dock 
 2. **C**：MRU 弹跳——一键回「刚才那个」，不经过思考。
 3. **B**：总览模式——fit 全房、glance 身份渲染、点击飞入、Esc 原路返回。
 4. **E**：门厅——不可删、置顶、quick start 空态、圈选毕业。
-5. **D**：跳转面板只定词汇与位次（Workflow Recipes 的「Later: command palette」在此兑现）。
+5. **D**：跳转面板 — tile / room / recipe 同一入口（Workflow Recipes 的 command palette）。
 
 ### Non-Goals
 
@@ -78,7 +78,7 @@ macOS 对照：Spaces ≈ Room（少人用）；Mission Control / ⌘Tab / Dock 
 - 「等输入」启发式默认开启（只作可选 tier，见 A）。
 - 新 tile kind、插件钩子、任意用户脚本。
 - Room 删除 / 归档本身（E 只解除其前提障碍，C8 另行处理）。
-- D 的实现。
+- D 的实现。（P3 shipped：⌘K 跳转面板。）
 
 ---
 
@@ -177,11 +177,11 @@ Quick start 空态（0 节点时由 canvas 绘制，非 tile）：
 
 C8 关系：门厅承担连续性之后，普通 room 的删除 / 归档才有安全的产品答案。本设计不实现删除，只解除前提障碍。
 
-### D · 跳转面板（只定词汇）
+### D · 跳转面板
 
 - 行 = glance 卡的横排：图标 + 名 + 状态点 + ⌘digit / ↵。
 - 源顺序：已加载 room 的 tile → 后台 waiting tile（带 room 名）→ room → recipe 动作。
-- 排 A / C / B 之后；入口与键位随实现定。
+- 入口：⌘K、View ▸ Jump to…、chrome 右侧放大镜。↵ 飞入；⌘↵ 最大化 tile；Esc 关闭。
 
 ---
 
@@ -205,7 +205,7 @@ Track 1（注意力）与 Track 2（地面）可并行。
 | **P0** | A：状态 + 药丸 + 跳转（本房） | TestStore 状态机单测（exit / bell / MCP → 状态与衰减）；thumbnail tier 仍见状态点；药丸计数 = waiting 数、0 隐藏；跳转落到最旧 waiting；重启后全部 quiet |
 | **P1** | C：MRU 弹跳 | 白名单事件才入栈；单击互换、按住走列表；Esc 取消回原位；栈不入库 |
 | **P2** | B：总览 | **Shipped 2026-08-19.** 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光。未做按住 peek / 三指上滑。 |
-| **P3** | D：palette | 另立验收 |
+| **P3** | D：palette | **Shipped 2026-08-19.** ⌘K / View ▸ Jump to… / chrome search. Type-to-filter. Order: loaded-room tiles (waiting first) → background waiting (room name) → other rooms → recipe actions (PR Review, Worktree). ↵ flies in (`focusTile(fit:)`); ⌘↵ maximizes a tile; Esc / second ⌘K closes. Not persisted, not undo, no agent tool. |
 | **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | 迁移幂等；RoomClose 跳过门厅；sidebar 恒第一；首启落门厅 |
 | **L1** | E：quick-start 空态 | 0 节点显示、首节点退场；动作与 ⌘N 同 reducer；最近房间点击即开 |
 | **L2** | E：毕业菜单 | 拆 Room 单 memento 撤销；PTY 不断线；圈 Workspace 几何归属正确 |

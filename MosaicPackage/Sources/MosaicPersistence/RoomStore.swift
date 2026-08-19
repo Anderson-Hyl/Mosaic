@@ -393,6 +393,52 @@ public enum RoomStore {
     )
   }
 
+  public struct TileJumpRecord: Equatable, Sendable {
+    public var id: UUID
+    public var roomID: UUID
+    public var roomName: String
+    public var title: String
+    public var kind: CanvasNodeKind
+    public var shortcutDigit: Int?
+
+    public init(
+      id: UUID,
+      roomID: UUID,
+      roomName: String,
+      title: String,
+      kind: CanvasNodeKind,
+      shortcutDigit: Int? = nil
+    ) {
+      self.id = id
+      self.roomID = roomID
+      self.roomName = roomName
+      self.title = title
+      self.kind = kind
+      self.shortcutDigit = shortcutDigit
+    }
+  }
+
+  public static func tiles(ids: [UUID]) async throws -> [TileJumpRecord] {
+    guard !ids.isEmpty else { return [] }
+    @Dependency(\.defaultDatabase) var database
+    let wanted = Set(ids)
+    return try await database.read { db in
+      let tiles = try Tile.fetchAll(db).filter { wanted.contains($0.id) }
+      let rooms = Dictionary(uniqueKeysWithValues: try Room.fetchAll(db).map { ($0.id, $0.name) })
+      return tiles.compactMap { tile in
+        guard let roomName = rooms[tile.roomID] else { return nil }
+        return TileJumpRecord(
+          id: tile.id,
+          roomID: tile.roomID,
+          roomName: roomName,
+          title: tile.title,
+          kind: tile.kind,
+          shortcutDigit: tile.shortcutDigit
+        )
+      }
+    }
+  }
+
   public static func tileIDs(
     kind: CanvasNodeKind,
     roomID: UUID? = nil

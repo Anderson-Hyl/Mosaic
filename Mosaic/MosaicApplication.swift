@@ -140,6 +140,13 @@ enum MosaicApplication {
     )
     overview.keyEquivalentModifierMask = [.option]
     viewMenu.addItem(overview)
+    let jump = NSMenuItem(
+      title: "Jump to…",
+      action: #selector(MosaicRootViewController.mosaicJumpPalette(_:)),
+      keyEquivalent: "k"
+    )
+    jump.keyEquivalentModifierMask = [.command]
+    viewMenu.addItem(jump)
     let toggleMaximize = NSMenuItem(
       title: "Toggle Maximize",
       action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),

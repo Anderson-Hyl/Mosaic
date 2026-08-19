@@ -25,6 +25,14 @@ public final class CanvasWorkspaceNSView: NSView {
   )
   /// Unpinned-and-collapsed chrome: the current room, where the overlay grows.
   let roomPill = CurrentRoomPill(frame: .zero)
+  /// Far right of the chrome: open the jump palette.
+  let jumpPaletteButton = MosaicGlyphButton(
+    systemImage: "magnifyingglass",
+    accessibilityLabel: "Jump to",
+    size: .large,
+    chrome: .floating,
+    toolTip: "Jump to a tile, room, or action"
+  )
 
   public var onRoomSettings: (() -> Void)? {
     didSet { roomButton.onActivate = onRoomSettings }
@@ -40,6 +48,10 @@ public final class CanvasWorkspaceNSView: NSView {
 
   public var onJumpNextWaiting: (() -> Void)? {
     didSet { attentionPill.onJump = onJumpNextWaiting }
+  }
+
+  public var onJumpPalette: (() -> Void)? {
+    didSet { jumpPaletteButton.onActivate = onJumpPalette }
   }
 
   public var onToggleSidebar: (() -> Void)? {
@@ -148,6 +160,7 @@ public final class CanvasWorkspaceNSView: NSView {
     attentionPill.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     roomPill.translatesAutoresizingMaskIntoConstraints = false
+    jumpPaletteButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
     addSubview(chromeView)
     addSubview(minimapView)
@@ -156,6 +169,7 @@ public final class CanvasWorkspaceNSView: NSView {
     addSubview(attentionPill)
     addSubview(sidebarButton)
     addSubview(roomPill)
+    addSubview(jumpPaletteButton)
 
     chromeAfterSidebar = chromeView.leadingAnchor.constraint(
       equalTo: sidebarButton.trailingAnchor,
@@ -184,7 +198,10 @@ public final class CanvasWorkspaceNSView: NSView {
 
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      jumpPaletteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      jumpPaletteButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      roomButton.trailingAnchor.constraint(equalTo: jumpPaletteButton.leadingAnchor, constant: -8),
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       soundtrackTransport.trailingAnchor.constraint(
@@ -427,6 +444,7 @@ public final class CanvasWorkspaceNSView: NSView {
     soundtrackTransport.apply(theme: theme)
     attentionPill.apply(theme: theme)
     sidebarButton.apply(theme: theme)
+    jumpPaletteButton.apply(theme: theme)
   }
 
   public func applySoundtrackTransport(
@@ -449,6 +467,7 @@ public final class CanvasWorkspaceNSView: NSView {
     chromeView.isHidden = snapshot.isPresentingMaximize
     minimapView.isHidden = snapshot.isPresentingMaximize
     roomButton.isHidden = snapshot.isPresentingMaximize
+    jumpPaletteButton.isHidden = snapshot.isPresentingMaximize
     sidebarButton.isHidden = true
     if snapshot.isPresentingMaximize {
       roomPill.isHidden = true

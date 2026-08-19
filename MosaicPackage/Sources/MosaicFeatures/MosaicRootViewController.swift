@@ -27,6 +27,8 @@ public final class MosaicRootViewController: NSViewController {
   private var roomCloseConfirm: RoomCloseViewController?
   private var wallpaperSheet: WallpaperSheetViewController?
   private var newItemSheet: NewItemSheetViewController?
+  private var jumpPalette: JumpPaletteViewController?
+  private var jumpPaletteElsewhere: [RoomStore.TileJumpRecord] = []
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -133,6 +135,7 @@ public final class MosaicRootViewController: NSViewController {
         return (room.id, room.name)
       }
       self.presentWorkspaceEditorIfNeeded()
+      self.presentJumpPaletteIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
       self.noiseSessions.setLocked(self.store.isAppLocked)
       self.noiseSessions.observe(Array(self.store.canvas.nodes))
@@ -145,7 +148,13 @@ public final class MosaicRootViewController: NSViewController {
       if self.store.isModalSheetPresented || self.store.isAppLocked {
         self.dismissFocusSwitch(commit: false)
       }
-      if self.store.isModalSheetPresented, self.store.overview != nil {
+      if self.store.isAppLocked, self.store.isJumpPalettePresented {
+        self.store.send(.jumpPalette(.dismissed))
+      }
+      if self.store.isModalSheetPresented,
+        !self.store.isJumpPalettePresented,
+        self.store.overview != nil
+      {
         self.store.send(.overview(.exitRestore))
       }
       self.refreshFocusSwitchHUD()
@@ -168,6 +177,7 @@ public final class MosaicRootViewController: NSViewController {
       matching: [.keyDown, .keyUp, .flagsChanged]
     ) { [weak self] event in
       guard let self else { return event }
+      if self.handleJumpPaletteEvent(event) { return nil }
       if self.handleOverviewEvent(event) { return nil }
       if self.handleFocusSwitchEvent(event) { return nil }
       guard event.type == .keyDown else { return event }
@@ -245,8 +255,8 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// ⌘U soundtrack picker, ⌥` jump to the next waiting tile, ⌥Tab
-  /// bounces focus, and ⌥O toggles room overview. Same window and sheet
+  /// ⌘U soundtrack picker, ⌘K jump palette, ⌥` jump to the next waiting tile,
+  /// ⌥Tab bounces focus, and ⌥O toggles room overview. Same window and sheet
   /// gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
@@ -276,6 +286,8 @@ public final class MosaicRootViewController: NSViewController {
       handleFocusSwitchKeyDown()
     case .toggleOverview:
       toggleOverviewFromKeyboard()
+    case .jumpPalette:
+      toggleJumpPaletteFromKeyboard()
     }
     return true
   }
@@ -321,11 +333,12 @@ public final class MosaicRootViewController: NSViewController {
     case jumpNextWaiting
     case switchFocus
     case toggleOverview
+    case jumpPalette
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
-  /// (move to open space), ⌘U (soundtrack picker), ⌥` (next waiting), ⌥Tab
-  /// (MRU bounce), ⌥O (overview). Nil for anything else.
+  /// (move to open space), ⌘U (soundtrack picker), ⌘K (jump palette), ⌥` (next waiting),
+  /// ⌥Tab (MRU bounce), ⌥O (overview). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -361,6 +374,8 @@ public final class MosaicRootViewController: NSViewController {
       return .newItem
     case "u", "U":
       return .openSoundtrack
+    case "k", "K":
+      return .jumpPalette
     default:
       return nil
     }
@@ -655,6 +670,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
+    }
+    canvas.onJumpPalette = { [weak self] in
+      self?.toggleJumpPaletteFromKeyboard()
     }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
@@ -1193,6 +1211,9 @@ public final class MosaicRootViewController: NSViewController {
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
     }
+    if let palette = jumpPalette, palette.view.superview !== host {
+      pinPalette(palette, to: host)
+    }
   }
 
   private func dismiss(sheet: MosaicSheetViewController) {
@@ -1261,6 +1282,8 @@ public final class MosaicRootViewController: NSViewController {
       return canSwitchFocus
     case #selector(mosaicToggleOverview(_:)):
       return canToggleOverview
+    case #selector(mosaicJumpPalette(_:)):
+      return canOpenJumpPalette
     default:
       return true
     }
@@ -1327,6 +1350,10 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicToggleOverview(_ sender: Any?) {
     toggleOverviewFromKeyboard()
+  }
+
+  @objc public func mosaicJumpPalette(_ sender: Any?) {
+    toggleJumpPaletteFromKeyboard()
   }
 
   @objc public func mosaicSoundtrack(_ sender: Any?) {
@@ -1552,8 +1579,132 @@ public final class MosaicRootViewController: NSViewController {
     ) != nil
   }
 
+  private var canOpenJumpPalette: Bool {
+    guard store.phase == .ready, store.roomID != nil, !store.isAppLocked else {
+      return false
+    }
+    if store.isJumpPalettePresented { return true }
+    return !store.isModalSheetPresented && wallpaperSheet == nil
+  }
+
+  enum JumpPaletteCommit: Equatable {
+    case jump
+    case maximize
+  }
+
+  /// Return flies in. ⌘↩ maximizes. The search field never sees ⌘↩ as
+  /// `insertNewline`, so this has to be intercepted here.
+  static func jumpPaletteCommit(from event: NSEvent) -> JumpPaletteCommit? {
+    guard event.type == .keyDown else { return nil }
+    let isReturn = event.keyCode == 36 || event.keyCode == 76
+      || event.charactersIgnoringModifiers == "\r"
+      || event.charactersIgnoringModifiers == "\n"
+    guard isReturn else { return nil }
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if flags.contains(.option) || flags.contains(.control) { return nil }
+    return flags.contains(.command) ? .maximize : .jump
+  }
+
+  private func handleJumpPaletteEvent(_ event: NSEvent) -> Bool {
+    guard store.isJumpPalettePresented, event.type == .keyDown else { return false }
+    let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+    if isEscape {
+      store.send(.jumpPalette(.dismissed))
+      return true
+    }
+    if Self.canvasChromeChord(from: event) == .jumpPalette {
+      store.send(.jumpPalette(.dismissed))
+      return true
+    }
+    if let commit = Self.jumpPaletteCommit(from: event) {
+      jumpPalette?.confirmHighlighted(fullscreen: commit == .maximize)
+      return true
+    }
+    return false
+  }
+
+  private func toggleJumpPaletteFromKeyboard() {
+    if store.isJumpPalettePresented {
+      store.send(.jumpPalette(.dismissed))
+      return
+    }
+    guard canOpenJumpPalette else { return }
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: false)
+    }
+    store.send(.jumpPalette(.opened))
+  }
+
+  private func presentJumpPaletteIfNeeded() {
+    if store.isJumpPalettePresented, jumpPalette == nil {
+      let palette = JumpPaletteViewController(
+        theme: MosaicTheme(tint: store.tint),
+        onPick: { [weak self] pick in
+          self?.store.send(.jumpPalette(.pick(pick)))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.jumpPalette(.dismissed))
+        }
+      )
+      addChild(palette)
+      pinPalette(palette, to: hostViewForSheets())
+      jumpPalette = palette
+      applyJumpPaletteCatalog(to: palette)
+      loadJumpPaletteElsewhere(into: palette)
+      palette.viewDidAppear()
+    } else if store.isJumpPalettePresented, let palette = jumpPalette {
+      palette.apply(theme: MosaicTheme(tint: store.tint))
+      applyJumpPaletteCatalog(to: palette)
+    } else if !store.isJumpPalettePresented, let palette = jumpPalette {
+      palette.view.removeFromSuperview()
+      palette.removeFromParent()
+      jumpPalette = nil
+      jumpPaletteElsewhere = []
+    }
+  }
+
+  private func applyJumpPaletteCatalog(to palette: JumpPaletteViewController) {
+    let items = JumpPaletteAssembly.items(
+      nodes: store.canvas.nodes,
+      loadedRoomID: store.roomID,
+      outline: store.outline,
+      attention: terminalSessions.attention,
+      elsewhere: jumpPaletteElsewhere
+    )
+    palette.apply(items: items)
+  }
+
+  private func loadJumpPaletteElsewhere(into palette: JumpPaletteViewController) {
+    let waiting = terminalSessions.attention.allWaitingIDs()
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    let remoteIDs = waiting.filter { !loaded.contains($0) }.map(\.rawValue)
+    guard !remoteIDs.isEmpty else { return }
+    Task { @MainActor [weak self, weak palette] in
+      guard let self, let palette, self.jumpPalette === palette else { return }
+      let elsewhere = (try? await RoomStore.tiles(ids: remoteIDs)) ?? []
+      guard self.jumpPalette === palette else { return }
+      self.jumpPaletteElsewhere = elsewhere
+      self.applyJumpPaletteCatalog(to: palette)
+    }
+  }
+
+  private func pinPalette(_ palette: JumpPaletteViewController, to host: NSView) {
+    palette.view.translatesAutoresizingMaskIntoConstraints = false
+    palette.view.removeFromSuperview()
+    host.addSubview(palette.view)
+    NSLayoutConstraint.activate([
+      palette.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      palette.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      palette.view.topAnchor.constraint(equalTo: host.topAnchor),
+      palette.view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+    ])
+    host.window?.makeFirstResponder(palette)
+  }
+
   private func handleOverviewEvent(_ event: NSEvent) -> Bool {
-    guard store.overview != nil, event.type == .keyDown else { return false }
+    guard store.overview != nil, !store.isJumpPalettePresented, event.type == .keyDown else {
+      return false
+    }
     let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
     guard isEscape else { return false }
     exitOverviewRestoring()
