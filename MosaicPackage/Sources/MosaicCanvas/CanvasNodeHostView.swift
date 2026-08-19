@@ -8,12 +8,14 @@ final class CanvasNodeHostView: NSView {
   private(set) var tier: NodeRenderTier
   private(set) var contentView: NSView?
   private let scaleView = FlippedView(frame: .zero)
+  private let glanceView = GlanceNodeView(frame: .zero)
   private let haloChrome = CALayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
   private var theme = MosaicTheme.standard
   private var isHovered = false
+  private var isOverviewing = false
   private var cameraScalesContent = false
   private var isSettingCameraFrame = false
   var isDeparting = false
@@ -41,6 +43,9 @@ final class CanvasNodeHostView: NSView {
     scaleView.autoresizingMask = []
     scaleView.wantsLayer = true
     addSubview(scaleView)
+    glanceView.translatesAutoresizingMaskIntoConstraints = true
+    glanceView.autoresizingMask = []
+    glanceView.isHidden = true
     haloChrome.name = MosaicSelectionChrome.haloLayerName
     haloChrome.masksToBounds = false
     haloChrome.isHidden = true
@@ -75,14 +80,29 @@ final class CanvasNodeHostView: NSView {
     tier: NodeRenderTier,
     isSelected: Bool,
     zoom: Double,
-    theme: MosaicTheme = .standard
+    theme: MosaicTheme = .standard,
+    isOverviewing: Bool = false,
+    attention: TileAttentionStore? = nil
   ) {
     nodeID = node.id
     self.tier = tier
     self.zoom = zoom
     self.theme = theme
+    self.isOverviewing = isOverviewing
     worldSize = CGSize(width: node.frame.width, height: node.frame.height)
     cameraScalesContent = false
+    scaleView.isHidden = isOverviewing
+    if isOverviewing {
+      if glanceView.superview !== self {
+        addSubview(glanceView)
+      }
+      glanceView.isHidden = false
+      layoutGlance()
+      glanceView.apply(node: node, theme: theme, attention: attention)
+    } else if glanceView.superview != nil {
+      glanceView.isHidden = true
+      glanceView.removeFromSuperview()
+    }
 
     // Content views handle tier changes internally (a note swaps its own label
     // for a text view, a terminal attaches or detaches its session), so the view
@@ -103,7 +123,8 @@ final class CanvasNodeHostView: NSView {
     layoutContent()
     if let contentView {
       contentView.layoutSubtreeIfNeeded()
-      contentFactory.updateContentView(contentView, node: node, tier: tier)
+      let contentTier = isOverviewing ? NodeRenderTier.thumbnail : tier
+      contentFactory.updateContentView(contentView, node: node, tier: contentTier)
     }
 
     let lifted = isSelected || tier == .live
@@ -142,6 +163,7 @@ final class CanvasNodeHostView: NSView {
     } else {
       layoutContent()
     }
+    layoutGlance()
     applyFocusHalo()
   }
 
@@ -175,6 +197,7 @@ final class CanvasNodeHostView: NSView {
     } else {
       layoutContent()
     }
+    layoutGlance()
     applyFocusHalo()
   }
 
@@ -213,6 +236,11 @@ final class CanvasNodeHostView: NSView {
     CATransaction.commit()
   }
 
+  private func layoutGlance() {
+    guard glanceView.superview === self else { return }
+    glanceView.frame = bounds
+  }
+
   /// The gesture-time half of `layoutContent`: same on-screen box, but carried
   /// entirely by the layer so no view below the host is touched. The layer's
   /// bounds stay the world box, so the absolute scale is view size over world.
@@ -233,7 +261,7 @@ final class CanvasNodeHostView: NSView {
     if haloChrome.superlayer != layer {
       layer?.insertSublayer(haloChrome, at: 0)
     }
-    let showing = tier == .live
+    let showing = tier == .live && !isOverviewing
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     haloChrome.isHidden = !showing

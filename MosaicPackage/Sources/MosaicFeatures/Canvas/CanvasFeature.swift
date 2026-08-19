@@ -27,6 +27,9 @@ public struct CanvasFeature {
     /// context for camera moves that must *fit* something on screen — zoom is
     /// meaningless without knowing how much room there is.
     public var viewSize: CanvasSize
+    /// Room overview: tiles draw as glance cards and the camera may sit
+    /// below the 0.36 thumbnail floor. Runtime-only, like maximize.
+    public var isOverviewing: Bool
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -37,7 +40,8 @@ public struct CanvasFeature {
       maximizedNodeID: CanvasNodeID? = nil,
       maximizedRegionID: UUID? = nil,
       backgroundStyle: CanvasBackgroundStyle = .grid,
-      viewSize: CanvasSize = .zero
+      viewSize: CanvasSize = .zero,
+      isOverviewing: Bool = false
     ) {
       self.nodes = nodes
       self.workspaces = workspaces
@@ -48,6 +52,7 @@ public struct CanvasFeature {
       self.maximizedRegionID = maximizedRegionID
       self.backgroundStyle = backgroundStyle
       self.viewSize = viewSize
+      self.isOverviewing = isOverviewing
     }
 
     public var sceneSnapshot: CanvasSceneSnapshot {
@@ -59,7 +64,8 @@ public struct CanvasFeature {
         focusedNodeID: focusedNodeID,
         maximizedNodeID: maximizedNodeID,
         maximizedRegionID: maximizedRegionID,
-        backgroundStyle: backgroundStyle
+        backgroundStyle: backgroundStyle,
+        isOverviewing: isOverviewing
       )
     }
 
@@ -475,6 +481,34 @@ public struct CanvasFeature {
       maximumFitZoom,
       min(viewSize.width / padded.width, viewSize.height / padded.height)
     )
+  }
+
+  /// Union of every workspace plate and tile. Nil when the room is empty.
+  static func roomFrame(
+    nodes: some Sequence<CanvasNode>,
+    workspaces: some Sequence<CanvasWorkspaceRegion>
+  ) -> CanvasRect? {
+    var union: CanvasRect?
+    for region in workspaces where !region.frame.isEmpty {
+      union = union.map { $0.union(region.frame) } ?? region.frame
+    }
+    for node in nodes where !node.frame.isEmpty {
+      union = union.map { $0.union(node.frame) } ?? node.frame
+    }
+    return union
+  }
+
+  /// Fit the room for overview. No 0.36 thumbnail floor — glance rendering
+  /// replaced it. Still clamped to `CanvasViewport.minimumZoom`.
+  static func overviewViewport(
+    fitting frame: CanvasRect,
+    in viewSize: CanvasSize,
+    fallback: Double
+  ) -> CanvasViewport {
+    CanvasViewport(
+      center: frame.center,
+      zoom: fitZoom(for: frame, in: viewSize, fallback: fallback)
+    ).clamped()
   }
 
   /// Next viewport after a keyboard zoom step. When `subject` is set, the

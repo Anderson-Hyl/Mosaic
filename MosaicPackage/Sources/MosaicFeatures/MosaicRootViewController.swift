@@ -145,6 +145,9 @@ public final class MosaicRootViewController: NSViewController {
       if self.store.isModalSheetPresented || self.store.isAppLocked {
         self.dismissFocusSwitch(commit: false)
       }
+      if self.store.isModalSheetPresented, self.store.overview != nil {
+        self.store.send(.overview(.exitRestore))
+      }
       self.refreshFocusSwitchHUD()
       self.syncLockOverlay()
     }
@@ -165,6 +168,7 @@ public final class MosaicRootViewController: NSViewController {
       matching: [.keyDown, .keyUp, .flagsChanged]
     ) { [weak self] event in
       guard let self else { return event }
+      if self.handleOverviewEvent(event) { return nil }
       if self.handleFocusSwitchEvent(event) { return nil }
       guard event.type == .keyDown else { return event }
       if self.handleCameraShortcut(event) { return nil }
@@ -241,8 +245,9 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// ⌘U soundtrack picker, ⌥` jump to the next waiting tile, and ⌥Tab
-  /// bounces focus. Same window and sheet gates as camera shortcuts.
+  /// ⌘U soundtrack picker, ⌥` jump to the next waiting tile, ⌥Tab
+  /// bounces focus, and ⌥O toggles room overview. Same window and sheet
+  /// gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -269,6 +274,8 @@ public final class MosaicRootViewController: NSViewController {
       jumpNextWaiting()
     case .switchFocus:
       handleFocusSwitchKeyDown()
+    case .toggleOverview:
+      toggleOverviewFromKeyboard()
     }
     return true
   }
@@ -313,11 +320,12 @@ public final class MosaicRootViewController: NSViewController {
     case openSoundtrack
     case jumpNextWaiting
     case switchFocus
+    case toggleOverview
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
   /// (move to open space), ⌘U (soundtrack picker), ⌥` (next waiting), ⌥Tab
-  /// (MRU bounce). Nil for anything else.
+  /// (MRU bounce), ⌥O (overview). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -337,6 +345,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == .option, (scalar == "\t" || event.keyCode == 48) {
       return .switchFocus
+    }
+    if flags == .option, scalar == "o" || scalar == "O" {
+      return .toggleOverview
     }
     guard flags == .command else { return nil }
     switch scalar {
@@ -560,6 +571,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onCreateWorkspace = { [weak self] frame in
       guard let roomID = self?.store.roomID else { return }
       self?.store.send(.createWorkspaceTapped(roomID: roomID, frame: frame))
+    }
+    canvas.onOverviewPick = { [weak self] id in
+      self?.pickOverviewTile(id)
     }
     canvas.onRenameWorkspace = { [weak self] workspaceID in
       self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
@@ -1245,6 +1259,8 @@ public final class MosaicRootViewController: NSViewController {
         && wallpaperSheet == nil
     case #selector(mosaicSwitchTile(_:)):
       return canSwitchFocus
+    case #selector(mosaicToggleOverview(_:)):
+      return canToggleOverview
     default:
       return true
     }
@@ -1307,6 +1323,10 @@ public final class MosaicRootViewController: NSViewController {
   @objc public func mosaicSwitchTile(_ sender: Any?) {
     guard canSwitchFocus else { return }
     performFocusBounce()
+  }
+
+  @objc public func mosaicToggleOverview(_ sender: Any?) {
+    toggleOverviewFromKeyboard()
   }
 
   @objc public func mosaicSoundtrack(_ sender: Any?) {
@@ -1520,6 +1540,70 @@ public final class MosaicRootViewController: NSViewController {
       to: target,
       duration: CanvasFeature.keyboardZoomDuration
     )
+  }
+
+  private var canToggleOverview: Bool {
+    guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
+    if store.overview != nil { return true }
+    guard !store.canvas.isPresentingMaximize else { return false }
+    return CanvasFeature.roomFrame(
+      nodes: store.canvas.nodes,
+      workspaces: store.canvas.workspaces
+    ) != nil
+  }
+
+  private func handleOverviewEvent(_ event: NSEvent) -> Bool {
+    guard store.overview != nil, event.type == .keyDown else { return false }
+    let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+    guard isEscape else { return false }
+    exitOverviewRestoring()
+    return true
+  }
+
+  private func toggleOverviewFromKeyboard() {
+    guard canToggleOverview else { return }
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: false)
+    }
+    let viewport = canvasController?.cameraViewport ?? store.canvas.viewport
+    if store.overview != nil {
+      exitOverviewRestoring()
+      return
+    }
+    store.send(.overview(.enter(viewport: viewport)))
+    guard store.overview != nil else { return }
+    canvasController?.moveCamera(
+      to: store.canvas.viewport,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+  }
+
+  private func exitOverviewRestoring() {
+    guard let origin = store.overview?.originViewport else { return }
+    canvasController?.moveCamera(
+      to: origin,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+    store.send(.overview(.exitRestore))
+  }
+
+  private func pickOverviewTile(_ id: CanvasNodeID) {
+    guard store.overview != nil else { return }
+    guard let node = store.canvas.nodes[id: id] else { return }
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasViewport(
+      center: node.frame.center,
+      zoom: CanvasFeature.fitZoom(
+        for: node.frame,
+        in: store.canvas.viewSize,
+        fallback: start.zoom
+      )
+    ).clamped()
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+    store.send(.overview(.pick(id)))
   }
 
   private func installFocusSwitchHUD() {

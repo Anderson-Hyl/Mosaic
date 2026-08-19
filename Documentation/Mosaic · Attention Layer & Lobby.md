@@ -204,7 +204,7 @@ Track 1（注意力）与 Track 2（地面）可并行。
 | --- | --- | --- |
 | **P0** | A：状态 + 药丸 + 跳转（本房） | TestStore 状态机单测（exit / bell / MCP → 状态与衰减）；thumbnail tier 仍见状态点；药丸计数 = waiting 数、0 隐藏；跳转落到最旧 waiting；重启后全部 quiet |
 | **P1** | C：MRU 弹跳 | 白名单事件才入栈；单击互换、按住走列表；Esc 取消回原位；栈不入库 |
-| **P2** | B：总览 | 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光 |
+| **P2** | B：总览 | **Shipped 2026-08-19.** 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光。未做按住 peek / 三指上滑。 |
 | **P3** | D：palette | 另立验收 |
 | **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | 迁移幂等；RoomClose 跳过门厅；sidebar 恒第一；首启落门厅 |
 | **L1** | E：quick-start 空态 | 0 节点显示、首节点退场；动作与 ⌘N 同 reducer；最近房间点击即开 |

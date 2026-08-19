@@ -352,6 +352,8 @@ public struct AppFeature {
     public var focusMRU: TileFocusMRU
     /// In-flight ⌥Tab walk. Nil when the HUD is down.
     public var focusWalk: TileFocusWalk?
+    /// In-flight room overview. Nil when looking at the canvas normally.
+    public var overview: TileOverview?
 
     public init(
       phase: Phase = .launching,
@@ -387,7 +389,8 @@ public struct AppFeature {
       isAppLocked: Bool = false,
       lockVisual: LockVisual = .digitalRain,
       focusMRU: TileFocusMRU = TileFocusMRU(),
-      focusWalk: TileFocusWalk? = nil
+      focusWalk: TileFocusWalk? = nil,
+      overview: TileOverview? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -425,6 +428,7 @@ public struct AppFeature {
       self.lockVisual = lockVisual
       self.focusMRU = focusMRU
       self.focusWalk = focusWalk
+      self.overview = overview
     }
 
     /// Any store-owned modal is up. Wallpaper is presented locally and is
@@ -656,6 +660,7 @@ public struct AppFeature {
     case lockMosaic(LockVisual = .digitalRain)
     case unlockMosaic
     case mru(MRUAction)
+    case overview(OverviewAction)
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -1007,6 +1012,7 @@ public struct AppFeature {
         }
         // A walk belongs to the room it started in.
         state.cancelFocusWalk()
+        state.cancelOverview()
         // A different room is a different history — and the undo card offered
         // a step from the history that just ended.
         state.undoStack = []
@@ -2241,6 +2247,7 @@ public struct AppFeature {
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
         state.cancelFocusWalk()
+        state.cancelOverview()
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []
@@ -2275,8 +2282,14 @@ public struct AppFeature {
       case let .mru(mruAction):
         return applyMRU(mruAction, state: &state)
 
-      case .canvas(.viewportSettled),
-        .canvas(.nodesMoved),
+      case let .overview(overviewAction):
+        return applyOverview(overviewAction, state: &state)
+
+      case .canvas(.viewportSettled):
+        if state.overview != nil { return .none }
+        return persistCanvasEffect(state: state)
+
+      case .canvas(.nodesMoved),
         .canvas(.moveToOpenSpace),
         .canvas(.backgroundStyleChanged),
         // Region geometry, tile draw order and a layout re-flow are all durable
@@ -2292,11 +2305,13 @@ public struct AppFeature {
         .canvas(.regionAccentChanged),
         .canvas(.regionWallpaperChanged),
         .canvas(.setTileShortcut),
-        .canvas(.stickyColorChanged),
-        // The camera jump changes the viewport without a view gesture, so no
-        // `viewportSettled` will follow to save it.
-        .canvas(.shortcutTriggered),
-        .canvas(.focusTile):
+        .canvas(.stickyColorChanged):
+        return persistCanvasEffect(state: state)
+
+      case .canvas(.shortcutTriggered), .canvas(.focusTile):
+        if state.overview != nil {
+          state.cancelOverview()
+        }
         return persistCanvasEffect(state: state)
 
       case .canvas(.nodeContentChanged):
@@ -2719,12 +2734,63 @@ public struct AppFeature {
     }
   }
 
+  private func applyOverview(_ action: OverviewAction, state: inout State) -> Effect<Action> {
+    switch action {
+    case let .enter(viewport):
+      guard state.overview == nil else { return .none }
+      guard !state.canvas.isPresentingMaximize else { return .none }
+      guard
+        let frame = CanvasFeature.roomFrame(
+          nodes: state.canvas.nodes,
+          workspaces: state.canvas.workspaces
+        )
+      else { return .none }
+      state.cancelFocusWalk()
+      state.overview = TileOverview(
+        originViewport: viewport,
+        originFocused: state.canvas.focusedNodeID,
+        originSelection: state.canvas.selection
+      )
+      state.canvas.isOverviewing = true
+      state.canvas.focusedNodeID = nil
+      state.canvas.viewport = CanvasFeature.overviewViewport(
+        fitting: frame,
+        in: state.canvas.viewSize,
+        fallback: viewport.zoom
+      )
+      return .none
+
+    case .exitRestore:
+      guard let session = state.overview else { return .none }
+      state.overview = nil
+      state.canvas.isOverviewing = false
+      state.canvas.viewport = session.originViewport
+      state.canvas.focusedNodeID = session.originFocused
+      state.canvas.selection = session.originSelection
+      return .none
+
+    case let .pick(id):
+      guard state.canvas.nodes[id: id] != nil else { return .none }
+      state.overview = nil
+      state.canvas.isOverviewing = false
+      state.canvas.focusTile(id, fit: true)
+      state.recordFocus(id)
+      return persistCanvasEffect(state: state)
+
+    case let .toggle(viewport):
+      if state.overview != nil {
+        return applyOverview(.exitRestore, state: &state)
+      }
+      return applyOverview(.enter(viewport: viewport), state: &state)
+    }
+  }
+
   private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {
     guard let roomID = state.roomID else {
       return .none
     }
 
-    let viewport = state.canvas.viewport
+    let viewport = state.overview?.originViewport ?? state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
     let workspaces = state.canvas.workspaces
     let nodes = Array(state.canvas.nodes)

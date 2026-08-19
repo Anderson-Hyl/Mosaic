@@ -1,8 +1,8 @@
-# Handoff · Attention layer (P0 + P1)
+# Handoff · Attention layer (P0 + P1 + P2)
 
 > **Session 2026-08-19.** Attention layer on `attention`:
-> P0 process-tile status + chrome pill, and P1 MRU bounce (⌥Tab).
-> Glance overview, the jump palette, and the lobby are **not** started.
+> P0 process-tile status + chrome pill, P1 MRU bounce (⌥Tab), and P2
+> room overview / glance. The jump palette and the lobby are **not** started.
 
 **Branch:** `attention`
 
@@ -12,11 +12,13 @@
 [`Design/Redesign/注意力层 设计（离线版）.html`](../Design/Redesign/注意力层%20设计（离线版）.html)
 (1:1 pixels and timing for A–D). E (lobby) is a separate track.
 
-Status and the focus stack are **runtime only**. Do not persist them, do not
-put them on undo, do not restore "waiting" or MRU across launch. Do not invent
-a second palette: amber and the succeeded green already live on `MosaicPalette`.
+Status, the focus stack, and overview are **runtime only**. Do not persist
+them, do not put them on undo, do not restore "waiting", MRU, or overview
+across launch. Do not invent a second palette: amber and the succeeded
+green already live on `MosaicPalette`.
 
-How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile.
+How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile
+for status; overview works on any room that has tiles or workspaces.
 
 | Action | Expected |
 | --- | --- |
@@ -30,6 +32,8 @@ How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile.
 | Child command exits, shell comes back | Quiet, not succeeded |
 | Click tile A, then tile B, then **⌥Tab** | Camera glides back to A; another tap returns to B |
 | Hold **⌥** and tap **Tab** | HUD of glance cards; further Tab walks; release Option commits; Esc restores the origin viewport |
+| **⌥O** or View ▸ Overview | Fit the room (no 0.36 floor); tiles become identity cards; Esc / ⌥O again restores the snapshot viewport |
+| Click a glance card | Camera fits that tile and leaves overview |
 
 ---
 
@@ -37,7 +41,7 @@ How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile.
 
 | Item | Status |
 | --- | --- |
-| Product slice | **P0 + P1 shipped.** A: status + pill + in-room jump. C: MRU bounce. Not B/D/E. |
+| Product slice | **P0 + P1 + P2 shipped.** A: status + pill + in-room jump. C: MRU bounce. B: room overview / glance. Not D/E. |
 | Persistence | **Settled.** `TileAttentionStore` is a sibling of `TerminalSessionStore`. `TileFocusMRU` lives on `AppFeature.State`. Restart is quiet and the stack is empty. |
 | Who has a status | `CanvasNodeKind.carriesProcess` — terminal and agent only. |
 | Waiting | Explicit only: BEL, `mosaic_set_tile_status`, (later) opt-in heuristic. Heuristic stays **off**. |
@@ -53,6 +57,9 @@ How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile.
 | MCP | `mosaic_set_tile_status` (`waiting` / `succeeded` / `failed` / `clear` + optional `note`). `mosaic_read_canvas` adds `status` / `status_note` on process tiles only. Camera / overview / MRU stay off the agent surface. |
 | MRU stack | Per-room, newest first, adjacent dedup, cap 10. Whitelist: click (`focusNode`), ⌘digit, `focusTile` (pill / sidebar / fit), present. **Not** pan, **not** `selectionChanged`. Walk preview does not change focus until commit. |
 | MRU keys | Straw man **⌥Tab**. Tap swaps the top two and glides the camera. Hold Option ~220ms then keep tapping Tab to walk the HUD; release Option commits; Esc restores the origin viewport. View ▸ Switch Tile is bounce only (no hold). |
+| Overview | Straw man **⌥O** (letter O, not ⌘0 / ⌥0). Enter snapshots the live camera, fits nodes ∪ workspaces with `fitZoom` (no 0.36 floor, still clamped to `CanvasViewport.minimumZoom`), and flips `isOverviewing`. Glance cards are screen-space identity (icon + 11pt title + status). Live views get `.thumbnail` so they deactivate; sessions stay. Click = `focusTile(fit:)`. Esc / second ⌥O restores the snapshot. Not persisted, not undo, no agent tool. Hold-to-peek and three-finger swipe are **not** implemented. |
+| Glance hit-testing | **Settled.** Keep `GlanceNodeView` out of the host tree unless overviewing. A hidden overlay that still claims `hitTest` steals title-bar buttons and the first responder (canvas `mouseDown` takes the keyboard; sheets still work). |
+| Glance icon | **Settled.** Size the card, then paint. A zero-frame first paint hid the icon as "compact" until hover. `layout()` must paint; empty bounds are not compact. |
 
 ---
 
@@ -70,15 +77,19 @@ How to try: Debug build (`./Scripts/run`). Start a terminal or agent tile.
 | Title-row dot + tag | `TileAttentionDot` / `TileAttentionTag` / `TerminalNodeView` |
 | Chrome pill | `AttentionPillView` + `CanvasWorkspaceNSView` |
 | MRU HUD | `FocusSwitchHUD` |
-| Jump, ⌥\`, ⌥Tab, clear-on-focus | `MosaicRootViewController` |
+| Overview session | `MosaicCore/TileOverview.swift` + `Overview.swift` + `AppFeature` |
+| Glance card | `GlanceNodeView` on `CanvasNodeHostView` (screen space, not world-scaled) |
+| Jump, ⌥\`, ⌥Tab, ⌥O, clear-on-focus | `MosaicRootViewController` |
 | Agent write / read | `MosaicAgentServer` (`mosaic_set_tile_status`) |
 
-Tests: `TileAttentionTests`, `TileFocusMRUTests`, `FocusMRUTests`, `FocusSwitchHUDTests`, palette succeeded token, `AgentToolTests` status tools, `UIDriverTests` pill click, `TileShortcutTests` ⌥\` / ⌥Tab.
+Tests: `TileAttentionTests`, `TileFocusMRUTests`, `FocusMRUTests`, `FocusSwitchHUDTests`, `OverviewTests`, `GlanceNodeViewTests`, palette succeeded token, `AgentToolTests` status tools, `UIDriverTests` pill click, `TileShortcutTests` ⌥\` / ⌥Tab / ⌥O.
 
 ```sh
 swift test --package-path MosaicPackage --filter TileAttention
 swift test --package-path MosaicPackage --filter TileFocusMRU
 swift test --package-path MosaicPackage --filter FocusMRU
+swift test --package-path MosaicPackage --filter Overview
+swift test --package-path MosaicPackage --filter GlanceNodeView
 swift test --package-path MosaicPackage --filter setTileStatus
 ```
 
@@ -90,7 +101,6 @@ Track 1 from the design, in order:
 
 | Phase | What |
 | --- | --- |
-| **P2** | Overview / glance. Fit the room with no 0.36 floor; `NodeRenderTier.glance` (or an overview flag); Esc restores the snapshot viewport. |
 | **P3** | Jump palette — vocabulary only until then. |
 | **L0+** | Lobby. Separate track; needs `isLobby` schema. |
 
@@ -108,4 +118,7 @@ Open questions still open: final key bindings (Q1 — ⌥Tab is the straw man an
 - Reintroduce 10pt type or a second colour system.
 - Record pan or marquee into the focus stack.
 - Change focus while the MRU HUD is only previewing — commit or Esc first.
+- Persist the overview camera, or put overview on undo.
+- Leave `GlanceNodeView` in the host tree (or give it a `hitTest` that always returns `self`) while overview is off.
+- Paint glance compact / icon visibility before the card has a real frame.
 - Give agents an MRU / overview / lobby tool. They already have `mosaic_focus_tile` / `mosaic_present`.

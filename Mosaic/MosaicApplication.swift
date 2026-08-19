@@ -133,6 +133,13 @@ enum MosaicApplication {
       keyEquivalent: ""
     )
     viewMenu.addItem(switchTile)
+    let overview = NSMenuItem(
+      title: "Overview",
+      action: #selector(MosaicRootViewController.mosaicToggleOverview(_:)),
+      keyEquivalent: "o"
+    )
+    overview.keyEquivalentModifierMask = [.option]
+    viewMenu.addItem(overview)
     let toggleMaximize = NSMenuItem(
       title: "Toggle Maximize",
       action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),

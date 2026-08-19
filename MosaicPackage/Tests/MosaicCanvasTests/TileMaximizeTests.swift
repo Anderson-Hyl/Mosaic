@@ -241,6 +241,31 @@ struct TileMaximizeTests {
     #expect(toggled == node.id, "a press that stayed put activates, at any zoom")
   }
 
+  @Test func titleBarButtonsRemainHitTestableOutsideOverview() throws {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    let button = try #require(titleBarButton("Maximize", on: canvas, forNode: node.id))
+    let host = try #require(firstHost(in: canvas, id: node.id))
+    let local = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: host)
+    let hit = host.hitTest(host.convert(local, to: host.superview))
+    #expect(
+      hit === button || hit?.isDescendant(of: button) == true,
+      "a hidden glance overlay must not steal title-bar clicks"
+    )
+  }
+
   /// A fullscreen tile IS the window: dragging its title strip must not move
   /// the world tile behind the presentation — there would be no visual
   /// feedback, only an invisible edit.

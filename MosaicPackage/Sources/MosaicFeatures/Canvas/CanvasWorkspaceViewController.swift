@@ -89,6 +89,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  /// A glance card was clicked in room overview.
+  public var onOverviewPick: ((CanvasNodeID) -> Void)?
   /// A region was clicked — nil for a click on open canvas, which releases
   /// the active workspace. Which workspace is "active" belongs to the app
   /// feature — it drives the sidebar highlight and the terminal default
@@ -325,6 +327,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       exitMaximizedRequested: { [weak self] in
         self?.store.send(.exitMaximized)
+      },
+      overviewPickRequested: { [weak self] id in
+        self?.onOverviewPick?(id)
       }
     )
     workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in

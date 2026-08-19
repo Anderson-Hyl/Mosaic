@@ -1,0 +1,176 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct OverviewTests {
+  private func readyStore() async -> TestStoreOf<AppFeature> {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
+  private var first: CanvasNodeID { CanvasNodeID(rawValue: UUID(2)) }
+
+  @Test
+  func enterFitsTheRoomWithoutTheThumbnailFloor() async throws {
+    let store = await readyStore()
+    let viewSize = CanvasSize(width: 200, height: 150)
+    await store.send(.canvas(.viewSizeChanged(viewSize)))
+    let origin = CanvasViewport(center: CanvasPoint(x: 80, y: 40), zoom: 1)
+    await store.send(.canvas(.viewportSettled(origin)))
+
+    let frame = try #require(
+      CanvasFeature.roomFrame(
+        nodes: store.state.canvas.nodes,
+        workspaces: store.state.canvas.workspaces
+      )
+    )
+    let expected = CanvasFeature.overviewViewport(
+      fitting: frame,
+      in: viewSize,
+      fallback: origin.zoom
+    )
+    #expect(expected.zoom < 0.36, "overview is allowed below the thumbnail floor")
+
+    await store.send(.overview(.enter(viewport: origin)))
+    #expect(store.state.canvas.isOverviewing)
+    #expect(store.state.overview?.originViewport == origin)
+    #expect(store.state.overview?.originFocused == nil)
+    #expect(store.state.canvas.focusedNodeID == nil)
+    #expect(store.state.canvas.viewport == expected)
+    #expect(store.state.undoStack.isEmpty, "overview is not an edit")
+    await store.finish()
+  }
+
+  @Test
+  func escapeRestoresTheExactOriginViewport() async {
+    let store = await readyStore()
+    await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
+    let origin = CanvasViewport(center: CanvasPoint(x: 12, y: -8), zoom: 1.25)
+    await store.send(.canvas(.focusNode(first)))
+    await store.send(.canvas(.viewportSettled(origin)))
+
+    await store.send(.overview(.enter(viewport: origin)))
+    #expect(store.state.canvas.viewport != origin)
+
+    await store.send(.overview(.exitRestore))
+    #expect(store.state.overview == nil)
+    #expect(store.state.canvas.isOverviewing == false)
+    #expect(store.state.canvas.viewport == origin)
+    #expect(store.state.canvas.focusedNodeID == first)
+    await store.finish()
+  }
+
+  @Test
+  func pickFliesIntoTheTileAndLeavesOverview() async throws {
+    let store = await readyStore()
+    let viewSize = CanvasSize(width: 900, height: 700)
+    await store.send(.canvas(.viewSizeChanged(viewSize)))
+    let origin = store.state.canvas.viewport
+    await store.send(.overview(.enter(viewport: origin)))
+
+    let node = try #require(store.state.canvas.nodes[id: first])
+    await store.send(.overview(.pick(first)))
+    #expect(store.state.overview == nil)
+    #expect(store.state.canvas.isOverviewing == false)
+    #expect(store.state.canvas.focusedNodeID == first)
+    #expect(store.state.canvas.selection == [first])
+    let expectedZoom = CanvasFeature.fitZoom(
+      for: node.frame,
+      in: viewSize,
+      fallback: origin.zoom
+    )
+    #expect(store.state.canvas.viewport.center == node.frame.center)
+    #expect(store.state.canvas.viewport.zoom == expectedZoom)
+    await store.finish()
+  }
+
+  @Test
+  func toggleExitsWhenAlreadyInOverview() async {
+    let store = await readyStore()
+    let origin = store.state.canvas.viewport
+    await store.send(.overview(.toggle(viewport: origin)))
+    #expect(store.state.canvas.isOverviewing)
+    await store.send(.overview(.toggle(viewport: store.state.canvas.viewport)))
+    #expect(store.state.overview == nil)
+    #expect(store.state.canvas.viewport == origin)
+    await store.finish()
+  }
+
+  @Test
+  func enterDoesNotPersistTheOverviewCamera() async throws {
+    let store = await readyStore()
+    await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
+    let origin = store.state.canvas.viewport
+    await store.send(.overview(.enter(viewport: origin)))
+    #expect(store.state.canvas.viewport != origin)
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.viewport == origin, "overview camera must not become the saved one")
+    await store.finish()
+  }
+
+  @Test
+  func maximizeBlocksEnter() async {
+    let store = await readyStore()
+    await store.send(.canvas(.toggleMaximized(first)))
+    let before = store.state.canvas.viewport
+    await store.send(.overview(.enter(viewport: before)))
+    #expect(store.state.overview == nil)
+    #expect(store.state.canvas.isOverviewing == false)
+    #expect(store.state.canvas.viewport == before)
+    await store.finish()
+  }
+}
+
+@MainActor
+@Test
+func roomFrameUnionsTilesAndWorkspaces() {
+  let region = CanvasWorkspaceRegion(
+    id: UUID(),
+    name: "API",
+    frame: CanvasRect(x: 0, y: 0, width: 200, height: 100)
+  )
+  let node = CanvasNode(
+    title: "Note",
+    frame: CanvasRect(x: 150, y: 80, width: 100, height: 80)
+  )
+  let union = CanvasFeature.roomFrame(nodes: [node], workspaces: [region])
+  #expect(union == CanvasRect(x: 0, y: 0, width: 250, height: 160))
+}
+
+@MainActor
+@Test
+func overviewFitIgnoresTheOpenSpaceThumbnailFloor() {
+  let frame = CanvasRect(x: 0, y: 0, width: 4000, height: 3000)
+  let zoom = CanvasFeature.fitZoom(
+    for: frame,
+    in: CanvasSize(width: 800, height: 600),
+    fallback: 1
+  )
+  #expect(zoom < 0.36)
+  #expect(zoom >= CanvasViewport.minimumZoom)
+  let viewport = CanvasFeature.overviewViewport(
+    fitting: frame,
+    in: CanvasSize(width: 800, height: 600),
+    fallback: 1
+  )
+  #expect(viewport.zoom == zoom)
+}
