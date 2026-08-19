@@ -68,6 +68,9 @@ public final class MosaicRootViewController: NSViewController {
   private var lockOverlays: [MosaicLockOverlay] = []
   private var attentionObserver: UUID?
   private var lastFocusedForAttention: CanvasNodeID?
+  private let focusSwitchHUD = FocusSwitchHUD(frame: .zero)
+  private var focusSwitchHoldWork: DispatchWorkItem?
+  private var focusSwitchPending = false
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -139,6 +142,10 @@ public final class MosaicRootViewController: NSViewController {
       self.applySoundtrackTransport(self.store.soundtrack)
       self.syncAttentionFocus()
       self.refreshAttentionPill()
+      if self.store.isModalSheetPresented || self.store.isAppLocked {
+        self.dismissFocusSwitch(commit: false)
+      }
+      self.refreshFocusSwitchHUD()
       self.syncLockOverlay()
     }
 
@@ -154,12 +161,18 @@ public final class MosaicRootViewController: NSViewController {
 
     // Local, not view-based: chords must work from whichever of our windows
     // is key, including the maximize window (which is not the split pane).
-    shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.keyDown, .keyUp, .flagsChanged]
+    ) { [weak self] event in
       guard let self else { return event }
+      if self.handleFocusSwitchEvent(event) { return nil }
+      guard event.type == .keyDown else { return event }
       if self.handleCameraShortcut(event) { return nil }
       if self.handleCanvasKeyboardChrome(event) { return nil }
       return event
     }
+
+    installFocusSwitchHUD()
 
     // Only the real app serves agents; previews and tests have no business
     // opening sockets.
@@ -198,6 +211,7 @@ public final class MosaicRootViewController: NSViewController {
       if let attentionObserver {
         terminalSessions.attention.unobserveAll(attentionObserver)
       }
+      focusSwitchHoldWork?.cancel()
     }
   }
 
@@ -227,8 +241,8 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// ⌘U soundtrack picker, and ⌥` jump to the next waiting tile. Same window
-  /// and sheet gates as camera shortcuts.
+  /// ⌘U soundtrack picker, ⌥` jump to the next waiting tile, and ⌥Tab
+  /// bounces focus. Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -253,6 +267,8 @@ public final class MosaicRootViewController: NSViewController {
       openSoundtrackPickerFromKeyboard()
     case .jumpNextWaiting:
       jumpNextWaiting()
+    case .switchFocus:
+      handleFocusSwitchKeyDown()
     }
     return true
   }
@@ -296,10 +312,12 @@ public final class MosaicRootViewController: NSViewController {
     case newItem
     case openSoundtrack
     case jumpNextWaiting
+    case switchFocus
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
-  /// (move to open space), ⌘U (soundtrack picker). Nil for anything else.
+  /// (move to open space), ⌘U (soundtrack picker), ⌥` (next waiting), ⌥Tab
+  /// (MRU bounce). Nil for anything else.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -316,6 +334,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == .option, scalar == "`" {
       return .jumpNextWaiting
+    }
+    if flags == .option, (scalar == "\t" || event.keyCode == 48) {
+      return .switchFocus
     }
     guard flags == .command else { return nil }
     switch scalar {
@@ -467,6 +488,7 @@ public final class MosaicRootViewController: NSViewController {
         launchingView.topAnchor.constraint(equalTo: view.topAnchor),
         launchingView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       ])
+      installFocusSwitchHUD()
     }
   }
 
@@ -660,6 +682,7 @@ public final class MosaicRootViewController: NSViewController {
       view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
       view.heightAnchor.constraint(greaterThanOrEqualToConstant: 600),
     ])
+    installFocusSwitchHUD()
 
     splitController = split
     sidebarController = sidebar
@@ -1220,6 +1243,8 @@ public final class MosaicRootViewController: NSViewController {
         && !store.isAppLocked
         && !store.isModalSheetPresented
         && wallpaperSheet == nil
+    case #selector(mosaicSwitchTile(_:)):
+      return canSwitchFocus
     default:
       return true
     }
@@ -1277,6 +1302,11 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicFit(_ sender: Any?) {
     performFitFromKeyboard()
+  }
+
+  @objc public func mosaicSwitchTile(_ sender: Any?) {
+    guard canSwitchFocus else { return }
+    performFocusBounce()
   }
 
   @objc public func mosaicSoundtrack(_ sender: Any?) {
@@ -1357,6 +1387,173 @@ public final class MosaicRootViewController: NSViewController {
     guard let next else { return }
     terminalSessions.attention.focus(for: next)
     store.send(.canvas(.focusTile(next, fit: true)))
+  }
+
+  /// How long Option must stay down after the first Tab before the HUD
+  /// opens. A quicker tap is a bounce.
+  static let focusSwitchHoldDelay: TimeInterval = 0.22
+
+  private var canSwitchFocus: Bool {
+    guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
+    guard let roomID = store.roomID else { return false }
+    return store.focusMRU.ids(in: roomID).count >= 2
+  }
+
+  /// keyDown / keyUp / flagsChanged for ⌥Tab. keyDown of the chord itself
+  /// is parsed as `.switchFocus` and handled with the other chrome chords;
+  /// this catches Tab-up (tap), Option-up (commit), and Esc (cancel).
+  private func handleFocusSwitchEvent(_ event: NSEvent) -> Bool {
+    if event.type == .keyDown, store.focusWalk != nil {
+      let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+      if isEscape {
+        dismissFocusSwitch(commit: false)
+        return true
+      }
+    }
+    if event.type == .keyUp {
+      let isTab = event.keyCode == 48 || event.charactersIgnoringModifiers == "\t"
+      guard isTab, focusSwitchPending, store.focusWalk == nil else { return false }
+      finishPendingFocusSwitchTap()
+      return true
+    }
+    if event.type == .flagsChanged {
+      let optionDown = event.modifierFlags
+        .intersection(.deviceIndependentFlagsMask)
+        .contains(.option)
+      if !optionDown {
+        handleFocusSwitchOptionReleased()
+      }
+      return false
+    }
+    return false
+  }
+
+  private func handleFocusSwitchKeyDown() {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    if store.focusWalk != nil {
+      store.send(.mru(.walkStep))
+      glideToWalkHighlight()
+      return
+    }
+    guard !focusSwitchPending else { return }
+    focusSwitchPending = true
+    let work = DispatchWorkItem { [weak self] in
+      self?.beginFocusWalk()
+    }
+    focusSwitchHoldWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSwitchHoldDelay, execute: work)
+  }
+
+  private func finishPendingFocusSwitchTap() {
+    focusSwitchHoldWork?.cancel()
+    focusSwitchHoldWork = nil
+    focusSwitchPending = false
+    performFocusBounce()
+  }
+
+  private func handleFocusSwitchOptionReleased() {
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: true)
+      return
+    }
+    if focusSwitchPending {
+      finishPendingFocusSwitchTap()
+    }
+  }
+
+  private func beginFocusWalk() {
+    guard focusSwitchPending, store.focusWalk == nil else { return }
+    focusSwitchPending = false
+    focusSwitchHoldWork = nil
+    let viewport = canvasController?.cameraViewport ?? store.canvas.viewport
+    store.send(.mru(.walkStart(viewport: viewport)))
+    guard store.focusWalk != nil else { return }
+    glideToWalkHighlight()
+    refreshFocusSwitchHUD()
+  }
+
+  private func performFocusBounce() {
+    store.send(.mru(.bounce))
+    glideToFocusedTile()
+  }
+
+  private func dismissFocusSwitch(commit: Bool) {
+    focusSwitchHoldWork?.cancel()
+    focusSwitchHoldWork = nil
+    focusSwitchPending = false
+    guard store.focusWalk != nil else {
+      refreshFocusSwitchHUD()
+      return
+    }
+    if commit {
+      store.send(.mru(.walkCommit))
+      glideToFocusedTile()
+    } else if let origin = store.focusWalk?.originViewport {
+      canvasController?.moveCamera(
+        to: origin,
+        duration: CanvasFeature.keyboardZoomDuration
+      )
+      store.send(.mru(.walkCancel))
+    } else {
+      store.send(.mru(.walkCancel))
+    }
+    refreshFocusSwitchHUD()
+  }
+
+  private func glideToWalkHighlight() {
+    guard let id = store.focusWalk?.highlightedID else { return }
+    glideToTile(id)
+  }
+
+  private func glideToFocusedTile() {
+    guard let id = store.canvas.focusedNodeID else { return }
+    glideToTile(id)
+  }
+
+  private func glideToTile(_ id: CanvasNodeID) {
+    guard !store.canvas.isPresentingMaximize else { return }
+    guard let node = store.canvas.nodes[id: id] else { return }
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasViewport(center: node.frame.center, zoom: start.zoom).clamped()
+    guard target != start else { return }
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+  }
+
+  private func installFocusSwitchHUD() {
+    focusSwitchHUD.translatesAutoresizingMaskIntoConstraints = false
+    if focusSwitchHUD.superview !== view {
+      focusSwitchHUD.removeFromSuperview()
+      view.addSubview(focusSwitchHUD)
+      NSLayoutConstraint.activate([
+        focusSwitchHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        focusSwitchHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: 72),
+      ])
+    } else {
+      view.addSubview(focusSwitchHUD)
+    }
+  }
+
+  private func refreshFocusSwitchHUD() {
+    let theme = MosaicTheme(tint: store.tint)
+    guard let walk = store.focusWalk else {
+      focusSwitchHUD.apply(items: [], theme: theme)
+      return
+    }
+    let items = walk.ids.compactMap { id -> FocusSwitchHUD.Item? in
+      guard let node = store.canvas.nodes[id: id] else { return nil }
+      let title = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+      return FocusSwitchHUD.Item(
+        id: id,
+        title: title,
+        systemImage: node.kind.systemImage,
+        status: terminalSessions.attention.status(for: id),
+        isSelected: id == walk.highlightedID
+      )
+    }
+    focusSwitchHUD.apply(items: items, theme: theme)
   }
 
   private func syncAttentionFocus() {

@@ -348,6 +348,10 @@ public struct AppFeature {
     /// App-level lock overlay. Local, not canvas state.
     public var isAppLocked: Bool
     public var lockVisual: LockVisual
+    /// Per-room focus stacks. Runtime only — a relaunch is empty.
+    public var focusMRU: TileFocusMRU
+    /// In-flight ⌥Tab walk. Nil when the HUD is down.
+    public var focusWalk: TileFocusWalk?
 
     public init(
       phase: Phase = .launching,
@@ -381,7 +385,9 @@ public struct AppFeature {
       redoStack: [CanvasMemento] = [],
       undoToast: UndoToast? = nil,
       isAppLocked: Bool = false,
-      lockVisual: LockVisual = .digitalRain
+      lockVisual: LockVisual = .digitalRain,
+      focusMRU: TileFocusMRU = TileFocusMRU(),
+      focusWalk: TileFocusWalk? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -417,6 +423,8 @@ public struct AppFeature {
       self.pendingPRReviewInstall = nil
       self.isAppLocked = isAppLocked
       self.lockVisual = lockVisual
+      self.focusMRU = focusMRU
+      self.focusWalk = focusWalk
     }
 
     /// Any store-owned modal is up. Wallpaper is presented locally and is
@@ -647,6 +655,7 @@ public struct AppFeature {
     case canvas(CanvasFeature.Action)
     case lockMosaic(LockVisual = .digitalRain)
     case unlockMosaic
+    case mru(MRUAction)
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -994,7 +1003,10 @@ public struct AppFeature {
         state.pendingSidebarFocusTileID = nil
         if let pending {
           state.canvas.focusTile(pending, fit: true)
+          state.recordFocus(pending)
         }
+        // A walk belongs to the room it started in.
+        state.cancelFocusWalk()
         // A different room is a different history — and the undo card offered
         // a step from the history that just ended.
         state.undoStack = []
@@ -2215,6 +2227,7 @@ public struct AppFeature {
       case let .lockMosaic(visual):
         state.isAppLocked = true
         state.lockVisual = visual
+        state.cancelFocusWalk()
         return .none
 
       case .unlockMosaic:
@@ -2227,6 +2240,7 @@ public struct AppFeature {
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
+        state.cancelFocusWalk()
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []
@@ -2254,9 +2268,14 @@ public struct AppFeature {
       case .canvas(.createTile), .canvas(.cloneTile), .canvas(.filesDropped):
         return persistCanvasEffect(state: state)
 
-      case .canvas(.deleteSelection),
-        .canvas(.closeNode),
-        .canvas(.viewportSettled),
+      case .canvas(.deleteSelection), .canvas(.closeNode):
+        state.pruneFocusMRU()
+        return persistCanvasEffect(state: state)
+
+      case let .mru(mruAction):
+        return applyMRU(mruAction, state: &state)
+
+      case .canvas(.viewportSettled),
         .canvas(.nodesMoved),
         .canvas(.moveToOpenSpace),
         .canvas(.backgroundStyleChanged),
@@ -2300,6 +2319,13 @@ public struct AppFeature {
       case .canvas:
         return .none
       }
+    }
+
+    // Whitelist focus events land after the canvas child has updated
+    // selection / focus, so a ⌘digit records the tile it just adopted.
+    Reduce { state, action in
+      state.recordFocusIfNeeded(for: action)
+      return .none
     }
 
     // After canvas + app reducers: keep the staged memento only when structure
@@ -2638,6 +2664,59 @@ public struct AppFeature {
       near: canvas.viewport.center,
       avoiding: canvas.workspaces.map(\.frame) + canvas.nodes.map(\.frame)
     )
+  }
+
+  private func applyMRU(_ action: MRUAction, state: inout State) -> Effect<Action> {
+    switch action {
+    case .record:
+      return .none
+
+    case .bounce:
+      guard let roomID = state.roomID,
+        let target = state.focusMRU.bounce(in: roomID)
+      else { return .none }
+      state.adoptFocusedTile(target)
+      return .none
+
+    case let .walkStart(viewport):
+      guard let roomID = state.roomID else { return .none }
+      let ids = state.focusMRU.ids(in: roomID).filter { state.canvas.nodes[id: $0] != nil }
+      guard ids.count >= 2 else { return .none }
+      state.focusWalk = TileFocusWalk(
+        roomID: roomID,
+        originViewport: viewport,
+        originFocused: state.canvas.focusedNodeID,
+        ids: ids,
+        index: 1
+      )
+      return .none
+
+    case .walkStep:
+      guard var walk = state.focusWalk else { return .none }
+      walk.step()
+      state.focusWalk = walk
+      return .none
+
+    case .walkCommit:
+      guard let walk = state.focusWalk else { return .none }
+      let target = walk.highlightedID
+      state.focusWalk = nil
+      if let target {
+        state.focusMRU.record(target, in: walk.roomID)
+        state.adoptFocusedTile(target)
+      }
+      return .none
+
+    case .walkCancel:
+      guard let walk = state.focusWalk else { return .none }
+      state.focusWalk = nil
+      state.canvas.viewport = walk.originViewport
+      state.canvas.focusedNodeID = walk.originFocused
+      if let focused = walk.originFocused, state.canvas.nodes[id: focused] != nil {
+        state.canvas.selection = [focused]
+      }
+      return .none
+    }
   }
 
   private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {

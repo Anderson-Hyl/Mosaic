@@ -84,6 +84,27 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
     default: nil
     }
   }
+
+  /// SF Symbol used by the sidebar, create sheet, and the MRU HUD.
+  public var systemImage: String {
+    switch self {
+    case .note: "note.text"
+    case .sticky: "note"
+    case .text: "textformat"
+    case .terminal: "terminal"
+    case .web: "globe"
+    case .agent: "cpu"
+    case .windowStream: "macwindow.on.rectangle"
+    case .image: "photo"
+    case .code: "curlybraces"
+    case .files: "folder"
+    case .git: "arrow.triangle.branch"
+    case .rain: "cloud.heavyrain"
+    case .drops: "cloud.rain"
+    case .noise: "waveform"
+    case .placeholder: "rectangle.dashed"
+    }
+  }
 }
 
 public enum LockVisual: String, Equatable, Sendable {

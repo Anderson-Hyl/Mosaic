@@ -355,6 +355,23 @@ struct TileShortcutTests {
         from: keyEvent(characters: "`", modifiers: [.option, .shift])
       ) == nil
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: .option)
+      ) == .switchFocus
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: [.option, .shift])
+      ) == nil,
+      "extra modifiers are somebody else's chord"
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: [])
+      ) == nil,
+      "a bare Tab is typing, not a bounce"
+    )
   }
 
   @Test

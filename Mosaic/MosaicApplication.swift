@@ -127,6 +127,12 @@ enum MosaicApplication {
     )
     fit.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(fit)
+    let switchTile = NSMenuItem(
+      title: "Switch Tile",
+      action: #selector(MosaicRootViewController.mosaicSwitchTile(_:)),
+      keyEquivalent: ""
+    )
+    viewMenu.addItem(switchTile)
     let toggleMaximize = NSMenuItem(
       title: "Toggle Maximize",
       action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),

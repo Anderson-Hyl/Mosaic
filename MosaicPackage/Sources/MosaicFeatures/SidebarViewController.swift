@@ -380,23 +380,7 @@ public final class SidebarViewController: NSViewController {
 
   /// The same glyphs the canvas create menu uses for these kinds.
   static func tileSymbol(for kind: CanvasNodeKind) -> String {
-    switch kind {
-    case .note: "note.text"
-    case .sticky: "note"
-    case .text: "textformat"
-    case .terminal: "terminal"
-    case .web: "globe"
-    case .agent: "cpu"
-    case .windowStream: "macwindow.on.rectangle"
-    case .image: "photo"
-    case .code: "curlybraces"
-    case .files: "folder"
-    case .git: "arrow.triangle.branch"
-    case .rain: "cloud.heavyrain"
-    case .drops: "cloud.rain"
-    case .noise: "waveform"
-    case .placeholder: "rectangle.dashed"
-    }
+    kind.systemImage
   }
 
   private func presentContextMenu(for id: String?, event: NSEvent) {
