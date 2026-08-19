@@ -17,7 +17,8 @@ import Testing
 )
 @MainActor
 struct FocusMRUTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -32,8 +33,8 @@ struct FocusMRUTests {
   private var third: CanvasNodeID { CanvasNodeID(rawValue: UUID(4)) }
 
   @Test
-  func aClickRecordsTheTileAndASecondClickDedupsTheTop() async {
-    let store = await readyStore()
+  func aClickRecordsTheTileAndASecondClickDedupsTheTop() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     #expect(store.state.focusMRU.ids(in: roomID) == [first])
     await store.send(.canvas(.focusNode(first)))
@@ -44,8 +45,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func aMarqueeSelectionDoesNotRecord() async {
-    let store = await readyStore()
+  func aMarqueeSelectionDoesNotRecord() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.selectionChanged([second])))
     #expect(
@@ -56,8 +57,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func aDigitChordRecordsTheTileItJumpsTo() async {
-    let store = await readyStore()
+  func aDigitChordRecordsTheTileItJumpsTo() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.setTileShortcut(second, digit: 2)))
     await store.send(.canvas(.shortcutTriggered(digit: 2)))
     #expect(store.state.focusMRU.ids(in: roomID) == [second])
@@ -65,8 +66,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func bounceSwapsTheTopTwoAndFocusesThePreviousTile() async {
-    let store = await readyStore()
+  func bounceSwapsTheTopTwoAndFocusesThePreviousTile() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.focusNode(second)))
     await store.send(.mru(.bounce))
@@ -78,8 +79,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func bounceDoesNothingWithFewerThanTwoTiles() async {
-    let store = await readyStore()
+  func bounceDoesNothingWithFewerThanTwoTiles() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     let before = store.state
     await store.send(.mru(.bounce))
@@ -89,8 +90,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func walkStartsOnThePreviousTileAndCancelRestoresTheViewport() async {
-    let store = await readyStore()
+  func walkStartsOnThePreviousTileAndCancelRestoresTheViewport() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.focusNode(second)))
     let origin = store.state.canvas.viewport
@@ -111,8 +112,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func walkCommitMovesTheHighlightToTheFrontAndFocusesIt() async {
-    let store = await readyStore()
+  func walkCommitMovesTheHighlightToTheFrontAndFocusesIt() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.focusNode(second)))
     await store.send(.canvas(.focusNode(third)))
@@ -127,8 +128,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func deletingATilePrunesTheStack() async {
-    let store = await readyStore()
+  func deletingATilePrunesTheStack() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.focusNode(second)))
     await store.send(.canvas(.closeNode(first)))
@@ -137,8 +138,8 @@ struct FocusMRUTests {
   }
 
   @Test
-  func presentingATileRecordsIt() async {
-    let store = await readyStore()
+  func presentingATileRecordsIt() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.toggleMaximized(first)))
     #expect(store.state.focusMRU.ids(in: roomID) == [first])
     await store.finish()

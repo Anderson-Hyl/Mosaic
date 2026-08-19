@@ -206,7 +206,7 @@ Track 1（注意力）与 Track 2（地面）可并行。
 | **P1** | C：MRU 弹跳 | 白名单事件才入栈；单击互换、按住走列表；Esc 取消回原位；栈不入库 |
 | **P2** | B：总览 | **Shipped 2026-08-19.** 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光。未做按住 peek / 三指上滑。 |
 | **P3** | D：palette | **Shipped 2026-08-19.** ⌘K / View ▸ Jump to… / chrome search. Type-to-filter. Order: loaded-room tiles (waiting first) → background waiting (room name) → other rooms → recipe actions (PR Review, Worktree). ↵ flies in (`focusTile(fit:)`); ⌘↵ maximizes a tile; Esc / second ⌘K closes. Not persisted, not undo, no agent tool. |
-| **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | 迁移幂等；RoomClose 跳过门厅；sidebar 恒第一；首启落门厅 |
+| **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | **Shipped 2026-08-19.** 迁移 v9 幂等；`RoomClose` / `deleteRoom` / 菜单跳过门厅；sidebar 恒第一（在 B6 pin 之上）；首启落门厅；恢复上次 room（`lastOpenedRoomID`）。Chrome 小房子 + View ▸ Go to Lobby；⌘0 是 Fit，straw man **⌥H**。未做 L1 空态 / L2 毕业。 |
 | **L1** | E：quick-start 空态 | 0 节点显示、首节点退场；动作与 ⌘N 同 reducer；最近房间点击即开 |
 | **L2** | E：毕业菜单 | 拆 Room 单 memento 撤销；PTY 不断线；圈 Workspace 几何归属正确 |
 | **L3** | （本文档外）room 删除 / 归档 | 关联 C8 |
@@ -231,7 +231,7 @@ Track 1（注意力）与 Track 2（地面）可并行。
 2. claude / codex / grok 的 bell 与提示行为实测（P0 期间填表；决定 Tier 2 覆盖率）。
 3. 药丸跨房聚合的时机：v1 只本房，还是直接全局。
 4. trackpad 三指上滑在 AppKit 的可得性与系统手势冲突；不可用时总览只留键 + 菜单。
-5. 门厅改名是否放开；启动落点（恢复上次 room + 首启门厅）是否最终版。
+5. ~~门厅改名是否放开~~ **Settled：** 名称与路径都锁死（房子 + `Lobby`，无 room directory）。启动落点（恢复上次 room + 首启门厅）是否最终版仍开。
 6. rooms last-opened 列与既有 schema / 迁移惯例的契合。
 7. glance 卡是否显示 web favicon / note 首行（v1 否，只有身份 + 状态）。
 8. waiting 是否细分「等确认 / 等输入」（v1 不分；MCP note 字段可先承载语义）。

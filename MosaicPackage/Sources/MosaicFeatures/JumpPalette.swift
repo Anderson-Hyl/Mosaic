@@ -60,7 +60,7 @@ enum JumpPaletteAssembly {
     }
     let rooms = outline.compactMap { room -> JumpPaletteSourceRoom? in
       guard room.id != loadedRoomID else { return nil }
-      return JumpPaletteSourceRoom(id: room.id, name: room.name)
+      return JumpPaletteSourceRoom(id: room.id, name: room.name, isLobby: room.isLobby)
     }
     return JumpPaletteCatalog.items(
       loadedTiles: loaded,

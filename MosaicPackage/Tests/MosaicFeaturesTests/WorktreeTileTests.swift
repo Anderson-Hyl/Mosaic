@@ -33,7 +33,8 @@ struct WorktreeMenuTests {
 )
 @MainActor
 struct WorktreeTileTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -44,7 +45,7 @@ struct WorktreeTileTests {
 
   @Test
   func requestingAWorktreeOpensTheSheetAndCreatesNothing() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let before = store.state.canvas.nodes.count
     let at = CanvasPoint(x: 120, y: 80)
 
@@ -61,7 +62,7 @@ struct WorktreeTileTests {
 
   @Test
   func cancellingTheWorktreeSheetCreatesNothing() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let before = store.state.canvas.nodes.count
     await store.send(.worktreeRequested(at: .zero))
     await store.send(.worktreeSheetCancelled) {
@@ -73,7 +74,7 @@ struct WorktreeTileTests {
 
   @Test
   func aReadyWorktreeOpensAWorkspaceWithFilesGitAndATerminal() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let at = CanvasPoint(x: 2_400, y: 2_400)
     let path = "/tmp/mosaic-worktree-checkout"
     await store.send(.worktreeRequested(at: at))
@@ -104,7 +105,7 @@ struct WorktreeTileTests {
 
   @Test
   func aReadyWorktreeOpensAnAgentTileWhenOneWasChosen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let at = CanvasPoint(x: 2_200, y: 2_200)
     let path = "/tmp/mosaic-worktree-agent"
     await store.send(.worktreeRequested(at: at))
@@ -127,7 +128,7 @@ struct WorktreeTileTests {
   @Test
   func submittingCreatesASiblingCheckoutAndOpensTheCluster() async throws {
     try await withTemporaryGitRepository { repo in
-      let store = await readyStore()
+      let store = try await readyStore()
       let at = CanvasPoint(x: 2_200, y: 2_200)
       await store.send(.worktreeRequested(at: at))
       await store.send(
@@ -163,7 +164,7 @@ struct WorktreeTileTests {
   @Test
   func submittingWithAnAgentOpensThatAgentInTheCheckout() async throws {
     try await withTemporaryGitRepository { repo in
-      let store = await readyStore()
+      let store = try await readyStore()
       let at = CanvasPoint(x: 2_300, y: 2_300)
       await store.send(.worktreeRequested(at: at))
       await store.send(
@@ -195,7 +196,7 @@ struct WorktreeTileTests {
   @Test
   func aWorktreeFailureKeepsTheSheetOpen() async throws {
     try await withTemporaryGitRepository { repo in
-      let store = await readyStore()
+      let store = try await readyStore()
       let destination = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
         worktreeName: "taken"
@@ -223,7 +224,7 @@ struct WorktreeTileTests {
   func aWorktreeFailureWhenTheBranchExistsKeepsTheSheetOpen() async throws {
     try await withTemporaryGitRepository { repo in
       _ = try runGit(["-C", repo.path, "branch", "music"])
-      let store = await readyStore()
+      let store = try await readyStore()
       await store.send(.worktreeRequested(at: .zero))
       await store.send(
         .worktreeSheetSubmitted(
@@ -246,7 +247,7 @@ struct WorktreeTileTests {
   @Test
   func aWorktreeFailureWhenTheBaseIsMissingKeepsTheSheetOpen() async throws {
     try await withTemporaryGitRepository { repo in
-      let store = await readyStore()
+      let store = try await readyStore()
       await store.send(.worktreeRequested(at: .zero))
       await store.send(
         .worktreeSheetSubmitted(

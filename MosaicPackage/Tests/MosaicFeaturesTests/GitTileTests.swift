@@ -90,7 +90,8 @@ struct GitTileTests {
 )
 @MainActor
 struct GitTilePlacementTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -101,7 +102,7 @@ struct GitTilePlacementTests {
 
   @Test
   func followContainerClearsAPin() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     let pinned = GitTileConfiguration(rootPath: "/tmp/old-repo").contentValue
@@ -115,7 +116,7 @@ struct GitTilePlacementTests {
 
   @Test
   func followContainerIgnoresAnUnpinnedTile() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     await store.send(.gitFollowContainer(nodeID))
@@ -125,7 +126,7 @@ struct GitTilePlacementTests {
 
   @Test
   func movingIntoAWorkspacePlacesTheTileAndClearsThePin() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let destination = CanvasWorkspaceRegion(
       id: UUID(),
       name: "API",
@@ -147,7 +148,7 @@ struct GitTilePlacementTests {
 
   @Test
   func bindingAFreeTileSetsTheRoomFolder() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 3_000, y: 3_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     let pinned = GitTileConfiguration(rootPath: "/tmp/old-repo").contentValue
@@ -164,7 +165,7 @@ struct GitTilePlacementTests {
 
   @Test
   func bindingAWorkspaceTileSetsThatAreaFolder() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let region = CanvasWorkspaceRegion(
       id: UUID(),
       name: "API",

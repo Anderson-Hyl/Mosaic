@@ -21,7 +21,8 @@ struct AgentCommandTests {
   /// Seeds the demo room and opens a store on it, the way the app does after
   /// launch — agent commands only ever run against a loaded room.
   private func makeStore() async throws -> TestStoreOf<AppFeature> {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let snapshot = try await RoomStore.seedDemoRoom()
+    let outline = try await RoomStore.loadOutline()
     let store = TestStore(
       initialState: AppFeature.State(
         phase: .ready,
@@ -33,9 +34,11 @@ struct AgentCommandTests {
         ),
         roomID: snapshot.roomID,
         roomName: snapshot.roomName,
+        isLobby: snapshot.isLobby,
         activeWorkspaceID: snapshot.workspaceID,
         activeWorkspaceDirectory: snapshot.workspaceDirectory,
-        roomDirectory: snapshot.roomDirectory
+        roomDirectory: snapshot.roomDirectory,
+        outline: outline
       )
     ) {
       AppFeature()
@@ -90,7 +93,9 @@ struct AgentCommandTests {
     await store.finish()
     // Membership is recomputed on save, so the outline must count it.
     let outline = try await RoomStore.loadOutline()
-    let workspace = try #require(outline.first?.workspaces.first { $0.id == region.id })
+    let workspace = try #require(
+      outline.first { $0.id == store.state.roomID }?.workspaces.first { $0.id == region.id }
+    )
     #expect(workspace.tileCount == 3)
   }
 
@@ -146,7 +151,10 @@ struct AgentCommandTests {
 
     let region = try #require(store.state.canvas.workspaces.first { $0.id == id })
     #expect(!region.frame.isEmpty)
-    #expect(store.state.outline.first?.workspaces.contains { $0.id == id } == true)
+    #expect(
+      store.state.outline.first { $0.id == store.state.roomID }?.workspaces.contains { $0.id == id }
+        == true
+    )
     // The camera moved to show the new region.
     #expect(store.state.canvas.viewport.center == region.frame.center)
   }
@@ -311,7 +319,8 @@ struct AgentCommandTests {
     // The sidebar reads the outline, not the canvas.
     let outline = try await RoomStore.loadOutline()
     #expect(
-      outline.first?.workspaces.first { $0.id == region.id }?.name == "Reference"
+      outline.first { $0.id == store.state.roomID }?.workspaces.first { $0.id == region.id }?.name
+        == "Reference"
     )
   }
 

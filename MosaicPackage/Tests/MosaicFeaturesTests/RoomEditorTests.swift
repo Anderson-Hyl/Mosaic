@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import MosaicPersistence
 import Testing
 
 @testable import MosaicFeatures
@@ -15,7 +16,8 @@ import Testing
 )
 @MainActor
 struct RoomEditorTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -26,7 +28,7 @@ struct RoomEditorTests {
 
   @Test
   func gitWorktreeSourceCreatesARoomBoundToTheCheckout() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     try await withTemporaryGitRepository { repo in
       await store.send(.createRoomTapped)
       await store.send(
@@ -59,7 +61,7 @@ struct RoomEditorTests {
 
   @Test
   func gitWorktreeFailureKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     try await withTemporaryGitRepository { repo in
       let destination = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
@@ -92,7 +94,7 @@ struct RoomEditorTests {
 
   @Test
   func gitWorktreeFailureWhenBranchExistsKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     try await withTemporaryGitRepository { repo in
       _ = try runGit(["-C", repo.path, "branch", "feature"])
       await store.send(.createRoomTapped)
@@ -118,7 +120,7 @@ struct RoomEditorTests {
 
   @Test
   func gitWorktreeFailureWhenBaseIsMissingKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     try await withTemporaryGitRepository { repo in
       await store.send(.createRoomTapped)
       await store.send(
@@ -141,8 +143,8 @@ struct RoomEditorTests {
   }
 
   @Test
-  func aFailureAfterCancelIsIgnored() async {
-    let store = await readyStore()
+  func aFailureAfterCancelIsIgnored() async throws {
+    let store = try await readyStore()
     await store.send(.createRoomTapped)
     await store.send(.roomEditorCancelled)
     await store.send(.roomEditorFailed("stale"))

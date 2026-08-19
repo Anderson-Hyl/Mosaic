@@ -2,6 +2,7 @@ import Dependencies
 import DependenciesTestSupport
 import Foundation
 import MosaicCore
+import SQLiteData
 import Testing
 
 @testable import MosaicPersistence
@@ -15,26 +16,82 @@ import Testing
 )
 struct RoomStoreTests {
   @Test
-  func loadOrCreateSeedsDefaultRoomOnce() async throws {
+  func loadOrCreateSeedsLobbyOnce() async throws {
     let first = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(first.roomID == UUID(0))
-    #expect(first.workspaceID == UUID(1))
-    #expect(first.nodes.count == 4)
-    #expect(first.nodes.map(\.title) == [
-      "Readme",
-      "Repo shell",
-      "Scratch",
-      "Far tile",
-    ])
+    #expect(first.roomID == Room.lobbyID)
+    #expect(first.roomName == Room.lobbyName)
+    #expect(first.isLobby)
+    #expect(first.workspaceID == nil)
+    #expect(first.nodes.isEmpty)
+    #expect(first.workspaces.isEmpty)
     #expect(first.backgroundStyle == .grid)
 
     let second = try await RoomStore.loadOrCreateActiveRoom()
     #expect(second == first)
+
+    let outline = try await RoomStore.loadOutline()
+    #expect(outline.filter(\.isLobby).count == 1)
+    #expect(outline.first?.id == Room.lobbyID)
+  }
+
+  @Test
+  func relaunchOpensTheLastOpenedRoomNotTheLobby() async throws {
+    let lobby = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(lobby.isLobby)
+    let created = try await RoomStore.createRoom(
+      name: "Studio",
+      includeStarterWorkspace: false
+    )
+    let studio = try #require(created.first { $0.name == "Studio" })
+    _ = try await RoomStore.activateWorkspace(roomID: studio.id, workspaceID: nil)
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.roomID == studio.id)
+    #expect(!reloaded.isLobby)
+  }
+
+  @Test
+  func renamingOrRebindingTheLobbyIsANoOp() async throws {
+    let lobby = try await RoomStore.loadOrCreateActiveRoom()
+    _ = try await RoomStore.renameRoom(roomID: lobby.roomID, name: "Kitchen")
+    _ = try await RoomStore.updateRoom(
+      roomID: lobby.roomID,
+      name: "Kitchen",
+      directoryPath: "/tmp"
+    )
+    let outline = try await RoomStore.loadOutline()
+    let room = try #require(outline.first { $0.id == lobby.roomID })
+    #expect(room.name == Room.lobbyName)
+    #expect(room.directoryPath == nil)
+  }
+
+  @Test
+  func loadRestoresLobbyNameAndClearsABoundFolder() async throws {
+    let lobby = try await RoomStore.loadOrCreateActiveRoom()
+    @Dependency(\.defaultDatabase) var database
+    try await database.write { db in
+      guard var room = try Room.find(lobby.roomID).fetchOne(db) else { return }
+      room.name = "Kitchen"
+      room.directoryPath = "/tmp"
+      try Room.upsert { room }.execute(db)
+    }
+    let restored = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(restored.roomName == Room.lobbyName)
+    #expect(restored.roomDirectory == nil)
+  }
+
+  @Test
+  func deleteLobbyLeavesItInPlace() async throws {
+    let lobby = try await RoomStore.loadOrCreateActiveRoom()
+    let result = try await RoomStore.deleteRoom(roomID: lobby.roomID)
+    #expect(result.outline.contains { $0.id == lobby.roomID && $0.isLobby })
+    #expect(result.fallback.roomID == lobby.roomID)
+    #expect(result.fallback.isLobby)
   }
 
   @Test
   func persistCanvasUpdatesViewportStyleAndTiles() async throws {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let snapshot = try await RoomStore.seedDemoRoom()
     var nodes = snapshot.nodes
     nodes[0].frame = CanvasRect(x: 42, y: -7, width: 240, height: 160)
     nodes[0].title = "Vision notes (edited)"
@@ -58,7 +115,7 @@ struct RoomStoreTests {
 
   @Test
   func persistCanvasInsertsAndDeletesTiles() async throws {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let snapshot = try await RoomStore.seedDemoRoom()
     var nodes = snapshot.nodes
     let added = CanvasNode(
       id: CanvasNodeID(rawValue: UUID(100)),
@@ -85,7 +142,7 @@ struct RoomStoreTests {
 
   @Test
   func appSoundtrackSurvivesCanvasSave() async throws {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let snapshot = try await RoomStore.seedDemoRoom()
     let soundtrack = RoomSoundtrack(
       id: "song.7",
       title: "Helplessness Blues",

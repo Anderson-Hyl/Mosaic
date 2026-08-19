@@ -18,7 +18,8 @@ import Testing
 )
 @MainActor
 struct TextTileTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     } withDependencies: {
@@ -33,7 +34,7 @@ struct TextTileTests {
 
   @Test
   func aFreshTextTileUsesAFixedEditWidthAndIsNamedText() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .text, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     let node = try #require(store.state.canvas.nodes[id: nodeID])
@@ -47,7 +48,7 @@ struct TextTileTests {
 
   @Test
   func typingKeepsWidthAndGrowsHeight() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .text, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     let created = try #require(store.state.canvas.nodes[id: nodeID]?.frame)
@@ -66,7 +67,7 @@ struct TextTileTests {
 
   @Test
   func aUserChosenWidthIsKeptWhenHeightFits() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .text, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     let wide = CanvasRect(x: 2_000, y: 2_000, width: 280, height: 38)
@@ -83,7 +84,7 @@ struct TextTileTests {
 
   @Test
   func aTextTileDoesNotTakeALayoutSlot() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
     let before = store.state.canvas.nodes.filter {
@@ -107,7 +108,7 @@ struct TextTileTests {
 
   @Test
   func pickingFillIgnoresTextTilesWhenCountingSlots() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
     let extras = store.state.canvas.nodes.filter { region.contains($0.frame) }
@@ -143,7 +144,7 @@ struct TextTileTests {
 
   @Test
   func agentsCanWriteATextBody() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .text, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
 

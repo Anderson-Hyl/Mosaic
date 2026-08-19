@@ -19,7 +19,8 @@ import Testing
 )
 @MainActor
 struct WorkspaceRegionTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -69,9 +70,11 @@ struct WorkspaceRegionTests {
   /// Placing a region over existing tiles claims them, without moving anything.
   @Test
   func placingARegionClaimsTheTilesUnderIt() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
-    let seededCount = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
+    let seededCount =
+      store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
+      .workspaces.first?.tileCount ?? 0
 
     let region = CanvasWorkspaceRegion(
       id: workspaceID,
@@ -81,7 +84,9 @@ struct WorkspaceRegionTests {
     )
     await store.send(.canvas(.regionsChanged([region])))
 
-    let counted = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
+    let counted =
+      store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
+      .workspaces.first?.tileCount ?? 0
     #expect(
       counted > seededCount,
       "a bigger region claims tiles that were free before"
@@ -96,7 +101,7 @@ struct WorkspaceRegionTests {
   /// releases it.
   @Test
   func draggingATileOutOfARegionReleasesIt() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let noteID = try #require(store.state.canvas.nodes.first?.id)
@@ -119,7 +124,7 @@ struct WorkspaceRegionTests {
     #expect(reloaded.roomID == roomID)
     var outline = try await RoomStore.loadOutline()
     #expect(
-      outline.first?.workspaces.first?.tileCount ?? 0 > 0,
+      outline.first { $0.id == roomID }?.workspaces.first?.tileCount ?? 0 > 0,
       "the tile inside the region is stored as a member"
     )
 
@@ -146,7 +151,7 @@ struct WorkspaceRegionTests {
   /// A newly created workspace lands on the canvas where the user is looking.
   @Test
   func newWorkspaceIsPlacedInTheViewport() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     await store.send(.canvas(.viewportSettled(CanvasViewport(center: CanvasPoint(x: 900, y: 700), zoom: 1))))
@@ -170,7 +175,7 @@ struct WorkspaceRegionTests {
   /// the room is opened (or `placeUnplacedWorkspaces` runs).
   @Test
   func unplacedWorkspacesAreNotDrawnUntilTheRoomIsOpened() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     _ = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Unplaced")
 
     let regions = try await RoomStore.loadRegions(roomID: seeded.roomID)
@@ -181,7 +186,7 @@ struct WorkspaceRegionTests {
 
     let outline = try await RoomStore.loadOutline()
     #expect(
-      outline.first?.workspaces.count == 2,
+      outline.first { $0.id == seeded.roomID }?.workspaces.count == 2,
       "but it still appears in the sidebar tree"
     )
 

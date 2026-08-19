@@ -193,7 +193,8 @@ struct AgentToolTests {
   ) async throws -> Harness {
     let store: StoreOf<AppFeature>
     if roomLoaded {
-      let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+      let snapshot = try await RoomStore.seedDemoRoom()
+      let outline = try await RoomStore.loadOutline()
       store = Store(
         initialState: AppFeature.State(
           phase: .ready,
@@ -205,9 +206,11 @@ struct AgentToolTests {
           ),
           roomID: snapshot.roomID,
           roomName: snapshot.roomName,
+          isLobby: snapshot.isLobby,
           activeWorkspaceID: snapshot.workspaceID,
           activeWorkspaceDirectory: snapshot.workspaceDirectory,
-          roomDirectory: snapshot.roomDirectory
+          roomDirectory: snapshot.roomDirectory,
+          outline: outline
         )
       ) {
         AppFeature()
@@ -1535,13 +1538,35 @@ struct AgentToolTests {
 
     let overview = try await harness.call("mosaic_overview")
     let rooms = try #require(overview["rooms"]?.arrayValue)
-    let room = try #require(rooms.first)
+    let room = try #require(
+      rooms.first { $0["id"]?.stringValue == roomID.uuidString }
+    )
     #expect(room["pinned"] == .bool(true))
     #expect(room["tint"] == .string("orange"))
 
     let cleared = try await harness.call("mosaic_update_room", ["tint": "none"])
     #expect(cleared["pinned"] == .bool(false))
     #expect(cleared["tint"] == .null)
+  }
+
+  @Test
+  func updateRoomRefusesLobbyNameAndDirectory() async throws {
+    let harness = try await makeHarness()
+    let lobby = try #require(harness.store.outline.first { $0.isLobby })
+    _ = try await harness.call(
+      "mosaic_open_room",
+      ["room_id": .string(lobby.id.uuidString)]
+    )
+    #expect(harness.store.roomID == lobby.id)
+
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_update_room", ["name": "Kitchen"])
+    }
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call("mosaic_update_room", ["directory": "/tmp"])
+    }
+    #expect(harness.store.roomName == Room.lobbyName)
+    #expect(harness.store.roomDirectory == nil)
   }
 
   // MARK: - soundtrack

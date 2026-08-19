@@ -109,10 +109,12 @@ public struct JumpPaletteSourceTile: Equatable, Sendable {
 public struct JumpPaletteSourceRoom: Equatable, Sendable {
   public var id: UUID
   public var name: String
+  public var isLobby: Bool
 
-  public init(id: UUID, name: String) {
+  public init(id: UUID, name: String, isLobby: Bool = false) {
     self.id = id
     self.name = name
+    self.isLobby = isLobby
   }
 }
 
@@ -191,7 +193,7 @@ public enum JumpPaletteCatalog: Sendable {
         section: .room,
         title: name,
         subtitle: "room",
-        systemImage: "square.grid.2x2",
+        systemImage: room.isLobby ? "house.fill" : "square.grid.2x2",
         destination: .room(room.id)
       )
     }

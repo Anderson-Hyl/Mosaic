@@ -17,7 +17,8 @@ import Testing
 )
 @MainActor
 struct OverviewTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -30,7 +31,7 @@ struct OverviewTests {
 
   @Test
   func enterFitsTheRoomWithoutTheThumbnailFloor() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let viewSize = CanvasSize(width: 200, height: 150)
     await store.send(.canvas(.viewSizeChanged(viewSize)))
     let origin = CanvasViewport(center: CanvasPoint(x: 80, y: 40), zoom: 1)
@@ -60,8 +61,8 @@ struct OverviewTests {
   }
 
   @Test
-  func escapeRestoresTheExactOriginViewport() async {
-    let store = await readyStore()
+  func escapeRestoresTheExactOriginViewport() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
     let origin = CanvasViewport(center: CanvasPoint(x: 12, y: -8), zoom: 1.25)
     await store.send(.canvas(.focusNode(first)))
@@ -80,7 +81,7 @@ struct OverviewTests {
 
   @Test
   func pickFliesIntoTheTileAndLeavesOverview() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let viewSize = CanvasSize(width: 900, height: 700)
     await store.send(.canvas(.viewSizeChanged(viewSize)))
     let origin = store.state.canvas.viewport
@@ -103,8 +104,8 @@ struct OverviewTests {
   }
 
   @Test
-  func toggleExitsWhenAlreadyInOverview() async {
-    let store = await readyStore()
+  func toggleExitsWhenAlreadyInOverview() async throws {
+    let store = try await readyStore()
     let origin = store.state.canvas.viewport
     await store.send(.overview(.toggle(viewport: origin)))
     #expect(store.state.canvas.isOverviewing)
@@ -116,7 +117,7 @@ struct OverviewTests {
 
   @Test
   func enterDoesNotPersistTheOverviewCamera() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
     let origin = store.state.canvas.viewport
     await store.send(.overview(.enter(viewport: origin)))
@@ -128,8 +129,8 @@ struct OverviewTests {
   }
 
   @Test
-  func maximizeBlocksEnter() async {
-    let store = await readyStore()
+  func maximizeBlocksEnter() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.toggleMaximized(first)))
     let before = store.state.canvas.viewport
     await store.send(.overview(.enter(viewport: before)))

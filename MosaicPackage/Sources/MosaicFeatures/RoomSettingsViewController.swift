@@ -10,6 +10,8 @@ public final class RoomSettingsViewController: MosaicSheetViewController {
   private let nameLabel = NSTextField(labelWithString: "Name")
   private let directoryLabel = NSTextField(labelWithString: "Directory")
 
+  private let noteLabel = NSTextField(wrappingLabelWithString: "")
+  private let isLobby: Bool
   private let onSubmit: (_ name: String, _ directoryPath: String?) -> Void
   private let onCancelled: () -> Void
 
@@ -17,20 +19,26 @@ public final class RoomSettingsViewController: MosaicSheetViewController {
     theme: MosaicTheme,
     name: String,
     directoryPath: String?,
+    isLobby: Bool = false,
     onSubmit: @escaping (_ name: String, _ directoryPath: String?) -> Void,
     onCancel: @escaping () -> Void
   ) {
+    self.isLobby = isLobby
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
-      title: "Room",
-      subtitle: "Tiles outside every workspace inherit the room's folder.",
-      systemImage: "square.grid.2x2",
+      title: isLobby ? "Lobby" : "Room",
+      subtitle: isLobby
+        ? "Name and folder stay with the lobby."
+        : "Tiles outside every workspace inherit the room's folder.",
+      systemImage: isLobby ? "house.fill" : "square.grid.2x2",
       width: 480,
       theme: theme
     )
     nameField.text = name
     directoryField.text = directoryPath ?? ""
+    noteLabel.stringValue =
+      "The lobby is the starting ground. Its name and folder cannot be changed."
   }
 
   @available(*, unavailable)
@@ -42,25 +50,50 @@ public final class RoomSettingsViewController: MosaicSheetViewController {
     super.viewDidLoad()
     buildContent()
 
-    setActions(
-      cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
-        self?.onCancelled()
-      },
-      confirm: .init(title: "Save", style: .primary) { [weak self] in
-        self?.submit()
-      }
-    )
-    nameField.onCommit = { [weak self] _ in self?.submit() }
-    directoryField.onChange = { [weak self] _ in self?.refreshConfirmState() }
-    refreshConfirmState()
+    if isLobby {
+      setActions(
+        cancel: .init(title: "Done", style: .primary) { [weak self] in
+          self?.onCancelled()
+        }
+      )
+    } else {
+      setActions(
+        cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
+          self?.onCancelled()
+        },
+        confirm: .init(title: "Save", style: .primary) { [weak self] in
+          self?.submit()
+        }
+      )
+      nameField.onCommit = { [weak self] _ in self?.submit() }
+      directoryField.onChange = { [weak self] _ in self?.refreshConfirmState() }
+      refreshConfirmState()
+    }
   }
 
   public override func viewDidAppear() {
     super.viewDidAppear()
+    guard !isLobby else { return }
     nameField.focus()
   }
 
+  var showsNameAndDirectoryForTesting: Bool { !isLobby }
+
   private func buildContent() {
+    if isLobby {
+      noteLabel.font = .systemFont(ofSize: 12, weight: .regular)
+      noteLabel.translatesAutoresizingMaskIntoConstraints = false
+      contentView.addSubview(noteLabel)
+      NSLayoutConstraint.activate([
+        noteLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+        noteLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        noteLabel.topAnchor.constraint(equalTo: contentView.topAnchor),
+        noteLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+      ])
+      applySheetColors()
+      return
+    }
+
     for label in [nameLabel, directoryLabel] {
       label.font = .systemFont(ofSize: 12, weight: .medium)
       label.translatesAutoresizingMaskIntoConstraints = false
@@ -115,6 +148,7 @@ public final class RoomSettingsViewController: MosaicSheetViewController {
   }
 
   private func applySheetColors() {
+    noteLabel.textColor = theme.colors.grayText
     for label in [nameLabel, directoryLabel] {
       label.textColor = theme.colors.grayText
     }

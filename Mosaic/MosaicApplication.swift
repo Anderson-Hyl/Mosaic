@@ -140,6 +140,13 @@ enum MosaicApplication {
     )
     overview.keyEquivalentModifierMask = [.option]
     viewMenu.addItem(overview)
+    let lobby = NSMenuItem(
+      title: "Go to Lobby",
+      action: #selector(MosaicRootViewController.mosaicGoHome(_:)),
+      keyEquivalent: "h"
+    )
+    lobby.keyEquivalentModifierMask = [.option]
+    viewMenu.addItem(lobby)
     let jump = NSMenuItem(
       title: "Jump to…",
       action: #selector(MosaicRootViewController.mosaicJumpPalette(_:)),

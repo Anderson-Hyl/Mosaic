@@ -18,7 +18,8 @@ import Testing
 )
 @MainActor
 struct StickyTileTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     } withDependencies: {
@@ -40,7 +41,7 @@ struct StickyTileTests {
 
   @Test
   func aFreshStickyIsYellowAndTitledSticky() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createSticky(in: store)
     let node = try #require(store.state.canvas.nodes[id: nodeID])
     #expect(node.stickyColor == .yellow)
@@ -50,7 +51,7 @@ struct StickyTileTests {
 
   @Test
   func aStickyTitlesItselfFromItsFirstLine() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createSticky(in: store)
 
     await store.send(.canvas(.nodeContentChanged(nodeID, "Ship the demo\nby Friday")))
@@ -63,7 +64,7 @@ struct StickyTileTests {
 
   @Test
   func recoloringPersistsAndUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createSticky(in: store)
 
     await store.send(.canvas(.stickyColorChanged(nodeID, .green)))
@@ -86,7 +87,7 @@ struct StickyTileTests {
 
   @Test
   func recoloringANonStickyIsRejected() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 3_000, y: 3_000))))
     let noteID = try #require(store.state.canvas.selection.first)
 
@@ -97,7 +98,7 @@ struct StickyTileTests {
 
   @Test
   func agentsCanWriteAStickyBodyAndTheTitleFollows() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createSticky(in: store)
 
     await store.send(.agent(.updateTile(id: nodeID, title: nil, content: "Retro notes\n- one")))

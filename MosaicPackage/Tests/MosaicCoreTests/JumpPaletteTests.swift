@@ -49,6 +49,7 @@ struct JumpPaletteCatalogTests {
     #expect(items[1].title == "Scratch")
     #expect(items[2].title == "Agent · terminal — Mosaic")
     #expect(items[3].title == "Mosaic")
+    #expect(items[3].systemImage == "square.grid.2x2")
     #expect(items[4].destination == .action(.prReview))
     #expect(items[5].destination == .action(.worktree))
   }
@@ -91,5 +92,17 @@ struct JumpPaletteCatalogTests {
       ]
     )
     #expect(items.first?.title == "Terminal")
+  }
+
+  @Test
+  func lobbyRoomUsesAHouse() {
+    let lobby = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+    let items = JumpPaletteCatalog.items(
+      loadedTiles: [],
+      rooms: [JumpPaletteSourceRoom(id: lobby, name: "Lobby", isLobby: true)],
+      includeActions: false
+    )
+    #expect(items.map(\.systemImage) == ["house.fill"])
+    #expect(items.map(\.destination) == [.room(lobby)])
   }
 }

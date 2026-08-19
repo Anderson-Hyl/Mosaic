@@ -28,24 +28,24 @@ struct AppFeatureTests {
 
     await store.receive(\.roomLoaded) {
       $0.phase = .ready
-      $0.roomID = UUID(0)
-      $0.roomName = "Main Room"
-      $0.activeWorkspaceID = UUID(1)
-      $0.canvas.nodes = demoNodes(startingAt: 2)
-      $0.canvas.workspaces = seededRegions()
+      $0.roomID = Room.lobbyID
+      $0.roomName = Room.lobbyName
+      $0.isLobby = true
+      $0.activeWorkspaceID = nil
       $0.canvas.viewport = .default
       $0.canvas.backgroundStyle = .grid
-      $0.activeWorkspaceDirectory = seededDirectory
-      $0.roomDirectory = seededDirectory
     }
     await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
-      $0.outline = seededOutline()
+      $0.outline = [
+        RoomOutline(id: Room.lobbyID, name: Room.lobbyName, isLobby: true, workspaces: [])
+      ]
     }
   }
 
   @Test
   func canvasChangesPersistAndReload() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     }
@@ -63,7 +63,7 @@ struct AppFeatureTests {
     }
     await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
-      $0.outline = seededOutline()
+      $0.outline = seededOutline(includingLobby: true)
     }
 
     let noteID = CanvasNodeID(rawValue: UUID(2))
@@ -98,35 +98,26 @@ struct AppFeatureTests {
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     }
-    // After seed: room=0, workspace=1, tiles=2...6 → next uuid is 7
     store.dependencies.uuid = .incrementing
 
     await store.send(.viewAppeared)
     await store.receive(\.roomLoaded) {
       $0.phase = .ready
-      $0.roomID = UUID(0)
-      $0.roomName = "Main Room"
-      $0.activeWorkspaceID = UUID(1)
-      $0.canvas.nodes = demoNodes(startingAt: 2)
-      $0.canvas.workspaces = seededRegions()
-      $0.activeWorkspaceDirectory = seededDirectory
-      $0.roomDirectory = seededDirectory
+      $0.roomID = Room.lobbyID
+      $0.roomName = Room.lobbyName
+      $0.isLobby = true
+      $0.activeWorkspaceID = nil
+      $0.canvas.viewport = .default
+      $0.canvas.backgroundStyle = .grid
     }
     await store.receive(\.soundtrackLoaded)
     await store.receive(\.outlineLoaded) {
-      $0.outline = seededOutline()
+      $0.outline = [
+        RoomOutline(id: Room.lobbyID, name: Room.lobbyName, isLobby: true, workspaces: [])
+      ]
     }
 
-    // uuid generator continues from 0 in TestStore unless we reset —
-    // seed already consumed 0..6 in RoomStore; feature uses store.dependencies.uuid
-    // which restarts for TestStore child? Actually AppFeature's @Dependency uuid
-    // in createTile uses the test store's uuid which is incrementing from 0 again
-    // unless shared. Suite sets incrementing; RoomStore used 0-6; createTile will
-    // get next from the same generator only if shared across suite.
-    // Dependencies suite trait shares state per test by default fresh each test.
-    // So within this test, load used 0-6, create uses 7.
-
-    let createdID = CanvasNodeID(rawValue: UUID(6))
+    let createdID = CanvasNodeID(rawValue: UUID(0))
     let createdNode = CanvasNode(
       id: createdID,
       kind: .note,
@@ -135,7 +126,7 @@ struct AppFeatureTests {
     )
     await store.send(.canvas(.createTile(kind: .note, at: nil))) {
       $0.undoStack = [
-        CanvasMemento(nodes: demoNodes(startingAt: 2), workspaces: seededRegions())
+        CanvasMemento(nodes: [], workspaces: [])
       ]
       $0.canvas.nodes.append(createdNode)
       $0.canvas.selection = [createdID]
@@ -143,10 +134,8 @@ struct AppFeatureTests {
     }
 
     await store.send(.canvas(.deleteSelection)) {
-      var afterCreate = demoNodes(startingAt: 2)
-      afterCreate.append(createdNode)
       $0.undoStack.append(
-        CanvasMemento(nodes: afterCreate, workspaces: seededRegions())
+        CanvasMemento(nodes: [createdNode], workspaces: [])
       )
       $0.undoToast = UndoToast(message: "Deleted “Note”")
       $0.canvas.nodes.remove(id: createdID)
@@ -157,7 +146,7 @@ struct AppFeatureTests {
     await store.finish()
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.nodes.count == 4)
+    #expect(reloaded.nodes.isEmpty)
     #expect(!reloaded.nodes.contains(where: { $0.id == createdID }))
   }
 }
@@ -203,29 +192,32 @@ private func demoNodes(startingAt index: Int) -> IdentifiedArrayOf<CanvasNode> {
 
 /// The outline right after the default seed: one room, one workspace with two
 /// tiles, and two free tiles listed on the room.
-private func seededOutline() -> [RoomOutline] {
-  [
-    RoomOutline(
-      id: UUID(0),
-      name: "Main Room",
-      // The outline carries the room's folder so room settings can prefill for
-      // a room that is not the loaded one.
-      directoryPath: seededDirectory,
-      workspaces: [
-        WorkspaceOutline(
-          id: UUID(1),
-          roomID: UUID(0),
-          name: "Project",
-          directoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
-          tileCount: 2
-        )
-      ],
-      freeTiles: [
-        FreeTileOutline(id: UUID(4), title: "Scratch", kind: .note),
-        FreeTileOutline(id: UUID(5), title: "Far tile", kind: .placeholder),
-      ]
-    )
-  ]
+private func seededOutline(includingLobby: Bool = false) -> [RoomOutline] {
+  let main = RoomOutline(
+    id: UUID(0),
+    name: "Main Room",
+    directoryPath: seededDirectory,
+    workspaces: [
+      WorkspaceOutline(
+        id: UUID(1),
+        roomID: UUID(0),
+        name: "Project",
+        directoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
+        tileCount: 2
+      )
+    ],
+    freeTiles: [
+      FreeTileOutline(id: UUID(4), title: "Scratch", kind: .note),
+      FreeTileOutline(id: UUID(5), title: "Far tile", kind: .placeholder),
+    ]
+  )
+  if includingLobby {
+    return [
+      RoomOutline(id: Room.lobbyID, name: Room.lobbyName, isLobby: true, workspaces: []),
+      main,
+    ]
+  }
+  return [main]
 }
 
 private let seededDirectory = FileManager.default.homeDirectoryForCurrentUser.path

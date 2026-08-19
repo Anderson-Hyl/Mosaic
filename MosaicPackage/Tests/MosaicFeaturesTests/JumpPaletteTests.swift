@@ -19,7 +19,8 @@ import Testing
 )
 @MainActor
 struct JumpPaletteFeatureTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -31,8 +32,8 @@ struct JumpPaletteFeatureTests {
   private var first: CanvasNodeID { CanvasNodeID(rawValue: UUID(2)) }
 
   @Test
-  func openAndDismissAreNotEdits() async {
-    let store = await readyStore()
+  func openAndDismissAreNotEdits() async throws {
+    let store = try await readyStore()
     await store.send(.jumpPalette(.opened))
     #expect(store.state.isJumpPalettePresented)
     #expect(store.state.undoStack.isEmpty)
@@ -42,8 +43,8 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func anotherSheetBlocksOpen() async {
-    let store = await readyStore()
+  func anotherSheetBlocksOpen() async throws {
+    let store = try await readyStore()
     await store.send(.newItemTapped(at: CanvasPoint(x: 0, y: 0)))
     await store.send(.jumpPalette(.opened))
     #expect(store.state.isJumpPalettePresented == false)
@@ -52,7 +53,7 @@ struct JumpPaletteFeatureTests {
 
   @Test
   func pickFliesIntoTheTile() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let viewSize = CanvasSize(width: 900, height: 700)
     await store.send(.canvas(.viewSizeChanged(viewSize)))
     await store.send(.jumpPalette(.opened))
@@ -74,8 +75,8 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func pickFullscreenMaximizesTheTile() async {
-    let store = await readyStore()
+  func pickFullscreenMaximizesTheTile() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 900, height: 700))))
     await store.send(.jumpPalette(.opened))
     await store.send(.jumpPalette(.pick(.tile(first, fullscreen: true))))
@@ -86,8 +87,8 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func pickLeavesOverview() async {
-    let store = await readyStore()
+  func pickLeavesOverview() async throws {
+    let store = try await readyStore()
     await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
     let origin = store.state.canvas.viewport
     await store.send(.overview(.enter(viewport: origin)))
@@ -101,8 +102,8 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func pickRecipeOpensThePRReviewSheet() async {
-    let store = await readyStore()
+  func pickRecipeOpensThePRReviewSheet() async throws {
+    let store = try await readyStore()
     await store.send(.jumpPalette(.opened))
     await store.send(.jumpPalette(.pick(.action(.prReview))))
     await store.receive(\.prReviewTapped)
@@ -112,8 +113,8 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func pickRoomSwitchesTheCanvas() async {
-    let store = await readyStore()
+  func pickRoomSwitchesTheCanvas() async throws {
+    let store = try await readyStore()
     await store.send(.createRoomTapped)
     await store.send(
       .roomEditorSubmitted(RoomDraft(name: "Side Quest", source: .folder(path: "/tmp")))

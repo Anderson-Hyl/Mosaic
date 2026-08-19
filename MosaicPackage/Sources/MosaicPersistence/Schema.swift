@@ -222,6 +222,58 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add lobby room v9") { db in
+      try #sql(
+        """
+        ALTER TABLE "rooms" ADD COLUMN "isLobby" INTEGER NOT NULL ON CONFLICT REPLACE DEFAULT 0
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        ALTER TABLE "rooms" ADD COLUMN "lastOpenedAt" TEXT
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        ALTER TABLE "appSettings" ADD COLUMN "lastOpenedRoomID" TEXT
+        """
+      )
+      .execute(db)
+      try #sql(
+        """
+        INSERT INTO "rooms" (
+          "id",
+          "name",
+          "isLobby",
+          "viewportCenterX",
+          "viewportCenterY",
+          "viewportZoom",
+          "backgroundStyleRaw",
+          "createdAt",
+          "updatedAt"
+        )
+        SELECT
+          '00000000-0000-4000-8000-000000000002',
+          'Lobby',
+          1,
+          0,
+          0,
+          1,
+          'grid',
+          CURRENT_TIMESTAMP,
+          CURRENT_TIMESTAMP
+        WHERE NOT EXISTS (SELECT 1 FROM "rooms" WHERE "isLobby" = 1)
+          AND NOT EXISTS (
+            SELECT 1 FROM "rooms"
+            WHERE "id" = '00000000-0000-4000-8000-000000000002'
+          )
+        """
+      )
+      .execute(db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }

@@ -20,7 +20,8 @@ import Testing
 )
 @MainActor
 struct UndoTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -31,7 +32,7 @@ struct UndoTests {
 
   @Test
   func aMoveUndoesAndRedoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
     let original = try #require(store.state.canvas.nodes[id: nodeID]?.frame)
     let moved = CanvasRect(x: 900, y: 900, width: original.width, height: original.height)
@@ -51,7 +52,7 @@ struct UndoTests {
   /// it back — including its row in the database, via the ordinary save.
   @Test
   func deletingATileIsNoLongerIrreversible() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
     let nodeCount = store.state.canvas.nodes.count
 
@@ -76,7 +77,7 @@ struct UndoTests {
   /// exactly this path.
   @Test
   func deletingAWorkspaceUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
@@ -102,7 +103,7 @@ struct UndoTests {
 
   @Test
   func selectionAndCameraChangesAreNotEdits() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
 
     await store.send(.canvas(.selectionChanged([nodeID])))
@@ -121,7 +122,7 @@ struct UndoTests {
 
   @Test
   func aFreshEditClearsTheRedoStack() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
     let original = try #require(store.state.canvas.nodes[id: nodeID]?.frame)
     let size = original.size
@@ -144,7 +145,7 @@ struct UndoTests {
   /// the tile back.
   @Test
   func deletionShowsTheUndoCardAndUndoTakesIt() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let node = try #require(store.state.canvas.nodes.first)
 
     await store.send(.canvas(.selectionChanged([node.id])))
@@ -161,7 +162,7 @@ struct UndoTests {
   /// revision (so its timer restarts), and the timeout clears it.
   @Test
   func undoCardCountsRevisesAndTimesOut() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let ids = store.state.canvas.nodes.map(\.id)
     try #require(ids.count >= 3)
 
@@ -183,7 +184,7 @@ struct UndoTests {
   /// path `persistCanvas`'s row re-creation exists for.
   @Test
   func workspaceDeletionShowsTheUndoCard() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let name = try #require(
       store.state.canvas.workspaces.first { $0.id == workspaceID }?.name
@@ -202,7 +203,7 @@ struct UndoTests {
   /// commits only when structure changes.
   @Test
   func rejectedAgentEditDoesNotPushUndoMemento() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     #expect(store.state.undoStack.isEmpty)
 
     let missing = CanvasNodeID(rawValue: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!)
@@ -230,7 +231,7 @@ struct UndoTests {
   /// (`memento == stack.last`). Real edits must still land after rejects.
   @Test
   func realEditAfterRejectedAgentEditStillRecordsUndo() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let missing = CanvasNodeID(rawValue: UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!)
     await store.send(
       .agent(.updateTile(id: missing, title: "ghost", content: nil))

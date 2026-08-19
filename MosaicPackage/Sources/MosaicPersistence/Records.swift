@@ -5,6 +5,10 @@ import SQLiteData
 /// Top-level canvas room. Owns viewport chrome and one or more workspaces.
 @Table
 public nonisolated struct Room: Hashable, Identifiable, Sendable {
+  /// Seeded lobby identity. Icon and sidebar pin do not follow a rename.
+  public static let lobbyID = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+  public static let lobbyName = "Lobby"
+
   public let id: UUID
   public var name: String = ""
   /// Project folder for the room. Tiles outside every workspace inherit it.
@@ -17,6 +21,11 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
   /// Nil unless pinned; also the sidebar order among pinned rooms.
   public var pinnedAt: Date?
   public var tintRaw: String?
+  /// Exactly one room is the lobby. Not a B6 pin — sidebar always lists it first.
+  public var isLobby: Bool = false
+  /// Last time this room was opened. L1 recent-room cards; restore uses
+  /// `AppSettings.lastOpenedRoomID` so equal timestamps still have a winner.
+  public var lastOpenedAt: Date?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -31,6 +40,8 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     backgroundStyleRaw: String = CanvasBackgroundStyle.grid.rawValue,
     pinnedAt: Date? = nil,
     tintRaw: String? = nil,
+    isLobby: Bool = false,
+    lastOpenedAt: Date? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -44,6 +55,8 @@ public nonisolated struct Room: Hashable, Identifiable, Sendable {
     self.backgroundStyleRaw = backgroundStyleRaw
     self.pinnedAt = pinnedAt
     self.tintRaw = tintRaw
+    self.isLobby = isLobby
+    self.lastOpenedAt = lastOpenedAt
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -84,17 +97,20 @@ public nonisolated struct AppSettings: Hashable, Identifiable, Sendable {
   public let id: UUID
   public var soundtrackRaw: String?
   public var isSidebarPinned: Bool
+  public var lastOpenedRoomID: UUID?
   public var updatedAt: Date
 
   public init(
     id: UUID = AppSettings.singletonID,
     soundtrackRaw: String? = nil,
     isSidebarPinned: Bool = false,
+    lastOpenedRoomID: UUID? = nil,
     updatedAt: Date
   ) {
     self.id = id
     self.soundtrackRaw = soundtrackRaw
     self.isSidebarPinned = isSidebarPinned
+    self.lastOpenedRoomID = lastOpenedRoomID
     self.updatedAt = updatedAt
   }
 

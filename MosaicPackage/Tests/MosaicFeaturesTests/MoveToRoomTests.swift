@@ -17,7 +17,8 @@ import Testing
 )
 @MainActor
 struct MoveToRoomTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -28,11 +29,11 @@ struct MoveToRoomTests {
 
   @Test
   func movingAFreeTileRemovesItFromTheLoadedCanvas() async throws {
-    let store = await readyStore()
-    let sourceID = try #require(store.state.roomID)
+    let store = try await readyStore()
+    _ = try #require(store.state.roomID)
     _ = try await RoomStore.createRoom(name: "Daily", includeStarterWorkspace: false)
     let outline = try await RoomStore.loadOutline()
-    let daily = try #require(outline.first { $0.id != sourceID })
+    let daily = try #require(outline.first { $0.name == "Daily" })
     await store.send(.outlineLoaded(outline))
 
     let free = try #require(
@@ -57,12 +58,12 @@ struct MoveToRoomTests {
 
   @Test
   func movingTheActiveWorkspaceClearsFocusOnThisCanvas() async throws {
-    let store = await readyStore()
-    let sourceID = try #require(store.state.roomID)
+    let store = try await readyStore()
+    _ = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.activeWorkspaceID)
     _ = try await RoomStore.createRoom(name: "Daily")
     let outline = try await RoomStore.loadOutline()
-    let daily = try #require(outline.first { $0.id != sourceID })
+    let daily = try #require(outline.first { $0.name == "Daily" })
     await store.send(.outlineLoaded(outline))
 
     await store.send(

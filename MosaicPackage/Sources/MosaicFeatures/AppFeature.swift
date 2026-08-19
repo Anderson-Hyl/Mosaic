@@ -235,15 +235,18 @@ public struct RoomSettingsTarget: Equatable, Sendable {
   public var roomID: UUID
   public var name: String
   public var directoryPath: String?
+  public var isLobby: Bool
 
   public init(
     roomID: UUID,
     name: String,
-    directoryPath: String?
+    directoryPath: String?,
+    isLobby: Bool = false
   ) {
     self.roomID = roomID
     self.name = name
     self.directoryPath = directoryPath
+    self.isLobby = isLobby
   }
 }
 
@@ -287,6 +290,7 @@ public struct AppFeature {
     public var roomID: UUID?
     /// Name of the loaded room, shown on the canvas's room pill.
     public var roomName: String?
+    public var isLobby: Bool
     public var activeWorkspaceID: UUID?
     /// Project folder of the active workspace. Terminal tiles start here.
     public var activeWorkspaceDirectory: String?
@@ -365,6 +369,7 @@ public struct AppFeature {
       tint: MosaicRGBA = MosaicBrand.tint,
       roomID: UUID? = nil,
       roomName: String? = nil,
+      isLobby: Bool = false,
       activeWorkspaceID: UUID? = nil,
       activeWorkspaceDirectory: String? = nil,
       roomDirectory: String? = nil,
@@ -402,6 +407,7 @@ public struct AppFeature {
       self.tint = tint
       self.roomID = roomID
       self.roomName = roomName
+      self.isLobby = isLobby
       self.activeWorkspaceID = activeWorkspaceID
       self.activeWorkspaceDirectory = activeWorkspaceDirectory
       self.roomDirectory = roomDirectory
@@ -641,6 +647,8 @@ public struct AppFeature {
     case closeRoomTapped(roomID: UUID)
     case roomCloseConfirmed
     case roomCloseCancelled
+    /// Chrome house / View ▸ Go to Lobby. No-op when already there.
+    case goHomeTapped
     /// ⌘Z / ⇧⌘Z on the canvas: step the durable structure back or forward.
     case undoRequested
     case redoRequested
@@ -1002,6 +1010,7 @@ public struct AppFeature {
       case let .workspaceActivated(snapshot):
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
+        state.isLobby = snapshot.isLobby
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory
@@ -1771,13 +1780,15 @@ public struct AppFeature {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: room.name,
-            directoryPath: room.directoryPath
+            directoryPath: room.directoryPath,
+            isLobby: room.isLobby
           )
         } else if state.roomID == roomID {
           state.roomSettings = RoomSettingsTarget(
             roomID: roomID,
             name: state.roomName ?? "",
-            directoryPath: state.roomDirectory
+            directoryPath: state.roomDirectory,
+            isLobby: state.isLobby
           )
         }
         return .none
@@ -1799,7 +1810,14 @@ public struct AppFeature {
       case let .roomSettingsSubmitted(name, directoryPath):
         let roomID = state.roomSettings?.roomID ?? state.roomID
         guard let roomID else { return .none }
+        let isLobby =
+          state.roomSettings?.isLobby
+          ?? state.outline.first(where: { $0.id == roomID })?.isLobby
+          ?? (state.roomID == roomID && state.isLobby)
         state.roomSettings = nil
+        if isLobby {
+          return .none
+        }
         if state.roomID == roomID {
           state.roomName = name
           state.roomDirectory = directoryPath
@@ -1838,7 +1856,9 @@ public struct AppFeature {
         }
 
       case let .closeRoomTapped(roomID):
-        guard let room = state.outline.first(where: { $0.id == roomID }) else { return .none }
+        guard let room = state.outline.first(where: { $0.id == roomID }), !room.isLobby else {
+          return .none
+        }
         state.roomClose = RoomCloseTarget(
           roomID: roomID,
           name: room.name,
@@ -1847,12 +1867,23 @@ public struct AppFeature {
         )
         return .none
 
+      case .goHomeTapped:
+        guard let lobby = state.outline.first(where: \.isLobby) else { return .none }
+        guard lobby.id != state.roomID else { return .none }
+        return .send(
+          .workspaceSelected(roomID: lobby.id, workspaceID: nil, source: .sidebar)
+        )
+
       case .roomCloseCancelled:
         state.roomClose = nil
         return .none
 
       case .roomCloseConfirmed:
         guard let target = state.roomClose else { return .none }
+        if state.outline.first(where: { $0.id == target.roomID })?.isLobby == true {
+          state.roomClose = nil
+          return .none
+        }
         let closedID = target.roomID
         let wasActive = state.roomID == closedID
         state.roomClose = nil
@@ -2086,7 +2117,7 @@ public struct AppFeature {
         )
 
       case let .agent(.updateRoom(name, directoryPath)):
-        guard state.roomID != nil else { return .none }
+        guard state.roomID != nil, !state.isLobby else { return .none }
         return .send(
           .roomSettingsSubmitted(
             name: name,
@@ -2258,6 +2289,7 @@ public struct AppFeature {
       case let .roomLoaded(snapshot):
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
+        state.isLobby = snapshot.isLobby
         state.activeWorkspaceID = snapshot.workspaceID
         state.activeWorkspaceDirectory = snapshot.workspaceDirectory
         state.roomDirectory = snapshot.roomDirectory

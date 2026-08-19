@@ -122,6 +122,7 @@ public final class MosaicRootViewController: NSViewController {
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.canvasController?.roomName = self.store.roomName
+      self.canvasController?.isLobby = self.store.isLobby
       self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?
         .rgba
       if self.lastFlashedRoomID != self.store.roomID {
@@ -256,8 +257,8 @@ public final class MosaicRootViewController: NSViewController {
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
   /// ⌘U soundtrack picker, ⌘K jump palette, ⌥` jump to the next waiting tile,
-  /// ⌥Tab bounces focus, and ⌥O toggles room overview. Same window and sheet
-  /// gates as camera shortcuts.
+  /// ⌥Tab bounces focus, ⌥O toggles room overview, and ⌥H goes to the lobby.
+  /// Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -288,6 +289,8 @@ public final class MosaicRootViewController: NSViewController {
       toggleOverviewFromKeyboard()
     case .jumpPalette:
       toggleJumpPaletteFromKeyboard()
+    case .goHome:
+      goHomeFromChrome()
     }
     return true
   }
@@ -334,11 +337,14 @@ public final class MosaicRootViewController: NSViewController {
     case switchFocus
     case toggleOverview
     case jumpPalette
+    case goHome
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
   /// (move to open space), ⌘U (soundtrack picker), ⌘K (jump palette), ⌥` (next waiting),
-  /// ⌥Tab (MRU bounce), ⌥O (overview). Nil for anything else.
+  /// ⌥Tab (MRU bounce), ⌥O (overview), ⌥H (lobby). Nil for anything else.
+  ///
+  /// ⌘0 is Fit — lobby does not steal it.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -361,6 +367,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == .option, scalar == "o" || scalar == "O" {
       return .toggleOverview
+    }
+    if flags == .option, scalar == "h" || scalar == "H" {
+      return .goHome
     }
     guard flags == .command else { return nil }
     switch scalar {
@@ -674,6 +683,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onJumpPalette = { [weak self] in
       self?.toggleJumpPaletteFromKeyboard()
     }
+    canvas.onGoHome = { [weak self] in
+      self?.goHomeFromChrome()
+    }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
     }
@@ -967,6 +979,7 @@ public final class MosaicRootViewController: NSViewController {
         theme: MosaicTheme(tint: store.tint),
         name: target.name,
         directoryPath: target.directoryPath,
+        isLobby: target.isLobby,
         onSubmit: { [weak self] name, directoryPath in
           self?.store.send(
             .roomSettingsSubmitted(
@@ -1284,6 +1297,8 @@ public final class MosaicRootViewController: NSViewController {
       return canToggleOverview
     case #selector(mosaicJumpPalette(_:)):
       return canOpenJumpPalette
+    case #selector(mosaicGoHome(_:)):
+      return canGoHome
     default:
       return true
     }
@@ -1354,6 +1369,19 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicJumpPalette(_ sender: Any?) {
     toggleJumpPaletteFromKeyboard()
+  }
+
+  @objc public func mosaicGoHome(_ sender: Any?) {
+    goHomeFromChrome()
+  }
+
+  private var canGoHome: Bool {
+    canvasKeyboardShortcutsAreAvailable() && store.outline.contains(where: \.isLobby)
+  }
+
+  private func goHomeFromChrome() {
+    guard canGoHome else { return }
+    store.send(.goHomeTapped)
   }
 
   @objc public func mosaicSoundtrack(_ sender: Any?) {

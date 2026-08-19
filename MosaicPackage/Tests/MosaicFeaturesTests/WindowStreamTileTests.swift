@@ -6,6 +6,7 @@ import Foundation
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import MosaicPersistence
 import Testing
 
 @testable import MosaicFeatures
@@ -30,7 +31,8 @@ struct WindowStreamTileTests {
     windowTitle: "Mosaic.xcodeproj"
   )
 
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -40,7 +42,7 @@ struct WindowStreamTileTests {
   }
 
   private func storeWithWindowTile() async throws -> (TestStoreOf<AppFeature>, CanvasNodeID) {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .windowStream, at: nil)))
     let id = try #require(store.state.canvas.nodes.last?.id)
     return (store, id)
@@ -159,7 +161,7 @@ struct WindowStreamTileTests {
 
   @Test
   func theAgentCanCreateAWindowTileAndItStartsUnbound() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let id = CanvasNodeID()
     await store.send(
       .agent(

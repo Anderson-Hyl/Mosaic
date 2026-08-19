@@ -23,7 +23,8 @@ import Testing
 )
 @MainActor
 struct TileShortcutTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -34,7 +35,7 @@ struct TileShortcutTests {
 
   @Test
   func assigningADigitIsRoomUnique() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let first = try #require(store.state.canvas.nodes.first?.id)
     let second = try #require(store.state.canvas.nodes.dropFirst().first?.id)
 
@@ -53,7 +54,7 @@ struct TileShortcutTests {
 
   @Test
   func chordJumpsTheCameraOnTheCanvas() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let node = try #require(store.state.canvas.nodes.first)
 
     await store.send(.canvas(.setTileShortcut(node.id, digit: 2)))
@@ -71,7 +72,7 @@ struct TileShortcutTests {
 
   @Test
   func chordMaximizesTheTileWhileFullscreen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let node = try #require(store.state.canvas.nodes.first)
     let viewportBefore = store.state.canvas.viewport
@@ -93,7 +94,7 @@ struct TileShortcutTests {
 
   @Test
   func aChordNobodyHoldsDoesNothing() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let before = store.state.canvas
 
     await store.send(.canvas(.shortcutTriggered(digit: 9)))
@@ -105,7 +106,7 @@ struct TileShortcutTests {
   /// any other edit.
   @Test
   func assignmentPersistsAndUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
 
     await store.send(.canvas(.setTileShortcut(nodeID, digit: 5)))
@@ -376,6 +377,17 @@ struct TileShortcutTests {
       MosaicRootViewController.canvasChromeChord(
         from: keyEvent(characters: "o", modifiers: .option)
       ) == .toggleOverview
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "h", modifiers: .option)
+      ) == .goHome
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "h", modifiers: .command)
+      ) == nil,
+      "⌘H is Hide; lobby is ⌥H because ⌘0 is Fit"
     )
     #expect(
       MosaicRootViewController.canvasChromeChord(

@@ -24,7 +24,8 @@ import Testing
 )
 @MainActor
 struct CanvasPersistenceTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -35,7 +36,7 @@ struct CanvasPersistenceTests {
 
   @Test
   func pickingALayoutIsWrittenOnItsOwn() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .quadrants)))
@@ -49,7 +50,7 @@ struct CanvasPersistenceTests {
   /// without the frames it produced would reload into a mismatched canvas.
   @Test
   func theTilesALayoutReflowedAreWrittenWithIt() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .quadrants)))
@@ -69,7 +70,7 @@ struct CanvasPersistenceTests {
   /// persisted `zIndex`.
   @Test
   func raisingATileToTheFrontIsWritten() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let order = store.state.canvas.nodes.map(\.id)
     try #require(order.count > 1)
     let raised = Array(order.dropFirst()) + [order[0]]
@@ -84,7 +85,7 @@ struct CanvasPersistenceTests {
   /// The color is a durable label, not view state.
   @Test
   func pickingAColorIsWrittenOnItsOwn() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.canvas(.regionAccentChanged(id: workspaceID, accent: .orange)))
@@ -96,7 +97,7 @@ struct CanvasPersistenceTests {
 
   @Test
   func pickingAWorkspaceWallpaperIsWrittenOnItsOwn() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.canvas(.regionWallpaperChanged(id: workspaceID, wallpaper: .navy)))
@@ -111,7 +112,7 @@ struct CanvasPersistenceTests {
   /// the canvas region driving the title strips.
   @Test
   func renamingAWorkspaceWritesNameAndSummary() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
     await store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
@@ -131,13 +132,16 @@ struct CanvasPersistenceTests {
     #expect(workspace.name == "Shipping")
     #expect(workspace.summary == "Release work")
     #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.name == "Shipping")
-    #expect(store.state.outline.first?.workspaces.first?.name == "Shipping")
+    #expect(
+      store.state.outline.first { $0.id == store.state.roomID }?.workspaces.first?.name
+        == "Shipping"
+    )
   }
 
   /// Region geometry is authored on the canvas, so it has to travel back.
   @Test
   func movingARegionIsWritten() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     var region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
     region.frame = region.frame.offset(by: CanvasPoint(x: 120, y: -80))

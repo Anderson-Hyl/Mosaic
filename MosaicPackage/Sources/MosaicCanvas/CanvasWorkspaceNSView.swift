@@ -25,6 +25,14 @@ public final class CanvasWorkspaceNSView: NSView {
   )
   /// Unpinned-and-collapsed chrome: the current room, where the overlay grows.
   let roomPill = CurrentRoomPill(frame: .zero)
+  /// Left of the room name: go to the lobby.
+  let lobbyButton = MosaicGlyphButton(
+    systemImage: "house",
+    accessibilityLabel: "Go to Lobby",
+    size: .large,
+    chrome: .floating,
+    toolTip: "Go to Lobby"
+  )
   /// Far right of the chrome: open the jump palette.
   let jumpPaletteButton = MosaicGlyphButton(
     systemImage: "magnifyingglass",
@@ -71,6 +79,17 @@ public final class CanvasWorkspaceNSView: NSView {
 
   public var onExpandSidebarOverlay: (() -> Void)? {
     didSet { roomPill.onActivate = onExpandSidebarOverlay }
+  }
+
+  public var onGoHome: (() -> Void)? {
+    didSet { lobbyButton.onActivate = onGoHome }
+  }
+
+  public var isLobby: Bool = false {
+    didSet {
+      guard isLobby != oldValue else { return }
+      refreshLobbyButton()
+    }
   }
 
   public var onDismissSidebarOverlay: (() -> Void)?
@@ -160,6 +179,7 @@ public final class CanvasWorkspaceNSView: NSView {
     attentionPill.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     roomPill.translatesAutoresizingMaskIntoConstraints = false
+    lobbyButton.translatesAutoresizingMaskIntoConstraints = false
     jumpPaletteButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(canvasView)
     addSubview(chromeView)
@@ -168,6 +188,7 @@ public final class CanvasWorkspaceNSView: NSView {
     addSubview(soundtrackTransport)
     addSubview(attentionPill)
     addSubview(sidebarButton)
+    addSubview(lobbyButton)
     addSubview(roomPill)
     addSubview(jumpPaletteButton)
 
@@ -179,9 +200,9 @@ public final class CanvasWorkspaceNSView: NSView {
       equalTo: roomPill.trailingAnchor,
       constant: 8
     )
-    chromeAgainstLeading = chromeView.leadingAnchor.constraint(
-      equalTo: leadingAnchor,
-      constant: 12
+    chromeAfterLobby = chromeView.leadingAnchor.constraint(
+      equalTo: lobbyButton.trailingAnchor,
+      constant: 8
     )
 
     NSLayoutConstraint.activate([
@@ -193,7 +214,10 @@ public final class CanvasWorkspaceNSView: NSView {
       sidebarButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       sidebarButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      roomPill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      lobbyButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      lobbyButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      roomPill.leadingAnchor.constraint(equalTo: lobbyButton.trailingAnchor, constant: 8),
       roomPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
@@ -256,12 +280,13 @@ public final class CanvasWorkspaceNSView: NSView {
     attentionToSoundtrack?.isActive = true
 
     applyTheme()
+    refreshLobbyButton()
     refreshSidebarChrome()
   }
 
   private var chromeAfterSidebar: NSLayoutConstraint?
   private var chromeAfterRoomPill: NSLayoutConstraint?
-  private var chromeAgainstLeading: NSLayoutConstraint?
+  private var chromeAfterLobby: NSLayoutConstraint?
   private var overlayConstraints: [NSLayoutConstraint] = []
   private var isAnimatingOverlay = false
   private let overlayExpansionDuration: TimeInterval = 0.12
@@ -276,15 +301,24 @@ public final class CanvasWorkspaceNSView: NSView {
     if isSidebarPinned {
       roomPill.isHidden = true
       chromeAfterRoomPill?.isActive = false
-      chromeAgainstLeading?.isActive = true
+      chromeAfterLobby?.isActive = true
       return
     }
     roomPill.isHidden = false
     chromeAfterRoomPill?.isActive = true
-    chromeAgainstLeading?.isActive = false
+    chromeAfterLobby?.isActive = false
     if !isAnimatingOverlay {
       roomPill.alphaValue = isSidebarOverlayExpanded ? 0 : 1
     }
+  }
+
+  private func refreshLobbyButton() {
+    lobbyButton.setSystemImage(
+      isLobby ? "house.fill" : "house",
+      accessibilityLabel: "Go to Lobby",
+      toolTip: "Go to Lobby"
+    )
+    lobbyButton.apply(tint: isLobby ? theme.colors.accent : theme.colors.grayText)
   }
 
   public func attachSidebarOverlay(_ overlay: NSView, animated: Bool) {
@@ -444,7 +478,9 @@ public final class CanvasWorkspaceNSView: NSView {
     soundtrackTransport.apply(theme: theme)
     attentionPill.apply(theme: theme)
     sidebarButton.apply(theme: theme)
+    lobbyButton.apply(theme: theme)
     jumpPaletteButton.apply(theme: theme)
+    refreshLobbyButton()
   }
 
   public func applySoundtrackTransport(
@@ -468,6 +504,7 @@ public final class CanvasWorkspaceNSView: NSView {
     minimapView.isHidden = snapshot.isPresentingMaximize
     roomButton.isHidden = snapshot.isPresentingMaximize
     jumpPaletteButton.isHidden = snapshot.isPresentingMaximize
+    lobbyButton.isHidden = snapshot.isPresentingMaximize
     sidebarButton.isHidden = true
     if snapshot.isPresentingMaximize {
       roomPill.isHidden = true

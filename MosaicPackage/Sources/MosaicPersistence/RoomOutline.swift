@@ -55,6 +55,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var directoryPath: String?
   public var pinnedAt: Date?
   public var tint: WorkspaceAccent?
+  public var isLobby: Bool
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
@@ -65,6 +66,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     directoryPath: String? = nil,
     pinnedAt: Date? = nil,
     tint: WorkspaceAccent? = nil,
+    isLobby: Bool = false,
     workspaces: [WorkspaceOutline],
     freeTiles: [FreeTileOutline] = []
   ) {
@@ -73,6 +75,7 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     self.directoryPath = directoryPath
     self.pinnedAt = pinnedAt
     self.tint = tint
+    self.isLobby = isLobby
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
@@ -148,8 +151,7 @@ extension RoomStore {
       }
 
       room.activeWorkspaceID = workspace?.id
-      room.updatedAt = now
-      try Room.upsert { room }.execute(db)
+      try RoomStore.markOpened(room: &room, now: now, db: db)
 
       return try roomSnapshot(room: room, workspace: workspace, db: db)
     }
@@ -291,6 +293,9 @@ extension RoomStore {
     @Dependency(\.date.now) var now
     return try await database.write { db in
       guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      if room.isLobby {
         return try readOutline(db: db)
       }
       room.name = name
@@ -544,6 +549,9 @@ extension RoomStore {
       guard var room = try Room.find(roomID).fetchOne(db) else {
         return try readOutline(db: db)
       }
+      if room.isLobby {
+        return try readOutline(db: db)
+      }
       room.name = name
       room.directoryPath = directoryPath
       room.updatedAt = now
@@ -560,6 +568,9 @@ extension RoomStore {
     @Dependency(\.date.now) var now
     return try await database.write { db in
       guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      if room.isLobby {
         return try readOutline(db: db)
       }
       if let tint {
@@ -607,6 +618,7 @@ extension RoomStore {
           directoryPath: room.directoryPath,
           pinnedAt: room.pinnedAt,
           tint: room.pinnedAt == nil ? nil : (room.tint ?? .standard),
+          isLobby: room.isLobby,
           workspaces: workspaces
             .filter { $0.roomID == room.id }
             .map { workspace in
@@ -625,6 +637,7 @@ extension RoomStore {
   }
 
   static func sidebarOrder(_ lhs: Room, _ rhs: Room) -> Bool {
+    if lhs.isLobby != rhs.isLobby { return lhs.isLobby }
     switch (lhs.pinnedAt, rhs.pinnedAt) {
     case let (a?, b?) where a != b:
       return a < b

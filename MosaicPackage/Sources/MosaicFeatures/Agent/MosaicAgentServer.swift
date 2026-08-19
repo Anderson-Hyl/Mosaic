@@ -455,9 +455,10 @@ public final class MosaicAgentServer {
       name: "mosaic_update_room",
       description: """
         Rename the loaded room or rebind its project folder — the folder free \
-        tiles' terminals start in. Pin or unpin any room by id (omit \
-        room_id for the loaded one): tint is a pin color, or "none" to unpin. \
-        Omitted fields are left alone; pass an empty directory to unbind it.
+        tiles' terminals start in. The lobby's name and folder cannot change. \
+        Pin or unpin any room by id (omit room_id for the loaded one): tint \
+        is a pin color, or "none" to unpin. Omitted fields are left alone; \
+        pass an empty directory to unbind it.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -495,6 +496,12 @@ public final class MosaicAgentServer {
       if hasName || hasDirectory {
         guard loadedID == roomID else {
           throw MCPToolFailure("name and directory apply to the loaded room only.")
+        }
+        let isLobby =
+          store.state.outline.first(where: { $0.id == roomID })?.isLobby
+          ?? store.state.isLobby
+        if isLobby {
+          throw MCPToolFailure("The lobby's name and folder cannot be changed.")
         }
         let name = arguments["name"]?.stringValue ?? store.state.roomName ?? ""
         var directory = store.state.roomDirectory
