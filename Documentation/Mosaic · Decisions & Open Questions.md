@@ -67,6 +67,11 @@
 - [x] Companion 暂缓（2026-08-20）。厂商已有 agent remote；当前稿把「继续会话」和
       「注意力 pager」焊在一起。重想形态之前不要开工。快照见
       `Mosaic · Companion.md`。
+- [x] 主 tour 重定向（2026-08-20）：从「一个任务的闭环」（rain-check）改为
+      「多上下文交错」——痛点先行（Act 0 tabs）+ 注意力层作剧情引擎。裁剪原则：
+      **每个入镜的功能，必须能写出它所回应的那一次打断；写不出，就不拍。**
+      rain-check 降级为 `--story rain-check`。设计：`Mosaic · Product Tour.md`
+      第一部分；实现交接：`Mosaic · Handoff · Tour Rethink.md`。
 - [ ] `WindowStreamPolicy` 的帧率档位和并发上限该定在多少（现在是 6 / 30 fps、上限 4，
       凭直觉不是实测）
 
