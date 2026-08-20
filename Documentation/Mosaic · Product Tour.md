@@ -88,6 +88,15 @@ Didn't catch a result — it's all still here.    # marker 未捕获
 - **waiting 的时点,三层保险**:agent brief 要求「动手前 `mosaic_set_tile_status` waiting + 提问」(需录制机 claude 配好 Mosaic MCP shim);并行实测 claude 的 BEL(顺手关闭注意力层 Handoff 的 Q2);都不稳时脚本代报兜底。三条路都是真实信号,不摆拍。
 - **保留**:真实结果政策、单驾驶员与 room 保护、ownership 机制、typewriter/click 音效、片尾 Lock。约 80% 脚本机器可复用。
 
+## 八、Previz(概念分镜,2026-08-21)
+
+本片已有可播的 HTML 概念分镜:[`Design/Redesign/Tour Shots · Index.html`](../Design/Redesign/)——七个单镜 + 一部 87s 合成影片(自包含单文件,配音内嵌)。分镜按「痛点先行」逐拍演练了上面的运行表,并对其做了两处增补,重拍运行表时应吸收:
+
+- **「Scrolled Away」把 Act 0 第三痛(结果滚走了要去找)拍成了独立 beat**:翻 scrollback 找不到昨晚的结果 → 结论(退出码 + sticky)钉在事发地。运行表目前只在 Collect 里给了"药",没有先给"病"。
+- **「Mission to Canvas」是 The turn 的 Mission Control 变体**(窗口堆 → 三条线落位),与 tmux 版转场二选一或叠用。
+
+Previz 用配音代替 caption tile(概念载体所限);**正片维持无旁白 + caption tile**,previz 的 VO 台词库(`Design/Redesign/tour-shot-audio/README.md`)可作 caption 备选文案。配乐参考:`tour-music.js`(corporate 风格,112 BPM,WebAudio 合成)。单镜文件是剪辑母版,合成影片从它们改后重灌。
+
 ---
 
 # 第二部分 · Rain-check take(现行可拍;落地后降级为 `--story rain-check`)
