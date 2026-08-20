@@ -19,7 +19,8 @@ import Testing
 )
 @MainActor
 struct TileRenameTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -38,7 +39,7 @@ struct TileRenameTests {
 
   @Test
   func renameUpdatesTitleDurablyAndUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createTile(.terminal, in: store)
     let original = try #require(store.state.canvas.nodes[id: nodeID]?.title)
 
@@ -63,7 +64,7 @@ struct TileRenameTests {
 
   @Test
   func anEmptyNameFallsBackToTheKindDefault() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createTile(.terminal, in: store)
 
     await store.send(.renameTileTapped(nodeID))
@@ -74,7 +75,7 @@ struct TileRenameTests {
 
   @Test
   func aNoteCanBeRenamed() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createTile(.note, in: store)
     await store.send(.renameTileTapped(nodeID))
     #expect(store.state.tileRename?.nodeID == nodeID)
@@ -85,7 +86,7 @@ struct TileRenameTests {
 
   @Test
   func selfTitlingTilesAreNeverRenameTargets() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createTile(.sticky, in: store)
     await store.send(.renameTileTapped(nodeID))
     #expect(store.state.tileRename == nil, "a sticky names itself from its first line")
@@ -94,7 +95,7 @@ struct TileRenameTests {
 
   @Test
   func cancellingLeavesTheTitleAlone() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try await createTile(.terminal, in: store)
     let original = try #require(store.state.canvas.nodes[id: nodeID]?.title)
 

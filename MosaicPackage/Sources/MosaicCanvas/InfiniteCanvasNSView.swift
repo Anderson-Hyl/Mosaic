@@ -40,6 +40,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
   public var theme: MosaicTheme = .standard {
     didSet {
+      guard theme != oldValue else { return }
       applyThemeColors()
       redrawBackground()
       redrawRegions()
@@ -130,6 +131,7 @@ public final class InfiniteCanvasNSView: NSView {
   private var pendingActivationWasAlreadySelected = false
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
+  private var pendingOverviewPickID: CanvasNodeID?
 
   /// Region under the tiles being dragged, highlighted as a drop target.
   private var dropTargetRegionID: UUID?
@@ -373,6 +375,30 @@ public final class InfiniteCanvasNSView: NSView {
 
   func dropPages(_ pages: [WebAddress], atViewPoint viewPoint: NSPoint) {
     callbacks.pagesDropped(pages, transform.worldPoint(for: viewPoint))
+  }
+
+  @objc
+  public func paste(_ sender: Any?) {
+    _ = applyPasteboard(NSPasteboard.general)
+  }
+
+  @discardableResult
+  func applyPasteboard(_ pasteboard: NSPasteboard) -> Bool {
+    let world = snapshot.viewport.center
+    switch CanvasFileDrop.classify(pasteboard) {
+    case let .files(files), let .images(files):
+      callbacks.filesDropped(files, world)
+      return true
+    case let .pages(pages):
+      callbacks.pagesDropped(pages, world)
+      return true
+    case nil:
+      let text = pasteboard.string(forType: .string)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard !text.isEmpty else { return false }
+      callbacks.textPasted(text, world)
+      return true
+    }
   }
 
   private func highlightRegion(under windowPoint: NSPoint) {
@@ -716,12 +742,15 @@ public final class InfiniteCanvasNSView: NSView {
       !dragNodeIDs.isEmpty || resizeNodeID != nil || regionDragID != nil
       || marqueeStartWorldPoint != nil
     let selectionChanged = snapshot.selection != self.snapshot.selection
+    let focusChanged = snapshot.focusedNodeID != self.snapshot.focusedNodeID
     let nodesChanged = incomingNodes != self.snapshot.nodes
     let backgroundChanged = snapshot.backgroundStyle != self.snapshot.backgroundStyle
     let regionsChanged = incomingRegions != self.snapshot.workspaces
     let maximizedChanged =
       snapshot.maximizedNodeID != self.snapshot.maximizedNodeID
       || snapshot.maximizedRegionID != self.snapshot.maximizedRegionID
+    let viewportChanged =
+      (forceViewport || !isInteracting) && snapshot.viewport != self.snapshot.viewport
 
     // Structure-only diff, computed against the pre-apply model so store echos
     // of a local drag (identical frames) produce an empty diff.
@@ -742,6 +771,8 @@ public final class InfiniteCanvasNSView: NSView {
     self.snapshot.maximizedNodeID = snapshot.maximizedNodeID
     self.snapshot.maximizedRegionID = snapshot.maximizedRegionID
     self.snapshot.backgroundStyle = snapshot.backgroundStyle
+    let overviewChanged = snapshot.isOverviewing != self.snapshot.isOverviewing
+    self.snapshot.isOverviewing = snapshot.isOverviewing
 
     if nodesChanged {
       rebuildSpatialIndex()
@@ -774,8 +805,10 @@ public final class InfiniteCanvasNSView: NSView {
       && sceneAnimationDuration > 0
       && !sceneDiff.isEmpty
 
-    if nodesChanged || selectionChanged || regionsChanged || maximizedChanged || forceViewport
-      || !isInteracting
+    // Do not sync on every idle apply. Typing already wrote the body locally;
+    // rebuilding every host restyles every editor.
+    if nodesChanged || selectionChanged || focusChanged || regionsChanged || maximizedChanged
+      || overviewChanged || forceViewport || viewportChanged
     {
       syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()
@@ -934,6 +967,11 @@ public final class InfiniteCanvasNSView: NSView {
 
     window?.makeFirstResponder(self)
     let viewPoint = convert(event.locationInWindow, from: nil)
+
+    if snapshot.isOverviewing {
+      handleOverviewMouseDown(at: viewPoint)
+      return
+    }
 
     // Fullscreen presentation: the canvas underneath is not on screen. Tiles
     // stay fully usable through the projection's inverse; only the canvas's
@@ -1181,6 +1219,21 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   // MARK: - Tile gestures (shared between the canvas and fullscreen)
+
+  private func handleOverviewMouseDown(at viewPoint: CGPoint) {
+    if spaceKeyDown {
+      beginPan(at: viewPoint)
+      return
+    }
+    let worldPoint = transform.worldPoint(for: viewPoint)
+    guard let node = hitTestNode(at: worldPoint) else { return }
+    pendingOverviewPickID = node.id
+    mouseDownViewPoint = viewPoint
+  }
+
+  private func overviewAttentionStore() -> TileAttentionStore? {
+    (contentFactory as? DefaultCanvasNodeContentFactory)?.terminalSessions.attention
+  }
 
   private func armTileResize(_ node: CanvasNode, at worldPoint: CanvasPoint) {
     resizeNodeID = node.id
@@ -1973,6 +2026,17 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
+    if snapshot.isOverviewing, let pendingOverviewPickID, let mouseDownViewPoint {
+      let end = convert(event.locationInWindow, from: nil)
+      let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
+      if moved <= dragActivationSlop {
+        callbacks.overviewPickRequested(pendingOverviewPickID)
+      }
+      self.pendingOverviewPickID = nil
+      self.mouseDownViewPoint = nil
+      return
+    }
+
     // Resolve click-vs-drag before the drag state is torn down below.
     if let pendingActivationNodeID, let mouseDownViewPoint, !pendingActivationExtendsSelection {
       let end = convert(event.locationInWindow, from: nil)
@@ -2099,8 +2163,6 @@ public final class InfiniteCanvasNSView: NSView {
       """
     )
 
-    // Always offer the create menu for now (node-specific menus come later).
-    // Placement uses the click's world point whether empty or over a tile.
     callbacks.emptyCanvasContextMenu(worldPoint, event)
   }
 
@@ -2507,7 +2569,9 @@ public final class InfiniteCanvasNSView: NSView {
           tier: tier,
           isSelected: isSelected,
           zoom: zoom,
-          theme: theme
+          theme: theme,
+          isOverviewing: snapshot.isOverviewing,
+          attention: overviewAttentionStore()
         )
         if animate, isModelMove, duration > 0, !rectsNearlyEqual(host.frame, viewRect) {
           NSAnimationContext.runAnimationGroup { context in
@@ -2534,7 +2598,9 @@ public final class InfiniteCanvasNSView: NSView {
           tier: tier,
           isSelected: isSelected,
           zoom: zoom,
-          theme: theme
+          theme: theme,
+          isOverviewing: snapshot.isOverviewing,
+          attention: overviewAttentionStore()
         )
         hostViews[id] = host
         // Culling attach (node already in the model) must not fade in — only

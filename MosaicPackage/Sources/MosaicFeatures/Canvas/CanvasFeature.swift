@@ -27,6 +27,9 @@ public struct CanvasFeature {
     /// context for camera moves that must *fit* something on screen — zoom is
     /// meaningless without knowing how much room there is.
     public var viewSize: CanvasSize
+    /// Room overview: tiles draw as glance cards and the camera may sit
+    /// below the 0.36 thumbnail floor. Runtime-only, like maximize.
+    public var isOverviewing: Bool
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -37,7 +40,8 @@ public struct CanvasFeature {
       maximizedNodeID: CanvasNodeID? = nil,
       maximizedRegionID: UUID? = nil,
       backgroundStyle: CanvasBackgroundStyle = .grid,
-      viewSize: CanvasSize = .zero
+      viewSize: CanvasSize = .zero,
+      isOverviewing: Bool = false
     ) {
       self.nodes = nodes
       self.workspaces = workspaces
@@ -48,6 +52,7 @@ public struct CanvasFeature {
       self.maximizedRegionID = maximizedRegionID
       self.backgroundStyle = backgroundStyle
       self.viewSize = viewSize
+      self.isOverviewing = isOverviewing
     }
 
     public var sceneSnapshot: CanvasSceneSnapshot {
@@ -59,7 +64,8 @@ public struct CanvasFeature {
         focusedNodeID: focusedNodeID,
         maximizedNodeID: maximizedNodeID,
         maximizedRegionID: maximizedRegionID,
-        backgroundStyle: backgroundStyle
+        backgroundStyle: backgroundStyle,
+        isOverviewing: isOverviewing
       )
     }
 
@@ -107,7 +113,12 @@ public struct CanvasFeature {
     case regionWallpaperChanged(id: UUID, wallpaper: WorkspaceWallpaper)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
-    case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
+    case createTile(
+      kind: CanvasNodeKind,
+      at: CanvasPoint? = nil,
+      agent: AgentTool? = nil,
+      content: String = ""
+    )
     /// Duplicate a tile to the right or below, keeping kind/title/content.
     case cloneTile(CanvasNodeID, edge: TileCloneEdge)
     /// Files dragged in from outside the app, dropped at a point on the canvas.
@@ -477,6 +488,34 @@ public struct CanvasFeature {
     )
   }
 
+  /// Union of every workspace plate and tile. Nil when the room is empty.
+  static func roomFrame(
+    nodes: some Sequence<CanvasNode>,
+    workspaces: some Sequence<CanvasWorkspaceRegion>
+  ) -> CanvasRect? {
+    var union: CanvasRect?
+    for region in workspaces where !region.frame.isEmpty {
+      union = union.map { $0.union(region.frame) } ?? region.frame
+    }
+    for node in nodes where !node.frame.isEmpty {
+      union = union.map { $0.union(node.frame) } ?? node.frame
+    }
+    return union
+  }
+
+  /// Fit the room for overview. No 0.36 thumbnail floor — glance rendering
+  /// replaced it. Still clamped to `CanvasViewport.minimumZoom`.
+  static func overviewViewport(
+    fitting frame: CanvasRect,
+    in viewSize: CanvasSize,
+    fallback: Double
+  ) -> CanvasViewport {
+    CanvasViewport(
+      center: frame.center,
+      zoom: fitZoom(for: frame, in: viewSize, fallback: fallback)
+    ).clamped()
+  }
+
   /// Next viewport after a keyboard zoom step. When `subject` is set, the
   /// camera centers on it so the selection (or workspace) stays framed;
   /// otherwise zoom is about the current center.
@@ -675,7 +714,7 @@ public struct CanvasFeature {
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point, agent):
+      case let .createTile(kind, point, agent, content):
         let id = CanvasNodeID(rawValue: uuid())
         let center = point ?? state.viewport.center
         if kind.occupiesLayoutSlot {
@@ -696,12 +735,19 @@ public struct CanvasFeature {
           workspaces: state.workspaces,
           occupiesSlot: kind.occupiesLayoutSlot
         )
+        let body = agent?.rawValue ?? content
+        let title: String
+        if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
+          title = Self.noteTitle(for: content, kind: kind)
+        } else {
+          title = agent?.title ?? defaultTitle(for: kind)
+        }
         let node = CanvasNode(
           id: id,
           kind: kind,
-          title: agent?.title ?? defaultTitle(for: kind),
+          title: title,
           frame: frame,
-          content: agent?.rawValue ?? "",
+          content: body,
           stickyColor: kind == .sticky ? .standard : nil
         )
         state.nodes.append(node)

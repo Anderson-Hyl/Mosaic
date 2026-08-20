@@ -15,6 +15,7 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   /// workspace, never a change to its canvas geometry.
   public var maximizedRegionID: UUID?
   public var backgroundStyle: CanvasBackgroundStyle
+  public var isOverviewing: Bool
 
   public init(
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -24,7 +25,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     focusedNodeID: CanvasNodeID? = nil,
     maximizedNodeID: CanvasNodeID? = nil,
     maximizedRegionID: UUID? = nil,
-    backgroundStyle: CanvasBackgroundStyle = .grid
+    backgroundStyle: CanvasBackgroundStyle = .grid,
+    isOverviewing: Bool = false
   ) {
     self.workspaces = workspaces
     self.nodes = nodes
@@ -34,6 +36,7 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.maximizedNodeID = maximizedNodeID
     self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
+    self.isOverviewing = isOverviewing
   }
 
   public func node(id: CanvasNodeID) -> CanvasNode? {
@@ -116,6 +119,8 @@ public struct CanvasSceneCallbacks: Sendable {
   /// Esc with nothing focused, or the floating canvas preview — leave
   /// fullscreen entirely, whatever level it is at.
   public var exitMaximizedRequested: @MainActor @Sendable () -> Void
+  /// A click on a glance card while the room is in overview.
+  public var overviewPickRequested: @MainActor @Sendable (CanvasNodeID) -> Void
   /// A region was moved, resized, or brought to the front.
   public var regionsChanged: @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void
   /// A region was clicked — anywhere inside it, not just the title strip.
@@ -137,6 +142,7 @@ public struct CanvasSceneCallbacks: Sendable {
   public var filesDropped: @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void
   /// http(s) pages dragged in with no droppable file — bind each as a web tile.
   public var pagesDropped: @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void
+  public var textPasted: @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -158,6 +164,7 @@ public struct CanvasSceneCallbacks: Sendable {
     },
     pagesDropped: @escaping @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void = { _, _ in
     },
+    textPasted: @escaping @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in },
     maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeSettingsRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
@@ -169,7 +176,8 @@ public struct CanvasSceneCallbacks: Sendable {
     copiedToPasteboard: @escaping @MainActor @Sendable () -> Void = {},
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
-    exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {}
+    exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {},
+    overviewPickRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
     self.nodesReordered = nodesReordered
@@ -180,6 +188,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.workspaceDraftRequested = workspaceDraftRequested
     self.filesDropped = filesDropped
     self.pagesDropped = pagesDropped
+    self.textPasted = textPasted
     self.maximizeToggleRequested = maximizeToggleRequested
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested
@@ -190,6 +199,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.regionMaximizeToggleRequested = regionMaximizeToggleRequested
     self.regionLayoutMenuRequested = regionLayoutMenuRequested
     self.exitMaximizedRequested = exitMaximizedRequested
+    self.overviewPickRequested = overviewPickRequested
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved

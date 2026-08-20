@@ -120,7 +120,14 @@ public final class TerminalSessionStore {
     configuration.workingDirectory = path
   }
 
-  private var sessions: [CanvasNodeID: LocalProcessTerminalView] = [:]
+  /// Runtime attention for these sessions. Owned here so a canvas rebuild
+  /// cannot drop "waiting" the way it used to drop a shell.
+  public let attention: TileAttentionStore
+  public static let recentOutputWindow: TimeInterval = 1.5
+
+  private var sessions: [CanvasNodeID: MosaicTerminalView] = [:]
+  private var lastOutputAt: [CanvasNodeID: Date] = [:]
+  private var foregroundProbe: Timer?
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
   /// Rewrites Shift+Enter for every live session. SwiftTerm cannot be
@@ -128,9 +135,14 @@ public final class TerminalSessionStore {
   /// overrides, not `open`), so a local event monitor is the seam.
   private var shiftEnterMonitor: Any?
 
-  public init(configuration: Configuration = Configuration()) {
+  public init(
+    configuration: Configuration = Configuration(),
+    attention: TileAttentionStore = TileAttentionStore()
+  ) {
     self.configuration = configuration
+    self.attention = attention
     installShiftEnterMonitor()
+    installForegroundProbe()
   }
 
   deinit {
@@ -138,6 +150,7 @@ public final class TerminalSessionStore {
       if let shiftEnterMonitor {
         NSEvent.removeMonitor(shiftEnterMonitor)
       }
+      foregroundProbe?.invalidate()
     }
   }
 
@@ -177,14 +190,17 @@ public final class TerminalSessionStore {
   ) -> LocalProcessTerminalView {
     if let existing = sessions[id] {
       existing.processDelegate = delegate
+      bindAttention(existing, id: id)
       return existing
     }
 
     let directory = resolvedDirectory(workingDirectory)
-    let view = LocalProcessTerminalView(
+    let view = MosaicTerminalView(
       frame: NSRect(origin: .zero, size: initialSize)
     )
     view.processDelegate = delegate
+    attention.clear(for: id)
+    bindAttention(view, id: id)
     sessions[id] = view
     sessionDirectories[id] = directory
     view.startProcess(
@@ -332,6 +348,7 @@ public final class TerminalSessionStore {
     view.removeFromSuperview()
     sessions.removeValue(forKey: id)
     sessionDirectories.removeValue(forKey: id)
+    lastOutputAt.removeValue(forKey: id)
     return true
   }
 
@@ -339,9 +356,11 @@ public final class TerminalSessionStore {
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }
     sessionDirectories.removeValue(forKey: id)
+    lastOutputAt.removeValue(forKey: id)
     view.processDelegate = nil
     view.terminate()
     view.removeFromSuperview()
+    attention.clear(for: id)
   }
 
   public func closeSessions(for ids: some Sequence<CanvasNodeID>) {
@@ -352,6 +371,79 @@ public final class TerminalSessionStore {
 
   public func closeAll() {
     closeSessions(for: Array(sessions.keys))
+    attention.clearAll()
+  }
+
+  private func bindAttention(_ view: MosaicTerminalView, id: CanvasNodeID) {
+    view.onBell = { [weak self] in
+      self?.attention.bell(for: id)
+    }
+    view.onUserInput = { [weak self] in
+      self?.attention.userInput(for: id)
+    }
+    view.onProcessTerminated = { [weak self] code in
+      self?.attention.processExited(for: id, exitCode: code)
+    }
+    view.onOutput = { [weak self] in
+      self?.noteOutput(for: id)
+    }
+  }
+
+  func noteOutput(for id: CanvasNodeID, now: Date = Date()) {
+    lastOutputAt[id] = now
+    attention.markRunning(for: id)
+  }
+
+  func hasRecentOutput(for id: CanvasNodeID, now: Date = Date()) -> Bool {
+    guard let at = lastOutputAt[id] else { return false }
+    return now.timeIntervalSince(at) < Self.recentOutputWindow
+  }
+
+  func considerForeground(
+    _ foreground: ProcessAttention.Foreground,
+    for id: CanvasNodeID,
+    now: Date = Date()
+  ) {
+    switch foreground {
+    case .awayFromShell:
+      attention.markRunning(for: id)
+    case .atShell:
+      if hasRecentOutput(for: id, now: now) {
+        attention.markRunning(for: id)
+      } else {
+        attention.markIdle(for: id)
+      }
+    case .unknown:
+      if hasRecentOutput(for: id, now: now) {
+        attention.markRunning(for: id)
+      }
+    }
+  }
+
+  private func installForegroundProbe() {
+    guard foregroundProbe == nil else { return }
+    let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
+      Task { @MainActor in
+        self?.probeForeground()
+      }
+    }
+    timer.tolerance = 0.2
+    RunLoop.main.add(timer, forMode: .common)
+    foregroundProbe = timer
+  }
+
+  private func probeForeground() {
+    for (id, view) in sessions {
+      guard view.process.running else { continue }
+      considerForeground(
+        ProcessAttention.foreground(
+          fd: view.process.childfd,
+          shellPid: view.process.shellPid
+        ),
+        for: id
+      )
+    }
+    attention.applyDecay()
   }
 
   /// UTF-8-safe suffix of at most `maxBytes`. Trims back to a code-point

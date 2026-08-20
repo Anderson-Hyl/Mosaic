@@ -21,6 +21,16 @@ import Testing
 )
 @MainActor
 struct SidebarTests {
+  private func demoStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
   @Test
   func launchLoadsTheOutlineAlongsideTheCanvas() async {
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
@@ -31,11 +41,10 @@ struct SidebarTests {
     await store.receive(\.outlineLoaded)
 
     #expect(store.state.outline.count == 1)
-    #expect(store.state.outline.first?.workspaces.count == 1)
-    #expect(
-      store.state.outline.first?.workspaces.first?.tileCount == 2,
-      "the seed puts two tiles inside the region"
-    )
+    #expect(store.state.outline.first?.id == Room.lobbyID)
+    #expect(store.state.outline.first?.isLobby == true)
+    #expect(store.state.outline.first?.workspaces.isEmpty == true)
+    #expect(store.state.roomName == Room.lobbyName)
   }
 
   /// The tree stops at workspaces; tiles only contribute a number.
@@ -136,15 +145,10 @@ struct SidebarTests {
   /// workspace, the rest on the room's free row.
   @Test
   func liveCountsIncludeFreeTiles() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     // The seed: two tiles inside the region, two free.
-    let live = try #require(store.state.outlineWithLiveCounts.first)
+    let live = try #require(store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID })
     #expect(live.workspaces.first?.tileCount == 2)
     #expect(
       live.freeTiles.map(\.title) == ["Scratch", "Far tile"],
@@ -155,21 +159,20 @@ struct SidebarTests {
   /// Raising a free tile (canvas draw order) must not reshuffle sidebar rows.
   @Test
   func raisingAFreeTileDoesNotReorderSidebarRows() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
+    let store = try await demoStore()
 
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
-
-    let before = try #require(store.state.outlineWithLiveCounts.first).freeTiles.map(\.id)
+    let before = try #require(
+      store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }
+    ).freeTiles.map(\.id)
     #expect(before.count == 2)
 
     let firstFree = try #require(before.first)
     let rest = store.state.canvas.nodes.map(\.id).filter { $0.rawValue != firstFree }
     await store.send(.canvas(.nodesReordered(rest + [CanvasNodeID(rawValue: firstFree)])))
 
-    let after = try #require(store.state.outlineWithLiveCounts.first).freeTiles.map(\.id)
+    let after = try #require(
+      store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }
+    ).freeTiles.map(\.id)
     #expect(after == before, "sidebar free-tile order is independent of z-order")
   }
 
@@ -247,6 +250,7 @@ struct SidebarTests {
 
   @Test
   func roomSettingsRenameAndRebindPersist() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
 
@@ -271,6 +275,46 @@ struct SidebarTests {
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(reloaded.roomName == "Ship Room")
     #expect(reloaded.roomDirectory == "/tmp")
+  }
+
+  @Test
+  func lobbySettingsRefuseNameAndDirectory() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let lobbyID = try #require(store.state.roomID)
+    await store.send(.roomSettingsTapped(roomID: lobbyID))
+    #expect(store.state.roomSettings?.isLobby == true)
+
+    await store.send(
+      .roomSettingsSubmitted(name: "Kitchen", directoryPath: "/tmp")
+    )
+    await store.finish()
+
+    #expect(store.state.roomSettings == nil)
+    #expect(store.state.roomName == Room.lobbyName)
+    #expect(store.state.roomDirectory == nil)
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.roomName == Room.lobbyName)
+    #expect(reloaded.roomDirectory == nil)
+  }
+
+  @Test
+  func lobbySettingsSheetHidesNameAndDirectory() {
+    let sheet = RoomSettingsViewController(
+      theme: .standard,
+      name: "Lobby",
+      directoryPath: "/tmp",
+      isLobby: true,
+      onSubmit: { _, _ in },
+      onCancel: {}
+    )
+    _ = sheet.view
+    #expect(sheet.showsNameAndDirectoryForTesting == false)
   }
 
   @Test
@@ -338,13 +382,15 @@ struct SidebarTests {
     await store.receive(\.outlineLoaded)
     await store.finish()
 
-    #expect(store.state.outline.first?.id == daily.id)
-    #expect(store.state.outline.first?.tint == .teal)
-    #expect(store.state.outline.first?.isPinned == true)
+    #expect(store.state.outline.first?.isLobby == true)
+    #expect(store.state.outline.dropFirst().first?.id == daily.id)
+    #expect(store.state.outline.dropFirst().first?.tint == .teal)
+    #expect(store.state.outline.dropFirst().first?.isPinned == true)
 
     let outline = try await RoomStore.loadOutline()
-    #expect(outline.first?.id == daily.id)
-    #expect(outline.first?.tint == .teal)
+    #expect(outline.first?.isLobby == true)
+    #expect(outline.dropFirst().first?.id == daily.id)
+    #expect(outline.dropFirst().first?.tint == .teal)
   }
 
   @Test
@@ -380,7 +426,27 @@ struct SidebarTests {
   }
 
   @Test
-  func roomContextMenuOffersSettingsAndClose() throws {
+  func lobbyRowUsesAHouseAndOmitsClose() {
+    let roomID = Room.lobbyID
+    let rows = SidebarViewController.outlineItems(for: [
+      RoomOutline(id: roomID, name: "Lobby", isLobby: true, workspaces: [])
+    ])
+    #expect(rows.first?.systemImage == "house.fill")
+    #expect(rows.first?.tint == nil)
+
+    let items = SidebarViewController.contextMenuEntries(
+      for: SidebarID.room(roomID: roomID),
+      isLobby: true
+    ).compactMap(\.item)
+    let ids = items.map(\.id)
+    #expect(ids.contains("room-settings"))
+    #expect(!ids.contains("delete-room"))
+    #expect(!ids.contains("pin-room"))
+    #expect(!ids.contains("unpin-room"))
+  }
+
+  @Test
+  func roomContextMenuOffersSettingsAndDelete() throws {
     let roomID = UUID(40)
     let roomRow = SidebarID.room(roomID: roomID)
     let items = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item)
@@ -388,10 +454,10 @@ struct SidebarTests {
     #expect(ids.contains("new-room"))
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("room-settings"))
-    #expect(ids.contains("close-room"))
+    #expect(ids.contains("delete-room"))
     #expect(ids.contains("pin-room"))
     #expect(!ids.contains("unpin-room"))
-    #expect(items.first(where: { $0.id == "close-room" })?.isDestructive == true)
+    #expect(items.first(where: { $0.id == "delete-room" })?.isDestructive == true)
     let pin = try #require(items.first(where: { $0.id == "pin-room" }))
     #expect(pin.submenu.compactMap(\.item?.id) == WorkspaceAccent.allCases.map {
       SidebarViewController.pinTintPrefix + $0.rawValue
@@ -422,7 +488,7 @@ struct SidebarTests {
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("delete-workspace"))
     #expect(!ids.contains("room-settings"))
-    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("delete-tile"))
   }
 
@@ -434,7 +500,7 @@ struct SidebarTests {
     let ids = items.map(\.id)
     #expect(ids.contains("delete-tile"))
     #expect(items.first(where: { $0.id == "delete-tile" })?.isDestructive == true)
-    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("delete-workspace"))
   }
 
@@ -671,31 +737,73 @@ struct SidebarTests {
     await store.receive(\.roomLoaded)
     await store.receive(\.outlineLoaded)
 
-    let roomID = try #require(store.state.roomID)
-    // A second room so closing the first leaves something on screen.
     await store.send(
       .roomEditorSubmitted(RoomDraft(name: "Other", source: .folder(path: nil)))
     )
     await store.receive(\.outlineLoaded)
     #expect(store.state.outline.count == 2)
+    let otherID = try #require(store.state.outline.first { $0.name == "Other" }?.id)
 
-    await store.send(.closeRoomTapped(roomID: roomID))
-    #expect(store.state.roomClose?.roomID == roomID)
+    await store.send(.closeRoomTapped(roomID: otherID))
+    #expect(store.state.roomClose?.roomID == otherID)
 
     await store.send(.roomCloseConfirmed)
     await store.receive(\.outlineLoaded)
-    await store.receive(\.roomLoaded)
     await store.finish()
 
     #expect(store.state.outline.count == 1)
-    #expect(store.state.outline.first?.id != roomID)
+    #expect(store.state.outline.first?.isLobby == true)
     #expect(store.state.roomClose == nil)
+  }
+
+  @Test
+  func closeLobbyDoesNotPresentASheet() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    let lobbyID = try #require(store.state.roomID)
+    await store.send(.closeRoomTapped(roomID: lobbyID))
+    #expect(store.state.roomClose == nil)
+    await store.finish()
+  }
+
+  @Test
+  func goHomeOpensTheLobby() async throws {
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+
+    await store.send(
+      .roomEditorSubmitted(RoomDraft(name: "Studio", source: .folder(path: nil)))
+    )
+    await store.receive(\.outlineLoaded)
+    let studio = try #require(store.state.outline.first { $0.name == "Studio" })
+    await store.send(
+      .workspaceSelected(roomID: studio.id, workspaceID: nil, source: .sidebar)
+    )
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomName == "Studio")
+    #expect(store.state.isLobby == false)
+
+    await store.send(.goHomeTapped)
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomID == Room.lobbyID)
+    #expect(store.state.isLobby)
+    await store.finish()
   }
 
   /// One room, one canvas: selecting a workspace moves the camera onto its
   /// region, it does not swap what is on the canvas.
   @Test
   func selectingAWorkspaceSwapsTheCanvas() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
 
@@ -709,7 +817,7 @@ struct SidebarTests {
 
     // A second, empty workspace to switch into.
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
-    let empty = try #require(outline.first?.workspaces.last)
+    let empty = try #require(outline.first { $0.id == roomID }?.workspaces.last)
     #expect(empty.id != seededWorkspaceID)
 
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id, source: .sidebar))
@@ -726,12 +834,7 @@ struct SidebarTests {
   /// not reload anything.
   @Test
   func switchingAwayPersistsTheOutgoingWorkspace() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     let roomID = try #require(store.state.roomID)
     let originalWorkspaceID = try #require(store.state.activeWorkspaceID)
@@ -742,7 +845,7 @@ struct SidebarTests {
     await store.send(.canvas(.nodesMoved([.init(id: noteID, frame: moved)])))
 
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
-    let empty = try #require(outline.first?.workspaces.last)
+    let empty = try #require(outline.first { $0.id == roomID }?.workspaces.last)
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id, source: .sidebar))
     await store.finish()
 
@@ -760,12 +863,7 @@ struct SidebarTests {
   /// which silently dropped the outgoing room's last edits.
   @Test
   func switchingRoomsPersistsTheOutgoingRoom() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     let roomID = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.activeWorkspaceID)
@@ -793,12 +891,7 @@ struct SidebarTests {
 
   @Test
   func reselectingTheCurrentWorkspaceIsANoOp() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     let roomID = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.activeWorkspaceID)
@@ -815,12 +908,7 @@ struct SidebarTests {
   /// cursor, so the camera must hold still. Only sidebar navigation moves it.
   @Test
   func canvasSelectionActivatesWithoutMovingTheCamera() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     let roomID = try #require(store.state.roomID)
     let seeded = try #require(store.state.activeWorkspaceID)
@@ -831,7 +919,7 @@ struct SidebarTests {
       name: "Other",
       frame: CanvasRect(x: 2_000, y: 2_000, width: 640, height: 420)
     )
-    let other = try #require(outline.first?.workspaces.last)
+    let other = try #require(outline.first { $0.id == roomID }?.workspaces.last)
     #expect(other.id != seeded)
     let regions = try await RoomStore.loadRegions(roomID: roomID)
     await store.send(.canvas(.regionsChanged(regions)))
@@ -852,12 +940,7 @@ struct SidebarTests {
   /// Clicking open canvas releases the active workspace.
   @Test
   func deselectingClearsTheActiveWorkspace() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
     try #require(store.state.activeWorkspaceID != nil)
 
     await store.send(.workspaceDeselected)
@@ -937,15 +1020,12 @@ struct SidebarTests {
   /// counts by geometry: a tile is in a region when it sits inside it.
   @Test
   func badgeForTheActiveWorkspaceTracksLiveTileCount() async throws {
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
+    let store = try await demoStore()
 
     let activeID = try #require(store.state.activeWorkspaceID)
-    let before = store.state.outlineWithLiveCounts.first?.workspaces.first?.tileCount ?? 0
+    let before =
+      store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
+      .workspaces.first?.tileCount ?? 0
 
     // Place a region over the origin, then drop a tile into it.
     let region = CanvasWorkspaceRegion(
@@ -958,7 +1038,8 @@ struct SidebarTests {
     await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 0, y: 0))))
 
     let live = store.state.outlineWithLiveCounts
-      .first?.workspaces.first { $0.id == activeID }?.tileCount
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == activeID }?.tileCount
     #expect(
       (live ?? 0) > before,
       "a tile dropped inside the region is counted there straight away"

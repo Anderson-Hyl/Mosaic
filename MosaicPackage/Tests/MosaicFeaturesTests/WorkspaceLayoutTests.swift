@@ -99,6 +99,7 @@ struct WorkspaceLayoutTests {
   /// Picking a layout re-flows the tiles already inside the region.
   @Test
   func changingLayoutReflowsExistingTiles() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -155,6 +156,7 @@ struct WorkspaceLayoutTests {
 
   @Test
   func pickingFillWithOneTileSnapsItToTheSlot() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -188,6 +190,7 @@ struct WorkspaceLayoutTests {
 
   @Test
   func pickingFillWithSeveralTilesPromotesToAFittingGrid() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -204,6 +207,7 @@ struct WorkspaceLayoutTests {
 
   @Test
   func creatingASecondTileInFillPromotesToHalves() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -243,6 +247,7 @@ struct WorkspaceLayoutTests {
   /// Free tiles are left alone by a layout change.
   @Test
   func changingLayoutLeavesFreeTilesAlone() async throws {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)

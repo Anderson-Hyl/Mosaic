@@ -16,11 +16,11 @@ import Testing
 struct RoomOutlineTests {
   @Test
   func outlineReportsRoomsWorkspacesAndTileCounts() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
 
     let outline = try await RoomStore.loadOutline()
-    #expect(outline.count == 1)
-    let room = try #require(outline.first)
+    #expect(outline.contains { $0.isLobby })
+    let room = try #require(outline.first { $0.id == seeded.roomID })
     #expect(room.id == seeded.roomID)
     #expect(room.name == "Main Room")
     #expect(room.workspaces.count == 1)
@@ -38,11 +38,11 @@ struct RoomOutlineTests {
 
   @Test
   func creatingARoomAlsoCreatesAWorkspace() async throws {
-    _ = try await RoomStore.loadOrCreateActiveRoom()
+    _ = try await RoomStore.seedDemoRoom()
 
     let outline = try await RoomStore.createRoom(name: "Side Quest")
-    #expect(outline.count == 2)
-    let created = try #require(outline.last)
+    #expect(outline.contains { $0.name == "Side Quest" })
+    let created = try #require(outline.first { $0.name == "Side Quest" })
     #expect(created.name == "Side Quest")
     #expect(
       created.workspaces.count == 1,
@@ -53,7 +53,7 @@ struct RoomOutlineTests {
 
   @Test
   func creatingAWorkspaceAppearsUnderItsRoom() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
 
     let outline = try await RoomStore.createWorkspace(
       roomID: seeded.roomID,
@@ -70,9 +70,9 @@ struct RoomOutlineTests {
 
   @Test
   func activatingAWorkspaceLoadsItsTilesAndSticks() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Empty")
-    let empty = try #require(outline.first?.workspaces.last)
+    let empty = try #require(outline.first { $0.id == seeded.roomID }?.workspaces.last)
 
     let snapshot = try await RoomStore.activateWorkspace(
       roomID: seeded.roomID,
@@ -92,9 +92,9 @@ struct RoomOutlineTests {
 
   @Test
   func switchingBackFindsTheOriginalTiles() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Empty")
-    let empty = try #require(outline.first?.workspaces.last)
+    let empty = try #require(outline.first { $0.id == seeded.roomID }?.workspaces.last)
 
     _ = try await RoomStore.activateWorkspace(roomID: seeded.roomID, workspaceID: empty.id)
     let homeWorkspace = try #require(seeded.workspaceID)
@@ -110,7 +110,7 @@ struct RoomOutlineTests {
   /// load the canvas without inventing a region.
   @Test
   func activatingARoomWithNoWorkspacesLoadsFreeTilesOnly() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let regions = try await RoomStore.loadRegions(roomID: seeded.roomID)
     for region in regions {
       _ = try await RoomStore.deleteWorkspace(workspaceID: region.id)
@@ -135,7 +135,7 @@ struct RoomOutlineTests {
 
   @Test
   func activatingAWorkspaceFromAnotherRoomIsRejected() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createRoom(name: "Other")
     let other = try #require(outline.last)
     let otherWorkspace = try #require(other.workspaces.first)
@@ -158,27 +158,28 @@ struct RoomOutlineTests {
 
   @Test
   func renamingShowsUpInTheOutline() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
 
     var outline = try await RoomStore.renameRoom(roomID: seeded.roomID, name: "Studio")
-    #expect(outline.first?.name == "Studio")
+    #expect(outline.first { $0.id == seeded.roomID }?.name == "Studio")
 
     outline = try await RoomStore.renameWorkspace(
       workspaceID: try #require(seeded.workspaceID),
       name: "Main"
     )
-    #expect(outline.first?.workspaces.first?.name == "Main")
+    let renamed = try #require(outline.first { $0.id == seeded.roomID })
+    #expect(renamed.workspaces.first?.name == "Main")
     #expect(
-      outline.first?.workspaces.first?.tileCount == 2,
+      renamed.workspaces.first?.tileCount == 2,
       "renaming must not disturb the tiles"
     )
   }
 
   @Test
   func movingAWorkspaceTakesItsTilesToTheOtherRoom() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createRoom(name: "Daily")
-    let daily = try #require(outline.last)
+    let daily = try #require(outline.first { $0.name == "Daily" })
     let workspaceID = try #require(seeded.workspaceID)
     let members = seeded.nodes.filter { node in
       seeded.workspaces.region(containing: node.frame)?.id == workspaceID
@@ -209,7 +210,7 @@ struct RoomOutlineTests {
 
   @Test
   func movingTilesLandsThemFreeOnTheDestination() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createRoom(
       name: "Inbox",
       includeStarterWorkspace: false
@@ -401,24 +402,35 @@ struct RoomOutlineTests {
   @Test
   func pinningALaterRoomLiftsItAboveUnpinnedOnes() async throws {
     _ = try await RoomStore.loadOrCreateActiveRoom()
+    _ = try await RoomStore.seedDemoRoom()
     let outline = try await RoomStore.createRoom(name: "Daily")
-    let daily = try #require(outline.last)
-    #expect(outline.map(\.name) == ["Main Room", "Daily"])
+    let daily = try #require(outline.first { $0.name == "Daily" })
+    #expect(outline.map(\.name) == ["Lobby", "Main Room", "Daily"])
 
     let pinned = try await RoomStore.setRoomPin(roomID: daily.id, tint: .orange)
-    #expect(pinned.map(\.name) == ["Daily", "Main Room"])
-    #expect(pinned.first?.isPinned == true)
-    #expect(pinned.first?.tint == .orange)
-    #expect(pinned.last?.isPinned == false)
+    #expect(pinned.map(\.name) == ["Lobby", "Daily", "Main Room"])
+    #expect(pinned.first?.isLobby == true)
+    #expect(pinned.first { $0.id == daily.id }?.isPinned == true)
+    #expect(pinned.first { $0.id == daily.id }?.tint == .orange)
 
     let recolored = try await RoomStore.setRoomPin(roomID: daily.id, tint: .pink)
-    #expect(recolored.map(\.name) == ["Daily", "Main Room"])
-    #expect(recolored.first?.tint == .pink)
+    #expect(recolored.map(\.name) == ["Lobby", "Daily", "Main Room"])
+    #expect(recolored.first { $0.id == daily.id }?.tint == .pink)
 
     let unpinned = try await RoomStore.setRoomPin(roomID: daily.id, tint: nil)
-    #expect(unpinned.map(\.name) == ["Main Room", "Daily"])
-    #expect(unpinned.last?.isPinned == false)
-    #expect(unpinned.last?.tint == nil)
+    #expect(unpinned.map(\.name) == ["Lobby", "Main Room", "Daily"])
+    #expect(unpinned.first { $0.id == daily.id }?.isPinned == false)
+    #expect(unpinned.first { $0.id == daily.id }?.tint == nil)
+  }
+
+  @Test
+  func pinningTheLobbyIsANoOp() async throws {
+    let lobby = try await RoomStore.loadOrCreateActiveRoom()
+    let pinned = try await RoomStore.setRoomPin(roomID: lobby.roomID, tint: .orange)
+    #expect(pinned.first?.id == lobby.roomID)
+    #expect(pinned.first?.isLobby == true)
+    #expect(pinned.first?.isPinned == false)
+    #expect(pinned.first?.tint == nil)
   }
 
   @Test
@@ -428,6 +440,7 @@ struct RoomOutlineTests {
       $0.date = .init { tick.next() }
     } operation: {
       _ = try await RoomStore.loadOrCreateActiveRoom()
+      _ = try await RoomStore.seedDemoRoom()
       var outline = try await RoomStore.createRoom(name: "Daily")
       outline = try await RoomStore.createRoom(name: "Review")
       let daily = try #require(outline.first { $0.name == "Daily" })
@@ -436,17 +449,17 @@ struct RoomOutlineTests {
 
       _ = try await RoomStore.setRoomPin(roomID: review.id, tint: .teal)
       outline = try await RoomStore.setRoomPin(roomID: daily.id, tint: .green)
-      #expect(outline.map(\.name) == ["Review", "Daily", "Main Room"])
+      #expect(outline.map(\.name) == ["Lobby", "Review", "Daily", "Main Room"])
 
       outline = try await RoomStore.setRoomPin(roomID: review.id, tint: .red)
       #expect(
-        outline.map(\.name) == ["Review", "Daily", "Main Room"],
+        outline.map(\.name) == ["Lobby", "Review", "Daily", "Main Room"],
         "recoloring must not reshuffle pin order"
       )
-      #expect(outline.first?.tint == .red)
+      #expect(outline.first { $0.id == review.id }?.tint == .red)
 
       outline = try await RoomStore.setRoomPin(roomID: main.id, tint: .blue)
-      #expect(outline.map(\.name) == ["Review", "Daily", "Main Room"])
+      #expect(outline.map(\.name) == ["Lobby", "Review", "Daily", "Main Room"])
     }
   }
 
@@ -454,26 +467,89 @@ struct RoomOutlineTests {
   func renamingARoomKeepsItsPin() async throws {
     _ = try await RoomStore.loadOrCreateActiveRoom()
     let outline = try await RoomStore.createRoom(name: "Daily")
-    let daily = try #require(outline.last)
+    let daily = try #require(outline.first { $0.name == "Daily" })
     _ = try await RoomStore.setRoomPin(roomID: daily.id, tint: .teal)
     let renamed = try await RoomStore.renameRoom(roomID: daily.id, name: "Today")
     let room = try #require(renamed.first { $0.id == daily.id })
     #expect(room.name == "Today")
     #expect(room.isPinned)
     #expect(room.tint == .teal)
-    #expect(renamed.first?.id == daily.id)
+    #expect(renamed.first?.isLobby == true)
+    #expect(renamed.dropFirst().first?.id == daily.id)
   }
 
   @Test
   func movingToTheSameRoomIsANoOp() async throws {
-    let seeded = try await RoomStore.loadOrCreateActiveRoom()
+    let seeded = try await RoomStore.seedDemoRoom()
     let workspaceID = try #require(seeded.workspaceID)
     let outline = try await RoomStore.moveWorkspace(
       workspaceID: workspaceID,
       toRoom: seeded.roomID
     )
-    #expect(outline.first?.workspaces.first?.id == workspaceID)
-    #expect(outline.first?.tileCount == 4)
+    let room = try #require(outline.first { $0.id == seeded.roomID })
+    #expect(room.workspaces.first?.id == workspaceID)
+    #expect(room.tileCount == 4)
+  }
+
+  @Test
+  func splittingTilesCreatesARoomAndKeepsTheSameIds() async throws {
+    let seeded = try await RoomStore.seedDemoRoom()
+    let free = try #require(
+      seeded.nodes.first { node in
+        seeded.workspaces.region(containing: node.frame) == nil
+      }
+    )
+    let result = try #require(
+      try await RoomStore.splitTilesToNewRoom(
+        tileIDs: [free.id.rawValue],
+        name: "Cluster"
+      )
+    )
+    let dest = try #require(result.outline.first { $0.id == result.roomID })
+    #expect(dest.name == "Cluster")
+    #expect(dest.workspaces.isEmpty)
+    #expect(dest.freeTiles.map(\.id) == [free.id.rawValue])
+
+    let destCanvas = try await RoomStore.activateWorkspace(
+      roomID: result.roomID,
+      workspaceID: nil
+    )
+    #expect(destCanvas.nodes.map(\.id) == [free.id])
+
+    let source = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    #expect(source.nodes.contains { $0.id == free.id } == false)
+  }
+
+  @Test
+  func unsplittingMovesTilesBackAndDeletesTheEmptyRoom() async throws {
+    let seeded = try await RoomStore.seedDemoRoom()
+    let free = try #require(
+      seeded.nodes.first { node in
+        seeded.workspaces.region(containing: node.frame) == nil
+      }
+    )
+    let original = free.frame
+    let split = try #require(
+      try await RoomStore.splitTilesToNewRoom(
+        tileIDs: [free.id.rawValue],
+        name: "Cluster"
+      )
+    )
+    let outline = try await RoomStore.unsplitTiles(
+      fromRoom: split.roomID,
+      into: seeded.roomID,
+      frames: [free.id.rawValue: original]
+    )
+    #expect(outline.contains { $0.id == split.roomID } == false)
+    let source = try await RoomStore.activateWorkspace(
+      roomID: seeded.roomID,
+      workspaceID: nil
+    )
+    let restored = try #require(source.nodes.first { $0.id == free.id })
+    #expect(restored.frame == original)
   }
 }
 

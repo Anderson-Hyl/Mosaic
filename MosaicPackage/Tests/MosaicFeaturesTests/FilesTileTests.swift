@@ -84,7 +84,8 @@ struct FilesTileConfigurationTests {
 )
 @MainActor
 struct FilesTileTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -95,7 +96,7 @@ struct FilesTileTests {
 
   @Test
   func applyingASubdirectoryPersistsAndUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .files, at: CanvasPoint(x: 2_000, y: 2_000))))
     let nodeID = try #require(store.state.canvas.selection.first)
     #expect(store.state.canvas.nodes[id: nodeID]?.content == "")
@@ -121,7 +122,7 @@ struct FilesTileTests {
 
   @Test
   func theConfigurationActionRejectsOtherKinds() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 3_000, y: 3_000))))
     let noteID = try #require(store.state.canvas.selection.first)
     let body = try #require(store.state.canvas.nodes[id: noteID]?.content)
@@ -138,7 +139,7 @@ struct FilesTileTests {
 
   @Test
   func aDroppedFolderBecomesAPinnedFilesTile() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let folder = DroppedFile(path: "/tmp/somewhere", title: "somewhere", kind: .files)
 
     await store.send(.canvas(.filesDropped([folder], at: CanvasPoint(x: 2_500, y: 2_500))))

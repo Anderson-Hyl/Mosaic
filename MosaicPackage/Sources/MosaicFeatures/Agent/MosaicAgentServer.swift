@@ -4,6 +4,7 @@ import IssueReporting
 import MosaicCanvas
 import MosaicCore
 import MosaicMCP
+import MosaicPersistence
 
 /// Hosts the app's MCP surface: a Unix-socket listener whose tools read live
 /// store state and mutate through semantic `AgentCommand`s. Everything an
@@ -23,6 +24,7 @@ public final class MosaicAgentServer {
   private let windowRuntime: WindowRuntimeClient
   private let noiseSessions: NoiseSessionStore
   private let catalog: MusicCatalogClient
+  private let attention: TileAttentionStore
   private var server: MCPSocketServer?
 
   /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
@@ -37,19 +39,22 @@ public final class MosaicAgentServer {
   /// sessions close when the node disappears. Tests leave this nil and send
   /// through the reducer as before.
   public var performCanvasUndoRedo: ((AppFeature.Action) -> Void)?
+  public var closeRoomSessions: (@MainActor (UUID) async -> Void)?
 
   public init(
     store: StoreOf<AppFeature>,
     terminalRuntime: TerminalRuntimeClient = .unavailable,
     windowRuntime: WindowRuntimeClient = .unavailable,
     noiseSessions: NoiseSessionStore = NoiseSessionStore(),
-    catalog: MusicCatalogClient = .unavailable
+    catalog: MusicCatalogClient = .unavailable,
+    attention: TileAttentionStore = TileAttentionStore()
   ) {
     self.store = store
     self.terminalRuntime = terminalRuntime
     self.windowRuntime = windowRuntime
     self.noiseSessions = noiseSessions
     self.catalog = catalog
+    self.attention = attention
   }
 
   public func start(socketPath: String = MCPEndpoint.socketPath()) {
@@ -84,10 +89,10 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **33** normal semantic tools (21 structure/presentation
+  /// Canonical count: **35** normal semantic tools (22 structure/presentation
   /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime + 1 web
-  /// address + 2 soundtrack). DEBUG-only demo hooks, when compiled in, are extra
-  /// and must not be counted as part of that contract.
+  /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
+  /// compiled in, are extra and must not be counted as part of that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
       // Read
@@ -97,6 +102,7 @@ public final class MosaicAgentServer {
       createRoomTool(),
       openRoomTool(),
       updateRoomTool(),
+      deleteRoomTool(),
       listSoundtracksTool(),
       setSoundtrackTool(),
       // Workspaces
@@ -111,6 +117,7 @@ public final class MosaicAgentServer {
       deleteTileTool(),
       focusTileTool(),
       setTileShortcutTool(),
+      setTileStatusTool(),
       // Workflows — semantic workstation bootstrap
       runWorkflowTool(),
       // Presentation — what the user is looking at
@@ -153,7 +160,7 @@ public final class MosaicAgentServer {
         first to discover ids.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [store] _ in
+    ) { @MainActor [store, attention] _ in
       let state = store.state
       let placed = Set(state.canvas.workspaces.map(\.id))
       return .object([
@@ -177,11 +184,18 @@ public final class MosaicAgentServer {
                 ),
                 "free_tiles": .array(
                   room.freeTiles.map { tile in
-                    .object([
+                    var entry: [String: JSONValue] = [
                       "id": .string(tile.id.uuidString),
                       "title": .string(tile.title),
                       "kind": .string(tile.kind.rawValue),
-                    ])
+                    ]
+                    if tile.kind.carriesProcess {
+                      let id = CanvasNodeID(rawValue: tile.id)
+                      let record = attention.record(for: id)
+                      entry["status"] = .string((record?.status ?? .quiet).rawValue)
+                      entry["status_note"] = record?.note.map(JSONValue.string) ?? .null
+                    }
+                    return .object(entry)
                   }
                 ),
               ])
@@ -206,7 +220,7 @@ public final class MosaicAgentServer {
         reports its stored homepage, not the page currently on screen.
         """,
       inputSchema: objectSchema(properties: [:], required: [])
-    ) { @MainActor [store, windowRuntime] _ in
+    ) { @MainActor [store, windowRuntime, attention] _ in
       let state = store.state
       guard let roomID = state.roomID else {
         throw MCPToolFailure("No room is loaded yet; try again shortly.")
@@ -298,6 +312,11 @@ public final class MosaicAgentServer {
                   "homepage": address.map { .string($0.contentValue) } ?? .null,
                   "host": address.map { .string($0.displayName) } ?? .null,
                 ])
+              }
+              if node.kind.carriesProcess {
+                let record = attention.record(for: node.id)
+                tile["status"] = .string((record?.status ?? .quiet).rawValue)
+                tile["status_note"] = record?.note.map(JSONValue.string) ?? .null
               }
               return .object(tile)
             }
@@ -439,9 +458,10 @@ public final class MosaicAgentServer {
       name: "mosaic_update_room",
       description: """
         Rename the loaded room or rebind its project folder — the folder free \
-        tiles' terminals start in. Pin or unpin any room by id (omit \
-        room_id for the loaded one): tint is a pin color, or "none" to unpin. \
-        Omitted fields are left alone; pass an empty directory to unbind it.
+        tiles' terminals start in. The lobby's name and folder cannot change. \
+        Pin or unpin any room by id (omit room_id for the loaded one): tint \
+        is a pin color, or "none" to unpin. Omitted fields are left alone; \
+        pass an empty directory to unbind it.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -479,6 +499,12 @@ public final class MosaicAgentServer {
       if hasName || hasDirectory {
         guard loadedID == roomID else {
           throw MCPToolFailure("name and directory apply to the loaded room only.")
+        }
+        let isLobby =
+          store.state.outline.first(where: { $0.id == roomID })?.isLobby
+          ?? store.state.isLobby
+        if isLobby {
+          throw MCPToolFailure("The lobby's name and folder cannot be changed.")
         }
         let name = arguments["name"]?.stringValue ?? store.state.roomName ?? ""
         var directory = store.state.roomDirectory
@@ -521,6 +547,60 @@ public final class MosaicAgentServer {
         "directory": directory.map(JSONValue.string) ?? .null,
         "pinned": .bool(room?.isPinned ?? false),
         "tint": room?.tint.map { .string($0.rawValue) } ?? .null,
+      ])
+    }
+  }
+
+  private func deleteRoomTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_delete_room",
+      description: """
+        Permanently delete a room and everything it owns — workspaces, tiles, \
+        and their shells. The lobby cannot be deleted. This is not undoable; \
+        mosaic_undo will not bring the room back.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "room_id": stringProperty("Id of the room to delete, from mosaic_overview.")
+        ],
+        required: ["room_id"]
+      )
+    ) { @MainActor [store, terminalRuntime, windowRuntime, noiseSessions, closeRoomSessions] arguments in
+      let roomID = try parseUUID(arguments["room_id"], field: "room_id")
+      guard let room = store.state.outline.first(where: { $0.id == roomID }) else {
+        throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
+      }
+      if room.isLobby {
+        throw MCPToolFailure("The lobby cannot be deleted.")
+      }
+      let name = room.name
+      let wasLoaded = store.state.roomID == roomID
+      var ids = Set((try? await RoomStore.tileIDs(roomID: roomID)) ?? [])
+      if wasLoaded {
+        ids.formUnion(store.state.canvas.nodes.map(\.id))
+      }
+      if let closeRoomSessions {
+        await closeRoomSessions(roomID)
+      } else {
+        for id in ids {
+          terminalRuntime.close(id)
+          windowRuntime.close(id)
+          noiseSessions.close(id)
+        }
+      }
+      store.send(.agent(.deleteRoom(roomID: roomID)))
+      try await waitFor("room \(roomID.uuidString) to leave the outline") {
+        !store.state.outline.contains { $0.id == roomID }
+      }
+      if wasLoaded {
+        try await waitFor("a remaining room to load after deleting \(roomID.uuidString)") {
+          store.state.roomID != nil && store.state.roomID != roomID
+        }
+      }
+      return .object([
+        "room_id": .string(roomID.uuidString),
+        "name": .string(name),
+        "deleted_tile_count": .number(Double(ids.count)),
       ])
     }
   }
@@ -1329,6 +1409,50 @@ public final class MosaicAgentServer {
         "tile_id": .string(id.rawValue.uuidString),
         "shortcut_digit": digit.map { .number(Double($0)) } ?? .null,
         "replaced_tile_id": replaced.map { .string($0.id.rawValue.uuidString) } ?? .null,
+      ])
+    }
+  }
+
+  private func setTileStatusTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_set_tile_status",
+      description: """
+        Report this process tile's work status to the attention layer. \
+        waiting / succeeded / failed are self-reports; clear returns the \
+        tile to quiet. Only terminal and agent tiles have a status. The \
+        report is runtime-only and does not survive a restart.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty(
+            "Id of a terminal or agent tile on the loaded canvas, from mosaic_read_canvas."
+          ),
+          "status": enumProperty(
+            "waiting, succeeded, failed, or clear.",
+            values: TileAttentionReport.allCases.map(\.rawValue)
+          ),
+          "note": stringProperty(
+            "Optional one-line summary shown on the tile tag. Omit to keep the default copy."
+          ),
+        ],
+        required: ["tile_id", "status"]
+      )
+    ) { @MainActor [store, attention] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      _ = try requireTerminalNode(id: id, store: store)
+      let raw = try requireNonEmpty(arguments["status"], field: "status")
+      guard let report = TileAttentionReport(rawValue: raw) else {
+        throw MCPToolFailure(
+          "status must be one of \(TileAttentionReport.allCases.map(\.rawValue).joined(separator: ", "))."
+        )
+      }
+      let note = arguments["note"]?.stringValue
+      attention.report(report, for: id, note: note)
+      let record = attention.record(for: id)
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "status": .string((record?.status ?? .quiet).rawValue),
+        "status_note": record?.note.map(JSONValue.string) ?? .null,
       ])
     }
   }

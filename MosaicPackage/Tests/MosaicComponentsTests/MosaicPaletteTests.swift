@@ -79,6 +79,31 @@ struct MosaicPaletteTests {
     #expect(MosaicPalette.warningLight == 0xB8_860B)
   }
 
+  @Test func attentionAmberAndGreenLeaveTheHue() {
+    #expect(MosaicPalette.attentionAmberDark == 0xF5_B441)
+    #expect(MosaicPalette.attentionAmberLight == 0xC4_8A12)
+    #expect(MosaicPalette.attentionGreenDark == 0x4F_B477)
+    #expect(MosaicPalette.attentionGreenLight == 0x2A_7A4E)
+  }
+
+  @Test(arguments: [
+    (NSAppearance.Name.darkAqua, MosaicPalette.attentionGreenDark),
+    (NSAppearance.Name.aqua, MosaicPalette.attentionGreenLight),
+  ])
+  func succeededTokenResolvesToTheAttentionGreen(
+    appearanceName: NSAppearance.Name,
+    hex: UInt32
+  ) {
+    let appearance = NSAppearance(named: appearanceName)!
+    appearance.performAsCurrentDrawingAppearance {
+      let painted = MosaicTheme.standard.colors.succeeded.usingColorSpace(.sRGB)
+      let expected = MosaicPalette.color(hex).usingColorSpace(.sRGB)
+      #expect(painted?.redComponent == expected?.redComponent)
+      #expect(painted?.greenComponent == expected?.greenComponent)
+      #expect(painted?.blueComponent == expected?.blueComponent)
+    }
+  }
+
   @Test(arguments: [
     (NSAppearance.Name.darkAqua, MosaicPalette.warningDark),
     (NSAppearance.Name.aqua, MosaicPalette.warningLight),

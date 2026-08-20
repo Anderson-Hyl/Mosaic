@@ -67,7 +67,7 @@ Last updated: 2026-08-15 (URL drop beats preview images; Worktree… tile; sideb
 | C5 | Workspace rename in store, some paths UI-covered | Region menu has rename sheet; confirm free-tile/sidebar edges if any still missing. |
 | C6 | Leaving a workspace does not suspend its terminals | Sessions keep running off-canvas by design; end-to-end untested. |
 | C7 | Localization | UI strings marked `// TODO: localize` pending String Catalog. |
-| C8 | Room deletion via agent | Rooms cannot be deleted today (smoke demos leave disposable rooms). |
+| C8 | Room deletion via agent | **Fixed 2026-08-20:** `mosaic_delete_room` permanently deletes an ordinary room (not the lobby). Sidebar **Delete Room** is the same cascade. Not undoable, no archive. |
 | C9 | Tour still pre-creates a workspace before open | **Fixed 2026-08-11:** `Scripts/tour` opens free-tile-only rooms without inventing a Scratch workspace. |
 | C10 | Tile chrome swims across the tile while zooming | **Fixed 2026-08-11:** `05c982d` scaled the *content* view by `frame` vs `bounds`; Auto Layout solves against `frame` and writes into `bounds`, so every edge-anchored control sat at `1 / zoom` of its place and a pinch drove that continuously. A dedicated scale view now carries the zoom; content keeps `frame == bounds`. `TileChromeZoomTests`. |
 | C11 | Free-tile sidebar order jumps on activate; no selection pill | **Fixed 2026-08-12:** free list stable (not z-order); selection prefers free tile focus. |

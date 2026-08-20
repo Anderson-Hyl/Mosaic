@@ -55,6 +55,8 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
   public var directoryPath: String?
   public var pinnedAt: Date?
   public var tint: WorkspaceAccent?
+  public var isLobby: Bool
+  public var lastOpenedAt: Date?
   public var workspaces: [WorkspaceOutline]
   /// Tiles on this room's canvas that sit outside every workspace.
   public var freeTiles: [FreeTileOutline]
@@ -65,6 +67,8 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     directoryPath: String? = nil,
     pinnedAt: Date? = nil,
     tint: WorkspaceAccent? = nil,
+    isLobby: Bool = false,
+    lastOpenedAt: Date? = nil,
     workspaces: [WorkspaceOutline],
     freeTiles: [FreeTileOutline] = []
   ) {
@@ -73,6 +77,8 @@ public struct RoomOutline: Equatable, Identifiable, Sendable {
     self.directoryPath = directoryPath
     self.pinnedAt = pinnedAt
     self.tint = tint
+    self.isLobby = isLobby
+    self.lastOpenedAt = lastOpenedAt
     self.workspaces = workspaces
     self.freeTiles = freeTiles
   }
@@ -148,8 +154,7 @@ extension RoomStore {
       }
 
       room.activeWorkspaceID = workspace?.id
-      room.updatedAt = now
-      try Room.upsert { room }.execute(db)
+      try RoomStore.markOpened(room: &room, now: now, db: db)
 
       return try roomSnapshot(room: room, workspace: workspace, db: db)
     }
@@ -291,6 +296,9 @@ extension RoomStore {
     @Dependency(\.date.now) var now
     return try await database.write { db in
       guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      if room.isLobby {
         return try readOutline(db: db)
       }
       room.name = name
@@ -446,6 +454,114 @@ extension RoomStore {
     }
   }
 
+  /// Creates a free-tile room and moves `tileIDs` onto it in one write.
+  /// Sessions stay: tile ids do not change.
+  public static func splitTilesToNewRoom(
+    tileIDs: [UUID],
+    name: String,
+    directoryPath: String? = nil,
+    id: UUID? = nil
+  ) async throws -> (outline: [RoomOutline], roomID: UUID)? {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+    let resolvedName = name.isEmpty ? "New Room" : name
+    return try await database.write { db in
+      let tiles = try tileIDs.compactMap { try Tile.find($0).fetchOne(db) }
+      guard !tiles.isEmpty else { return nil }
+
+      let roomID = id ?? uuid()
+      if try Room.find(roomID).fetchOne(db) == nil {
+        try db.seed {
+          Room(
+            id: roomID,
+            name: resolvedName,
+            directoryPath: directoryPath,
+            activeWorkspaceID: nil,
+            createdAt: now,
+            updatedAt: now
+          )
+        }
+      } else if var existing = try Room.find(roomID).fetchOne(db) {
+        if existing.isLobby { return nil }
+        existing.name = resolvedName
+        existing.directoryPath = directoryPath
+        existing.updatedAt = now
+        try Room.upsert { existing }.execute(db)
+      }
+
+      let moving = tiles.filter { $0.roomID != roomID }
+      guard !moving.isEmpty else { return (try readOutline(db: db), roomID) }
+
+      var occupied = try occupiedFrames(roomID: roomID, db: db)
+      let bounds = moving.map(\.frame).dropFirst().reduce(moving[0].frame) { $0.union($1) }
+      let placed = cascadeFrame(size: bounds.size, avoiding: &occupied)
+      let delta = CanvasPoint(
+        x: placed.origin.x - bounds.origin.x,
+        y: placed.origin.y - bounds.origin.y
+      )
+      let usedDigits = try usedShortcutDigits(roomID: roomID, db: db)
+      try relocate(
+        tiles: moving,
+        toRoom: roomID,
+        workspaceID: nil,
+        delta: delta,
+        usedDigits: usedDigits,
+        now: now,
+        db: db
+      )
+      return (try readOutline(db: db), roomID)
+    }
+  }
+
+  /// Moves the split tiles back onto `sourceRoomID` at `frames`, then deletes
+  /// the created room when nothing else lives there.
+  public static func unsplitTiles(
+    fromRoom createdRoomID: UUID,
+    into sourceRoomID: UUID,
+    frames: [UUID: CanvasRect]
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard createdRoomID != sourceRoomID else { return try readOutline(db: db) }
+      guard try Room.find(sourceRoomID).fetchOne(db) != nil else {
+        return try readOutline(db: db)
+      }
+      if let created = try Room.find(createdRoomID).fetchOne(db), created.isLobby {
+        return try readOutline(db: db)
+      }
+
+      let tileIDs = frames.isEmpty
+        ? try Tile.where { $0.roomID.eq(createdRoomID) }.fetchAll(db).map(\.id)
+        : Array(frames.keys)
+      let tiles = try tileIDs.compactMap { try Tile.find($0).fetchOne(db) }
+      let usedDigits = try usedShortcutDigits(roomID: sourceRoomID, db: db)
+      var claimed = usedDigits
+      for var tile in tiles {
+        tile.roomID = sourceRoomID
+        tile.workspaceID = nil
+        if let frame = frames[tile.id] {
+          tile.frame = frame
+        }
+        if let digit = tile.shortcutDigit, claimed.contains(digit) {
+          tile.shortcutDigit = nil
+        } else if let digit = tile.shortcutDigit {
+          claimed.insert(digit)
+        }
+        tile.updatedAt = now
+        try Tile.upsert { tile }.execute(db)
+      }
+
+      let leftoverTiles = try Tile.where { $0.roomID.eq(createdRoomID) }.fetchAll(db)
+      let leftoverWorkspaces = try Workspace.where { $0.roomID.eq(createdRoomID) }.fetchAll(db)
+      if leftoverTiles.isEmpty, leftoverWorkspaces.isEmpty {
+        try Room.find(createdRoomID).delete().execute(db)
+      }
+      return try readOutline(db: db)
+    }
+  }
+
   private static func occupiedFrames(roomID: UUID, db: Database) throws -> [CanvasRect] {
     let workspaces = try Workspace.where { $0.roomID.eq(roomID) }.fetchAll(db)
     let tiles = try Tile.where { $0.roomID.eq(roomID) }.fetchAll(db)
@@ -544,6 +660,9 @@ extension RoomStore {
       guard var room = try Room.find(roomID).fetchOne(db) else {
         return try readOutline(db: db)
       }
+      if room.isLobby {
+        return try readOutline(db: db)
+      }
       room.name = name
       room.directoryPath = directoryPath
       room.updatedAt = now
@@ -560,6 +679,9 @@ extension RoomStore {
     @Dependency(\.date.now) var now
     return try await database.write { db in
       guard var room = try Room.find(roomID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      if room.isLobby {
         return try readOutline(db: db)
       }
       if let tint {
@@ -607,6 +729,8 @@ extension RoomStore {
           directoryPath: room.directoryPath,
           pinnedAt: room.pinnedAt,
           tint: room.pinnedAt == nil ? nil : (room.tint ?? .standard),
+          isLobby: room.isLobby,
+          lastOpenedAt: room.lastOpenedAt,
           workspaces: workspaces
             .filter { $0.roomID == room.id }
             .map { workspace in
@@ -625,6 +749,7 @@ extension RoomStore {
   }
 
   static func sidebarOrder(_ lhs: Room, _ rhs: Room) -> Bool {
+    if lhs.isLobby != rhs.isLobby { return lhs.isLobby }
     switch (lhs.pinnedAt, rhs.pinnedAt) {
     case let (a?, b?) where a != b:
       return a < b

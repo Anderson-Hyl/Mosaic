@@ -27,6 +27,8 @@ public final class MosaicRootViewController: NSViewController {
   private var roomCloseConfirm: RoomCloseViewController?
   private var wallpaperSheet: WallpaperSheetViewController?
   private var newItemSheet: NewItemSheetViewController?
+  private var jumpPalette: JumpPaletteViewController?
+  private var jumpPaletteElsewhere: [RoomStore.TileJumpRecord] = []
   private var launchingView: NSView?
   /// The "Deleted … — Undo" card, bottom-center over the canvas.
   private var undoToastView: MosaicToastView?
@@ -66,6 +68,14 @@ public final class MosaicRootViewController: NSViewController {
   private var tileDeleteSheet: TileDeleteViewController?
   private var lastFlashedRoomID: UUID?
   private var lockOverlays: [MosaicLockOverlay] = []
+  private var attentionObserver: UUID?
+  private var lastFocusedForAttention: CanvasNodeID?
+  private var waitingElsewhere: [RoomStore.TileJumpRecord] = []
+  private let focusSwitchHUD = FocusSwitchHUD(frame: .zero)
+  private var focusSwitchHoldWork: DispatchWorkItem?
+  private var focusSwitchPending = false
+  private var overviewPeeking = false
+  private var overviewPeekBegan: TimeInterval = 0
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -115,6 +125,7 @@ public final class MosaicRootViewController: NSViewController {
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.canvasController?.roomName = self.store.roomName
+      self.canvasController?.isLobby = self.store.isLobby
       self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?
         .rgba
       if self.lastFlashedRoomID != self.store.roomID {
@@ -127,7 +138,11 @@ public final class MosaicRootViewController: NSViewController {
         guard room.id != self.store.roomID else { return nil }
         return (room.id, room.name)
       }
+      self.canvasController?.lobbyRecentRooms = LobbyQuickStartAssembly.recentRooms(
+        from: self.store.outline
+      )
       self.presentWorkspaceEditorIfNeeded()
+      self.presentJumpPaletteIfNeeded()
       self.renderUndoToast(self.store.undoToast, theme: MosaicTheme(tint: self.store.tint))
       self.noiseSessions.setLocked(self.store.isAppLocked)
       self.noiseSessions.observe(Array(self.store.canvas.nodes))
@@ -135,7 +150,26 @@ public final class MosaicRootViewController: NSViewController {
       self.musicSession.observe(self.store.soundtrack)
       self.applySoundtrackPoster(self.store.soundtrack)
       self.applySoundtrackTransport(self.store.soundtrack)
+      self.syncAttentionFocus()
+      self.refreshAttentionPill()
+      if self.store.isModalSheetPresented || self.store.isAppLocked {
+        self.dismissFocusSwitch(commit: false)
+      }
+      if self.store.isAppLocked, self.store.isJumpPalettePresented {
+        self.store.send(.jumpPalette(.dismissed))
+      }
+      if self.store.isModalSheetPresented,
+        !self.store.isJumpPalettePresented,
+        self.store.overview != nil
+      {
+        self.store.send(.overview(.exitRestore))
+      }
+      self.refreshFocusSwitchHUD()
       self.syncLockOverlay()
+    }
+
+    attentionObserver = terminalSessions.attention.observeAll { [weak self] in
+      self?.refreshAttentionPill()
     }
 
     store.send(.viewAppeared)
@@ -146,12 +180,20 @@ public final class MosaicRootViewController: NSViewController {
 
     // Local, not view-based: chords must work from whichever of our windows
     // is key, including the maximize window (which is not the split pane).
-    shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    shortcutKeyMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.keyDown, .keyUp, .flagsChanged]
+    ) { [weak self] event in
       guard let self else { return event }
+      if self.handleJumpPaletteEvent(event) { return nil }
+      if self.handleOverviewEvent(event) { return nil }
+      if self.handleFocusSwitchEvent(event) { return nil }
+      guard event.type == .keyDown else { return event }
       if self.handleCameraShortcut(event) { return nil }
       if self.handleCanvasKeyboardChrome(event) { return nil }
       return event
     }
+
+    installFocusSwitchHUD()
 
     // Only the real app serves agents; previews and tests have no business
     // opening sockets.
@@ -162,10 +204,14 @@ public final class MosaicRootViewController: NSViewController {
         terminalRuntime: .live(terminalSessions),
         windowRuntime: .live(windowStreams),
         noiseSessions: noiseSessions,
-        catalog: .live
+        catalog: .live,
+        attention: terminalSessions.attention
       )
       agentServer.performCanvasUndoRedo = { [weak self] action in
         self?.performCanvasUndoRedo(action)
+      }
+      agentServer.closeRoomSessions = { [weak self] roomID in
+        await self?.closeSessions(forRoom: roomID)
       }
       #if DEBUG
         agentServer.demoCommandDragWorkspace = { [weak self] frame, duration, dragSteps in
@@ -186,6 +232,10 @@ public final class MosaicRootViewController: NSViewController {
       if let shortcutKeyMonitor {
         NSEvent.removeMonitor(shortcutKeyMonitor)
       }
+      if let attentionObserver {
+        terminalSessions.attention.unobserveAll(attentionObserver)
+      }
+      focusSwitchHoldWork?.cancel()
     }
   }
 
@@ -215,7 +265,9 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// and ⌘U soundtrack picker. Same window and sheet gates as camera shortcuts.
+  /// ⌘U soundtrack picker, ⌘K jump palette, ⌥` jump to the next waiting tile,
+  /// ⌥Tab bounces focus, ⌥O toggles room overview, and ⌥H goes to the lobby.
+  /// Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -238,6 +290,16 @@ public final class MosaicRootViewController: NSViewController {
       openNewItemSheet()
     case .openSoundtrack:
       openSoundtrackPickerFromKeyboard()
+    case .jumpNextWaiting:
+      jumpNextWaiting()
+    case .switchFocus:
+      handleFocusSwitchKeyDown()
+    case .toggleOverview:
+      beginOverviewFromKeyboard()
+    case .jumpPalette:
+      toggleJumpPaletteFromKeyboard()
+    case .goHome:
+      goHomeFromChrome()
     }
     return true
   }
@@ -280,10 +342,18 @@ public final class MosaicRootViewController: NSViewController {
     case fit
     case newItem
     case openSoundtrack
+    case jumpNextWaiting
+    case switchFocus
+    case toggleOverview
+    case jumpPalette
+    case goHome
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
-  /// (move to open space), ⌘U (soundtrack picker). Nil for anything else.
+  /// (move to open space), ⌘U (soundtrack picker), ⌘K (jump palette), ⌥` (next waiting),
+  /// ⌥Tab (MRU bounce), ⌥O (overview), ⌥H (lobby). Nil for anything else.
+  ///
+  /// ⌘0 is Fit — lobby does not steal it.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
     guard event.type == .keyDown else { return nil }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -298,6 +368,18 @@ public final class MosaicRootViewController: NSViewController {
     if flags == [.command, .shift], scalar == "e" || scalar == "E" {
       return .moveToOpenSpace
     }
+    if flags == .option, scalar == "`" {
+      return .jumpNextWaiting
+    }
+    if flags == .option, (scalar == "\t" || event.keyCode == 48) {
+      return .switchFocus
+    }
+    if flags == .option, scalar == "o" || scalar == "O" {
+      return .toggleOverview
+    }
+    if flags == .option, scalar == "h" || scalar == "H" {
+      return .goHome
+    }
     guard flags == .command else { return nil }
     switch scalar {
     case "=", "+":
@@ -310,6 +392,8 @@ public final class MosaicRootViewController: NSViewController {
       return .newItem
     case "u", "U":
       return .openSoundtrack
+    case "k", "K":
+      return .jumpPalette
     default:
       return nil
     }
@@ -448,6 +532,7 @@ public final class MosaicRootViewController: NSViewController {
         launchingView.topAnchor.constraint(equalTo: view.topAnchor),
         launchingView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       ])
+      installFocusSwitchHUD()
     }
   }
 
@@ -520,6 +605,9 @@ public final class MosaicRootViewController: NSViewController {
       guard let roomID = self?.store.roomID else { return }
       self?.store.send(.createWorkspaceTapped(roomID: roomID, frame: frame))
     }
+    canvas.onOverviewPick = { [weak self] id in
+      self?.pickOverviewTile(id)
+    }
     canvas.onRenameWorkspace = { [weak self] workspaceID in
       self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
     }
@@ -533,6 +621,12 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onMoveTilesToRoom = { [weak self] tileIDs, roomID in
       self?.store.send(.moveTilesToRoom(tileIDs: tileIDs, destinationRoomID: roomID))
+    }
+    canvas.onSplitToNewRoom = { [weak self] tileIDs in
+      self?.store.send(.graduateSplitTapped(tileIDs: tileIDs))
+    }
+    canvas.onEncloseWorkspace = { [weak self] in
+      self?.store.send(.encloseSelectionAsWorkspace)
     }
     canvas.onWallpaperRequested = { [weak self] workspaceID in
       self?.presentWallpaperSheet(workspaceID: workspaceID)
@@ -598,6 +692,23 @@ public final class MosaicRootViewController: NSViewController {
       self.musicSession.togglePlayback()
       self.applySoundtrackTransport(self.musicSession.soundtrack)
     }
+    canvas.onJumpNextWaiting = { [weak self] in
+      self?.jumpNextWaiting()
+    }
+    canvas.onJumpPalette = { [weak self] in
+      self?.toggleJumpPaletteFromKeyboard()
+    }
+    canvas.onGoHome = { [weak self] in
+      self?.goHomeFromChrome()
+    }
+    canvas.onPRReview = { [weak self] in
+      self?.store.send(.prReviewTapped)
+    }
+    canvas.onOpenRecentRoom = { [weak self] roomID in
+      self?.store.send(
+        .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
+      )
+    }
     canvas.onToggleSidebar = { [weak self] in
       self?.toggleMosaicSidebar(nil)
     }
@@ -638,6 +749,7 @@ public final class MosaicRootViewController: NSViewController {
       view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
       view.heightAnchor.constraint(greaterThanOrEqualToConstant: 600),
     ])
+    installFocusSwitchHUD()
 
     splitController = split
     sidebarController = sidebar
@@ -890,6 +1002,7 @@ public final class MosaicRootViewController: NSViewController {
         theme: MosaicTheme(tint: store.tint),
         name: target.name,
         directoryPath: target.directoryPath,
+        isLobby: target.isLobby,
         onSubmit: { [weak self] name, directoryPath in
           self?.store.send(
             .roomSettingsSubmitted(
@@ -917,15 +1030,8 @@ public final class MosaicRootViewController: NSViewController {
         tileCount: target.tileCount,
         onConfirm: { [weak self] in
           guard let self else { return }
-          // Shells and pages for the room on screen die with it.
           Task { @MainActor in
-            let noise = (try? await RoomStore.tileIDs(kind: .noise, roomID: target.roomID)) ?? []
-            self.noiseSessions.closeSessions(for: Set(noise))
-            if self.store.roomID == target.roomID {
-              self.terminalSessions.closeAll()
-              self.webSessions.closeAll()
-              self.filesSessions.closeAll()
-            }
+            await self.closeSessions(forRoom: target.roomID)
             self.store.send(.roomCloseConfirmed)
           }
         },
@@ -1134,6 +1240,9 @@ public final class MosaicRootViewController: NSViewController {
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
       pin(sheet: sheet, to: host)
     }
+    if let palette = jumpPalette, palette.view.superview !== host {
+      pinPalette(palette, to: host)
+    }
   }
 
   private func dismiss(sheet: MosaicSheetViewController) {
@@ -1163,11 +1272,15 @@ public final class MosaicRootViewController: NSViewController {
   func performCanvasUndoRedo(_ action: AppFeature.Action) {
     let before = Array(store.canvas.nodes)
     store.send(action)
+    let keep = Set(
+      (store.undoStack.last?.split?.nodeIDs ?? [])
+    )
     CanvasUndoSessionClose.closeRemoved(
       before: before,
       after: store.canvas.nodes,
       windowStreams: windowStreams,
-      webSessions: webSessions
+      webSessions: webSessions,
+      ignoring: keep
     )
   }
 
@@ -1198,6 +1311,14 @@ public final class MosaicRootViewController: NSViewController {
         && !store.isAppLocked
         && !store.isModalSheetPresented
         && wallpaperSheet == nil
+    case #selector(mosaicSwitchTile(_:)):
+      return canSwitchFocus
+    case #selector(mosaicToggleOverview(_:)):
+      return canToggleOverview
+    case #selector(mosaicJumpPalette(_:)):
+      return canOpenJumpPalette
+    case #selector(mosaicGoHome(_:)):
+      return canGoHome
     default:
       return true
     }
@@ -1257,6 +1378,33 @@ public final class MosaicRootViewController: NSViewController {
     performFitFromKeyboard()
   }
 
+  @objc public func mosaicSwitchTile(_ sender: Any?) {
+    guard canSwitchFocus else { return }
+    performFocusBounce()
+  }
+
+  @objc public func mosaicToggleOverview(_ sender: Any?) {
+    overviewPeeking = false
+    toggleOverviewFromKeyboard()
+  }
+
+  @objc public func mosaicJumpPalette(_ sender: Any?) {
+    toggleJumpPaletteFromKeyboard()
+  }
+
+  @objc public func mosaicGoHome(_ sender: Any?) {
+    goHomeFromChrome()
+  }
+
+  private var canGoHome: Bool {
+    canvasKeyboardShortcutsAreAvailable() && store.outline.contains(where: \.isLobby)
+  }
+
+  private func goHomeFromChrome() {
+    guard canGoHome else { return }
+    store.send(.goHomeTapped)
+  }
+
   @objc public func mosaicSoundtrack(_ sender: Any?) {
     openSoundtrackPickerFromKeyboard()
   }
@@ -1311,6 +1459,504 @@ public final class MosaicRootViewController: NSViewController {
   private func applySoundtrackPoster(_ soundtrack: RoomSoundtrack?) {
     posterLoader.apply(soundtrack) { [weak self] image in
       self?.canvasController?.soundtrackPoster = image
+    }
+  }
+
+  private func refreshAttentionPill() {
+    let waiting = terminalSessions.attention.allWaitingIDs()
+    applyAttentionPill(waiting: waiting)
+    refreshWaitingElsewhere(from: waiting)
+  }
+
+  private func applyAttentionPill(waiting: [CanvasNodeID]) {
+    let titles = Self.waitingTitles(
+      waiting: waiting,
+      loaded: Array(store.canvas.nodes),
+      elsewhere: waitingElsewhere
+    )
+    canvasController?.applyAttention(count: waiting.count, titles: titles)
+  }
+
+  private func refreshWaitingElsewhere(from waiting: [CanvasNodeID]) {
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    let remoteIDs = waiting.filter { !loaded.contains($0) }.map(\.rawValue)
+    let known = waitingElsewhere.map(\.id)
+    guard remoteIDs != known else { return }
+    guard !remoteIDs.isEmpty else {
+      waitingElsewhere = []
+      return
+    }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let records = (try? await RoomStore.tiles(ids: remoteIDs)) ?? []
+      self.waitingElsewhere = records
+      self.applyAttentionPill(waiting: self.terminalSessions.attention.allWaitingIDs())
+    }
+  }
+
+  private func jumpNextWaiting() {
+    let waiting = terminalSessions.attention.allWaitingIDs()
+    let next = terminalSessions.attention.nextWaitingID(
+      in: waiting,
+      after: store.canvas.focusedNodeID
+    )
+    guard let next else { return }
+    terminalSessions.attention.focus(for: next)
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    if let jump = Self.waitingJump(id: next, loaded: loaded, elsewhere: waitingElsewhere) {
+      switch jump {
+      case .local:
+        store.send(.canvas(.focusTile(next, fit: true)))
+      case let .elsewhere(roomID, tileID):
+        store.send(.tileSelected(roomID: roomID, tileID: tileID))
+      }
+      return
+    }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let records = (try? await RoomStore.tiles(ids: [next.rawValue])) ?? []
+      guard let record = records.first else { return }
+      self.store.send(.tileSelected(roomID: record.roomID, tileID: next))
+    }
+  }
+
+  enum WaitingJump: Equatable {
+    case local(CanvasNodeID)
+    case elsewhere(roomID: UUID, tileID: CanvasNodeID)
+  }
+
+  static func waitingJump(
+    id: CanvasNodeID,
+    loaded: Set<CanvasNodeID>,
+    elsewhere: [RoomStore.TileJumpRecord]
+  ) -> WaitingJump? {
+    if loaded.contains(id) { return .local(id) }
+    guard let record = elsewhere.first(where: { $0.id == id.rawValue }) else { return nil }
+    return .elsewhere(roomID: record.roomID, tileID: id)
+  }
+
+  static func waitingTitles(
+    waiting: [CanvasNodeID],
+    loaded: [CanvasNode],
+    elsewhere: [RoomStore.TileJumpRecord]
+  ) -> [String] {
+    waiting.compactMap { id in
+      if let node = loaded.first(where: { $0.id == id }) {
+        return node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+      }
+      guard let record = elsewhere.first(where: { $0.id == id.rawValue }) else { return nil }
+      let title = record.title.isEmpty ? record.kind.rawValue.capitalized : record.title
+      return record.roomName.isEmpty ? title : "\(title) — \(record.roomName)"
+    }
+  }
+
+  /// How long Option must stay down after the first Tab before the HUD
+  /// opens. A quicker tap is a bounce.
+  static let focusSwitchHoldDelay: TimeInterval = 0.22
+
+  private var canSwitchFocus: Bool {
+    guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
+    guard let roomID = store.roomID else { return false }
+    return store.focusMRU.ids(in: roomID).count >= 2
+  }
+
+  /// keyDown / keyUp / flagsChanged for ⌥Tab. keyDown of the chord itself
+  /// is parsed as `.switchFocus` and handled with the other chrome chords;
+  /// this catches Tab-up (tap), Option-up (commit), and Esc (cancel).
+  private func handleFocusSwitchEvent(_ event: NSEvent) -> Bool {
+    if event.type == .keyDown, store.focusWalk != nil {
+      let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+      if isEscape {
+        dismissFocusSwitch(commit: false)
+        return true
+      }
+    }
+    if event.type == .keyUp {
+      let isTab = event.keyCode == 48 || event.charactersIgnoringModifiers == "\t"
+      guard isTab, focusSwitchPending, store.focusWalk == nil else { return false }
+      finishPendingFocusSwitchTap()
+      return true
+    }
+    if event.type == .flagsChanged {
+      let optionDown = event.modifierFlags
+        .intersection(.deviceIndependentFlagsMask)
+        .contains(.option)
+      if !optionDown {
+        handleFocusSwitchOptionReleased()
+      }
+      return false
+    }
+    return false
+  }
+
+  private func handleFocusSwitchKeyDown() {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    if store.focusWalk != nil {
+      store.send(.mru(.walkStep))
+      glideToWalkHighlight()
+      return
+    }
+    guard !focusSwitchPending else { return }
+    focusSwitchPending = true
+    let work = DispatchWorkItem { [weak self] in
+      self?.beginFocusWalk()
+    }
+    focusSwitchHoldWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusSwitchHoldDelay, execute: work)
+  }
+
+  private func finishPendingFocusSwitchTap() {
+    focusSwitchHoldWork?.cancel()
+    focusSwitchHoldWork = nil
+    focusSwitchPending = false
+    performFocusBounce()
+  }
+
+  private func handleFocusSwitchOptionReleased() {
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: true)
+      return
+    }
+    if focusSwitchPending {
+      finishPendingFocusSwitchTap()
+    }
+  }
+
+  private func beginFocusWalk() {
+    guard focusSwitchPending, store.focusWalk == nil else { return }
+    focusSwitchPending = false
+    focusSwitchHoldWork = nil
+    let viewport = canvasController?.cameraViewport ?? store.canvas.viewport
+    store.send(.mru(.walkStart(viewport: viewport)))
+    guard store.focusWalk != nil else { return }
+    glideToWalkHighlight()
+    refreshFocusSwitchHUD()
+  }
+
+  private func performFocusBounce() {
+    store.send(.mru(.bounce))
+    glideToFocusedTile()
+  }
+
+  private func dismissFocusSwitch(commit: Bool) {
+    focusSwitchHoldWork?.cancel()
+    focusSwitchHoldWork = nil
+    focusSwitchPending = false
+    guard store.focusWalk != nil else {
+      refreshFocusSwitchHUD()
+      return
+    }
+    if commit {
+      store.send(.mru(.walkCommit))
+      glideToFocusedTile()
+    } else if let origin = store.focusWalk?.originViewport {
+      canvasController?.moveCamera(
+        to: origin,
+        duration: CanvasFeature.keyboardZoomDuration
+      )
+      store.send(.mru(.walkCancel))
+    } else {
+      store.send(.mru(.walkCancel))
+    }
+    refreshFocusSwitchHUD()
+  }
+
+  private func glideToWalkHighlight() {
+    guard let id = store.focusWalk?.highlightedID else { return }
+    glideToTile(id)
+  }
+
+  private func glideToFocusedTile() {
+    guard let id = store.canvas.focusedNodeID else { return }
+    glideToTile(id)
+  }
+
+  private func glideToTile(_ id: CanvasNodeID) {
+    guard !store.canvas.isPresentingMaximize else { return }
+    guard let node = store.canvas.nodes[id: id] else { return }
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasViewport(center: node.frame.center, zoom: start.zoom).clamped()
+    guard target != start else { return }
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+  }
+
+  private var canToggleOverview: Bool {
+    guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
+    if store.overview != nil { return true }
+    guard !store.canvas.isPresentingMaximize else { return false }
+    return CanvasFeature.roomFrame(
+      nodes: store.canvas.nodes,
+      workspaces: store.canvas.workspaces
+    ) != nil
+  }
+
+  private var canOpenJumpPalette: Bool {
+    guard store.phase == .ready, store.roomID != nil, !store.isAppLocked else {
+      return false
+    }
+    if store.isJumpPalettePresented { return true }
+    return !store.isModalSheetPresented && wallpaperSheet == nil
+  }
+
+  enum JumpPaletteCommit: Equatable {
+    case jump
+    case maximize
+  }
+
+  /// Return flies in. ⌘↩ maximizes. The search field never sees ⌘↩ as
+  /// `insertNewline`, so this has to be intercepted here.
+  static func jumpPaletteCommit(from event: NSEvent) -> JumpPaletteCommit? {
+    guard event.type == .keyDown else { return nil }
+    let isReturn = event.keyCode == 36 || event.keyCode == 76
+      || event.charactersIgnoringModifiers == "\r"
+      || event.charactersIgnoringModifiers == "\n"
+    guard isReturn else { return nil }
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if flags.contains(.option) || flags.contains(.control) { return nil }
+    return flags.contains(.command) ? .maximize : .jump
+  }
+
+  private func handleJumpPaletteEvent(_ event: NSEvent) -> Bool {
+    guard store.isJumpPalettePresented, event.type == .keyDown else { return false }
+    let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+    if isEscape {
+      store.send(.jumpPalette(.dismissed))
+      return true
+    }
+    if Self.canvasChromeChord(from: event) == .jumpPalette {
+      store.send(.jumpPalette(.dismissed))
+      return true
+    }
+    if let commit = Self.jumpPaletteCommit(from: event) {
+      jumpPalette?.confirmHighlighted(fullscreen: commit == .maximize)
+      return true
+    }
+    return false
+  }
+
+  private func toggleJumpPaletteFromKeyboard() {
+    if store.isJumpPalettePresented {
+      store.send(.jumpPalette(.dismissed))
+      return
+    }
+    guard canOpenJumpPalette else { return }
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: false)
+    }
+    store.send(.jumpPalette(.opened))
+  }
+
+  private func presentJumpPaletteIfNeeded() {
+    if store.isJumpPalettePresented, jumpPalette == nil {
+      let palette = JumpPaletteViewController(
+        theme: MosaicTheme(tint: store.tint),
+        onPick: { [weak self] pick in
+          self?.store.send(.jumpPalette(.pick(pick)))
+        },
+        onCancel: { [weak self] in
+          self?.store.send(.jumpPalette(.dismissed))
+        }
+      )
+      addChild(palette)
+      pinPalette(palette, to: hostViewForSheets())
+      jumpPalette = palette
+      applyJumpPaletteCatalog(to: palette)
+      loadJumpPaletteElsewhere(into: palette)
+      palette.viewDidAppear()
+    } else if store.isJumpPalettePresented, let palette = jumpPalette {
+      palette.apply(theme: MosaicTheme(tint: store.tint))
+      applyJumpPaletteCatalog(to: palette)
+    } else if !store.isJumpPalettePresented, let palette = jumpPalette {
+      palette.view.removeFromSuperview()
+      palette.removeFromParent()
+      jumpPalette = nil
+      jumpPaletteElsewhere = []
+    }
+  }
+
+  private func applyJumpPaletteCatalog(to palette: JumpPaletteViewController) {
+    let items = JumpPaletteAssembly.items(
+      nodes: store.canvas.nodes,
+      loadedRoomID: store.roomID,
+      outline: store.outline,
+      attention: terminalSessions.attention,
+      elsewhere: jumpPaletteElsewhere
+    )
+    palette.apply(items: items)
+  }
+
+  private func loadJumpPaletteElsewhere(into palette: JumpPaletteViewController) {
+    let waiting = terminalSessions.attention.allWaitingIDs()
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    let remoteIDs = waiting.filter { !loaded.contains($0) }.map(\.rawValue)
+    guard !remoteIDs.isEmpty else { return }
+    Task { @MainActor [weak self, weak palette] in
+      guard let self, let palette, self.jumpPalette === palette else { return }
+      let elsewhere = (try? await RoomStore.tiles(ids: remoteIDs)) ?? []
+      guard self.jumpPalette === palette else { return }
+      self.jumpPaletteElsewhere = elsewhere
+      self.applyJumpPaletteCatalog(to: palette)
+    }
+  }
+
+  private func pinPalette(_ palette: JumpPaletteViewController, to host: NSView) {
+    palette.view.translatesAutoresizingMaskIntoConstraints = false
+    palette.view.removeFromSuperview()
+    host.addSubview(palette.view)
+    NSLayoutConstraint.activate([
+      palette.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      palette.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      palette.view.topAnchor.constraint(equalTo: host.topAnchor),
+      palette.view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+    ])
+    host.window?.makeFirstResponder(palette)
+  }
+
+  private func handleOverviewEvent(_ event: NSEvent) -> Bool {
+    if overviewPeeking, event.type == .keyUp {
+      let isO = event.charactersIgnoringModifiers?.lowercased() == "o"
+      if isO {
+        finishOverviewPeek()
+        return true
+      }
+    }
+    if overviewPeeking, event.type == .flagsChanged {
+      let optionDown = event.modifierFlags
+        .intersection(.deviceIndependentFlagsMask)
+        .contains(.option)
+      if !optionDown {
+        finishOverviewPeek()
+      }
+      return false
+    }
+    guard store.overview != nil, !store.isJumpPalettePresented, event.type == .keyDown else {
+      return false
+    }
+    let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+    guard isEscape else { return false }
+    overviewPeeking = false
+    exitOverviewRestoring()
+    return true
+  }
+
+  private func beginOverviewFromKeyboard() {
+    guard canToggleOverview else { return }
+    if store.overview != nil {
+      if overviewPeeking { return }
+      overviewPeeking = false
+      exitOverviewRestoring()
+      return
+    }
+    toggleOverviewFromKeyboard()
+    guard store.overview != nil else { return }
+    overviewPeeking = true
+    overviewPeekBegan = ProcessInfo.processInfo.systemUptime
+  }
+
+  private func finishOverviewPeek() {
+    guard overviewPeeking else { return }
+    let held = ProcessInfo.processInfo.systemUptime - overviewPeekBegan
+    overviewPeeking = false
+    if !Self.shouldLockOverview(held: held) {
+      exitOverviewRestoring()
+    }
+  }
+
+  static func shouldLockOverview(held: TimeInterval) -> Bool {
+    held < focusSwitchHoldDelay
+  }
+
+  private func toggleOverviewFromKeyboard() {
+    guard canToggleOverview else { return }
+    if store.focusWalk != nil {
+      dismissFocusSwitch(commit: false)
+    }
+    let viewport = canvasController?.cameraViewport ?? store.canvas.viewport
+    if store.overview != nil {
+      exitOverviewRestoring()
+      return
+    }
+    store.send(.overview(.enter(viewport: viewport)))
+    guard store.overview != nil else { return }
+    canvasController?.moveCamera(
+      to: store.canvas.viewport,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+  }
+
+  private func exitOverviewRestoring() {
+    overviewPeeking = false
+    guard let origin = store.overview?.originViewport else { return }
+    canvasController?.moveCamera(
+      to: origin,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+    store.send(.overview(.exitRestore))
+  }
+
+  private func pickOverviewTile(_ id: CanvasNodeID) {
+    overviewPeeking = false
+    guard store.overview != nil else { return }
+    guard let node = store.canvas.nodes[id: id] else { return }
+    let start = canvasController?.cameraViewport ?? store.canvas.viewport
+    let target = CanvasViewport(
+      center: node.frame.center,
+      zoom: CanvasFeature.fitZoom(
+        for: node.frame,
+        in: store.canvas.viewSize,
+        fallback: start.zoom
+      )
+    ).clamped()
+    canvasController?.moveCamera(
+      to: target,
+      duration: CanvasFeature.keyboardZoomDuration
+    )
+    store.send(.overview(.pick(id)))
+  }
+
+  private func installFocusSwitchHUD() {
+    focusSwitchHUD.translatesAutoresizingMaskIntoConstraints = false
+    if focusSwitchHUD.superview !== view {
+      focusSwitchHUD.removeFromSuperview()
+      view.addSubview(focusSwitchHUD)
+      NSLayoutConstraint.activate([
+        focusSwitchHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        focusSwitchHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: 72),
+      ])
+    } else {
+      view.addSubview(focusSwitchHUD)
+    }
+  }
+
+  private func refreshFocusSwitchHUD() {
+    let theme = MosaicTheme(tint: store.tint)
+    guard let walk = store.focusWalk else {
+      focusSwitchHUD.apply(items: [], theme: theme)
+      return
+    }
+    let items = walk.ids.compactMap { id -> FocusSwitchHUD.Item? in
+      guard let node = store.canvas.nodes[id: id] else { return nil }
+      let title = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+      return FocusSwitchHUD.Item(
+        id: id,
+        title: title,
+        systemImage: node.kind.systemImage,
+        status: terminalSessions.attention.status(for: id),
+        isSelected: id == walk.highlightedID
+      )
+    }
+    focusSwitchHUD.apply(items: items, theme: theme)
+  }
+
+  private func syncAttentionFocus() {
+    let focused = store.canvas.focusedNodeID
+    guard focused != lastFocusedForAttention else { return }
+    lastFocusedForAttention = focused
+    if let focused {
+      terminalSessions.attention.focus(for: focused)
     }
   }
 
@@ -1492,6 +2138,18 @@ public final class MosaicRootViewController: NSViewController {
       let ids = (try? await RoomStore.tileIDs(kind: .noise)) ?? []
       noiseSessions.restore(ids)
     }
+  }
+
+  private func closeSessions(forRoom roomID: UUID) async {
+    var ids = Set((try? await RoomStore.tileIDs(roomID: roomID)) ?? [])
+    if store.roomID == roomID {
+      ids.formUnion(store.canvas.nodes.map(\.id))
+    }
+    terminalSessions.closeSessions(for: ids)
+    windowStreams.closeSessions(for: ids)
+    webSessions.closeSessions(for: ids)
+    filesSessions.closeSessions(for: ids)
+    noiseSessions.closeSessions(for: ids)
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

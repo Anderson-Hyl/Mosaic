@@ -261,6 +261,19 @@ struct UIDriverTests {
     #expect(opened, "the room pill never received the click")
   }
 
+  @Test func clickingTheAttentionPillJumpsToTheOldestWaiting() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    workspace.applyAttention(count: 2, titles: ["Agent", "Build"])
+    workspace.layoutSubtreeIfNeeded()
+    var jumped = false
+    workspace.onJumpNextWaiting = { jumped = true }
+
+    try UIDriver.clickControl(matching: "waiting")
+
+    #expect(jumped, "the attention pill never received the click")
+  }
+
   @Test func clickingTheSoundtrackPillOpensThePicker() throws {
     let (window, workspace) = makeHost()
     defer { tearDownHost(window) }

@@ -89,6 +89,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  /// A glance card was clicked in room overview.
+  public var onOverviewPick: ((CanvasNodeID) -> Void)?
   /// A region was clicked — nil for a click on open canvas, which releases
   /// the active workspace. Which workspace is "active" belongs to the app
   /// feature — it drives the sidebar highlight and the terminal default
@@ -135,8 +137,39 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onSoundtrackToggle = onSoundtrackToggle }
   }
 
+  public var onJumpNextWaiting: (() -> Void)? {
+    didSet { workspaceView?.onJumpNextWaiting = onJumpNextWaiting }
+  }
+
+  public var onJumpPalette: (() -> Void)? {
+    didSet { workspaceView?.onJumpPalette = onJumpPalette }
+  }
+
+  public var onGoHome: (() -> Void)? {
+    didSet { workspaceView?.onGoHome = onGoHome }
+  }
+
+  public var onPRReview: (() -> Void)?
+  public var onOpenRecentRoom: ((UUID) -> Void)?
+
+  public var lobbyRecentRooms: [LobbyQuickStartRoom] = [] {
+    didSet {
+      guard lobbyRecentRooms != oldValue else { return }
+      workspaceView?.applyQuickStart(rooms: lobbyRecentRooms)
+    }
+  }
+
+  public var isLobby: Bool = false {
+    didSet {
+      guard isLobby != oldValue else { return }
+      workspaceView?.isLobby = isLobby
+    }
+  }
+
   public var onMoveWorkspaceToRoom: ((UUID, UUID) -> Void)?
   public var onMoveTilesToRoom: (([CanvasNodeID], UUID) -> Void)?
+  public var onSplitToNewRoom: (([CanvasNodeID]) -> Void)?
+  public var onEncloseWorkspace: (() -> Void)?
   public var onWallpaperRequested: ((UUID) -> Void)?
   public var onLockMosaic: ((LockVisual) -> Void)?
 
@@ -206,6 +239,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       artwork: artwork,
       isPlaying: isPlaying
     )
+  }
+
+  public func applyAttention(count: Int, titles: [String]) {
+    workspaceView?.applyAttention(count: count, titles: titles)
   }
 
   public init(
@@ -287,6 +324,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       pagesDropped: { [weak self] addresses, point in
         self?.onPagesDropped?(addresses, point)
       },
+      textPasted: { [weak self] text, point in
+        self?.store.send(.createTile(kind: .note, at: point, content: text))
+      },
       maximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleMaximized(id))
       },
@@ -317,6 +357,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       exitMaximizedRequested: { [weak self] in
         self?.store.send(.exitMaximized)
+      },
+      overviewPickRequested: { [weak self] id in
+        self?.onOverviewPick?(id)
       }
     )
     workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in
@@ -346,6 +389,17 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
+    workspace.onJumpNextWaiting = onJumpNextWaiting
+    workspace.onJumpPalette = onJumpPalette
+    workspace.onGoHome = onGoHome
+    workspace.onQuickStartAction = { [weak self] id in
+      self?.handleQuickStartAction(id)
+    }
+    workspace.onOpenRecentRoom = { [weak self] id in
+      self?.onOpenRecentRoom?(id)
+    }
+    workspace.applyQuickStart(rooms: lobbyRecentRooms)
+    workspace.isLobby = isLobby
     workspace.onToggleSidebar = onToggleSidebar
     workspace.onExpandSidebarOverlay = onExpandSidebarOverlay
     workspace.onDismissSidebarOverlay = onDismissSidebarOverlay
@@ -734,6 +788,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     menuLogger.notice("presentCreateMenu world=(\(worldPoint.x), \(worldPoint.y))")
 
+    if !store.isOverviewing, let hit = hitTile(at: worldPoint) {
+      presentGraduateMenu(hit: hit, at: worldPoint, event: event, relativeTo: canvasView)
+      return
+    }
+
     let region = store.workspaces.region(containing: CanvasRect(
       x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
     ))
@@ -756,6 +815,62 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
   }
 
+  private func hitTile(at worldPoint: CanvasPoint) -> CanvasNode? {
+    store.nodes.last { $0.frame.contains(worldPoint) }
+  }
+
+  private func presentGraduateMenu(
+    hit: CanvasNode,
+    at worldPoint: CanvasPoint,
+    event: NSEvent,
+    relativeTo canvasView: NSView
+  ) {
+    contextRegionID = nil
+    if !store.selection.contains(hit.id) {
+      store.send(.selectionChanged([hit.id]))
+      store.send(.focusNode(hit.id))
+    }
+    let entries = Self.graduateMenuEntries(destinations: moveDestinations)
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] id in
+        self?.handleCreateMenuSelection(id, at: worldPoint)
+      }
+    )
+  }
+
+  func handleQuickStartAction(_ id: String) {
+    let point = cameraViewport?.center ?? store.viewport.center
+    if id == LobbyQuickStart.prReviewActionID {
+      onPRReview?()
+      return
+    }
+    if id == LobbyQuickStart.agentActionID {
+      presentQuickStartAgentMenu()
+      return
+    }
+    handleCreateMenuSelection(id, at: point)
+  }
+
+  private func presentQuickStartAgentMenu() {
+    guard let workspaceView, let event = NSApp.currentEvent else { return }
+    MosaicContextMenu.present(
+      entries: AgentTool.allCases.map { .item(Self.agentItem($0)) },
+      showsSearch: false,
+      theme: theme,
+      relativeTo: workspaceView.quickStartAnchor,
+      event: event,
+      onSelect: { [weak self] id in
+        let point = self?.cameraViewport?.center ?? self?.store.viewport.center ?? .zero
+        self?.handleCreateMenuSelection(id, at: point)
+      }
+    )
+  }
+
   /// Shared by the right-click menu and the ⌘N sheet.
   public func handleCreateMenuSelection(_ id: String, at worldPoint: CanvasPoint) {
     if id == Self.wallpaperItemID {
@@ -771,6 +886,22 @@ public final class CanvasWorkspaceViewController: NSViewController {
       )
     {
       store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
+      return
+    }
+    if id == Self.splitToNewRoomItemID {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onSplitToNewRoom?(tileIDs)
+      return
+    }
+    if id == Self.encloseWorkspaceItemID {
+      onEncloseWorkspace?()
+      return
+    }
+    if let destination = Self.moveDestination(from: id), contextRegionID == nil {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onMoveTilesToRoom?(tileIDs, destination)
       return
     }
     if id == Self.newWorkspaceItemID {
@@ -1891,6 +2022,33 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let lockMosaicItemID = "mosaic.lock"
   static let moveToRoomMenuID = "mosaic.move-room"
   static let moveToRoomPrefix = "mosaic.move-room."
+  static let splitToNewRoomItemID = LobbyGraduate.splitRoomItemID
+  static let encloseWorkspaceItemID = LobbyGraduate.encloseWorkspaceItemID
+
+  static func graduateMenuEntries(
+    destinations: [(id: UUID, name: String)]
+  ) -> [MosaicContextMenuEntry] {
+    var entries: [MosaicContextMenuEntry] = [
+      .item(
+        MosaicContextMenuItem(
+          id: splitToNewRoomItemID,
+          title: "Split to New Room…",
+          systemImage: "square.split.2x1"
+        )
+      ),
+      .item(
+        MosaicContextMenuItem(
+          id: encloseWorkspaceItemID,
+          title: "Enclose Workspace",
+          systemImage: "rectangle.dashed"
+        )
+      ),
+    ]
+    if let move = moveToRoomMenu(destinations: destinations) {
+      entries.append(move)
+    }
+    return entries
+  }
 
   static func moveDestination(from selected: String) -> UUID? {
     guard selected.hasPrefix(moveToRoomPrefix) else { return nil }

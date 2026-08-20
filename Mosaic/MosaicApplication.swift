@@ -127,6 +127,33 @@ enum MosaicApplication {
     )
     fit.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(fit)
+    let switchTile = NSMenuItem(
+      title: "Switch Tile",
+      action: #selector(MosaicRootViewController.mosaicSwitchTile(_:)),
+      keyEquivalent: ""
+    )
+    viewMenu.addItem(switchTile)
+    let overview = NSMenuItem(
+      title: "Overview",
+      action: #selector(MosaicRootViewController.mosaicToggleOverview(_:)),
+      keyEquivalent: "o"
+    )
+    overview.keyEquivalentModifierMask = [.option]
+    viewMenu.addItem(overview)
+    let lobby = NSMenuItem(
+      title: "Go to Lobby",
+      action: #selector(MosaicRootViewController.mosaicGoHome(_:)),
+      keyEquivalent: "h"
+    )
+    lobby.keyEquivalentModifierMask = [.option]
+    viewMenu.addItem(lobby)
+    let jump = NSMenuItem(
+      title: "Jump to…",
+      action: #selector(MosaicRootViewController.mosaicJumpPalette(_:)),
+      keyEquivalent: "k"
+    )
+    jump.keyEquivalentModifierMask = [.command]
+    viewMenu.addItem(jump)
     let toggleMaximize = NSMenuItem(
       title: "Toggle Maximize",
       action: #selector(MosaicRootViewController.mosaicToggleMaximize(_:)),

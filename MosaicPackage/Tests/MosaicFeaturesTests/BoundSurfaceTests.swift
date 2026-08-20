@@ -4,6 +4,7 @@ import DependenciesTestSupport
 import Foundation
 import MosaicCanvas
 import MosaicCore
+import MosaicPersistence
 import Testing
 
 @testable import MosaicFeatures
@@ -23,7 +24,8 @@ struct BoundSurfaceTests {
     windowTitle: "Mosaic.xcodeproj"
   )
 
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -33,8 +35,8 @@ struct BoundSurfaceTests {
   }
 
   @Test
-  func bindSurfaceRequestedPresentsAWebSheetAndAWindowPicker() async {
-    let store = await readyStore()
+  func bindSurfaceRequestedPresentsAWebSheetAndAWindowPicker() async throws {
+    let store = try await readyStore()
     let point = CanvasPoint(x: 120, y: 80)
 
     await store.send(.bindSurfaceRequested(kind: .web, at: point)) {
@@ -57,8 +59,8 @@ struct BoundSurfaceTests {
   }
 
   @Test
-  func bindSurfaceRequestedIgnoresOtherKinds() async {
-    let store = await readyStore()
+  func bindSurfaceRequestedIgnoresOtherKinds() async throws {
+    let store = try await readyStore()
     await store.send(.bindSurfaceRequested(kind: .note, at: CanvasPoint(x: 0, y: 0)))
     #expect(store.state.webAddressSheet == nil)
     #expect(store.state.windowPicker == nil)
@@ -67,7 +69,7 @@ struct BoundSurfaceTests {
 
   @Test
   func creatingABoundPageWritesTheHomepageAndHostTitle() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("example.com/docs"))
     let id = CanvasNodeID()
     let at = CanvasPoint(x: 400, y: 300)
@@ -99,7 +101,7 @@ struct BoundSurfaceTests {
 
   @Test
   func creatingABoundWindowWritesTheBindingAndAppTitle() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let id = CanvasNodeID()
 
     await store.send(
@@ -121,7 +123,7 @@ struct BoundSurfaceTests {
 
   @Test
   func aCallerTitleWinsOverTheHostName() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com"))
     let id = CanvasNodeID()
     await store.send(
@@ -139,7 +141,7 @@ struct BoundSurfaceTests {
 
   @Test
   func withoutAClickTheFrameMatchesAgentCreateTile() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com"))
     let id = CanvasNodeID()
     let expected = AppFeature.agentPlacementFrame(
@@ -161,7 +163,7 @@ struct BoundSurfaceTests {
   }
 
   @Test
-  func createBoundSurfaceClearsSheetsEvenWhenItNoops() async {
+  func createBoundSurfaceClearsSheetsEvenWhenItNoops() async throws {
     let store = TestStore(
       initialState: AppFeature.State(
         windowPicker: WindowPickerTarget(placement: CanvasPoint(x: 1, y: 1)),
@@ -190,7 +192,7 @@ struct BoundSurfaceTests {
 
   @Test
   func aDuplicateIdIsANoop() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com"))
     let id = CanvasNodeID()
     let existing = store.state.canvas.nodes.count
@@ -219,7 +221,7 @@ struct BoundSurfaceTests {
 
   @Test
   func undoRemovesTheWholeOneShotTile() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com"))
     let id = CanvasNodeID()
     await store.send(
@@ -238,7 +240,7 @@ struct BoundSurfaceTests {
 
   @Test
   func droppingAPageWritesTheHomepageAndHostTitle() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com/docs"))
     let at = CanvasPoint(x: 400, y: 300)
     let expectedFrame = CanvasFeature.placementFrame(
@@ -263,7 +265,7 @@ struct BoundSurfaceTests {
 
   @Test
   func droppingSeveralPagesCascadesAndUndoesAsOne() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let first = try #require(WebAddress("https://example.com/one"))
     let second = try #require(WebAddress("https://example.com/two"))
     let at = CanvasPoint(x: 2_500, y: 2_500)
@@ -337,6 +339,18 @@ struct CanvasUndoSessionCloseTests {
       after: [kept, note]
     )
     #expect(removed == [gone.id])
+  }
+
+  @Test
+  func splitTilesAreNotTreatedAsDeletes() {
+    let frame = CanvasRect(x: 0, y: 0, width: 320, height: 240)
+    let gone = CanvasNode(kind: .web, title: "Moved", frame: frame)
+    let removed = CanvasUndoSessionClose.removedSurfaceIDs(
+      before: [gone],
+      after: [],
+      ignoring: [gone.id]
+    )
+    #expect(removed.isEmpty)
   }
 
   @Test

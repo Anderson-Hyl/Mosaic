@@ -126,6 +126,13 @@ public struct MosaicColorTokens {
   public var warning: NSColor
   public var warningMuted: NSColor
   public var warningPressed: NSColor
+  /// Attention-layer "waiting on you" amber. Not the rain warning yellow.
+  public var waiting: NSColor
+  public var waitingMuted: NSColor
+  /// Attention-layer "just finished". Distinct from `success` so the tag
+  /// matches the mock green rather than the audit success step.
+  public var succeeded: NSColor
+  public var succeededMuted: NSColor
   public var border: NSColor
   public var subtleBorder: NSColor
   public var selectedFill: NSColor
@@ -248,6 +255,24 @@ public struct MosaicColorTokens {
         light: MosaicPalette.warningLight,
         alpha: 0.24
       ),
+      waiting: MosaicPalette.dynamic(
+        dark: MosaicPalette.attentionAmberDark,
+        light: MosaicPalette.attentionAmberLight
+      ),
+      waitingMuted: MosaicPalette.dynamic(
+        dark: MosaicPalette.attentionAmberDark,
+        light: MosaicPalette.attentionAmberLight,
+        alpha: 0.18
+      ),
+      succeeded: MosaicPalette.dynamic(
+        dark: MosaicPalette.attentionGreenDark,
+        light: MosaicPalette.attentionGreenLight
+      ),
+      succeededMuted: MosaicPalette.dynamic(
+        dark: MosaicPalette.attentionGreenDark,
+        light: MosaicPalette.attentionGreenLight,
+        alpha: 0.18
+      ),
       border: MosaicPalette.dynamic(dark: MosaicPalette.slate600, light: MosaicPalette.slate200),
       subtleBorder: MosaicPalette.dynamic(
         dark: MosaicPalette.slate700,
@@ -290,6 +315,10 @@ public struct MosaicColorTokens {
     warning: NSColor,
     warningMuted: NSColor,
     warningPressed: NSColor,
+    waiting: NSColor,
+    waitingMuted: NSColor,
+    succeeded: NSColor,
+    succeededMuted: NSColor,
     border: NSColor,
     subtleBorder: NSColor,
     selectedFill: NSColor,
@@ -326,6 +355,10 @@ public struct MosaicColorTokens {
     self.warning = warning
     self.warningMuted = warningMuted
     self.warningPressed = warningPressed
+    self.waiting = waiting
+    self.waitingMuted = waitingMuted
+    self.succeeded = succeeded
+    self.succeededMuted = succeededMuted
     self.border = border
     self.subtleBorder = subtleBorder
     self.selectedFill = selectedFill

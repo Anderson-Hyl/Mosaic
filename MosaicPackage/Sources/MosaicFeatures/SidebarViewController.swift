@@ -370,8 +370,8 @@ public final class SidebarViewController: NSViewController {
       return MosaicOutlineItem(
         id: SidebarID.room(roomID: room.id),
         title: room.name.isEmpty ? "Untitled Room" : room.name,
-        systemImage: room.isPinned ? "pin.fill" : "square.grid.2x2",
-        tint: room.tint?.rgba,
+        systemImage: room.isLobby ? "house.fill" : (room.isPinned ? "pin.fill" : "square.grid.2x2"),
+        tint: room.isLobby ? nil : room.tint?.rgba,
         kind: .group,
         children: children
       )
@@ -380,23 +380,7 @@ public final class SidebarViewController: NSViewController {
 
   /// The same glyphs the canvas create menu uses for these kinds.
   static func tileSymbol(for kind: CanvasNodeKind) -> String {
-    switch kind {
-    case .note: "note.text"
-    case .sticky: "note"
-    case .text: "textformat"
-    case .terminal: "terminal"
-    case .web: "globe"
-    case .agent: "cpu"
-    case .windowStream: "macwindow.on.rectangle"
-    case .image: "photo"
-    case .code: "curlybraces"
-    case .files: "folder"
-    case .git: "arrow.triangle.branch"
-    case .rain: "cloud.heavyrain"
-    case .drops: "cloud.rain"
-    case .noise: "waveform"
-    case .placeholder: "rectangle.dashed"
-    }
+    kind.systemImage
   }
 
   private func presentContextMenu(for id: String?, event: NSEvent) {
@@ -409,11 +393,15 @@ public final class SidebarViewController: NSViewController {
       store.outline.first(where: { $0.id == id })?.tint
     }
     let destinations = Self.moveDestinations(from: store.outline, excluding: roomID)
+    let isLobby = id.flatMap(SidebarID.pureRoomID(from:)).flatMap { id in
+      store.outline.first(where: { $0.id == id })?.isLobby
+    } ?? false
     let entries = Self.contextMenuEntries(
       for: id,
       tileKind: tileKind,
       destinations: destinations,
-      roomTint: roomTint
+      roomTint: roomTint,
+      isLobby: isLobby
     )
 
     outlineView.contextAnchoredItemID = id
@@ -435,7 +423,7 @@ public final class SidebarViewController: NSViewController {
           if let roomID, isRoomRow {
             self.store.send(.roomSettingsTapped(roomID: roomID))
           }
-        case "close-room":
+        case "delete-room":
           if let roomID, isRoomRow {
             self.store.send(.closeRoomTapped(roomID: roomID))
           }
@@ -507,7 +495,8 @@ public final class SidebarViewController: NSViewController {
     for id: String?,
     tileKind: CanvasNodeKind? = nil,
     destinations: [(id: UUID, name: String)] = [],
-    roomTint: WorkspaceAccent? = nil
+    roomTint: WorkspaceAccent? = nil,
+    isLobby: Bool = false
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
@@ -528,7 +517,9 @@ public final class SidebarViewController: NSViewController {
 
     if SidebarID.pureRoomID(from: id) != nil {
       entries.append(.separator)
-      entries.append(contentsOf: pinMenuEntries(current: roomTint))
+      if !isLobby {
+        entries.append(contentsOf: pinMenuEntries(current: roomTint))
+      }
       entries.append(
         .item(
           MosaicContextMenuItem(
@@ -538,16 +529,18 @@ public final class SidebarViewController: NSViewController {
           )
         )
       )
-      entries.append(
-        .item(
-          MosaicContextMenuItem(
-            id: "close-room",
-            title: "Close Room",
-            systemImage: "xmark.circle",
-            isDestructive: true
+      if !isLobby {
+        entries.append(
+          .item(
+            MosaicContextMenuItem(
+              id: "delete-room",
+              title: "Delete Room",
+              systemImage: "trash",
+              isDestructive: true
+            )
           )
         )
-      )
+      }
     } else if SidebarID.workspace(from: id) != nil {
       entries.append(.separator)
       if let move = CanvasWorkspaceViewController.moveToRoomMenu(destinations: destinations) {

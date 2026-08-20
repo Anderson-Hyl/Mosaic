@@ -19,7 +19,8 @@ import Testing
 )
 @MainActor
 struct WorkspaceDeleteTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -30,7 +31,7 @@ struct WorkspaceDeleteTests {
 
   @Test
   func tappingCloseOnlyOpensTheConfirmation() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let regionsBefore = store.state.canvas.workspaces
     let nodesBefore = store.state.canvas.nodes
@@ -50,7 +51,7 @@ struct WorkspaceDeleteTests {
 
   @Test
   func confirmingKeepsTheTilesWhenAskedTo() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let nodeCount = store.state.canvas.nodes.count
 
@@ -68,9 +69,10 @@ struct WorkspaceDeleteTests {
 
     // Durable: the workspace row is gone, its former tiles are free.
     let outline = try await RoomStore.loadOutline()
-    #expect(outline.first?.workspaces.isEmpty == true)
+    let room = try #require(outline.first { $0.id == store.state.roomID })
+    #expect(room.workspaces.isEmpty == true)
     #expect(
-      outline.first?.freeTileCount == nodeCount,
+      room.freeTileCount == nodeCount,
       "every surviving tile is free now that the only workspace is gone"
     )
     // Reload must not mistake a workspace-less room for an empty database —
@@ -81,7 +83,7 @@ struct WorkspaceDeleteTests {
 
   @Test
   func confirmingCanDeleteTheTilesToo() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(
       store.state.canvas.workspaces.first { $0.id == workspaceID }

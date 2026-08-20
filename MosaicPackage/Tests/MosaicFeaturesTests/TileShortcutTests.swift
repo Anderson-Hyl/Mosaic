@@ -23,7 +23,8 @@ import Testing
 )
 @MainActor
 struct TileShortcutTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -34,7 +35,7 @@ struct TileShortcutTests {
 
   @Test
   func assigningADigitIsRoomUnique() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let first = try #require(store.state.canvas.nodes.first?.id)
     let second = try #require(store.state.canvas.nodes.dropFirst().first?.id)
 
@@ -53,7 +54,7 @@ struct TileShortcutTests {
 
   @Test
   func chordJumpsTheCameraOnTheCanvas() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let node = try #require(store.state.canvas.nodes.first)
 
     await store.send(.canvas(.setTileShortcut(node.id, digit: 2)))
@@ -71,7 +72,7 @@ struct TileShortcutTests {
 
   @Test
   func chordMaximizesTheTileWhileFullscreen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let node = try #require(store.state.canvas.nodes.first)
     let viewportBefore = store.state.canvas.viewport
@@ -93,7 +94,7 @@ struct TileShortcutTests {
 
   @Test
   func aChordNobodyHoldsDoesNothing() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let before = store.state.canvas
 
     await store.send(.canvas(.shortcutTriggered(digit: 9)))
@@ -105,7 +106,7 @@ struct TileShortcutTests {
   /// any other edit.
   @Test
   func assignmentPersistsAndUndoes() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let nodeID = try #require(store.state.canvas.nodes.first?.id)
 
     await store.send(.canvas(.setTileShortcut(nodeID, digit: 5)))
@@ -345,6 +346,80 @@ struct TileShortcutTests {
       ) == nil,
       "plain ⌘U opens the soundtrack picker"
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "`", modifiers: .option)
+      ) == .jumpNextWaiting
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "`", modifiers: [.option, .shift])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: .option)
+      ) == .switchFocus
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: [.option, .shift])
+      ) == nil,
+      "extra modifiers are somebody else's chord"
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "\t", modifiers: [])
+      ) == nil,
+      "a bare Tab is typing, not a bounce"
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "o", modifiers: .option)
+      ) == .toggleOverview
+    )
+    #expect(
+      MosaicRootViewController.shouldLockOverview(
+        held: MosaicRootViewController.focusSwitchHoldDelay / 2
+      )
+    )
+    #expect(
+      !MosaicRootViewController.shouldLockOverview(
+        held: MosaicRootViewController.focusSwitchHoldDelay + 0.05
+      )
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "h", modifiers: .option)
+      ) == .goHome
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "h", modifiers: .command)
+      ) == nil,
+      "⌘H is Hide; lobby is ⌥H because ⌘0 is Fit"
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "o", modifiers: [.option, .shift])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "k", modifiers: .command)
+      ) == .jumpPalette
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "K", modifiers: .command)
+      ) == .jumpPalette
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "k", modifiers: [.command, .shift])
+      ) == nil,
+      "plain ⌘K opens the jump palette"
+    )
   }
 
   @Test
@@ -366,5 +441,64 @@ struct TileShortcutTests {
       isPresentingMaximize: true
     ).compactMap(\.item?.id)
     #expect(ids.contains(CanvasWorkspaceViewController.fitTileItemID) == false)
+  }
+
+  @Test
+  func waitingJumpPrefersTheLoadedRoomThenElsewhere() {
+    let local = CanvasNodeID()
+    let remote = CanvasNodeID()
+    let room = UUID()
+    let elsewhere = [
+      RoomStore.TileJumpRecord(
+        id: remote.rawValue,
+        roomID: room,
+        roomName: "Studio",
+        title: "Agent",
+        kind: .agent
+      )
+    ]
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: local,
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == .local(local)
+    )
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: remote,
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == .elsewhere(roomID: room, tileID: remote)
+    )
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: CanvasNodeID(),
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == nil
+    )
+  }
+
+  @Test
+  func waitingTitlesNameOtherRooms() {
+    let local = CanvasNodeID()
+    let remote = CanvasNodeID()
+    let titles = MosaicRootViewController.waitingTitles(
+      waiting: [local, remote],
+      loaded: [
+        CanvasNode(id: local, kind: .terminal, title: "Build", frame: .zero)
+      ],
+      elsewhere: [
+        RoomStore.TileJumpRecord(
+          id: remote.rawValue,
+          roomID: UUID(),
+          roomName: "Studio",
+          title: "Agent",
+          kind: .agent
+        )
+      ]
+    )
+    #expect(titles == ["Build", "Agent — Studio"])
   }
 }

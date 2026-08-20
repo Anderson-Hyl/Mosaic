@@ -25,6 +25,7 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
   public var backgroundStyle: CanvasBackgroundStyle
+  public var isLobby: Bool
 
   public init(
     roomID: UUID,
@@ -36,7 +37,8 @@ public struct RoomSnapshot: Equatable, Sendable {
     workspaces: [CanvasWorkspaceRegion] = [],
     nodes: [CanvasNode],
     viewport: CanvasViewport,
-    backgroundStyle: CanvasBackgroundStyle
+    backgroundStyle: CanvasBackgroundStyle,
+    isLobby: Bool = false
   ) {
     self.roomID = roomID
     self.workspaceID = workspaceID
@@ -48,22 +50,28 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.nodes = nodes
     self.viewport = viewport
     self.backgroundStyle = backgroundStyle
+    self.isLobby = isLobby
   }
 }
 
 /// Coarse-grained persistence for the active room / workspace canvas.
 public enum RoomStore {
-  /// Loads the active room, seeding a default demo layout when the database is empty.
+  /// Loads the last-opened room, or the lobby on a first launch.
+  ///
+  /// The lobby is created by migration and re-seeded here if it is missing.
+  /// Existing databases with no last-opened pointer keep the oldest ordinary
+  /// room (upgrade), not a sudden jump to the new lobby.
   public static func loadOrCreateActiveRoom() async throws -> RoomSnapshot {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
+      try ensureLobby(db: db, uuid: uuid, now: now)
       if let existing = try fetchActiveRoom(db: db, now: now) {
         return existing
       }
-      return try seedDefaultRoom(db: db, uuid: uuid, now: now)
+      return try seedLobby(db: db, uuid: uuid, now: now)
     }
   }
 
@@ -192,11 +200,22 @@ public enum RoomStore {
     @Dependency(\.date.now) var now
 
     return try await database.write { db in
+      if let room = try Room.find(roomID).fetchOne(db), room.isLobby {
+        try ensureLobby(db: db, uuid: uuid, now: now)
+        let outline = try readOutline(db: db)
+        guard let fallback = try fetchActiveRoom(db: db, now: now) else {
+          reportIssue("Lobby refused delete but no room loaded.")
+          struct NoRoomAfterDelete: Error {}
+          throw NoRoomAfterDelete()
+        }
+        return (outline, fallback)
+      }
+
       try Room.find(roomID).delete().execute(db)
 
       var outline = try readOutline(db: db)
       if outline.isEmpty {
-        _ = try seedDefaultRoom(db: db, uuid: uuid, now: now)
+        _ = try seedLobby(db: db, uuid: uuid, now: now)
         outline = try readOutline(db: db)
       }
 
@@ -215,13 +234,29 @@ public enum RoomStore {
     db: Database,
     now: Date
   ) throws -> RoomSnapshot? {
-    guard var room = try Room.order(by: \.createdAt).fetchOne(db) else { return nil }
+    let rooms = try Room.fetchAll(db)
+    guard !rooms.isEmpty else { return nil }
+
+    let lastOpenedID = try AppSettings.find(AppSettings.singletonID).fetchOne(db)?
+      .lastOpenedRoomID
+    var room: Room
+    if let lastOpenedID, let stamped = rooms.first(where: { $0.id == lastOpenedID }) {
+      room = stamped
+    } else if let legacy = rooms.filter({ !$0.isLobby }).min(by: Self.createdOrder) {
+      room = legacy
+    } else if let lobby = rooms.first(where: \.isLobby) {
+      room = lobby
+    } else if let first = rooms.min(by: Self.createdOrder) {
+      room = first
+    } else {
+      return nil
+    }
 
     // The recorded choice can dangle after deleting the active workspace.
     // Fall back to any remaining workspace; if the room has none, load it
     // with no active workspace — free tiles still make a valid canvas. Do
     // *not* invent a bare workspace: a room of free tiles is intentional.
-    // An empty *database* (no rooms) still seeds a default room elsewhere.
+    // An empty *database* (no rooms) still seeds a lobby elsewhere.
     let workspace =
       try room.activeWorkspaceID.flatMap { try Workspace.find($0).fetchOne(db) }
       ?? Workspace
@@ -230,11 +265,28 @@ public enum RoomStore {
         .fetchOne(db)
     if room.activeWorkspaceID != workspace?.id {
       room.activeWorkspaceID = workspace?.id
-      room.updatedAt = now
-      try Room.upsert { room }.execute(db)
     }
+    try markOpened(room: &room, now: now, db: db)
 
     return try roomSnapshot(room: room, workspace: workspace, db: db)
+  }
+
+  private static func createdOrder(_ lhs: Room, _ rhs: Room) -> Bool {
+    if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+    return lhs.id.uuidString < rhs.id.uuidString
+  }
+
+  static func markOpened(room: inout Room, now: Date, db: Database) throws {
+    room.lastOpenedAt = now
+    room.updatedAt = now
+    try Room.upsert { room }.execute(db)
+
+    var settings =
+      try AppSettings.find(AppSettings.singletonID).fetchOne(db)
+      ?? AppSettings(updatedAt: now)
+    settings.lastOpenedRoomID = room.id
+    settings.updatedAt = now
+    try AppSettings.upsert { settings }.execute(db)
   }
 
   /// One room's canvas snapshot: every tile and every region, with an optional
@@ -263,7 +315,8 @@ public enum RoomStore {
       workspaces: regions,
       nodes: tiles.map(\.canvasNode),
       viewport: room.viewport,
-      backgroundStyle: room.backgroundStyle
+      backgroundStyle: room.backgroundStyle,
+      isLobby: room.isLobby
     )
   }
 
@@ -310,7 +363,55 @@ public enum RoomStore {
     }
   }
 
-  private static func seedDefaultRoom(
+  static func ensureLobby(
+    db: Database,
+    uuid: UUIDGenerator,
+    now: Date
+  ) throws {
+    if var lobby = try Room.where { $0.isLobby.eq(true) }.fetchOne(db) {
+      if lobby.name != Room.lobbyName || lobby.directoryPath != nil {
+        lobby.name = Room.lobbyName
+        lobby.directoryPath = nil
+        try Room.upsert { lobby }.execute(db)
+      }
+      return
+    }
+    _ = try seedLobby(db: db, uuid: uuid, now: now)
+  }
+
+  private static func seedLobby(
+    db: Database,
+    uuid: UUIDGenerator,
+    now: Date
+  ) throws -> RoomSnapshot {
+    let id: UUID
+    if try Room.find(Room.lobbyID).fetchOne(db) == nil {
+      id = Room.lobbyID
+    } else {
+      id = uuid()
+    }
+    let room = Room(
+      id: id,
+      name: Room.lobbyName,
+      isLobby: true,
+      createdAt: now,
+      updatedAt: now
+    )
+    try Room.insert { room }.execute(db)
+    return try roomSnapshot(room: room, workspace: nil, db: db)
+  }
+
+  /// A populated working room for tests. Production first launch is the lobby.
+  public static func seedDemoRoom() async throws -> RoomSnapshot {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      try seedDemoRoom(db: db, uuid: uuid, now: now)
+    }
+  }
+
+  private static func seedDemoRoom(
     db: Database,
     uuid: UUIDGenerator,
     now: Date
@@ -385,12 +486,68 @@ public enum RoomStore {
       workspaceName: workspace.name,
       workspaceDirectory: workspace.directoryPath,
       roomDirectory: room.directoryPath,
-      // The seeded region, so a first launch matches what a reload would give.
       workspaces: [seededRegion],
       nodes: demoNodes,
       viewport: room.viewport,
-      backgroundStyle: room.backgroundStyle
+      backgroundStyle: room.backgroundStyle,
+      isLobby: false
     )
+  }
+
+  public struct TileJumpRecord: Equatable, Sendable {
+    public var id: UUID
+    public var roomID: UUID
+    public var roomName: String
+    public var title: String
+    public var kind: CanvasNodeKind
+    public var shortcutDigit: Int?
+
+    public init(
+      id: UUID,
+      roomID: UUID,
+      roomName: String,
+      title: String,
+      kind: CanvasNodeKind,
+      shortcutDigit: Int? = nil
+    ) {
+      self.id = id
+      self.roomID = roomID
+      self.roomName = roomName
+      self.title = title
+      self.kind = kind
+      self.shortcutDigit = shortcutDigit
+    }
+  }
+
+  public static func tiles(ids: [UUID]) async throws -> [TileJumpRecord] {
+    guard !ids.isEmpty else { return [] }
+    @Dependency(\.defaultDatabase) var database
+    let wanted = Set(ids)
+    return try await database.read { db in
+      let tiles = try Tile.fetchAll(db).filter { wanted.contains($0.id) }
+      let rooms = Dictionary(uniqueKeysWithValues: try Room.fetchAll(db).map { ($0.id, $0.name) })
+      return tiles.compactMap { tile in
+        guard let roomName = rooms[tile.roomID] else { return nil }
+        return TileJumpRecord(
+          id: tile.id,
+          roomID: tile.roomID,
+          roomName: roomName,
+          title: tile.title,
+          kind: tile.kind,
+          shortcutDigit: tile.shortcutDigit
+        )
+      }
+    }
+  }
+
+  public static func tileIDs(roomID: UUID) async throws -> [CanvasNodeID] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.read { db in
+      try Tile
+        .where { $0.roomID.eq(roomID) }
+        .fetchAll(db)
+        .map { CanvasNodeID(rawValue: $0.id) }
+    }
   }
 
   public static func tileIDs(

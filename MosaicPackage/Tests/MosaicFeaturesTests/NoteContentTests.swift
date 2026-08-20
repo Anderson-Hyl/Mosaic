@@ -19,7 +19,8 @@ import Testing
 struct NoteContentTests {
   private let noteID = CanvasNodeID(rawValue: UUID(2))
 
-  private func readyStore(clock: TestClock<Duration>) async -> TestStoreOf<AppFeature> {
+  private func readyStore(clock: TestClock<Duration>) async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     } withDependencies: {
@@ -34,7 +35,7 @@ struct NoteContentTests {
   @Test
   func editingANoteSurvivesReload() async throws {
     let clock = TestClock()
-    let store = await readyStore(clock: clock)
+    let store = try await readyStore(clock: clock)
 
     await store.send(.canvas(.nodeContentChanged(noteID, "Hello"))) {
       $0.canvas.nodes[id: self.noteID]?.content = "Hello"
@@ -55,7 +56,7 @@ struct NoteContentTests {
   @Test
   func burstOfTypingCollapsesIntoOneWrite() async throws {
     let clock = TestClock()
-    let store = await readyStore(clock: clock)
+    let store = try await readyStore(clock: clock)
 
     let seeded = try await RoomStore.loadOrCreateActiveRoom()
       .nodes.first { $0.id == noteID }?.content

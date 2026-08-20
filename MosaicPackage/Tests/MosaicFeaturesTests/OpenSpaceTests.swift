@@ -5,6 +5,7 @@ import DependenciesTestSupport
 import Foundation
 import MosaicCanvas
 import MosaicCore
+import MosaicPersistence
 import Testing
 
 @testable import MosaicFeatures
@@ -208,7 +209,7 @@ struct OpenSpaceTests {
   }
 
   @Test
-  func theReducerIgnoresAMoveWithNothingToDo() async {
+  func theReducerIgnoresAMoveWithNothingToDo() async throws {
     let clear = CanvasNode(title: "B", frame: CanvasRect(x: 900, y: 0, width: 240, height: 160))
     let store = TestStore(initialState: CanvasFeature.State(nodes: [clear])) {
       CanvasFeature()
@@ -327,7 +328,8 @@ struct OpenSpaceTests {
 )
 @MainActor
 struct OpenSpaceUndoTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -338,7 +340,7 @@ struct OpenSpaceUndoTests {
 
   @Test
   func oneUndoStepRestoresTheWholeMove() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let anchorID = try #require(store.state.canvas.nodes.first?.id)
     let anchorFrame = try #require(store.state.canvas.nodes[id: anchorID]?.frame)
 

@@ -16,7 +16,7 @@ enum TileChrome {
   static let emptyCompactHeight: CGFloat = 92
   static let emptyCompactWidth: CGFloat = 160
   static let noteBodyLineHeightMultiple: CGFloat = 1.55
-  static let textBodyLineHeightMultiple: CGFloat = 1.5
+  static let textBodyLineHeightMultiple: CGFloat = TextTileMetrics.lineHeightMultiple
 
   static func bodyParagraphStyle(
     lineHeightMultiple: CGFloat = noteBodyLineHeightMultiple
@@ -26,27 +26,63 @@ enum TileChrome {
     return style
   }
 
-  static func applyBodyCopy(_ field: NSTextField, string: String, color: NSColor) {
+  static func applyBodyCopy(
+    _ field: NSTextField,
+    string: String,
+    color: NSColor,
+    lineHeightMultiple: CGFloat = noteBodyLineHeightMultiple
+  ) {
     field.attributedStringValue = NSAttributedString(
       string: string,
       attributes: [
         .font: field.font ?? MosaicTheme.standard.fontRegular,
         .foregroundColor: color,
-        .paragraphStyle: bodyParagraphStyle(),
+        .paragraphStyle: bodyParagraphStyle(lineHeightMultiple: lineHeightMultiple),
       ]
     )
   }
 
   static func configureNoteEditor(_ text: NSTextView, font: NSFont, color: NSColor) {
     text.textContainer?.lineFragmentPadding = 0
-    text.font = font
-    text.textColor = color
-    text.defaultParagraphStyle = bodyParagraphStyle()
+    let style = bodyParagraphStyle()
+    if text.defaultParagraphStyle?.lineHeightMultiple != style.lineHeightMultiple {
+      text.defaultParagraphStyle = style
+    }
+    if text.font != font {
+      text.font = font
+    }
+    if !sameColor(text.textColor, color, in: text) {
+      text.textColor = color
+    }
     var typing = text.typingAttributes
-    typing[.font] = font
-    typing[.foregroundColor] = color
-    typing[.paragraphStyle] = bodyParagraphStyle()
-    text.typingAttributes = typing
+    let typingFont = typing[.font] as? NSFont
+    let typingColor = typing[.foregroundColor] as? NSColor
+    let typingStyle = typing[.paragraphStyle] as? NSParagraphStyle
+    if typingFont != font
+      || !sameColor(typingColor, color, in: text)
+      || typingStyle?.lineHeightMultiple != style.lineHeightMultiple
+    {
+      typing[.font] = font
+      typing[.foregroundColor] = color
+      typing[.paragraphStyle] = text.defaultParagraphStyle ?? style
+      text.typingAttributes = typing
+    }
+  }
+
+  private static func sameColor(_ current: NSColor?, _ wanted: NSColor, in view: NSView) -> Bool {
+    guard let current else { return false }
+    if current == wanted { return true }
+    var equal = false
+    view.effectiveAppearance.performAsCurrentDrawingAppearance {
+      let a = MosaicPalette.resolved(current)
+      let b = MosaicPalette.resolved(wanted)
+      equal =
+        a.redComponent == b.redComponent
+        && a.greenComponent == b.greenComponent
+        && a.blueComponent == b.blueComponent
+        && a.alphaComponent == b.alphaComponent
+    }
+    return equal
   }
 
   static func applyNoteEditorString(_ text: NSTextView, _ string: String) {

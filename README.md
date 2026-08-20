@@ -91,6 +91,7 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | `mosaic_create_room` | a whole canvas of its own, with one placed workspace; opens it |
 | `mosaic_open_room` | switch the canvas to another room, flushing this one first; works with free-tile-only rooms (no workspace) |
 | `mosaic_update_room` | rename the loaded room, rebind its project folder |
+| `mosaic_delete_room` | permanently delete an ordinary room (not the lobby); not undoable |
 
 **Soundtrack** — an app property. Switching rooms does not change the song.
 

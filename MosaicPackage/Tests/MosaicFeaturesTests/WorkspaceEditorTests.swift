@@ -17,7 +17,8 @@ import Testing
 )
 @MainActor
 struct WorkspaceEditorTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -29,9 +30,9 @@ struct WorkspaceEditorTests {
   /// Tapping "New workspace" opens the sheet; nothing is created until submit.
   @Test
   func tappingNewWorkspaceOnlyOpensTheSheet() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
-    let before = store.state.outline.first?.workspaces.count
+    let before = store.state.outline.first { $0.id == store.state.roomID }?.workspaces.count
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil)) {
       $0.workspaceEditor = WorkspaceEditorTarget(
@@ -41,28 +42,30 @@ struct WorkspaceEditorTests {
     }
 
     #expect(
-      store.state.outline.first?.workspaces.count == before,
+      store.state.outline.first { $0.id == store.state.roomID }?.workspaces.count == before,
       "opening the sheet must not create anything yet"
     )
   }
 
   @Test
   func cancellingCreatesNothing() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
-    let before = store.state.outline.first?.workspaces.count
+    let before = store.state.outline.first { $0.id == store.state.roomID }?.workspaces.count
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(.workspaceEditorCancelled) {
       $0.workspaceEditor = nil
     }
 
-    #expect(store.state.outline.first?.workspaces.count == before)
+    #expect(
+      store.state.outline.first { $0.id == store.state.roomID }?.workspaces.count == before
+    )
   }
 
   @Test
   func submittingCreatesAWorkspaceWithItsDirectory() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
@@ -87,9 +90,9 @@ struct WorkspaceEditorTests {
   /// The "Open as new room" toggle changes what gets created entirely.
   @Test
   func submittingAsNewRoomCreatesARoomInstead() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
-    let workspacesBefore = store.state.outline.first?.workspaces.count
+    let workspacesBefore = store.state.outline.first { $0.id == roomID }?.workspaces.count
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(
@@ -99,12 +102,12 @@ struct WorkspaceEditorTests {
     )
     await store.receive(\.outlineLoaded)
 
-    #expect(store.state.outline.count == 2, "a second room was created")
+    #expect(store.state.outline.count == 3, "a second room was created")
     #expect(
-      store.state.outline.first?.workspaces.count == workspacesBefore,
+      store.state.outline.first { $0.id == roomID }?.workspaces.count == workspacesBefore,
       "and the current room gained nothing"
     )
-    let newRoom = try #require(store.state.outline.last)
+    let newRoom = try #require(store.state.outline.first { $0.name == "Side Project" })
     #expect(newRoom.name == "Side Project")
     #expect(
       newRoom.directoryPath == "/tmp",
@@ -115,7 +118,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func gitWorktreeSourceCreatesAWorkspaceBoundToTheCheckout() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     try await withTemporaryGitRepository { repo in
@@ -153,7 +156,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func gitWorktreeFailureKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     try await withTemporaryGitRepository { repo in
@@ -193,7 +196,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func gitWorktreeFailureWhenBranchExistsKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     try await withTemporaryGitRepository { repo in
@@ -222,7 +225,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func gitWorktreeFailureWhenBaseIsMissingKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     try await withTemporaryGitRepository { repo in
@@ -249,7 +252,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func gitWorktreeFailureWhenRepoHasNoCommitsKeepsTheSheetOpen() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     try await withTemporaryGitRepository(commit: false) { repo in
@@ -276,7 +279,7 @@ struct WorkspaceEditorTests {
 
   @Test
   func emptyNamesGetAFallback() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
 
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
@@ -287,14 +290,16 @@ struct WorkspaceEditorTests {
     )
     await store.receive(\.outlineLoaded)
 
-    #expect(store.state.outline.first?.workspaces.last?.name == "New Workspace")
+    #expect(
+      store.state.outline.first { $0.id == roomID }?.workspaces.last?.name == "New Workspace"
+    )
   }
 
   /// Switching workspace has to carry the folder along, since that is what new
   /// terminals launch into.
   @Test
   func activeDirectoryFollowsTheSelectedWorkspace() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
     let seededDirectory = store.state.activeWorkspaceDirectory
     #expect(seededDirectory != nil, "the seeded workspace is bound to a folder")
@@ -307,7 +312,9 @@ struct WorkspaceEditorTests {
     )
     await store.receive(\.outlineLoaded)
 
-    let created = try #require(store.state.outline.first?.workspaces.last)
+    let created = try #require(
+      store.state.outline.first { $0.id == roomID }?.workspaces.last
+    )
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
 
     #expect(
@@ -320,7 +327,7 @@ struct WorkspaceEditorTests {
   /// workspace that may differ.
   @Test
   func theSheetStartsFromTheRoomDirectory() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
     let roomDirectory = try #require(store.state.roomDirectory)
 
@@ -331,7 +338,9 @@ struct WorkspaceEditorTests {
       )
     )
     await store.receive(\.outlineLoaded)
-    let created = try #require(store.state.outline.first?.workspaces.last)
+    let created = try #require(
+      store.state.outline.first { $0.id == roomID }?.workspaces.last
+    )
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
     #expect(store.state.activeWorkspaceDirectory == "/tmp")
     #expect(store.state.roomDirectory == roomDirectory)

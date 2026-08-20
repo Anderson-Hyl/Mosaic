@@ -1,0 +1,235 @@
+import Foundation
+
+public enum JumpPaletteActionID: String, Equatable, Sendable, CaseIterable {
+  case prReview
+  case worktree
+
+  public var title: String {
+    switch self {
+    case .prReview: "Open PR Review…"
+    case .worktree: "New Worktree…"
+    }
+  }
+
+  public var systemImage: String {
+    switch self {
+    case .prReview: "text.badge.checkmark"
+    case .worktree: "plus.rectangle.on.folder"
+    }
+  }
+}
+
+public enum JumpPaletteDestination: Equatable, Sendable {
+  case tile(CanvasNodeID)
+  case elsewhere(roomID: UUID, tileID: CanvasNodeID)
+  case room(UUID)
+  case action(JumpPaletteActionID)
+}
+
+public enum JumpPaletteSection: Int, Equatable, Sendable, Comparable {
+  case loadedTile
+  case waitingElsewhere
+  case room
+  case action
+
+  public static func < (lhs: Self, rhs: Self) -> Bool {
+    lhs.rawValue < rhs.rawValue
+  }
+}
+
+public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
+  public var id: String
+  public var section: JumpPaletteSection
+  public var title: String
+  public var subtitle: String?
+  public var systemImage: String
+  public var status: TileAttentionStatus?
+  public var shortcutDigit: Int?
+  public var destination: JumpPaletteDestination
+
+  public init(
+    id: String,
+    section: JumpPaletteSection,
+    title: String,
+    subtitle: String? = nil,
+    systemImage: String,
+    status: TileAttentionStatus? = nil,
+    shortcutDigit: Int? = nil,
+    destination: JumpPaletteDestination
+  ) {
+    self.id = id
+    self.section = section
+    self.title = title
+    self.subtitle = subtitle
+    self.systemImage = systemImage
+    self.status = status
+    self.shortcutDigit = shortcutDigit
+    self.destination = destination
+  }
+}
+
+public struct JumpPaletteSourceTile: Equatable, Sendable {
+  public var id: CanvasNodeID
+  public var title: String
+  public var kind: CanvasNodeKind
+  public var roomID: UUID?
+  public var roomName: String?
+  public var shortcutDigit: Int?
+  public var status: TileAttentionStatus
+  public var subtitle: String?
+  public var waitingAt: Date?
+
+  public init(
+    id: CanvasNodeID,
+    title: String,
+    kind: CanvasNodeKind,
+    roomID: UUID? = nil,
+    roomName: String? = nil,
+    shortcutDigit: Int? = nil,
+    status: TileAttentionStatus = .quiet,
+    subtitle: String? = nil,
+    waitingAt: Date? = nil
+  ) {
+    self.id = id
+    self.title = title
+    self.kind = kind
+    self.roomID = roomID
+    self.roomName = roomName
+    self.shortcutDigit = shortcutDigit
+    self.status = status
+    self.subtitle = subtitle
+    self.waitingAt = waitingAt
+  }
+
+  public var displayTitle: String {
+    title.isEmpty ? kind.rawValue.capitalized : title
+  }
+}
+
+public struct JumpPaletteSourceRoom: Equatable, Sendable {
+  public var id: UUID
+  public var name: String
+  public var isLobby: Bool
+
+  public init(id: UUID, name: String, isLobby: Bool = false) {
+    self.id = id
+    self.name = name
+    self.isLobby = isLobby
+  }
+}
+
+public enum JumpPaletteCatalog: Sendable {
+  public static func items(
+    loadedTiles: [JumpPaletteSourceTile],
+    elsewhereWaiting: [JumpPaletteSourceTile] = [],
+    rooms: [JumpPaletteSourceRoom] = [],
+    includeActions: Bool = true
+  ) -> [JumpPaletteItem] {
+    loaded(loadedTiles)
+      + elsewhere(elsewhereWaiting)
+      + roomItems(rooms)
+      + (includeActions ? actions() : [])
+  }
+
+  public static func filter(_ items: [JumpPaletteItem], query: String) -> [JumpPaletteItem] {
+    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !needle.isEmpty else { return items }
+    return items.filter { matches($0, query: needle) }
+  }
+
+  public static func matches(_ item: JumpPaletteItem, query: String) -> Bool {
+    let fields = [item.title, item.subtitle].compactMap { $0 }
+    return fields.contains { $0.localizedStandardContains(query) }
+  }
+
+  private static func loaded(_ tiles: [JumpPaletteSourceTile]) -> [JumpPaletteItem] {
+    tiles
+      .sorted(by: Self.loadedOrder)
+      .map { tile in
+        JumpPaletteItem(
+          id: "tile:\(tile.id.rawValue.uuidString)",
+          section: .loadedTile,
+          title: tile.displayTitle,
+          subtitle: tile.subtitle,
+          systemImage: tile.kind.systemImage,
+          status: tile.status,
+          shortcutDigit: tile.shortcutDigit,
+          destination: .tile(tile.id)
+        )
+      }
+  }
+
+  private static func elsewhere(_ tiles: [JumpPaletteSourceTile]) -> [JumpPaletteItem] {
+    tiles
+      .sorted(by: Self.waitingOrder)
+      .map { tile in
+        let title: String
+        if let roomName = tile.roomName, !roomName.isEmpty {
+          title = "\(tile.displayTitle) — \(roomName)"
+        } else {
+          title = tile.displayTitle
+        }
+        return JumpPaletteItem(
+          id: "waiting:\(tile.id.rawValue.uuidString)",
+          section: .waitingElsewhere,
+          title: title,
+          subtitle: tile.subtitle,
+          systemImage: tile.kind.systemImage,
+          status: tile.status,
+          shortcutDigit: tile.shortcutDigit,
+          destination: .elsewhere(
+            roomID: tile.roomID ?? UUID(),
+            tileID: tile.id
+          )
+        )
+      }
+  }
+
+  private static func roomItems(_ rooms: [JumpPaletteSourceRoom]) -> [JumpPaletteItem] {
+    rooms.map { room in
+      let name = room.name.isEmpty ? "Room" : room.name
+      return JumpPaletteItem(
+        id: "room:\(room.id.uuidString)",
+        section: .room,
+        title: name,
+        subtitle: "room",
+        systemImage: room.isLobby ? "house.fill" : "square.grid.2x2",
+        destination: .room(room.id)
+      )
+    }
+  }
+
+  private static func actions() -> [JumpPaletteItem] {
+    JumpPaletteActionID.allCases.map { action in
+      JumpPaletteItem(
+        id: "action:\(action.rawValue)",
+        section: .action,
+        title: action.title,
+        subtitle: "recipe",
+        systemImage: action.systemImage,
+        destination: .action(action)
+      )
+    }
+  }
+
+  private static func loadedOrder(_ lhs: JumpPaletteSourceTile, _ rhs: JumpPaletteSourceTile) -> Bool {
+    switch (lhs.waitingAt, rhs.waitingAt) {
+    case let (left?, right?):
+      if left != right { return left < right }
+    case (_?, nil):
+      return true
+    case (nil, _?):
+      return false
+    case (nil, nil):
+      break
+    }
+    return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
+  }
+
+  private static func waitingOrder(_ lhs: JumpPaletteSourceTile, _ rhs: JumpPaletteSourceTile) -> Bool {
+    let left = lhs.waitingAt ?? .distantPast
+    let right = rhs.waitingAt ?? .distantPast
+    if left != right { return left < right }
+    return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
+  }
+}

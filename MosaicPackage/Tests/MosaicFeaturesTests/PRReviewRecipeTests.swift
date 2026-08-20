@@ -99,7 +99,7 @@ struct PRReviewRecipePlanTests {
 @MainActor
 struct PRReviewWorkflowTests {
   private func makeStore() async throws -> StoreOf<AppFeature> {
-    let snapshot = try await RoomStore.loadOrCreateActiveRoom()
+    let snapshot = try await RoomStore.seedDemoRoom()
     return Store(
       initialState: AppFeature.State(
         phase: .ready,

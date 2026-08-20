@@ -19,7 +19,8 @@ import Testing
 )
 @MainActor
 struct NewItemSheetTests {
-  private func readyStore() async -> TestStoreOf<AppFeature> {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
@@ -68,8 +69,8 @@ struct NewItemSheetTests {
   }
 
   @Test
-  func tappingNewOpensTheSheetAtTheGivenPoint() async {
-    let store = await readyStore()
+  func tappingNewOpensTheSheetAtTheGivenPoint() async throws {
+    let store = try await readyStore()
     let at = CanvasPoint(x: 40, y: -12)
     await store.send(.newItemTapped(at: at)) {
       $0.newItemSheet = NewItemSheetTarget(placement: at)
@@ -77,8 +78,8 @@ struct NewItemSheetTests {
   }
 
   @Test
-  func cancellingCreatesNothing() async {
-    let store = await readyStore()
+  func cancellingCreatesNothing() async throws {
+    let store = try await readyStore()
     let before = store.state.canvas.nodes.count
     await store.send(.newItemTapped(at: CanvasPoint(x: 0, y: 0)))
     await store.send(.newItemSheetCancelled) {
@@ -89,7 +90,7 @@ struct NewItemSheetTests {
 
   @Test
   func anotherSheetBlocksNew() async throws {
-    let store = await readyStore()
+    let store = try await readyStore()
     let roomID = try #require(store.state.roomID)
     await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
     await store.send(.newItemTapped(at: CanvasPoint(x: 8, y: 8)))

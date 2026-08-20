@@ -8,9 +8,12 @@ public enum TextTileMetrics: Sendable {
   public static let horizontalPadding: Double = 12
   public static let verticalPadding: Double = 8
   public static let lineHeight: Double = 22
+  public static let lineHeightMultiple: Double = 1.5
   public static let averageCharacterWidth: Double = 9
-  public static let defaultSize = CanvasSize(width: 180, height: 38)
   public static let minimumSize = CanvasSize(width: 64, height: 32)
+  public static var defaultSize: CanvasSize {
+    CanvasSize(width: 180, height: fittedSize(for: "", width: 180).height)
+  }
 
   public static func fittedSize(for content: String, width: Double) -> CanvasSize {
     let width = max(minimumSize.width, width)
@@ -23,9 +26,8 @@ public enum TextTileMetrics: Sendable {
     let textWidth = max(1, width - horizontalPadding * 2)
     #if canImport(AppKit)
     let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
-    // The unfocused tile is a wrapping label, not the editor. TextKit on the
-    // live NSTextView can come in a few points short of that label, which
-    // clips the last line (especially with emoji) the moment focus leaves.
+    // Editor and unfocused label share lineHeightMultiple. Measure both so
+    // leaving focus cannot clip the last line.
     let editor = textKitHeight(display, font: font, width: textWidth)
     let field: Double
     if Thread.isMainThread {
@@ -54,7 +56,20 @@ public enum TextTileMetrics: Sendable {
     label.font = font
     label.maximumNumberOfLines = 0
     label.preferredMaxLayoutWidth = width
+    label.attributedStringValue = NSAttributedString(
+      string: display,
+      attributes: [
+        .font: font,
+        .paragraphStyle: paragraphStyle(),
+      ]
+    )
     return ceil(label.intrinsicContentSize.height)
+  }
+
+  private static func paragraphStyle() -> NSParagraphStyle {
+    let style = NSMutableParagraphStyle()
+    style.lineHeightMultiple = lineHeightMultiple
+    return style
   }
 
   private static func textKitHeight(_ display: String, font: NSFont, width: Double) -> Double {
@@ -63,6 +78,7 @@ public enum TextTileMetrics: Sendable {
       attributes: [
         .font: font,
         .foregroundColor: NSColor.textColor,
+        .paragraphStyle: paragraphStyle(),
       ]
     )
     let manager = NSLayoutManager()

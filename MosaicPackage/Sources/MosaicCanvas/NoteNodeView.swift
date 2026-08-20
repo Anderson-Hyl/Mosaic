@@ -26,6 +26,9 @@ final class NoteNodeView: NSView {
   private var isMaximized = false
   /// Last body from the model — used when the live text view is not mounted.
   private var storedBody = ""
+  private var paintedTheme: MosaicTheme?
+  private var paintedTier: NodeRenderTier?
+  private var paintedSelected: Bool?
 
   private let titleLabel = NSTextField(labelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
@@ -236,7 +239,7 @@ final class NoteNodeView: NSView {
       }
     }
 
-    applyColors()
+    applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
   }
 
@@ -354,6 +357,16 @@ final class NoteNodeView: NSView {
     onCopied?()
   }
 
+  private func applyColorsIfNeeded() {
+    guard paintedTheme != theme || paintedTier != tier || paintedSelected != isSelected else {
+      return
+    }
+    paintedTheme = theme
+    paintedTier = tier
+    paintedSelected = isSelected
+    applyColors()
+  }
+
   private func applyColors() {
     withEffectiveAppearance {
       TileSelectionChrome.apply(
@@ -396,6 +409,8 @@ final class NoteTextView: NSTextView {
 
   override func didChangeText() {
     super.didChangeText()
+    // IME composition is not committed content.
+    guard !hasMarkedText() else { return }
     onTextChange?(string)
   }
 
