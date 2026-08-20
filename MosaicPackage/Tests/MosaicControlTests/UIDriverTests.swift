@@ -241,6 +241,118 @@ struct UIDriverTests {
     #expect(!error.contains("unknown command"))
   }
 
+  private func runCommand(_ json: String) -> [String: Any] {
+    let reply = ControlCommand.run(Data(json.utf8))
+    return (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+  }
+
+  /// The tour script reads this list to refuse a stale Debug install, so a
+  /// binary that predates the chord surfaces must be distinguishable.
+  @Test func pingListsTheChordDriverCommands() {
+    let object = runCommand(#"{"command":"ping"}"#)
+    let commands = Set(object["commands"] as? [String] ?? [])
+    for name in ["overview.peek", "overview.toggle", "focus.bounce"] {
+      #expect(commands.contains(name), "ping omitted \(name)")
+    }
+  }
+
+  @Test func overviewPeekRunsTheInstalledDriverWithTheHoldSeconds() {
+    var held: Double?
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { seconds in
+        held = seconds
+        return true
+      },
+      overviewToggle: { true },
+      focusBounce: { true }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let object = runCommand(#"{"command":"overview.peek","arguments":{"seconds":1.5}}"#)
+    #expect(object["ok"] as? Bool == true)
+    #expect(held == 1.5)
+  }
+
+  /// A script typo must not park the main thread: the hold is clamped.
+  @Test func overviewPeekClampsAnAbsurdHold() {
+    var held: Double?
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { seconds in
+        held = seconds
+        return true
+      },
+      overviewToggle: { true },
+      focusBounce: { true }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let object = runCommand(#"{"command":"overview.peek","arguments":{"seconds":3600}}"#)
+    #expect(object["ok"] as? Bool == true)
+    #expect(held == 10)
+  }
+
+  @Test func overviewToggleReportsTheResultingState() {
+    var open = true
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { _ in true },
+      overviewToggle: {
+        open.toggle()
+        return open
+      },
+      focusBounce: { true }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let first = runCommand(#"{"command":"overview.toggle"}"#)
+    #expect(first["ok"] as? Bool == true)
+    #expect(first["open"] as? Bool == false)
+    let second = runCommand(#"{"command":"overview.toggle"}"#)
+    #expect(second["open"] as? Bool == true)
+  }
+
+  /// The driver saying "cannot" is a fact the script must see — not a crash,
+  /// and not a silent success.
+  @Test func chordCommandsReportWhenTheGestureIsUnavailable() {
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { _ in false },
+      overviewToggle: { nil },
+      focusBounce: { false }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    for command in ["overview.peek", "overview.toggle", "focus.bounce"] {
+      let object = runCommand(#"{"command":"\#(command)"}"#)
+      #expect(object["ok"] as? Bool == false, "\(command) claimed ok")
+      let error = object["error"] as? String ?? ""
+      #expect(error.contains("unavailable"), "\(command) error was: \(error)")
+    }
+  }
+
+  /// A binary without the driver installed refuses the command by name —
+  /// distinct from an unknown command, so the script's error is actionable.
+  @Test func chordCommandsRefuseWhenNoDriverIsInstalled() {
+    ControlCommand.chordDriver = nil
+    for command in ["overview.peek", "overview.toggle", "focus.bounce"] {
+      let object = runCommand(#"{"command":"\#(command)"}"#)
+      #expect(object["ok"] as? Bool == false)
+      let error = object["error"] as? String ?? ""
+      #expect(error.contains("not installed"), "\(command) error was: \(error)")
+      #expect(!error.contains("unknown command"))
+    }
+  }
+
+  @Test func focusBounceRunsTheInstalledDriver() {
+    var bounced = false
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { _ in true },
+      overviewToggle: { true },
+      focusBounce: {
+        bounced = true
+        return true
+      }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let object = runCommand(#"{"command":"focus.bounce"}"#)
+    #expect(object["ok"] as? Bool == true)
+    #expect(bounced)
+  }
+
   @Test func clickingTheRoomPillFiresRoomSettings() throws {
     let (window, workspace) = makeHost()
     defer { tearDownHost(window) }

@@ -15,6 +15,19 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     NSApp.activate()
     #if DEBUG
       synthesizeRightClickIfRequested()
+      // The chord surfaces need a direct line to the root controller: they
+      // live on an NSEvent local monitor a synthesized key cannot reach.
+      ControlCommand.chordDriver = ControlCommand.ChordDriver(
+        overviewPeek: { [weak windowController] seconds in
+          windowController?.rootController?.driverOverviewPeek(seconds: seconds) ?? false
+        },
+        overviewToggle: { [weak windowController] in
+          windowController?.rootController?.driverOverviewToggle()
+        },
+        focusBounce: { [weak windowController] in
+          windowController?.rootController?.driverFocusBounce() ?? false
+        }
+      )
       let control = ControlServer()
       control.start()
       self.control = control

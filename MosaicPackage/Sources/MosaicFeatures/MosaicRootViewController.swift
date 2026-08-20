@@ -1917,6 +1917,55 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.overview(.pick(id)))
   }
 
+  #if DEBUG
+    // MARK: - Control-socket chord drivers
+    //
+    // ⌥O and ⌥Tab live on the NSEvent local monitor, which `window.sendEvent`
+    // never reaches — the tour cannot press them. These run the same handlers
+    // the chords call, gates included, and block until the camera has landed
+    // so the socket reply means the gesture is on screen.
+
+    /// ⌥O hold-peek: enter the overview, hold, restore the origin viewport.
+    /// False when the overview is unavailable or already open.
+    public func driverOverviewPeek(seconds: Double) -> Bool {
+      guard canToggleOverview, store.overview == nil else { return false }
+      beginOverviewFromKeyboard()
+      guard store.overview != nil else { return false }
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + max(0, seconds))
+      )
+      // The release after a real hold — past the tap threshold, so restore.
+      overviewPeeking = false
+      exitOverviewRestoring()
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return true
+    }
+
+    /// ⌥O tap: lock the overview open, or restore out of it. Nil when the
+    /// overview is unavailable; otherwise whether it is open afterwards.
+    public func driverOverviewToggle() -> Bool? {
+      guard canToggleOverview else { return nil }
+      mosaicToggleOverview(nil)
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return store.overview != nil
+    }
+
+    /// ⌥Tab tap: swap the top two of the focus MRU and glide to the result.
+    /// False when there are not two tiles to swap between.
+    public func driverFocusBounce() -> Bool {
+      guard canSwitchFocus else { return false }
+      performFocusBounce()
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return true
+    }
+  #endif
+
   private func installFocusSwitchHUD() {
     focusSwitchHUD.translatesAutoresizingMaskIntoConstraints = false
     if focusSwitchHUD.superview !== view {

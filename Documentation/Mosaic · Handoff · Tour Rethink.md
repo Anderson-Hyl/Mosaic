@@ -49,6 +49,15 @@
 
 验收:`UIDriverTests` 各加用例;`ping` 的 commands 列表带新命令(脚本靠它拒绝旧二进制)。walk/HUD(按住 Option 连按 Tab)**不做**——主线用不到,裁剪原则同样约束驱动面。
 
+> **T0 已落地(2026-08-21,branch `tour-rethink`)。** hook 通道 = `ControlCommand.ChordDriver`
+> (`MosaicControl/ControlCommand.swift`):三个闭包由 app 在启动时装配
+> (`Mosaic/MosaicApplicationDelegate.swift`,与 ControlServer 同一 `#if DEBUG` 块),
+> 调 root VC 的 `driverOverviewPeek(seconds:)` / `driverOverviewToggle()` /
+> `driverFocusBounce()`(`MosaicRootViewController.swift`,`#if DEBUG`)——它们复用
+> 快捷键同一条 handler 路径与 gate(`canToggleOverview` / `canSwitchFocus`),并阻塞到
+> 相机落定才回包。peek 的 hold 钳制在 0–10s;driver 未装配回 "not installed"、gate
+> 不满足回 "unavailable",都区别于 unknown command。`UIDriverTests` 增 7 例,MCP 面未动。
+
 ### T1 · tour 脚本改版(Python,`Scripts/tour`)
 
 - 新运行表落地为 `--story three-strands`(默认);rain-check 保留为 `--story rain-check`。**可直接共用的是机器层**:Director / Camera / ownership(`claim_tour_room` 等)/ TourSound。`record_take` 与 `finish_story` 是 rain-check 剧情硬编码(固定分镜、写死的 verdict 文案与 tile 引用)——先抽出 story 框架(每个 story 一个运行表函数,verdict 文案参数化),两个故事再各自落位。
