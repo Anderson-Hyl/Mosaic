@@ -2,7 +2,8 @@
 
 > **Session 2026-08-20.** Attention layer on `attention`:
 > P0–P3 and L0–L2 as before. **L3** is Delete Room + `mosaic_delete_room`
-> (C8). No archive. Companion remains design-only.
+> (C8). No archive. **Companion is parked** — do not implement; rethink
+> the shape before any iOS target.
 
 **Branch:** `attention`
 
@@ -136,9 +137,14 @@ swift test --package-path MosaicPackage --filter 'splittingTiles|unsplittingMove
 
 ## Next (do not start unless asked)
 
-| Phase | What |
-| --- | --- |
-| **Companion** | iPhone / iPad second screen. Design is in `Mosaic · Companion.md` (phase 0). Do not start A–D unless asked. |
+Nothing queued. Attention P0–P3 and lobby L0–L3 have landed.
+
+**Companion is parked** (2026-08-20). Vendor remotes already continue an
+agent session from the phone (Claude Remote Control, Codex in ChatGPT).
+The draft mixed that job with a Mosaic attention pager. Do not start
+phases A–E, do not add an iOS target, do not tail transcripts. If it
+returns, redesign first — likely a waiting inbox + Show on Mac, not a
+thread client. Snapshot: `Mosaic · Companion.md`.
 
 Open questions still open: measured BEL coverage for claude / codex / grok (Q2). Q1 keys, Q3 pill aggregation, Q4 swipe, and Q5 lobby rename are **settled**.
 
@@ -167,3 +173,4 @@ Open questions still open: measured BEL coverage for claude / codex / grok (Q2).
 - Give agents a graduate tool. They already have `mosaic_create_room` / `mosaic_move_tile`.
 - Steal three-finger swipe for overview. ⌥O peeks and locks; View ▸ Overview toggles.
 - Archive rooms. Delete is permanent. The lobby is the continuity.
+- Start Companion. It is parked until the product shape is redesigned.

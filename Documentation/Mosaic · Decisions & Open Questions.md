@@ -64,6 +64,9 @@
 - [x] Window stream 进入产品：作为**监视 tile**（只看 + Focus source）。点击穿透留在
       demo 里，理由见 Window Stream Investigation。
 - [x] 注意力层键位：⌥Tab MRU、⌥O 总览（点按锁定 / 按住 peek）、⌘K 跳转、⌥H 门厅、⌥` 下一个 waiting。⌘0 仍是 Fit。
+- [x] Companion 暂缓（2026-08-20）。厂商已有 agent remote；当前稿把「继续会话」和
+      「注意力 pager」焊在一起。重想形态之前不要开工。快照见
+      `Mosaic · Companion.md`。
 - [ ] `WindowStreamPolicy` 的帧率档位和并发上限该定在多少（现在是 6 / 30 fps、上限 4，
       凭直觉不是实测）
 

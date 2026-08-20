@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Companion · Target state</title>
+<style>
+  :root {
+    --slate50: #F2F5FA;
+    --slate100: #E1E6ED;
+    --slate200: #C5CCD6;
+    --slate300: #A2ABB8;
+    --slate400: #818B99;
+    --slate500: #626C7A;
+    --slate600: #4A5361;
+    --slate700: #38404D;
+    --slate800: #29303A;
+    --slate900: #1E242B;
+    --slate950: #15191F;
+    --sheet: #292B2F;
+    --accent: #4492F2;
+    --accent500: #2D74CC;
+    --waiting: #F5B441;
+    --succeeded: #4FB477;
+    --failed: #F26D6A;
+    --quiet: #626C7A;
+    --r-nested: 4px;
+    --r-small: 6px;
+    --r-med: 10px;
+    --r-large: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--slate950); color: var(--slate50);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  body { min-height: 100vh; }
+  button { font: inherit; color: inherit; background: none; border: 0; }
+
+  /* ── Gallery ── */
+  .page { padding: 48px 56px 80px; max-width: 1480px; margin: 0 auto; }
+  .kicker { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--slate400); }
+  h1 { font-size: 28px; font-weight: 650; letter-spacing: -0.03em; margin: 8px 0 6px; }
+  .lede { font-size: 16px; color: var(--slate300); max-width: 52ch; line-height: 1.45; }
+  .meta { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font-size: 11px; font-weight: 600; color: var(--slate200); background: var(--slate800);
+    border: 1px solid var(--slate700); border-radius: 999px; padding: 5px 10px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 28px; font-size: 12px; color: var(--slate300); }
+  .legend span { display: flex; align-items: center; gap: 7px; }
+  .section { margin-top: 56px; }
+  .section h2 { font-size: 16px; font-weight: 650; margin-bottom: 6px; }
+  .section p { font-size: 13px; color: var(--slate400); margin-bottom: 22px; max-width: 72ch; line-height: 1.5; }
+  .row { display: flex; gap: 36px; align-items: flex-start; flex-wrap: wrap; }
+  .caption { margin-top: 14px; font-size: 12px; color: var(--slate400); width: 390px; line-height: 1.45; }
+  .caption strong { color: var(--slate200); font-weight: 600; }
+  .caption.wide { width: auto; max-width: 720px; }
+
+  /* ── Status dots ── */
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: var(--quiet); }
+  .dot.running { background: var(--accent); box-shadow: 0 0 0 3px rgba(68,146,242,0.22); }
+  .dot.waiting { background: var(--waiting); box-shadow: 0 0 0 3px rgba(245,180,65,0.28); }
+  .dot.succeeded { background: var(--succeeded); }
+  .dot.failed { background: var(--failed); }
+  .dot.quiet { background: var(--quiet); }
+
+  /* ── Phone ── */
+  .phone { width: 390px; height: 844px; background: #0a0c0f; border-radius: 54px;
+    padding: 11px; border: 2px solid #2c333c; box-shadow: 0 28px 60px rgba(0,0,0,0.45), inset 0 0 0 1px #11151a;
+    flex-shrink: 0; }
+  .screen { height: 100%; background: var(--slate950); border-radius: 44px; overflow: hidden;
+    position: relative; display: flex; flex-direction: column; }
+  .island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 118px; height: 34px;
+    background: #000; border-radius: 18px; z-index: 5; }
+  .sb { height: 54px; padding: 14px 22px 0; display: flex; justify-content: space-between; align-items: center;
+    font-size: 15px; font-weight: 600; position: relative; z-index: 4; }
+  .sb .icons { display: flex; gap: 5px; align-items: center; color: var(--slate50); }
+  .home { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 128px; height: 5px;
+    background: rgba(242,245,250,0.28); border-radius: 3px; z-index: 6; }
+
+  .nav { padding: 4px 16px 10px; display: flex; align-items: flex-end; justify-content: space-between; min-height: 44px; }
+  .nav .back { font-size: 17px; color: var(--accent); display: flex; align-items: center; gap: 2px; }
+  .nav .title { font-size: 17px; font-weight: 600; }
+  .nav .tool { font-size: 17px; color: var(--accent); font-weight: 500; }
+  .large { padding: 2px 20px 12px; }
+  .large h3 { font-size: 34px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.05; }
+  .sub { font-size: 13px; color: var(--slate400); margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+
+  .scroll { flex: 1; overflow: hidden; padding: 0 16px 28px; }
+  .group-label { font-size: 13px; font-weight: 600; color: var(--slate400); padding: 16px 4px 7px;
+    text-transform: uppercase; letter-spacing: 0.04em; }
+  .group { background: var(--slate900); border-radius: var(--r-med); overflow: hidden;
+    border: 1px solid rgba(56,64,77,0.7); }
+  .cell { display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 52px;
+    border-bottom: 1px solid rgba(56,64,77,0.55); }
+  .cell:last-child { border-bottom: 0; }
+  .cell.hit { background: rgba(245,180,65,0.08); }
+  .cell .grow { flex: 1; min-width: 0; }
+  .cell .name { font-size: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell .note { font-size: 13px; color: var(--slate400); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell .note.amber { color: var(--waiting); }
+  .chev { color: var(--slate600); font-size: 16px; }
+  .count { font-size: 13px; font-weight: 650; color: var(--slate950); background: var(--waiting);
+    min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; display: flex; align-items: center; justify-content: center; }
+  .kind { font-size: 11px; font-weight: 600; color: var(--slate400); background: rgba(226,230,237,0.08);
+    border-radius: 9px; padding: 2px 7px; }
+
+  /* ── Thread ── */
+  .status-head { margin: 0 16px 8px; padding: 10px 12px; background: var(--slate900);
+    border: 1px solid rgba(245,180,65,0.35); border-radius: var(--r-med); }
+  .status-head .line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .status-head .line strong { font-weight: 600; }
+  .status-head .tool { margin-top: 6px; font-size: 13px; color: var(--slate300);
+    font-family: ui-monospace, Menlo, monospace; }
+  .thread { flex: 1; overflow: hidden; padding: 8px 16px 8px; display: flex; flex-direction: column; gap: 14px; }
+  .msg .who { font-size: 11px; font-weight: 600; color: var(--slate400); margin-bottom: 5px; }
+  .msg.you .who { text-align: right; }
+  .bubble { font-size: 16px; line-height: 1.38; }
+  .msg.you .bubble { margin-left: 48px; background: var(--slate800); border-radius: 16px 16px 4px 16px; padding: 10px 12px; }
+  .msg.bot .bubble { color: var(--slate50); }
+  .disc { background: var(--slate900); border: 1px solid var(--slate700); border-radius: var(--r-small);
+    padding: 8px 10px; font-size: 13px; color: var(--slate300); display: flex; align-items: center; gap: 8px; }
+  .disc code { font-family: ui-monospace, Menlo, monospace; color: var(--slate200); font-size: 12px; }
+  .composer { padding: 6px 12px 26px; }
+  .keys { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .key { min-width: 32px; height: 32px; padding: 0 10px; border-radius: var(--r-small);
+    background: var(--slate800); border: 1px solid var(--slate700); font-size: 13px; font-weight: 600;
+    color: var(--slate100); display: flex; align-items: center; justify-content: center; }
+  .key.primary { background: rgba(245,180,65,0.16); border-color: rgba(245,180,65,0.45); color: var(--waiting); }
+  .input { display: flex; gap: 8px; align-items: center; }
+  .field { flex: 1; height: 40px; border-radius: 20px; background: var(--slate900); border: 1px solid var(--slate700);
+    padding: 0 16px; font-size: 16px; color: var(--slate400); display: flex; align-items: center; }
+  .send { width: 32px; height: 32px; border-radius: 16px; background: var(--accent500); display: flex;
+    align-items: center; justify-content: center; color: white; font-size: 15px; }
+
+  /* ── Pairing phone ── */
+  .pair-hero { padding: 12px 24px 8px; text-align: center; }
+  .pair-hero h3 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  .pair-hero p { font-size: 13px; color: var(--slate400); margin-top: 6px; line-height: 1.4; }
+  .code { font-size: 28px; font-weight: 650; letter-spacing: 0.18em; font-variant-numeric: tabular-nums;
+    text-align: center; padding: 18px 0 6px; }
+  .code-row { display: flex; gap: 7px; justify-content: center; padding: 12px 8px 14px; }
+  .digit { width: 42px; height: 48px; border-radius: var(--r-med); background: var(--slate950);
+    border: 1px solid var(--slate700); display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .manual { margin-top: 12px; }
+  .composer { margin-top: auto; }
+  .field-label { font-size: 13px; color: var(--slate400); padding: 0 4px 6px; }
+  .textfield { height: 44px; border-radius: var(--r-med); background: var(--slate900); border: 1px solid var(--slate700);
+    padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: var(--slate300); }
+  .cta { margin-top: 16px; height: 50px; border-radius: var(--r-med); background: var(--accent500);
+    display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; }
+
+  /* ── Banner ── */
+  .banner { margin: 8px 16px 0; padding: 9px 12px; border-radius: var(--r-small);
+    background: rgba(226,230,237,0.08); border: 1px solid var(--slate700);
+    font-size: 13px; color: var(--slate200); display: flex; align-items: center; gap: 8px; }
+  .empty { padding: 48px 24px; text-align: center; color: var(--slate400); font-size: 16px; }
+
+  /* ── iPad ── */
+  .ipad { width: 1080px; height: 760px; background: #0a0c0f; border-radius: 28px; padding: 12px;
+    border: 2px solid #2c333c; box-shadow: 0 28px 60px rgba(0,0,0,0.45); flex-shrink: 0; }
+  .ipad .screen { border-radius: 18px; flex-direction: row; }
+  .split { width: 320px; border-right: 1px solid var(--slate700); display: flex; flex-direction: column; background: #181e25; }
+  .detail { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .ipad .sb { height: 42px; padding: 10px 20px 0; }
+  .ipad .island { display: none; }
+  .ipad .home { width: 0; height: 0; }
+
+  /* ── Mac ── */
+  .mac { width: 980px; height: 640px; background: #1a1f26; border-radius: 12px; overflow: hidden;
+    border: 1px solid #2c333c; box-shadow: 0 28px 60px rgba(0,0,0,0.45); position: relative; flex-shrink: 0; }
+  .traffic { display: flex; gap: 6px; margin-right: 10px; }
+  .traffic i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+  .traffic .c { background: #FF5F57; }
+  .traffic .m { background: #FEBC2E; }
+  .traffic .g { background: #28C840; }
+  .menubar { height: 28px; background: rgba(30,36,43,0.92); display: flex; align-items: center; gap: 16px;
+    padding: 0 14px; font-size: 13px; color: var(--slate200); border-bottom: 1px solid #2c333c; }
+  .menubar b { font-weight: 700; }
+  .menu-open { position: absolute; top: 28px; left: 88px; width: 240px; background: var(--slate800);
+    border: 1px solid var(--slate700); border-radius: var(--r-large); padding: 6px; box-shadow: 0 14px 28px rgba(0,0,0,0.35); z-index: 4;
+    font-size: 13px; }
+  .mi { padding: 6px 10px; border-radius: var(--r-nested); display: flex; justify-content: space-between; color: var(--slate100); }
+  .mi.on { background: rgba(68,146,242,0.12); }
+  .mi .check { color: var(--accent); }
+  .mi.sep { height: 1px; padding: 0; margin: 5px 8px; background: var(--slate700); }
+  .canvas { position: absolute; inset: 28px 0 0; background-image: radial-gradient(rgba(56,64,77,0.5) 1px, transparent 1px);
+    background-size: 26px 26px; }
+  .dim { position: absolute; inset: 28px 0 0; background: rgba(21,25,31,0.55); }
+  .sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -46%); width: 440px;
+    background: var(--sheet); border: 1px solid var(--slate700); border-radius: var(--r-large);
+    box-shadow: 0 40px 80px rgba(0,0,0,0.5); padding: 22px 24px 20px; }
+  .sheet .icon { width: 36px; height: 36px; border-radius: 10px; background: rgba(68,146,242,0.16);
+    color: var(--accent); display: flex; align-items: center; justify-content: center; margin-bottom: 12px; }
+  .sheet h3 { font-size: 16px; font-weight: 650; }
+  .sheet .sub { font-size: 12px; }
+  .sheet .code { letter-spacing: 0.22em; padding: 10px 0 2px; }
+  .host { font-size: 13px; font-family: ui-monospace, Menlo, monospace; color: var(--slate200);
+    background: var(--slate900); border-radius: var(--r-small); padding: 8px 10px; margin-top: 10px; }
+  .sheet .hint { font-size: 11px; color: var(--slate400); margin-top: 10px; }
+  .sheet .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .btn { height: 28px; padding: 0 12px; border-radius: var(--r-small); font-size: 12px; font-weight: 600; }
+  .btn.sec { background: rgba(226,230,237,0.08); color: var(--slate100); }
+  .btn.pri { background: var(--accent500); color: white; }
+
+  /* ── Isolated screenshot bodies ── */
+  body.shot { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 36px; }
+  body.shot .page { display: none; }
+  body.gallery .shot-only { display: none; }
+  .poster { display: none; }
+  body.overview { padding: 0; }
+  body.overview .page { display: none; }
+  body.overview .poster { display: flex; width: 2400px; height: 1350px; padding: 56px 64px 48px;
+    flex-direction: column; }
+  .poster-top { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 36px; }
+  .poster-devices { display: flex; gap: 48px; align-items: flex-start; justify-content: center; flex: 1; }
+  .poster-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 28px;
+    font-size: 13px; color: var(--slate400); }
+</style>
+</head>
+<body class="gallery">
+<script>
+  (function () {
+    var s = new URLSearchParams(location.search).get('s') || 'gallery';
+    document.body.className = s;
+    if (s !== 'gallery' && s !== 'overview') document.body.classList.add('shot');
+  })();
+</script>
+
+<div class="page">
+  <div class="kicker">Mosaic · Companion</div>
+  <h1>The attention layer’s second screen</h1>
+  <p class="lede">House → Room → Tile as lists. Claude tiles become a message thread. iPhone glances and approves; iPad watches; Mac does the work. Status is live; the Mac going away means offline, not a cached “waiting”.</p>
+  <div class="meta">
+    <span class="chip">Native SwiftUI · iPhone + iPad</span>
+    <span class="chip">LAN · Bonjour + 6-digit pair</span>
+    <span class="chip">v1 thread: Claude only</span>
+    <span class="chip">Not a second canvas</span>
+  </div>
+  <div class="legend">
+    <span><i class="dot quiet"></i> quiet</span>
+    <span><i class="dot running"></i> running</span>
+    <span><i class="dot waiting"></i> waiting</span>
+    <span><i class="dot succeeded"></i> succeeded</span>
+    <span><i class="dot failed"></i> failed</span>
+  </div>
+
+  <div class="section">
+    <h2>Daily path · iPhone</h2>
+    <p>Waiting inbox is global. Room rows carry a waiting count. Opening a Claude tile is a thread — not a terminal. Show on Mac is the only camera move.</p>
+    <div class="row">
+      <div>
+        <div class="phone" data-clone="house"></div>
+        <p class="caption"><strong>House.</strong> Cross-room waiting inbox, then rooms. BEL lands a badge here within a second.</p>
+      </div>
+      <div>
+        <div class="phone" data-clone="room"></div>
+        <p class="caption"><strong>Room · Studio.</strong> Tiles as status rows, waiting first. Non-agent tiles have no thread.</p>
+      </div>
+      <div>
+        <div class="phone" data-clone="thread"></div>
+        <p class="caption"><strong>Tile thread.</strong> Status head is the blind-approve context. y / n / ⏎ hit the PTY. Typing a prompt is the same as typing on Mac.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>iPad watches</h2>
+    <p>Same app, split view. House stays on the left; the thread is the reading surface. Not a canvas editor.</p>
+    <div class="row">
+      <div>
+        <div class="ipad" data-clone="ipad"></div>
+        <p class="caption wide"><strong>NavigationSplitView.</strong> Inbox + rooms on the sidebar. Claude thread on the right, with Show on Mac in the toolbar.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Pairing · Mac default off</h2>
+    <p>File ▸ iPhone &amp; iPad Remote is off until you turn it on. Pair New Device… shows a 2-minute, 3-attempt code and the actual host:port. After pairing, the phone keeps a Keychain token and speaks companion_hello.</p>
+    <div class="row">
+      <div>
+        <div class="mac" data-clone="mac"></div>
+        <p class="caption wide"><strong>Mac.</strong> Sheet is Mosaic chrome (sheet plate, radius 14, 16 / 12 / 11 type). The canvas behind it is unchanged.</p>
+      </div>
+      <div>
+        <div class="phone" data-clone="pair"></div>
+        <p class="caption"><strong>PairingView.</strong> Bonjour list, enter the Mac’s 6-digit code, and a manual host:port — Tailscale will need the last one.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Edges</h2>
+    <p>A terminal that is only waiting still gets keys and Show on Mac, but no transcript. When the Mac quits, companion goes quiet and forgets — never a stale waiting badge.</p>
+    <div class="row">
+      <div>
+        <div class="phone" data-clone="status"></div>
+        <p class="caption"><strong>Status-only tile.</strong> v1 threads exist only for Claude. Build is a process tile: status, note, keys, jump.</p>
+      </div>
+      <div>
+        <div class="phone" data-clone="offline"></div>
+        <p class="caption"><strong>Mac offline.</strong> Banner, empty house. Reconnect on foreground; going_down clears state.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Isolated screenshot mounts -->
+<div class="shot-only" id="mount"></div>
+
+<div class="poster">
+  <div class="poster-top">
+    <div>
+      <div class="kicker">Mosaic · Companion</div>
+      <h1>Attention, on a second screen</h1>
+      <p class="lede">Lists, not a canvas. Waiting inbox, status rows, Claude thread. Live only.</p>
+    </div>
+    <div class="legend" style="margin:0">
+      <span><i class="dot quiet"></i> quiet</span>
+      <span><i class="dot running"></i> running</span>
+      <span><i class="dot waiting"></i> waiting</span>
+      <span><i class="dot succeeded"></i> succeeded</span>
+      <span><i class="dot failed"></i> failed</span>
+    </div>
+  </div>
+  <div class="poster-devices">
+    <div>
+      <div class="phone" data-clone="house"></div>
+    </div>
+    <div>
+      <div class="phone" data-clone="thread"></div>
+    </div>
+    <div>
+      <div class="ipad" data-clone="ipad" style="transform:scale(0.86); transform-origin: top left; width:1080px; margin-right:-150px"></div>
+    </div>
+  </div>
+  <div class="poster-foot">
+    <div>House → Room → Tile&ensp;·&ensp;iPhone glances · iPad watches · Mac works</div>
+    <div>Show on Mac is the only camera move&ensp;·&ensp;status is never persisted</div>
+  </div>
+</div>
+
+<template id="tpl-sb">
+  <div class="island"></div>
+  <div class="sb">
+    <span>9:41</span>
+    <span class="icons">
+      <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="6" width="3" height="6" rx="0.5"/><rect x="4.5" y="4" width="3" height="8" rx="0.5"/><rect x="9" y="2" width="3" height="10" rx="0.5"/><rect x="13.5" y="0" width="3" height="12" rx="0.5"/></svg>
+      <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M1 8.2A7.2 7.2 0 0 1 15 8.2l-1.3-1.1a5.4 5.4 0 0 0-11.4 0z"/><path d="M4.2 9.7A3.6 3.6 0 0 1 11.8 9.7L10.5 8.6a1.9 1.9 0 0 0-5 0z"/><circle cx="8" cy="11" r="1"/></svg>
+      <svg width="25" height="12" viewBox="0 0 25 12"><rect x="0.5" y="1" width="21" height="10" rx="2.2" stroke="currentColor" fill="none" stroke-width="1.2"/><rect x="2.2" y="2.7" width="16" height="6.6" rx="1.2" fill="currentColor"/><rect x="22.2" y="4" width="1.6" height="4" rx="0.6" fill="currentColor"/></svg>
+    </span>
+  </div>
+</template>
+
+<template id="tpl-house">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="large">
+      <h3>Mosaic</h3>
+      <div class="sub"><i class="dot waiting"></i> Mosaic Debug on Studio · 2 waiting</div>
+    </div>
+    <div class="scroll">
+      <div class="group-label">Waiting</div>
+      <div class="group">
+        <div class="cell hit">
+          <i class="dot waiting"></i>
+          <div class="grow">
+            <div class="name">Claude</div>
+            <div class="note amber">Allow? · Studio · 4 min</div>
+          </div>
+          <span class="kind">agent</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell hit">
+          <i class="dot waiting"></i>
+          <div class="grow">
+            <div class="name">Build</div>
+            <div class="note amber">waiting · Lab · 1 min</div>
+          </div>
+          <span class="kind">terminal</span>
+          <span class="chev">›</span>
+        </div>
+      </div>
+      <div class="group-label">Rooms</div>
+      <div class="group">
+        <div class="cell">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#818B99" stroke-width="1.8"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>
+          <div class="grow">
+            <div class="name">Lobby</div>
+            <div class="note">3 tiles</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell" style="background:rgba(68,146,242,0.12)">
+          <i class="dot waiting"></i>
+          <div class="grow">
+            <div class="name">Studio</div>
+            <div class="note">6 tiles · last opened</div>
+          </div>
+          <span class="count">1</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <i class="dot waiting"></i>
+          <div class="grow">
+            <div class="name">Lab</div>
+            <div class="note">4 tiles</div>
+          </div>
+          <span class="count">1</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <i class="dot quiet"></i>
+          <div class="grow">
+            <div class="name">Scratch</div>
+            <div class="note">2 tiles</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+      </div>
+    </div>
+    <div class="home"></div>
+  </div>
+</template>
+
+<template id="tpl-room">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="nav">
+      <div class="back">‹ House</div>
+      <div class="title">Studio</div>
+      <div class="tool" style="opacity:0">.</div>
+    </div>
+    <div class="scroll">
+      <div class="group-label">Tiles</div>
+      <div class="group">
+        <div class="cell hit">
+          <i class="dot waiting"></i>
+          <div class="grow">
+            <div class="name">Claude</div>
+            <div class="note amber">Allow? · waiting · 4 min</div>
+          </div>
+          <span class="kind">thread</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <i class="dot running"></i>
+          <div class="grow">
+            <div class="name">Terminal</div>
+            <div class="note">running</div>
+          </div>
+          <span class="kind">terminal</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <i class="dot quiet"></i>
+          <div class="grow">
+            <div class="name">Codex</div>
+            <div class="note">quiet · no thread in v1</div>
+          </div>
+          <span class="kind">agent</span>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <div class="grow" style="padding-left:20px">
+            <div class="name">Standup</div>
+            <div class="note">note</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <div class="grow" style="padding-left:20px">
+            <div class="name">docs.apple.com</div>
+            <div class="note">web</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+        <div class="cell">
+          <div class="grow" style="padding-left:20px">
+            <div class="name">Mosaic</div>
+            <div class="note">git</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+      </div>
+    </div>
+    <div class="home"></div>
+  </div>
+</template>
+
+<template id="tpl-thread">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="nav">
+      <div class="back">‹ Studio</div>
+      <div class="title">Claude</div>
+      <div class="tool">Show on Mac</div>
+    </div>
+    <div class="status-head">
+      <div class="line"><i class="dot waiting"></i><strong>waiting · 4 min</strong><span style="color:var(--waiting)">Allow?</span></div>
+      <div class="tool">Bash · git push origin attention</div>
+    </div>
+    <div class="thread">
+      <div class="msg you">
+        <div class="who">You</div>
+        <div class="bubble">Review the L3 delete-room path.</div>
+      </div>
+      <div class="msg bot">
+        <div class="who">Claude</div>
+        <div class="bubble">Hard delete, lobby refused. Sessions close only for that room. Undo will not bring it back.</div>
+      </div>
+      <div class="disc">› Thinking</div>
+      <div class="disc">› Bash <code>git diff origin/main --stat</code></div>
+      <div class="disc">› Result · 109 files, +9735 −572</div>
+      <div class="msg bot">
+        <div class="bubble">Claude Code wants to run <code style="font-size:13px;font-family:ui-monospace,Menlo,monospace;color:var(--slate200)">git push</code>. Allow?</div>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="keys">
+        <span class="key primary">y</span>
+        <span class="key primary">n</span>
+        <span class="key">⏎</span>
+        <span class="key">Esc</span>
+        <span class="key">⌃C</span>
+        <span class="key">↑</span>
+        <span class="key">↓</span>
+      </div>
+      <div class="input">
+        <div class="field">Message</div>
+        <div class="send">↑</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-pair">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="pair-hero">
+      <h3>Pair with Mosaic</h3>
+      <p>Pick a Mac, then type the 6-digit code it shows.<br>The code lasts 2 minutes, 3 attempts.</p>
+    </div>
+    <div class="scroll">
+      <div class="group-label">Nearby</div>
+      <div class="group">
+        <div class="cell" style="background:rgba(68,146,242,0.12)">
+          <i class="dot running"></i>
+          <div class="grow">
+            <div class="name">Mosaic Debug on Studio</div>
+            <div class="note">192.168.1.42:42783</div>
+          </div>
+          <span class="chev">›</span>
+        </div>
+      </div>
+      <div class="group-label">Code from Mac</div>
+      <div class="group">
+        <div class="code-row">
+          <span class="digit">4</span><span class="digit">8</span><span class="digit">2</span>
+          <span class="digit">9</span><span class="digit">1</span><span class="digit">7</span>
+        </div>
+      </div>
+      <div class="manual">
+        <div class="field-label">Or host:port</div>
+        <div class="textfield">192.168.1.42:42783</div>
+        <div class="cta">Pair</div>
+      </div>
+    </div>
+    <div class="home"></div>
+  </div>
+</template>
+
+<template id="tpl-status">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="nav">
+      <div class="back">‹ Lab</div>
+      <div class="title">Build</div>
+      <div class="tool">Show on Mac</div>
+    </div>
+    <div class="status-head">
+      <div class="line"><i class="dot waiting"></i><strong>waiting · 1 min</strong></div>
+      <div class="tool" style="color:var(--slate400);font-family:inherit">No thread — v1 mirrors Claude only.</div>
+    </div>
+    <div class="empty">
+      Status, keys, and Show on Mac.<br>The transcript stays on the Mac.
+    </div>
+    <div class="composer">
+      <div class="keys">
+        <span class="key primary">y</span>
+        <span class="key primary">n</span>
+        <span class="key">⏎</span>
+        <span class="key">Esc</span>
+        <span class="key">⌃C</span>
+      </div>
+      <div class="input">
+        <div class="field">Send to PTY</div>
+        <div class="send">↑</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-offline">
+  <div class="screen">
+    <div data-sb></div>
+    <div class="large">
+      <h3>Mosaic</h3>
+      <div class="sub"><i class="dot quiet"></i> Not connected</div>
+    </div>
+    <div class="banner">Mac offline · waiting is cleared, not cached</div>
+    <div class="empty">Open Mosaic on the Mac<br>and turn on iPhone &amp; iPad Remote.</div>
+    <div class="home"></div>
+  </div>
+</template>
+
+<template id="tpl-ipad">
+  <div class="screen">
+    <div class="split">
+      <div class="sb"><span>9:41</span><span class="icons">
+        <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M1 8.2A7.2 7.2 0 0 1 15 8.2l-1.3-1.1a5.4 5.4 0 0 0-11.4 0z"/><circle cx="8" cy="11" r="1"/></svg>
+        <svg width="25" height="12" viewBox="0 0 25 12"><rect x="0.5" y="1" width="21" height="10" rx="2.2" stroke="currentColor" fill="none" stroke-width="1.2"/><rect x="2.2" y="2.7" width="16" height="6.6" rx="1.2" fill="currentColor"/><rect x="22.2" y="4" width="1.6" height="4" rx="0.6" fill="currentColor"/></svg>
+      </span></div>
+      <div class="large" style="padding:4px 16px 10px">
+        <h3 style="font-size:28px">Mosaic</h3>
+        <div class="sub"><i class="dot waiting"></i> 2 waiting</div>
+      </div>
+      <div class="scroll" style="padding:0 12px 16px">
+        <div class="group-label">Waiting</div>
+        <div class="group">
+          <div class="cell hit">
+            <i class="dot waiting"></i>
+            <div class="grow">
+              <div class="name">Claude</div>
+              <div class="note amber">Allow? · Studio</div>
+            </div>
+          </div>
+          <div class="cell hit">
+            <i class="dot waiting"></i>
+            <div class="grow">
+              <div class="name">Build</div>
+              <div class="note amber">Lab · 1 min</div>
+            </div>
+          </div>
+        </div>
+        <div class="group-label">Rooms</div>
+        <div class="group">
+          <div class="cell"><div class="grow"><div class="name">Lobby</div></div></div>
+          <div class="cell" style="background:rgba(68,146,242,0.12)">
+            <div class="grow"><div class="name">Studio</div></div>
+            <span class="count">1</span>
+          </div>
+          <div class="cell">
+            <div class="grow"><div class="name">Lab</div></div>
+            <span class="count">1</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="detail">
+      <div class="nav" style="padding-top:12px">
+        <div class="title">Claude · Studio</div>
+        <div class="tool">Show on Mac</div>
+      </div>
+      <div class="status-head">
+        <div class="line"><i class="dot waiting"></i><strong>waiting · 4 min</strong><span style="color:var(--waiting)">Allow?</span></div>
+        <div class="tool">Bash · git push origin attention</div>
+      </div>
+      <div class="thread">
+        <div class="msg you"><div class="who">You</div><div class="bubble">Review the L3 delete-room path.</div></div>
+        <div class="msg bot"><div class="who">Claude</div><div class="bubble">Hard delete, lobby refused. Sessions close only for that room.</div></div>
+        <div class="disc">› Bash <code>git diff origin/main --stat</code></div>
+        <div class="msg bot"><div class="bubble">Claude Code wants to run <code style="font-size:13px;font-family:ui-monospace,Menlo,monospace;color:var(--slate200)">git push</code>. Allow?</div></div>
+      </div>
+      <div class="composer" style="padding-bottom:16px">
+        <div class="keys">
+          <span class="key primary">y</span><span class="key primary">n</span>
+          <span class="key">⏎</span><span class="key">Esc</span>
+        </div>
+        <div class="input"><div class="field">Message</div><div class="send">↑</div></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-mac">
+  <div class="menubar">
+    <span class="traffic"><i class="c"></i><i class="m"></i><i class="g"></i></span>
+    <b>Mosaic</b>
+    <span>File</span>
+    <span>Edit</span>
+    <span>View</span>
+    <span>Window</span>
+    <span>Help</span>
+  </div>
+  <div class="menu-open">
+    <div class="mi on"><span>iPhone &amp; iPad Remote</span><span class="check">✓</span></div>
+    <div class="mi"><span>Pair New Device…</span></div>
+    <div class="mi sep"></div>
+    <div class="mi"><span>Close Window</span><span style="color:var(--slate400)">⌘W</span></div>
+  </div>
+  <div class="canvas"></div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="icon">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2" width="10" height="20" rx="2"/><circle cx="12" cy="18" r="0.8" fill="currentColor" stroke="none"/></svg>
+    </div>
+    <h3>Pair New Device</h3>
+    <div class="sub">Enter this code on iPhone or iPad.</div>
+    <div class="code">482 917</div>
+    <div class="host">192.168.1.42:42783</div>
+    <div class="hint">Expires in 2 minutes · 3 attempts · _mosaic-remote._tcp</div>
+    <div class="actions">
+      <div class="btn sec">Cancel</div>
+      <div class="btn pri">Done</div>
+    </div>
+  </div>
+</template>
+
+<script>
+(function () {
+  function stamp(root) {
+    root.querySelectorAll('[data-sb]').forEach(function (el) {
+      el.replaceWith(document.getElementById('tpl-sb').content.cloneNode(true));
+    });
+  }
+  function fill(node) {
+    var name = node.getAttribute('data-clone');
+    var tpl = document.getElementById('tpl-' + name);
+    if (!tpl) return;
+    node.innerHTML = '';
+    node.appendChild(tpl.content.cloneNode(true));
+    stamp(node);
+  }
+  document.querySelectorAll('[data-clone]').forEach(fill);
+
+  var s = new URLSearchParams(location.search).get('s');
+  if (s && s !== 'gallery' && s !== 'overview') {
+    var mount = document.getElementById('mount');
+    var map = { house: 'phone', room: 'phone', thread: 'phone', pair: 'phone', status: 'phone', offline: 'phone', ipad: 'ipad', mac: 'mac' };
+    var tag = map[s];
+    if (tag) {
+      var el = document.createElement('div');
+      el.className = tag;
+      el.setAttribute('data-clone', s);
+      mount.appendChild(el);
+      fill(el);
+    }
+  }
+})();
+</script>
+</body>
+</html>

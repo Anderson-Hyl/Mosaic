@@ -11,6 +11,7 @@ Original Claude Design export (2026-08-17).
 | `Mosaic Tile 检视（离线版）.html` | 2026-08-18 tile audit (13 NodeViews) |
 | `Mosaic Tile 设计图（离线版）.html` | Per-tile target states. Schematic — do not paste content |
 | `Soundtrack Picker 提案（离线版）.html` | Picker brand vs accent, maximized single-row toolbar |
+| `Companion 设计（离线版）.html` | Parked 2026-08-20. Snapshot of the old target (House / thread / pairing). PNGs in `companion/` |
 
 Implementation status and the remaining steps:
 

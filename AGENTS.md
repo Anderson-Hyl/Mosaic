@@ -72,6 +72,12 @@ agent) REPL that still owns the TTY is **running**, not quiet and not
 waiting. Do not turn the silent heuristic on by default. Do not
 reintroduce 10pt type.
 
+**Companion is parked.** Do not add an iOS target, a Remote server, or
+transcript tailing. Vendor remotes already continue an agent session
+from the phone; the draft mixed that with a Mosaic attention pager.
+Rethink the shape before any implementation. The snapshot is
+`Documentation/Mosaic · Companion.md`.
+
 When working on **UI redesign**, design tokens, selection language, workspace
 chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
 state, NodeView metrics), also read:
