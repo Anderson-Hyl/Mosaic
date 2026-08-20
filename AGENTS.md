@@ -67,7 +67,7 @@ When working on the **attention layer** (tile status, waiting pill, BEL,
 16. `Design/Redesign/注意力层 设计（离线版）.html`
 
 Status is runtime only — not SQLite, not undo. Waiting needs an explicit
-signal. The pill counts waiting tiles on the loaded room. A grok (or other
+signal. The pill counts every waiting tile and can jump rooms. A grok (or other
 agent) REPL that still owns the TTY is **running**, not quiet and not
 waiting. Do not turn the silent heuristic on by default. Do not
 reintroduce 10pt type.

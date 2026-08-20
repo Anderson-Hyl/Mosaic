@@ -377,6 +377,30 @@ public final class InfiniteCanvasNSView: NSView {
     callbacks.pagesDropped(pages, transform.worldPoint(for: viewPoint))
   }
 
+  @objc
+  public func paste(_ sender: Any?) {
+    _ = applyPasteboard(NSPasteboard.general)
+  }
+
+  @discardableResult
+  func applyPasteboard(_ pasteboard: NSPasteboard) -> Bool {
+    let world = snapshot.viewport.center
+    switch CanvasFileDrop.classify(pasteboard) {
+    case let .files(files), let .images(files):
+      callbacks.filesDropped(files, world)
+      return true
+    case let .pages(pages):
+      callbacks.pagesDropped(pages, world)
+      return true
+    case nil:
+      let text = pasteboard.string(forType: .string)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard !text.isEmpty else { return false }
+      callbacks.textPasted(text, world)
+      return true
+    }
+  }
+
   private func highlightRegion(under windowPoint: NSPoint) {
     let world = transform.worldPoint(for: convert(windowPoint, from: nil))
     let target = snapshot.workspaces.region(

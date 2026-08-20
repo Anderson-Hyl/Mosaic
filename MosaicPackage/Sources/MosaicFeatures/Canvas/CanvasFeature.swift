@@ -113,7 +113,12 @@ public struct CanvasFeature {
     case regionWallpaperChanged(id: UUID, wallpaper: WorkspaceWallpaper)
     case nodeContentChanged(CanvasNodeID, String)
     case backgroundStyleChanged(CanvasBackgroundStyle)
-    case createTile(kind: CanvasNodeKind, at: CanvasPoint? = nil, agent: AgentTool? = nil)
+    case createTile(
+      kind: CanvasNodeKind,
+      at: CanvasPoint? = nil,
+      agent: AgentTool? = nil,
+      content: String = ""
+    )
     /// Duplicate a tile to the right or below, keeping kind/title/content.
     case cloneTile(CanvasNodeID, edge: TileCloneEdge)
     /// Files dragged in from outside the app, dropped at a point on the canvas.
@@ -709,7 +714,7 @@ public struct CanvasFeature {
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point, agent):
+      case let .createTile(kind, point, agent, content):
         let id = CanvasNodeID(rawValue: uuid())
         let center = point ?? state.viewport.center
         if kind.occupiesLayoutSlot {
@@ -730,12 +735,19 @@ public struct CanvasFeature {
           workspaces: state.workspaces,
           occupiesSlot: kind.occupiesLayoutSlot
         )
+        let body = agent?.rawValue ?? content
+        let title: String
+        if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
+          title = Self.noteTitle(for: content, kind: kind)
+        } else {
+          title = agent?.title ?? defaultTitle(for: kind)
+        }
         let node = CanvasNode(
           id: id,
           kind: kind,
-          title: agent?.title ?? defaultTitle(for: kind),
+          title: title,
           frame: frame,
-          content: agent?.rawValue ?? "",
+          content: body,
           stickyColor: kind == .sticky ? .standard : nil
         )
         state.nodes.append(node)

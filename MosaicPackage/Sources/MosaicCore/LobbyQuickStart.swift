@@ -44,7 +44,7 @@ public enum LobbyQuickStart {
   public static let recentLimit = 4
 
   public static let headline = "Drop something to start"
-  public static let subtitle = "Folder → workspace · URL → web tile"
+  public static let subtitle = "Folder → workspace · URL → web tile · Paste → note"
   public static let recentHeading = "Recent rooms"
 
   public static let actions: [LobbyQuickStartAction] = [

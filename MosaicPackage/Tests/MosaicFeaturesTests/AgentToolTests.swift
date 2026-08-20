@@ -1569,6 +1569,100 @@ struct AgentToolTests {
     #expect(harness.store.roomDirectory == nil)
   }
 
+  @Test
+  func deleteRoomRemovesAnUnopenedRoom() async throws {
+    let harness = try await makeHarness()
+    let loaded = try #require(harness.store.roomID)
+    let created = try await harness.call(
+      "mosaic_create_room",
+      ["name": "Disposable", "open": false]
+    )
+    let roomID = try #require(created["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let payload = try await harness.call(
+      "mosaic_delete_room",
+      ["room_id": .string(roomID.uuidString)]
+    )
+    #expect(payload["room_id"]?.stringValue == roomID.uuidString)
+    #expect(payload["name"]?.stringValue == "Disposable")
+    #expect(payload["deleted_tile_count"] == .number(0))
+    #expect(!harness.store.outline.contains { $0.id == roomID })
+    #expect(harness.store.roomID == loaded)
+  }
+
+  @Test
+  func deleteRoomSwitchesAwayWhenTheLoadedRoomGoes() async throws {
+    let harness = try await makeHarness()
+    let created = try await harness.call("mosaic_create_room", ["name": "Gone"])
+    let roomID = try #require(created["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    #expect(harness.store.roomID == roomID)
+    _ = try await harness.call(
+      "mosaic_delete_room",
+      ["room_id": .string(roomID.uuidString)]
+    )
+    #expect(harness.store.roomID != roomID)
+    #expect(harness.store.roomID != nil)
+    #expect(!harness.store.outline.contains { $0.id == roomID })
+  }
+
+  @Test
+  func deleteRoomClosesTerminalsInThatRoomOnly() async throws {
+    let harness = try await makeHarness()
+    let keep = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Keep"]
+    )
+    let keepID = CanvasNodeID(
+      rawValue: try #require(keep["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    )
+    _ = try await harness.call(
+      "mosaic_start_terminal",
+      ["tile_id": .string(keepID.rawValue.uuidString)]
+    )
+    let created = try await harness.call("mosaic_create_room", ["name": "Temp"])
+    let tempID = try #require(created["room_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    let doomed = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "terminal", "title": "Doomed"]
+    )
+    let doomedID = CanvasNodeID(
+      rawValue: try #require(doomed["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    )
+    _ = try await harness.call(
+      "mosaic_start_terminal",
+      ["tile_id": .string(doomedID.rawValue.uuidString)]
+    )
+    #expect(harness.fakeTerminal.sessions[keepID] != nil)
+    #expect(harness.fakeTerminal.sessions[doomedID] != nil)
+
+    _ = try await harness.call(
+      "mosaic_delete_room",
+      ["room_id": .string(tempID.uuidString)]
+    )
+    #expect(harness.fakeTerminal.closed.contains(doomedID))
+    #expect(harness.fakeTerminal.sessions[doomedID] == nil)
+    #expect(harness.fakeTerminal.sessions[keepID] != nil)
+    #expect(!harness.fakeTerminal.closed.contains(keepID))
+  }
+
+  @Test
+  func deleteRoomRefusesTheLobbyAndUnknownIds() async throws {
+    let harness = try await makeHarness()
+    let lobby = try #require(harness.store.outline.first { $0.isLobby })
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_delete_room",
+        ["room_id": .string(lobby.id.uuidString)]
+      )
+    }
+    #expect(harness.store.outline.contains { $0.id == lobby.id })
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_delete_room",
+        ["room_id": .string(UUID().uuidString)]
+      )
+    }
+  }
+
   // MARK: - soundtrack
 
   @Test

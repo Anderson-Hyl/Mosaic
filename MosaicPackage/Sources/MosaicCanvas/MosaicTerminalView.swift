@@ -8,6 +8,7 @@ import SwiftTerm
 final class MosaicTerminalView: LocalProcessTerminalView {
   var onBell: (() -> Void)?
   var onUserInput: (() -> Void)?
+  var onOutput: (() -> Void)?
   var onProcessTerminated: ((Int32?) -> Void)?
 
   /// `LocalProcessTerminalView` never declares `bell`, so the protocol
@@ -16,6 +17,13 @@ final class MosaicTerminalView: LocalProcessTerminalView {
   /// method on `MacTerminalView` is real class dispatch.
   override func bell(source: Terminal) {
     onBell?()
+  }
+
+  override func dataReceived(slice: ArraySlice<UInt8>) {
+    if !slice.isEmpty {
+      onOutput?()
+    }
+    super.dataReceived(slice: slice)
   }
 
   override func send(source: TerminalView, data: ArraySlice<UInt8>) {

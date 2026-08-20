@@ -324,6 +324,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       pagesDropped: { [weak self] addresses, point in
         self?.onPagesDropped?(addresses, point)
       },
+      textPasted: { [weak self] text, point in
+        self?.store.send(.createTile(kind: .note, at: point, content: text))
+      },
       maximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleMaximized(id))
       },

@@ -423,7 +423,7 @@ public final class SidebarViewController: NSViewController {
           if let roomID, isRoomRow {
             self.store.send(.roomSettingsTapped(roomID: roomID))
           }
-        case "close-room":
+        case "delete-room":
           if let roomID, isRoomRow {
             self.store.send(.closeRoomTapped(roomID: roomID))
           }
@@ -533,9 +533,9 @@ public final class SidebarViewController: NSViewController {
         entries.append(
           .item(
             MosaicContextMenuItem(
-              id: "close-room",
-              title: "Close Room",
-              systemImage: "xmark.circle",
+              id: "delete-room",
+              title: "Delete Room",
+              systemImage: "trash",
               isDestructive: true
             )
           )

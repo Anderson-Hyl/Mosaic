@@ -37,7 +37,7 @@ Companion 是**注意力层的第二块屏**：原生 SwiftUI 的 universal app�
 
 ### 地基已在（代码事实）
 
-- **数据面**：`MosaicAgentServer` 的语义工具面（34 个 `mosaic_*` 工具）已把画布、瓦片、每瓦片状态渲染成 JSON——companion 的读端形状有现成参照。
+- **数据面**：`MosaicAgentServer` 的语义工具面（35 个 `mosaic_*` 工具）已把画布、瓦片、每瓦片状态渲染成 JSON——companion 的读端形状有现成参照。
 - **状态面**：`TileAttentionStore.observeAll` 是多订阅 token fan-out，chrome 药丸与 ⌘K 已在用；跨房状态天然齐全。
 - **输入面**：`TerminalSessionStore` 独占 PTY 会话（tile 删除或 app 退出才结束），`sendInput` 带 16KiB 上限，输入清 waiting 的语义现成。
 - **跳转**：`.tileSelected(roomID:tileID:)`（`AppFeature.swift:3101`）跨房聚焦现成——**AppFeature 零改动**。

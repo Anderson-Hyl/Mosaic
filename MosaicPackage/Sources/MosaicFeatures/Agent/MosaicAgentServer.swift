@@ -4,6 +4,7 @@ import IssueReporting
 import MosaicCanvas
 import MosaicCore
 import MosaicMCP
+import MosaicPersistence
 
 /// Hosts the app's MCP surface: a Unix-socket listener whose tools read live
 /// store state and mutate through semantic `AgentCommand`s. Everything an
@@ -38,6 +39,7 @@ public final class MosaicAgentServer {
   /// sessions close when the node disappears. Tests leave this nil and send
   /// through the reducer as before.
   public var performCanvasUndoRedo: ((AppFeature.Action) -> Void)?
+  public var closeRoomSessions: (@MainActor (UUID) async -> Void)?
 
   public init(
     store: StoreOf<AppFeature>,
@@ -87,7 +89,7 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **34** normal semantic tools (21 structure/presentation
+  /// Canonical count: **35** normal semantic tools (22 structure/presentation
   /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime + 1 web
   /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
   /// compiled in, are extra and must not be counted as part of that contract.
@@ -100,6 +102,7 @@ public final class MosaicAgentServer {
       createRoomTool(),
       openRoomTool(),
       updateRoomTool(),
+      deleteRoomTool(),
       listSoundtracksTool(),
       setSoundtrackTool(),
       // Workspaces
@@ -544,6 +547,60 @@ public final class MosaicAgentServer {
         "directory": directory.map(JSONValue.string) ?? .null,
         "pinned": .bool(room?.isPinned ?? false),
         "tint": room?.tint.map { .string($0.rawValue) } ?? .null,
+      ])
+    }
+  }
+
+  private func deleteRoomTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_delete_room",
+      description: """
+        Permanently delete a room and everything it owns — workspaces, tiles, \
+        and their shells. The lobby cannot be deleted. This is not undoable; \
+        mosaic_undo will not bring the room back.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "room_id": stringProperty("Id of the room to delete, from mosaic_overview.")
+        ],
+        required: ["room_id"]
+      )
+    ) { @MainActor [store, terminalRuntime, windowRuntime, noiseSessions, closeRoomSessions] arguments in
+      let roomID = try parseUUID(arguments["room_id"], field: "room_id")
+      guard let room = store.state.outline.first(where: { $0.id == roomID }) else {
+        throw MCPToolFailure("No room with id \(roomID.uuidString). Call mosaic_overview.")
+      }
+      if room.isLobby {
+        throw MCPToolFailure("The lobby cannot be deleted.")
+      }
+      let name = room.name
+      let wasLoaded = store.state.roomID == roomID
+      var ids = Set((try? await RoomStore.tileIDs(roomID: roomID)) ?? [])
+      if wasLoaded {
+        ids.formUnion(store.state.canvas.nodes.map(\.id))
+      }
+      if let closeRoomSessions {
+        await closeRoomSessions(roomID)
+      } else {
+        for id in ids {
+          terminalRuntime.close(id)
+          windowRuntime.close(id)
+          noiseSessions.close(id)
+        }
+      }
+      store.send(.agent(.deleteRoom(roomID: roomID)))
+      try await waitFor("room \(roomID.uuidString) to leave the outline") {
+        !store.state.outline.contains { $0.id == roomID }
+      }
+      if wasLoaded {
+        try await waitFor("a remaining room to load after deleting \(roomID.uuidString)") {
+          store.state.roomID != nil && store.state.roomID != roomID
+        }
+      }
+      return .object([
+        "room_id": .string(roomID.uuidString),
+        "name": .string(name),
+        "deleted_tile_count": .number(Double(ids.count)),
       ])
     }
   }

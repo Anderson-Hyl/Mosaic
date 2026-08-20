@@ -70,9 +70,12 @@ public final class MosaicRootViewController: NSViewController {
   private var lockOverlays: [MosaicLockOverlay] = []
   private var attentionObserver: UUID?
   private var lastFocusedForAttention: CanvasNodeID?
+  private var waitingElsewhere: [RoomStore.TileJumpRecord] = []
   private let focusSwitchHUD = FocusSwitchHUD(frame: .zero)
   private var focusSwitchHoldWork: DispatchWorkItem?
   private var focusSwitchPending = false
+  private var overviewPeeking = false
+  private var overviewPeekBegan: TimeInterval = 0
 
   /// How long the undo card stays up before dismissing itself.
   static let undoToastDuration: TimeInterval = 6
@@ -207,6 +210,9 @@ public final class MosaicRootViewController: NSViewController {
       agentServer.performCanvasUndoRedo = { [weak self] action in
         self?.performCanvasUndoRedo(action)
       }
+      agentServer.closeRoomSessions = { [weak self] roomID in
+        await self?.closeSessions(forRoom: roomID)
+      }
       #if DEBUG
         agentServer.demoCommandDragWorkspace = { [weak self] frame, duration, dragSteps in
           await self?.canvasController?.demoSynthesizeCommandDragMarquee(
@@ -289,7 +295,7 @@ public final class MosaicRootViewController: NSViewController {
     case .switchFocus:
       handleFocusSwitchKeyDown()
     case .toggleOverview:
-      toggleOverviewFromKeyboard()
+      beginOverviewFromKeyboard()
     case .jumpPalette:
       toggleJumpPaletteFromKeyboard()
     case .goHome:
@@ -1024,15 +1030,8 @@ public final class MosaicRootViewController: NSViewController {
         tileCount: target.tileCount,
         onConfirm: { [weak self] in
           guard let self else { return }
-          // Shells and pages for the room on screen die with it.
           Task { @MainActor in
-            let noise = (try? await RoomStore.tileIDs(kind: .noise, roomID: target.roomID)) ?? []
-            self.noiseSessions.closeSessions(for: Set(noise))
-            if self.store.roomID == target.roomID {
-              self.terminalSessions.closeAll()
-              self.webSessions.closeAll()
-              self.filesSessions.closeAll()
-            }
+            await self.closeSessions(forRoom: target.roomID)
             self.store.send(.roomCloseConfirmed)
           }
         },
@@ -1385,6 +1384,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   @objc public func mosaicToggleOverview(_ sender: Any?) {
+    overviewPeeking = false
     toggleOverviewFromKeyboard()
   }
 
@@ -1462,27 +1462,92 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
-  private func processTileIDs() -> [CanvasNodeID] {
-    store.canvas.nodes.filter { $0.kind.carriesProcess }.map(\.id)
+  private func refreshAttentionPill() {
+    let waiting = terminalSessions.attention.allWaitingIDs()
+    applyAttentionPill(waiting: waiting)
+    refreshWaitingElsewhere(from: waiting)
   }
 
-  private func refreshAttentionPill() {
-    let ids = processTileIDs()
-    let waiting = terminalSessions.attention.waitingIDs(in: ids)
-    let titles = waiting.compactMap { id -> String? in
-      store.canvas.nodes[id: id]?.title
-    }
+  private func applyAttentionPill(waiting: [CanvasNodeID]) {
+    let titles = Self.waitingTitles(
+      waiting: waiting,
+      loaded: Array(store.canvas.nodes),
+      elsewhere: waitingElsewhere
+    )
     canvasController?.applyAttention(count: waiting.count, titles: titles)
   }
 
+  private func refreshWaitingElsewhere(from waiting: [CanvasNodeID]) {
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    let remoteIDs = waiting.filter { !loaded.contains($0) }.map(\.rawValue)
+    let known = waitingElsewhere.map(\.id)
+    guard remoteIDs != known else { return }
+    guard !remoteIDs.isEmpty else {
+      waitingElsewhere = []
+      return
+    }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let records = (try? await RoomStore.tiles(ids: remoteIDs)) ?? []
+      self.waitingElsewhere = records
+      self.applyAttentionPill(waiting: self.terminalSessions.attention.allWaitingIDs())
+    }
+  }
+
   private func jumpNextWaiting() {
+    let waiting = terminalSessions.attention.allWaitingIDs()
     let next = terminalSessions.attention.nextWaitingID(
-      in: processTileIDs(),
+      in: waiting,
       after: store.canvas.focusedNodeID
     )
     guard let next else { return }
     terminalSessions.attention.focus(for: next)
-    store.send(.canvas(.focusTile(next, fit: true)))
+    let loaded = Set(store.canvas.nodes.map(\.id))
+    if let jump = Self.waitingJump(id: next, loaded: loaded, elsewhere: waitingElsewhere) {
+      switch jump {
+      case .local:
+        store.send(.canvas(.focusTile(next, fit: true)))
+      case let .elsewhere(roomID, tileID):
+        store.send(.tileSelected(roomID: roomID, tileID: tileID))
+      }
+      return
+    }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let records = (try? await RoomStore.tiles(ids: [next.rawValue])) ?? []
+      guard let record = records.first else { return }
+      self.store.send(.tileSelected(roomID: record.roomID, tileID: next))
+    }
+  }
+
+  enum WaitingJump: Equatable {
+    case local(CanvasNodeID)
+    case elsewhere(roomID: UUID, tileID: CanvasNodeID)
+  }
+
+  static func waitingJump(
+    id: CanvasNodeID,
+    loaded: Set<CanvasNodeID>,
+    elsewhere: [RoomStore.TileJumpRecord]
+  ) -> WaitingJump? {
+    if loaded.contains(id) { return .local(id) }
+    guard let record = elsewhere.first(where: { $0.id == id.rawValue }) else { return nil }
+    return .elsewhere(roomID: record.roomID, tileID: id)
+  }
+
+  static func waitingTitles(
+    waiting: [CanvasNodeID],
+    loaded: [CanvasNode],
+    elsewhere: [RoomStore.TileJumpRecord]
+  ) -> [String] {
+    waiting.compactMap { id in
+      if let node = loaded.first(where: { $0.id == id }) {
+        return node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+      }
+      guard let record = elsewhere.first(where: { $0.id == id.rawValue }) else { return nil }
+      let title = record.title.isEmpty ? record.kind.rawValue.capitalized : record.title
+      return record.roomName.isEmpty ? title : "\(title) — \(record.roomName)"
+    }
   }
 
   /// How long Option must stay down after the first Tab before the HUD
@@ -1751,13 +1816,57 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func handleOverviewEvent(_ event: NSEvent) -> Bool {
+    if overviewPeeking, event.type == .keyUp {
+      let isO = event.charactersIgnoringModifiers?.lowercased() == "o"
+      if isO {
+        finishOverviewPeek()
+        return true
+      }
+    }
+    if overviewPeeking, event.type == .flagsChanged {
+      let optionDown = event.modifierFlags
+        .intersection(.deviceIndependentFlagsMask)
+        .contains(.option)
+      if !optionDown {
+        finishOverviewPeek()
+      }
+      return false
+    }
     guard store.overview != nil, !store.isJumpPalettePresented, event.type == .keyDown else {
       return false
     }
     let isEscape = event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
     guard isEscape else { return false }
+    overviewPeeking = false
     exitOverviewRestoring()
     return true
+  }
+
+  private func beginOverviewFromKeyboard() {
+    guard canToggleOverview else { return }
+    if store.overview != nil {
+      if overviewPeeking { return }
+      overviewPeeking = false
+      exitOverviewRestoring()
+      return
+    }
+    toggleOverviewFromKeyboard()
+    guard store.overview != nil else { return }
+    overviewPeeking = true
+    overviewPeekBegan = ProcessInfo.processInfo.systemUptime
+  }
+
+  private func finishOverviewPeek() {
+    guard overviewPeeking else { return }
+    let held = ProcessInfo.processInfo.systemUptime - overviewPeekBegan
+    overviewPeeking = false
+    if !Self.shouldLockOverview(held: held) {
+      exitOverviewRestoring()
+    }
+  }
+
+  static func shouldLockOverview(held: TimeInterval) -> Bool {
+    held < focusSwitchHoldDelay
   }
 
   private func toggleOverviewFromKeyboard() {
@@ -1779,6 +1888,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func exitOverviewRestoring() {
+    overviewPeeking = false
     guard let origin = store.overview?.originViewport else { return }
     canvasController?.moveCamera(
       to: origin,
@@ -1788,6 +1898,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func pickOverviewTile(_ id: CanvasNodeID) {
+    overviewPeeking = false
     guard store.overview != nil else { return }
     guard let node = store.canvas.nodes[id: id] else { return }
     let start = canvasController?.cameraViewport ?? store.canvas.viewport
@@ -2027,6 +2138,18 @@ public final class MosaicRootViewController: NSViewController {
       let ids = (try? await RoomStore.tileIDs(kind: .noise)) ?? []
       noiseSessions.restore(ids)
     }
+  }
+
+  private func closeSessions(forRoom roomID: UUID) async {
+    var ids = Set((try? await RoomStore.tileIDs(roomID: roomID)) ?? [])
+    if store.roomID == roomID {
+      ids.formUnion(store.canvas.nodes.map(\.id))
+    }
+    terminalSessions.closeSessions(for: ids)
+    windowStreams.closeSessions(for: ids)
+    webSessions.closeSessions(for: ids)
+    filesSessions.closeSessions(for: ids)
+    noiseSessions.closeSessions(for: ids)
   }
 
   private func applySplitDivider(theme: MosaicTheme) {

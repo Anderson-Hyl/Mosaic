@@ -173,4 +173,65 @@ struct RoomStoreTests {
     try await AppSettingsStore.setSoundtrack(nil)
     #expect(try await AppSettingsStore.loadSoundtrack() == nil)
   }
+
+  @Test
+  func tileIDsReturnsEveryKindInThatRoom() async throws {
+    _ = try await RoomStore.loadOrCreateActiveRoom()
+    let created = try await RoomStore.createRoom(
+      name: "Lab",
+      includeStarterWorkspace: false
+    )
+    let lab = try #require(created.first { $0.name == "Lab" })
+    let note = CanvasNodeID()
+    let terminal = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: lab.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      nodes: [
+        CanvasNode(
+          id: note,
+          kind: .note,
+          title: "N",
+          frame: CanvasRect(x: 0, y: 0, width: 240, height: 160)
+        ),
+        CanvasNode(
+          id: terminal,
+          kind: .terminal,
+          title: "T",
+          frame: CanvasRect(x: 40, y: 40, width: 320, height: 200)
+        ),
+      ]
+    )
+    #expect(Set(try await RoomStore.tileIDs(roomID: lab.id)) == [note, terminal])
+    #expect(try await RoomStore.tileIDs(roomID: Room.lobbyID).isEmpty)
+  }
+
+  @Test
+  func deletingAnOrdinaryRoomRemovesItsTiles() async throws {
+    _ = try await RoomStore.loadOrCreateActiveRoom()
+    let created = try await RoomStore.createRoom(
+      name: "Disposable",
+      includeStarterWorkspace: false
+    )
+    let room = try #require(created.first { $0.name == "Disposable" })
+    let tile = CanvasNodeID()
+    try await RoomStore.persistCanvas(
+      roomID: room.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      nodes: [
+        CanvasNode(
+          id: tile,
+          kind: .note,
+          title: "Scratch",
+          frame: CanvasRect(x: 0, y: 0, width: 240, height: 160)
+        )
+      ]
+    )
+    let result = try await RoomStore.deleteRoom(roomID: room.id)
+    #expect(!result.outline.contains { $0.id == room.id })
+    #expect(try await RoomStore.tileIDs(roomID: room.id).isEmpty)
+    #expect(result.outline.contains { $0.isLobby })
+  }
 }

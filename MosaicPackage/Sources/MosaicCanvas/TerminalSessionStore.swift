@@ -123,8 +123,10 @@ public final class TerminalSessionStore {
   /// Runtime attention for these sessions. Owned here so a canvas rebuild
   /// cannot drop "waiting" the way it used to drop a shell.
   public let attention: TileAttentionStore
+  public static let recentOutputWindow: TimeInterval = 1.5
 
   private var sessions: [CanvasNodeID: MosaicTerminalView] = [:]
+  private var lastOutputAt: [CanvasNodeID: Date] = [:]
   private var foregroundProbe: Timer?
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
@@ -346,6 +348,7 @@ public final class TerminalSessionStore {
     view.removeFromSuperview()
     sessions.removeValue(forKey: id)
     sessionDirectories.removeValue(forKey: id)
+    lastOutputAt.removeValue(forKey: id)
     return true
   }
 
@@ -353,6 +356,7 @@ public final class TerminalSessionStore {
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }
     sessionDirectories.removeValue(forKey: id)
+    lastOutputAt.removeValue(forKey: id)
     view.processDelegate = nil
     view.terminate()
     view.removeFromSuperview()
@@ -380,6 +384,40 @@ public final class TerminalSessionStore {
     view.onProcessTerminated = { [weak self] code in
       self?.attention.processExited(for: id, exitCode: code)
     }
+    view.onOutput = { [weak self] in
+      self?.noteOutput(for: id)
+    }
+  }
+
+  func noteOutput(for id: CanvasNodeID, now: Date = Date()) {
+    lastOutputAt[id] = now
+    attention.markRunning(for: id)
+  }
+
+  func hasRecentOutput(for id: CanvasNodeID, now: Date = Date()) -> Bool {
+    guard let at = lastOutputAt[id] else { return false }
+    return now.timeIntervalSince(at) < Self.recentOutputWindow
+  }
+
+  func considerForeground(
+    _ foreground: ProcessAttention.Foreground,
+    for id: CanvasNodeID,
+    now: Date = Date()
+  ) {
+    switch foreground {
+    case .awayFromShell:
+      attention.markRunning(for: id)
+    case .atShell:
+      if hasRecentOutput(for: id, now: now) {
+        attention.markRunning(for: id)
+      } else {
+        attention.markIdle(for: id)
+      }
+    case .unknown:
+      if hasRecentOutput(for: id, now: now) {
+        attention.markRunning(for: id)
+      }
+    }
   }
 
   private func installForegroundProbe() {
@@ -397,17 +435,13 @@ public final class TerminalSessionStore {
   private func probeForeground() {
     for (id, view) in sessions {
       guard view.process.running else { continue }
-      switch ProcessAttention.foreground(
-        fd: view.process.childfd,
-        shellPid: view.process.shellPid
-      ) {
-      case .awayFromShell:
-        attention.markRunning(for: id)
-      case .atShell:
-        attention.markIdle(for: id)
-      case .unknown:
-        break
-      }
+      considerForeground(
+        ProcessAttention.foreground(
+          fd: view.process.childfd,
+          shellPid: view.process.shellPid
+        ),
+        for: id
+      )
     }
     attention.applyDecay()
   }

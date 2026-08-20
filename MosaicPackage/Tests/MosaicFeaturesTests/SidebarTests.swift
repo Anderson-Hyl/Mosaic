@@ -440,13 +440,13 @@ struct SidebarTests {
     ).compactMap(\.item)
     let ids = items.map(\.id)
     #expect(ids.contains("room-settings"))
-    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("pin-room"))
     #expect(!ids.contains("unpin-room"))
   }
 
   @Test
-  func roomContextMenuOffersSettingsAndClose() throws {
+  func roomContextMenuOffersSettingsAndDelete() throws {
     let roomID = UUID(40)
     let roomRow = SidebarID.room(roomID: roomID)
     let items = SidebarViewController.contextMenuEntries(for: roomRow).compactMap(\.item)
@@ -454,10 +454,10 @@ struct SidebarTests {
     #expect(ids.contains("new-room"))
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("room-settings"))
-    #expect(ids.contains("close-room"))
+    #expect(ids.contains("delete-room"))
     #expect(ids.contains("pin-room"))
     #expect(!ids.contains("unpin-room"))
-    #expect(items.first(where: { $0.id == "close-room" })?.isDestructive == true)
+    #expect(items.first(where: { $0.id == "delete-room" })?.isDestructive == true)
     let pin = try #require(items.first(where: { $0.id == "pin-room" }))
     #expect(pin.submenu.compactMap(\.item?.id) == WorkspaceAccent.allCases.map {
       SidebarViewController.pinTintPrefix + $0.rawValue
@@ -488,7 +488,7 @@ struct SidebarTests {
     #expect(ids.contains("new-workspace"))
     #expect(ids.contains("delete-workspace"))
     #expect(!ids.contains("room-settings"))
-    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("delete-tile"))
   }
 
@@ -500,7 +500,7 @@ struct SidebarTests {
     let ids = items.map(\.id)
     #expect(ids.contains("delete-tile"))
     #expect(items.first(where: { $0.id == "delete-tile" })?.isDestructive == true)
-    #expect(!ids.contains("close-room"))
+    #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("delete-workspace"))
   }
 

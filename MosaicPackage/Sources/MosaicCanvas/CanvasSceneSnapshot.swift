@@ -142,6 +142,7 @@ public struct CanvasSceneCallbacks: Sendable {
   public var filesDropped: @MainActor @Sendable ([DroppedFile], CanvasPoint) -> Void
   /// http(s) pages dragged in with no droppable file — bind each as a web tile.
   public var pagesDropped: @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void
+  public var textPasted: @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -163,6 +164,7 @@ public struct CanvasSceneCallbacks: Sendable {
     },
     pagesDropped: @escaping @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void = { _, _ in
     },
+    textPasted: @escaping @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in },
     maximizeToggleRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     closeNodeRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
     nodeSettingsRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
@@ -186,6 +188,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.workspaceDraftRequested = workspaceDraftRequested
     self.filesDropped = filesDropped
     self.pagesDropped = pagesDropped
+    self.textPasted = textPasted
     self.maximizeToggleRequested = maximizeToggleRequested
     self.closeNodeRequested = closeNodeRequested
     self.nodeSettingsRequested = nodeSettingsRequested

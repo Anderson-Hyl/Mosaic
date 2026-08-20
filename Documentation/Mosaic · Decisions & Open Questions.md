@@ -63,6 +63,7 @@
 - [ ] MosaicComponents 的第一批基础组件和 token
 - [x] Window stream 进入产品：作为**监视 tile**（只看 + Focus source）。点击穿透留在
       demo 里，理由见 Window Stream Investigation。
+- [x] 注意力层键位：⌥Tab MRU、⌥O 总览（点按锁定 / 按住 peek）、⌘K 跳转、⌥H 门厅、⌥` 下一个 waiting。⌘0 仍是 Fit。
 - [ ] `WindowStreamPolicy` 的帧率档位和并发上限该定在多少（现在是 6 / 30 fps、上限 4，
       凭直觉不是实测）
 

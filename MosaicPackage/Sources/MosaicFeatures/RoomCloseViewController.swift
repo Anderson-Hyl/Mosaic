@@ -2,10 +2,6 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Close-room confirmation, Telegram-style rather than a system alert.
-///
-/// Closing a room removes its workspaces and tiles (schema cascade). There is
-/// no "keep the tiles" option — membership of a room is total.
 @MainActor
 public final class RoomCloseViewController: MosaicSheetViewController {
   private let detailLabel = NSTextField(wrappingLabelWithString: "")
@@ -25,9 +21,9 @@ public final class RoomCloseViewController: MosaicSheetViewController {
     let name = roomName.isEmpty ? "Untitled Room" : roomName
     super.init(
       // TODO: localize once a String Catalog is in place.
-      title: "Close “\(name)”?",
+      title: "Delete “\(name)”?",
       subtitle: "This removes the room from the sidebar permanently.",
-      systemImage: "xmark.circle",
+      systemImage: "trash",
       width: 440,
       theme: theme
     )
@@ -50,7 +46,7 @@ public final class RoomCloseViewController: MosaicSheetViewController {
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in
         self?.onCancelled()
       },
-      confirm: .init(title: "Close Room", style: .destructive) { [weak self] in
+      confirm: .init(title: "Delete Room", style: .destructive) { [weak self] in
         self?.onConfirm()
       }
     )

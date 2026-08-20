@@ -188,6 +188,39 @@ struct MosaicTerminalViewBellTests {
     view.send(txt: "y")
     #expect(inputs == 1)
   }
+
+  @Test func hostOutputReportsOnOutput() {
+    _ = NSApplication.shared
+    let view = MosaicTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 240))
+    var outputs = 0
+    view.onOutput = { outputs += 1 }
+    view.dataReceived(slice: Array("hi".utf8)[...])
+    #expect(outputs == 1)
+  }
+}
+
+@MainActor
+@Suite
+struct TerminalRecentOutputTests {
+  @Test func outputAtTheShellKeepsRunningUntilTheWindowCloses() {
+    let sessions = TerminalSessionStore()
+    let id = CanvasNodeID()
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    sessions.noteOutput(for: id, now: t0)
+    #expect(sessions.attention.status(for: id) == .running)
+    sessions.considerForeground(.atShell, for: id, now: t0.addingTimeInterval(0.4))
+    #expect(sessions.attention.status(for: id) == .running)
+    sessions.considerForeground(.atShell, for: id, now: t0.addingTimeInterval(2))
+    #expect(sessions.attention.status(for: id) == .quiet)
+  }
+
+  @Test func recentOutputDoesNotOverrideWaiting() {
+    let sessions = TerminalSessionStore()
+    let id = CanvasNodeID()
+    sessions.attention.bell(for: id)
+    sessions.noteOutput(for: id)
+    #expect(sessions.attention.status(for: id) == .waiting)
+  }
 }
 
 @MainActor

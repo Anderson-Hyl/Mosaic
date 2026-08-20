@@ -120,6 +120,33 @@ func createTileAppendsCenteredNoteAndSelectsIt() async {
 
 @MainActor
 @Test
+func createTileCanCarryAPastedNoteBody() async {
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+
+  let id = CanvasNodeID(rawValue: UUID(0))
+  await store.send(.createTile(kind: .note, at: .zero, content: "Standup notes\n- one")) {
+    $0.nodes = [
+      CanvasNode(
+        id: id,
+        kind: .note,
+        title: "Standup notes",
+        frame: CanvasRect(x: -120, y: -80, width: 240, height: 160),
+        content: "Standup notes\n- one"
+      )
+    ]
+    $0.selection = [id]
+    $0.focusedNodeID = id
+  }
+}
+
+@MainActor
+@Test
 func createTileAtWorldPointCentersOnPoint() async {
   let store = TestStore(
     initialState: CanvasFeature.State(nodes: [])

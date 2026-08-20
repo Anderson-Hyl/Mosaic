@@ -379,6 +379,16 @@ struct TileShortcutTests {
       ) == .toggleOverview
     )
     #expect(
+      MosaicRootViewController.shouldLockOverview(
+        held: MosaicRootViewController.focusSwitchHoldDelay / 2
+      )
+    )
+    #expect(
+      !MosaicRootViewController.shouldLockOverview(
+        held: MosaicRootViewController.focusSwitchHoldDelay + 0.05
+      )
+    )
+    #expect(
       MosaicRootViewController.canvasChromeChord(
         from: keyEvent(characters: "h", modifiers: .option)
       ) == .goHome
@@ -431,5 +441,64 @@ struct TileShortcutTests {
       isPresentingMaximize: true
     ).compactMap(\.item?.id)
     #expect(ids.contains(CanvasWorkspaceViewController.fitTileItemID) == false)
+  }
+
+  @Test
+  func waitingJumpPrefersTheLoadedRoomThenElsewhere() {
+    let local = CanvasNodeID()
+    let remote = CanvasNodeID()
+    let room = UUID()
+    let elsewhere = [
+      RoomStore.TileJumpRecord(
+        id: remote.rawValue,
+        roomID: room,
+        roomName: "Studio",
+        title: "Agent",
+        kind: .agent
+      )
+    ]
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: local,
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == .local(local)
+    )
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: remote,
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == .elsewhere(roomID: room, tileID: remote)
+    )
+    #expect(
+      MosaicRootViewController.waitingJump(
+        id: CanvasNodeID(),
+        loaded: [local],
+        elsewhere: elsewhere
+      ) == nil
+    )
+  }
+
+  @Test
+  func waitingTitlesNameOtherRooms() {
+    let local = CanvasNodeID()
+    let remote = CanvasNodeID()
+    let titles = MosaicRootViewController.waitingTitles(
+      waiting: [local, remote],
+      loaded: [
+        CanvasNode(id: local, kind: .terminal, title: "Build", frame: .zero)
+      ],
+      elsewhere: [
+        RoomStore.TileJumpRecord(
+          id: remote.rawValue,
+          roomID: UUID(),
+          roomName: "Studio",
+          title: "Agent",
+          kind: .agent
+        )
+      ]
+    )
+    #expect(titles == ["Build", "Agent — Studio"])
   }
 }

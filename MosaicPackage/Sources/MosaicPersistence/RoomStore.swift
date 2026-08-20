@@ -540,6 +540,16 @@ public enum RoomStore {
     }
   }
 
+  public static func tileIDs(roomID: UUID) async throws -> [CanvasNodeID] {
+    @Dependency(\.defaultDatabase) var database
+    return try await database.read { db in
+      try Tile
+        .where { $0.roomID.eq(roomID) }
+        .fetchAll(db)
+        .map { CanvasNodeID(rawValue: $0.id) }
+    }
+  }
+
   public static func tileIDs(
     kind: CanvasNodeKind,
     roomID: UUID? = nil

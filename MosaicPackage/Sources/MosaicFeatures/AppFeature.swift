@@ -186,6 +186,7 @@ public enum AgentCommand: Equatable, Sendable {
   case openRoom(roomID: UUID, workspaceID: UUID?)
   case updateRoom(name: String, directoryPath: String?)
   case pinRoom(roomID: UUID, tint: WorkspaceAccent?)
+  case deleteRoom(roomID: UUID)
 
   // MARK: Workspaces
   case createWorkspace(id: UUID, roomID: UUID, name: String, directoryPath: String?)
@@ -687,7 +688,6 @@ public struct AppFeature {
     case soundtrackPickerDismissed
     case soundtrackSet(RoomSoundtrack?)
     case roomPinChanged(roomID: UUID, tint: WorkspaceAccent?)
-    /// Sidebar "Close Room": opens the confirmation sheet.
     case closeRoomTapped(roomID: UUID)
     case roomCloseConfirmed
     case roomCloseCancelled
@@ -2000,18 +2000,7 @@ public struct AppFeature {
         let closedID = target.roomID
         let wasActive = state.roomID == closedID
         state.roomClose = nil
-        // Terminal sessions for the active room are closed by the root
-        // controller before this action is sent — the store lives there.
-        return .run { send in
-          let result = await withErrorReporting {
-            try await RoomStore.deleteRoom(roomID: closedID)
-          }
-          guard let result else { return }
-          await send(.outlineLoaded(result.outline))
-          if wasActive {
-            await send(.roomLoaded(result.fallback))
-          }
-        }
+        return deleteRoom(id: closedID, wasActive: wasActive)
 
       case .undoRequested:
         // Whatever the card offered to undo is being undone (or there is
@@ -2245,6 +2234,14 @@ public struct AppFeature {
 
       case let .agent(.pinRoom(roomID, tint)):
         return .send(.roomPinChanged(roomID: roomID, tint: tint))
+
+      case let .agent(.deleteRoom(roomID)):
+        guard let room = state.outline.first(where: { $0.id == roomID }), !room.isLobby else {
+          return .none
+        }
+        let wasActive = state.roomID == roomID
+        state.roomClose = nil
+        return deleteRoom(id: roomID, wasActive: wasActive)
 
       case let .agent(.updateWorkspace(id, name, summary, layout, accent, frame)):
         guard let region = state.canvas.workspaces.first(where: { $0.id == id })
@@ -2755,6 +2752,19 @@ public struct AppFeature {
         )
       }
     )
+  }
+
+  private func deleteRoom(id: UUID, wasActive: Bool) -> Effect<Action> {
+    .run { send in
+      let result = await withErrorReporting {
+        try await RoomStore.deleteRoom(roomID: id)
+      }
+      guard let result else { return }
+      await send(.outlineLoaded(result.outline))
+      if wasActive {
+        await send(.roomLoaded(result.fallback))
+      }
+    }
   }
 
   private func applyHistory(_ memento: CanvasMemento, state: inout State) -> Effect<Action> {

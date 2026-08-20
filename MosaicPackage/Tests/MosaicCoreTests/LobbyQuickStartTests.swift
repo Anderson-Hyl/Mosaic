@@ -19,6 +19,7 @@ struct LobbyQuickStartTests {
     ])
     #expect(LobbyQuickStart.worktreeActionID == "mosaic.worktree")
     #expect(LobbyQuickStart.headline == "Drop something to start")
+    #expect(LobbyQuickStart.subtitle == "Folder → workspace · URL → web tile · Paste → note")
   }
 
   @Test
