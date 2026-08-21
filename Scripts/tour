@@ -483,6 +483,30 @@ class Control:
         return decoded
 
 
+# Every intended sound and every beat, timestamped — post-production
+# rebuilds the soundtrack from this even when the recording is silent.
+SCORE_EVENTS: list[dict] = []
+
+
+def score_event(kind: str, **payload) -> None:
+    SCORE_EVENTS.append({"t": round(time.monotonic(), 3), "kind": kind, **payload})
+
+
+def write_score_log() -> Path | None:
+    if not SCORE_EVENTS:
+        return None
+    path = Path(tempfile.gettempdir()) / (
+        "mosaic-tour-score-" + time.strftime("%Y%m%d-%H%M%S") + ".json"
+    )
+    payload = {
+        "version": 1,
+        "wall_clock": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "events": SCORE_EVENTS,
+    }
+    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    return path
+
+
 class StillsCapture:
     """Per-beat window stills — the 1080p acceptance pass reviews these."""
 
@@ -511,11 +535,13 @@ class Director:
 
     def act(self, title: str) -> None:
         print(f"\n[{time.monotonic() - self.started:6.1f}s] {title}", flush=True)
+        score_event("act", title=title)
         if self.stills is not None:
             self.stills.shot(title)
 
     def beat(self, text: str) -> None:
         print(f"[{time.monotonic() - self.started:6.1f}s]   {text}", flush=True)
+        score_event("beat", title=text)
 
     def warn(self, text: str) -> None:
         print(f"tour: warning: {text}", file=sys.stderr, flush=True)
@@ -1110,9 +1136,11 @@ class TourSound:
         write_attention_bell(self.bell_path)
 
     def click(self) -> None:
+        score_event("click", muted=self.muted)
         self._play(self.click_path, 0.55)
 
     def bell(self) -> None:
+        score_event("bell", muted=self.muted)
         self._play(self.bell_path, 0.5)
 
     def _play(self, path: Path, volume: float) -> None:
@@ -1223,6 +1251,13 @@ def type_with_sound(
     characters_per_second: float,
     muted: bool,
 ) -> None:
+    score_event(
+        "type",
+        chars=len(text),
+        cps=round(characters_per_second, 2),
+        muted=muted,
+        text=text[:2000],
+    )
     timeout = len(text) / max(characters_per_second, 1.0) + 12
     if muted or not Path("/usr/bin/afplay").exists():
         control.call(
@@ -4304,6 +4339,9 @@ def main() -> int:
         if director.stills is not None:
             director.stills.shot("final")
         print("\ncut", flush=True)
+        score_path = write_score_log()
+        if score_path is not None:
+            print(f"score log: {score_path}", flush=True)
         if args.keep:
             print(f"Tour room kept open: {args.room_name}", flush=True)
         else:
