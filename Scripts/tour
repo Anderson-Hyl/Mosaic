@@ -1,39 +1,44 @@
 #!/usr/bin/env python3
-"""Record Mosaic's complete story tour: a rainy-morning release check.
+"""Record a Mosaic story tour. Two stories share one machine.
 
-The tour is one small, real job instead of a feature reel. A programmer opens
-Mosaic on a wet Saturday morning, gives the room a soundtrack, gathers the
-sources for yesterday's MusicKit merge, runs the focused tests, asks an agent
-for a read-only review, and leaves the result where Monday can find it.
+`--story three-strands` (the default) is the main tour: an afternoon where
+three lines of work run at once. It opens on the pain — a tmux tile where
+three real sessions share one viewport and a bell rings in a hidden window —
+then pulls out to the canvas where each strand has its own ground, and lets
+the attention layer carry the plot: real waiting signals, the pill, the
+overview glance, a real failure collected where it happened.
+
+`--story rain-check` is the earlier single-task story: a rainy Saturday
+morning release check, kept as a variant.
 
 Two local surfaces play different roles:
 
 * semantic MCP owns durable state and runtime work;
 * the Debug-only UIDriver proves the visible gestures: menus, Command-drag,
-  sheets, real character events, and a final alignment drag.
+  sheets, real character events, and the ⌥O / ⌥Tab chord drivers.
 
-Text tiles carry every line of narration. Their characters are typed through
-the responder chain while this script plays a generated, deterministic
+Text tiles carry every caption. Their characters are typed through the
+responder chain while this script plays a generated, deterministic
 typewriter — a short thock per key, not a synth beep. No audio asset or
 private system sound is required.
 
     Scripts/tour --list
     Scripts/tour --preflight
     Scripts/tour --countdown 8
-    Scripts/tour --speed 2 --no-music --agent none
+    Scripts/tour --story rain-check
     Scripts/tour --smoke
     Scripts/tour --keep
     Scripts/tour --reuse-room
     Scripts/tour --no-lock
-    Scripts/tour --lock-ending
 
 The full take needs an installed Debug build because the control socket is not
 part of Release. The script launches the app from /Applications itself, stages
 one directory-checked room, hides it for the countdown, then opens it on cue.
-Tour orchestration does not write source files; `swift test` writes its normal
-build artifacts, and the external reviewer is instructed, but not sandboxed,
-to stay read-only. The script restores the room, camera, selection, background,
-and presentation that were on screen before the take.
+Nothing on camera is staged as an outcome: waiting comes from real signals (or
+a script-side report that the Review note discloses), test results from real
+exit codes, green dots from real session exits. The script restores the room,
+camera, selection, background, and presentation that were on screen before
+the take.
 """
 
 from __future__ import annotations
@@ -62,12 +67,18 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parent.parent
+DEFAULT_STORY = "three-strands"
 DEFAULT_ROOM = "Mosaic - Rain Check Tour"
+THREE_STRANDS_ROOM = "Mosaic - Three Strands Tour"
 DEFAULT_WORKSPACE = "MusicKit release check"
 DEFAULT_WEB_URL = "https://developer.apple.com/documentation/musickit"
 DEFAULT_SOUNDTRACK_MATCH = "Voyages Thrupence"
-ROOM_OWNERSHIP_FILE = "rain-check-tour-rooms.json"
+ROOM_OWNERSHIP_FILE = "tour-rooms.json"
+LEGACY_ROOM_OWNERSHIP_FILE = "rain-check-tour-rooms.json"
 AGENT_COMPLETION_MARKER = "MOSAIC_REVIEW_COMPLETE"
+TMUX_SOCKET = "mosaic-tour"
+TMUX_SESSION = "tour-tabs"
+SCRATCH_DIR = REPO / ".tour"
 
 APP_CANDIDATES = (
     Path("/Applications/Mosaic Debug.app"),
@@ -88,6 +99,14 @@ REQUIRED_CONTROL_COMMANDS = {
     "tile.chrome",
     "tile.rain",
     "tile.row",
+}
+
+# The chord drivers shipped together; requiring all three is the stale-binary
+# check even though the main story only drives the overview pair.
+THREE_STRANDS_CONTROL_COMMANDS = REQUIRED_CONTROL_COMMANDS | {
+    "overview.peek",
+    "overview.toggle",
+    "focus.bounce",
 }
 
 REQUIRED_TOOLS = {
@@ -112,6 +131,7 @@ REQUIRED_TOOLS = {
     "mosaic_start_terminal",
     "mosaic_send_terminal_input",
     "mosaic_read_terminal",
+    "mosaic_set_tile_status",
     "mosaic_lock",
 }
 
@@ -121,7 +141,7 @@ AGENT_READY_MARKERS = {
     "grok": ("ask grok", "always-approve", "shift+tab", "ctrl+c"),
 }
 
-RUNNING_ORDER = (
+RAIN_CHECK_RUNNING_ORDER = (
     ("Open", "Mosaic appears on the room that was already open", 5),
     ("Morning", "A note, then the rain turns heavy with thunder", 22),
     ("Floor", "Canvas controls switch the floor from grid to dots", 8),
@@ -136,6 +156,36 @@ RUNNING_ORDER = (
     ("Close", "The camera remembers the whole morning", 8),
     ("Rest", "A last note, then Mosaic locks", 12),
 )
+
+THREE_STRANDS_RUNNING_ORDER = (
+    ("Tabs · one", "Tight on the tmux tile: three sessions, one visible", 8),
+    ("Tabs · switch", "Over to release; refactor disappears from view", 6),
+    ("Tabs · bell", "A bell rings in a hidden window; the prompt sat waiting", 12),
+    ("The turn", "Pull out: the tmux tile is one square among three strands", 19),
+    ("The strands", "Agent edits and the diff answers; tests start on camera", 25),
+    ("Two asks", "Bell before picture; the pill jumps to the oldest ask", 30),
+    ("The glance", "A note elsewhere; hold-peek, then lock and click a card", 30),
+    ("Collect", "Real exit code on screen; a sticky where it happened", 20),
+    ("Close", "Pull out; everything in its place; Mosaic locks", 15),
+)
+
+THREE_STRANDS_CAPTIONS = {
+    "one": "Three sessions. One visible at a time.",
+    "which": "Which one was waiting? For how long?",
+    "ground": "Give every session its own ground.",
+    "edits": "The agent edits. The diff answers.",
+    "tests": "Tests run where you left them.",
+    "beside": "The answer was already beside the question.",
+    "lost": "Many threads. One surface. Nothing lost.",
+    "thinking": "Still thinking. It'll keep.",
+    "no_result": "Didn't catch a result — it's all still here.",
+}
+
+# T3's acceptance needs the wide three-strand shot to stay live and readable:
+# non-focused terminals fall to blank thumbnails below zoom 0.35 or 48px of
+# screen height.
+MIN_STRAND_ZOOM = 0.35
+MIN_TILE_SCREEN_HEIGHT = 48.0
 
 
 class TourError(RuntimeError):
@@ -198,6 +248,35 @@ class Frame:
             float(payload["width"]),
             float(payload["height"]),
         )
+
+
+# The three-strands stage: strands side by side, a meeting note in the free
+# area, the tmux tabs prop above, and a caption strip per beat. World coords.
+TS_FRAMES = {
+    "ws_a": Frame(-1160, -160, 640, 600),
+    "ws_b": Frame(-440, -160, 560, 600),
+    "ws_c": Frame(200, -160, 640, 600),
+    "a_agent": Frame(-1120, -60, 280, 400),
+    "a_diff": Frame(-810, -60, 270, 400),
+    "a_review": Frame(-1120, 370, 580, 130),
+    "b_agent": Frame(-400, -60, 480, 400),
+    "c_term": Frame(240, -60, 560, 400),
+    "meeting": Frame(-380, 520, 420, 200),
+    "tmux": Frame(-380, -700, 760, 440),
+    "sticky": Frame(870, 20, 300, 200),
+    # Caption strips sit in the gaps between tiles, placed inside the view of
+    # the beat that types them (checked against the camera math above 0.76 /
+    # 1.35 zoom): Act 0's pair under the tmux prop, the strand captions on
+    # the strip above the workspace bands, the rest in the free area.
+    "cap_one": Frame(-370, -245, 340, 55),
+    "cap_which": Frame(30, -245, 350, 55),
+    "cap_ground": Frame(-450, 770, 560, 55),
+    "cap_edits": Frame(-1160, -240, 340, 55),
+    "cap_tests": Frame(420, -240, 480, 55),
+    "cap_beside": Frame(-800, -240, 420, 55),
+    "cap_seen": Frame(870, 260, 460, 55),
+    "cap_final": Frame(-460, 860, 560, 55),
+}
 
 
 def process_executable(pid: int) -> Path | None:
@@ -542,12 +621,14 @@ def stale_control_message(missing: list[str]) -> str:
     )
 
 
-def require_control_surface(control: Control) -> None:
+def require_control_surface(
+    control: Control, required: set[str] = REQUIRED_CONTROL_COMMANDS
+) -> None:
     """Refuse a Debug binary that predates the chrome commands the take uses."""
     ping = control.call("ping")
     listed = ping.get("commands")
     if isinstance(listed, list) and listed:
-        missing = sorted(REQUIRED_CONTROL_COMMANDS - {str(name) for name in listed})
+        missing = sorted(required - {str(name) for name in listed})
         if missing:
             raise TourError(stale_control_message(missing))
         return
@@ -645,6 +726,10 @@ def room_ownership_path(app: AppTarget) -> Path:
 def load_room_ownership(app: AppTarget) -> dict:
     path = room_ownership_path(app)
     if not path.exists():
+        # Claims written before the file lost its rain-check-only name still
+        # count; new claims are always written to the new file.
+        path = SUPPORT_ROOT / app.support_name / LEGACY_ROOM_OWNERSHIP_FILE
+    if not path.exists():
         return {"version": 1, "rooms": {}}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -656,7 +741,11 @@ def load_room_ownership(app: AppTarget) -> dict:
 
 
 def claim_tour_room(
-    app: AppTarget, room_name: str, room_id: str, directory: str | Path
+    app: AppTarget,
+    room_name: str,
+    room_id: str,
+    directory: str | Path,
+    story: str = "rain-check",
 ) -> None:
     path = room_ownership_path(app)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -665,6 +754,7 @@ def claim_tour_room(
     payload["rooms"][room_name] = {
         "room_id": room_id,
         "directory": str(Path(directory).resolve()),
+        "story": story,
     }
     temporary: Path | None = None
     try:
@@ -812,7 +902,12 @@ def call_in_room(
     return result
 
 
-def reset_tour_room(session: MCPSession, room_id: str, director: Director) -> None:
+def reset_tour_room(
+    session: MCPSession,
+    room_id: str,
+    director: Director,
+    opening_camera: tuple[float, float, float] = (-520, -190, 1.0),
+) -> None:
     canvas = require_room(session, room_id, "tour-room reset")
     call_in_room(session, room_id, "ending presentation", "mosaic_present")
     for tile in list(canvas.get("tiles") or []):
@@ -865,7 +960,12 @@ def reset_tour_room(session: MCPSession, room_id: str, director: Director) -> No
         room_id,
         "setting the opening camera",
         "mosaic_set_camera",
-        {"center_x": -520, "center_y": -190, "zoom": 1.0, "settled": True},
+        {
+            "center_x": opening_camera[0],
+            "center_y": opening_camera[1],
+            "zoom": opening_camera[2],
+            "settled": True,
+        },
     )
     clean = require_room(session, room_id, "tour-room reset verification")
     if clean.get("tiles") or clean.get("workspaces"):
@@ -971,19 +1071,28 @@ def create_ui_tile(
 
 
 class TourSound:
-    """Generated mouse clicks and typewriter ticks. No audio files in the repo."""
+    """Generated mouse clicks, typewriter ticks, and the attention bell.
+    No audio files in the repo."""
 
     def __init__(self, muted: bool):
         self.muted = muted
         self._scratch = tempfile.TemporaryDirectory(prefix="mosaic-tour-audio-")
         self.click_path = Path(self._scratch.name) / "click.wav"
+        self.bell_path = Path(self._scratch.name) / "bell.wav"
         write_mouse_click(self.click_path)
+        write_attention_bell(self.bell_path)
 
     def click(self) -> None:
+        self._play(self.click_path, 0.55)
+
+    def bell(self) -> None:
+        self._play(self.bell_path, 0.5)
+
+    def _play(self, path: Path, volume: float) -> None:
         if self.muted or not Path("/usr/bin/afplay").exists():
             return
         subprocess.Popen(
-            ["/usr/bin/afplay", "-v", "0.55", str(self.click_path)],
+            ["/usr/bin/afplay", "-v", str(volume), str(path)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -1013,6 +1122,26 @@ def write_mouse_click(path: Path) -> None:
 
     pulse(0.0, 170, 6400, 140)
     pulse(0.028, 260, 3800, 180)
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(sample_rate)
+        output.writeframes(samples.tobytes())
+
+
+def write_attention_bell(path: Path) -> None:
+    """A soft two-partial bell for the moment a waiting signal lands."""
+    sample_rate = 22_050
+    duration = 0.6
+    samples = array.array("h", [0]) * int(duration * sample_rate)
+    for index in range(len(samples)):
+        t = index / sample_rate
+        envelope = math.exp(-5.5 * t)
+        value = envelope * (
+            0.7 * math.sin(2 * math.pi * 880 * t)
+            + 0.3 * math.sin(2 * math.pi * 1760 * t)
+        )
+        samples[index] = max(-32768, min(32767, int(9000 * value)))
     with wave.open(str(path), "wb") as output:
         output.setnchannels(1)
         output.setsampwidth(2)
@@ -1836,13 +1965,14 @@ def print_preflight(
     soundtrack: dict | None,
     agent_kind: str | None,
     agent_path: str | None,
+    story: str = "rain-check",
 ) -> None:
     info = control.call("canvas.info")
     tools = session.tools()
     missing = sorted(REQUIRED_TOOLS - tools)
     if missing:
         raise TourError(f"installed app is missing MCP tools: {', '.join(missing)}")
-    print("Rain Check tour preflight")
+    print(f"{story} tour preflight")
     print(f"  app          {app.path}")
     print(f"  bundle       {app.bundle_id}")
     print(f"  MCP          {app.mcp_socket}")
@@ -2612,26 +2742,850 @@ def record_take(
     )
 
 
-def print_running_order() -> None:
+# ===========================================================================
+# Three strands: the main tour
+# ===========================================================================
+
+
+class TmuxStage:
+    """Act 0's prop: a dedicated tmux server with three real windows.
+
+    Everything inside is a real process and a real wait; the host only decides
+    which window is visible and when the commands begin. The tile that shows
+    it runs `tmux attach`; deleting the tile ends that session, and the server
+    is killed right after — the prop leaves the stage completely.
+    """
+
+    WINDOWS = ("refactor", "upgrade", "release")
+
+    def __init__(self, smoke: bool):
+        self.smoke = smoke
+        self.started = False
+        self._scratch = tempfile.TemporaryDirectory(prefix="mosaic-tour-tmux-")
+
+    @staticmethod
+    def available() -> bool:
+        return shell_command_path("tmux") is not None
+
+    def _run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        result = subprocess.run(
+            ["tmux", "-L", TMUX_SOCKET, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if check and result.returncode:
+            raise TourError(
+                f"tmux {' '.join(args[:2])} failed: {result.stderr.strip() or result.stdout.strip()}"
+            )
+        return result
+
+    def start(self) -> None:
+        self._run("kill-server", check=False)
+        self._run(
+            "new-session", "-d", "-s", TMUX_SESSION, "-n", self.WINDOWS[0],
+            "-x", "220", "-y", "50",
+        )
+        for name in self.WINDOWS[1:]:
+            self._run("new-window", "-d", "-t", TMUX_SESSION, "-n", name)
+        self._run("select-window", "-t", f"{TMUX_SESSION}:{self.WINDOWS[0]}")
+        # The bell must mark the hidden window's tab without alerting the
+        # attached client — Act 0's point is that it rings where you cannot
+        # see it. Mosaic's own attention bell belongs to the strands, later.
+        self._run("set-option", "-t", TMUX_SESSION, "bell-action", "none")
+        self._run("set-window-option", "-t", TMUX_SESSION, "monitor-bell", "on")
+        self.started = True
+
+    def attach_command(self) -> str:
+        return f"exec tmux -L {TMUX_SOCKET} attach -t {TMUX_SESSION}"
+
+    def _send(self, window: str, command: str) -> None:
+        self._run("send-keys", "-t", f"{TMUX_SESSION}:{window}", command, "Enter")
+
+    def begin_act0(self, refactor_agent_path: str | None) -> None:
+        """Start all three windows' real work on cue.
+
+        refactor streams in view; upgrade works hidden and rings its bell when
+        it blocks on stdin; release compiles and runs the focused tests (this
+        run also warms the build for strand C's on-camera run later).
+        """
+        upgrade_script = Path(self._scratch.name) / "upgrade.sh"
+        if self.smoke:
+            upgrade_script.write_text(
+                "#!/bin/sh\n"
+                "echo checking packages\n"
+                "sleep 0.4\n"
+                "printf 'apply 3 migrations? [y/N] '\n"
+                "printf '\\a'\n"
+                "read -r answer\n"
+                "sleep 600\n",
+                encoding="utf-8",
+            )
+        else:
+            upgrade_script.write_text(
+                "#!/bin/sh\n"
+                "echo '# rehearsing the dependency upgrade'\n"
+                f"cd {shlex.quote(str(REPO))}\n"
+                "swift package --package-path MosaicPackage describe --type text | head -18\n"
+                "sleep 6\n"
+                "echo ''\n"
+                "echo 'wrote migration plan to upgrade.plan'\n"
+                "sleep 4\n"
+                "printf 'apply 3 migrations? [y/N] '\n"
+                "printf '\\a'\n"
+                "read -r answer\n"
+                "echo cancelled\n"
+                "sleep 600\n",
+                encoding="utf-8",
+            )
+        upgrade_script.chmod(0o755)
+
+        if self.smoke:
+            refactor = "for i in 1 2 3 4 5 6; do echo step $i; sleep 0.2; done; sleep 600"
+            release = "printf 'suite started\\n'; sleep 600"
+        elif refactor_agent_path:
+            prompt = (
+                "In six short lines, read Scripts/diff-watch and describe what "
+                "it shows and one thing you would improve. Plain text only."
+            )
+            refactor = (
+                f"cd {shlex.quote(str(REPO))} && "
+                f"{shlex.quote(refactor_agent_path)} -p {shlex.quote(prompt)}; sleep 600"
+            )
+        else:
+            refactor = (
+                f"cd {shlex.quote(str(REPO))} && "
+                "git --no-pager log --stat -6; sleep 600"
+            )
+        if not self.smoke:
+            release = (
+                f"cd {shlex.quote(str(REPO))} && "
+                "swift test --package-path MosaicPackage --filter MusicAppPlaybackTests; "
+                "sleep 600"
+            )
+        self._send("refactor", refactor)
+        self._send("upgrade", str(upgrade_script))
+        self._send("release", release)
+
+    def select(self, window: str) -> None:
+        self._run("select-window", "-t", f"{TMUX_SESSION}:{window}")
+
+    def bell_flagged(self, window: str = "upgrade") -> bool:
+        result = self._run(
+            "list-windows", "-t", TMUX_SESSION, "-F", "#{window_name} #{window_flags}",
+            check=False,
+        )
+        for line in result.stdout.splitlines():
+            parts = line.split(None, 1)
+            if parts and parts[0] == window and "!" in (parts[1] if len(parts) > 1 else ""):
+                return True
+        return False
+
+    def close(self) -> None:
+        if self.started:
+            self._run("kill-server", check=False)
+            self.started = False
+        try:
+            self._scratch.cleanup()
+        except OSError:
+            pass
+
+
+def strand_bounds() -> Frame:
+    bounds = TS_FRAMES["ws_a"]
+    for key in ("ws_b", "ws_c", "meeting"):
+        bounds = bounds.union(TS_FRAMES[key])
+    return bounds
+
+
+def verify_three_strands_composition(width: float, height: float) -> None:
+    """The wide shot must keep every strand terminal live and readable.
+
+    Below zoom 0.35 (or 48px of screen height) a non-focused terminal falls
+    to a blank thumbnail; a take framed below that line photographs nothing.
+    """
+    padding = 100.0
+    bounds = strand_bounds()
+    usable_width = max(100.0, width - padding * 2)
+    usable_height = max(100.0, height - padding * 2)
+    zoom = min(1.35, usable_width / bounds.width, usable_height / bounds.height)
+    if zoom < MIN_STRAND_ZOOM:
+        raise TourError(
+            f"the three-strand shot needs zoom >= {MIN_STRAND_ZOOM} but the "
+            f"{width:.0f}x{height:.0f} window gives {zoom:.2f}; use a larger "
+            "--width/--height or a bigger screen"
+        )
+    for key in ("a_agent", "a_diff", "b_agent", "c_term"):
+        screen_height = TS_FRAMES[key].height * zoom
+        if screen_height < MIN_TILE_SCREEN_HEIGHT:
+            raise TourError(
+                f"tile {key} would be {screen_height:.0f}px tall in the wide "
+                f"shot (< {MIN_TILE_SCREEN_HEIGHT:.0f}px); the composition "
+                "cannot keep it live"
+            )
+
+
+def opening_camera_for_tmux(width: float, height: float) -> tuple[float, float, float]:
+    frame = TS_FRAMES["tmux"]
+    padding = 70.0
+    zoom = min(
+        1.35,
+        max(100.0, width - padding * 2) / frame.width,
+        max(100.0, height - padding * 2) / frame.height,
+    )
+    return (frame.center_x, frame.center_y, zoom)
+
+
+def choose_two_agents(preference: str) -> tuple[tuple[str | None, str | None], tuple[str | None, str | None]]:
+    """Two real agent CLIs for strands A and B; distinct when possible."""
+    first = choose_agent(preference)
+    if first[0] is None:
+        return (None, None), (None, None)
+    order = [kind for kind in ("claude", "codex", "grok") if kind != first[0]]
+    for kind in order:
+        path = shell_command_path(kind)
+        if path:
+            return first, (kind, path)
+    return first, first
+
+
+def strand_brief(strand: str, tile_id: str, review_tile_id: str) -> str:
+    """v0 brief, typed into the agent session off camera at staging.
+
+    T2 owns the final wording (and closes the BEL-coverage question); the
+    shape is fixed here: a real small task, a waiting signal before touching
+    anything, an honest exit when done.
+    """
+    path = REPO / "Scripts" / f"agent-brief-strand-{strand}.md"
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        text = (
+            text.replace("{{TILE_ID}}", tile_id)
+            .replace("{{REVIEW_TILE_ID}}", review_tile_id)
+            .replace("{{SCRATCH}}", str(SCRATCH_DIR))
+        )
+        # The brief is typed into a REPL where a newline submits; it has to
+        # travel as one line.
+        return " ".join(text.split())
+    if strand == "a":
+        task = (
+            f"Read Scripts/diff-watch, then write a six-line improvement note to "
+            f"{SCRATCH_DIR}/strand-a-notes.md (create the directory if needed). "
+            "Do not edit any other file."
+        )
+    else:
+        task = (
+            "Read Scripts/tour-room and summarize in five lines what it automates. "
+            "Do not edit or create any file."
+        )
+    return (
+        f"{task} Before you start, ask me one short yes/no question about scope "
+        "and wait for my answer. When you ask, report that you are waiting: if "
+        f"Mosaic MCP tools are available, call mosaic_set_tile_status with "
+        f'tile_id {tile_id} and status "waiting"; otherwise print the terminal '
+        "bell character (BEL, \\a) as you ask. After my answer, finish the task, "
+        "print one concluding line, and then exit this CLI session immediately."
+    )
+
+
+def tile_status(session: MCPSession, room_id: str, tile_id: str) -> tuple[str, str]:
+    canvas = require_room(session, room_id, "reading a tile status")
+    tile = next(
+        (item for item in canvas.get("tiles") or [] if item.get("id") == tile_id),
+        None,
+    )
+    if tile is None:
+        return "gone", ""
+    return str(tile.get("status") or "quiet"), str(tile.get("status_note") or "")
+
+
+def wait_for_status(
+    session: MCPSession,
+    room_id: str,
+    tile_id: str,
+    wanted: set[str],
+    timeout: float,
+) -> str | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status, _ = tile_status(session, room_id, tile_id)
+        if status in wanted:
+            return status
+        time.sleep(0.3)
+    return None
+
+
+def read_test_exit(session: MCPSession, tile_id: str) -> int | None:
+    try:
+        screen = terminal_screen(session, tile_id)
+    except ToolError:
+        return None
+    match = re.search(r"__MOSAIC_TEST_EXIT:(\d+)", screen.get("text", ""))
+    return int(match.group(1)) if match else None
+
+
+def create_caption(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    text: str,
+    frame: Frame,
+    muted: bool,
+    room_id: str,
+    linger: float = 1.0,
+) -> dict:
+    """A caption tile typed in place — the camera stays where the beat put it."""
+    tile = create_ui_tile(
+        session, control, "text", frame, director, room_id, keep_created_size=True
+    )
+    cps = (16 if director.smoke else 12.5) * director.speed
+    type_with_sound(control, text, cps, muted or director.smoke)
+    control.call("key", {"name": "escape"})
+    require_room(session, room_id, "typing a caption")
+    director.hold(linger)
+    return tile
+
+
+@dataclass
+class StrandStage:
+    workspace_ids: dict
+    tiles: dict
+    agent_a: tuple[str | None, str | None]
+    agent_b: tuple[str | None, str | None]
+    ready_a: bool
+    ready_b: bool
+
+
+def stage_three_strands(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    room_id: str,
+    args: argparse.Namespace,
+    width: float,
+    height: float,
+) -> StrandStage:
+    """Build the whole afternoon before the countdown: three workspaces, the
+    strand tiles, two live agent sessions, the tmux prop, and the opening
+    camera. Nothing here is a staged outcome — the sessions are real and the
+    take reads whatever they actually do."""
+    director.act("Staging the afternoon (off camera)")
+    verify_three_strands_composition(width, height)
+
+    workspace_ids: dict = {}
+    for key, name, summary in (
+        ("ws_a", "Refactor", "Extract MixerCore; the diff answers the agent"),
+        ("ws_b", "Upgrade", "Second agent walks the dependency plan"),
+        ("ws_c", "Release", "Focused tests run where you left them"),
+    ):
+        frame = TS_FRAMES[key]
+        created = call_in_room(
+            session, room_id, "creating a strand workspace",
+            "mosaic_create_workspace", {"name": name},
+        )
+        workspace_ids[key] = created["workspace_id"]
+        call_in_room(
+            session, room_id, "placing a strand workspace",
+            "mosaic_update_workspace",
+            {
+                "workspace_id": created["workspace_id"],
+                "summary": summary,
+                "accent": "teal",
+                "x": frame.x,
+                "y": frame.y,
+                "width": frame.width,
+                "height": frame.height,
+            },
+        )
+    director.beat("three strands placed")
+
+    agent_a, agent_b = choose_two_agents(args.agent)
+    tiles: dict = {}
+    tiles["a_agent"] = create_semantic_tile(
+        session,
+        "agent" if agent_a[0] else "terminal",
+        f"{agent_a[0].title()} — refactor" if agent_a[0] else "Refactor session",
+        TS_FRAMES["a_agent"],
+        room_id=room_id,
+        workspace_id=workspace_ids["ws_a"],
+        agent=agent_a[0],
+    )["tile_id"]
+    tiles["a_diff"] = create_semantic_tile(
+        session, "terminal", "Diff", TS_FRAMES["a_diff"],
+        room_id=room_id, workspace_id=workspace_ids["ws_a"],
+    )["tile_id"]
+    tiles["a_review"] = create_semantic_tile(
+        session, "note", "Review", TS_FRAMES["a_review"],
+        room_id=room_id, workspace_id=workspace_ids["ws_a"],
+        content="Review\n\nCollected at the end of the afternoon.",
+    )["tile_id"]
+    tiles["b_agent"] = create_semantic_tile(
+        session,
+        "agent" if agent_b[0] else "terminal",
+        f"{agent_b[0].title()} — upgrade" if agent_b[0] else "Upgrade session",
+        TS_FRAMES["b_agent"],
+        room_id=room_id,
+        workspace_id=workspace_ids["ws_b"],
+        agent=agent_b[0],
+    )["tile_id"]
+    tiles["c_term"] = create_semantic_tile(
+        session, "terminal", "Focused tests", TS_FRAMES["c_term"],
+        room_id=room_id, workspace_id=workspace_ids["ws_c"],
+    )["tile_id"]
+    tiles["meeting"] = create_semantic_tile(
+        session, "note", "Meeting", TS_FRAMES["meeting"],
+        room_id=room_id,
+        content="A meeting at 3.",
+    )["tile_id"]
+    director.beat("strand tiles placed")
+
+    # The diff terminal scrolls whatever really changes in the working tree.
+    call_in_room(
+        session, room_id, "starting the diff terminal",
+        "mosaic_start_terminal", {"tile_id": tiles["a_diff"], "focus": False},
+    )
+    type_terminal(session, director, tiles["a_diff"], "Scripts/diff-watch", room_id)
+
+    # Sessions start now so they are settled at their prompts before the
+    # countdown. The briefs wait for the take: sent off camera during Act 0
+    # (through MCP terminal input, while the camera is tight on the tmux
+    # prop), so no ask can put the pill on screen before its beat.
+    ready = {"a": False, "b": False}
+    for strand, (kind, _path), tile_key in (
+        ("a", agent_a, "a_agent"),
+        ("b", agent_b, "b_agent"),
+    ):
+        tile_id = tiles[tile_key]
+        call_in_room(
+            session, room_id, f"starting strand {strand.upper()}",
+            "mosaic_start_terminal", {"tile_id": tile_id, "focus": False},
+        )
+        if not kind:
+            type_terminal(
+                session, director, tile_id,
+                "git --no-pager show --stat --oneline HEAD", room_id,
+            )
+            continue
+        ready[strand] = wait_for_agent(
+            session, tile_id, kind,
+            3.0 if args.smoke else args.agent_timeout,
+            director, room_id,
+        )
+        if ready[strand]:
+            director.beat(f"strand {strand.upper()} ({kind}) is at its prompt")
+        else:
+            director.warn(
+                f"strand {strand.upper()} agent ({kind}) never reached a prompt; "
+                "its waiting beat will fall back to a script report"
+            )
+
+    stage = StrandStage(
+        workspace_ids=workspace_ids,
+        tiles=tiles,
+        agent_a=agent_a,
+        agent_b=agent_b,
+        ready_a=ready["a"],
+        ready_b=ready["b"],
+    )
+    return stage
+
+
+def stage_tmux_tile(
+    session: MCPSession,
+    director: Director,
+    room_id: str,
+    tmux_stage: TmuxStage,
+) -> str:
+    tmux_stage.start()
+    tile_id = create_semantic_tile(
+        session, "terminal", "tabs", TS_FRAMES["tmux"], room_id=room_id
+    )["tile_id"]
+    call_in_room(
+        session, room_id, "starting the tabs terminal",
+        "mosaic_start_terminal", {"tile_id": tile_id, "focus": False},
+    )
+    type_terminal(session, director, tile_id, tmux_stage.attach_command(), room_id)
+    director.beat("tmux prop attached")
+    return tile_id
+
+
+def answer_next_ask(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    room_id: str,
+    candidates: dict[str, str],
+    reply: str,
+) -> str | None:
+    """Click the pill, let the app glide to the oldest ask, and answer it.
+
+    The landing clears the amber dot the moment it arrives, so "whose waiting
+    flag just cleared" is the honest way to learn where we landed.
+    """
+    waiting_before = {
+        key: tile_status(session, room_id, tile_id)[0] == "waiting"
+        for key, tile_id in candidates.items()
+    }
+    if not any(waiting_before.values()):
+        return None
+    control.call("control.click", {"id": "waiting"})
+    deadline = time.monotonic() + 8
+    landed: str | None = None
+    while time.monotonic() < deadline and landed is None:
+        for key, tile_id in candidates.items():
+            if not waiting_before.get(key):
+                continue
+            if tile_status(session, room_id, tile_id)[0] != "waiting":
+                landed = key
+                break
+        time.sleep(0.2)
+    if landed is None:
+        director.warn("the pill click never cleared a waiting tile")
+        return None
+    director.hold(1.2)
+    type_terminal(session, director, candidates[landed], reply, room_id, chunk=4)
+    return landed
+
+
+def record_three_strands_take(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    args: argparse.Namespace,
+    room_id: str,
+    stage: StrandStage,
+    tmux_tile_id: str,
+    tmux_stage: TmuxStage,
+) -> None:
+    caps = THREE_STRANDS_CAPTIONS
+    frames = TS_FRAMES
+    tiles = stage.tiles
+    muted = args.mute_typewriter
+    degradations: list[str] = []
+
+    # -- Act 0 · Tabs -------------------------------------------------------
+    director.act("Tabs: one visible at a time")
+    tmux_stage.begin_act0(
+        stage.agent_a[1] if stage.agent_a[0] == "claude" else None
+    )
+    director.hold(1.8)
+    create_caption(
+        session, control, director, caps["one"], frames["cap_one"], muted, room_id
+    )
+    director.hold(2.5 if not args.smoke else 0.3)
+
+    director.act("Tabs: switch to release")
+    tmux_stage.select("release")
+    director.hold(4.0 if not args.smoke else 0.4)
+
+    director.act("Tabs: the bell you missed")
+    bell_deadline = time.monotonic() + (3.0 if args.smoke else 25.0)
+    rang = False
+    while time.monotonic() < bell_deadline:
+        if tmux_stage.bell_flagged():
+            rang = True
+            break
+        time.sleep(0.3)
+    if rang:
+        if control.sounds is not None:
+            control.sounds.bell()
+        director.beat("the upgrade window rang where nobody was looking")
+    else:
+        degradations.append("Act 0 bell flag was not observed before the switch")
+        director.warn("upgrade never flagged its bell in time; switching anyway")
+    director.hold(1.2)
+    create_caption(
+        session, control, director, caps["which"], frames["cap_which"], muted, room_id
+    )
+    tmux_stage.select("upgrade")
+    # While the camera sits on the stale prompt, the strand briefs go out off
+    # camera — MCP terminal input, no keyboard, no pixels outside the prop.
+    for strand, is_ready, tile_key in (
+        ("a", stage.ready_a, "a_agent"),
+        ("b", stage.ready_b, "b_agent"),
+    ):
+        if not is_ready:
+            continue
+        type_terminal(
+            session, director, tiles[tile_key],
+            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
+            room_id, chunk=12,
+        )
+        director.beat(f"strand {strand.upper()} brief sent")
+    director.hold(3.0 if not args.smoke else 0.4)
+
+    # -- The turn -----------------------------------------------------------
+    director.act("The turn")
+    mid = frames["tmux"].union(strand_bounds())
+    camera.frame(mid, padding=140, seconds=1.6)
+    call_in_room(
+        session, room_id, "removing the tabs prop",
+        "mosaic_delete_tile", {"tile_id": tmux_tile_id},
+    )
+    tmux_stage.close()
+    director.beat("the tabs prop leaves; its sessions end with it")
+    camera.frame(strand_bounds(), padding=100, seconds=1.8)
+    create_caption(
+        session, control, director, caps["ground"], frames["cap_ground"], muted, room_id
+    )
+    director.hold(1.5)
+
+    # -- The strands --------------------------------------------------------
+    director.act("The strands")
+    camera.frame(
+        frames["a_agent"].union(frames["a_diff"]), padding=120, seconds=1.3
+    )
+    director.hold(4.5 if not args.smoke else 0.5)
+    create_caption(
+        session, control, director, caps["edits"], frames["cap_edits"], muted, room_id
+    )
+    camera.frame(frames["b_agent"], padding=140, seconds=1.1)
+    director.hold(3.0 if not args.smoke else 0.4)
+    camera.frame(frames["c_term"], padding=140, seconds=1.1)
+    call_in_room(
+        session, room_id, "starting the release terminal",
+        "mosaic_start_terminal", {"tile_id": tiles["c_term"], "focus": False},
+    )
+    if args.smoke:
+        test_command = "printf '__MOSAIC_TEST_EXIT:0\\n'; sleep 0.4; exit 0"
+    else:
+        test_command = (
+            f"swift test --package-path MosaicPackage --filter {args.release_filter}; "
+            "code=$?; printf '\\n__MOSAIC_TEST_EXIT:%s\\n' \"$code\"; sleep 1.5; "
+            "exit $code"
+        )
+    type_terminal(session, director, tiles["c_term"], test_command, room_id)
+    director.beat("the release tests start on camera; the timeline runs on them")
+    create_caption(
+        session, control, director, caps["tests"], frames["cap_tests"], muted, room_id
+    )
+    camera.frame(frames["meeting"], padding=170, seconds=1.2)
+    director.hold(1.6)
+
+    # -- Two asks -----------------------------------------------------------
+    director.act("Two asks")
+    camera.frame(frames["c_term"], padding=140, seconds=1.2)
+    ask_timeout = 4.0 if args.smoke else args.ask_timeout
+    for key, label in (("a_agent", "A"), ("b_agent", "B")):
+        status = wait_for_status(
+            session, room_id, tiles[key], {"waiting"}, ask_timeout
+        )
+        if status is None:
+            call_in_room(
+                session, room_id, f"reporting strand {label} waiting",
+                "mosaic_set_tile_status",
+                {
+                    "tile_id": tiles[key],
+                    "status": "waiting",
+                    "note": "reported by the tour script",
+                },
+            )
+            degradations.append(
+                f"strand {label} waiting was reported by the script, not the agent"
+            )
+            director.warn(f"strand {label} never asked; script reported the wait")
+        if control.sounds is not None:
+            control.sounds.bell()
+        director.beat(f"strand {label} is waiting")
+        director.hold(1.5)
+
+    landed = answer_next_ask(
+        session, control, director, room_id,
+        {"a_agent": tiles["a_agent"], "b_agent": tiles["b_agent"]},
+        "yes, keep both",
+    )
+    if landed:
+        director.beat(f"answered the oldest ask ({landed})")
+    create_caption(
+        session, control, director, caps["beside"], frames["cap_beside"], muted, room_id
+    )
+    second = answer_next_ask(
+        session, control, director, room_id,
+        {"a_agent": tiles["a_agent"], "b_agent": tiles["b_agent"]},
+        "y",
+    )
+    if second:
+        director.beat(f"answered the second ask ({second})")
+    director.hold(1.0)
+
+    # -- The glance ---------------------------------------------------------
+    director.act("The glance")
+    camera.frame(frames["meeting"], padding=150, seconds=1.3)
+    meeting = frames["meeting"]
+    control.call("click", {"worldX": meeting.center_x, "worldY": meeting.bottom - 40})
+    type_with_sound(
+        control, "\nprep: demo numbers", 11 * director.speed, muted or director.smoke
+    )
+    control.call("key", {"name": "escape"})
+    director.hold(0.8)
+    control.call("overview.peek", {"seconds": 0.6 if args.smoke else 2.4}, timeout=30)
+    director.beat("hold-peek: the whole room, everything still running")
+    control.call("click", {"worldX": meeting.center_x, "worldY": meeting.bottom - 40})
+    type_with_sound(
+        control, "\nbring the exit codes", 11 * director.speed, muted or director.smoke
+    )
+    control.call("key", {"name": "escape"})
+
+    done_timeout = 5.0 if args.smoke else args.done_timeout
+    outcome = wait_for_status(
+        session, room_id, tiles["c_term"], {"succeeded", "failed"}, done_timeout
+    )
+    if outcome is None:
+        degradations.append("release tests had no outcome before the locked glance")
+        director.warn("release tests still running at the locked glance")
+    b_done = wait_for_status(
+        session, room_id, tiles["b_agent"], {"succeeded", "failed"},
+        2.0 if args.smoke else 20.0,
+    )
+    if b_done is None:
+        degradations.append("strand B had not exited before the locked glance")
+
+    toggled = control.call("overview.toggle", timeout=30)
+    if not toggled.get("open"):
+        director.warn("overview.toggle landed closed; toggling again")
+        control.call("overview.toggle", timeout=30)
+    director.hold(1.8)
+    c_status, _ = tile_status(session, room_id, tiles["c_term"])
+    b_status, _ = tile_status(session, room_id, tiles["b_agent"])
+    director.beat(f"glance cards: release={c_status} upgrade={b_status}")
+    target = frames["c_term"]
+    control.call("click", {"worldX": target.center_x, "worldY": target.center_y})
+    director.beat("clicked the release card; the room flies there")
+    director.hold(1.8)
+
+    # -- Collect ------------------------------------------------------------
+    director.act("Collect")
+    camera.frame(frames["c_term"].union(frames["sticky"]), padding=130, seconds=1.2)
+    test_exit = read_test_exit(session, tiles["c_term"])
+    if test_exit is None and c_status == "failed":
+        test_exit = -1
+    if test_exit is not None and test_exit > 0:
+        sticky_text = f"exit {test_exit} —\nlook after the meeting"
+    elif test_exit == 0:
+        sticky_text = "all green —\nrelease is clear"
+    else:
+        sticky_text = "no result captured —\nlook after the meeting"
+    sticky = create_ui_tile(
+        session, control, "sticky", frames["sticky"], director, room_id
+    )
+    type_with_sound(
+        control, sticky_text, (16 if director.smoke else 12.5) * director.speed,
+        muted or director.smoke,
+    )
+    control.call("key", {"name": "escape"})
+    require_room(session, room_id, "typing the collect sticky")
+
+    a_status, _ = tile_status(session, room_id, tiles["a_agent"])
+    if c_status == "failed" and b_status == "succeeded":
+        seen_text = "One done. One failed. Seen without moving."
+    elif c_status == "succeeded" and b_status == "succeeded":
+        seen_text = "Two done. Nothing waiting. Seen without moving."
+    else:
+        seen_text = "Still running. Seen without moving."
+    create_caption(
+        session, control, director, seen_text, frames["cap_seen"], muted, room_id
+    )
+
+    def outcome_line(label: str, status: str) -> str:
+        return {
+            "succeeded": f"[x] {label} finished and exited cleanly",
+            "failed": f"[!] {label} exited with a failure",
+            "running": f"[-] {label} is still running",
+            "waiting": f"[-] {label} is still waiting on an answer",
+        }.get(status, f"[-] {label}: {status}")
+
+    review_lines = [
+        "Review — end of the afternoon",
+        "",
+        outcome_line("Refactor agent", a_status),
+        outcome_line("Upgrade agent", b_status),
+        (
+            f"[!] Release tests exited {test_exit}"
+            if test_exit is not None and test_exit > 0
+            else outcome_line("Release tests", c_status)
+        ),
+    ]
+    if degradations:
+        review_lines += [""] + [f"[degraded] {line}" for line in degradations]
+    call_in_room(
+        session, room_id, "writing the review note",
+        "mosaic_update_tile",
+        {"tile_id": tiles["a_review"], "content": "\n".join(review_lines)},
+    )
+    director.beat("the conclusion is written where the strand lives")
+    director.hold(1.2)
+
+    # -- Close --------------------------------------------------------------
+    director.act("Close")
+    agents_settled = a_status in ("succeeded", "failed", "quiet") and b_status in (
+        "succeeded",
+        "failed",
+        "quiet",
+    )
+    if test_exit is None and c_status not in ("succeeded", "failed"):
+        final_text = caps["no_result"]
+    elif not agents_settled:
+        final_text = caps["thinking"]
+    else:
+        final_text = caps["lost"]
+    all_frames = [
+        Frame.from_json(item["frame"])
+        for item in require_room(session, room_id, "framing the close").get("tiles", [])
+        if isinstance(item.get("frame"), dict)
+    ] + [strand_bounds()]
+    bounds = all_frames[0]
+    for item in all_frames[1:]:
+        bounds = bounds.union(item)
+    camera.frame(bounds, padding=110, seconds=2.2)
+    create_caption(
+        session, control, director, final_text, frames["cap_final"], muted, room_id,
+        linger=1.8,
+    )
+    if not args.no_lock:
+        director.beat("locking Mosaic")
+        require_room(session, room_id, "locking the tour Room")
+        session.call("mosaic_lock")
+        director.hold(2.0)
+
+
+def print_running_order(story: str) -> None:
+    orders = {
+        "rain-check": ("Rain Check", RAIN_CHECK_RUNNING_ORDER),
+        "three-strands": ("Three Strands", THREE_STRANDS_RUNNING_ORDER),
+    }
+    name, order = orders[story]
     total = 0
-    print("Rain Check - running order")
-    for title, description, seconds in RUNNING_ORDER:
+    print(f"{name} - running order")
+    for title, description, seconds in order:
         total += seconds
-        print(f"  {total - seconds:>3}-{total:<3}s  {title:<10} {description}")
+        print(f"  {total - seconds:>3}-{total:<3}s  {title:<14} {description}")
     print(f"\nWritten duration: about {total}s plus real test/agent variance.")
     print("The take adapts its verdict to the outcomes it actually reads.")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Record Mosaic's rainy-morning, end-to-end product story."
+        description="Record a Mosaic story tour (three-strands by default)."
+    )
+    parser.add_argument(
+        "--story",
+        choices=("three-strands", "rain-check"),
+        default=DEFAULT_STORY,
+        help="which running order to record",
     )
     parser.add_argument("--list", action="store_true", help="print the running order")
     parser.add_argument(
         "--preflight", action="store_true", help="check app, sockets, tools, music, and agent"
     )
     parser.add_argument("--app", help="installed .app path; Debug is required for a take")
-    parser.add_argument("--room-name", default=DEFAULT_ROOM)
+    parser.add_argument(
+        "--room-name",
+        default=None,
+        help="tour room name (default depends on --story)",
+    )
     parser.add_argument(
         "--adopt-room",
         action="store_true",
@@ -2663,6 +3617,24 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--agent-timeout", type=float, default=30.0)
     parser.add_argument("--outcome-timeout", type=float, default=90.0)
+    parser.add_argument(
+        "--ask-timeout",
+        type=float,
+        default=60.0,
+        help="three-strands: how long to wait for a real waiting signal per strand",
+    )
+    parser.add_argument(
+        "--done-timeout",
+        type=float,
+        default=150.0,
+        help="three-strands: how long to wait for the release tests before the locked glance",
+    )
+    parser.add_argument(
+        "--release-filter",
+        default="MusicAppPlaybackTests",
+        help="three-strands: swift test --filter target for strand C "
+        "(the failure fixture will replace this default)",
+    )
     parser.add_argument("--no-music", action="store_true")
     parser.add_argument(
         "--soundtrack-match",
@@ -2702,12 +3674,16 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.list:
-        print_running_order()
+        print_running_order(args.story)
         return 0
     if args.speed <= 0:
         raise TourError("--speed must be greater than zero")
     if args.countdown < 0:
         raise TourError("--countdown cannot be negative")
+    if args.room_name is None:
+        args.room_name = (
+            THREE_STRANDS_ROOM if args.story == "three-strands" else DEFAULT_ROOM
+        )
     if args.smoke:
         args.speed = max(args.speed, 24.0)
         args.agent = "none"
@@ -2721,6 +3697,16 @@ def main() -> int:
         args.no_lock = False
     if not args.no_lock:
         args.keep = True
+    if args.story == "three-strands":
+        # The main story never films the soundtrack picker; music is scenery
+        # and rain-check keeps its own on-camera pick.
+        args.no_music = True
+        if not TmuxStage.available():
+            raise TourError(
+                "the three-strands story needs tmux for Act 0; install it "
+                "(brew install tmux) or record --story rain-check"
+            )
+        verify_three_strands_composition(args.width, args.height)
 
     app = discover_app(args.app)
     run_lock = acquire_run_lock(app)
@@ -2731,11 +3717,17 @@ def main() -> int:
         )
     launch_app(app)
     control = wait_for_control(app)
-    require_control_surface(control)
+    require_control_surface(
+        control,
+        THREE_STRANDS_CONTROL_COMMANDS
+        if args.story == "three-strands"
+        else REQUIRED_CONTROL_COMMANDS,
+    )
     control.sounds = TourSound(muted=args.mute_clicks)
     session = wait_for_mcp(app)
     director = Director(args.speed, args.smoke)
     saved: dict | None = None
+    tmux_stage: TmuxStage | None = None
     staged = False
     locked = False
     completed = False
@@ -2750,7 +3742,17 @@ def main() -> int:
         items = soundtrack_items(session, args.no_music)
         soundtrack = choose_soundtrack(items, args)
         if args.preflight:
-            print_preflight(app, control, session, soundtrack, agent_kind, agent_path)
+            print_preflight(
+                app, control, session, soundtrack, agent_kind, agent_path,
+                story=args.story,
+            )
+            if args.story == "three-strands":
+                tmux_path = shell_command_path("tmux")
+                print(f"  tmux         {tmux_path or 'MISSING'}")
+                pair_a, pair_b = choose_two_agents(args.agent)
+                print(f"  strand A     {pair_a[0] or 'terminal fallback'}")
+                print(f"  strand B     {pair_b[0] or 'terminal fallback'}")
+                print(f"  release      swift test --filter {args.release_filter}")
             return 0
 
         sized = control.call("window.size", {"width": args.width, "height": args.height})
@@ -2762,30 +3764,56 @@ def main() -> int:
         existing = existing_tour_room(
             session, app, args.room_name, args.adopt_room
         )
-        create_room = not args.smoke and not args.reuse_room
-        if existing and not create_room:
-            room_id = existing["id"]
-            director.beat(f"reusing checked tour room {room_id}")
-            reset_tour_room(session, room_id, director)
-        elif create_room:
-            if existing:
-                archive_tour_room(session, existing, args.room_name)
-                director.beat("archived the previous tour room so Create can be filmed")
-                session.call("mosaic_open_room", {"room_id": saved["room_id"]})
-            room_id = saved["room_id"]
-            director.beat("opening note stays in this room; New Room is filmed after")
-        else:
-            created = session.call(
-                "mosaic_create_room",
-                {
-                    "name": args.room_name,
-                    "directory": str(REPO),
-                    "open": True,
-                },
+        if args.story == "three-strands":
+            verify_three_strands_composition(
+                float(sized["width"]), float(sized["height"])
             )
-            room_id = created["room_id"]
-            claim_tour_room(app, args.room_name, room_id, REPO)
-            director.beat(f"created tour room {room_id}")
+            opening = opening_camera_for_tmux(
+                float(sized["width"]), float(sized["height"])
+            )
+            create_room = False
+            if existing:
+                room_id = existing["id"]
+                director.beat(f"reusing checked tour room {room_id}")
+                reset_tour_room(session, room_id, director, opening_camera=opening)
+            else:
+                created = session.call(
+                    "mosaic_create_room",
+                    {"name": args.room_name, "directory": str(REPO), "open": True},
+                )
+                room_id = created["room_id"]
+                claim_tour_room(app, args.room_name, room_id, REPO, story=args.story)
+                session.call("mosaic_set_background_style", {"style": "dots"})
+                session.call(
+                    "mosaic_update_room",
+                    {"room_id": room_id, "tint": "teal", "directory": str(REPO)},
+                )
+                director.beat(f"created tour room {room_id}")
+        else:
+            create_room = not args.smoke and not args.reuse_room
+            if existing and not create_room:
+                room_id = existing["id"]
+                director.beat(f"reusing checked tour room {room_id}")
+                reset_tour_room(session, room_id, director)
+            elif create_room:
+                if existing:
+                    archive_tour_room(session, existing, args.room_name)
+                    director.beat("archived the previous tour room so Create can be filmed")
+                    session.call("mosaic_open_room", {"room_id": saved["room_id"]})
+                room_id = saved["room_id"]
+                director.beat("opening note stays in this room; New Room is filmed after")
+            else:
+                created = session.call(
+                    "mosaic_create_room",
+                    {
+                        "name": args.room_name,
+                        "directory": str(REPO),
+                        "open": True,
+                    },
+                )
+                room_id = created["room_id"]
+                claim_tour_room(app, args.room_name, room_id, REPO)
+                director.beat(f"created tour room {room_id}")
         if saved["room_id"] == room_id:
             saved = None
         camera = Camera(
@@ -2796,6 +3824,28 @@ def main() -> int:
             float(sized["width"]),
             float(sized["height"]),
         )
+
+        strand_stage: StrandStage | None = None
+        tmux_tile_id: str | None = None
+        if args.story == "three-strands":
+            strand_stage = stage_three_strands(
+                session, control, director, room_id, args,
+                float(sized["width"]), float(sized["height"]),
+            )
+            tmux_stage = TmuxStage(args.smoke)
+            tmux_tile_id = stage_tmux_tile(session, director, room_id, tmux_stage)
+            # Staging moved the camera around; the take opens tight on the
+            # tabs prop.
+            call_in_room(
+                session, room_id, "setting the opening camera",
+                "mosaic_set_camera",
+                {
+                    "center_x": opening[0],
+                    "center_y": opening[1],
+                    "zoom": opening[2],
+                    "settled": True,
+                },
+            )
 
         if not args.no_open_shot:
             try:
@@ -2821,18 +3871,33 @@ def main() -> int:
 
         if not create_room:
             require_room(session, room_id, "starting the recorded take")
-        record_take(
-            session,
-            control,
-            camera,
-            director,
-            soundtrack,
-            agent_kind,
-            args,
-            room_id,
-            app,
-            create_room,
-        )
+        if args.story == "three-strands":
+            assert strand_stage is not None and tmux_tile_id is not None
+            assert tmux_stage is not None
+            record_three_strands_take(
+                session,
+                control,
+                camera,
+                director,
+                args,
+                room_id,
+                strand_stage,
+                tmux_tile_id,
+                tmux_stage,
+            )
+        else:
+            record_take(
+                session,
+                control,
+                camera,
+                director,
+                soundtrack,
+                agent_kind,
+                args,
+                room_id,
+                app,
+                create_room,
+            )
         locked = not args.no_lock
         completed = True
         print("\ncut", flush=True)
@@ -2844,6 +3909,10 @@ def main() -> int:
             saved = None
         return 0
     finally:
+        if tmux_stage is not None:
+            tmux_stage.close()
+        if args.story == "three-strands":
+            shutil.rmtree(SCRATCH_DIR, ignore_errors=True)
         if staged and saved and not locked and (not args.keep or not completed):
             try:
                 restore_presentation(session, saved)

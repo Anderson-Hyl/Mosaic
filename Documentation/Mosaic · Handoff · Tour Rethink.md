@@ -68,6 +68,21 @@
 - preflight 增项:`command -v tmux`;构图校验——三线全景所需 zoom ≥ 0.35 且最小 tile 屏高 ≥ 48px,不满足即报错。
 - 房间 ownership 文件换名(不再是 `rain-check-tour-rooms.json` 专属语义,或加 story 字段),`--adopt-room` 语义不变。
 
+> **T1 已落地(2026-08-21,branch `tour-rethink`),待真机 smoke。** `Scripts/tour --story three-strands`
+> 为默认,rain-check 原路保留为 `--story rain-check`。机器层(Director / Camera / ownership /
+> TourSound+bell / MCPSession / Control)共用;三条线运行表在 `record_three_strands_take`,
+> 布景在 `stage_three_strands`(三 workspace 语义预建 + 构图校验 zoom≥0.35 / tile≥48px +
+> 两个真 agent session 预热)。Act 0 = `TmuxStage`(专用 `-L mosaic-tour` server,
+> `bell-action none` + `monitor-bell on`:铃标只亮在状态栏,不惊动 Mosaic 注意力层;
+> 三窗口命令在开拍瞬间 send-keys 启动)。brief 在 Act 0 持机段经 MCP 终端输入离屏发出
+> (`Scripts/agent-brief-strand-{a,b}.md`,单行折叠;v0 草稿,T2 定稿),防止 ask 提前把药丸带上镜。
+> 时机判定 = 轮询 `read_canvas` per-tile `status`;waiting 超时走脚本代报(层③)并写进
+> Review note 的 `[degraded]` 行。跳最旧落地的判定 = 「谁的 waiting 被清了」(落地即清)。
+> glance 卡点击 = 总览态下对 tile world 中心发 `click {worldX,worldY}`(canvas 自身的 pick 路径)。
+> ownership 迁移:新文件 `tour-rooms.json`(带 story 字段),旧 `rain-check-tour-rooms.json`
+> 只读兜底。**遗留**:`--release-filter` 默认 MusicAppPlaybackTests(通过=绿,失败 fixture
+> 选题仍开放);真机 smoke 需先重建并替换 /Applications/Mosaic Debug.app(T0 命令是 ping 门槛)。
+
 ### T2 · agent brief 与 waiting 信号
 
 - 新 brief(参照 `Scripts/agent-tour-brief.md` 的占位符模式):两个 agent 各领真实小任务,要求「动手前 `mosaic_set_tile_status`(tile id 由脚本填入 brief)置 waiting 并提出确认问题;收到回复后继续;**任务完成后退出会话**」——不退出就永远不变绿(REPL 提示符算 running)。禁改仓库源文件的边界沿用 rain-check 的 prompt 约束。
