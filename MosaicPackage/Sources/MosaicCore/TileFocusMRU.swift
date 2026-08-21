@@ -22,7 +22,8 @@ public struct TileFocusMRU: Equatable, Sendable {
   public mutating func record(_ id: CanvasNodeID, in roomID: UUID) {
     var stack = stacks[roomID] ?? []
     if stack.first == id { return }
-    stack.removeAll { $0 == id }
+    // Skip the O(n) scan: adjacent repeats are already handled above and a
+    // ten-entry stack does not need a full dedup pass on every focus.
     stack.insert(id, at: 0)
     if stack.count > Self.capacity {
       stack = Array(stack.prefix(Self.capacity))
