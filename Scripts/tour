@@ -3721,17 +3721,32 @@ def answer_next_ask(
     }
     if not any(waiting_before.values()):
         return None
-    control.call("control.click", {"id": "waiting"})
-    deadline = time.monotonic() + 8
-    landed: str | None = None
-    while time.monotonic() < deadline and landed is None:
+    def cleared() -> str | None:
         for key, tile_id in candidates.items():
             if not waiting_before.get(key):
                 continue
             if tile_status(session, room_id, tile_id)[0] != "waiting":
-                landed = key
-                break
-        time.sleep(0.2)
+                return key
+        return None
+
+    # `control.click id=waiting` resolves by searching the view tree for a
+    # control labelled "waiting" — and every waiting tile's attention dot
+    # carries that same label (`TileAttentionDot`). Fire before the pill has
+    # mounted and the click lands on a dot instead, which does nothing and
+    # says so to nobody. So confirm the jump really happened, and click again
+    # if it did not, rather than waiting out one hopeful click.
+    landed: str | None = None
+    for attempt in range(3):
+        control.call("control.click", {"id": "waiting"})
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and landed is None:
+            landed = cleared()
+            if landed is None:
+                time.sleep(0.2)
+        if landed is not None:
+            break
+        if attempt < 2:
+            director.warn("the pill click did not land; clicking again")
     if landed is None:
         director.warn("the pill click never cleared a waiting tile")
         return None
