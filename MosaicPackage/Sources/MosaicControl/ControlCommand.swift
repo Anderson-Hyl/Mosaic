@@ -18,6 +18,7 @@ public enum ControlCommand {
     "app.activate",
     "canvas.info",
     "window.size",
+    "window.shot",
     "canvas.tiles",
     "tile.text",
     "wait.text",
@@ -180,6 +181,13 @@ public enum ControlCommand {
         "screenWidth": visible.width,
         "screenHeight": visible.height,
       ]
+
+    // A still of the drive window's own pixels, for per-beat acceptance and
+    // benchmark evidence. App-rendered only; no screen-recording permission.
+    case "window.shot":
+      let path = try string("path")
+      let size = try UIDriver.captureWindow(to: path)
+      return ["ok": true, "path": path, "width": size.width, "height": size.height]
 
     // What actually landed, in world coordinates — the only way a script can
     // check its own composition instead of trusting the numbers it sent.

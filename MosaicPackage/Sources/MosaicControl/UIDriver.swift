@@ -21,6 +21,7 @@ public enum UIDriver {
     case noSheet
     case noSheetRow(String)
     case unreadableFiles([String])
+    case captureFailed(String)
 
     public var description: String {
       switch self {
@@ -32,6 +33,7 @@ public enum UIDriver {
       case .noSheet: "no sheet is open"
       case let .noSheetRow(query): "no sheet row matches \(query)"
       case let .unreadableFiles(paths): "not droppable: \(paths.joined(separator: ", "))"
+      case let .captureFailed(reason): "window capture failed: \(reason)"
       }
     }
   }
@@ -571,6 +573,39 @@ public enum UIDriver {
     }
     guard let event = keyEvent(for: characters, in: window, modifiers: modifiers) else { return }
     window.sendEvent(event)
+  }
+
+  // MARK: - Capturing the window
+
+  /// Renders the drive window's content view into a PNG at `path`.
+  ///
+  /// App-rendered pixels only, via `cacheDisplay` — no screen-recording
+  /// permission, no other windows. Layer-hosted Metal content (the rain)
+  /// may come out flat; captions, tiles, dots, and pills are the point.
+  @discardableResult
+  public static func captureWindow(to path: String) throws -> (width: Int, height: Int) {
+    guard let window else { throw Failure.noWindow }
+    guard let view = window.contentView else {
+      throw Failure.captureFailed("the window has no content view")
+    }
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+      throw Failure.captureFailed("could not allocate a bitmap for the window")
+    }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    guard let data = rep.representation(using: .png, properties: [:]) else {
+      throw Failure.captureFailed("could not encode the capture as PNG")
+    }
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    do {
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try data.write(to: url)
+    } catch {
+      throw Failure.captureFailed(String(describing: error))
+    }
+    return (rep.pixelsWide, rep.pixelsHigh)
   }
 
   // MARK: - Dropping files

@@ -111,6 +111,30 @@
 - feature inventory 要求的 **0 / 5 / 10 个 live terminal** 基准借此补上;三线 + diff + tmux 同屏是本片的常态负载。
 - **1080p 试渲是 take 验收项**:逐帧检查每句字幕、状态点、药丸、glance 卡的可读性。字幕排版预案(每段专属 caption tile 的世界坐标与字号)写进运行表,不留到剪辑时发现。
 
+> **T3 工具已落地(2026-08-21,branch `tour-rethink`);执行在录制机上进行。**
+> 新增:control 面 `window.shot {path}`(DEBUG,`cacheDisplay` 存 PNG,自渲染像素、
+> 无需录屏权限;rain 的 Metal 层可能拍平,不影响字幕/状态点/药丸/卡片的判读);
+> `Scripts/tour --bench`(0→5→10 个真实滚动终端,每相位:相机四段滑翔 + 8s 稳态,
+> 采样 Mosaic 进程 %cpu/rss,每相位存一张 still,报告写到 `$TMPDIR/mosaic-tour-bench-*/report.md`;
+> Instruments 仍是深查工具,报告里注明);`Scripts/tour --stills [dir]`(每个 act 与每句
+> caption 落定后各存一帧,take 结束补一帧 final——1080p 验收就翻这套图)。
+>
+> **录制机 runbook(按序):**
+> 1. 前置:`brew install tmux`;claude CLI 已登录(可选:配好 Mosaic MCP shim,层①才有);
+>    checkout `tour-rethink`,确认 `tour/fixture-release` 分支存在(`git fetch` 全部分支)。
+> 2. 构建安装:Xcode Debug 构建 → 替换 `/Applications/Mosaic Debug.app`,退出旧实例。
+> 3. `Scripts/tour --preflight`——校验 socket/命令/工具/tmux/agent 对,并创建+预热
+>    fixture worktree(首次构建几分钟,等它安静)。
+> 4. `Scripts/tour --bench`——基准报告存档(0/5/10 相位)。
+> 5. `Scripts/tour --smoke`——全链路快跑(无 agent、假测试标记,验机器不验剧情)。
+> 6. 试渲:`Scripts/tour --width 1920 --height 1080 --stills`(真 take,同时逐拍存帧)。
+> 7. **逐帧验收清单**(翻 stills 目录):每句 caption 完整入画、无被 tile 遮挡;
+>    Act 0 的 tmux 状态栏铃标可辨;琥珀点/accent 点在各自 zoom 下可辨;药丸文字可读、
+>    计数变化帧存在;glance 卡名称与状态行可读、红卡可辨;sticky 与 Review note 文字可读;
+>    发现排版问题改 `TS_FRAMES` 的世界坐标(注释里有各拍相机 zoom 依据),不改剪辑。
+> 8. 基准若要深查:Instruments 挂 `Mosaic Debug`,按 inventory 第 7 条跑拖拽/缩放/
+>    Core Animation/卡顿,结论补回 Campus Feature Inventory。
+
 ---
 
 ## 已决定

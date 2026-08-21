@@ -337,6 +337,24 @@ struct UIDriverTests {
     }
   }
 
+  @Test func pingListsTheWindowShotCommand() {
+    let object = runCommand(#"{"command":"ping"}"#)
+    let commands = Set(object["commands"] as? [String] ?? [])
+    #expect(commands.contains("window.shot"))
+  }
+
+  @Test func windowShotWritesADecodablePNGOfTheHostWindow() throws {
+    let (window, _) = makeHost()
+    defer { tearDownHost(window) }
+    let path = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("mosaic-shot-\(UUID().uuidString).png")
+    defer { try? FileManager.default.removeItem(at: path) }
+    let size = try UIDriver.captureWindow(to: path.path)
+    #expect(size.width > 0 && size.height > 0)
+    let image = try #require(NSImage(contentsOf: path))
+    #expect(image.size.width > 0)
+  }
+
   @Test func focusBounceRunsTheInstalledDriver() {
     var bounced = false
     ControlCommand.chordDriver = ControlCommand.ChordDriver(

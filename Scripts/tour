@@ -483,14 +483,36 @@ class Control:
         return decoded
 
 
+class StillsCapture:
+    """Per-beat window stills — the 1080p acceptance pass reviews these."""
+
+    def __init__(self, control: "Control", directory: Path):
+        self.control = control
+        self.directory = directory
+        self.index = 0
+        directory.mkdir(parents=True, exist_ok=True)
+
+    def shot(self, label: str) -> None:
+        self.index += 1
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:48] or "beat"
+        path = self.directory / f"{self.index:02d}-{slug}.png"
+        try:
+            self.control.call("window.shot", {"path": str(path)})
+        except TourError as exc:
+            print(f"tour: warning: still {path.name} failed: {exc}", file=sys.stderr)
+
+
 class Director:
     def __init__(self, speed: float, smoke: bool = False):
         self.speed = max(0.05, speed)
         self.smoke = smoke
         self.started = time.monotonic()
+        self.stills: StillsCapture | None = None
 
     def act(self, title: str) -> None:
         print(f"\n[{time.monotonic() - self.started:6.1f}s] {title}", flush=True)
+        if self.stills is not None:
+            self.stills.shot(title)
 
     def beat(self, text: str) -> None:
         print(f"[{time.monotonic() - self.started:6.1f}s]   {text}", flush=True)
@@ -2971,6 +2993,201 @@ def warm_fixture_build(path: Path) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Bench: the 0 / 5 / 10 live-terminal baseline the feature inventory asks for
+# ---------------------------------------------------------------------------
+
+BENCH_ROOM = "Mosaic - Tour Bench"
+
+
+def control_peer_pid(control: Control) -> int | None:
+    if sys.platform != "darwin":
+        return None
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(3.0)
+    try:
+        client.connect(str(control.path))
+        raw = client.getsockopt(0, 0x002, 4)  # SOL_LOCAL / LOCAL_PEERPID
+        return struct.unpack("i", raw)[0]
+    except OSError:
+        return None
+    finally:
+        client.close()
+
+
+def sample_process(pid: int) -> tuple[float, float] | None:
+    """One (%cpu, rss MB) reading; %cpu is macOS ps's decaying recent average."""
+    result = subprocess.run(
+        ["/bin/ps", "-o", "%cpu=", "-o", "rss=", "-p", str(pid)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    parts = result.stdout.split()
+    if result.returncode or len(parts) < 2:
+        return None
+    try:
+        return float(parts[0]), float(parts[1]) / 1024.0
+    except ValueError:
+        return None
+
+
+def run_bench(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    app: AppTarget,
+    args: argparse.Namespace,
+) -> int:
+    """Stage 0, then 5, then 10 running terminals; exercise the camera the way
+    a take does; sample CPU and memory; leave a report and a still per phase.
+    Instruments stays the deep tool — this is the repeatable baseline."""
+    pid = control_peer_pid(control)
+    if pid is None:
+        raise TourError("cannot identify the Mosaic process for sampling")
+    sized = control.call("window.size", {"width": args.width, "height": args.height})
+    width, height = float(sized["width"]), float(sized["height"])
+    home = session.call("mosaic_read_canvas")
+    saved = save_presentation(home)
+
+    existing = existing_tour_room(session, app, BENCH_ROOM, args.adopt_room)
+    if existing:
+        room_id = existing["id"]
+    else:
+        created = session.call(
+            "mosaic_create_room",
+            {"name": BENCH_ROOM, "directory": str(REPO), "open": True},
+        )
+        room_id = created["room_id"]
+        claim_tour_room(app, BENCH_ROOM, room_id, REPO, story="bench")
+    reset_tour_room(session, room_id, director, opening_camera=(0, 0, 0.9))
+    if saved["room_id"] == room_id:
+        saved = None
+    camera = Camera(session, control, director, room_id, width, height)
+
+    report_dir = Path(tempfile.gettempdir()) / (
+        "mosaic-tour-bench-" + time.strftime("%Y%m%d-%H%M%S")
+    )
+    report_dir.mkdir(parents=True, exist_ok=True)
+    scroller = (
+        "while true; do date; "
+        "printf 'the quick brown fox jumps over the lazy dog %s\\n' $RANDOM; "
+        "sleep 0.25; done"
+    )
+    tile_ids: list[str] = []
+    results: list[dict] = []
+    bounds = Frame(-900, -300, 1860, 580)
+
+    try:
+        for target in (0, 5, 10):
+            while len(tile_ids) < target:
+                index = len(tile_ids)
+                frame = Frame(
+                    -900 + (index % 5) * 380, -300 + (index // 5) * 320, 340, 260
+                )
+                tile = create_semantic_tile(
+                    session, "terminal", f"Bench {index + 1}", frame, room_id=room_id
+                )
+                tile_ids.append(tile["tile_id"])
+                call_in_room(
+                    session, room_id, "starting a bench terminal",
+                    "mosaic_start_terminal",
+                    {"tile_id": tile["tile_id"], "focus": False},
+                )
+                type_terminal(session, director, tile["tile_id"], scroller, room_id)
+            director.act(f"Bench phase: {target} live terminals")
+            camera.frame(bounds, padding=100, seconds=0.8)
+            samples: list[tuple[float, float]] = []
+
+            def tick() -> None:
+                reading = sample_process(pid)
+                if reading is not None:
+                    samples.append(reading)
+
+            # The exercise a take performs: glides across the field, a zoom
+            # in and back out, then a steady hold.
+            for x, y, zoom in (
+                (-600, -100, 1.0),
+                (600, 100, 1.0),
+                (0, -50, 0.55),
+                (0, 0, 0.9),
+            ):
+                camera.move(x, y, zoom, seconds=1.0)
+                tick()
+            hold_seconds = 2.0 if args.smoke else 8.0
+            deadline = time.monotonic() + hold_seconds
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                tick()
+            cpu_values = [cpu for cpu, _ in samples]
+            rss_values = [rss for _, rss in samples]
+            still = report_dir / f"bench-{target:02d}-terminals.png"
+            try:
+                control.call("window.shot", {"path": str(still)})
+            except TourError as exc:
+                director.warn(f"bench still failed: {exc}")
+            phase = {
+                "terminals": target,
+                "samples": len(samples),
+                "cpu_avg": round(sum(cpu_values) / max(1, len(cpu_values)), 1),
+                "cpu_peak": round(max(cpu_values, default=0.0), 1),
+                "rss_peak_mb": round(max(rss_values, default=0.0), 1),
+                "still": still.name,
+            }
+            results.append(phase)
+            director.beat(
+                f"{target} terminals: cpu avg {phase['cpu_avg']}% "
+                f"peak {phase['cpu_peak']}% rss {phase['rss_peak_mb']}MB"
+            )
+    finally:
+        try:
+            reset_tour_room(session, room_id, director)
+            restore_presentation(session, saved)
+        except (TourError, ToolError) as exc:
+            director.warn(f"bench cleanup: {exc}")
+
+    hardware = subprocess.run(
+        ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string", "hw.memsize"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    ).stdout.split("\n")
+    cpu_name = hardware[0].strip() if hardware else ""
+    mem_gb = ""
+    if len(hardware) > 1 and hardware[1].strip().isdigit():
+        mem_gb = f"{int(hardware[1]) / (1024 ** 3):.0f}GB"
+    lines = [
+        "# Mosaic tour bench",
+        "",
+        f"- app: {app.path}",
+        f"- window: {width:.0f}x{height:.0f}",
+        f"- machine: {cpu_name} {mem_gb}".rstrip(),
+        f"- date: {time.strftime('%Y-%m-%d %H:%M')}",
+        "",
+        "| live terminals | cpu avg % | cpu peak % | rss peak MB | still |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for phase in results:
+        lines.append(
+            f"| {phase['terminals']} | {phase['cpu_avg']} | {phase['cpu_peak']} "
+            f"| {phase['rss_peak_mb']} | {phase['still']} |"
+        )
+    lines += [
+        "",
+        "%cpu is ps's decaying recent average for the Mosaic process, sampled",
+        "after each camera glide and at 2Hz through a steady hold. Use",
+        "Instruments (drag, zoom, Core Animation, hangs) for the deep pass.",
+    ]
+    (report_dir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (report_dir / "report.json").write_text(
+        json.dumps(results, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"\nbench report: {report_dir}/report.md", flush=True)
+    return 0
+
+
 def strand_bounds() -> Frame:
     bounds = TS_FRAMES["ws_a"]
     for key in ("ws_b", "ws_c", "meeting"):
@@ -3122,6 +3339,8 @@ def create_caption(
     type_with_sound(control, text, cps, muted or director.smoke)
     control.call("key", {"name": "escape"})
     require_room(session, room_id, "typing a caption")
+    if director.stills is not None:
+        director.stills.shot("caption " + text.split("\n")[0])
     director.hold(linger)
     return tile
 
@@ -3751,6 +3970,20 @@ def parse_args() -> argparse.Namespace:
         help="three-strands: skip the fixture worktree and run the release "
         "suite on the working tree (it will pass; the failure beat is lost)",
     )
+    parser.add_argument(
+        "--bench",
+        action="store_true",
+        help="run the 0/5/10 live-terminal baseline instead of a story take; "
+        "writes a report under $TMPDIR",
+    )
+    parser.add_argument(
+        "--stills",
+        nargs="?",
+        const="auto",
+        default=None,
+        help="capture a window still per act and caption (optional directory; "
+        "default a fresh $TMPDIR folder)",
+    )
     parser.add_argument("--no-music", action="store_true")
     parser.add_argument(
         "--soundtrack-match",
@@ -3813,7 +4046,7 @@ def main() -> int:
         args.no_lock = False
     if not args.no_lock:
         args.keep = True
-    if args.story == "three-strands":
+    if args.story == "three-strands" and not args.bench:
         # The main story never films the soundtrack picker; music is scenery
         # and rain-check keeps its own on-camera pick.
         args.no_music = True
@@ -3823,6 +4056,8 @@ def main() -> int:
                 "(brew install tmux) or record --story rain-check"
             )
         verify_three_strands_composition(args.width, args.height)
+    if args.bench:
+        args.no_music = True
 
     app = discover_app(args.app)
     run_lock = acquire_run_lock(app)
@@ -3833,15 +4068,26 @@ def main() -> int:
         )
     launch_app(app)
     control = wait_for_control(app)
-    require_control_surface(
-        control,
+    required_commands = (
         THREE_STRANDS_CONTROL_COMMANDS
         if args.story == "three-strands"
-        else REQUIRED_CONTROL_COMMANDS,
+        else REQUIRED_CONTROL_COMMANDS
     )
+    if args.bench or args.stills:
+        required_commands = required_commands | {"window.shot"}
+    require_control_surface(control, required_commands)
     control.sounds = TourSound(muted=args.mute_clicks)
     session = wait_for_mcp(app)
     director = Director(args.speed, args.smoke)
+    if args.stills:
+        stills_dir = (
+            Path(tempfile.gettempdir())
+            / ("mosaic-tour-stills-" + time.strftime("%Y%m%d-%H%M%S"))
+            if args.stills == "auto"
+            else Path(args.stills).expanduser()
+        )
+        director.stills = StillsCapture(control, stills_dir)
+        print(f"stills: {stills_dir}", flush=True)
     saved: dict | None = None
     tmux_stage: TmuxStage | None = None
     staged = False
@@ -3852,6 +4098,8 @@ def main() -> int:
         missing = sorted(REQUIRED_TOOLS - available_tools)
         if missing:
             raise TourError(f"installed app is missing MCP tools: {', '.join(missing)}")
+        if args.bench:
+            return run_bench(session, control, director, app, args)
         agent_kind, agent_path = choose_agent(args.agent)
         if args.agent not in ("auto", "none") and not agent_kind:
             raise TourError(f"requested agent {args.agent!r} is not available in a login shell")
@@ -4039,6 +4287,8 @@ def main() -> int:
             )
         locked = not args.no_lock
         completed = True
+        if director.stills is not None:
+            director.stills.shot("final")
         print("\ncut", flush=True)
         if args.keep:
             print(f"Tour room kept open: {args.room_name}", flush=True)
