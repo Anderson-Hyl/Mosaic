@@ -128,6 +128,9 @@
 > 4. `Scripts/tour --bench`——基准报告存档(0/5/10 相位)。
 > 5. `Scripts/tour --smoke`——全链路快跑(无 agent、假测试标记,验机器不验剧情)。
 > 6. 试渲:`Scripts/tour --width 1920 --height 1080 --stills`(真 take,同时逐拍存帧)。
+>    stills 现在经 ScreenCaptureKit 截合成像素(终端/Metal 所见即所得);首次会弹
+>    Screen Recording 授权,给 Mosaic Debug 授权后重跑——仍是平板黑块说明权限没给,
+>    此时自动退回 cacheDisplay(终端会黑块/镜像,是伪影不是渲染问题)。
 > 7. **逐帧验收清单**(翻 stills 目录):每句 caption 完整入画、无被 tile 遮挡;
 >    Act 0 的 tmux 状态栏铃标可辨;琥珀点/accent 点在各自 zoom 下可辨;药丸文字可读、
 >    计数变化帧存在;glance 卡名称与状态行可读、红卡可辨;sticky 与 Review note 文字可读;

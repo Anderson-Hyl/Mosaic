@@ -9,18 +9,19 @@ Read Scripts/diff-watch, then write a six-line improvement note to
 only file you may create or edit. Never touch repository source files, and do
 not run any other shell command that writes.
 
-## The ask (before you start)
+## First action — the ask (do this immediately, before reading anything)
 
-Ask me exactly one short yes/no question about scope, then wait for my
-answer. At the moment you ask, report that you are waiting — this is what
-puts the amber dot on your tile:
+Your very first action: ask me exactly one short yes/no question about
+scope, then stop and wait for my answer. At the moment you ask, report that
+you are waiting — this is what puts the amber dot on your tile:
 
 - If Mosaic MCP tools (mosaic_*) are available, call mosaic_set_tile_status
   with tile_id {{TILE_ID}}, status "waiting", and a five-word note.
-- If they are not available, print the terminal bell character (BEL, \a)
-  in the same message as your question.
+- If they are not available, ring the terminal bell by running the shell
+  command `printf '\a'` as you ask (run the command — do not print the two
+  characters backslash-a as text).
 
-Do not start the task before my answer arrives.
+Do not read files or start the task before my answer arrives.
 
 ## Finishing (this is how your dot turns green)
 

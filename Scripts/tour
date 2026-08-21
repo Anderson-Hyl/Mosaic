@@ -2866,9 +2866,14 @@ class TmuxStage:
         self._run("select-window", "-t", f"{TMUX_SESSION}:{self.WINDOWS[0]}")
         # The bell must mark the hidden window's tab without alerting the
         # attached client — Act 0's point is that it rings where you cannot
-        # see it. Mosaic's own attention bell belongs to the strands, later.
-        self._run("set-option", "-t", TMUX_SESSION, "bell-action", "none")
-        self._run("set-window-option", "-t", TMUX_SESSION, "monitor-bell", "on")
+        # see it. Measured 2026-08-21: `bell-action none` swallows the flag
+        # entirely; `other` + `visual-bell on` flags the hidden window (and
+        # puts a "Bell in window" message on the status line) while sending
+        # zero BELs to the attached client, so Mosaic's attention layer
+        # stays quiet until the strands ask for it.
+        self._run("set-option", "-g", "bell-action", "other")
+        self._run("set-option", "-g", "visual-bell", "on")
+        self._run("set-option", "-wg", "monitor-bell", "on")
         self.started = True
 
     def attach_command(self) -> str:
@@ -3704,12 +3709,26 @@ def record_three_strands_take(
 
     director.act("Tabs: switch to release")
     tmux_stage.select("release")
-    director.hold(4.0 if not args.smoke else 0.4)
+    # The camera watches the tests scroll while the strand briefs go out off
+    # camera — MCP terminal input, no keyboard, no pixels outside the prop.
+    for strand, is_ready, tile_key in (
+        ("a", stage.ready_a, "a_agent"),
+        ("b", stage.ready_b, "b_agent"),
+    ):
+        if not is_ready:
+            continue
+        type_terminal(
+            session, director, tiles[tile_key],
+            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
+            room_id, chunk=24,
+        )
+        director.beat(f"strand {strand.upper()} brief sent")
+    director.hold(2.0 if not args.smoke else 0.4)
     if director.stills is not None:
         director.stills.shot("tabs release scrolling")
 
     director.act("Tabs: the bell you missed")
-    bell_deadline = time.monotonic() + (3.0 if args.smoke else 25.0)
+    bell_deadline = time.monotonic() + (3.0 if args.smoke else 15.0)
     rang = False
     while time.monotonic() < bell_deadline:
         if tmux_stage.bell_flagged():
@@ -3729,23 +3748,9 @@ def record_three_strands_take(
     )
     act0_captions.append(cap["id"])
     tmux_stage.select("upgrade")
+    director.hold(3.0 if not args.smoke else 0.4)
     if director.stills is not None:
         director.stills.shot("tabs upgrade prompt waiting")
-    # While the camera sits on the stale prompt, the strand briefs go out off
-    # camera — MCP terminal input, no keyboard, no pixels outside the prop.
-    for strand, is_ready, tile_key in (
-        ("a", stage.ready_a, "a_agent"),
-        ("b", stage.ready_b, "b_agent"),
-    ):
-        if not is_ready:
-            continue
-        type_terminal(
-            session, director, tiles[tile_key],
-            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
-            room_id, chunk=12,
-        )
-        director.beat(f"strand {strand.upper()} brief sent")
-    director.hold(3.0 if not args.smoke else 0.4)
 
     # -- The turn -----------------------------------------------------------
     director.act("The turn")

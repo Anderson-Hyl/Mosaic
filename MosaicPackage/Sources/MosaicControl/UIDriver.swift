@@ -2,6 +2,7 @@ import AppKit
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 /// Drives the app the way a person does: real events through the real window.
@@ -634,14 +635,27 @@ public enum UIDriver {
 
   // MARK: - Capturing the window
 
-  /// Renders the drive window's content view into a PNG at `path`.
+  /// Writes the drive window's on-screen pixels to a PNG at `path`.
   ///
-  /// App-rendered pixels only, via `cacheDisplay` — no screen-recording
-  /// permission, no other windows. Layer-hosted Metal content (the rain)
-  /// may come out flat; captions, tiles, dots, and pills are the point.
+  /// Composited pixels via ScreenCaptureKit, so SwiftTerm terminals and
+  /// Metal layers come out exactly as displayed — the first take's stills
+  /// showed black panels and vertically mirrored glyphs because
+  /// `cacheDisplay` re-renders terminal views outside their flipped drawing
+  /// context. cacheDisplay stays as the fallback for windows the server is
+  /// not compositing (offscreen test hosts) or when capture is not
+  /// permitted; a flat still is the signal to grant Screen Recording to the
+  /// Debug app on the recording machine.
   @discardableResult
   public static func captureWindow(to path: String) throws -> (width: Int, height: Int) {
     guard let window else { throw Failure.noWindow }
+    if let composited = compositedImage(of: window) {
+      let rep = NSBitmapImageRep(cgImage: composited)
+      guard let data = rep.representation(using: .png, properties: [:]) else {
+        throw Failure.captureFailed("could not encode the capture as PNG")
+      }
+      try writeCapture(data, to: path)
+      return (composited.width, composited.height)
+    }
     guard let view = window.contentView else {
       throw Failure.captureFailed("the window has no content view")
     }
@@ -652,6 +666,49 @@ public enum UIDriver {
     guard let data = rep.representation(using: .png, properties: [:]) else {
       throw Failure.captureFailed("could not encode the capture as PNG")
     }
+    try writeCapture(data, to: path)
+    return (rep.pixelsWide, rep.pixelsHigh)
+  }
+
+  /// One frame of our own window from the window server. Runs the async
+  /// ScreenCaptureKit calls off the main actor and spins the run loop the
+  /// way the other driver waits do; nil (enumeration refused, window not
+  /// composited, timeout) sends the caller to the cacheDisplay fallback.
+  private static func compositedImage(of window: NSWindow) -> CGImage? {
+    final class Box: @unchecked Sendable {
+      var image: CGImage?
+      var done = false
+    }
+    let box = Box()
+    let windowID = CGWindowID(window.windowNumber)
+    Task.detached {
+      defer { box.done = true }
+      guard
+        let content = try? await SCShareableContent.excludingDesktopWindows(
+          false,
+          onScreenWindowsOnly: true
+        ),
+        let target = content.windows.first(where: { $0.windowID == windowID })
+      else { return }
+      let filter = SCContentFilter(desktopIndependentWindow: target)
+      let configuration = SCStreamConfiguration()
+      let scale = CGFloat(filter.pointPixelScale)
+      configuration.width = Int(filter.contentRect.width * scale)
+      configuration.height = Int(filter.contentRect.height * scale)
+      configuration.showsCursor = false
+      box.image = try? await SCScreenshotManager.captureImage(
+        contentFilter: filter,
+        configuration: configuration
+      )
+    }
+    let deadline = Date(timeIntervalSinceNow: 3.0)
+    while !box.done, Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    return box.image
+  }
+
+  private static func writeCapture(_ data: Data, to path: String) throws {
     let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     do {
       try FileManager.default.createDirectory(
@@ -662,7 +719,6 @@ public enum UIDriver {
     } catch {
       throw Failure.captureFailed(String(describing: error))
     }
-    return (rep.pixelsWide, rep.pixelsHigh)
   }
 
   // MARK: - Dropping files
