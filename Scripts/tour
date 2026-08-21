@@ -273,12 +273,12 @@ TS_FRAMES = {
     # the beat that types them (checked against the camera math above 0.76 /
     # 1.35 zoom): Act 0's pair under the tmux prop, the strand captions on
     # the strip above the workspace bands, the rest in the free area.
-    "cap_one": Frame(-370, -245, 340, 55),
-    "cap_which": Frame(30, -245, 350, 55),
+    "cap_one": Frame(-380, -245, 400, 55),
+    "cap_which": Frame(40, -245, 400, 55),
     "cap_ground": Frame(-450, 770, 560, 55),
     "cap_edits": Frame(-1160, -240, 340, 55),
-    "cap_tests": Frame(420, -240, 480, 55),
-    "cap_beside": Frame(-800, -240, 420, 55),
+    "cap_tests": Frame(300, -240, 480, 55),  # overlaps cap_which's spot, which leaves with the prop
+    "cap_beside": Frame(-810, -240, 420, 55),
     "cap_seen": Frame(870, 260, 460, 55),
     "cap_final": Frame(-460, 860, 560, 55),
 }
@@ -2890,7 +2890,8 @@ class TmuxStage:
                 "#!/bin/sh\n"
                 "echo '# rehearsing the dependency upgrade'\n"
                 f"cd {shlex.quote(str(REPO))}\n"
-                "swift package --package-path MosaicPackage describe --type text | head -18\n"
+                "git --no-pager log --oneline -8\n"
+                "git --no-pager diff --stat HEAD~3 2>/dev/null | tail -6\n"
                 "sleep 6\n"
                 "echo ''\n"
                 "echo 'wrote migration plan to upgrade.plan'\n"
@@ -3361,6 +3362,28 @@ def wait_for_status(
     return None
 
 
+def wait_for_release_outcome(
+    session: MCPSession,
+    room_id: str,
+    tile_id: str,
+    timeout: float,
+) -> tuple[str | None, int | None]:
+    """Poll status and the exit marker together. The marker prints 1.5s
+    before the shell exits; reading only after the session dies loses it."""
+    deadline = time.monotonic() + timeout
+    exit_code: int | None = None
+    while time.monotonic() < deadline:
+        if exit_code is None:
+            exit_code = read_test_exit(session, tile_id)
+        status, _ = tile_status(session, room_id, tile_id)
+        if status in ("succeeded", "failed"):
+            if exit_code is None:
+                exit_code = read_test_exit(session, tile_id)
+            return status, exit_code
+        time.sleep(0.4)
+    return None, exit_code
+
+
 def read_test_exit(session: MCPSession, tile_id: str) -> int | None:
     try:
         screen = terminal_screen(session, tile_id)
@@ -3381,8 +3404,11 @@ def create_caption(
     linger: float = 1.0,
 ) -> dict:
     """A caption tile typed in place — the camera stays where the beat put it."""
+    # The created default is narrower than most captions; the designed frame
+    # is the layout contract, so use it (a hugging tile clipped mid-sentence
+    # on the first real take).
     tile = create_ui_tile(
-        session, control, "text", frame, director, room_id, keep_created_size=True
+        session, control, "text", frame, director, room_id, keep_created_size=False
     )
     cps = (16 if director.smoke else 12.5) * director.speed
     type_with_sound(control, text, cps, muted or director.smoke)
@@ -3492,7 +3518,13 @@ def stage_three_strands(
         session, room_id, "starting the diff terminal",
         "mosaic_start_terminal", {"tile_id": tiles["a_diff"], "focus": False},
     )
-    type_terminal(session, director, tiles["a_diff"], "Scripts/diff-watch", room_id)
+    watch = (
+        "while true; do clear; git status --short --branch; echo; "
+        "echo '# .tour/strand-a-notes.md'; "
+        "cat .tour/strand-a-notes.md 2>/dev/null || echo '(not written yet)'; "
+        "sleep 1; done"
+    )
+    type_terminal(session, director, tiles["a_diff"], watch, room_id)
 
     # Sessions start now so they are settled at their prompts before the
     # countdown. The briefs wait for the take: sent off camera during Act 0
@@ -3623,18 +3655,22 @@ def record_three_strands_take(
 
     # -- Act 0 · Tabs -------------------------------------------------------
     director.act("Tabs: one visible at a time")
-    tmux_stage.begin_act0(
-        stage.agent_a[1] if stage.agent_a[0] == "claude" else None
-    )
+    tmux_stage.begin_act0(None if args.smoke else shell_command_path("claude"))
     director.hold(1.8)
-    create_caption(
+    act0_captions: list[str] = []
+    cap = create_caption(
         session, control, director, caps["one"], frames["cap_one"], muted, room_id
     )
+    act0_captions.append(cap["id"])
     director.hold(2.5 if not args.smoke else 0.3)
+    if director.stills is not None:
+        director.stills.shot("tabs refactor streaming")
 
     director.act("Tabs: switch to release")
     tmux_stage.select("release")
     director.hold(4.0 if not args.smoke else 0.4)
+    if director.stills is not None:
+        director.stills.shot("tabs release scrolling")
 
     director.act("Tabs: the bell you missed")
     bell_deadline = time.monotonic() + (3.0 if args.smoke else 25.0)
@@ -3652,10 +3688,13 @@ def record_three_strands_take(
         degradations.append("Act 0 bell flag was not observed before the switch")
         director.warn("upgrade never flagged its bell in time; switching anyway")
     director.hold(1.2)
-    create_caption(
+    cap = create_caption(
         session, control, director, caps["which"], frames["cap_which"], muted, room_id
     )
+    act0_captions.append(cap["id"])
     tmux_stage.select("upgrade")
+    if director.stills is not None:
+        director.stills.shot("tabs upgrade prompt waiting")
     # While the camera sits on the stale prompt, the strand briefs go out off
     # camera — MCP terminal input, no keyboard, no pixels outside the prop.
     for strand, is_ready, tile_key in (
@@ -3680,6 +3719,13 @@ def record_three_strands_take(
         session, room_id, "removing the tabs prop",
         "mosaic_delete_tile", {"tile_id": tmux_tile_id},
     )
+    # The tabs world's captions belong to the prop; they leave with it
+    # instead of stacking into the strand shots.
+    for cap_id in act0_captions:
+        call_in_room(
+            session, room_id, "removing an Act 0 caption",
+            "mosaic_delete_tile", {"tile_id": cap_id},
+        )
     tmux_stage.close()
     director.beat("the tabs prop leaves; its sessions end with it")
     camera.frame(strand_bounds(), padding=100, seconds=1.8)
@@ -3734,24 +3780,36 @@ def record_three_strands_take(
     director.act("Two asks")
     camera.frame(frames["c_term"], padding=140, seconds=1.2)
     ask_timeout = 4.0 if args.smoke else args.ask_timeout
-    for key, label in (("a_agent", "A"), ("b_agent", "B")):
-        status = wait_for_status(
-            session, room_id, tiles[key], {"waiting"}, ask_timeout
+    strands = (("a_agent", "A"), ("b_agent", "B"))
+    seen = {key: False for key, _ in strands}
+    ask_deadline = time.monotonic() + ask_timeout
+    while time.monotonic() < ask_deadline and not all(seen.values()):
+        for key, label in strands:
+            if seen[key]:
+                continue
+            if tile_status(session, room_id, tiles[key])[0] == "waiting":
+                seen[key] = True
+                if control.sounds is not None:
+                    control.sounds.bell()
+                director.beat(f"strand {label} is waiting")
+                director.hold(1.5)
+        time.sleep(0.4)
+    for key, label in strands:
+        if seen[key]:
+            continue
+        call_in_room(
+            session, room_id, f"reporting strand {label} waiting",
+            "mosaic_set_tile_status",
+            {
+                "tile_id": tiles[key],
+                "status": "waiting",
+                "note": "reported by the tour script",
+            },
         )
-        if status is None:
-            call_in_room(
-                session, room_id, f"reporting strand {label} waiting",
-                "mosaic_set_tile_status",
-                {
-                    "tile_id": tiles[key],
-                    "status": "waiting",
-                    "note": "reported by the tour script",
-                },
-            )
-            degradations.append(
-                f"strand {label} waiting was reported by the script, not the agent"
-            )
-            director.warn(f"strand {label} never asked; script reported the wait")
+        degradations.append(
+            f"strand {label} waiting was reported by the script, not the agent"
+        )
+        director.warn(f"strand {label} never asked; script reported the wait")
         if control.sounds is not None:
             control.sounds.bell()
         director.beat(f"strand {label} is waiting")
@@ -3788,6 +3846,8 @@ def record_three_strands_take(
     director.hold(0.8)
     control.call("overview.peek", {"seconds": 0.6 if args.smoke else 2.4}, timeout=30)
     director.beat("hold-peek: the whole room, everything still running")
+    if director.stills is not None:
+        director.stills.shot("after hold peek")
     control.call("click", {"worldX": meeting.center_x, "worldY": meeting.bottom - 40})
     type_with_sound(
         control, "\nbring the exit codes", 11 * director.speed, muted or director.smoke
@@ -3795,10 +3855,10 @@ def record_three_strands_take(
     control.call("key", {"name": "escape"})
 
     done_timeout = 5.0 if args.smoke else args.done_timeout
-    outcome = wait_for_status(
-        session, room_id, tiles["c_term"], {"succeeded", "failed"}, done_timeout
+    c_outcome, c_exit = wait_for_release_outcome(
+        session, room_id, tiles["c_term"], done_timeout
     )
-    if outcome is None:
+    if c_outcome is None:
         degradations.append("release tests had no outcome before the locked glance")
         director.warn("release tests still running at the locked glance")
     b_done = wait_for_status(
@@ -3813,24 +3873,32 @@ def record_three_strands_take(
         director.warn("overview.toggle landed closed; toggling again")
         control.call("overview.toggle", timeout=30)
     director.hold(1.8)
-    c_status, _ = tile_status(session, room_id, tiles["c_term"])
+    c_status, c_note = tile_status(session, room_id, tiles["c_term"])
     b_status, _ = tile_status(session, room_id, tiles["b_agent"])
     director.beat(f"glance cards: release={c_status} upgrade={b_status}")
+    if director.stills is not None:
+        director.stills.shot("overview locked cards")
     target = frames["c_term"]
     control.call("click", {"worldX": target.center_x, "worldY": target.center_y})
     director.beat("clicked the release card; the room flies there")
     director.hold(1.8)
+    if director.stills is not None:
+        director.stills.shot("landed on release")
 
     # -- Collect ------------------------------------------------------------
     director.act("Collect")
     camera.frame(frames["c_term"].union(frames["sticky"]), padding=130, seconds=1.2)
-    test_exit = read_test_exit(session, tiles["c_term"])
-    if test_exit is None and c_status == "failed":
-        test_exit = -1
+    test_exit = c_exit if c_exit is not None else read_test_exit(session, tiles["c_term"])
+    if test_exit is None:
+        noted = re.search(r"exit\s+(\d+)", c_note.lower())
+        if noted:
+            test_exit = int(noted.group(1))
     if test_exit is not None and test_exit > 0:
         sticky_text = f"exit {test_exit} —\nlook after the meeting"
-    elif test_exit == 0:
+    elif test_exit == 0 or c_status == "succeeded":
         sticky_text = "all green —\nrelease is clear"
+    elif c_status == "failed":
+        sticky_text = "tests failed —\nlook after the meeting"
     else:
         sticky_text = "no result captured —\nlook after the meeting"
     sticky = create_ui_tile(
