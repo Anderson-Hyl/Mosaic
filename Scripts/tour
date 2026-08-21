@@ -618,7 +618,7 @@ def discover_app(explicit: str | None) -> AppTarget:
 
 def launch_app(app: AppTarget) -> None:
     result = subprocess.run(
-        ["/usr/bin/open", str(app.path)],
+        ["/usr/bin/open", str(app.path), "--args", "-MosaicSkipWhatsNew", "YES"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,

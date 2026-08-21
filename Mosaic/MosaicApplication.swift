@@ -203,6 +203,19 @@ enum MosaicApplication {
     mainMenu.addItem(windowItem)
     NSApplication.shared.windowsMenu = windowMenu
 
+    let helpMenu = NSMenu(title: "Help")
+    let whatsNew = NSMenuItem(
+      title: "What's New in Mosaic",
+      action: #selector(MosaicApplicationDelegate.showWhatsNew(_:)),
+      keyEquivalent: ""
+    )
+    whatsNew.target = delegate
+    helpMenu.addItem(whatsNew)
+    let helpItem = NSMenuItem()
+    helpItem.submenu = helpMenu
+    mainMenu.addItem(helpItem)
+    NSApplication.shared.helpMenu = helpMenu
+
     return mainMenu
   }
 }
