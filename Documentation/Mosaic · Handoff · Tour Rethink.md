@@ -162,6 +162,19 @@
 > ③ **exit 码显示不一致**——`TerminalNodeView.processTerminated` 现在走
 > `TileAttentionStore.normalizedExitCode`,tile 不再写 "exited (256)" 而 glance 卡写
 > "exit 1"。
+> ④ **撤销卡片压在转折上**(复查时才发现,第一遍漏了):删 tile 会弹 "Deleted … Undo"
+> 卡片,停留 6 秒(`undoToastDuration`),而转折一次删三块(tabs 道具 + 两句 Act 0 字幕)
+> —— 录像里 `Deleted "Which one was waiting? For how long?"` 从第 40 秒挂到 47 秒之后,
+> 横跨整个 The turn。新增 DEBUG control 命令 `toast.dismiss`(挂在既有 `ChordDriver`
+> 通道上的第四个闭包,MCP 面未动),脚本侧 `strike_scenery` 删完顺手收掉卡片;
+> `toast.dismiss` 进了必需命令集,旧 Debug 构建会被直接拒。
+> ⑤ **药丸点击是竞态**——`control.click id=waiting` 靠 accessibility label 找控件,
+> 而每个 waiting tile 的状态点 label 也是 "Waiting"(`TileAttentionDot`)。药丸没挂上去
+> 就点会落在状态点上,静默失败。现在改成最多点三次、每次确认是否真有 waiting 被清掉。
+> 值得在 app 侧根治:driver alias 不该能匹配到布景。
+> ⑥ **stills**:完全相同的重复帧会被丢掉并复用编号;`hold_peek` 改为在按住期间用第二条
+> 连接抢一帧(`during-hold-peek`),take 4 就能回答上面那个 peek 到底出不出 glance 卡的问题。
+> ⑦ 构图校验会在窗口不是 16:9 时告警(take 3 是 3456×2168 全屏拍的)。
 >
 > **仍未修(要决定,不要默默改):** 进程退出后 tile 会 `detachTerminal` 并整块换成
 > empty state,失败输出当场消失——收尾镜头因此落在空 tile 上。留住 scrollback 会碰

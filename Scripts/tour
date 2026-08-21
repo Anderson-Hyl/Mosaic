@@ -60,6 +60,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from dataclasses import dataclass
@@ -119,6 +120,7 @@ THREE_STRANDS_CONTROL_COMMANDS = REQUIRED_CONTROL_COMMANDS | {
     "overview.toggle",
     "focus.bounce",
     "tile.edit",
+    "toast.dismiss",
 }
 
 REQUIRED_TOOLS = {
@@ -528,6 +530,7 @@ class StillsCapture:
         self.control = control
         self.directory = directory
         self.index = 0
+        self.last: Path | None = None
         directory.mkdir(parents=True, exist_ok=True)
 
     def shot(self, label: str) -> None:
@@ -537,7 +540,19 @@ class StillsCapture:
         try:
             self.control.call("window.shot", {"path": str(path)})
         except TourError as exc:
+            self.index -= 1
             print(f"tour: warning: still {path.name} failed: {exc}", file=sys.stderr)
+            return
+        # An act opens a moment after the beat before it took its frame, so
+        # the two are often the very same pixels — take 3 wrote three such
+        # pairs, and an identical frame tells the acceptance pass nothing
+        # except that it has to look twice. Keep the first, drop the repeat.
+        if self.last is not None and self.last.exists() and path.exists():
+            if path.read_bytes() == self.last.read_bytes():
+                path.unlink()
+                self.index -= 1
+                return
+        self.last = path
 
 
 class Director:
@@ -3311,12 +3326,24 @@ def strand_bounds() -> Frame:
     return bounds
 
 
-def verify_three_strands_composition(width: float, height: float) -> None:
+def verify_three_strands_composition(
+    width: float, height: float, director: "Director | None" = None
+) -> None:
     """The wide shot must keep every strand terminal live and readable.
 
     Below zoom 0.35 (or 48px of screen height) a non-focused terminal falls
     to a blank thumbnail; a take framed below that line photographs nothing.
     """
+    # The film is 16:9. Take 3 went out at 3456x2168 — 1.59:1 — because it
+    # ran without --width/--height and took the whole screen, so every frame
+    # of it has to be cropped or pillarboxed in the edit. Not fatal, but the
+    # operator should hear it before rolling, not after.
+    aspect = width / max(1.0, height)
+    if director is not None and abs(aspect - 16 / 9) > 0.06:
+        director.warn(
+            f"the window is {width:.0f}x{height:.0f} ({aspect:.2f}:1), not 16:9 "
+            "— pass --width 1920 --height 1080 for a take that cuts clean"
+        )
     padding = 100.0
     bounds = strand_bounds()
     usable_width = max(100.0, width - padding * 2)
@@ -3535,7 +3562,7 @@ def stage_three_strands(
     camera. Nothing here is a staged outcome — the sessions are real and the
     take reads whatever they actually do."""
     director.act("Staging the afternoon (off camera)")
-    verify_three_strands_composition(width, height)
+    verify_three_strands_composition(width, height, director)
 
     workspace_ids: dict = {}
     for key, name, summary in (
@@ -3576,6 +3603,7 @@ def stage_three_strands(
             "mosaic_delete_workspace",
             {"workspace_id": workspace["id"], "delete_tiles": True},
         )
+        control.call("toast.dismiss")
     director.beat("three strands placed")
 
     agent_a, agent_b = choose_two_agents(args.agent)
@@ -3755,6 +3783,58 @@ def answer_next_ask(
     return landed
 
 
+def strike_scenery(
+    session: MCPSession, control: Control, room_id: str, reason: str, *tile_ids: str
+) -> None:
+    """Delete tiles the take is done with, and take the receipt off screen.
+
+    Every delete raises a "Deleted … Undo" card for six seconds
+    (`undoToastDuration`). That is right for a person, and wrong for a tour
+    striking its own scenery: in take 3 the card for the Act 0 captions sits
+    across the whole of The turn and into The strands.
+    """
+    for tile_id in tile_ids:
+        call_in_room(session, room_id, reason, "mosaic_delete_tile", {"tile_id": tile_id})
+    control.call("toast.dismiss")
+
+
+def hold_peek(control: Control, director: Director, seconds: float) -> None:
+    """The ⌥O hold, photographed while it is still held.
+
+    `overview.peek` blocks until the camera has gone out and come back, so the
+    only frame the stills could ever catch was the one after it — take 3 has
+    "after hold peek" and nothing of the peek itself. That gap matters: the
+    peek in take 3's recording shows live tiles, while the locked overview a
+    beat later shows glance cards, and the app has no switch that would
+    explain the difference (`CanvasNodeHostView` swaps every tile for a
+    `GlanceNodeView` whenever the canvas is overviewing, zoom plays no part).
+    A frame from inside the hold is what settles it.
+
+    The control surface takes each command on its own connection, so a second
+    one can shoot while the first is waiting.
+    """
+    if director.stills is None:
+        control.call("overview.peek", {"seconds": seconds}, timeout=30)
+        return
+
+    failure: list[BaseException] = []
+
+    def hold() -> None:
+        try:
+            control.call("overview.peek", {"seconds": seconds}, timeout=30)
+        except BaseException as exc:  # surfaced on the calling thread below
+            failure.append(exc)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    time.sleep(seconds * 0.5 + 0.35)
+    if not failure:
+        director.stills.shot("during hold peek")
+    holder.join()
+    if failure:
+        raise failure[0]
+
+
 def record_three_strands_take(
     session: MCPSession,
     control: Control,
@@ -3843,17 +3923,12 @@ def record_three_strands_take(
     director.act("The turn")
     mid = frames["tmux"].union(strand_bounds())
     camera.frame(mid, padding=140, seconds=1.6)
-    call_in_room(
-        session, room_id, "removing the tabs prop",
-        "mosaic_delete_tile", {"tile_id": tmux_tile_id},
-    )
     # The tabs world's captions belong to the prop; they leave with it
     # instead of stacking into the strand shots.
-    for cap_id in act0_captions:
-        call_in_room(
-            session, room_id, "removing an Act 0 caption",
-            "mosaic_delete_tile", {"tile_id": cap_id},
-        )
+    strike_scenery(
+        session, control, room_id, "removing the tabs prop and its captions",
+        tmux_tile_id, *act0_captions,
+    )
     tmux_stage.close()
     director.beat("the tabs prop leaves; its sessions end with it")
 
@@ -3867,9 +3942,9 @@ def record_three_strands_take(
     def show_caption(text: str, frame_key: str, linger: float = 1.0) -> None:
         nonlocal standing_caption
         if standing_caption is not None:
-            call_in_room(
-                session, room_id, "retiring the standing caption",
-                "mosaic_delete_tile", {"tile_id": standing_caption},
+            strike_scenery(
+                session, control, room_id, "retiring the standing caption",
+                standing_caption,
             )
         standing_caption = create_caption(
             session, control, director, text, frames[frame_key], muted, room_id,
@@ -3995,7 +4070,7 @@ def record_three_strands_take(
     )
     control.call("key", {"name": "escape"})
     director.hold(0.8)
-    control.call("overview.peek", {"seconds": 0.6 if args.smoke else 2.4}, timeout=30)
+    hold_peek(control, director, 0.6 if args.smoke else 2.4)
     director.beat("hold-peek: the whole room, everything still running")
     if director.stills is not None:
         director.stills.shot("after hold peek")

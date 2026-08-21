@@ -136,11 +136,34 @@ says `--width 1920 --height 1080`. The recording is 3456×2234 and carries a
 black menu-bar band with the macOS recording indicator dot at top right;
 cropping to the window removes the dot, but the aspect is still not 16:9.
 
-### 10. The stills instrumentation duplicates frames and misses the peek
+### 10. An undo card sits across the turn
+
+Found later, while testing the caption fix — the first pass missed it because
+the stills happen to fall either side of it. Deleting a tile raises a
+"Deleted … Undo" card for six seconds (`undoToastDuration`), and the turn
+deletes three: the tabs prop and both Act 0 captions. In the recording,
+`Deleted "Which one was waiting? For how long?" [Undo]` is on screen from
+video 40s to past 47s — the whole of The turn and into The strands, the
+beat the film is built around.
+
+**Fixed.** New DEBUG control command `toast.dismiss` (a fourth hook on the
+existing `ChordDriver` channel; the MCP face is untouched) and a
+`strike_scenery` helper that deletes a tile and takes the receipt down in the
+same breath. Every on-camera deletion goes through it. `toast.dismiss` joins
+the required-command set, so an older Debug build is refused up front rather
+than filming the card again.
+
+### 11. The stills instrumentation duplicates frames and misses the peek
 
 Each act shoots a frame at the *start* of the act, ~150ms after the preceding
 beat's shot, so `04≡05`, `20≡21` and `22≡23` are byte-identical. Nothing
 captures the hold-peek itself — "after hold peek" fires once it is already over.
+
+**Fixed.** `StillsCapture` drops a frame that is byte-identical to the one
+before it and reuses the number, and `hold_peek` shoots from a second
+connection while the first is still holding, so take 4 gets a
+`during-hold-peek` frame. That frame is what §8 needs: it will say plainly
+whether the peek presents glance cards or leaves the tiles live.
 
 ## Frame-by-frame checklist
 

@@ -27,6 +27,7 @@ public enum ControlCommand {
     "overview.peek",
     "overview.toggle",
     "focus.bounce",
+    "toast.dismiss",
     "click",
     "control.click",
     "sheet.info",
@@ -64,15 +65,23 @@ public enum ControlCommand {
     /// ⌥Tab tap: swap the top two of the focus MRU and glide to the result.
     /// Returns false when there are not two tiles to swap between.
     public var focusBounce: () -> Bool
+    /// Take down the "Deleted …" undo card early. Not a chord — it rides this
+    /// channel because it needs the same direct line to the root VC. A tour
+    /// deletes its own scenery on camera, and the card that offers to undo it
+    /// stands for six seconds over whatever the beat was about. Returns false
+    /// when no card is showing.
+    public var dismissUndoToast: () -> Bool
 
     public init(
       overviewPeek: @escaping (_ seconds: Double) -> Bool,
       overviewToggle: @escaping () -> Bool?,
-      focusBounce: @escaping () -> Bool
+      focusBounce: @escaping () -> Bool,
+      dismissUndoToast: @escaping () -> Bool
     ) {
       self.overviewPeek = overviewPeek
       self.overviewToggle = overviewToggle
       self.focusBounce = focusBounce
+      self.dismissUndoToast = dismissUndoToast
     }
   }
 
@@ -291,6 +300,11 @@ public enum ControlCommand {
         throw Failure.chordUnavailable("overview")
       }
       return ["ok": true, "open": open]
+
+    case "toast.dismiss":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      // No card showing is the state the caller wanted, not a failure.
+      return ["ok": true, "dismissed": driver.dismissUndoToast()]
 
     case "focus.bounce":
       guard let driver = Self.chordDriver else { throw Failure.noChordDriver }

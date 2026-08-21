@@ -307,7 +307,7 @@ struct UIDriverTests {
   @Test func pingListsTheChordDriverCommands() {
     let object = runCommand(#"{"command":"ping"}"#)
     let commands = Set(object["commands"] as? [String] ?? [])
-    for name in ["overview.peek", "overview.toggle", "focus.bounce"] {
+    for name in ["overview.peek", "overview.toggle", "focus.bounce", "toast.dismiss"] {
       #expect(commands.contains(name), "ping omitted \(name)")
     }
   }
@@ -320,7 +320,8 @@ struct UIDriverTests {
         return true
       },
       overviewToggle: { true },
-      focusBounce: { true }
+      focusBounce: { true },
+      dismissUndoToast: { true }
     )
     defer { ControlCommand.chordDriver = nil }
     let object = runCommand(#"{"command":"overview.peek","arguments":{"seconds":1.5}}"#)
@@ -337,7 +338,8 @@ struct UIDriverTests {
         return true
       },
       overviewToggle: { true },
-      focusBounce: { true }
+      focusBounce: { true },
+      dismissUndoToast: { true }
     )
     defer { ControlCommand.chordDriver = nil }
     let object = runCommand(#"{"command":"overview.peek","arguments":{"seconds":3600}}"#)
@@ -353,7 +355,8 @@ struct UIDriverTests {
         open.toggle()
         return open
       },
-      focusBounce: { true }
+      focusBounce: { true },
+      dismissUndoToast: { true }
     )
     defer { ControlCommand.chordDriver = nil }
     let first = runCommand(#"{"command":"overview.toggle"}"#)
@@ -369,7 +372,8 @@ struct UIDriverTests {
     ControlCommand.chordDriver = ControlCommand.ChordDriver(
       overviewPeek: { _ in false },
       overviewToggle: { nil },
-      focusBounce: { false }
+      focusBounce: { false },
+      dismissUndoToast: { true }
     )
     defer { ControlCommand.chordDriver = nil }
     for command in ["overview.peek", "overview.toggle", "focus.bounce"] {
@@ -419,12 +423,49 @@ struct UIDriverTests {
       focusBounce: {
         bounced = true
         return true
-      }
+      },
+      dismissUndoToast: { true }
     )
     defer { ControlCommand.chordDriver = nil }
     let object = runCommand(#"{"command":"focus.bounce"}"#)
     #expect(object["ok"] as? Bool == true)
     #expect(bounced)
+  }
+
+  /// A tour strikes its own scenery on camera, and the "Deleted …" card that
+  /// offers to undo it stands for six seconds over the next beat — take 3 has
+  /// it across the whole turn. The script takes it down itself.
+  @Test func toastDismissRunsTheInstalledDriver() {
+    var asked = false
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { _ in true },
+      overviewToggle: { true },
+      focusBounce: { true },
+      dismissUndoToast: {
+        asked = true
+        return true
+      }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let object = runCommand(#"{"command":"toast.dismiss"}"#)
+    #expect(object["ok"] as? Bool == true)
+    #expect(object["dismissed"] as? Bool == true)
+    #expect(asked)
+  }
+
+  /// No card showing is the state the caller wanted, not a failure — the
+  /// script calls this after every deletion without checking first.
+  @Test func toastDismissReportsWhenThereWasNoCard() {
+    ControlCommand.chordDriver = ControlCommand.ChordDriver(
+      overviewPeek: { _ in true },
+      overviewToggle: { true },
+      focusBounce: { true },
+      dismissUndoToast: { false }
+    )
+    defer { ControlCommand.chordDriver = nil }
+    let object = runCommand(#"{"command":"toast.dismiss"}"#)
+    #expect(object["ok"] as? Bool == true)
+    #expect(object["dismissed"] as? Bool == false)
   }
 
   @Test func clickingTheRoomPillFiresRoomSettings() throws {
