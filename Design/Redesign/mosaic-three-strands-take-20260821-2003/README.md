@@ -45,6 +45,12 @@ for strand C's on-camera run later", but it runs
 C uses. It cannot warm strand C's build; the docstring and the filter are both
 left over from rain-check.
 
+**Fixed.** `warm_fixture_build` returns the process and `await_fixture_build`
+blocks on it — before the countdown in the take, and in `--preflight` — with a
+progress line every 15s. Act 0's release window is now documented as what it is,
+a working-tree prop that must stay off the fixture's `.build`, and takes
+`--release-filter` instead of the rain-check leftover.
+
 ### 2. The payoff beat lands on an empty terminal
 
 When the camera flies to the release strand (score 207.1) the tile reads
@@ -55,6 +61,14 @@ body, which is where "the conclusion is written where the strand lives" is
 supposed to be legible, is empty. Note also that the tile surfaces the raw
 wait status `256` where the card decodes it to `exit 1`.
 
+**Half fixed.** `TerminalNodeView.processTerminated` now normalizes through
+`TileAttentionStore.normalizedExitCode`, so both readings agree on `exit 1`.
+Keeping the output on screen after the shell exits is still open: `.live` +
+`shellDidExit` detaches the terminal and swaps in the empty state, and the
+comments there explain that the detach is what lets a tile start a new shell.
+That is a product decision, not a tour fix — the payoff beat needs it either
+way, so until then frame the sticky with the tile rather than the tile alone.
+
 ### 3. The attention pill spoils Act 0
 
 The `1 waiting` pill lights at video ≈36s, **2.6s before the turn** (score
@@ -63,6 +77,11 @@ off-camera specifically to keep the pill out of Act 0; strand B's brief went
 out at score 36.3 and grok asked ~9s later, inside the act. The gap between
 "brief sent" and "agent asks" has to be longer than the rest of Act 0, or the
 briefs have to go out after the turn.
+
+**Fixed.** The briefs moved to the end of Act 0 — after the bell beat, right
+before the turn — so the same ~9s latency lands inside The strands, where the
+attention layer is already the point. They stay off camera: the prop still
+fills the frame and the input still goes through MCP.
 
 ### 4. Strand A produced nothing (environmental)
 

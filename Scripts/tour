@@ -2882,12 +2882,20 @@ class TmuxStage:
     def _send(self, window: str, command: str) -> None:
         self._run("send-keys", "-t", f"{TMUX_SESSION}:{window}", command, "Enter")
 
-    def begin_act0(self, refactor_agent_path: str | None) -> None:
+    def begin_act0(
+        self, refactor_agent_path: str | None, release_filter: str
+    ) -> None:
         """Start all three windows' real work on cue.
 
         refactor streams in view; upgrade works hidden and rings its bell when
-        it blocks on stdin; release compiles and runs the focused tests (this
-        run also warms the build for strand C's on-camera run later).
+        it blocks on stdin; release compiles and runs the focused tests.
+
+        The release window runs the **working tree** on purpose. It is a prop:
+        it only has to scroll a real build in a hidden tab. Pointing it at the
+        fixture worktree would put it on strand C's `.build` lock and stall the
+        on-camera run — so it warms nothing for strand C, and must not pretend
+        to. Strand C's build is warmed before the take instead
+        (`warm_fixture_build` / `await_fixture_build`).
         """
         upgrade_script = Path(self._scratch.name) / "upgrade.sh"
         if self.smoke:
@@ -2941,7 +2949,7 @@ class TmuxStage:
         if not self.smoke:
             release = (
                 f"cd {shlex.quote(str(REPO))} && "
-                "swift test --package-path MosaicPackage --filter MusicAppPlaybackTests; "
+                f"swift test --package-path MosaicPackage --filter {release_filter}; "
                 "sleep 600"
             )
         self._send("refactor", refactor)
@@ -3045,10 +3053,11 @@ def ensure_fixture_worktree(app: AppTarget, director: Director) -> Path | None:
     return path
 
 
-def warm_fixture_build(path: Path) -> None:
-    """Start compiling the fixture's tests in the background; the take reads
-    real timings either way, this only keeps the on-camera run short."""
-    subprocess.Popen(
+def warm_fixture_build(path: Path) -> "subprocess.Popen[bytes]":
+    """Start compiling the fixture's tests. The on-camera run shares this
+    `.build`, so it blocks on SwiftPM's lock for as long as this takes — every
+    caller has to wait it out with `await_fixture_build` before rolling."""
+    return subprocess.Popen(
         [
             "swift", "build",
             "--package-path", str(path / "MosaicPackage"),
@@ -3057,6 +3066,34 @@ def warm_fixture_build(path: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def await_fixture_build(
+    proc: "subprocess.Popen[bytes]", director: Director, label: str = "fixture build"
+) -> None:
+    """Block until the warm build is quiet.
+
+    A cold worktree compiles for minutes. Take 3 (2026-08-21 20:03) rolled
+    while that build was still going and the release beat spent ~100 seconds
+    on `Another instance of SwiftPM is already running` — the on-camera
+    `swift test` was queued behind this very process.
+    """
+    started = time.monotonic()
+    next_note = 15.0
+    while proc.poll() is None:
+        waited = time.monotonic() - started
+        if waited >= next_note:
+            print(f"  {label}: still compiling ({waited:.0f}s)", flush=True)
+            next_note += 15.0
+        time.sleep(0.5)
+    waited = time.monotonic() - started
+    if proc.returncode == 0:
+        if waited >= 2.0:
+            print(f"  {label}: warm after {waited:.0f}s", flush=True)
+    else:
+        director.warn(
+            f"{label} exited {proc.returncode}; the on-camera run starts cold"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -3696,7 +3733,9 @@ def record_three_strands_take(
 
     # -- Act 0 · Tabs -------------------------------------------------------
     director.act("Tabs: one visible at a time")
-    tmux_stage.begin_act0(None if args.smoke else shell_command_path("claude"))
+    tmux_stage.begin_act0(
+        None if args.smoke else shell_command_path("claude"), args.release_filter
+    )
     director.hold(1.8)
     act0_captions: list[str] = []
     cap = create_caption(
@@ -3709,20 +3748,6 @@ def record_three_strands_take(
 
     director.act("Tabs: switch to release")
     tmux_stage.select("release")
-    # The camera watches the tests scroll while the strand briefs go out off
-    # camera — MCP terminal input, no keyboard, no pixels outside the prop.
-    for strand, is_ready, tile_key in (
-        ("a", stage.ready_a, "a_agent"),
-        ("b", stage.ready_b, "b_agent"),
-    ):
-        if not is_ready:
-            continue
-        type_terminal(
-            session, director, tiles[tile_key],
-            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
-            room_id, chunk=24,
-        )
-        director.beat(f"strand {strand.upper()} brief sent")
     director.hold(2.0 if not args.smoke else 0.4)
     if director.stills is not None:
         director.stills.shot("tabs release scrolling")
@@ -3751,6 +3776,26 @@ def record_three_strands_take(
     director.hold(3.0 if not args.smoke else 0.4)
     if director.stills is not None:
         director.stills.shot("tabs upgrade prompt waiting")
+
+    # The briefs go out here, at the very end of Act 0: off camera through MCP
+    # terminal input, no keyboard, no pixels outside the prop. They wait this
+    # long because the ask they provoke lights the waiting pill, and the pill
+    # is the one thing Act 0 exists to withhold. Take 3 sent them at the switch
+    # and grok asked ~9s later — 2.6s before the turn, with the tabs prop still
+    # the whole story. From here the same latency lands inside The strands,
+    # where the attention layer is already the point.
+    for strand, is_ready, tile_key in (
+        ("a", stage.ready_a, "a_agent"),
+        ("b", stage.ready_b, "b_agent"),
+    ):
+        if not is_ready:
+            continue
+        type_terminal(
+            session, director, tiles[tile_key],
+            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
+            room_id, chunk=24,
+        )
+        director.beat(f"strand {strand.upper()} brief sent")
 
     # -- The turn -----------------------------------------------------------
     director.act("The turn")
@@ -4286,8 +4331,8 @@ def main() -> int:
                 else:
                     fixture = ensure_fixture_worktree(app, director)
                     if fixture:
-                        warm_fixture_build(fixture)
-                        print(f"  fixture      {fixture} (warming build in background)")
+                        print(f"  fixture      {fixture} (warming build)")
+                        await_fixture_build(warm_fixture_build(fixture), director)
                     else:
                         print(f"  fixture      MISSING ({FIXTURE_BRANCH})")
             return 0
@@ -4365,11 +4410,14 @@ def main() -> int:
         strand_stage: StrandStage | None = None
         tmux_tile_id: str | None = None
         fixture_path: Path | None = None
+        fixture_warm: "subprocess.Popen[bytes] | None" = None
         if args.story == "three-strands":
             if not args.smoke and not args.no_fixture:
                 fixture_path = ensure_fixture_worktree(app, director)
                 if fixture_path:
-                    warm_fixture_build(fixture_path)
+                    # Started here so it compiles behind staging, waited on
+                    # before the countdown — never across the take.
+                    fixture_warm = warm_fixture_build(fixture_path)
             strand_stage = stage_three_strands(
                 session, control, director, room_id, args,
                 float(sized["width"]), float(sized["height"]),
@@ -4396,6 +4444,12 @@ def main() -> int:
                     "settled": True,
                 },
             )
+
+        if fixture_warm is not None:
+            # The release strand's on-camera `swift test` shares this `.build`.
+            # Roll before the warm build is quiet and the beat is spent waiting
+            # on SwiftPM's lock instead of running tests.
+            await_fixture_build(fixture_warm, director)
 
         if not args.no_open_shot:
             try:
