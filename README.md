@@ -27,6 +27,23 @@ swift build --package-path MosaicPackage
 swift test --package-path MosaicPackage
 ```
 
+### Release builds
+
+`Scripts/release` takes a Release archive all the way to a signed, notarized,
+stapled disk image in `.build/Distribution/`.
+
+```sh
+Scripts/release preflight       # certificate, notary profile, tools, version
+Scripts/release                 # the whole path
+Scripts/release --skip-notarize # signed locally, no round trip to Apple
+```
+
+It needs a **Developer ID Application** certificate and notary credentials
+stored once under the `mosaic-notary` keychain profile — neither can be
+scripted. Setup, the reasoning behind the empty entitlements, and the checks a
+script cannot make are in
+[`Documentation/Mosaic · Release & Notarization.md`](./Documentation/Mosaic%20%C2%B7%20Release%20%26%20Notarization.md).
+
 The code is split along the current architecture boundaries:
 
 - `Mosaic/`: app shell — AppKit application lifecycle and main window
@@ -323,3 +340,4 @@ file changed. Both scripts target the same fixed DerivedData path
 9. `Mosaic · Terminal Tile Investigation.md` — in progress, not acted on
 10. `Mosaic · Attention Layer & Lobby.md` — design, not scheduled; mocks in
     `Design/Attention Layer & Lobby Mocks.html`
+11. `Mosaic · Release & Notarization.md` — signing, notarization, distribution
