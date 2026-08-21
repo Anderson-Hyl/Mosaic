@@ -146,7 +146,26 @@ phases A–E, do not add an iOS target, do not tail transcripts. If it
 returns, redesign first — likely a waiting inbox + Show on Mac, not a
 thread client. Snapshot: `Mosaic · Companion.md`.
 
-Open questions still open: measured BEL coverage for claude / codex / grok (Q2). Q1 keys, Q3 pill aggregation, Q4 swipe, and Q5 lobby rename are **settled**.
+Q2 (BEL coverage) is **settled** — measured 2026-08-21 through a plain PTY
+(TERM=xterm-256color, user-default config, no shim), the same surface a
+terminal tile presents:
+
+| CLI | Startup | Ask / reply-completion |
+| --- | --- | --- |
+| claude 2.x | **2 BELs** (~5s, ~7s in) | **none observed** through reply + 20s settle |
+| grok | **3 BELs** (~1s, ~2s in) | unmeasured (TUI never reached its prompt in the probe) |
+| codex | not installed on the measurement machine | unmeasured |
+
+Consequences: native CLI BEL is *anti-covered* — it fires when nothing is
+being asked (startup marks the tile waiting before any brief) and was not
+observed at the ask moment. The tour therefore leans on self-report (layer ①)
+with the script report as fallback (layer ③), sweeps the startup-bell noise
+with `mosaic_set_tile_status clear` after staging, and keeps BEL only as a
+*brief-instructed* signal (the agent deliberately prints `\a` as it asks —
+that path works and needs no shim). Probe: previously in the session
+scratchpad; method documented in Handoff · Tour Rethink T2.
+
+Q1 keys, Q3 pill aggregation, Q4 swipe, and Q5 lobby rename are **settled**.
 
 ---
 

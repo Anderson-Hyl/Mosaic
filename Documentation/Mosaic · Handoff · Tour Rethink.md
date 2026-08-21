@@ -89,6 +89,23 @@
 - **三层保险**:① brief + MCP shim 自报;② 实测 claude/codex 的 BEL(BEL → `MosaicTerminalView.bell` 已通;实测结果**顺手关闭注意力层 Handoff 的 Q2**,把结论写回那份文档);③ 脚本代报 `mosaic_set_tile_status` 兜底,take 日志与 Review note 注明。
 - 失败 beat 的 fixture:预备一个聚焦测试目标,真实执行、确定性失败(候选:fixture 分支或专用 fixture 测试;定题时记入 Product Tour.md 第一部分)。真实执行是底线,选题公开在文档里。
 
+> **T2 已落地(2026-08-21,branch `tour-rethink`)。**
+> ① **Brief 定稿**:`Scripts/agent-brief-strand-{a,b}.md`(A 写 `.tour/strand-a-notes.md`
+> 供 diff tile 滚动、结论以 "A:" 行写回 Review note;B 纯只读;两份都要求
+> ask 前置 waiting、答后完成、**完成即退出会话**;MCP 不可用时改为提问同帧打 `\a`)。
+> 脚本 Collect 改为**追加**Review note,agent 写回的行存活。
+> ② **BEL 实测关闭 Q2**(结论在注意力层 Handoff):claude/grok 都在**启动期**响铃
+> (2/3 声),提问与回复完成时刻**未观测到** BEL——原生 BEL 反向覆盖。因此层②只保留
+> brief-instructed `\a`(无需 shim 即可用);脚本在布景后与开拍前各做一次
+> `mosaic_set_tile_status clear` 清扫启动铃噪声,防止药丸提前上镜。
+> ③ **Fixture 定题**:分支 `tour/fixture-release`(f0607af)——`TileFocusMRU.record`
+> 被「优化」掉全量去重,`TileFocusMRUTests.recordingAnOlderTileMovesItToTheFront`
+> 真实失败(已在 worktree 验证,退出码非零)。Release 线在持久 worktree
+> (App Support/`tour-fixture`)跑该套件,preflight/布景预热构建;
+> `--release-filter` 默认 `TileFocusMRUTests`,`--no-fixture` 退回工作树(降级注明)。
+> 分支永不合并。**遗留**:codex 未装、grok 的 ask 时刻未测(探针进不了其 TUI prompt);
+> 真机 smoke 仍待重建安装 Debug app。
+
 ### T3 · 性能与像素验收
 
 - feature inventory 要求的 **0 / 5 / 10 个 live terminal** 基准借此补上;三线 + diff + tmux 同屏是本片的常态负载。
@@ -108,9 +125,9 @@
 
 ## Open questions
 
-- Q2(注意力层 Handoff):claude / codex / grok 的 BEL 覆盖率实测——T2 顺手关闭。
-- 失败 fixture 的具体选题。
-- Act 0 `refactor` 窗口成分:短真 claude 任务(一次性成本)还是删减为两窗口(若三窗口拍不出层次)。
+- ~~Q2(注意力层 Handoff):claude / codex / grok 的 BEL 覆盖率实测~~——已关(2026-08-21,结论在注意力层 Handoff;codex 与 grok 的 ask 时刻仍是空白,不阻塞)。
+- ~~失败 fixture 的具体选题~~——已定:`tour/fixture-release` 上的 `TileFocusMRUTests`(见 T2 落地注)。
+- ~~Act 0 `refactor` 窗口成分~~——按三窗口拍(2026-08-21 拍板);若试渲拍不出层次再裁。
 - 新片片名/story id 定名(暂用 `three-strands`)。
 
 ## Do not

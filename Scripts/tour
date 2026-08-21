@@ -79,6 +79,11 @@ AGENT_COMPLETION_MARKER = "MOSAIC_REVIEW_COMPLETE"
 TMUX_SOCKET = "mosaic-tour"
 TMUX_SESSION = "tour-tabs"
 SCRATCH_DIR = REPO / ".tour"
+# The release strand tests yesterday's release branch in a persistent
+# worktree: a real focused suite catching a real (planted, documented)
+# regression. See Product Tour.md part 1 for the fixture's charter.
+FIXTURE_BRANCH = "tour/fixture-release"
+DEFAULT_RELEASE_FILTER = "TileFocusMRUTests"
 
 APP_CANDIDATES = (
     Path("/Applications/Mosaic Debug.app"),
@@ -2893,6 +2898,79 @@ class TmuxStage:
             pass
 
 
+def fixture_worktree_path(app: AppTarget) -> Path:
+    return SUPPORT_ROOT / app.support_name / "tour-fixture"
+
+
+def fixture_branch_exists() -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(REPO), "rev-parse", "--verify", "--quiet", FIXTURE_BRANCH],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def ensure_fixture_worktree(app: AppTarget, director: Director) -> Path | None:
+    """A persistent worktree of the fixture branch, so the release strand's
+    focused suite runs against the planted regression with a warm build."""
+    if not fixture_branch_exists():
+        director.warn(
+            f"fixture branch {FIXTURE_BRANCH} does not exist; the release "
+            "strand will run against the working tree instead"
+        )
+        return None
+    path = fixture_worktree_path(app)
+    if not (path / "MosaicPackage").exists():
+        subprocess.run(
+            ["git", "-C", str(REPO), "worktree", "prune"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        result = subprocess.run(
+            ["git", "-C", str(REPO), "worktree", "add", str(path), FIXTURE_BRANCH],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            director.warn(
+                f"could not create the fixture worktree: {result.stdout.strip()}"
+            )
+            return None
+        director.beat(f"fixture worktree created at {path}")
+    else:
+        head = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if head != FIXTURE_BRANCH:
+            director.warn(
+                f"fixture worktree at {path} is on {head!r}, not {FIXTURE_BRANCH}"
+            )
+    return path
+
+
+def warm_fixture_build(path: Path) -> None:
+    """Start compiling the fixture's tests in the background; the take reads
+    real timings either way, this only keeps the on-camera run short."""
+    subprocess.Popen(
+        [
+            "swift", "build",
+            "--package-path", str(path / "MosaicPackage"),
+            "--build-tests",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def strand_bounds() -> Frame:
     bounds = TS_FRAMES["ws_a"]
     for key in ("ws_b", "ws_c", "meeting"):
@@ -3180,6 +3258,14 @@ def stage_three_strands(
                 f"strand {strand.upper()} agent ({kind}) never reached a prompt; "
                 "its waiting beat will fall back to a script report"
             )
+        # Measured 2026-08-21: claude and grok both ring BEL during startup
+        # (twice and three times respectively), which marks the tile waiting
+        # before anything has been asked. Clear the noise so the pill cannot
+        # be on screen when the take opens.
+        call_in_room(
+            session, room_id, f"clearing strand {strand.upper()} startup bell",
+            "mosaic_set_tile_status", {"tile_id": tile_id, "status": "clear"},
+        )
 
     stage = StrandStage(
         workspace_ids=workspace_ids,
@@ -3259,6 +3345,7 @@ def record_three_strands_take(
     stage: StrandStage,
     tmux_tile_id: str,
     tmux_stage: TmuxStage,
+    fixture_path: Path | None,
 ) -> None:
     caps = THREE_STRANDS_CAPTIONS
     frames = TS_FRAMES
@@ -3351,7 +3438,17 @@ def record_three_strands_take(
     )
     if args.smoke:
         test_command = "printf '__MOSAIC_TEST_EXIT:0\\n'; sleep 0.4; exit 0"
+    elif fixture_path is not None:
+        test_command = (
+            f"cd {shlex.quote(str(fixture_path))} && "
+            f"swift test --package-path MosaicPackage --filter {args.release_filter}; "
+            "code=$?; printf '\\n__MOSAIC_TEST_EXIT:%s\\n' \"$code\"; sleep 1.5; "
+            "exit $code"
+        )
     else:
+        degradations.append(
+            "release fixture unavailable; the focused suite ran on the working tree"
+        )
         test_command = (
             f"swift test --package-path MosaicPackage --filter {args.release_filter}; "
             "code=$?; printf '\\n__MOSAIC_TEST_EXIT:%s\\n' \"$code\"; sleep 1.5; "
@@ -3510,10 +3607,23 @@ def record_three_strands_take(
     ]
     if degradations:
         review_lines += [""] + [f"[degraded] {line}" for line in degradations]
+    # Append below whatever is already there — strand A's brief tells its
+    # agent to write a conclusion into this note, and that line must survive.
+    canvas = require_room(session, room_id, "reading the review note")
+    review_tile = next(
+        (
+            item
+            for item in canvas.get("tiles") or []
+            if item.get("id") == tiles["a_review"]
+        ),
+        None,
+    )
+    current = str((review_tile or {}).get("content") or "").rstrip()
+    combined = (current + "\n\n" if current else "") + "\n".join(review_lines)
     call_in_room(
         session, room_id, "writing the review note",
         "mosaic_update_tile",
-        {"tile_id": tiles["a_review"], "content": "\n".join(review_lines)},
+        {"tile_id": tiles["a_review"], "content": combined},
     )
     director.beat("the conclusion is written where the strand lives")
     director.hold(1.2)
@@ -3631,9 +3741,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--release-filter",
-        default="MusicAppPlaybackTests",
+        default=DEFAULT_RELEASE_FILTER,
         help="three-strands: swift test --filter target for strand C "
-        "(the failure fixture will replace this default)",
+        f"(default {DEFAULT_RELEASE_FILTER}, run in the {FIXTURE_BRANCH} worktree)",
+    )
+    parser.add_argument(
+        "--no-fixture",
+        action="store_true",
+        help="three-strands: skip the fixture worktree and run the release "
+        "suite on the working tree (it will pass; the failure beat is lost)",
     )
     parser.add_argument("--no-music", action="store_true")
     parser.add_argument(
@@ -3753,6 +3869,15 @@ def main() -> int:
                 print(f"  strand A     {pair_a[0] or 'terminal fallback'}")
                 print(f"  strand B     {pair_b[0] or 'terminal fallback'}")
                 print(f"  release      swift test --filter {args.release_filter}")
+                if args.no_fixture:
+                    print("  fixture      disabled (--no-fixture)")
+                else:
+                    fixture = ensure_fixture_worktree(app, director)
+                    if fixture:
+                        warm_fixture_build(fixture)
+                        print(f"  fixture      {fixture} (warming build in background)")
+                    else:
+                        print(f"  fixture      MISSING ({FIXTURE_BRANCH})")
             return 0
 
         sized = control.call("window.size", {"width": args.width, "height": args.height})
@@ -3827,13 +3952,26 @@ def main() -> int:
 
         strand_stage: StrandStage | None = None
         tmux_tile_id: str | None = None
+        fixture_path: Path | None = None
         if args.story == "three-strands":
+            if not args.smoke and not args.no_fixture:
+                fixture_path = ensure_fixture_worktree(app, director)
+                if fixture_path:
+                    warm_fixture_build(fixture_path)
             strand_stage = stage_three_strands(
                 session, control, director, room_id, args,
                 float(sized["width"]), float(sized["height"]),
             )
             tmux_stage = TmuxStage(args.smoke)
             tmux_tile_id = stage_tmux_tile(session, director, room_id, tmux_stage)
+            # A late startup bell would put the pill on screen at the open;
+            # sweep once more now that every session has settled.
+            for key in ("a_agent", "b_agent"):
+                call_in_room(
+                    session, room_id, "final startup-bell sweep",
+                    "mosaic_set_tile_status",
+                    {"tile_id": strand_stage.tiles[key], "status": "clear"},
+                )
             # Staging moved the camera around; the take opens tight on the
             # tabs prop.
             call_in_room(
@@ -3884,6 +4022,7 @@ def main() -> int:
                 strand_stage,
                 tmux_tile_id,
                 tmux_stage,
+                fixture_path,
             )
         else:
             record_take(

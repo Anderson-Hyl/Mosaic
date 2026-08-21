@@ -84,6 +84,7 @@ Didn't catch a result — it's all still here.    # marker 未捕获
 - **三条线** = 两个 agent session + 一条真实测试(创始场景是「几个 tab,每个 tab 一个 agent session」——复数 agent,一个不够)。自由区一块会议 note 是**用户自己**的第四个上下文,glance 段落的注意力锚点。
 - **单 Room**:对应真实用法。跨房 ⌥` app 侧已 ship(`require_room` 只是脚本守卫),留作 v2 变体。
 - **失败 beat 必拍**:它是全片最接近创始动机的一拍(失败被看见,而不是切 tab 后才发现)。做法:某条线跑**真实执行、但选定了会失败的目标**(fixture 分支上的聚焦测试)——与 rain-check 选定 MusicKit 场景是同一种「选题不造假」。
+  **选题已定(2026-08-21)**:分支 `tour/fixture-release` 上种了一个逼真的坏合并——`TileFocusMRU.record` 的去重被「性能优化」掉,重聚焦旧 tile 会留下重复项;聚焦套件 `TileFocusMRUTests`(纯逻辑、亚秒级)真实抓住它(`recordingAnOlderTileMovesItToTheFront`),退出码非零。叙事上正中动机:release 检查抓到的回归,坏在注意力层自己的 ⌥Tab 机器上。Release 线在持久 worktree(App Support/`tour-fixture`,preflight 预热构建)里跑该套件;分支永不合并,提交信息自带 fixture 声明。
 - **实现事实要点**(细节与依据见 Handoff · Tour Rethink):点药丸/⌥` **落地即清** waiting,琥珀点到达瞬间灭;running 点是房间 tint 的 accent 色;succeeded 聚焦即清,镜头别对绿点 tile 做 focus;agent tile 变绿的唯一途径是 **session 进程退出**——REPL 提示符永远算 running,所以 brief 必须要求「完成后退出会话」,绿点才是真的;**非聚焦** tile 在 zoom < 0.35 或屏高 < 48px 时正文变空白 thumbnail(聚焦 tile 任何 zoom 都保持 live,所以跳转落地后的目标在远景也可读)——极远景通览全片只出现在 ⌥O 总览里(glance 卡是 screen-space)。
 - **waiting 的时点,三层保险**:agent brief 要求「动手前 `mosaic_set_tile_status` waiting + 提问」(需录制机 claude 配好 Mosaic MCP shim);并行实测 claude 的 BEL(顺手关闭注意力层 Handoff 的 Q2);都不稳时脚本代报兜底。三条路都是真实信号,不摆拍。
 - **保留**:真实结果政策、单驾驶员与 room 保护、ownership 机制、typewriter/click 音效、片尾 Lock。约 80% 脚本机器可复用。
