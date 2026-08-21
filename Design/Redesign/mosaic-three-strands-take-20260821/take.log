@@ -1,0 +1,52 @@
+stills: /var/folders/qz/g3c0vshs2k56g4y9mbtwqy2w0000gn/T/mosaic-tour-stills-20260821-105534
+[   0.5s]   created tour room 371A043B-6834-4815-A866-7CD4AA6A46DD
+
+[   0.6s] Staging the afternoon (off camera)
+[   0.7s]   three strands placed
+[   0.9s]   strand tiles placed
+[   1.5s]   strand A (codex) is at its prompt
+[   4.7s]   strand B (claude) is at its prompt
+[   5.3s]   tmux prop attached
+
+Start the screen recording now.
+  Mosaic opens in 5...
+  Mosaic opens in 4...
+  Mosaic opens in 3...
+  Mosaic opens in 2...
+  Mosaic opens in 1...
+
+[  13.0s] Tabs: one visible at a time
+
+[  23.3s] Tabs: switch to release
+
+[  27.4s] Tabs: the bell you missed
+tour: warning: upgrade never flagged its bell in time; switching anyway
+[  67.5s]   strand A brief sent
+[  73.8s]   strand B brief sent
+
+[  76.8s] The turn
+[  78.7s]   the tabs prop leaves; its sessions end with it
+
+[  87.7s] The strands
+[ 106.0s]   the release tests start on camera; the timeline runs on them
+
+[ 114.3s] Two asks
+[ 115.6s]   strand A is waiting
+tour: warning: strand B never asked; script reported the wait
+[ 177.2s]   strand B is waiting
+[ 180.5s]   answered the oldest ask (a_agent)
+[ 189.7s]   answered the second ask (b_agent)
+
+[ 190.7s] The glance
+[ 198.7s]   hold-peek: the whole room, everything still running
+[ 224.2s]   glance cards: release=failed upgrade=running
+[ 224.2s]   clicked the release card; the room flies there
+
+[ 226.0s] Collect
+[ 238.3s]   the conclusion is written where the strand lives
+
+[ 239.5s] Close
+[ 247.9s]   locking Mosaic
+
+cut
+Tour room kept open: Mosaic - Three Strands Tour
