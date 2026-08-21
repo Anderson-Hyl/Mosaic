@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Trim a tour recording down to the take.
+
+The operator starts the screen recorder by hand, so a take's recording opens
+with however long it took them to reach the record button — and ends whenever
+they remembered to stop. The take itself knows exactly when it began: the
+score log stamps a `roll` event the moment Mosaic comes forward, and its
+`clock` block pins the monotonic clock the events use to the wall clock the
+recording's creation time is on. This turns those two into a cut.
+
+    Scripts/tour-cut ~/Desktop/'Screen Recording 2026-08-21 at 8.03.53 PM.mov'
+
+With no --score or --stills it picks the newest of each out of $TMPDIR, which
+is where `Scripts/tour --stills` leaves them. --dry-run prints the timecodes
+and stops.
+
+The cut is a stream copy: no re-encode, no generation loss, and the head lands
+on the keyframe at or before the target, so a frame of the take is never lost
+to a rounding error. Pass --reencode for a frame-accurate head instead.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+
+class CutError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+
+
+def newest(pattern: str) -> Path | None:
+    matches = sorted(
+        Path(tempfile.gettempdir()).glob(pattern),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return matches[0] if matches else None
+
+
+def probe_format(path: Path) -> dict:
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration:format_tags=creation_time",
+            "-of", "json", str(path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise CutError(f"ffprobe failed on {path}: {result.stderr.strip()}")
+    return json.loads(result.stdout).get("format", {})
+
+
+def probe_duration(path: Path) -> float:
+    duration = float(probe_format(path).get("duration") or 0.0)
+    if duration <= 0:
+        raise CutError(f"{path} reports no duration")
+    return duration
+
+
+def probe_started(recording: Path) -> float:
+    """When the recorder started, as a unix timestamp."""
+    stamp = (probe_format(recording).get("tags") or {}).get("creation_time")
+    if not stamp:
+        raise CutError(
+            f"{recording} carries no creation_time, so there is nothing to put "
+            "it on the wall clock with. Trim this one by hand."
+        )
+    # QuickTime writes UTC with a trailing Z.
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def load_score(path: Path) -> tuple[list[dict], callable]:
+    """Events, plus a function turning an event's monotonic `t` into epoch."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    events = payload.get("events") or []
+    if not events:
+        raise CutError(f"{path} has no events")
+    clock = payload.get("clock")
+    if isinstance(clock, dict) and "monotonic" in clock and "epoch" in clock:
+        offset = float(clock["epoch"]) - float(clock["monotonic"])
+
+        def to_epoch(t: float) -> float:
+            return t + offset
+
+        return events, to_epoch
+
+    # Score logs written before the clock block (version 1) only carry the
+    # wall time of the write, which happened just after the last event. Good
+    # to about a second — enough to cut against, not enough to trust silently.
+    stamp = payload.get("wall_clock")
+    if not stamp:
+        raise CutError(f"{path} has neither a clock block nor a wall_clock")
+    written = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    last = float(events[-1]["t"])
+    print(
+        f"note: {path.name} predates the clock block; times are pinned to "
+        f"wall_clock {stamp} and are good to about a second",
+        file=sys.stderr,
+    )
+
+    def to_epoch(t: float) -> float:
+        return written - (last - t)
+
+    return events, to_epoch
+
+
+# ---------------------------------------------------------------------------
+# Where the take starts and ends
+# ---------------------------------------------------------------------------
+
+
+def take_bounds(events: list[dict]) -> tuple[float, float, str]:
+    """Monotonic start and end of the part worth keeping."""
+    roll = next((e for e in events if e.get("kind") == "roll"), None)
+    if roll is not None:
+        return float(roll["t"]), float(events[-1]["t"]), "roll marker"
+    # Older takes have no marker. The first act after staging is the first
+    # thing on camera; staging itself is explicitly off camera.
+    acts = [e for e in events if e.get("kind") == "act"]
+    on_camera = [e for e in acts if "off camera" not in (e.get("title") or "")]
+    if not on_camera:
+        raise CutError("no roll marker and no on-camera act to cut against")
+    return float(on_camera[0]["t"]), float(events[-1]["t"]), (
+        f"first on-camera act ({on_camera[0].get('title')!r})"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Verification: does creation_time really mean "started recording"?
+# ---------------------------------------------------------------------------
+
+
+def best_match(recording: Path, still: Path, centre: float, window: float) -> tuple[float, float] | None:
+    """Video time of the frame nearest `still`, searched around `centre`.
+
+    Both sides are squashed to the same small grey rectangle, so a window-only
+    still and a whole-screen frame still line up well enough for the minimum
+    to land on the right frame.
+    """
+    start = max(0.0, centre - window)
+    fps = 4
+    command = [
+        "ffmpeg", "-v", "error",
+        "-ss", f"{start:.3f}", "-t", f"{window * 2:.3f}", "-i", str(recording),
+        "-loop", "1", "-i", str(still),
+        "-filter_complex",
+        (
+            f"[0:v]fps={fps},scale=320:200,format=gray,setpts=N/{fps}/TB[a];"
+            f"[1:v]scale=320:200,format=gray,setpts=N/{fps}/TB[b];"
+            "[a][b]blend=all_mode=difference:shortest=1,signalstats,"
+            "metadata=print:key=lavfi.signalstats.YAVG:file=-"
+        ),
+        "-an", "-f", "null", "-",
+    ]
+    result = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
+    )
+    if result.returncode:
+        return None
+    times: list[float] = []
+    scores: list[float] = []
+    for line in result.stdout.splitlines():
+        moment = re.search(r"pts_time:([0-9.]+)", line)
+        if moment:
+            times.append(float(moment.group(1)))
+            continue
+        value = re.search(r"YAVG=([0-9.]+)", line)
+        if value and len(scores) < len(times):
+            scores.append(float(value.group(1)))
+    if not scores:
+        return None
+    pairs = list(zip(times, scores))
+    when, score = min(pairs, key=lambda pair: pair[1])
+    return start + when, score
+
+
+def verify(
+    recording: Path,
+    stills: Path,
+    video_started: float,
+    duration: float,
+) -> None:
+    """Cross-check the wall-clock maths against a frame we can actually see."""
+    shots = sorted(p for p in stills.glob("*.png") if "off-camera" not in p.name)
+    usable = [
+        shot
+        for shot in shots
+        if 5.0 < shot.stat().st_mtime - video_started < duration - 5.0
+    ]
+    if not usable:
+        print("note: no stills overlap the recording; trusting creation_time", file=sys.stderr)
+        return
+
+    # Several stills, spread out, because any one of them can sit in a stretch
+    # where nothing moves — take 3 holds one frame for ninety seconds while the
+    # release strand waits on a build lock, and every frame in there matches a
+    # still of it equally well. A match that lands hard against the edge of its
+    # search window is exactly that case, and gets thrown away.
+    window = 4.0
+    picks = [usable[round(i * (len(usable) - 1) / 4)] for i in range(5)]
+    drifts: list[float] = []
+    for shot in dict.fromkeys(picks):
+        predicted = shot.stat().st_mtime - video_started
+        found = best_match(recording, shot, predicted, window)
+        if found is None:
+            continue
+        when, _ = found
+        if abs(when - (predicted - window)) < 0.3 or abs(when - (predicted + window)) < 0.3:
+            continue
+        drifts.append(when - predicted)
+    if not drifts:
+        print(
+            "note: no still could be placed in the recording; trusting "
+            "creation_time",
+            file=sys.stderr,
+        )
+        return
+
+    drifts.sort()
+    drift = drifts[len(drifts) // 2]
+    # A still's mtime is stamped once the PNG is written, a moment after the
+    # frame it holds, so matching slightly early is expected.
+    note = "ok" if abs(drift) <= 2.0 else "CHECK THIS"
+    print(
+        f"  check        {len(drifts)} of {len(picks)} stills placed, "
+        f"median drift {drift:+.1f}s — {note}"
+    )
+    if abs(drift) > 2.0:
+        print(
+            "warning: the recording's creation_time may not be its start; "
+            "review the trimmed head before trusting it",
+            file=sys.stderr,
+        )
+
+
+# ---------------------------------------------------------------------------
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Trim a tour recording down to the take, using its score log."
+    )
+    parser.add_argument("recording", type=Path)
+    parser.add_argument("--score", type=Path, help="score log (default: newest in $TMPDIR)")
+    parser.add_argument("--stills", type=Path, help="stills dir (default: newest in $TMPDIR)")
+    parser.add_argument("--out", type=Path, help="default: alongside, suffixed ' · cut'")
+    parser.add_argument(
+        "--lead", type=float, default=1.0,
+        help="seconds kept before the take starts (default: 1.0)",
+    )
+    parser.add_argument(
+        "--tail", type=float, default=2.0,
+        help="seconds kept after the last beat (default: 2.0)",
+    )
+    parser.add_argument("--reencode", action="store_true", help="frame-accurate head")
+    parser.add_argument("--no-verify", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    recording = args.recording.expanduser()
+    if not recording.exists():
+        raise CutError(f"no recording at {recording}")
+
+    score = args.score or newest("mosaic-tour-score-*.json")
+    if not score:
+        raise CutError("no score log given and none found in $TMPDIR")
+    stills = args.stills or newest("mosaic-tour-stills-*")
+
+    duration = probe_duration(recording)
+    video_started = probe_started(recording)
+    events, to_epoch = load_score(Path(score))
+    first, last, basis = take_bounds(events)
+
+    start = to_epoch(first) - video_started - args.lead
+    end = to_epoch(last) - video_started + args.tail
+    clipped_start = max(0.0, start)
+    clipped_end = min(duration, end)
+    if clipped_end - clipped_start < 1.0:
+        raise CutError(
+            "the score log and the recording barely overlap — is this the right "
+            f"pair? (recording {duration:.1f}s, take wants "
+            f"{start:.1f}s..{end:.1f}s)"
+        )
+
+    print(f"  recording    {recording.name} ({duration:.1f}s)")
+    print(f"  score        {Path(score).name}")
+    print(f"  take starts  {basis}")
+    print(
+        f"  cut          {clipped_start:.2f}s .. {clipped_end:.2f}s "
+        f"({clipped_end - clipped_start:.1f}s kept, "
+        f"{clipped_start:.1f}s off the head, "
+        f"{max(0.0, duration - clipped_end):.1f}s off the tail)"
+    )
+    if start < 0:
+        print(
+            f"warning: the recorder started {-start:.1f}s late — the take's "
+            "opening is not in this file",
+            file=sys.stderr,
+        )
+    if end > duration:
+        print(
+            f"warning: the recorder stopped {end - duration:.1f}s early — the "
+            "take's ending is not in this file",
+            file=sys.stderr,
+        )
+
+    if stills and not args.no_verify:
+        verify(recording, Path(stills), video_started, duration)
+
+    out = args.out or recording.with_name(f"{recording.stem} · cut{recording.suffix}")
+    if args.reencode:
+        command = [
+            "ffmpeg", "-v", "error", "-y",
+            "-ss", f"{clipped_start:.3f}", "-to", f"{clipped_end:.3f}",
+            "-i", str(recording),
+            "-c:v", "libx264", "-crf", "16", "-preset", "slow",
+            "-c:a", "copy", str(out),
+        ]
+    else:
+        command = [
+            "ffmpeg", "-v", "error", "-y",
+            "-ss", f"{clipped_start:.3f}", "-i", str(recording),
+            "-t", f"{clipped_end - clipped_start:.3f}",
+            "-c", "copy", "-avoid_negative_ts", "make_zero", str(out),
+        ]
+    if args.dry_run:
+        print("  would run    " + " ".join(shlex.quote(part) for part in command))
+        return 0
+
+    print(f"  writing      {out.name}")
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True, check=False)
+    if result.returncode:
+        raise CutError(f"ffmpeg failed: {result.stderr.strip()}")
+    cut_duration = probe_duration(out)
+    print(f"  wrote        {out} ({cut_duration:.1f}s)")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except CutError as exc:
+        print(f"tour-cut: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -138,6 +138,14 @@
 >    发现排版问题改 `TS_FRAMES` 的世界坐标(注释里有各拍相机 zoom 依据),不改剪辑。
 > 8. 基准若要深查:Instruments 挂 `Mosaic Debug`,按 inventory 第 7 条跑拖拽/缩放/
 >    Core Animation/卡顿,结论补回 Campus Feature Inventory。
+> 9. 裁头尾:`Scripts/tour-cut <录像>`。录制是手动开的,片头总带着操作者摸到录制键
+>    那几秒。score log 现在在 Mosaic 上前台的瞬间打一个 `roll` 事件,并用 `clock` 块
+>    把 events 的 monotonic 钉到墙钟(= 录像 `creation_time` 所在的钟),两者相减就是
+>    切点。默认从 `$TMPDIR` 取最新的 score log 与 stills;stills 只用来复核——抽 5 张
+>    跨全片的帧去匹配,取漂移中位数,偏差超过 2s 就报警(单张会栽在静止段:take 3 的
+>    release 线卡锁 90 秒,那一段每一帧都同样匹配)。默认 stream copy,不重编码,
+>    片头落在目标之前的关键帧上,宁可多留不肯切进正片;`--reencode` 换逐帧精确,
+>    `--dry-run` 只打时间码。
 
 > **take 3 验收(2026-08-21 20:03)与随后的修复。** 证据在
 > [`Design/Redesign/mosaic-three-strands-take-20260821-2003/`](../Design/Redesign/mosaic-three-strands-take-20260821-2003/)
