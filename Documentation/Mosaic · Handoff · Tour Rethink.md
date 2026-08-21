@@ -121,7 +121,7 @@
 >
 > **录制机 runbook(按序):**
 > 1. 前置:`brew install tmux`;claude CLI 已登录(可选:配好 Mosaic MCP shim,层①才有);
->    checkout `tour-rethink`,确认 `tour/fixture-release` 分支存在(`git fetch` 全部分支)。
+>    checkout `tour-rethink` 并 `git fetch origin`(fixture 分支本地不存在时,脚本会自动从 `origin/tour/fixture-release` 建出 worktree)。
 > 2. 构建安装:Xcode Debug 构建 → 替换 `/Applications/Mosaic Debug.app`,退出旧实例。
 > 3. `Scripts/tour --preflight`——校验 socket/命令/工具/tmux/agent 对,并创建+预热
 >    fixture worktree(首次构建几分钟,等它安静)。

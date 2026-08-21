@@ -2924,14 +2924,20 @@ def fixture_worktree_path(app: AppTarget) -> Path:
     return SUPPORT_ROOT / app.support_name / "tour-fixture"
 
 
-def fixture_branch_exists() -> bool:
+def git_ref_exists(ref: str) -> bool:
     result = subprocess.run(
-        ["git", "-C", str(REPO), "rev-parse", "--verify", "--quiet", FIXTURE_BRANCH],
+        ["git", "-C", str(REPO), "rev-parse", "--verify", "--quiet", ref],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
     return result.returncode == 0
+
+
+def fixture_branch_exists() -> bool:
+    # A fresh clone on the recording machine only has the remote-tracking
+    # ref; that still counts — the worktree is created from it.
+    return git_ref_exists(FIXTURE_BRANCH) or git_ref_exists(f"origin/{FIXTURE_BRANCH}")
 
 
 def ensure_fixture_worktree(app: AppTarget, director: Director) -> Path | None:
@@ -2951,8 +2957,16 @@ def ensure_fixture_worktree(app: AppTarget, director: Director) -> Path | None:
             stderr=subprocess.DEVNULL,
             check=False,
         )
+        if git_ref_exists(FIXTURE_BRANCH):
+            add = ["git", "-C", str(REPO), "worktree", "add", str(path), FIXTURE_BRANCH]
+        else:
+            add = [
+                "git", "-C", str(REPO), "worktree", "add",
+                "--track", "-b", FIXTURE_BRANCH,
+                str(path), f"origin/{FIXTURE_BRANCH}",
+            ]
         result = subprocess.run(
-            ["git", "-C", str(REPO), "worktree", "add", str(path), FIXTURE_BRANCH],
+            add,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
