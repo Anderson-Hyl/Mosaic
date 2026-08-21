@@ -210,6 +210,62 @@ struct UIDriverTests {
     #expect(field.text == "Rain Check")
   }
 
+  @Test func typingFindsALiveNoteWhenTheCanvasHoldsFirstResponder() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    let note = CanvasNode(
+      kind: .note,
+      title: "Meeting",
+      frame: CanvasRect(x: -160, y: -80, width: 320, height: 180),
+      content: "A meeting at 3."
+    )
+    workspace.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [note], focusedNodeID: note.id),
+      forceViewport: true
+    )
+    window.layoutIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    window.makeFirstResponder(workspace.canvasView)
+
+    try UIDriver.type("\nprep", charactersPerSecond: 0)
+
+    var found: NSTextView?
+    func walk(_ view: NSView) {
+      if let text = view as? NSTextView { found = text }
+      view.subviews.forEach(walk)
+    }
+    walk(workspace)
+    #expect(found?.string.contains("prep") == true, "type must reach the live note editor")
+  }
+
+  @Test func editTilePutsTheCaretInAnUnfocusedNote() throws {
+    let (window, workspace) = makeHost()
+    defer { tearDownHost(window) }
+    let note = CanvasNode(
+      kind: .note,
+      title: "Meeting",
+      frame: CanvasRect(x: -160, y: -80, width: 320, height: 180),
+      content: "A meeting at 3."
+    )
+    workspace.apply(
+      snapshot: CanvasSceneSnapshot(nodes: [note]),
+      forceViewport: true
+    )
+    window.layoutIfNeeded()
+    window.makeFirstResponder(workspace.canvasView)
+
+    try UIDriver.editTile(id: note.id.rawValue.uuidString, title: nil)
+    try UIDriver.type("\nprep: demo numbers", charactersPerSecond: 0)
+
+    var found: NSTextView?
+    func walk(_ view: NSView) {
+      if let text = view as? NSTextView { found = text }
+      view.subviews.forEach(walk)
+    }
+    walk(workspace)
+    #expect(found?.string.contains("prep: demo numbers") == true)
+  }
+
   @Test func unknownCommandsAreRefused() {
     let request = Data(#"{"command":"nope"}"#.utf8)
     let reply = ControlCommand.run(request)
@@ -227,7 +283,7 @@ struct UIDriverTests {
     #expect(object?["ok"] as? Bool == true)
     for name in [
       "control.click", "sheet.info", "sheet.row", "sidebar.row",
-      "tile.chrome", "app.hide", "app.activate",
+      "tile.chrome", "tile.edit", "app.hide", "app.activate",
     ] {
       #expect(commands.contains(name), "ping omitted \(name)")
     }

@@ -17,6 +17,7 @@ public enum UIDriver {
     case noCanvas
     case noMenu
     case noFocusedText
+    case noTile
     case noControl(String)
     case noSheet
     case noSheetRow(String)
@@ -29,6 +30,7 @@ public enum UIDriver {
       case .noCanvas: "no canvas view in the window"
       case .noMenu: "no context menu is open"
       case .noFocusedText: "nothing is focused that accepts typing"
+      case .noTile: "no tile matches"
       case let .noControl(id): "no on-screen control matches \(id)"
       case .noSheet: "no sheet is open"
       case let .noSheetRow(query): "no sheet row matches \(query)"
@@ -82,6 +84,31 @@ public enum UIDriver {
   }
 
   // MARK: - Reading the canvas
+
+  public static func editTile(id: String?, title: String?) throws {
+    let canvas = try canvas()
+    guard let window = canvas.window else { throw Failure.noWindow }
+    let snapshot = canvas.currentSnapshot
+    let node: CanvasNode
+    if let id {
+      guard let uuid = UUID(uuidString: id),
+        let found = snapshot.nodes.first(where: { $0.id.rawValue == uuid })
+      else { throw Failure.noTile }
+      node = found
+    } else {
+      guard let found = try tile(matching: title) else { throw Failure.noTile }
+      node = found
+    }
+    if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+      canvas.endEditing()
+    }
+    canvas.beginEditing(node.id)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.08))
+    guard let editor = firstEditableTextView(in: window.contentView) else {
+      throw Failure.noFocusedText
+    }
+    window.makeFirstResponder(editor)
+  }
 
   /// The tile a text query means: the one whose title contains `title`, latest
   /// first, or the focused tile when no query is given. Latest wins because a
@@ -498,7 +525,10 @@ public enum UIDriver {
   public static func type(_ text: String, charactersPerSecond: Double = 14) throws {
     guard let window else { throw Failure.noWindow }
     try focusTypingSurface(in: window)
-    guard typingSurface(in: window) != nil else { throw Failure.noFocusedText }
+    let responder = window.firstResponder
+    guard responder is MosaicTextField || responder is NSTextView || responder is NSTextField else {
+      throw Failure.noFocusedText
+    }
     let interval = charactersPerSecond > 0 ? 1 / charactersPerSecond : 0
     for character in text {
       insertTypedCharacter(String(character), in: window)
@@ -516,6 +546,10 @@ public enum UIDriver {
     if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
       return
     }
+    if let editor = firstEditableTextView(in: window.contentView) {
+      window.makeFirstResponder(editor)
+      return
+    }
     for id in ["name", "search", "directory"] {
       if let mosaic = findControl(matching: id, in: window.contentView) as? MosaicTextField {
         mosaic.focus()
@@ -525,8 +559,15 @@ public enum UIDriver {
     throw Failure.noFocusedText
   }
 
-  private static func typingSurface(in window: NSWindow) -> NSResponder? {
-    window.firstResponder
+  private static func firstEditableTextView(in view: NSView?) -> NSTextView? {
+    guard let view else { return nil }
+    if let text = view as? NSTextView, text.isEditable, !text.isHidden {
+      return text
+    }
+    for child in view.subviews {
+      if let found = firstEditableTextView(in: child) { return found }
+    }
+    return nil
   }
 
   private static func insertTypedCharacter(_ string: String, in window: NSWindow) {
@@ -564,14 +605,30 @@ public enum UIDriver {
   public static func key(_ name: String, modifiers: NSEvent.ModifierFlags = []) throws {
     guard let window else { throw Failure.noWindow }
     let characters: String
+    let keyCode: UInt16
     switch name.lowercased() {
-    case "escape", "esc": characters = "\u{1B}"
-    case "return", "enter": characters = "\r"
-    case "tab": characters = "\t"
-    case "delete", "backspace": characters = "\u{8}"
-    default: characters = name
+    case "escape", "esc":
+      characters = "\u{1B}"
+      keyCode = 53
+    case "return", "enter":
+      characters = "\r"
+      keyCode = 36
+    case "tab":
+      characters = "\t"
+      keyCode = 48
+    case "delete", "backspace":
+      characters = "\u{8}"
+      keyCode = 51
+    default:
+      characters = name
+      keyCode = 0
     }
-    guard let event = keyEvent(for: characters, in: window, modifiers: modifiers) else { return }
+    guard let event = keyEvent(
+      for: characters,
+      in: window,
+      modifiers: modifiers,
+      keyCode: keyCode
+    ) else { return }
     window.sendEvent(event)
   }
 
@@ -880,7 +937,8 @@ public enum UIDriver {
   private static func keyEvent(
     for characters: String,
     in window: NSWindow,
-    modifiers: NSEvent.ModifierFlags = []
+    modifiers: NSEvent.ModifierFlags = [],
+    keyCode: UInt16 = 0
   ) -> NSEvent? {
     NSEvent.keyEvent(
       with: .keyDown,
@@ -892,7 +950,7 @@ public enum UIDriver {
       characters: characters,
       charactersIgnoringModifiers: characters,
       isARepeat: false,
-      keyCode: 0
+      keyCode: keyCode
     )
   }
 }

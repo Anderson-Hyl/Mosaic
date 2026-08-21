@@ -1710,17 +1710,21 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public func beginEditing(_ id: CanvasNodeID) {
-    guard snapshot.focusedNodeID != id else { return }
-    snapshot.focusedNodeID = id
-    snapshot.selection = [id]
-    syncHostViews()
+    let alreadyFocused = snapshot.focusedNodeID == id
+    if !alreadyFocused {
+      snapshot.focusedNodeID = id
+      snapshot.selection = [id]
+      syncHostViews()
+    }
     if let host = hostViews[id], let factory = contentFactory as? DefaultCanvasNodeContentFactory,
       let content = host.contentView
     {
       factory.beginEditing(content)
     }
-    callbacks.selectionChanged(snapshot.selection)
-    callbacks.focusChanged(id)
+    if !alreadyFocused {
+      callbacks.selectionChanged(snapshot.selection)
+      callbacks.focusChanged(id)
+    }
   }
 
   public func endEditing() {

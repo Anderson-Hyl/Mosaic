@@ -35,6 +35,7 @@ public enum ControlCommand {
     "tile.chrome",
     "tile.rain",
     "tile.row",
+    "tile.edit",
     "drag",
     "scroll",
     "menu.open",
@@ -348,6 +349,13 @@ public enum ControlCommand {
         tileTitle: arguments["title"] as? String,
         matching: arguments["match"] as? String,
         index: arguments["index"] as? Int
+      )
+      return ["ok": true]
+
+    case "tile.edit":
+      try UIDriver.editTile(
+        id: arguments["id"] as? String,
+        title: arguments["title"] as? String
       )
       return ["ok": true]
 
