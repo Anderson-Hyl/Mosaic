@@ -351,6 +351,18 @@ def main() -> int:
         raise CutError(f"ffmpeg failed: {result.stderr.strip()}")
     cut_duration = probe_duration(out)
     print(f"  wrote        {out} ({cut_duration:.1f}s)")
+    wanted = clipped_end - clipped_start
+    if not args.reencode and cut_duration > wanted + 1.0:
+        # A stream copy can only start on a keyframe, and macOS screen
+        # recordings put them far apart — take 4 asked for 26s off the head
+        # and kept 18s of it, silently, because the previous keyframe was
+        # that far back. Never lose take footage over it; do say so.
+        print(
+            f"note: stream copy had to start at a keyframe, so "
+            f"{cut_duration - wanted:.0f}s of head survived the trim. Re-run "
+            "with --reencode for an exact head.",
+            file=sys.stderr,
+        )
     return 0
 
 
