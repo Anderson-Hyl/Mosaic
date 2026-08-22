@@ -3832,7 +3832,11 @@ def hold_peek(control: Control, director: Director, seconds: float) -> None:
 
     holder = threading.Thread(target=hold, daemon=True)
     holder.start()
-    time.sleep(seconds * 0.5 + 0.35)
+    # Late in the hold, not the middle. The camera glides out over
+    # `keyboardZoomDuration` before the room is actually wide, and the command
+    # itself has to reach the app first — take 4 shot at half-way and still
+    # caught the frame before the pull-out. This leaves ~0.5s before restore.
+    time.sleep(0.5 + seconds * 0.7)
     if not failure:
         director.stills.shot("during hold peek")
     holder.join()
@@ -4125,13 +4129,13 @@ def record_three_strands_take(
         if noted:
             test_exit = int(noted.group(1))
     if test_exit is not None and test_exit > 0:
-        sticky_text = f"exit {test_exit} —\nlook after the meeting"
+        sticky_text = f"exit {test_exit}\nlook after the meeting"
     elif test_exit == 0 or c_status == "succeeded":
-        sticky_text = "all green —\nrelease is clear"
+        sticky_text = "all green\nrelease is clear"
     elif c_status == "failed":
-        sticky_text = "tests failed —\nlook after the meeting"
+        sticky_text = "tests failed\nlook after the meeting"
     else:
-        sticky_text = "no result captured —\nlook after the meeting"
+        sticky_text = "no result captured\nlook after the meeting"
     sticky = create_ui_tile(
         session, control, "sticky", frames["sticky"], director, room_id
     )
