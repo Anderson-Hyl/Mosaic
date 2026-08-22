@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Build a take's soundtrack from its score log.
+
+Three layers, all recoverable from the log alone:
+
+  bed     the typewriter under every typed line, a click on every jump, the
+          attention bell — `Scripts/tour` synthesizes these and plays them
+          through the speakers, where a screen recording that captures no
+          system audio loses every one. Rendered here from the tour's own
+          waveforms so there is one definition, not two.
+  voice   the VO library in `Design/Redesign/tour-shot-audio`, laid under the
+          caption that says the same words.
+  music   `tour-music.js` rendered offline through the real module
+          (`tour-music-render.js`), ducked under each VO line.
+
+Offsets come from the log, never the recording: the cut starts `lead` before
+the take's `roll` marker, so a cue's place in the film is just its distance
+from that marker. Pass the same --lead/--tail you cut with.
+
+    Scripts/tour-audio --mux ~/Desktop/'Mosaic · Three Strands · take 4.mp4'
+"""
+
+from __future__ import annotations
+
+import argparse
+import array
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import wave
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+VO_DIR = REPO / "Design" / "Redesign" / "tour-shot-audio"
+RATE = 44_100
+BED_RATE = 22_050
+
+# The gains `Scripts/tour` hands afplay, so the bed matches what the room heard.
+CLICK_GAIN = 0.55
+BELL_GAIN = 0.50
+TYPE_GAIN = 0.62
+# Pulled down a little now that a voice carries the narration: the typewriter
+# should sit under the line, not race it.
+BED_UNDER_VOICE = 0.72
+
+# Caption text to VO file. The library is the previz line table
+# (tour-shot-audio/README.md); the take says the same sentences, which is why
+# those lines were written as caption candidates in the first place.
+VO_LINES = {
+    "Three sessions. One visible at a time.": "three-sessions",
+    "Which one was waiting? For how long?": "which-one",
+    "Give every session its own ground.": "own-ground",
+    "The agent edits. The diff answers.": "agent-edits",
+    "Tests run where you left them.": "tests-run",
+    "The answer was already beside the question.": "beside-question",
+    "Still running. Seen without moving.": "still-running",
+    "One done. One failed. Seen without moving.": "seen-without",
+    "Still thinking. It'll keep.": "still-thinking",
+}
+
+
+class AudioError(RuntimeError):
+    pass
+
+
+def load_tour():
+    """Borrow the tour's own synthesizers rather than restating them."""
+    loader = SourceFileLoader("mosaic_tour", str(HERE / "tour"))
+    spec = importlib.util.spec_from_loader("mosaic_tour", loader)
+    module = importlib.util.module_from_spec(spec)
+    # @dataclass resolves annotations through sys.modules, so register first.
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def newest_score() -> Path | None:
+    matches = sorted(
+        Path(tempfile.gettempdir()).glob("mosaic-tour-score-*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return matches[0] if matches else None
+
+
+def read_mono(path: Path, expect_rate: int) -> array.array:
+    with wave.open(str(path), "rb") as source:
+        if source.getsampwidth() != 2:
+            raise AudioError(f"{path} is not 16-bit")
+        channels = source.getnchannels()
+        if source.getframerate() != expect_rate:
+            raise AudioError(f"{path} is {source.getframerate()}Hz, expected {expect_rate}")
+        raw = array.array("h")
+        raw.frombytes(source.readframes(source.getnframes()))
+    if channels == 1:
+        return raw
+    return array.array("h", (raw[i] for i in range(0, len(raw), channels)))
+
+
+def write_mono(path: Path, samples, rate: int) -> None:
+    pcm = array.array("h", (int(max(-32768.0, min(32767.0, v))) for v in samples))
+    with wave.open(str(path), "wb") as sink:
+        sink.setnchannels(1)
+        sink.setsampwidth(2)
+        sink.setframerate(rate)
+        sink.writeframes(pcm.tobytes())
+
+
+def lay(bed, samples, at: float, gain: float, rate: int) -> None:
+    start = int(at * rate)
+    begin = 0
+    if start < 0:  # a cue from before the film opens, clipped to its head
+        begin, start = -start, 0
+    room = len(bed) - start
+    if room <= 0:
+        return
+    for index in range(begin, min(len(samples), begin + room)):
+        bed[start + index - begin] += samples[index] * gain
+
+
+def resample(path_in: Path, path_out: Path, rate: int) -> None:
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(path_in), "-ac", "1", "-ar", str(rate), str(path_out)],
+        stderr=subprocess.PIPE, text=True, check=False,
+    )
+    if result.returncode:
+        raise AudioError(f"ffmpeg resample failed: {result.stderr.strip()}")
+
+
+def take_start(events: list[dict]) -> float:
+    roll = next((e for e in events if e.get("kind") == "roll"), None)
+    if roll is not None:
+        return float(roll["t"])
+    acts = [
+        e for e in events
+        if e.get("kind") == "act" and "off camera" not in (e.get("title") or "")
+    ]
+    if not acts:
+        raise AudioError("no roll marker and no on-camera act to align to")
+    return float(acts[0]["t"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build a take's soundtrack from its score log.")
+    parser.add_argument("--score", type=Path, help="default: newest in $TMPDIR")
+    parser.add_argument("--out", type=Path, help="WAV to write")
+    parser.add_argument("--mux", type=Path, help="video to lay the sound under")
+    parser.add_argument("--lead", type=float, default=1.0)
+    parser.add_argument("--tail", type=float, default=2.0)
+    parser.add_argument("--seed", type=int, default=7, help="music seed")
+    parser.add_argument("--no-voice", action="store_true")
+    parser.add_argument("--no-music", action="store_true")
+    parser.add_argument("--no-bed", action="store_true")
+    parser.add_argument("--voice", default="", help="'-ava' for the alternate reading")
+    args = parser.parse_args()
+
+    score = args.score or newest_score()
+    if not score:
+        raise AudioError("no score log given and none found in $TMPDIR")
+    payload = json.loads(Path(score).read_text(encoding="utf-8"))
+    events = payload.get("events") or []
+    if not events:
+        raise AudioError(f"{score} has no events")
+
+    first = take_start(events)
+
+    def film_time(t) -> float:
+        return (float(t) - first) + args.lead
+
+    length = film_time(events[-1]["t"]) + args.tail
+    scratch = tempfile.TemporaryDirectory(prefix="mosaic-tour-audio-")
+    room = Path(scratch.name)
+    mix = array.array("d", [0.0]) * int(length * RATE)
+
+    # -- bed ----------------------------------------------------------------
+    if not args.no_bed:
+        tour = load_tour()
+        tour.write_mouse_click(room / "click.wav")
+        tour.write_attention_bell(room / "bell.wav")
+        click = read_mono(room / "click.wav", BED_RATE)
+        bell = read_mono(room / "bell.wav", BED_RATE)
+        bed = array.array("d", [0.0]) * int(length * BED_RATE)
+        counts = {"click": 0, "bell": 0, "type": 0, "muted": 0}
+        for index, event in enumerate(events):
+            kind = event.get("kind")
+            if kind not in ("click", "bell", "type"):
+                continue
+            if event.get("muted"):
+                counts["muted"] += 1
+                continue
+            at = film_time(event["t"])
+            if kind == "click":
+                lay(bed, click, at, CLICK_GAIN, BED_RATE)
+            elif kind == "bell":
+                lay(bed, bell, at, BELL_GAIN, BED_RATE)
+            else:
+                text = event.get("text") or ""
+                if not text:
+                    continue
+                track = room / f"type-{index}.wav"
+                tour.write_typewriter_track(text, float(event.get("cps") or 12.5), track)
+                lay(bed, read_mono(track, BED_RATE), at, TYPE_GAIN, BED_RATE)
+                track.unlink(missing_ok=True)
+            counts[kind] += 1
+        write_mono(room / "bed.wav", bed, BED_RATE)
+        resample(room / "bed.wav", room / "bed44.wav", RATE)
+        gain = 1.0 if args.no_voice else BED_UNDER_VOICE
+        lay(mix, read_mono(room / "bed44.wav", RATE), 0.0, gain, RATE)
+        print(
+            f"  bed          {counts['type']} typed lines, {counts['click']} clicks, "
+            f"{counts['bell']} bells"
+            + (f", {counts['muted']} muted skipped" if counts["muted"] else "")
+        )
+
+    # -- voice --------------------------------------------------------------
+    ducks: list[list[float]] = []
+    if not args.no_voice:
+        spoken, missing = 0, []
+        for event in events:
+            if event.get("kind") != "type":
+                continue
+            text = (event.get("text") or "").strip()
+            slug = VO_LINES.get(text)
+            if not slug:
+                # notes and stickies are typed too; only captions are spoken
+                if text and text == text.strip() and "\n" not in text and text.endswith("."):
+                    missing.append(text)
+                continue
+            line = VO_DIR / f"{slug}{args.voice}.wav"
+            if not line.exists():
+                missing.append(f"{text} -> {line.name}")
+                continue
+            samples = read_mono(line, RATE)
+            # A beat after the caption starts drawing, so the words are read
+            # and heard together rather than the voice arriving first.
+            at = film_time(event["t"]) + 0.15
+            lay(mix, samples, at, 1.0, RATE)
+            ducks.append([round(at, 3), round(len(samples) / RATE, 3)])
+            spoken += 1
+        print(f"  voice        {spoken} lines" + (f", {len(missing)} unmatched" if missing else ""))
+        for text in missing:
+            print(f"               no VO for {text!r}", file=sys.stderr)
+
+    # -- music --------------------------------------------------------------
+    if not args.no_music:
+        music = room / "music.wav"
+        request = {
+            "duration": round(length, 3),
+            "out": str(music),
+            "ducks": ducks,
+            "seed": args.seed,
+            "finale": True,
+            "rate": RATE,
+        }
+        env = dict(os.environ)
+        extra = env.get("NODE_PATH")
+        result = subprocess.run(
+            ["node", str(HERE / "tour-music-render.js"), json.dumps(request)],
+            stderr=subprocess.PIPE, text=True, check=False, env=env,
+        )
+        if result.returncode:
+            raise AudioError(
+                result.stderr.strip()
+                + ("" if extra else "\n  (set NODE_PATH to a node_modules holding node-web-audio-api)")
+            )
+        sys.stderr.write(result.stderr)
+        lay(mix, read_mono(music, RATE), 0.0, 1.0, RATE)
+
+    # -- mix ----------------------------------------------------------------
+    peak = max((abs(v) for v in mix), default=0.0)
+    if peak > 32767.0:  # only ever pulls down, so the balance keeps its shape
+        scale = 32767.0 / peak
+        for index in range(len(mix)):
+            mix[index] *= scale
+        print(f"  headroom     peaked at {peak / 32767:.2f}x, pulled down")
+
+    out = args.out or (
+        args.mux.with_suffix(".wav") if args.mux else Path(score).with_suffix(".wav")
+    )
+    write_mono(out, mix, RATE)
+    print(f"  wrote        {out} ({length:.1f}s)")
+
+    if args.mux:
+        target = args.mux
+        mixed = target.with_name(f"{target.stem} · sound{target.suffix}")
+        result = subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y", "-i", str(target), "-i", str(out),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(mixed),
+            ],
+            stderr=subprocess.PIPE, text=True, check=False,
+        )
+        if result.returncode:
+            raise AudioError(f"ffmpeg failed: {result.stderr.strip()}")
+        print(f"  muxed        {mixed}")
+    scratch.cleanup()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except AudioError as exc:
+        print(f"tour-audio: {exc}", file=sys.stderr)
+        sys.exit(1)
