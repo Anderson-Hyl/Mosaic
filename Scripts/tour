@@ -267,12 +267,17 @@ class Frame:
 # The three-strands stage: strands side by side, a meeting note in the free
 # area, the tmux tabs prop above, and a caption strip per beat. World coords.
 TS_FRAMES = {
-    "ws_a": Frame(-1160, -160, 640, 600),
-    "ws_b": Frame(-440, -160, 560, 600),
-    "ws_c": Frame(200, -160, 640, 600),
+    # The bands run to y 600 and the Review note to 570, both inside the
+    # meeting note's y 720 — so `strand_bounds` is unchanged and the wide shot
+    # frames exactly as before. The note was 130 tall and showed three lines
+    # before eliding: the verdict Collect writes is four, and more when a beat
+    # degraded, so the release line was falling off the bottom.
+    "ws_a": Frame(-1160, -160, 640, 760),
+    "ws_b": Frame(-440, -160, 560, 760),
+    "ws_c": Frame(200, -160, 640, 760),
     "a_agent": Frame(-1120, -60, 280, 400),
     "a_diff": Frame(-810, -60, 270, 400),
-    "a_review": Frame(-1120, 370, 580, 130),
+    "a_review": Frame(-1120, 370, 580, 200),
     "b_agent": Frame(-400, -60, 480, 400),
     "c_term": Frame(240, -60, 560, 400),
     "meeting": Frame(-380, 520, 420, 200),
