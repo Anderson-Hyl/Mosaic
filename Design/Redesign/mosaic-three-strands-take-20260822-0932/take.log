@@ -1,0 +1,64 @@
+stills: /var/folders/3f/z1cccztd2qx3yq9t3l_v3yq00000gn/T/mosaic-tour-stills-20260822-093259
+[   1.4s]   reusing checked tour room 206FFC0F-4FE1-4987-9A52-28F02CA8449D
+[   1.6s]   empty stage verified
+
+[   1.6s] Staging the afternoon (off camera)
+tour: warning: the window is 1728x1080 (1.60:1), not 16:9 — pass --width 1920 --height 1080 for a take that cuts clean
+[   1.9s]   three strands placed
+[   3.2s]   strand tiles placed
+[   9.5s]   strand A (claude) is at its prompt
+[   9.5s]   strand B (grok) is at its prompt
+[  10.2s]   tmux prop attached
+
+Start the screen recording now.
+  Mosaic opens in 15...
+  Mosaic opens in 14...
+  Mosaic opens in 13...
+  Mosaic opens in 12...
+  Mosaic opens in 11...
+  Mosaic opens in 10...
+  Mosaic opens in 9...
+  Mosaic opens in 8...
+  Mosaic opens in 7...
+  Mosaic opens in 6...
+  Mosaic opens in 5...
+  Mosaic opens in 4...
+  Mosaic opens in 3...
+  Mosaic opens in 2...
+  Mosaic opens in 1...
+
+[  28.0s] Tabs: one visible at a time
+
+[  38.8s] Tabs: switch to release
+
+[  41.1s] Tabs: the bell you missed
+[  41.3s]   the upgrade window rang where nobody was looking
+[  56.0s]   strand A brief sent
+[  59.7s]   strand B brief sent
+
+[  59.7s] The turn
+[  61.7s]   the tabs prop leaves; its sessions end with it
+
+[  70.9s] The strands
+[  89.5s]   the release tests start on camera; the timeline runs on them
+
+[  97.5s] Two asks
+[  98.9s]   strand A is waiting
+[ 100.4s]   strand B is waiting
+[ 104.0s]   answered the oldest ask (b_agent)
+[ 112.8s]   answered the second ask (a_agent)
+
+[ 114.8s] The glance
+[ 123.0s]   hold-peek: the whole room, everything still running
+[ 148.2s]   glance cards: release=failed upgrade=running
+[ 148.4s]   clicked the release card; the room flies there
+
+[ 150.4s] Collect
+[ 161.6s]   the conclusion is written where the strand lives
+
+[ 162.8s] Close
+[ 170.9s]   locking Mosaic
+
+cut
+score log: /var/folders/3f/z1cccztd2qx3yq9t3l_v3yq00000gn/T/mosaic-tour-score-20260822-093552.json
+Tour room kept open: Mosaic - Three Strands Tour

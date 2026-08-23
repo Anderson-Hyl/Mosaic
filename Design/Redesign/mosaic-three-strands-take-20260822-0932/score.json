@@ -1,0 +1,332 @@
+{
+ "version": 2,
+ "wall_clock": "2026-08-22 09:35:52",
+ "clock": {
+  "monotonic": 866225.727,
+  "epoch": 1787362552.942
+ },
+ "events": [
+  {
+   "t": 866053.928,
+   "kind": "beat",
+   "title": "reusing checked tour room 206FFC0F-4FE1-4987-9A52-28F02CA8449D"
+  },
+  {
+   "t": 866054.127,
+   "kind": "beat",
+   "title": "empty stage verified"
+  },
+  {
+   "t": 866054.195,
+   "kind": "act",
+   "title": "Staging the afternoon (off camera)"
+  },
+  {
+   "t": 866054.473,
+   "kind": "beat",
+   "title": "three strands placed"
+  },
+  {
+   "t": 866055.77,
+   "kind": "beat",
+   "title": "strand tiles placed"
+  },
+  {
+   "t": 866062.103,
+   "kind": "beat",
+   "title": "strand A (claude) is at its prompt"
+  },
+  {
+   "t": 866062.111,
+   "kind": "beat",
+   "title": "strand B (grok) is at its prompt"
+  },
+  {
+   "t": 866062.8,
+   "kind": "beat",
+   "title": "tmux prop attached"
+  },
+  {
+   "t": 866079.204,
+   "kind": "roll"
+  },
+  {
+   "t": 866080.61,
+   "kind": "act",
+   "title": "Tabs: one visible at a time"
+  },
+  {
+   "t": 866082.645,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866083.458,
+   "kind": "type",
+   "chars": 38,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Three sessions. One visible at a time."
+  },
+  {
+   "t": 866091.349,
+   "kind": "act",
+   "title": "Tabs: switch to release"
+  },
+  {
+   "t": 866093.717,
+   "kind": "act",
+   "title": "Tabs: the bell you missed"
+  },
+  {
+   "t": 866093.882,
+   "kind": "bell",
+   "muted": false
+  },
+  {
+   "t": 866093.884,
+   "kind": "beat",
+   "title": "the upgrade window rang where nobody was looking"
+  },
+  {
+   "t": 866095.088,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866095.869,
+   "kind": "type",
+   "chars": 36,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Which one was waiting? For how long?"
+  },
+  {
+   "t": 866108.578,
+   "kind": "beat",
+   "title": "strand A brief sent"
+  },
+  {
+   "t": 866112.249,
+   "kind": "beat",
+   "title": "strand B brief sent"
+  },
+  {
+   "t": 866112.249,
+   "kind": "act",
+   "title": "The turn"
+  },
+  {
+   "t": 866114.32,
+   "kind": "beat",
+   "title": "the tabs prop leaves; its sessions end with it"
+  },
+  {
+   "t": 866116.243,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866117.047,
+   "kind": "type",
+   "chars": 34,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Give every session its own ground."
+  },
+  {
+   "t": 866123.491,
+   "kind": "act",
+   "title": "The strands"
+  },
+  {
+   "t": 866129.69,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866130.506,
+   "kind": "type",
+   "chars": 34,
+   "cps": 12.5,
+   "muted": false,
+   "text": "The agent edits. The diff answers."
+  },
+  {
+   "t": 866142.078,
+   "kind": "beat",
+   "title": "the release tests start on camera; the timeline runs on them"
+  },
+  {
+   "t": 866142.179,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866142.964,
+   "kind": "type",
+   "chars": 30,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Tests run where you left them."
+  },
+  {
+   "t": 866150.031,
+   "kind": "act",
+   "title": "Two asks"
+  },
+  {
+   "t": 866151.5,
+   "kind": "bell",
+   "muted": false
+  },
+  {
+   "t": 866151.512,
+   "kind": "beat",
+   "title": "strand A is waiting"
+  },
+  {
+   "t": 866153.017,
+   "kind": "bell",
+   "muted": false
+  },
+  {
+   "t": 866153.023,
+   "kind": "beat",
+   "title": "strand B is waiting"
+  },
+  {
+   "t": 866154.938,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866156.614,
+   "kind": "beat",
+   "title": "answered the oldest ask (b_agent)"
+  },
+  {
+   "t": 866157.86,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866158.661,
+   "kind": "type",
+   "chars": 43,
+   "cps": 12.5,
+   "muted": false,
+   "text": "The answer was already beside the question."
+  },
+  {
+   "t": 866163.873,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866165.326,
+   "kind": "beat",
+   "title": "answered the second ask (a_agent)"
+  },
+  {
+   "t": 866167.365,
+   "kind": "act",
+   "title": "The glance"
+  },
+  {
+   "t": 866168.878,
+   "kind": "type",
+   "chars": 19,
+   "cps": 11.0,
+   "muted": false,
+   "text": "\nprep: demo numbers"
+  },
+  {
+   "t": 866175.582,
+   "kind": "beat",
+   "title": "hold-peek: the whole room, everything still running"
+  },
+  {
+   "t": 866175.796,
+   "kind": "type",
+   "chars": 21,
+   "cps": 11.0,
+   "muted": false,
+   "text": "\nbring the exit codes"
+  },
+  {
+   "t": 866200.824,
+   "kind": "beat",
+   "title": "glance cards: release=failed upgrade=running"
+  },
+  {
+   "t": 866200.976,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866201.002,
+   "kind": "beat",
+   "title": "clicked the release card; the room flies there"
+  },
+  {
+   "t": 866202.948,
+   "kind": "act",
+   "title": "Collect"
+  },
+  {
+   "t": 866204.431,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866205.242,
+   "kind": "type",
+   "chars": 37,
+   "cps": 12.5,
+   "muted": false,
+   "text": "tests failed \u2014\nlook after the meeting"
+  },
+  {
+   "t": 866208.888,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866209.702,
+   "kind": "type",
+   "chars": 35,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Still running. Seen without moving."
+  },
+  {
+   "t": 866214.174,
+   "kind": "beat",
+   "title": "the conclusion is written where the strand lives"
+  },
+  {
+   "t": 866215.377,
+   "kind": "act",
+   "title": "Close"
+  },
+  {
+   "t": 866217.953,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 866218.741,
+   "kind": "type",
+   "chars": 27,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Still thinking. It'll keep."
+  },
+  {
+   "t": 866223.466,
+   "kind": "beat",
+   "title": "locking Mosaic"
+  }
+ ]
+}
