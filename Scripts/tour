@@ -3413,15 +3413,24 @@ def verify_three_strands_composition(
     Below zoom 0.35 (or 48px of screen height) a non-focused terminal falls
     to a blank thumbnail; a take framed below that line photographs nothing.
     """
-    # The film is 16:9. Take 3 went out at 3456x2168 — 1.59:1 — because it
-    # ran without --width/--height and took the whole screen, so every frame
-    # of it has to be cropped or pillarboxed in the edit. Not fatal, but the
-    # operator should hear it before rolling, not after.
+    # The film is 16:9. Takes 3 and 4 went out at 1.59:1 and 1.60:1, so every
+    # frame of both has to be cropped or pillarboxed in the edit. Without
+    # --width/--height the take now sizes itself (`size_drive_window`); this
+    # warning is what an explicit size that is not 16:9 gets, and it names a
+    # size that can actually exist rather than one that clamps back.
     aspect = width / max(1.0, height)
     if director is not None and abs(aspect - 16 / 9) > 0.06:
+        # Shrink the long side rather than grow the short one: a suggestion
+        # wider than the screen clamps straight back, which is exactly how
+        # "pass --width 1920 --height 1080" wasted three takes.
+        fits = (
+            f"{width:.0f}x{width * 9 / 16:.0f}"
+            if aspect < 16 / 9
+            else f"{height * 16 / 9:.0f}x{height:.0f}"
+        )
         director.warn(
             f"the window is {width:.0f}x{height:.0f} ({aspect:.2f}:1), not 16:9 "
-            "— pass --width 1920 --height 1080 for a take that cuts clean"
+            f"— drop --width/--height, or pass {fits}, for a take that cuts clean"
         )
     padding = 100.0
     bounds = strand_bounds()
