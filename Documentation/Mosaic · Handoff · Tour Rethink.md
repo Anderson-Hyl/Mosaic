@@ -128,7 +128,10 @@
 >    (`await_fixture_build`,每 15s 报一次进度),不再后台放着就开拍。
 > 4. `Scripts/tour --bench`——基准报告存档(0/5/10 相位)。
 > 5. `Scripts/tour --smoke`——全链路快跑(无 agent、假测试标记,验机器不验剧情)。
-> 6. 试渲:`Scripts/tour --width 1920 --height 1080 --stills`(真 take,同时逐拍存帧)。
+> 6. 试渲:`Scripts/tour --stills`(真 take,同时逐拍存帧)。**不要再传 --width/--height**:
+>    1920 在 1728 宽的屏上会被夹回去,take 3/4 就是这样出成 1.59:1 与 1.60:1 的。
+>    脚本现在自己问屏幕有多大、取能放下的最大 16:9(本机 1728×972)、再量一次实际画布并
+>    按误差修正;若 Mosaic 处于 macOS 全屏(setFrame 被忽略),它会在倒计时前明说。
 >    stills 现在经 ScreenCaptureKit 截合成像素(终端/Metal 所见即所得);首次会弹
 >    Screen Recording 授权,给 Mosaic Debug 授权后重跑——仍是平板黑块说明权限没给,
 >    此时自动退回 cacheDisplay(终端会黑块/镜像,是伪影不是渲染问题)。
