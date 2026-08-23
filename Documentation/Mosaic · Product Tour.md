@@ -53,6 +53,13 @@
 | 130–150s | **Collect** | 只做三件事:失败终端里真实退出码在屏;当着镜头写一张 sticky(`exit 65 — look after the meeting`)贴上;A 的 agent 此时也已完成并按 brief 退出会话(绿点 + `done · n min`,**镜头只让它入画、不聚焦**——聚焦即清),结论写回 Review note。 |
 | 150–165s | **Close** | 拉远到中景收整个房间:完成的、失败的、留言的,各归其位。字幕:`Many threads. One surface. Nothing lost.`(失败被看见、被留档,这句是挣来的)→ Mosaic Lock。 |
 
+> **拍摄现实(take 4,2026-08-22)。** 本表两处与镜头不符,证据在
+> `Design/Redesign/mosaic-three-strands-take-20260822-0932/README.md`:
+> ① ⌥O peek **不**降为 glance 身份卡——房间整体入画但 tile 仍是活的,卡片只出现在
+> 点按锁定的总览里,两者相差约 25 秒且渲染不同(两帧已存档);
+> ② strand B 到收尾时通常仍在跑,「B 卡绿色 done」不能当既定画面,收尾字幕按实际状态
+> 选择(take 4 落在 `Still thinking. It'll keep.`)。脚本不再为此等待。
+
 ## 六、Text 文案
 
 全部经 UIDriver 向真实 responder chain 逐字符输入,typewriter/click 音效体系沿用 rain-check。

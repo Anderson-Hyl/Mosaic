@@ -4,6 +4,9 @@ it.
 
 ## Task (real, small, read-only)
 
+Everything you write is on camera in a film with English captions: write
+in English, whatever language this brief provokes.
+
 Read Scripts/tour-room and summarize in five lines what it automates and one
 thing that could go wrong. Do not create or edit any file, and do not run any
 shell command that writes.

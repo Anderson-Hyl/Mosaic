@@ -75,9 +75,9 @@ glance beat logs `upgrade=running`, and the last wide shot has Grok at
 `Thinking… 53s`. The script spends twenty seconds waiting for the one thing it
 has decided must not happen.
 
-**Fix:** drop the wait (or cut it to ~2s and accept `running` as the expected
-state). If any wait survives, cover it — the hold-peek is the obvious thing to
-move into the gap, so the room is on screen while the clock runs.
+**Fixed for take 5.** The wait is gone — nothing here waits for strand B, and
+"still running" is no longer filed as a degradation. The hold-peek stays where
+it is; there is no longer a gap to cover.
 
 ### 2. The payoff still lands on an empty terminal
 
@@ -102,8 +102,9 @@ for asks the frame has already counted. Take 3's fix moved the briefs so the
 latency would land inside The strands; it does, and now the announcement is
 what is late.
 
-**Fix:** drive the beat off the transition, not the clock — watch the waiting
-count and ring when it changes. The bell then means what it sounds like.
+**Fixed for take 5.** `note_asks` reads the two tiles at every seam of The
+strands and rings on the transition, so a bell lands within a few seconds of the
+amber dot. By the time the act opens it usually has nothing left to announce.
 
 ### 4. The hold-peek and the locked overview render differently — photographed
 
@@ -133,7 +134,8 @@ otherwise. The tile tag (`Asking one scope questio…`) and the Review verdict a
 English, so it is one tile for ~15s, but it is the tile the caption is pointing
 at.
 
-**Fix:** one line in `Scripts/agent-brief-strand-a.md` — answer in English.
+**Fixed for take 5.** Both briefs now say it: *Everything you write is on
+camera in a film with English captions.*
 
 ### 6. The prompt renders as tofu boxes
 
@@ -142,9 +144,15 @@ The tabs prop opens the film on `anderson ⟩ ? Mosaic ⟩ ? ?tour-rethink ↑6 
 devicon glyphs have no coverage in the terminal tile's font. It is the first
 thing on screen at 2.4s.
 
-**Fix:** either dress the stage with a plain prompt for the take, or point the
-tile font at a Nerd Font build. The first is a one-line stage change and does
-not touch the product.
+**Fixed for take 5, on the stage side.** Emptying `precmd_functions` is not
+enough — measured on this machine, starship writes `PROMPT` back from a zle hook
+— so the prop's three windows now run `PS1='%1~ $ ' zsh -f`: no rc file, prompt
+from the environment, PATH (and so swift, claude, grok) inherited. Verified
+against a real tmux server: all three windows come up on `Mosaic $ `.
+
+The strand tiles are Mosaic's own shells and still show the user's prompt. That
+half is a product bug, not a stage one — filed as C18 in
+`Documentation/Mosaic · Open Issues.md`.
 
 ### 7. The peek still shot late, and act frames still fire before the camera lands
 
@@ -156,7 +164,9 @@ not touch the product.
 - Act frames are shot at the *start* of the act, before the camera moves, so
   `04-tabs-switch-to-release` (13.3) still shows the refactor window,
   `13-two-asks` (72.0) shows empty floor mid-flight, and `15-the-glance` (89.4)
-  shows the Refactor workspace. Shoot after the camera lands.
+  shows the Refactor workspace. **Fixed for take 5:** `Director.act` only marks
+  the frame owed; `Director.settle` takes it on the first camera landing or hold
+  that follows, and an act that ends without either still gets its frame.
 - The byte-identical dedupe works (no duplicates in 21 frames) but near-
   duplicates survive: 03≈04, 05≈06, 09≈10 differ by a cursor blink and a
   status dot.
@@ -168,12 +178,25 @@ countdown: *the window is 1728x1080 (1.60:1), not 16:9 — pass --width 1920
 --height 1080 for a take that cuts clean*. It was not passed. Third take in a
 row that is not 16:9.
 
+**Fixed for take 5.** The advice could not have worked: 1920 clamps back to the
+screen's 1728 and the shot stays 1.60:1. `size_drive_window` now asks the screen
+how big it is, requests the largest 16:9 box that fits (1728×972 here), measures
+the canvas it actually got and corrects the frame by exactly the miss. The wide
+shot is width-bound, so the composition check gives the same 0.76 zoom it gave
+at 1080. A window in macOS full screen ignores the request entirely — that case
+now says so, before the countdown, instead of filming 1.60:1 in silence.
+
 ### 9. The ending is cut before it resolves
 
 The lock lands at 145.2 and the film ends 2.0s later, with the digital rain
 about a third of the way down the screen and the mix already dropped to ≈ −38
 dBFS for the last 3.5s. The last shot is the app's best-looking frame and it
-gets two seconds. `--tail 4` would let the rain fill and the music finish.
+gets two seconds.
+
+**Fixed for take 5.** The cut ends `--tail` after the last *scored* event, and
+that was the beat before the lock — so the fix is a beat, not a flag: the take
+now holds three seconds for the rain and scores "the rain has filled the lock
+screen". The cut, and the music's finale, run to the end of the shot.
 
 ### 10. The mix is quiet, and the working tree was dirty again
 
@@ -215,6 +238,8 @@ the film — the 24-second hole in the middle (§1) and the empty terminal at th
 payoff (§2). The first is one line of script. The second is a product decision
 that has been open since take 3.
 
-Take 5 after §1, §3, §5, §6, §8 and `--tail 4`; it should come in around 2:05
-with nothing dead in it. If the terminal still empties on exit by then, frame
-the sticky with the tile and cut anyway.
+§1, §3, §5, §6, §7 and §9 are fixed in the tree (2026-08-23), and §8 is fixed
+by measuring the screen rather than by advice. None of them has been through a
+camera yet — take 5 is the test. On the written running order it should come in
+around 2:24 with nothing dead in it. If the terminal still empties on exit by
+then, frame the sticky with the tile and cut anyway.

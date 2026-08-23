@@ -4,6 +4,9 @@ it.
 
 ## Task (real, small)
 
+Everything you write is on camera in a film with English captions: write
+in English, whatever language this brief provokes.
+
 Read Scripts/diff-watch, then write a six-line improvement note to
 {{SCRATCH}}/strand-a-notes.md (create the directory if needed). This is the
 only file you may create or edit. Never touch repository source files, and do

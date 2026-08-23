@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-15 (URL drop beats preview images; Worktree… tile; sidebar workspace accent).
+Last updated: 2026-08-23 (terminal tile has no glyph fallback — take 4 filmed it).
 
 ---
 
@@ -77,6 +77,7 @@ Last updated: 2026-08-15 (URL drop beats preview images; Worktree… tile; sideb
 | C15 | Alignment guides while dragging a tile or workspace | **Shipped 2026-08-13:** mid-drag edge/center snap; one H + one V; accent stroke; runtime only. `AlignmentGuides`. |
 | C16 | Digital rain tile (+ optional Mosaic lock) | **Shipped 2026-08-13:** `kind: rain` tile named Digital Rain. Lock Mosaic (⌃⌘L / rain gear) is optional. Wallpaper is a **workspace plate fill** (solids now; images later), never the room canvas floor. |
 | C17 | User-bound surfaces (web URL / window at create) | **Shipped 2026-08-14:** human create = bind; agent one-shot `url` / `window_id` + `mosaic_set_web_address`; drop http(s) onto the canvas. Design + handoff in `Documentation/`. Not a new kind. Room soundtrack is a separate worktree, not a Music tile. **2026-08-15:** a browser URL drop no longer loses to the hitchhiking favicon/preview image; `.webloc` lands as a page. |
+| C18 | Terminal tile renders powerline / Nerd Font glyphs as tofu | Take 4 opened the film on `anderson > ? Mosaic > ? ?tour-rethink ^6 ? ~1` — every PUA glyph in a starship/p10k prompt is a box, in the tabs prop and in the strand tiles alike (`Design/Redesign/mosaic-three-strands-take-20260822-0932`, stills 02 and 09). Terminal.app, iTerm and Ghostty all fall back to an installed font for these codepoints; the tile draws with one font and stops. Anyone whose prompt is powerline sees this on first launch. The tour now dresses its own stage (`PROP_SHELL`), which is a stage fix, not this one. |
 
 ---
 
