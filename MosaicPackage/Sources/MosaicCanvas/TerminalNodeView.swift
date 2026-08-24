@@ -643,7 +643,10 @@ extension TerminalNodeView: @preconcurrency LocalProcessTerminalViewDelegate {
 
   func processTerminated(source: TerminalView, exitCode: Int32?) {
     shellDidExit = true
-    lastExitCode = exitCode
+    // forkpty hands back the raw waitpid status, so `exit 1` arrives as 256.
+    // Normalize the way the attention store does, or the tile reads
+    // "exited (256)" while its own glance card reads "exit 1".
+    lastExitCode = TileAttentionStore.normalizedExitCode(exitCode)
     // Forget the finished session. Left in the store, `hasSession` stays true
     // for good: the tile would keep re-attaching a dead terminal and could
     // never start another shell.

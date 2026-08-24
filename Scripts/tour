@@ -60,6 +60,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from dataclasses import dataclass
@@ -79,11 +80,24 @@ AGENT_COMPLETION_MARKER = "MOSAIC_REVIEW_COMPLETE"
 TMUX_SOCKET = "mosaic-tour"
 TMUX_SESSION = "tour-tabs"
 SCRATCH_DIR = REPO / ".tour"
+# The shell Act 0's prop runs. A powerline prompt has no glyphs in the terminal
+# tile's font, so take 4 opened the film on `anderson > ? Mosaic > ? ?tour-rethink
+# ^6 ? ~1` — four tofu boxes in the first frame. Emptying `precmd_functions` is
+# not enough (measured: starship writes PROMPT back from a zle hook), so the prop
+# starts a shell that never reads an rc file and takes its prompt from the
+# environment. PATH is inherited, so swift, claude and grok all still resolve.
+PROP_SHELL = "PS1='%1~ $ ' zsh -f"
 # The release strand tests yesterday's release branch in a persistent
 # worktree: a real focused suite catching a real (planted, documented)
 # regression. See Product Tour.md part 1 for the fixture's charter.
 FIXTURE_BRANCH = "tour/fixture-release"
 DEFAULT_RELEASE_FILTER = "TileFocusMRUTests"
+
+# The Review note's staging line. One line, not three: the note is 130 world
+# units tall and fits about six, and Collect appends the verdict below whatever
+# the agent wrote. Take 3 seeded three lines, so the verdict landed past the
+# tile's clip and the note read as an untouched placeholder on camera.
+REVIEW_NOTE_SEED = "Collected at the end of the afternoon."
 
 APP_CANDIDATES = (
     Path("/Applications/Mosaic Debug.app"),
@@ -113,6 +127,7 @@ THREE_STRANDS_CONTROL_COMMANDS = REQUIRED_CONTROL_COMMANDS | {
     "overview.toggle",
     "focus.bounce",
     "tile.edit",
+    "toast.dismiss",
 }
 
 REQUIRED_TOOLS = {
@@ -168,11 +183,11 @@ THREE_STRANDS_RUNNING_ORDER = (
     ("Tabs · switch", "Over to release; refactor disappears from view", 6),
     ("Tabs · bell", "A bell rings in a hidden window; the prompt sat waiting", 12),
     ("The turn", "Pull out: the tmux tile is one square among three strands", 19),
-    ("The strands", "Agent edits and the diff answers; tests start on camera", 25),
-    ("Two asks", "Bell before picture; the pill jumps to the oldest ask", 30),
-    ("The glance", "A note elsewhere; hold-peek, then lock and click a card", 30),
+    ("The strands", "Agent edits, the diff answers, tests start; the asks land", 27),
+    ("Two asks", "The pill jumps to the oldest ask; both answered in place", 18),
+    ("The glance", "A note elsewhere; hold-peek, then lock and click a card", 16),
     ("Collect", "Real exit code on screen; a sticky where it happened", 20),
-    ("Close", "Pull out; everything in its place; Mosaic locks", 15),
+    ("Close", "Pull out; everything in its place; Mosaic locks and rains", 18),
 )
 
 THREE_STRANDS_CAPTIONS = {
@@ -259,12 +274,17 @@ class Frame:
 # The three-strands stage: strands side by side, a meeting note in the free
 # area, the tmux tabs prop above, and a caption strip per beat. World coords.
 TS_FRAMES = {
-    "ws_a": Frame(-1160, -160, 640, 600),
-    "ws_b": Frame(-440, -160, 560, 600),
-    "ws_c": Frame(200, -160, 640, 600),
+    # The bands run to y 600 and the Review note to 570, both inside the
+    # meeting note's y 720 — so `strand_bounds` is unchanged and the wide shot
+    # frames exactly as before. The note was 130 tall and showed three lines
+    # before eliding: the verdict Collect writes is four, and more when a beat
+    # degraded, so the release line was falling off the bottom.
+    "ws_a": Frame(-1160, -160, 640, 760),
+    "ws_b": Frame(-440, -160, 560, 760),
+    "ws_c": Frame(200, -160, 640, 760),
     "a_agent": Frame(-1120, -60, 280, 400),
     "a_diff": Frame(-810, -60, 270, 400),
-    "a_review": Frame(-1120, 370, 580, 130),
+    "a_review": Frame(-1120, 370, 580, 200),
     "b_agent": Frame(-400, -60, 480, 400),
     "c_term": Frame(240, -60, 560, 400),
     "meeting": Frame(-380, 520, 420, 200),
@@ -500,8 +520,15 @@ def write_score_log() -> Path | None:
         "mosaic-tour-score-" + time.strftime("%Y%m%d-%H%M%S") + ".json"
     )
     payload = {
-        "version": 1,
+        "version": 2,
         "wall_clock": time.strftime("%Y-%m-%d %H:%M:%S"),
+        # Events carry monotonic time, which says nothing about when a
+        # recording started. Pin the two clocks together once, here, so
+        # `Scripts/tour-cut` can turn a beat into a timecode.
+        "clock": {
+            "monotonic": round(time.monotonic(), 3),
+            "epoch": round(time.time(), 3),
+        },
         "events": SCORE_EVENTS,
     }
     path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
@@ -515,6 +542,7 @@ class StillsCapture:
         self.control = control
         self.directory = directory
         self.index = 0
+        self.last: Path | None = None
         directory.mkdir(parents=True, exist_ok=True)
 
     def shot(self, label: str) -> None:
@@ -524,7 +552,19 @@ class StillsCapture:
         try:
             self.control.call("window.shot", {"path": str(path)})
         except TourError as exc:
+            self.index -= 1
             print(f"tour: warning: still {path.name} failed: {exc}", file=sys.stderr)
+            return
+        # An act opens a moment after the beat before it took its frame, so
+        # the two are often the very same pixels — take 3 wrote three such
+        # pairs, and an identical frame tells the acceptance pass nothing
+        # except that it has to look twice. Keep the first, drop the repeat.
+        if self.last is not None and self.last.exists() and path.exists():
+            if path.read_bytes() == self.last.read_bytes():
+                path.unlink()
+                self.index -= 1
+                return
+        self.last = path
 
 
 class Director:
@@ -533,12 +573,26 @@ class Director:
         self.smoke = smoke
         self.started = time.monotonic()
         self.stills: StillsCapture | None = None
+        self.pending_shot: str | None = None
 
     def act(self, title: str) -> None:
         print(f"\n[{time.monotonic() - self.started:6.1f}s] {title}", flush=True)
         score_event("act", title=title)
-        if self.stills is not None:
-            self.stills.shot(title)
+        # The act's frame waits for the picture the act is about. Shooting on
+        # the announcement photographs the beat before it: take 4's "switch to
+        # release" still shows the refactor window, "two asks" shows empty floor
+        # mid-flight, and "the glance" shows the workspace the camera is leaving.
+        # `settle` fires on the first camera landing or hold that follows; an
+        # act that ends without either still gets its frame, taken here.
+        self.settle()
+        self.pending_shot = title
+
+    def settle(self) -> None:
+        """Take the pending act frame now that something has landed."""
+        if self.stills is None or self.pending_shot is None:
+            return
+        title, self.pending_shot = self.pending_shot, None
+        self.stills.shot(title)
 
     def beat(self, text: str) -> None:
         print(f"[{time.monotonic() - self.started:6.1f}s]   {text}", flush=True)
@@ -550,6 +604,7 @@ class Director:
     def hold(self, seconds: float) -> None:
         if seconds > 0:
             time.sleep(seconds / self.speed)
+        self.settle()
 
 
 class Camera:
@@ -585,6 +640,7 @@ class Camera:
             timeout=duration + 8,
         )
         require_room(self.session, self.room_id, "moving the camera")
+        self.director.settle()
 
     def frame(self, frame: Frame, padding: float = 120, seconds: float = 1.4) -> None:
         usable_width = max(100.0, self.width - padding * 2)
@@ -2859,10 +2915,10 @@ class TmuxStage:
         self._run("kill-server", check=False)
         self._run(
             "new-session", "-d", "-s", TMUX_SESSION, "-n", self.WINDOWS[0],
-            "-x", "220", "-y", "50",
+            "-x", "220", "-y", "50", PROP_SHELL,
         )
         for name in self.WINDOWS[1:]:
-            self._run("new-window", "-d", "-t", TMUX_SESSION, "-n", name)
+            self._run("new-window", "-d", "-t", TMUX_SESSION, "-n", name, PROP_SHELL)
         self._run("select-window", "-t", f"{TMUX_SESSION}:{self.WINDOWS[0]}")
         # The bell must mark the hidden window's tab without alerting the
         # attached client — Act 0's point is that it rings where you cannot
@@ -2882,12 +2938,20 @@ class TmuxStage:
     def _send(self, window: str, command: str) -> None:
         self._run("send-keys", "-t", f"{TMUX_SESSION}:{window}", command, "Enter")
 
-    def begin_act0(self, refactor_agent_path: str | None) -> None:
+    def begin_act0(
+        self, refactor_agent_path: str | None, release_filter: str
+    ) -> None:
         """Start all three windows' real work on cue.
 
         refactor streams in view; upgrade works hidden and rings its bell when
-        it blocks on stdin; release compiles and runs the focused tests (this
-        run also warms the build for strand C's on-camera run later).
+        it blocks on stdin; release compiles and runs the focused tests.
+
+        The release window runs the **working tree** on purpose. It is a prop:
+        it only has to scroll a real build in a hidden tab. Pointing it at the
+        fixture worktree would put it on strand C's `.build` lock and stall the
+        on-camera run — so it warms nothing for strand C, and must not pretend
+        to. Strand C's build is warmed before the take instead
+        (`warm_fixture_build` / `await_fixture_build`).
         """
         upgrade_script = Path(self._scratch.name) / "upgrade.sh"
         if self.smoke:
@@ -2941,7 +3005,7 @@ class TmuxStage:
         if not self.smoke:
             release = (
                 f"cd {shlex.quote(str(REPO))} && "
-                "swift test --package-path MosaicPackage --filter MusicAppPlaybackTests; "
+                f"swift test --package-path MosaicPackage --filter {release_filter}; "
                 "sleep 600"
             )
         self._send("refactor", refactor)
@@ -3045,10 +3109,11 @@ def ensure_fixture_worktree(app: AppTarget, director: Director) -> Path | None:
     return path
 
 
-def warm_fixture_build(path: Path) -> None:
-    """Start compiling the fixture's tests in the background; the take reads
-    real timings either way, this only keeps the on-camera run short."""
-    subprocess.Popen(
+def warm_fixture_build(path: Path) -> "subprocess.Popen[bytes]":
+    """Start compiling the fixture's tests. The on-camera run shares this
+    `.build`, so it blocks on SwiftPM's lock for as long as this takes — every
+    caller has to wait it out with `await_fixture_build` before rolling."""
+    return subprocess.Popen(
         [
             "swift", "build",
             "--package-path", str(path / "MosaicPackage"),
@@ -3057,6 +3122,34 @@ def warm_fixture_build(path: Path) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def await_fixture_build(
+    proc: "subprocess.Popen[bytes]", director: Director, label: str = "fixture build"
+) -> None:
+    """Block until the warm build is quiet.
+
+    A cold worktree compiles for minutes. Take 3 (2026-08-21 20:03) rolled
+    while that build was still going and the release beat spent ~100 seconds
+    on `Another instance of SwiftPM is already running` — the on-camera
+    `swift test` was queued behind this very process.
+    """
+    started = time.monotonic()
+    next_note = 15.0
+    while proc.poll() is None:
+        waited = time.monotonic() - started
+        if waited >= next_note:
+            print(f"  {label}: still compiling ({waited:.0f}s)", flush=True)
+            next_note += 15.0
+        time.sleep(0.5)
+    waited = time.monotonic() - started
+    if proc.returncode == 0:
+        if waited >= 2.0:
+            print(f"  {label}: warm after {waited:.0f}s", flush=True)
+    else:
+        director.warn(
+            f"{label} exited {proc.returncode}; the on-camera run starts cold"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -3112,7 +3205,10 @@ def run_bench(
     pid = control_peer_pid(control)
     if pid is None:
         raise TourError("cannot identify the Mosaic process for sampling")
-    sized = control.call("window.size", {"width": args.width, "height": args.height})
+    sized = control.call(
+        "window.size",
+        {"width": args.width or 1720, "height": args.height or 1050},
+    )
     width, height = float(sized["width"]), float(sized["height"])
     home = session.call("mosaic_read_canvas")
     saved = save_presentation(home)
@@ -3261,12 +3357,81 @@ def strand_bounds() -> Frame:
     return bounds
 
 
-def verify_three_strands_composition(width: float, height: float) -> None:
+def size_drive_window(
+    control: "Control", args: argparse.Namespace, director: "Director"
+) -> tuple[float, float]:
+    """Put the drive window on the largest 16:9 frame the screen allows.
+
+    `window.size` clamps the request to the screen's visible frame and answers
+    with the canvas it ended up with, so the size to ask for is computed from
+    the screen it reports rather than guessed. Take 4's warning told the
+    operator to pass `--width 1920 --height 1080`; on a 14-inch screen that
+    clamps straight back to 1728 wide and stays 1.60:1, so the advice could not
+    have worked. The largest 16:9 box there is 1728x972.
+
+    The canvas is the window minus whatever chrome it carries, so the first
+    answer is measured and the frame corrected by exactly the miss. A window in
+    macOS full screen ignores the request altogether — take 4 asked for
+    1720x1050, filmed 1728x1080, and nothing said the request had been dropped.
+    Now it is said out loud, before the countdown.
+    """
+    request = {
+        "width": args.width if args.width else 1_000_000.0,
+        "height": args.height if args.height else 1_000_000.0,
+    }
+    sized = control.call("window.size", request)
+    width, height = float(sized["width"]), float(sized["height"])
+    if args.width or args.height:
+        return width, height
+
+    screen_w = float(sized.get("screenWidth") or width)
+    screen_h = float(sized.get("screenHeight") or height)
+    frame_w = min(screen_w, screen_h * 16 / 9)
+    frame_h = frame_w * 9 / 16
+    for _ in range(3):
+        sized = control.call("window.size", {"width": frame_w, "height": frame_h})
+        width, height = float(sized["width"]), float(sized["height"])
+        if abs(width / max(1.0, height) - 16 / 9) <= 0.01:
+            return width, height
+        frame_h += width * 9 / 16 - height
+        if not 200 < frame_h <= screen_h:
+            break
+    director.warn(
+        f"the canvas is {width:.0f}x{height:.0f} "
+        f"({width / max(1.0, height):.2f}:1), not 16:9, and it will not resize "
+        "— if Mosaic is in macOS full screen, leave it: a size request is "
+        "ignored there and the take will have to be cropped"
+    )
+    return width, height
+
+
+def verify_three_strands_composition(
+    width: float, height: float, director: "Director | None" = None
+) -> None:
     """The wide shot must keep every strand terminal live and readable.
 
     Below zoom 0.35 (or 48px of screen height) a non-focused terminal falls
     to a blank thumbnail; a take framed below that line photographs nothing.
     """
+    # The film is 16:9. Takes 3 and 4 went out at 1.59:1 and 1.60:1, so every
+    # frame of both has to be cropped or pillarboxed in the edit. Without
+    # --width/--height the take now sizes itself (`size_drive_window`); this
+    # warning is what an explicit size that is not 16:9 gets, and it names a
+    # size that can actually exist rather than one that clamps back.
+    aspect = width / max(1.0, height)
+    if director is not None and abs(aspect - 16 / 9) > 0.06:
+        # Shrink the long side rather than grow the short one: a suggestion
+        # wider than the screen clamps straight back, which is exactly how
+        # "pass --width 1920 --height 1080" wasted three takes.
+        fits = (
+            f"{width:.0f}x{width * 9 / 16:.0f}"
+            if aspect < 16 / 9
+            else f"{height * 16 / 9:.0f}x{height:.0f}"
+        )
+        director.warn(
+            f"the window is {width:.0f}x{height:.0f} ({aspect:.2f}:1), not 16:9 "
+            f"— drop --width/--height, or pass {fits}, for a take that cuts clean"
+        )
     padding = 100.0
     bounds = strand_bounds()
     usable_width = max(100.0, width - padding * 2)
@@ -3485,7 +3650,7 @@ def stage_three_strands(
     camera. Nothing here is a staged outcome — the sessions are real and the
     take reads whatever they actually do."""
     director.act("Staging the afternoon (off camera)")
-    verify_three_strands_composition(width, height)
+    verify_three_strands_composition(width, height, director)
 
     workspace_ids: dict = {}
     for key, name, summary in (
@@ -3512,6 +3677,21 @@ def stage_three_strands(
                 "height": frame.height,
             },
         )
+    # `mosaic_create_room` seeds every new room with one workspace named after
+    # it. Left alone it sits empty and selected in the middle of every wide
+    # shot — take 3 has it dead centre in stills 11, 19 and 24, and as a card
+    # in the overview. Retire whatever is not a strand while it is still empty.
+    strand_ids = set(workspace_ids.values())
+    staged = require_room(session, room_id, "clearing non-strand workspaces")
+    for workspace in list(staged.get("workspaces") or []):
+        if workspace["id"] in strand_ids:
+            continue
+        call_in_room(
+            session, room_id, "removing a non-strand workspace",
+            "mosaic_delete_workspace",
+            {"workspace_id": workspace["id"], "delete_tiles": True},
+        )
+        control.call("toast.dismiss")
     director.beat("three strands placed")
 
     agent_a, agent_b = choose_two_agents(args.agent)
@@ -3532,7 +3712,7 @@ def stage_three_strands(
     tiles["a_review"] = create_semantic_tile(
         session, "note", "Review", TS_FRAMES["a_review"],
         room_id=room_id, workspace_id=workspace_ids["ws_a"],
-        content="Review\n\nCollected at the end of the afternoon.",
+        content=REVIEW_NOTE_SEED,
     )["tile_id"]
     tiles["b_agent"] = create_semantic_tile(
         session,
@@ -3657,23 +3837,94 @@ def answer_next_ask(
     }
     if not any(waiting_before.values()):
         return None
-    control.call("control.click", {"id": "waiting"})
-    deadline = time.monotonic() + 8
-    landed: str | None = None
-    while time.monotonic() < deadline and landed is None:
+    def cleared() -> str | None:
         for key, tile_id in candidates.items():
             if not waiting_before.get(key):
                 continue
             if tile_status(session, room_id, tile_id)[0] != "waiting":
-                landed = key
-                break
-        time.sleep(0.2)
+                return key
+        return None
+
+    # `control.click id=waiting` resolves by searching the view tree for a
+    # control labelled "waiting" — and every waiting tile's attention dot
+    # carries that same label (`TileAttentionDot`). Fire before the pill has
+    # mounted and the click lands on a dot instead, which does nothing and
+    # says so to nobody. So confirm the jump really happened, and click again
+    # if it did not, rather than waiting out one hopeful click.
+    landed: str | None = None
+    for attempt in range(3):
+        control.call("control.click", {"id": "waiting"})
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and landed is None:
+            landed = cleared()
+            if landed is None:
+                time.sleep(0.2)
+        if landed is not None:
+            break
+        if attempt < 2:
+            director.warn("the pill click did not land; clicking again")
     if landed is None:
         director.warn("the pill click never cleared a waiting tile")
         return None
     director.hold(1.2)
     type_terminal(session, director, candidates[landed], reply, room_id, chunk=4)
     return landed
+
+
+def strike_scenery(
+    session: MCPSession, control: Control, room_id: str, reason: str, *tile_ids: str
+) -> None:
+    """Delete tiles the take is done with, and take the receipt off screen.
+
+    Every delete raises a "Deleted … Undo" card for six seconds
+    (`undoToastDuration`). That is right for a person, and wrong for a tour
+    striking its own scenery: in take 3 the card for the Act 0 captions sits
+    across the whole of The turn and into The strands.
+    """
+    for tile_id in tile_ids:
+        call_in_room(session, room_id, reason, "mosaic_delete_tile", {"tile_id": tile_id})
+    control.call("toast.dismiss")
+
+
+def hold_peek(control: Control, director: Director, seconds: float) -> None:
+    """The ⌥O hold, photographed while it is still held.
+
+    `overview.peek` blocks until the camera has gone out and come back, so the
+    only frame the stills could ever catch was the one after it — take 3 has
+    "after hold peek" and nothing of the peek itself. That gap matters: the
+    peek in take 3's recording shows live tiles, while the locked overview a
+    beat later shows glance cards, and the app has no switch that would
+    explain the difference (`CanvasNodeHostView` swaps every tile for a
+    `GlanceNodeView` whenever the canvas is overviewing, zoom plays no part).
+    A frame from inside the hold is what settles it.
+
+    The control surface takes each command on its own connection, so a second
+    one can shoot while the first is waiting.
+    """
+    if director.stills is None:
+        control.call("overview.peek", {"seconds": seconds}, timeout=30)
+        return
+
+    failure: list[BaseException] = []
+
+    def hold() -> None:
+        try:
+            control.call("overview.peek", {"seconds": seconds}, timeout=30)
+        except BaseException as exc:  # surfaced on the calling thread below
+            failure.append(exc)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    # Late in the hold, not the middle. The camera glides out over
+    # `keyboardZoomDuration` before the room is actually wide, and the command
+    # itself has to reach the app first — take 4 shot at half-way and still
+    # caught the frame before the pull-out. This leaves ~0.5s before restore.
+    time.sleep(0.5 + seconds * 0.7)
+    if not failure:
+        director.stills.shot("during hold peek")
+    holder.join()
+    if failure:
+        raise failure[0]
 
 
 def record_three_strands_take(
@@ -3696,7 +3947,9 @@ def record_three_strands_take(
 
     # -- Act 0 · Tabs -------------------------------------------------------
     director.act("Tabs: one visible at a time")
-    tmux_stage.begin_act0(None if args.smoke else shell_command_path("claude"))
+    tmux_stage.begin_act0(
+        None if args.smoke else shell_command_path("claude"), args.release_filter
+    )
     director.hold(1.8)
     act0_captions: list[str] = []
     cap = create_caption(
@@ -3709,20 +3962,6 @@ def record_three_strands_take(
 
     director.act("Tabs: switch to release")
     tmux_stage.select("release")
-    # The camera watches the tests scroll while the strand briefs go out off
-    # camera — MCP terminal input, no keyboard, no pixels outside the prop.
-    for strand, is_ready, tile_key in (
-        ("a", stage.ready_a, "a_agent"),
-        ("b", stage.ready_b, "b_agent"),
-    ):
-        if not is_ready:
-            continue
-        type_terminal(
-            session, director, tiles[tile_key],
-            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
-            room_id, chunk=24,
-        )
-        director.beat(f"strand {strand.upper()} brief sent")
     director.hold(2.0 if not args.smoke else 0.4)
     if director.stills is not None:
         director.stills.shot("tabs release scrolling")
@@ -3752,27 +3991,83 @@ def record_three_strands_take(
     if director.stills is not None:
         director.stills.shot("tabs upgrade prompt waiting")
 
+    # The briefs go out here, at the very end of Act 0: off camera through MCP
+    # terminal input, no keyboard, no pixels outside the prop. They wait this
+    # long because the ask they provoke lights the waiting pill, and the pill
+    # is the one thing Act 0 exists to withhold. Take 3 sent them at the switch
+    # and grok asked ~9s later — 2.6s before the turn, with the tabs prop still
+    # the whole story. From here the same latency lands inside The strands,
+    # where the attention layer is already the point.
+    for strand, is_ready, tile_key in (
+        ("a", stage.ready_a, "a_agent"),
+        ("b", stage.ready_b, "b_agent"),
+    ):
+        if not is_ready:
+            continue
+        type_terminal(
+            session, director, tiles[tile_key],
+            strand_brief(strand, tiles[tile_key], tiles["a_review"]),
+            room_id, chunk=24,
+        )
+        director.beat(f"strand {strand.upper()} brief sent")
+
+    # The asks arrive on the agents' clock, not the running order's. Take 4
+    # sent the briefs here and the pill read `1 waiting` at film 55 and
+    # `2 waiting` at 68, while the act that announces them opened at 72 and
+    # rang both bells there — for asks the frame had already counted, so the
+    # bell meant nothing the picture had not already said. Watch for the
+    # transition instead: `note_asks` is one canvas read, and it is called at
+    # every seam of The strands, so the bell lands within a few seconds of the
+    # amber dot instead of twenty. By the time the act opens it usually has
+    # nothing left to do, which is the point.
+    asked = {"a_agent": False, "b_agent": False}
+
+    def note_asks() -> None:
+        for key, label in (("a_agent", "A"), ("b_agent", "B")):
+            if asked[key]:
+                continue
+            if tile_status(session, room_id, tiles[key])[0] != "waiting":
+                continue
+            asked[key] = True
+            if control.sounds is not None:
+                control.sounds.bell()
+            director.beat(f"strand {label} is waiting")
+            director.hold(0.9)
+
     # -- The turn -----------------------------------------------------------
     director.act("The turn")
     mid = frames["tmux"].union(strand_bounds())
     camera.frame(mid, padding=140, seconds=1.6)
-    call_in_room(
-        session, room_id, "removing the tabs prop",
-        "mosaic_delete_tile", {"tile_id": tmux_tile_id},
-    )
     # The tabs world's captions belong to the prop; they leave with it
     # instead of stacking into the strand shots.
-    for cap_id in act0_captions:
-        call_in_room(
-            session, room_id, "removing an Act 0 caption",
-            "mosaic_delete_tile", {"tile_id": cap_id},
-        )
+    strike_scenery(
+        session, control, room_id, "removing the tabs prop and its captions",
+        tmux_tile_id, *act0_captions,
+    )
     tmux_stage.close()
     director.beat("the tabs prop leaves; its sessions end with it")
+
+    # Act 0's pair left with the prop; the strand captions have to leave too.
+    # One on screen at a time, each retired by the next. Take 3 kept all six to
+    # the end — they stack into the final wide shot (still 24) and the stale
+    # ones ride the frame edges of later beats (still 17). The last caption is
+    # never retired: nothing follows it, and it plays into the lock.
+    standing_caption: str | None = None
+
+    def show_caption(text: str, frame_key: str, linger: float = 1.0) -> None:
+        nonlocal standing_caption
+        if standing_caption is not None:
+            strike_scenery(
+                session, control, room_id, "retiring the standing caption",
+                standing_caption,
+            )
+        standing_caption = create_caption(
+            session, control, director, text, frames[frame_key], muted, room_id,
+            linger=linger,
+        )["id"]
+
     camera.frame(strand_bounds(), padding=100, seconds=1.8)
-    create_caption(
-        session, control, director, caps["ground"], frames["cap_ground"], muted, room_id
-    )
+    show_caption(caps["ground"], "cap_ground")
     director.hold(1.5)
 
     # -- The strands --------------------------------------------------------
@@ -3781,11 +4076,11 @@ def record_three_strands_take(
         frames["a_agent"].union(frames["a_diff"]), padding=120, seconds=1.3
     )
     director.hold(4.5 if not args.smoke else 0.5)
-    create_caption(
-        session, control, director, caps["edits"], frames["cap_edits"], muted, room_id
-    )
+    note_asks()
+    show_caption(caps["edits"], "cap_edits")
     camera.frame(frames["b_agent"], padding=140, seconds=1.1)
     director.hold(3.0 if not args.smoke else 0.4)
+    note_asks()
     camera.frame(frames["c_term"], padding=140, seconds=1.1)
     call_in_room(
         session, room_id, "starting the release terminal",
@@ -3811,32 +4106,25 @@ def record_three_strands_take(
         )
     type_terminal(session, director, tiles["c_term"], test_command, room_id)
     director.beat("the release tests start on camera; the timeline runs on them")
-    create_caption(
-        session, control, director, caps["tests"], frames["cap_tests"], muted, room_id
-    )
+    note_asks()
+    show_caption(caps["tests"], "cap_tests")
     camera.frame(frames["meeting"], padding=170, seconds=1.2)
     director.hold(1.6)
+    note_asks()
 
     # -- Two asks -----------------------------------------------------------
     director.act("Two asks")
     camera.frame(frames["c_term"], padding=140, seconds=1.2)
     ask_timeout = 4.0 if args.smoke else args.ask_timeout
     strands = (("a_agent", "A"), ("b_agent", "B"))
-    seen = {key: False for key, _ in strands}
     ask_deadline = time.monotonic() + ask_timeout
-    while time.monotonic() < ask_deadline and not all(seen.values()):
-        for key, label in strands:
-            if seen[key]:
-                continue
-            if tile_status(session, room_id, tiles[key])[0] == "waiting":
-                seen[key] = True
-                if control.sounds is not None:
-                    control.sounds.bell()
-                director.beat(f"strand {label} is waiting")
-                director.hold(1.5)
+    while time.monotonic() < ask_deadline and not all(asked.values()):
+        note_asks()
+        if all(asked.values()):
+            break
         time.sleep(0.4)
     for key, label in strands:
-        if seen[key]:
+        if asked[key]:
             continue
         call_in_room(
             session, room_id, f"reporting strand {label} waiting",
@@ -3851,6 +4139,7 @@ def record_three_strands_take(
             f"strand {label} waiting was reported by the script, not the agent"
         )
         director.warn(f"strand {label} never asked; script reported the wait")
+        asked[key] = True
         if control.sounds is not None:
             control.sounds.bell()
         director.beat(f"strand {label} is waiting")
@@ -3869,9 +4158,7 @@ def record_three_strands_take(
         padding=110,
         seconds=1.0,
     )
-    create_caption(
-        session, control, director, caps["beside"], frames["cap_beside"], muted, room_id
-    )
+    show_caption(caps["beside"], "cap_beside")
     second = answer_next_ask(
         session, control, director, room_id,
         {"a_agent": tiles["a_agent"], "b_agent": tiles["b_agent"]},
@@ -3879,6 +4166,11 @@ def record_three_strands_take(
     )
     if second:
         director.beat(f"answered the second ask ({second})")
+    # answer_next_ask lands tight on whichever tile was waiting, and at that
+    # zoom the caption rides the top edge and slides under the toolbar chips —
+    # take 3, still 17. Pull back so the beat ends on a composed frame.
+    answered = frames["b_agent"] if second == "b_agent" else frames["a_agent"]
+    camera.frame(answered.union(frames["cap_beside"]), padding=110, seconds=0.9)
     director.hold(1.0)
 
     # -- The glance ---------------------------------------------------------
@@ -3891,7 +4183,7 @@ def record_three_strands_take(
     )
     control.call("key", {"name": "escape"})
     director.hold(0.8)
-    control.call("overview.peek", {"seconds": 0.6 if args.smoke else 2.4}, timeout=30)
+    hold_peek(control, director, 0.6 if args.smoke else 2.4)
     director.beat("hold-peek: the whole room, everything still running")
     if director.stills is not None:
         director.stills.shot("after hold peek")
@@ -3908,12 +4200,13 @@ def record_three_strands_take(
     if c_outcome is None:
         degradations.append("release tests had no outcome before the locked glance")
         director.warn("release tests still running at the locked glance")
-    b_done = wait_for_status(
-        session, room_id, tiles["b_agent"], {"succeeded", "failed"},
-        2.0 if args.smoke else 20.0,
-    )
-    if b_done is None:
-        degradations.append("strand B had not exited before the locked glance")
+    # Nothing waits for strand B here. Take 4 gave it twenty seconds to exit
+    # and spent every one of them holding a single static frame on the Meeting
+    # note — 24 seconds of the film, 16% of it, on a take whose closing caption
+    # is "Still thinking. It'll keep." The upgrade strand still running at the
+    # glance is the story, not a degradation: the card reads `running`, and a
+    # room you can leave running is the whole argument. The release outcome is
+    # the one the glance needs, and `wait_for_release_outcome` above has it.
 
     toggled = control.call("overview.toggle", timeout=30)
     if not toggled.get("open"):
@@ -3941,13 +4234,13 @@ def record_three_strands_take(
         if noted:
             test_exit = int(noted.group(1))
     if test_exit is not None and test_exit > 0:
-        sticky_text = f"exit {test_exit} —\nlook after the meeting"
+        sticky_text = f"exit {test_exit}\nlook after the meeting"
     elif test_exit == 0 or c_status == "succeeded":
-        sticky_text = "all green —\nrelease is clear"
+        sticky_text = "all green\nrelease is clear"
     elif c_status == "failed":
-        sticky_text = "tests failed —\nlook after the meeting"
+        sticky_text = "tests failed\nlook after the meeting"
     else:
-        sticky_text = "no result captured —\nlook after the meeting"
+        sticky_text = "no result captured\nlook after the meeting"
     sticky = create_ui_tile(
         session, control, "sticky", frames["sticky"], director, room_id
     )
@@ -3965,9 +4258,7 @@ def record_three_strands_take(
         seen_text = "Two done. Nothing waiting. Seen without moving."
     else:
         seen_text = "Still running. Seen without moving."
-    create_caption(
-        session, control, director, seen_text, frames["cap_seen"], muted, room_id
-    )
+    show_caption(seen_text, "cap_seen")
 
     def outcome_line(label: str, status: str) -> str:
         return {
@@ -3979,7 +4270,6 @@ def record_three_strands_take(
 
     review_lines = [
         "Review — end of the afternoon",
-        "",
         outcome_line("Refactor agent", a_status),
         outcome_line("Upgrade agent", b_status),
         (
@@ -4001,8 +4291,14 @@ def record_three_strands_take(
         ),
         None,
     )
-    current = str((review_tile or {}).get("content") or "").rstrip()
-    combined = (current + "\n\n" if current else "") + "\n".join(review_lines)
+    # Drop the staging line — it promised this moment and has now been kept —
+    # but keep every line the agent added under it.
+    kept = [
+        line
+        for line in str((review_tile or {}).get("content") or "").splitlines()
+        if line.strip() and line.strip() != REVIEW_NOTE_SEED
+    ]
+    combined = "\n".join(kept + review_lines)
     call_in_room(
         session, room_id, "writing the review note",
         "mosaic_update_tile",
@@ -4033,15 +4329,18 @@ def record_three_strands_take(
     for item in all_frames[1:]:
         bounds = bounds.union(item)
     camera.frame(bounds, padding=110, seconds=2.2)
-    create_caption(
-        session, control, director, final_text, frames["cap_final"], muted, room_id,
-        linger=1.8,
-    )
+    show_caption(final_text, "cap_final", linger=1.8)
     if not args.no_lock:
         director.beat("locking Mosaic")
         require_room(session, room_id, "locking the tour Room")
         session.call("mosaic_lock")
-        director.hold(2.0)
+        # The cut ends `--tail` after the last scored event, and the last event
+        # used to be the beat before the lock — so take 4 ended with the rain a
+        # third of the way down the screen and the mix already faded. Hold for
+        # the rain, then score the shot: the cut, and the music's finale, now
+        # run to the end of the frame the film is trying to leave on.
+        director.hold(3.0 if not args.smoke else 0.4)
+        director.beat("the rain has filled the lock screen")
 
 
 def print_running_order(story: str) -> None:
@@ -4174,8 +4473,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="end on Mosaic Lock (default for a take); implies --keep",
     )
-    parser.add_argument("--width", type=float, default=1720)
-    parser.add_argument("--height", type=float, default=1050)
+    # No default size: the take asks for the largest 16:9 box the screen
+    # allows and measures what it got (`size_drive_window`). Pass both to
+    # override — a take that is not 16:9 has to be cropped in the edit.
+    parser.add_argument("--width", type=float, default=None)
+    parser.add_argument("--height", type=float, default=None)
     parser.add_argument(
         "--no-open-shot",
         action="store_true",
@@ -4219,7 +4521,8 @@ def main() -> int:
                 "the three-strands story needs tmux for Act 0; install it "
                 "(brew install tmux) or record --story rain-check"
             )
-        verify_three_strands_composition(args.width, args.height)
+        if args.width and args.height:
+            verify_three_strands_composition(args.width, args.height)
     if args.bench:
         args.no_music = True
 
@@ -4286,13 +4589,13 @@ def main() -> int:
                 else:
                     fixture = ensure_fixture_worktree(app, director)
                     if fixture:
-                        warm_fixture_build(fixture)
-                        print(f"  fixture      {fixture} (warming build in background)")
+                        print(f"  fixture      {fixture} (warming build)")
+                        await_fixture_build(warm_fixture_build(fixture), director)
                     else:
                         print(f"  fixture      MISSING ({FIXTURE_BRANCH})")
             return 0
 
-        sized = control.call("window.size", {"width": args.width, "height": args.height})
+        window_width, window_height = size_drive_window(control, args, director)
         home = session.call("mosaic_read_canvas")
         saved = save_presentation(home)
         # From here on, even a failed ownership check or partial reset must
@@ -4302,12 +4605,8 @@ def main() -> int:
             session, app, args.room_name, args.adopt_room
         )
         if args.story == "three-strands":
-            verify_three_strands_composition(
-                float(sized["width"]), float(sized["height"])
-            )
-            opening = opening_camera_for_tmux(
-                float(sized["width"]), float(sized["height"])
-            )
+            verify_three_strands_composition(window_width, window_height, director)
+            opening = opening_camera_for_tmux(window_width, window_height)
             create_room = False
             if existing:
                 room_id = existing["id"]
@@ -4358,21 +4657,24 @@ def main() -> int:
             control,
             director,
             room_id,
-            float(sized["width"]),
-            float(sized["height"]),
+            window_width,
+            window_height,
         )
 
         strand_stage: StrandStage | None = None
         tmux_tile_id: str | None = None
         fixture_path: Path | None = None
+        fixture_warm: "subprocess.Popen[bytes] | None" = None
         if args.story == "three-strands":
             if not args.smoke and not args.no_fixture:
                 fixture_path = ensure_fixture_worktree(app, director)
                 if fixture_path:
-                    warm_fixture_build(fixture_path)
+                    # Started here so it compiles behind staging, waited on
+                    # before the countdown — never across the take.
+                    fixture_warm = warm_fixture_build(fixture_path)
             strand_stage = stage_three_strands(
                 session, control, director, room_id, args,
-                float(sized["width"]), float(sized["height"]),
+                window_width, window_height,
             )
             tmux_stage = TmuxStage(args.smoke)
             tmux_tile_id = stage_tmux_tile(session, director, room_id, tmux_stage)
@@ -4397,6 +4699,12 @@ def main() -> int:
                 },
             )
 
+        if fixture_warm is not None:
+            # The release strand's on-camera `swift test` shares this `.build`.
+            # Roll before the warm build is quiet and the beat is spent waiting
+            # on SwiftPM's lock instead of running tests.
+            await_fixture_build(fixture_warm, director)
+
         if not args.no_open_shot:
             try:
                 try:
@@ -4417,6 +4725,10 @@ def main() -> int:
                 control.call("app.activate")
             except TourError:
                 pass
+            # The first frame worth keeping. Everything before it is the
+            # operator getting the recorder started; `Scripts/tour-cut` trims
+            # back to here.
+            score_event("roll")
             director.hold(1.4)
 
         if not create_room:

@@ -30,6 +30,9 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         },
         focusBounce: { [weak windowController] in
           windowController?.rootController?.driverFocusBounce() ?? false
+        },
+        dismissUndoToast: { [weak windowController] in
+          windowController?.rootController?.driverDismissUndoToast() ?? false
         }
       )
       let control = ControlServer()

@@ -22,6 +22,15 @@ Primary voice: `en-US-AndrewMultilingualNeural`, rate −6%. `-ava` files are th
 | `seen-without.wav` | The Glance | One done. One failed. Seen without moving. |
 | `note-where.wav` | Nothing Lost | Leave a note where it happened. |
 | `nothing-lost.wav` | Nothing Lost | Many threads. One surface. Nothing lost. |
+| `own-ground.wav` | The turn (take) | Give every session its own ground. |
+| `still-running.wav` | Collect (take) | Still running. Seen without moving. |
+| `still-thinking.wav` | Close (take) | Still thinking. It'll keep. |
+
+The last three were cut for the real take rather than a previz shot: the film
+was decided as no-narration + caption tiles, then narrated after all, and its
+captions say three lines the previz never needed. Same voice, same rate, same
+trim-and-normalize as the rest — `Scripts/tour-audio` lays whichever of these
+matches the caption being typed.
 
 Regenerate:
 

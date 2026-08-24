@@ -2103,6 +2103,16 @@ public final class MosaicRootViewController: NSViewController {
       )
       return true
     }
+
+    /// Take the "Deleted …" card down now instead of six seconds from now.
+    /// A tour strikes its own scenery on camera; the card outlives the beat
+    /// it was struck for. False when there was no card to take down.
+    public func driverDismissUndoToast() -> Bool {
+      guard store.undoToast != nil else { return false }
+      store.send(.undoToastDismissed)
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+      return true
+    }
   #endif
 
   private func installFocusSwitchHUD() {

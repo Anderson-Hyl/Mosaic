@@ -124,10 +124,14 @@
 >    checkout `tour-rethink` 并 `git fetch origin`(fixture 分支本地不存在时,脚本会自动从 `origin/tour/fixture-release` 建出 worktree)。
 > 2. 构建安装:Xcode Debug 构建 → 替换 `/Applications/Mosaic Debug.app`,退出旧实例。
 > 3. `Scripts/tour --preflight`——校验 socket/命令/工具/tmux/agent 对,并创建+预热
->    fixture worktree(首次构建几分钟,等它安静)。
+>    fixture worktree(首次构建几分钟)。preflight 与 take 现在都**阻塞等它编译完**
+>    (`await_fixture_build`,每 15s 报一次进度),不再后台放着就开拍。
 > 4. `Scripts/tour --bench`——基准报告存档(0/5/10 相位)。
 > 5. `Scripts/tour --smoke`——全链路快跑(无 agent、假测试标记,验机器不验剧情)。
-> 6. 试渲:`Scripts/tour --width 1920 --height 1080 --stills`(真 take,同时逐拍存帧)。
+> 6. 试渲:`Scripts/tour --stills`(真 take,同时逐拍存帧)。**不要再传 --width/--height**:
+>    1920 在 1728 宽的屏上会被夹回去,take 3/4 就是这样出成 1.59:1 与 1.60:1 的。
+>    脚本现在自己问屏幕有多大、取能放下的最大 16:9(本机 1728×972)、再量一次实际画布并
+>    按误差修正;若 Mosaic 处于 macOS 全屏(setFrame 被忽略),它会在倒计时前明说。
 >    stills 现在经 ScreenCaptureKit 截合成像素(终端/Metal 所见即所得);首次会弹
 >    Screen Recording 授权,给 Mosaic Debug 授权后重跑——仍是平板黑块说明权限没给,
 >    此时自动退回 cacheDisplay(终端会黑块/镜像,是伪影不是渲染问题)。
@@ -137,6 +141,50 @@
 >    发现排版问题改 `TS_FRAMES` 的世界坐标(注释里有各拍相机 zoom 依据),不改剪辑。
 > 8. 基准若要深查:Instruments 挂 `Mosaic Debug`,按 inventory 第 7 条跑拖拽/缩放/
 >    Core Animation/卡顿,结论补回 Campus Feature Inventory。
+> 9. 裁头尾:`Scripts/tour-cut <录像>`。录制是手动开的,片头总带着操作者摸到录制键
+>    那几秒。score log 现在在 Mosaic 上前台的瞬间打一个 `roll` 事件,并用 `clock` 块
+>    把 events 的 monotonic 钉到墙钟(= 录像 `creation_time` 所在的钟),两者相减就是
+>    切点。默认从 `$TMPDIR` 取最新的 score log 与 stills;stills 只用来复核——抽 5 张
+>    跨全片的帧去匹配,取漂移中位数,偏差超过 2s 就报警(单张会栽在静止段:take 3 的
+>    release 线卡锁 90 秒,那一段每一帧都同样匹配)。默认 stream copy,不重编码,
+>    片头落在目标之前的关键帧上,宁可多留不肯切进正片;`--reencode` 换逐帧精确,
+>    `--dry-run` 只打时间码。
+
+> **take 3 验收(2026-08-21 20:03)与随后的修复。** 证据在
+> [`Design/Redesign/mosaic-three-strands-take-20260821-2003/`](../Design/Redesign/mosaic-three-strands-take-20260821-2003/)
+> (25 张 stills + `score.json` + 逐帧 README)。机器层过了:ScreenCaptureKit 拍到真实
+> 合成像素(含锁屏 Metal 雨)、tmux 铃真的亮、Act 0 转折提前到 48.9s、strand B 整条
+> brief 跑通。修掉的三条:
+> ① **fixture 冷构建**——worktree 开拍瞬间才建,首次构建跑了 3 分钟,镜头里的
+> `swift test` 排在这把 SwiftPM 锁后面等了约 100 秒。现在 `warm_fixture_build` 返回
+> 进程、`await_fixture_build` 在倒计时前阻塞;Act 0 的 release 窗口同时澄清为**纯道具**
+> (跑工作树,绝不碰 fixture 的 `.build`),filter 改用 `--release-filter`,不再是
+> rain-check 遗留的 `MusicAppPlaybackTests`。
+> ② **药丸剧透 Act 0**——brief 从「switch to release」挪到 Act 0 最末、转折之前,
+> 让 agent 约 9s 的提问延迟落进 The strands。
+> ③ **exit 码显示不一致**——`TerminalNodeView.processTerminated` 现在走
+> `TileAttentionStore.normalizedExitCode`,tile 不再写 "exited (256)" 而 glance 卡写
+> "exit 1"。
+> ④ **撤销卡片压在转折上**(复查时才发现,第一遍漏了):删 tile 会弹 "Deleted … Undo"
+> 卡片,停留 6 秒(`undoToastDuration`),而转折一次删三块(tabs 道具 + 两句 Act 0 字幕)
+> —— 录像里 `Deleted "Which one was waiting? For how long?"` 从第 40 秒挂到 47 秒之后,
+> 横跨整个 The turn。新增 DEBUG control 命令 `toast.dismiss`(挂在既有 `ChordDriver`
+> 通道上的第四个闭包,MCP 面未动),脚本侧 `strike_scenery` 删完顺手收掉卡片;
+> `toast.dismiss` 进了必需命令集,旧 Debug 构建会被直接拒。
+> ⑤ **药丸点击是竞态**——`control.click id=waiting` 靠 accessibility label 找控件,
+> 而每个 waiting tile 的状态点 label 也是 "Waiting"(`TileAttentionDot`)。药丸没挂上去
+> 就点会落在状态点上,静默失败。现在改成最多点三次、每次确认是否真有 waiting 被清掉。
+> 值得在 app 侧根治:driver alias 不该能匹配到布景。
+> ⑥ **stills**:完全相同的重复帧会被丢掉并复用编号;`hold_peek` 改为在按住期间用第二条
+> 连接抢一帧(`during-hold-peek`),take 4 就能回答上面那个 peek 到底出不出 glance 卡的问题。
+> ⑦ 构图校验会在窗口不是 16:9 时告警(take 3 是 3456×2168 全屏拍的)。
+>
+> **仍未修(要决定,不要默默改):** 进程退出后 tile 会 `detachTerminal` 并整块换成
+> empty state,失败输出当场消失——收尾镜头因此落在空 tile 上。留住 scrollback 会碰
+> session 回收那条既定路径(见 `TerminalNodeView.swift` 的 `.live` 分支注释),值得单独
+> 定夺。其余排版类问题(caption 压工具栏/堆到片尾、房间默认空 workspace 占据画面正中、
+> Collect 没写进 Review note、hold-peek 与锁定总览渲染不一致、未按 1920×1080 拍、
+> stills 有重复帧且拍不到 hold-peek)清单在那份 README 里。
 
 ---
 
