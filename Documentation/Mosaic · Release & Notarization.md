@@ -50,6 +50,14 @@ An App Store Connect API key works too (`--key` / `--key-id` / `--issuer`) and i
 the better choice once this runs on CI, where an app-specific password would be a
 shared secret with no scoping.
 
+A first submission can come back **statusCode 7000**: "Team is not yet
+configured for notarization." That is the team, not the binary — retrying
+`Scripts/release` will get the same rejection. The Account Holder should accept
+any outstanding agreements on [developer.apple.com](https://developer.apple.com)
+and App Store Connect, then if it persists open a ticket under Development and
+Technical / Other Development or Technical Questions. Once Apple enables the
+team, `Scripts/release --from notarize` resubmits the already-exported app.
+
 ---
 
 ## Cutting a build

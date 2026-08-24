@@ -162,23 +162,30 @@ run_verify() {
   return 0
 }
 
+uuid_ok() {
+  [[ $1 =~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ]]
+}
+
 submit() {
   local target=$1
-  local response=$(mktemp)
+  mkdir -p $dist
+  local response=$dist/notary-response.plist
+  local err=$dist/notary-stderr.log
+  rm -f $response $err
   xcrun notarytool submit $target \
     --keychain-profile $profile \
     --wait \
-    --output-format plist >$response 2>&1
+    --output-format plist >$response 2>$err
 
   local id=$(/usr/libexec/PlistBuddy -c 'Print :id' $response 2>/dev/null)
   local verdict=$(/usr/libexec/PlistBuddy -c 'Print :status' $response 2>/dev/null)
 
-  if [[ -z $id ]]; then
-    sed 's/^/  /' $response
-    rm -f $response
+  if ! uuid_ok $id; then
+    print "  notarytool did not return a submission id"
+    [[ -s $response ]] && { print "  stdout"; sed 's/^/    /' $response }
+    [[ -s $err ]] && { print "  stderr"; sed 's/^/    /' $err }
     die "notarytool did not return a submission id"
   fi
-  rm -f $response
 
   print "  submission         $id"
   print "  status             $verdict"
