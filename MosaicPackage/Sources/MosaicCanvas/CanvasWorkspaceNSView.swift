@@ -56,6 +56,18 @@ public final class CanvasWorkspaceNSView: NSView {
     didSet { soundtrackTransport.onTogglePlayback = onSoundtrackToggle }
   }
 
+  public var onSoundtrackSkipNext: (() -> Void)? {
+    didSet { soundtrackTransport.onSkipNext = onSoundtrackSkipNext }
+  }
+
+  public var onSoundtrackSkipPrevious: (() -> Void)? {
+    didSet { soundtrackTransport.onSkipPrevious = onSoundtrackSkipPrevious }
+  }
+
+  public var onSoundtrackSeek: ((TimeInterval) -> Void)? {
+    didSet { soundtrackTransport.onSeek = onSoundtrackSeek }
+  }
+
   public var onJumpNextWaiting: (() -> Void)? {
     didSet { attentionPill.onJump = onJumpNextWaiting }
   }
@@ -134,6 +146,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private var transportSoundtrack: RoomSoundtrack?
   private var transportArtwork: NSImage?
   private var transportPhase: SoundtrackPlaybackPhase = .idle
+  private var transportProgress = SoundtrackPlaybackProgress.empty
   private var attentionCount = 0
   private var attentionTitles: [String] = []
   private var attentionToSoundtrack: NSLayoutConstraint?
@@ -531,11 +544,13 @@ public final class CanvasWorkspaceNSView: NSView {
   public func applySoundtrackTransport(
     soundtrack: RoomSoundtrack?,
     artwork: NSImage?,
-    phase: SoundtrackPlaybackPhase
+    phase: SoundtrackPlaybackPhase,
+    progress: SoundtrackPlaybackProgress = .empty
   ) {
     transportSoundtrack = soundtrack
     transportArtwork = artwork
     transportPhase = phase
+    transportProgress = progress
     renderSoundtrackTransport()
   }
 
@@ -581,7 +596,8 @@ public final class CanvasWorkspaceNSView: NSView {
       soundtrack: transportSoundtrack,
       artwork: transportArtwork,
       phase: transportPhase,
-      theme: theme
+      theme: theme,
+      progress: transportProgress
     )
   }
 

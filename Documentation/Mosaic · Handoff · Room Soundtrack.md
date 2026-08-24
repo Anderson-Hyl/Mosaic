@@ -19,7 +19,8 @@ not fold this into `createBoundSurface`. Playback is in-process
 How to try: Debug build (`./Scripts/run` or DerivedData `Mosaic.app`).
 Chrome pill (always visible, left of the room name) opens **Soundtrack**.
 The pill uses the Apple Music mark; a bound song fills that same mark
-with artwork. Albums / Songs / Mix. Click a cover — or hover the
+with artwork. Hover a bound pill to expand the now-playing card.
+Albums / Songs / Mix. Click a cover — or hover the
 bottom-right ringed play — to bind Mosaic and start playback. Maximize
 the sheet to see more covers. **Done** dismisses. Switching rooms
 does not change the song. First launch may ask Media & Apple Music.
@@ -72,7 +73,7 @@ swift test --package-path MosaicPackage --filter soundtrackSetPersists
 | Runtime session | App-wide. Room switch does not change the song. Chrome / lock / quit pauses. A row pick or cover play binds and starts play. |
 | Settings chrome | Dedicated Soundtrack sheet from the chrome pill. Controls use the app accent (`MosaicBrand.tint`). Brand red (`MosaicBrand.appleMusicTint` `#EA4359`) is only the header note and the hero play badge — do not `replacingTint` the whole sheet. Full width is only for bands (now-playing bar, cover grid, footer). Compact hero is a 480pt card (art 72); maximized is a 60pt full-width bar (art 40, Clear on the right rail). Toolbar is Finder-style: segments hug left (≤160pt each), search is a fixed 380pt field on the right. Maximized content/footer inset is 28. Loading uses skeleton covers plus a centered pill, not a bare spinner. Cover hover play is a `#474746` circle with a centered white triangle. Clicking the dimmed area outside any Mosaic sheet dismisses it. Playlists segment removed. |
 | Canvas poster | Viewport-locked, z = −1.5, hidden when maximized. |
-| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. ⌘U / View ▸ Soundtrack… opens the picker. |
+| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. Hover expands a bound pill into an artwork-tinted now-playing card (square art, title, artist, previous / pause / next, scrubber, Playing / Apple Music). Empty does not expand. Click still opens the picker. ⌘U / View ▸ Soundtrack… opens the picker. |
 | MCP | `mosaic_list_soundtracks`, `mosaic_set_soundtrack` (`catalog_id` + `kind`). Overview / `read_canvas` report the binding at the top level. |
 
 ---
@@ -119,7 +120,7 @@ MosaicPersistence/Schema.swift               migration v7 (drop rooms.soundtrack
 MosaicPersistence/AppSettingsStore.swift     load / set soundtrack
 MosaicCanvas/RoomMusicSession.swift          session + user pause
 MosaicCanvas/InfiniteCanvasNSView.swift      soundtrackPoster (z = −1.5)
-MosaicCanvas/SoundtrackTransportView.swift   chrome pill (AM mark; always visible)
+MosaicCanvas/SoundtrackTransportView.swift   chrome pill; hover expands a now-playing card
 MosaicComponents/AppleMusicMarkView.swift    Apple Music icon + bound-artwork fill
 MosaicComponents/MosaicSheet.swift           optional maximize (soundtrack picker)
 MosaicFeatures/MusicAppPlayback.swift        ApplicationMusicPlayer queue + play

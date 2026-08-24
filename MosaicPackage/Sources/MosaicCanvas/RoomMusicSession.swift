@@ -1,3 +1,4 @@
+import Foundation
 import MosaicCore
 
 public enum SoundtrackPlaybackPhase: Equatable, Sendable {
@@ -9,13 +10,58 @@ public enum SoundtrackPlaybackPhase: Equatable, Sendable {
   case failed
 }
 
+public struct SoundtrackPlaybackProgress: Equatable, Sendable {
+  public var elapsed: TimeInterval
+  public var duration: TimeInterval
+  public var trackTitle: String?
+  public var trackArtist: String?
+  public var canSkipPrevious: Bool
+  public var canSkipNext: Bool
+
+  public static let empty = SoundtrackPlaybackProgress(
+    elapsed: 0,
+    duration: 0,
+    trackTitle: nil,
+    trackArtist: nil,
+    canSkipPrevious: false,
+    canSkipNext: false
+  )
+
+  public init(
+    elapsed: TimeInterval = 0,
+    duration: TimeInterval = 0,
+    trackTitle: String? = nil,
+    trackArtist: String? = nil,
+    canSkipPrevious: Bool = false,
+    canSkipNext: Bool = false
+  ) {
+    self.elapsed = elapsed
+    self.duration = duration
+    self.trackTitle = trackTitle
+    self.trackArtist = trackArtist
+    self.canSkipPrevious = canSkipPrevious
+    self.canSkipNext = canSkipNext
+  }
+}
+
 @MainActor
 public protocol RoomMusicPlaying: AnyObject {
   func play(_ soundtrack: RoomSoundtrack) async
   func pause()
+  func skipToNext()
+  func skipToPrevious()
+  func seek(to time: TimeInterval)
   var isActuallyPlaying: Bool { get }
   var didFailLastPlay: Bool { get }
+  var progress: SoundtrackPlaybackProgress { get }
   var onPlayerStateChange: (() -> Void)? { get set }
+}
+
+extension RoomMusicPlaying {
+  public func skipToNext() {}
+  public func skipToPrevious() {}
+  public func seek(to time: TimeInterval) {}
+  public var progress: SoundtrackPlaybackProgress { .empty }
 }
 
 @MainActor
@@ -145,6 +191,51 @@ public final class RoomMusicSession {
       isUserPaused = false
       startPlayback()
     }
+  }
+
+  public var progress: SoundtrackPlaybackProgress {
+    var next = player.progress
+    if let soundtrack {
+      if next.trackTitle == nil {
+        next.trackTitle = soundtrack.startSongTitle ?? soundtrack.title
+      }
+      if next.trackArtist == nil {
+        let artist = soundtrack.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.trackArtist = artist.isEmpty ? soundtrack.kind.label : artist
+      }
+      if soundtrack.kind != .song {
+        next.canSkipPrevious = true
+        next.canSkipNext = true
+      } else if next.elapsed > 3 {
+        next.canSkipPrevious = true
+      }
+    }
+    return next
+  }
+
+  public func skipNext() {
+    guard soundtrack != nil, !isLocked else { return }
+    SoundtrackDebugLog.notice("skip next title=\(soundtrack?.title ?? "")")
+    player.skipToNext()
+    onPlaybackStateChange?()
+  }
+
+  public func skipPrevious() {
+    guard soundtrack != nil, !isLocked else { return }
+    if player.progress.elapsed > 3 {
+      SoundtrackDebugLog.notice("skip previous seek start title=\(soundtrack?.title ?? "")")
+      player.seek(to: 0)
+    } else {
+      SoundtrackDebugLog.notice("skip previous title=\(soundtrack?.title ?? "")")
+      player.skipToPrevious()
+    }
+    onPlaybackStateChange?()
+  }
+
+  public func seek(to time: TimeInterval) {
+    guard soundtrack != nil, !isLocked else { return }
+    player.seek(to: max(0, time))
+    onPlaybackStateChange?()
   }
 
   private func startPlayback() {

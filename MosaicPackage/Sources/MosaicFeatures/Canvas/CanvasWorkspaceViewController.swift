@@ -138,6 +138,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onSoundtrackToggle = onSoundtrackToggle }
   }
 
+  public var onSoundtrackSkipNext: (() -> Void)? {
+    didSet { workspaceView?.onSoundtrackSkipNext = onSoundtrackSkipNext }
+  }
+
+  public var onSoundtrackSkipPrevious: (() -> Void)? {
+    didSet { workspaceView?.onSoundtrackSkipPrevious = onSoundtrackSkipPrevious }
+  }
+
+  public var onSoundtrackSeek: ((TimeInterval) -> Void)? {
+    didSet { workspaceView?.onSoundtrackSeek = onSoundtrackSeek }
+  }
+
   public var onJumpNextWaiting: (() -> Void)? {
     didSet { workspaceView?.onJumpNextWaiting = onJumpNextWaiting }
   }
@@ -237,12 +249,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public func applySoundtrackTransport(
     soundtrack: RoomSoundtrack?,
     artwork: NSImage?,
-    phase: SoundtrackPlaybackPhase
+    phase: SoundtrackPlaybackPhase,
+    progress: SoundtrackPlaybackProgress = .empty
   ) {
     workspaceView?.applySoundtrackTransport(
       soundtrack: soundtrack,
       artwork: artwork,
-      phase: phase
+      phase: phase,
+      progress: progress
     )
   }
 
@@ -401,6 +415,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
+    workspace.onSoundtrackSkipNext = onSoundtrackSkipNext
+    workspace.onSoundtrackSkipPrevious = onSoundtrackSkipPrevious
+    workspace.onSoundtrackSeek = onSoundtrackSeek
     workspace.onJumpNextWaiting = onJumpNextWaiting
     workspace.onPathFocusActivate = onPathFocusActivate
     workspace.onJumpPalette = onJumpPalette

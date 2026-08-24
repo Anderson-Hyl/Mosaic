@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayer
 import MosaicCanvas
 import MosaicCore
 import MusicKit
@@ -21,6 +22,7 @@ enum MusicKitPlayableLookup {
 public final class MusicAppPlayback: RoomMusicPlaying {
   private var playGeneration = 0
   private var isWatchingPlayer = false
+  private var loadedDuration: TimeInterval = 0
 
   public var didFailLastPlay = false
   public var onPlayerStateChange: (() -> Void)?
@@ -95,6 +97,65 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     )
   }
 
+  public func skipToNext() {
+    Task { @MainActor [weak self] in
+      do {
+        try await ApplicationMusicPlayer.shared.skipToNextEntry()
+        SoundtrackDebugLog.notice("musickit skip next")
+        self?.onPlayerStateChange?()
+      } catch {
+        SoundtrackDebugLog.notice("musickit skip next failed \(Self.describe(error))")
+      }
+    }
+  }
+
+  public func skipToPrevious() {
+    Task { @MainActor [weak self] in
+      do {
+        try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
+        SoundtrackDebugLog.notice("musickit skip previous")
+        self?.onPlayerStateChange?()
+      } catch {
+        SoundtrackDebugLog.notice("musickit skip previous failed \(Self.describe(error))")
+      }
+    }
+  }
+
+  public func seek(to time: TimeInterval) {
+    ApplicationMusicPlayer.shared.playbackTime = max(0, time)
+    onPlayerStateChange?()
+  }
+
+  public var progress: SoundtrackPlaybackProgress {
+    let player = ApplicationMusicPlayer.shared
+    let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+    let elapsed =
+      (info?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? NSNumber)?.doubleValue
+      ?? player.playbackTime
+    let duration =
+      (info?[MPMediaItemPropertyPlaybackDuration] as? NSNumber)?.doubleValue
+      ?? loadedDuration
+    let title =
+      player.queue.currentEntry?.title
+      ?? info?[MPMediaItemPropertyTitle] as? String
+    let artist =
+      (info?[MPMediaItemPropertyArtist] as? String)
+      ?? player.queue.currentEntry?.subtitle
+    let entries = player.queue.entries
+    var index: Int?
+    if let current = player.queue.currentEntry {
+      index = entries.firstIndex { $0.id == current.id }
+    }
+    return SoundtrackPlaybackProgress(
+      elapsed: max(0, elapsed),
+      duration: max(0, duration),
+      trackTitle: title,
+      trackArtist: artist,
+      canSkipPrevious: true,
+      canSkipNext: index.map { $0 + 1 < entries.count } ?? (entries.count != 1)
+    )
+  }
+
   public var isActuallyPlaying: Bool {
     ApplicationMusicPlayer.shared.state.playbackStatus == .playing
       && ApplicationMusicPlayer.shared.state.playbackRate > 0
@@ -111,14 +172,22 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       let player = ApplicationMusicPlayer.shared
       var lastStatus = player.state.playbackStatus
       var lastRate = player.state.playbackRate
+      var lastTime = player.playbackTime
+      var lastTitle = player.queue.currentEntry?.title
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(250))
         guard let self else { return }
         let status = player.state.playbackStatus
         let rate = player.state.playbackRate
-        if status != lastStatus || abs(rate - lastRate) > 0.01 {
+        let time = player.playbackTime
+        let title = player.queue.currentEntry?.title
+        if status != lastStatus || abs(rate - lastRate) > 0.01
+          || title != lastTitle || abs(time - lastTime) >= 0.2
+        {
           lastStatus = status
           lastRate = rate
+          lastTime = time
+          lastTitle = title
           self.onPlayerStateChange?()
         }
       }
@@ -134,6 +203,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     case .song:
       let song = try await loadSong(id: soundtrack.id)
       guard isCurrent(generation) else { return }
+      loadedDuration = song.duration ?? 0
       SoundtrackDebugLog.notice(
         "musickit loaded song id=\(song.id.rawValue) title=\(song.title) playParams=\(song.playParameters != nil)"
       )
@@ -141,6 +211,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     case .album:
       let album = try await loadAlbum(id: soundtrack.id)
       guard isCurrent(generation) else { return }
+      loadedDuration = 0
       SoundtrackDebugLog.notice(
         "musickit loaded album id=\(album.id.rawValue) title=\(album.title) playParams=\(album.playParameters != nil) start=\(soundtrack.startSongID ?? "nil")"
       )
@@ -148,6 +219,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     case .playlist:
       let playlist = try await loadPlaylist(id: soundtrack.id)
       guard isCurrent(generation) else { return }
+      loadedDuration = 0
       SoundtrackDebugLog.notice(
         "musickit loaded playlist id=\(playlist.id.rawValue) title=\(playlist.name) playParams=\(playlist.playParameters != nil) start=\(soundtrack.startSongID ?? "nil")"
       )

@@ -224,12 +224,28 @@ struct RoomMusicSessionTests {
     await Task.yield()
     #expect(session.phase == .playing)
   }
+
+  @Test
+  func skipAndSeekForwardToThePlayer() {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .album))
+    session.skipNext()
+    session.skipPrevious()
+    session.seek(to: 24)
+    #expect(player.skipNextCount == 1)
+    #expect(player.skipPreviousCount == 1)
+    #expect(player.seekTimes == [24])
+  }
 }
 
 @MainActor
 private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   private(set) var played: [RoomSoundtrack] = []
   private(set) var pauseCount = 0
+  private(set) var skipNextCount = 0
+  private(set) var skipPreviousCount = 0
+  private(set) var seekTimes: [TimeInterval] = []
 
   var isActuallyPlaying = false
   var didFailLastPlay = false
@@ -252,6 +268,18 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   func pause() {
     pauseCount += 1
     isActuallyPlaying = false
+  }
+
+  func skipToNext() {
+    skipNextCount += 1
+  }
+
+  func skipToPrevious() {
+    skipPreviousCount += 1
+  }
+
+  func seek(to time: TimeInterval) {
+    seekTimes.append(time)
   }
 }
 
@@ -278,11 +306,13 @@ private final class SlowRoomMusicPlayer: RoomMusicPlaying {
 
 extension RoomSoundtrack {
   fileprivate static func fixture(
+    kind: Kind = .song,
     id: String = "song.1",
     title: String = "Helplessness Blues",
     artistName: String = "Fleet Foxes"
   ) -> RoomSoundtrack {
     RoomSoundtrack(
+      kind: kind,
       id: id,
       title: title,
       artistName: artistName,

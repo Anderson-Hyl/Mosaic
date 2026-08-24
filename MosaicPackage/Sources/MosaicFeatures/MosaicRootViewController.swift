@@ -702,6 +702,21 @@ public final class MosaicRootViewController: NSViewController {
       self.musicSession.togglePlayback()
       self.applySoundtrackTransport(self.musicSession.soundtrack)
     }
+    canvas.onSoundtrackSkipNext = { [weak self] in
+      guard let self else { return }
+      self.musicSession.skipNext()
+      self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+    canvas.onSoundtrackSkipPrevious = { [weak self] in
+      guard let self else { return }
+      self.musicSession.skipPrevious()
+      self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+    canvas.onSoundtrackSeek = { [weak self] time in
+      guard let self else { return }
+      self.musicSession.seek(to: time)
+      self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
     }
@@ -2110,15 +2125,18 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
-    if soundtrack?.id != transportArtworkID {
+    let idChanged = soundtrack?.id != transportArtworkID
+    if idChanged {
       transportArtworkID = soundtrack?.id
       transportArtwork = nil
     }
     canvasController?.applySoundtrackTransport(
       soundtrack: soundtrack,
       artwork: transportArtwork,
-      phase: musicSession.phase
+      phase: musicSession.phase,
+      progress: musicSession.progress
     )
+    guard idChanged else { return }
     posterLoader.applyThumb(soundtrack) { [weak self] image in
       guard let self else { return }
       guard self.store.soundtrack == soundtrack else { return }
@@ -2126,7 +2144,8 @@ public final class MosaicRootViewController: NSViewController {
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,
-        phase: self.musicSession.phase
+        phase: self.musicSession.phase,
+        progress: self.musicSession.progress
       )
     }
   }

@@ -87,6 +87,7 @@ let package = Package(
       ],
       linkerSettings: [
         .linkedFramework("ApplicationServices"),
+        .linkedFramework("MediaPlayer"),
         .linkedFramework("MusicKit"),
       ]
     ),
