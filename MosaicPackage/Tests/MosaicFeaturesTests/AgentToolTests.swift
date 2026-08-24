@@ -495,6 +495,7 @@ struct AgentToolTests {
         .first { $0["id"]?.stringValue == id.uuidString }
     )
     #expect(tile["agent"]?.stringValue == "claude", "readable back under the name it was set with")
+    #expect(tile["session_id"]?.stringValue == id.uuidString)
   }
 
   /// The runtime tools have to reach an agent tile too — it is the same view
@@ -514,12 +515,15 @@ struct AgentToolTests {
     let started = try await harness.call("mosaic_start_terminal", ["tile_id": .string(tileID)])
     #expect(started["started"]?.boolValue == true)
     #expect(started["agent"]?.stringValue == "grok")
-    #expect(harness.fakeTerminal.sessions[id]?.startupCommand == "grok")
+    let command = try #require(harness.fakeTerminal.sessions[id]?.startupCommand)
+    #expect(command.hasPrefix("grok"))
+    #expect(!command.contains("--session-id"))
+    #expect(started["resumed"]?.boolValue == false)
 
     let again = try await harness.call("mosaic_start_terminal", ["tile_id": .string(tileID)])
     #expect(again["reused"]?.boolValue == true)
     #expect(
-      harness.fakeTerminal.sessions[id]?.startupCommand == "grok",
+      harness.fakeTerminal.sessions[id]?.startupCommand == command,
       "reuse must not enter the CLI a second time"
     )
   }

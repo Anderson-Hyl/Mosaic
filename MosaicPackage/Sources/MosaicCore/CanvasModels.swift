@@ -210,8 +210,18 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   }
 
   public var agentTool: AgentTool? {
+    agentConfiguration?.tool
+  }
+
+  public var agentConfiguration: AgentTileConfiguration? {
     guard kind == .agent else { return nil }
-    return AgentTool(rawValue: content)
+    return AgentTileConfiguration.parse(content: content)
+  }
+
+  /// Session this tile enters. Explicit when stored; otherwise the tile id.
+  public var agentSessionID: UUID? {
+    guard agentTool != nil else { return nil }
+    return agentConfiguration?.sessionID ?? id.rawValue
   }
 }
 

@@ -538,3 +538,33 @@ func viewportBySettingZoomRecentersOnSubject() {
   #expect(next.zoom == 1)
   #expect(next.center == subject.center)
 }
+
+@MainActor
+@Test
+func cloningAnAgentTileStartsANewConversation() async {
+  let sessionID = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+  let source = CanvasNode(
+    id: CanvasNodeID(rawValue: UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!),
+    kind: .agent,
+    title: "Codex",
+    frame: CanvasRect(x: 0, y: 0, width: 380, height: 260),
+    content: AgentTileConfiguration(tool: .codex, sessionID: sessionID).contentValue
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [source], viewport: .default)
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+
+  await store.send(.cloneTile(source.id, edge: .right)) {
+    var clone = source
+    clone.id = CanvasNodeID(rawValue: UUID(0))
+    clone.frame.origin.x = source.frame.maxX + CanvasFeature.cloneGap
+    clone.content = "codex"
+    $0.nodes = [source, clone]
+    $0.selection = [clone.id]
+    $0.focusedNodeID = clone.id
+  }
+}

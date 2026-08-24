@@ -80,6 +80,11 @@ struct AgentTileTests {
       CanvasNode(kind: .agent, title: "Agent", frame: .zero).agentTool == nil,
       "an agent tile from before tools existed stays a plain shell"
     )
+    let bound = AgentTileConfiguration(tool: .codex, sessionID: UUID())
+    #expect(
+      CanvasNode(kind: .agent, title: "Codex", frame: .zero, content: bound.contentValue).agentTool
+        == .codex
+    )
   }
 
   @Test func agentTileIsARealTerminal() {

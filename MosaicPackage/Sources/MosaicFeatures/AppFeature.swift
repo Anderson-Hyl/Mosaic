@@ -727,6 +727,7 @@ public struct AppFeature {
     case overview(OverviewAction)
     case jumpPalette(JumpPaletteAction)
     case pathFocusSet(path: String, source: CanvasNodeID)
+    case prepareForTermination
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -737,15 +738,16 @@ public struct AppFeature {
   /// What a tile's text column is allowed to hold, by kind.
   ///
   /// A note's body is free text. An agent tile's is not a body at all — it
-  /// names the CLI the tile enters, and a web tile's names the page it opens,
-  /// so anything that is not a known tool or an http(s) address is dropped
-  /// rather than stored as something nobody vetted. Particle rain stores
-  /// its weather. Every other kind is a window onto something outside the
-  /// tile and carries nothing.
+  /// names the CLI the tile enters (and, when Mosaic did not choose the
+  /// session id, that id). A web tile's names the page it opens, so anything
+  /// that is not a known tool, a session binding, or an http(s) address is
+  /// dropped rather than stored as something nobody vetted. Particle rain
+  /// stores its weather. Every other kind is a window onto something outside
+  /// the tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
     case .note, .sticky, .text: content
-    case .agent: AgentTool(rawValue: content).map(\.rawValue) ?? ""
+    case .agent: AgentTileConfiguration.parse(content: content)?.contentValue ?? ""
     case .web: WebAddress(content)?.contentValue ?? ""
     // Normalized: garbage decodes to the default configuration, which
     // collapses back to empty content.
@@ -2505,6 +2507,9 @@ public struct AppFeature {
 
       case .persistContentDebounced:
         return persistCanvasEffect(state: state)
+
+      case .prepareForTermination:
+        return persistCanvasEffect(state: state, cancellable: false)
 
       // High-frequency camera frames: live viewport only, no database write.
       case .canvas(.viewportMoved):

@@ -52,6 +52,16 @@ struct AgentMenuTests {
     #expect(!topLevel().contains { $0.id == CanvasNodeKind.agent.rawValue })
   }
 
+  @Test func storedContentKeepsABoundSessionAndDropsGarbage() {
+    #expect(AppFeature.storedContent(for: .agent, "grok") == "grok")
+    #expect(AppFeature.storedContent(for: .agent, "nope") == "")
+    let bound = AgentTileConfiguration(
+      tool: .codex,
+      sessionID: UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+    )
+    #expect(AppFeature.storedContent(for: .agent, bound.contentValue) == bound.contentValue)
+  }
+
   @Test func creatingFromAnAgentRowCarriesTheToolIntoTheTile() async {
     let store = TestStore(initialState: CanvasFeature.State(nodes: [], viewport: .default)) {
       CanvasFeature()

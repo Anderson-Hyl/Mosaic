@@ -1463,6 +1463,54 @@ public final class MosaicRootViewController: NSViewController {
     musicSession.pause()
   }
 
+  public func prepareForTermination() {
+    captureRunningAgentSessions()
+    store.send(.prepareForTermination)
+    terminalSessions.closeAll()
+    windowStreams.closeAll()
+    webSessions.closeAll()
+  }
+
+  private func captureRunningAgentSessions() {
+    let locator = AgentSessionLocator()
+    let bound = Set(store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
+    for node in store.canvas.nodes where node.kind == .agent {
+      guard node.agentConfiguration?.sessionID == nil, let tool = node.agentTool else { continue }
+      let directory = TileDirectory.inherited(
+        workspace: store.canvas.workspaces.region(containing: node.frame)?.directoryPath,
+        room: store.roomDirectory
+      )
+      let found: UUID?
+      switch tool {
+      case .grok:
+        found =
+          locator.runningGrokSessionID(workingDirectory: directory, excluding: bound)
+          ?? locator.newestGrokSessionID(
+            workingDirectory: directory,
+            excluding: bound,
+            createdAfter: Date().addingTimeInterval(-AgentSessionLocator.adoptionWindow)
+          )
+      case .codex:
+        found = locator.latestAdoptableCodexSessionID(
+          workingDirectory: directory,
+          excluding: bound
+        )
+      case .claude:
+        found = nil
+      }
+      if let found {
+        store.send(
+          .canvas(
+            .nodeContentChanged(
+              node.id,
+              AgentTileConfiguration(tool: tool, sessionID: found).contentValue
+            )
+          )
+        )
+      }
+    }
+  }
+
   private func applySoundtrackPoster(_ soundtrack: RoomSoundtrack?) {
     posterLoader.apply(soundtrack) { [weak self] image in
       self?.canvasController?.soundtrackPoster = image

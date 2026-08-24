@@ -288,6 +288,7 @@ public final class MosaicAgentServer {
                 // Readable back under the name it was written with, rather
                 // than as a raw string in `content`.
                 tile["agent"] = node.agentTool.map { .string($0.rawValue) } ?? .null
+                tile["session_id"] = node.agentSessionID.map { .string($0.uuidString) } ?? .null
               }
               if node.kind == .windowStream {
                 // The binding is stored in `content` as JSON; spelling it out
@@ -1691,12 +1692,12 @@ public final class MosaicAgentServer {
       description: """
         Start or reuse the shell for an existing terminal or agent tile. \
         Idempotent: a second call reuses the running session. An agent tile's \
-        fresh shell is entered into its CLI, exactly as opening it by hand \
-        would; reusing a running one types nothing. With focus=true (default) \
-        the tile is selected and framed the same way mosaic_focus_tile would. \
-        ready_for_input means a session exists and its process is running — it \
-        is NOT prompt detection. Working directory resolves workspace folder → \
-        room folder → the store default.
+        fresh shell is entered into its CLI (resuming the bound conversation \
+        when the CLI still has it); reusing a running one types nothing. With \
+        focus=true (default) the tile is selected and framed the same way \
+        mosaic_focus_tile would. ready_for_input means a session exists and \
+        its process is running — it is NOT prompt detection. Working directory \
+        resolves workspace folder → room folder → the store default.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -1713,7 +1714,21 @@ public final class MosaicAgentServer {
       let focus = arguments["focus"]?.boolValue ?? true
 
       let directory = workingDirectory(for: node, store: store)
-      let result = terminalRuntime.start(id, directory, node.agentTool?.command)
+      let bound = Set(
+        store.state.canvas.nodes.compactMap { other -> UUID? in
+          guard other.id != id else { return nil }
+          return other.agentConfiguration?.sessionID
+        }
+      )
+      let plan = AgentLaunch.plan(
+        node: node,
+        workingDirectory: directory,
+        boundSessionIDs: bound
+      )
+      if let plan, plan.content != node.content {
+        store.send(.canvas(.nodeContentChanged(id, plan.content)))
+      }
+      let result = terminalRuntime.start(id, directory, plan?.command)
 
       var focusMode: String? = nil
       if focus {
@@ -1729,7 +1744,10 @@ public final class MosaicAgentServer {
         "ready_for_input": .bool(result.isRunning),
         "working_directory": result.workingDirectory.map(JSONValue.string) ?? .null,
         "focus_mode": focusMode.map(JSONValue.string) ?? .null,
-        "agent": node.agentTool.map { .string($0.rawValue) } ?? .null,
+        "agent": (plan?.tool ?? node.agentTool).map { .string($0.rawValue) } ?? .null,
+        "session_id": (plan?.sessionID ?? node.agentSessionID).map { .string($0.uuidString) }
+          ?? .null,
+        "resumed": .bool(plan?.isResuming ?? false),
       ])
     }
   }

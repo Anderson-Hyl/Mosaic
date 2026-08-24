@@ -14,6 +14,11 @@ final class TerminalNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
+  /// An agent tile remembered a session id Mosaic did not choose (Codex).
+  var onSessionBound: ((String) -> Void)?
+  /// Session ids already stored on other agent tiles, so Codex adoption
+  /// does not steal one.
+  var boundSessionIDs: (() -> Set<UUID>)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -54,6 +59,9 @@ final class TerminalNodeView: NSView {
   var workingDirectory: ((CanvasNodeID) -> String?)?
   /// Command a fresh shell is entered into — the agent an agent tile runs.
   private var startupCommand: String?
+  /// CLI name shown on the empty state, never the resume flags.
+  private var launchSubject: String?
+  private var isResumingSession = false
   /// Deferred-attach intent, resolved in `layout()` once the tile has a size.
   private var wantsTerminal = false
   /// Only the focused tile may launch a shell; merely showing one must not.
@@ -62,6 +70,8 @@ final class TerminalNodeView: NSView {
   /// does not silently respawn a shell the user deliberately exited.
   private var shellDidExit = false
   private var lastExitCode: Int32?
+  private var appliedNode: CanvasNode?
+  private var sessionBindTask: Task<Void, Never>?
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
@@ -179,6 +189,7 @@ final class TerminalNodeView: NSView {
   /// view that is about to be released.
   deinit {
     MainActor.assumeIsolated {
+      sessionBindTask?.cancel()
       sessions.attention.unobserve(nodeID)
       detachTerminal()
     }
@@ -198,6 +209,10 @@ final class TerminalNodeView: NSView {
       shellDidExit = false
       lastExitCode = nil
       attachedTerminal = nil
+      startupCommand = nil
+      isResumingSession = false
+      sessionBindTask?.cancel()
+      sessionBindTask = nil
     }
     self.nodeID = node.id
     observeAttention(for: node.id)
@@ -205,7 +220,8 @@ final class TerminalNodeView: NSView {
     self.theme = theme
     self.isSelected = isSelected
     self.isMaximized = isMaximized
-    self.startupCommand = node.agentTool?.command
+    appliedNode = node
+    launchSubject = node.agentTool?.command
 
     titleLabel.stringValue = node.title
     settingsButton.isHidden = tier == .thumbnail
@@ -302,8 +318,62 @@ final class TerminalNodeView: NSView {
     }
   }
 
+  private func bindDiscoveredAgentSession() {
+    sessionBindTask?.cancel()
+    guard let node = appliedNode, let tool = node.agentTool else { return }
+    let directory = workingDirectory?(node.id)
+    let bound = boundSessionIDs?() ?? []
+    let startedAt = Date()
+    sessionBindTask = Task { @MainActor [weak self] in
+      let locator = AgentSessionLocator()
+      for _ in 0..<24 {
+        if Task.isCancelled { return }
+        let found: UUID?
+        switch tool {
+        case .grok:
+          found =
+            locator.runningGrokSessionID(workingDirectory: directory, excluding: bound)
+            ?? locator.newestGrokSessionID(
+              workingDirectory: directory,
+              excluding: bound,
+              createdAfter: startedAt.addingTimeInterval(-2)
+            )
+        case .codex:
+          found = locator.latestAdoptableCodexSessionID(
+            workingDirectory: directory,
+            excluding: bound
+          )
+        case .claude:
+          found = nil
+        }
+        if let found {
+          self?.onSessionBound?(
+            AgentTileConfiguration(tool: tool, sessionID: found).contentValue
+          )
+          return
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+    }
+  }
+
+  private func refreshLaunchPlan() {
+    guard let node = appliedNode else { return }
+    let plan = AgentLaunch.plan(
+      node: node,
+      workingDirectory: workingDirectory?(node.id),
+      boundSessionIDs: boundSessionIDs?() ?? []
+    )
+    startupCommand = plan?.command
+    launchSubject = plan?.tool.command ?? node.agentTool?.command
+    isResumingSession = plan?.isResuming ?? false
+    if let plan, plan.content != node.content {
+      onSessionBound?(plan.content)
+    }
+  }
+
   private func updateStatusText() {
-    let subject = startupCommand ?? "shell"
+    let subject = launchSubject ?? "shell"
     let message: String
     let action: String
     if let lastExitCode {
@@ -315,6 +385,9 @@ final class TerminalNodeView: NSView {
     } else if startupCommand == nil {
       message = "Start a shell."
       action = "Start shell"
+    } else if isResumingSession {
+      message = "Resume \(subject)."
+      action = "Resume"
     } else {
       message = "Start \(subject)."
       action = "Start"
@@ -331,6 +404,7 @@ final class TerminalNodeView: NSView {
   /// Starts a shell on a tile that has none — after `exit`, or on a tile that
   /// was never opened.
   func startFreshSession() {
+    refreshLaunchPlan()
     shellDidExit = false
     lastExitCode = nil
     wantsTerminal = true
@@ -455,6 +529,11 @@ final class TerminalNodeView: NSView {
 
     let terminal: LocalProcessTerminalView
     if mayStartSession {
+      refreshLaunchPlan()
+      let needsBinding =
+        appliedNode?.agentConfiguration?.sessionID == nil
+        && (appliedNode?.agentTool == .grok || appliedNode?.agentTool == .codex)
+        && !sessions.isRunning(nodeID)
       // Start at the size it will be shown at, so the emulator picks its rows
       // and columns once instead of reflowing right after launch.
       terminal = sessions.session(
@@ -464,6 +543,9 @@ final class TerminalNodeView: NSView {
         startupCommand: startupCommand,
         startingIfNeeded: self
       )
+      if needsBinding {
+        bindDiscoveredAgentSession()
+      }
     } else {
       guard let existing = sessions.session(for: nodeID) else { return }
       existing.processDelegate = self

@@ -472,6 +472,10 @@ public final class InfiniteCanvasNSView: NSView {
         room: self.filesSessions.defaultDirectory
       )
     }
+    factory.boundAgentSessionIDs = { [weak self] in
+      guard let self else { return [] }
+      return Set(self.snapshot.nodes.compactMap(\.agentConfiguration?.sessionID))
+    }
     factory.gitPlacementContext = { [weak self] id in
       guard let self,
         let node = self.snapshot.nodes.first(where: { $0.id == id })

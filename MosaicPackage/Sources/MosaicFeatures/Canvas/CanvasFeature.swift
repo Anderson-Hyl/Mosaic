@@ -771,6 +771,9 @@ public struct CanvasFeature {
         clone.frame = CanvasRect(origin: origin, size: source.frame.size)
         // A clone is a new tile: it does not inherit the camera chord.
         clone.shortcutDigit = nil
+        if clone.kind == .agent, let configuration = clone.agentConfiguration {
+          clone.content = configuration.forgettingSession().contentValue
+        }
         state.nodes.append(clone)
         state.selection = [cloneID]
         state.focusedNodeID = cloneID

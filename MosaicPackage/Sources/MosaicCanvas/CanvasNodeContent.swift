@@ -29,6 +29,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// Folder a terminal on this node should open in, derived from whichever
   /// workspace region contains it. Nil for a free tile.
   public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
+  /// Session ids stored on other agent tiles, used so Codex adoption
+  /// does not bind two tiles to the same conversation.
+  public var boundAgentSessionIDs: (() -> Set<UUID>)?
   /// The tile currently shown large. Threaded through like `selection`, so a
   /// content view can swap its maximize button for a restore one.
   public var maximizedNodeID: CanvasNodeID?
@@ -230,6 +233,12 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       )
       terminal.workingDirectory = { [weak self] id in
         self?.workingDirectoryForNode?(id)
+      }
+      terminal.boundSessionIDs = { [weak self] in
+        self?.boundAgentSessionIDs?() ?? []
+      }
+      terminal.onSessionBound = { [weak self] content in
+        self?.onFilesStateChange?(node.id, content)
       }
       terminal.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
