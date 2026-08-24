@@ -45,7 +45,7 @@ public final class CanvasChromeView: NSView {
   private var collapsedConstraints: [NSLayoutConstraint] = []
 
   private let contentWidth: CGFloat = 248
-  private let collapsedHeight: CGFloat = 26
+  private let collapsedHeight: CGFloat = MosaicTheme.standard.controlHeight
   private let expansionDuration: TimeInterval = 0.12
 
   public private(set) var isExpanded = false

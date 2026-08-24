@@ -39,7 +39,7 @@ struct CanvasChromeViewTests {
     let chrome = makeChrome(expanded: false)
     #expect(chrome.zoomPercentTextForTesting == "112%")
     #expect(!chrome.isExpanded)
-    #expect(chrome.fittingSize.height == 26)
+    #expect(chrome.fittingSize.height == MosaicTheme.standard.controlHeight)
     #expect(chrome.fittingSize.width < 120)
   }
 
@@ -91,6 +91,13 @@ struct CanvasChromeViewTests {
     #expect(
       view.jumpPaletteButton.frame.midX < view.bounds.midX,
       "jump sits with the canvas controls, not the trailing room cluster"
+    )
+    #expect(
+      abs(view.jumpPaletteButton.frame.midY - view.chromeView.frame.midY) < 1,
+      "jump shares the chrome row's vertical center, not its top edge"
+    )
+    #expect(
+      abs(view.jumpPaletteButton.frame.height - view.chromeView.frame.height) < 1
     )
   }
 

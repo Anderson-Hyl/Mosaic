@@ -248,7 +248,7 @@ public final class CanvasWorkspaceNSView: NSView {
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       jumpPaletteButton.leadingAnchor.constraint(equalTo: chromeView.trailingAnchor, constant: 8),
-      jumpPaletteButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+      jumpPaletteButton.centerYAnchor.constraint(equalTo: sidebarButton.centerYAnchor),
 
       roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
