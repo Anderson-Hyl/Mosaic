@@ -65,10 +65,18 @@ struct SoundtrackPickerTests {
   }
 
   @Test
-  func pickerKeepsTheAppAccentAndBrandsOnlyTheHeader() throws {
+  func albumBackButtonShowsAChevron() {
     _ = NSApplication.shared
     let picker = makePicker(soundtrack: nil)
-    #expect(picker.theme.tint == MosaicBrand.tint)
+    #expect(picker.backButtonForTesting.systemImage == "chevron.left")
+    #expect(picker.backButtonForTesting.title == "Back")
+  }
+
+  @Test
+  func pickerUsesTheAppleMusicTint() throws {
+    _ = NSApplication.shared
+    let picker = makePicker(soundtrack: nil)
+    #expect(picker.theme.tint == MosaicBrand.appleMusicTint)
     #expect(picker.headerAccent == MosaicBrand.appleMusicTint)
     #expect(picker.headerUsesAccent)
     let icon = try #require(picker.headerIconTintForTesting)
@@ -105,7 +113,7 @@ struct SoundtrackPickerTests {
   }
 
   @Test
-  func heroPlayBadgeUsesTheBrandAndCoversStayNeutral() {
+  func heroNamesTheRecordInsteadOfNowPlaying() {
     _ = NSApplication.shared
     let song = RoomSoundtrack(
       id: "song.1",
@@ -114,25 +122,9 @@ struct SoundtrackPickerTests {
       url: URL(string: "https://music.apple.com/us/song/song.1")!
     )
     let picker = makePicker(soundtrack: song)
-    picker.applyPicksForTesting(albumPicks(count: 3))
-    picker.view.layoutSubtreeIfNeeded()
-
-    let hero = picker.heroPosterForTesting
-    hero.setHoveredForTesting(true)
-    let brand = MosaicPalette.color(MosaicBrand.appleMusicTint)
-    hero.withEffectiveAppearance {
-      let fill = hero.hoverPlayFillForTesting
-      #expect(fill != nil)
-      #expect(colorsClose(fill!, brand))
-    }
-
-    let cover = picker.coverCardsForTesting[0].posterForTesting
-    cover.setHoveredForTesting(true)
-    cover.withEffectiveAppearance {
-      let fill = cover.hoverPlayFillForTesting
-      #expect(fill != nil)
-      #expect(colorsClose(fill!, SoundtrackPosterView.neutralPlayFill))
-    }
+    #expect(picker.heroCaptionForTesting == "Soundtrack")
+    #expect(!containsLabel(picker.view, "Now playing"))
+    #expect(containsLabel(picker.view, "Click a cover to open."))
   }
 
   @Test
@@ -153,8 +145,29 @@ struct SoundtrackPickerTests {
   }
 
   @Test
+  func aTrackRowShowsPlayOnHover() {
+    let row = SoundtrackTrackRow(frame: NSRect(x: 0, y: 0, width: 400, height: 36))
+    row.apply(
+      track: SoundtrackTrack(
+        id: "s5",
+        title: "Montezuma",
+        artistName: "Fleet Foxes",
+        duration: 217,
+        trackNumber: 5
+      ),
+      theme: .standard
+    )
+    #expect(row.showsHoverPlayForTesting == false)
+    row.setHoveredForTesting(true)
+    #expect(row.showsHoverPlayForTesting)
+    row.setHoveredForTesting(false)
+    #expect(row.showsHoverPlayForTesting == false)
+  }
+
+  @Test
   func hoverPlaySitsOnTheBottomRightOfTheCover() {
     let poster = SoundtrackPosterView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+    poster.onPlay = {}
     poster.layoutSubtreeIfNeeded()
     #expect(poster.isHoverPlayVisibleForTesting == false)
 
@@ -164,10 +177,16 @@ struct SoundtrackPickerTests {
     #expect(badge.maxX > 90)
     #expect(badge.minY < 30)
     #expect(badge.width > 20)
-    #expect(poster.hoverPlayHasOutlineForTesting == false)
-    let center = poster.hoverPlayCentroidForTesting
-    #expect(abs(center.x - badge.width / 2) < 0.5)
-    #expect(abs(center.y - badge.height / 2) < 0.5)
+  }
+
+  @Test
+  func aCoverCardOwnsClicksOnTheArtwork() {
+    let card = SoundtrackCoverCard(frame: NSRect(x: 0, y: 0, width: 140, height: 180))
+    card.layoutSubtreeIfNeeded()
+    let onArt = NSPoint(x: 70, y: 160)
+    #expect(card.hitTest(onArt) === card)
+    let onTitle = NSPoint(x: 70, y: 10)
+    #expect(card.hitTest(onTitle) === card)
   }
 
   @Test
@@ -214,12 +233,52 @@ struct SoundtrackPickerTests {
   }
 
   @Test
-  func coverPosterHitTestUsesSuperviewCoordinates() {
-    let card = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 180))
-    let poster = SoundtrackPosterView(frame: NSRect(x: 0, y: 40, width: 140, height: 140))
-    card.addSubview(poster)
-    #expect(poster.hitTest(NSPoint(x: 70, y: 160)) === poster)
-    #expect(poster.hitTest(NSPoint(x: 70, y: 10)) == nil)
+  func pickingASecondCoverCancelsTheFirstResolve() async {
+    _ = NSApplication.shared
+    let first = SoundtrackPick(id: "song.1", kind: .song, title: "First", artistName: "A")
+    let second = SoundtrackPick(id: "song.2", kind: .song, title: "Second", artistName: "B")
+    let slow = RoomSoundtrack(
+      id: first.id,
+      title: first.title,
+      artistName: first.artistName,
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    let fast = RoomSoundtrack(
+      id: second.id,
+      title: second.title,
+      artistName: second.artistName,
+      url: URL(string: "https://music.apple.com/us/song/song.2")!
+    )
+    var bound: RoomSoundtrack?
+    var dismissed = 0
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { pick in
+        if pick.id == first.id {
+          try await Task.sleep(for: .milliseconds(120))
+          return slow
+        }
+        return fast
+      }
+    )
+    let picker = SoundtrackPickerViewController(
+      theme: .standard,
+      soundtrack: nil,
+      catalog: catalog,
+      onBind: { bound = $0 },
+      onDismiss: { dismissed += 1 }
+    )
+    _ = picker.view
+    picker.applyPicksForTesting([first, second])
+    picker.selectPickForTesting(0)
+    picker.selectPickForTesting(1)
+    await waitUntil { dismissed == 1 }
+    #expect(bound == fast)
+    #expect(dismissed == 1)
   }
 
   @Test
@@ -277,6 +336,95 @@ struct SoundtrackPickerTests {
     await waitUntil { picker.pickCountForTesting == 10 }
     #expect(picker.isLoadingIndicatorVisibleForTesting == false)
     #expect(picker.isShowingSkeletonsForTesting == false)
+  }
+
+  @Test
+  func selectingAnAlbumOpensTracksInsteadOfPlaying() async {
+    _ = NSApplication.shared
+    let album = SoundtrackPick(id: "album.1", kind: .album, title: "Helplessness Blues", artistName: "Fleet Foxes")
+    let tracks = [
+      SoundtrackTrack(id: "s1", title: "The Plains / Bitter Dancer", artistName: "Fleet Foxes", duration: 321, trackNumber: 1),
+      SoundtrackTrack(id: "s5", title: "Montezuma", artistName: "Fleet Foxes", duration: 217, trackNumber: 5),
+    ]
+    var bound: RoomSoundtrack?
+    var dismissed = 0
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { pick in
+        RoomSoundtrack(
+          kind: pick.kind,
+          id: pick.id,
+          title: pick.title,
+          artistName: pick.artistName,
+          url: URL(string: "https://music.apple.com/album/\(pick.id)")!
+        )
+      },
+      tracks: { _ in tracks }
+    )
+    let picker = SoundtrackPickerViewController(
+      theme: .standard,
+      soundtrack: nil,
+      catalog: catalog,
+      onBind: { bound = $0 },
+      onDismiss: { dismissed += 1 }
+    )
+    _ = picker.view
+    picker.applyPicksForTesting([album])
+    picker.selectPickForTesting(0)
+    await waitUntil { picker.isShowingRecordForTesting && picker.albumTrackCountForTesting == 2 }
+    #expect(picker.isShowingRecordForTesting)
+    #expect(dismissed == 0)
+    #expect(bound == nil)
+    #expect(picker.albumTrackCountForTesting == 2)
+
+    picker.playOpenedTrackForTesting(1)
+    await waitUntil { dismissed == 1 }
+    #expect(bound?.id == album.id)
+    #expect(bound?.startSongID == "s5")
+    #expect(bound?.startSongTitle == "Montezuma")
+    #expect(bound?.displayName == "Montezuma  ·  Fleet Foxes")
+  }
+
+  @Test
+  func hoverPlayStartsTheAlbumWithoutOpeningIt() async {
+    _ = NSApplication.shared
+    let album = SoundtrackPick(id: "album.1", kind: .album, title: "Helplessness Blues", artistName: "Fleet Foxes")
+    let soundtrack = RoomSoundtrack(
+      kind: .album,
+      id: album.id,
+      title: album.title,
+      artistName: album.artistName,
+      url: URL(string: "https://music.apple.com/album/album.1")!
+    )
+    var bound: RoomSoundtrack?
+    var dismissed = 0
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { _ in soundtrack },
+      tracks: { _ in [] }
+    )
+    let picker = SoundtrackPickerViewController(
+      theme: .standard,
+      soundtrack: nil,
+      catalog: catalog,
+      onBind: { bound = $0 },
+      onDismiss: { dismissed += 1 }
+    )
+    _ = picker.view
+    picker.applyPicksForTesting([album])
+    picker.playPickForTesting(0)
+    await waitUntil { dismissed == 1 }
+    #expect(picker.isShowingRecordForTesting == false)
+    #expect(bound == soundtrack)
+    #expect(bound?.startSongID == nil)
   }
 
   @Test

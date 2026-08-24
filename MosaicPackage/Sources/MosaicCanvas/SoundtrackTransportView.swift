@@ -101,11 +101,11 @@ public final class SoundtrackTransportView: NSView {
   public func apply(
     soundtrack: RoomSoundtrack?,
     artwork: NSImage?,
-    isPlaying: Bool,
+    phase: SoundtrackPlaybackPhase,
     theme: MosaicTheme
   ) {
     self.theme = theme
-    self.isPlaying = isPlaying
+    self.isPlaying = phase == .loading || phase == .playing
     if let soundtrack {
       titleText = soundtrack.displayName
       titleLabel.stringValue = titleText
@@ -114,11 +114,9 @@ public final class SoundtrackTransportView: NSView {
       titleToPlayConstraint?.isActive = true
       playTrailingConstraint?.isActive = true
       titleToTrailingConstraint?.isActive = false
-      playButton.setSystemImage(
-        isPlaying ? "pause.fill" : "play.fill",
-        accessibilityLabel: isPlaying ? "Pause Soundtrack" : "Play Soundtrack"
-      )
-      toolTip = soundtrack.displayName
+      let control = Self.playControl(for: phase)
+      playButton.setSystemImage(control.image, accessibilityLabel: control.label)
+      toolTip = control.tooltip ?? soundtrack.displayName
       setAccessibilityLabel("Soundtrack, \(soundtrack.displayName)")
     } else {
       titleText = "Soundtrack"
@@ -132,6 +130,21 @@ public final class SoundtrackTransportView: NSView {
       setAccessibilityLabel("Soundtrack")
     }
     refresh()
+  }
+
+  private static func playControl(for phase: SoundtrackPlaybackPhase) -> (
+    image: String,
+    label: String,
+    tooltip: String?
+  ) {
+    switch phase {
+    case .loading, .playing:
+      (image: "pause.fill", label: "Pause Soundtrack", tooltip: nil)
+    case .failed:
+      (image: "play.fill", label: "Retry Soundtrack", tooltip: "Couldn't play. Click to retry.")
+    case .idle, .paused, .ended:
+      (image: "play.fill", label: "Play Soundtrack", tooltip: nil)
+    }
   }
 
   public func apply(theme: MosaicTheme) {

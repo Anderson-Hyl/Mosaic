@@ -660,9 +660,9 @@ public final class MosaicAgentServer {
       name: "mosaic_set_soundtrack",
       description: """
         Bind an Apple Music catalog song, album, or playlist as Mosaic's \
-        soundtrack, or pass an empty catalog_id to clear it. Plays across \
-        every room. An album or playlist plays in order. Discover ids with \
-        mosaic_list_soundtracks.
+        soundtrack, or pass an empty catalog_id to clear it. Plays while \
+        you work. An album or playlist plays in order. Optional start_song_id \
+        drops the needle on that track. Discover ids with mosaic_list_soundtracks.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -672,6 +672,9 @@ public final class MosaicAgentServer {
           "kind": enumProperty(
             "What catalog_id names. Defaults to song.",
             values: RoomSoundtrack.Kind.allCases.map(\.rawValue)
+          ),
+          "start_song_id": stringProperty(
+            "Optional track id. Album and playlist only; plays from that song."
           ),
         ],
         required: ["catalog_id"]
@@ -692,9 +695,20 @@ public final class MosaicAgentServer {
             try parseCase(RoomSoundtrack.Kind.self, $0, field: "kind")
           } ?? .song
         do {
-          soundtrack = try await catalog.resolvePick(
+          var resolved = try await catalog.resolvePick(
             SoundtrackPick(id: catalogID, kind: kind, title: "", artistName: "")
           )
+          let startID =
+            arguments["start_song_id"]?.stringValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          if !startID.isEmpty, kind != .song {
+            let tracks = try? await catalog.tracks(
+              SoundtrackPick(id: catalogID, kind: kind, title: resolved.title, artistName: resolved.artistName)
+            )
+            let title = tracks?.first(where: { $0.id == startID })?.title ?? startID
+            resolved = resolved.startingAt(songID: startID, title: title)
+          }
+          soundtrack = resolved
         } catch {
           throw MCPToolFailure(
             "Could not resolve \(kind.rawValue) \(catalogID): \(error.localizedDescription)"
@@ -2310,13 +2324,20 @@ private func waitFor(
 // MARK: - JSON helpers
 
 private func soundtrackJSON(_ soundtrack: RoomSoundtrack) -> JSONValue {
-  .object([
+  var fields: [String: JSONValue] = [
     "id": .string(soundtrack.id),
     "kind": .string(soundtrack.kind.rawValue),
     "title": .string(soundtrack.title),
     "artist": .string(soundtrack.artistName),
     "url": .string(soundtrack.url.absoluteString),
-  ])
+  ]
+  if let startID = soundtrack.startSongID {
+    fields["start_song_id"] = .string(startID)
+  }
+  if let startTitle = soundtrack.startSongTitle {
+    fields["start_song_title"] = .string(startTitle)
+  }
+  return .object(fields)
 }
 
 private func soundtrackAuthorizationMessage(_ status: MusicCatalogStatus) -> String {

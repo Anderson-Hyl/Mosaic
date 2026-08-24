@@ -21,6 +21,8 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
   public var artistName: String
   public var url: URL
   public var artworkURL: URL?
+  public var startSongID: String?
+  public var startSongTitle: String?
 
   public init(
     kind: Kind = .song,
@@ -28,7 +30,9 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     title: String,
     artistName: String,
     url: URL,
-    artworkURL: URL? = nil
+    artworkURL: URL? = nil,
+    startSongID: String? = nil,
+    startSongTitle: String? = nil
   ) {
     self.kind = kind
     self.id = id
@@ -36,12 +40,31 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     self.artistName = artistName
     self.url = url
     self.artworkURL = artworkURL
+    self.startSongID = Self.nonEmpty(startSongID)
+    self.startSongTitle = Self.nonEmpty(startSongTitle)
   }
 
   public var displayName: String {
+    let start = startSongTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let artist = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !start.isEmpty {
+      if artist.isEmpty { return "\(start)  ·  \(title)" }
+      return "\(start)  ·  \(artist)"
+    }
     if artist.isEmpty { return title }
     return "\(title)  ·  \(artist)"
+  }
+
+  public func startingAt(songID: String, title: String) -> RoomSoundtrack {
+    var next = self
+    next.startSongID = Self.nonEmpty(songID)
+    next.startSongTitle = Self.nonEmpty(title)
+    return next
+  }
+
+  private static func nonEmpty(_ raw: String?) -> String? {
+    let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? nil : trimmed
   }
 
   public var kindLabel: String { kind.label }

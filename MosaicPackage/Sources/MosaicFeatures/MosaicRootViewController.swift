@@ -56,6 +56,8 @@ public final class MosaicRootViewController: NSViewController {
   private let noiseSessions = NoiseSessionStore()
   private let musicSession = RoomMusicSession(player: MusicAppPlayback())
   private let posterLoader = SoundtrackPosterLoader()
+  private var transportArtwork: NSImage?
+  private var transportArtworkID: String?
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -2108,13 +2110,23 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
+    if soundtrack?.id != transportArtworkID {
+      transportArtworkID = soundtrack?.id
+      transportArtwork = nil
+    }
+    canvasController?.applySoundtrackTransport(
+      soundtrack: soundtrack,
+      artwork: transportArtwork,
+      phase: musicSession.phase
+    )
     posterLoader.applyThumb(soundtrack) { [weak self] image in
       guard let self else { return }
       guard self.store.soundtrack == soundtrack else { return }
+      self.transportArtwork = image
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,
-        isPlaying: self.musicSession.isPlaying
+        phase: self.musicSession.phase
       )
     }
   }

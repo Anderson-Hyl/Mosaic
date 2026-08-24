@@ -131,6 +131,34 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
   }
 }
 
+public struct SoundtrackTrack: Equatable, Sendable, Identifiable {
+  public var id: String
+  public var title: String
+  public var artistName: String
+  public var duration: TimeInterval?
+  public var trackNumber: Int
+
+  public init(
+    id: String,
+    title: String,
+    artistName: String,
+    duration: TimeInterval? = nil,
+    trackNumber: Int
+  ) {
+    self.id = id
+    self.title = title
+    self.artistName = artistName
+    self.duration = duration
+    self.trackNumber = trackNumber
+  }
+
+  public var durationText: String {
+    guard let duration, duration.isFinite, duration >= 0 else { return "" }
+    let total = Int(duration.rounded())
+    return String(format: "%d:%02d", total / 60, total % 60)
+  }
+}
+
 public struct SoundtrackBrowsePage: Equatable, Sendable {
   public var items: [SoundtrackPick]
   public var next: String?
@@ -233,6 +261,7 @@ public struct MusicCatalogClient: Sendable {
   public var recentlyAdded: @Sendable () async throws -> [SoundtrackPick]
   public var browse: @Sendable (SoundtrackBrowse, String?) async throws -> SoundtrackBrowsePage
   public var resolvePick: @Sendable (SoundtrackPick) async throws -> RoomSoundtrack
+  public var tracks: @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack]
 
   public static let browsePageSize = 10
 
@@ -242,7 +271,8 @@ public struct MusicCatalogClient: Sendable {
     resolve: @escaping @Sendable (CatalogSongHit) async throws -> CatalogSongHit,
     recentlyAdded: @escaping @Sendable () async throws -> [SoundtrackPick],
     browse: @escaping @Sendable (SoundtrackBrowse, String?) async throws -> SoundtrackBrowsePage,
-    resolvePick: @escaping @Sendable (SoundtrackPick) async throws -> RoomSoundtrack
+    resolvePick: @escaping @Sendable (SoundtrackPick) async throws -> RoomSoundtrack,
+    tracks: @escaping @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack] = { _ in [] }
   ) {
     self.requestAuthorization = requestAuthorization
     self.search = search
@@ -250,6 +280,7 @@ public struct MusicCatalogClient: Sendable {
     self.recentlyAdded = recentlyAdded
     self.browse = browse
     self.resolvePick = resolvePick
+    self.tracks = tracks
   }
 
   public static let unavailable = MusicCatalogClient(
@@ -313,6 +344,9 @@ public struct MusicCatalogClient: Sendable {
       },
       resolvePick: { pick in
         try await Self.resolvePick(pick)
+      },
+      tracks: { pick in
+        try await Self.loadTracks(pick)
       }
     )
   }
@@ -647,6 +681,83 @@ public struct MusicCatalogClient: Sendable {
       return soundtrack
     }
     throw MusicCatalogClientError.noPlayableItem
+  }
+
+  private static func loadTracks(_ pick: SoundtrackPick) async throws -> [SoundtrackTrack] {
+    switch pick.kind {
+    case .song:
+      return []
+    case .album:
+      return try await songs(fromAlbum: pick.id)
+    case .playlist:
+      return try await songs(fromPlaylist: pick.id)
+    }
+  }
+
+  private static func songs(fromAlbum id: String) async throws -> [SoundtrackTrack] {
+    var library = MusicLibraryRequest<Album>()
+    library.filter(matching: \.id, equalTo: MusicItemID(id))
+    library.limit = 1
+    if let album = try await library.response().items.first {
+      let tracks = try await tracks(from: album)
+      if !tracks.isEmpty { return tracks }
+    }
+
+    var catalog = MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(id))
+    catalog.limit = 1
+    if let album = try await catalog.response().items.first {
+      let tracks = try await tracks(from: album)
+      if !tracks.isEmpty { return tracks }
+    }
+    return []
+  }
+
+  private static func songs(fromPlaylist id: String) async throws -> [SoundtrackTrack] {
+    var library = MusicLibraryRequest<Playlist>()
+    library.filter(matching: \.id, equalTo: MusicItemID(id))
+    library.limit = 1
+    if let playlist = try await library.response().items.first {
+      let tracks = try await tracks(from: playlist)
+      if !tracks.isEmpty { return tracks }
+    }
+
+    var catalog = MusicCatalogResourceRequest<Playlist>(matching: \.id, equalTo: MusicItemID(id))
+    catalog.limit = 1
+    if let playlist = try await catalog.response().items.first {
+      let tracks = try await tracks(from: playlist)
+      if !tracks.isEmpty { return tracks }
+    }
+    return []
+  }
+
+  private static func tracks(from album: Album) async throws -> [SoundtrackTrack] {
+    let detailed = try await album.with([.tracks])
+    return numberedTracks(songs(from: detailed.tracks))
+  }
+
+  private static func tracks(from playlist: Playlist) async throws -> [SoundtrackTrack] {
+    let detailed = try await playlist.with([.tracks])
+    return numberedTracks(songs(from: detailed.tracks))
+  }
+
+  private static func songs(from tracks: MusicItemCollection<Track>?) -> [Song] {
+    guard let tracks else { return [] }
+    return tracks.compactMap { track in
+      if case .song(let song) = track { return song }
+      return nil
+    }
+  }
+
+  private static func numberedTracks(_ songs: [Song]) -> [SoundtrackTrack] {
+    songs.enumerated().map { index, song in
+      SoundtrackTrack(
+        id: song.id.rawValue,
+        title: song.title,
+        artistName: song.artistName,
+        duration: song.duration,
+        trackNumber: song.trackNumber ?? index + 1
+      )
+    }
   }
 
   private static func albumSoundtrack(_ album: Album) async throws -> RoomSoundtrack? {

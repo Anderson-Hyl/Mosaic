@@ -463,7 +463,7 @@ struct UIDriverTests {
   @Test func clickingTheSoundtrackPillOpensThePicker() throws {
     let (window, workspace) = makeHost()
     defer { tearDownHost(window) }
-    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, phase: .idle)
     workspace.layoutSubtreeIfNeeded()
     var opened = false
     workspace.onSoundtrackPicker = { opened = true }

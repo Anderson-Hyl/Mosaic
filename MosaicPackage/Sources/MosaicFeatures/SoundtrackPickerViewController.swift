@@ -8,7 +8,7 @@ import os
 public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let heroCluster = NSView(frame: .zero)
   private let heroArtwork = SoundtrackPosterView(frame: .zero)
-  private let nowPlayingLabel = NSTextField(labelWithString: "Now playing")
+  private let nowPlayingLabel = NSTextField(labelWithString: "Soundtrack")
   private let titleLabel = NSTextField(labelWithString: "")
   private let detailLabel = NSTextField(labelWithString: "")
   private let clearButton = MosaicButton(title: "Clear", style: .secondary)
@@ -18,6 +18,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let statusLabel = NSTextField(wrappingLabelWithString: "")
   private let scrollView = NSScrollView()
   private let grid = SoundtrackCoverGridView(frame: .zero)
+  private let albumPage = SoundtrackAlbumPageView(frame: .zero)
+  private let backButton = MosaicButton(title: "Back", systemImage: "chevron.left", style: .plain)
 
   private var bound: RoomSoundtrack?
   private var selectedPickID: String?
@@ -30,6 +32,15 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private var isLoadingPage = false
   private var showsLoading = false
   private var searchTask: Task<Void, Never>?
+  private var resolveGeneration = 0
+  private var tracksGeneration = 0
+  private var openedRecord: SoundtrackPick?
+  private var scrollBelowHero: NSLayoutConstraint?
+  private var scrollAtTop: NSLayoutConstraint?
+  private var scrollBelowBack: NSLayoutConstraint?
+  private var backBelowHero: NSLayoutConstraint?
+  private var backAtTop: NSLayoutConstraint?
+  private var albumWidthConstraint: NSLayoutConstraint?
   private var artworkTask: Task<Void, Never>?
   private var artworkByURL: [URL: NSImage] = [:]
   private var artworkLoads: [URL: Task<Void, Never>] = [:]
@@ -61,11 +72,11 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     self.onDismiss = onDismiss
     super.init(
       title: "Soundtrack",
-      subtitle: "Plays across every room.",
+      subtitle: "Plays while you work.",
       systemImage: "music.note",
       width: 520,
       allowsMaximize: true,
-      theme: theme
+      theme: theme.replacingTint(MosaicBrand.appleMusicTint)
     )
     headerUsesAccent = true
     headerAccent = MosaicBrand.appleMusicTint
@@ -80,12 +91,13 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   public override func viewDidLoad() {
     super.viewDidLoad()
     buildContent()
-    setFooterNote("Click a cover to play.")
+    setFooterNote(Self.browseFooter(for: .albums))
     setDismissAction(
       .init(title: "Done", style: .primary) { [weak self] in
         self?.onDismiss()
       }
     )
+    searchField.onChange = { [weak self] term in self?.search(term) }
     searchField.onCommit = { [weak self] term in self?.search(term) }
     clearButton.onActivate = { [weak self] in self?.clearSoundtrack() }
     refreshHero()
@@ -93,26 +105,16 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     Task { await self.refreshAuthorization() }
   }
 
-  public override func viewDidAppear() {
-    super.viewDidAppear()
-    searchField.focus()
-  }
-
   private func buildContent() {
     heroCluster.wantsLayer = true
     heroCluster.translatesAutoresizingMaskIntoConstraints = false
 
+    nowPlayingLabel.stringValue = "Soundtrack"
     nowPlayingLabel.font = theme.fontCaption
     nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
 
     heroArtwork.cornerRadius = theme.cornerRadiusNested
-    heroArtwork.playBadgeFill = MosaicPalette.color(MosaicBrand.appleMusicTint)
     heroArtwork.translatesAutoresizingMaskIntoConstraints = false
-    heroArtwork.onPlay = { [weak self] in
-      guard let self, let bound else { return }
-      SoundtrackDebugLog.notice("hero replay \(bound.displayName)")
-      self.onBind(bound)
-    }
 
     titleLabel.font = theme.fontHeadline
     titleLabel.lineBreakMode = .byTruncatingTail
@@ -158,8 +160,21 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
     grid.theme = theme
     grid.onSelect = { [weak self] index in self?.selectPick(at: index) }
-    grid.onPlay = { [weak self] index in self?.selectPick(at: index) }
+    grid.onPlay = { [weak self] index in self?.playPick(at: index) }
     grid.onReveal = { [weak self] index in self?.loadMoreIfNeeded(revealing: index) }
+
+    backButton.theme = theme
+    backButton.isHidden = true
+    backButton.translatesAutoresizingMaskIntoConstraints = false
+    backButton.onActivate = { [weak self] in self?.closeRecord() }
+
+    albumPage.onPlayContainer = { [weak self] in
+      guard let pick = self?.openedRecord else { return }
+      self?.resolveAndPlay(pick)
+    }
+    albumPage.onSelectTrack = { [weak self] index in
+      self?.playOpenedTrack(at: index)
+    }
 
     scrollView.documentView = grid
     scrollView.hasVerticalScroller = true
@@ -181,6 +196,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     contentView.addSubview(heroCluster)
     contentView.addSubview(browseControl)
     contentView.addSubview(searchField)
+    contentView.addSubview(backButton)
     contentView.addSubview(scrollView)
     contentView.addSubview(statusPill)
     statusPill.addSubview(statusLabel)
@@ -194,6 +210,20 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       equalTo: searchField.bottomAnchor,
       constant: 10
     )
+    scrollBelowHero = scrollView.topAnchor.constraint(
+      equalTo: heroCluster.bottomAnchor,
+      constant: 16
+    )
+    scrollAtTop = scrollView.topAnchor.constraint(equalTo: contentView.topAnchor)
+    scrollBelowBack = scrollView.topAnchor.constraint(
+      equalTo: backButton.bottomAnchor,
+      constant: 8
+    )
+    backBelowHero = backButton.topAnchor.constraint(
+      equalTo: heroCluster.bottomAnchor,
+      constant: 16
+    )
+    backAtTop = backButton.topAnchor.constraint(equalTo: contentView.topAnchor)
     setStatus("")
 
     compactToolbarConstraints = [
@@ -280,6 +310,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
       browseControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
 
+      backButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+
       scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
@@ -295,6 +327,9 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       statusLabel.topAnchor.constraint(equalTo: statusPill.topAnchor, constant: 5),
       statusLabel.bottomAnchor.constraint(equalTo: statusPill.bottomAnchor, constant: -5),
     ])
+    albumWidthConstraint = albumPage.widthAnchor.constraint(
+      equalTo: scrollView.contentView.widthAnchor
+    )
     applyToolbarLayout()
     applyHeroLayout()
     applySheetColors()
@@ -313,7 +348,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     applyToolbarLayout()
     applyHeroLayout()
     refreshHero()
-    if showsLoading, picks.isEmpty {
+    applyRecordLayout()
+    if showsLoading, picks.isEmpty, openedRecord == nil {
       showLoadingSkeletons()
     }
   }
@@ -344,6 +380,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     searchField.theme = theme
     browseControl.theme = theme
     clearButton.theme = theme
+    backButton.theme = theme
     grid.theme = theme
     heroCluster.withEffectiveAppearance {
       heroCluster.layer?.backgroundColor = theme.colors.controlTrack.cgColor
@@ -372,21 +409,30 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     clearButton.isHidden = !playing
     browseBelowHero?.isActive = false
     browseAtTop?.isActive = false
-    if playing {
-      browseBelowHero?.isActive = true
-    } else {
-      browseAtTop?.isActive = true
+    if openedRecord == nil {
+      if playing {
+        browseBelowHero?.isActive = true
+      } else {
+        browseAtTop?.isActive = true
+      }
     }
     if let bound {
       titleLabel.textColor = theme.colors.text
       let artist = bound.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-      let meta = artist.isEmpty ? bound.kindLabel : "\(bound.kindLabel)  ·  \(artist)"
+      let start = bound.startSongTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let headline = start.isEmpty ? bound.title : start
+      let meta: String
+      if !start.isEmpty {
+        meta = artist.isEmpty ? bound.title : "\(bound.title)  ·  \(artist)"
+      } else {
+        meta = artist.isEmpty ? bound.kindLabel : "\(bound.kindLabel)  ·  \(artist)"
+      }
       if isMaximized {
-        titleLabel.stringValue = "\(bound.title)  ·  \(meta)"
+        titleLabel.stringValue = "\(headline)  ·  \(meta)"
         detailLabel.stringValue = ""
         detailLabel.isHidden = true
       } else {
-        titleLabel.stringValue = bound.title
+        titleLabel.stringValue = headline
         detailLabel.stringValue = meta
         detailLabel.textColor = theme.colors.grayText
         detailLabel.isHidden = false
@@ -501,17 +547,17 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   }
 
   private func search(_ raw: String) {
+    if openedRecord != nil { closeRecord() }
     let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     searchTask?.cancel()
     guard !term.isEmpty else {
       showCachedOrLoad(browseSection)
       return
     }
-    picks = []
-    reloadBrowsePresentation()
-    setStatus("")
-    setLoading(true)
     searchTask = Task {
+      try? await Task.sleep(for: .milliseconds(220))
+      guard !Task.isCancelled, isSearching else { return }
+      setStatus("")
       do {
         let results = try await self.searchPicks(term)
         guard !Task.isCancelled, isSearching else { return }
@@ -520,7 +566,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
         reloadBrowsePresentation()
         setLoading(false)
         if picks.isEmpty {
-          setStatus("Nothing for “\(term)” in \(self.browseSection.title).")
+          setStatus(Self.emptySearchStatus(term: term, section: self.browseSection))
         } else {
           setStatus("")
         }
@@ -534,11 +580,19 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     }
   }
 
+  private static func emptySearchStatus(term: String, section: SoundtrackBrowse) -> String {
+    let others = SoundtrackBrowse.allCases.filter { $0 != section }.map(\.title)
+    let hint = others.joined(separator: " or ")
+    return "Nothing for “\(term)” in \(section.title). Try \(hint)."
+  }
+
   private func selectBrowse(_ tag: Int) {
     let sections = SoundtrackBrowse.allCases
     guard sections.indices.contains(tag), sections[tag] != browseSection else { return }
+    if openedRecord != nil { closeRecord() }
     browseSection = sections[tag]
     searchField.text = ""
+    setFooterNote(Self.browseFooter(for: browseSection))
     showCachedOrLoad(browseSection)
   }
 
@@ -670,28 +724,137 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     guard picks.indices.contains(index) else { return }
     selectedPickID = picks[index].id
     grid.selectedID = selectedPickID
+    let pick = picks[index]
     SoundtrackDebugLog.notice(
-      "row play row=\(index) title=\(picks[index].displayName)"
+      "row select row=\(index) kind=\(pick.kind.rawValue) title=\(pick.displayName)"
     )
+    if pick.kind == .song {
+      resolveAndPlay(pick)
+    } else {
+      openRecord(pick)
+    }
+  }
+
+  private func playPick(at index: Int) {
+    guard picks.indices.contains(index) else { return }
+    selectedPickID = picks[index].id
+    grid.selectedID = selectedPickID
     resolveAndPlay(picks[index])
   }
 
-  private func resolveAndPlay(_ pick: SoundtrackPick) {
+  private static func browseFooter(for section: SoundtrackBrowse) -> String {
+    switch section {
+    case .songs: "Click a song to play."
+    case .albums, .mix: "Click a cover to open. Hover play to start."
+    }
+  }
+
+  private func applyRecordLayout() {
+    let showing = openedRecord != nil
+    browseControl.isHidden = showing
+    searchField.isHidden = showing
+    backButton.isHidden = !showing
+    scrollBelowHero?.isActive = false
+    scrollAtTop?.isActive = false
+    scrollBelowBack?.isActive = false
+    if showing {
+      NSLayoutConstraint.deactivate(compactToolbarConstraints)
+      NSLayoutConstraint.deactivate(maximizedToolbarConstraints)
+      browseAtTop?.isActive = false
+      browseBelowHero?.isActive = false
+      scrollBelowSearch?.isActive = false
+      backBelowHero?.isActive = bound != nil
+      backAtTop?.isActive = bound == nil
+      scrollBelowBack?.isActive = true
+    } else {
+      backBelowHero?.isActive = false
+      backAtTop?.isActive = false
+      scrollBelowSearch?.isActive = true
+      applyToolbarLayout()
+      if bound != nil {
+        browseBelowHero?.isActive = true
+      } else {
+        browseAtTop?.isActive = true
+      }
+    }
+  }
+
+  private func openRecord(_ pick: SoundtrackPick) {
+    openedRecord = pick
+    tracksGeneration += 1
+    let generation = tracksGeneration
+    applyRecordLayout()
+    scrollView.documentView = albumPage
+    albumWidthConstraint?.isActive = true
+    setFooterNote("Click a track to start there.")
+    setStatus("")
+    let image = pick.artworkURL.flatMap { artworkByURL[$0] }
+    albumPage.apply(pick: pick, tracks: [], artworkImage: image, theme: theme)
+    Task {
+      do {
+        let tracks = try await self.recordTracks(pick)
+        guard generation == self.tracksGeneration, self.openedRecord?.id == pick.id else {
+          return
+        }
+        let art = pick.artworkURL.flatMap { self.artworkByURL[$0] } ?? image
+        self.albumPage.apply(pick: pick, tracks: tracks, artworkImage: art, theme: self.theme)
+        if tracks.isEmpty {
+          self.setStatus("No tracks for this record.")
+        }
+      } catch {
+        guard generation == self.tracksGeneration else { return }
+        self.setStatus("Could not load tracks: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func closeRecord() {
+    openedRecord = nil
+    tracksGeneration += 1
+    albumWidthConstraint?.isActive = false
+    scrollView.documentView = grid
+    applyRecordLayout()
+    setFooterNote(Self.browseFooter(for: browseSection))
+    setStatus("")
+    presentBrowseStatus(browseSection)
+    reloadBrowsePresentation()
+  }
+
+  private func playOpenedTrack(at index: Int) {
+    guard let pick = openedRecord, albumPage.tracks.indices.contains(index) else { return }
+    resolveAndPlay(pick, startingAt: albumPage.tracks[index])
+  }
+
+  private func recordTracks(_ pick: SoundtrackPick) async throws -> [SoundtrackTrack] {
+    let catalog = catalog
+    return try await Task.detached { try await catalog.tracks(pick) }.value
+  }
+
+  private func resolveAndPlay(
+    _ pick: SoundtrackPick,
+    startingAt track: SoundtrackTrack? = nil
+  ) {
+    resolveGeneration += 1
+    let generation = resolveGeneration
     SoundtrackDebugLog.notice(
-      "resolve begin title=\(pick.displayName) id=\(pick.id)"
+      "resolve begin gen=\(generation) title=\(pick.displayName) id=\(pick.id)"
     )
     Task {
       do {
         let catalog = self.catalog
-        let soundtrack = try await Self.resolveRacingTimeout(catalog: catalog, pick: pick)
-        guard !Task.isCancelled else { return }
+        var soundtrack = try await Self.resolveRacingTimeout(catalog: catalog, pick: pick)
+        if let track {
+          soundtrack = soundtrack.startingAt(songID: track.id, title: track.title)
+        }
+        guard generation == self.resolveGeneration else { return }
         SoundtrackDebugLog.notice(
-          "resolved kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) url=\(soundtrack.url.absoluteString)"
+          "resolved kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) start=\(soundtrack.startSongID ?? "nil") url=\(soundtrack.url.absoluteString)"
         )
         applyBound(soundtrack)
         setStatus("")
         onDismiss()
       } catch {
+        guard generation == self.resolveGeneration else { return }
         SoundtrackDebugLog.error(
           "resolve failed title=\(pick.displayName) \(error.localizedDescription)"
         )
@@ -803,6 +966,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 extension SoundtrackPickerViewController {
   var isHeroVisibleForTesting: Bool { !heroCluster.isHidden }
   var heroTitleForTesting: String { titleLabel.stringValue }
+  var heroCaptionForTesting: String { nowPlayingLabel.stringValue }
   var heroPosterForTesting: SoundtrackPosterView { heroArtwork }
   var heroClusterFrameForTesting: NSRect { heroCluster.frame }
   var clearButtonFrameForTesting: NSRect { clearButton.frame }
@@ -834,5 +998,22 @@ extension SoundtrackPickerViewController {
 
   func selectPickForTesting(_ index: Int) {
     selectPick(at: index)
+  }
+
+  func playPickForTesting(_ index: Int) {
+    playPick(at: index)
+  }
+
+  var isShowingRecordForTesting: Bool { openedRecord != nil }
+  var albumTrackCountForTesting: Int { albumPage.tracks.count }
+  var albumPageForTesting: SoundtrackAlbumPageView { albumPage }
+  var backButtonForTesting: MosaicButton { backButton }
+
+  func closeRecordForTesting() {
+    closeRecord()
+  }
+
+  func playOpenedTrackForTesting(_ index: Int) {
+    playOpenedTrack(at: index)
   }
 }

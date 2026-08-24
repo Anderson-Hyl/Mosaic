@@ -11,7 +11,7 @@ struct SoundtrackTransportTests {
   func pillShowsTheBoundSongAndStaysVisibleWithoutOne() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()
-    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, phase: .idle)
     #expect(workspace.soundtrackTransport.isHidden == false)
     #expect(workspace.soundtrackTransport.titleText == "Soundtrack")
 
@@ -21,13 +21,13 @@ struct SoundtrackTransportTests {
       artistName: "Fleet Foxes",
       url: URL(string: "https://music.apple.com/us/song/song.1")!
     )
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
     workspace.layoutSubtreeIfNeeded()
     #expect(workspace.soundtrackTransport.isHidden == false)
     #expect(workspace.soundtrackTransport.titleText == song.displayName)
     #expect(workspace.soundtrackTransport.isPlaying)
 
-    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, phase: .idle)
     #expect(workspace.soundtrackTransport.isHidden == false)
     #expect(workspace.soundtrackTransport.titleText == "Soundtrack")
   }
@@ -47,7 +47,7 @@ struct SoundtrackTransportTests {
       artistName: "Fleet Foxes",
       url: URL(string: "https://music.apple.com/us/song/song.1")!
     )
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
     workspace.apply(
       snapshot: CanvasSceneSnapshot(
         nodes: [node],
@@ -81,7 +81,7 @@ struct SoundtrackTransportTests {
   func emptyPillUsesTheAppleMusicMarkAndBoundArtworkFillsIt() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()
-    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, isPlaying: false)
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, phase: .idle)
     #expect(workspace.soundtrackTransport.showsBoundArtworkMark == false)
 
     let song = RoomSoundtrack(
@@ -90,7 +90,7 @@ struct SoundtrackTransportTests {
       artistName: "Fleet Foxes",
       url: URL(string: "https://music.apple.com/us/song/song.1")!
     )
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
     #expect(workspace.soundtrackTransport.showsBoundArtworkMark == false)
 
     let artwork = NSImage(size: NSSize(width: 16, height: 16))
@@ -98,7 +98,7 @@ struct SoundtrackTransportTests {
     NSColor.red.setFill()
     NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
     artwork.unlockFocus()
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: artwork, isPlaying: true)
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: artwork, phase: .playing)
     #expect(workspace.soundtrackTransport.showsBoundArtworkMark)
   }
 
@@ -116,7 +116,7 @@ struct SoundtrackTransportTests {
     var picker = 0
     workspace.onSoundtrackToggle = { toggles += 1 }
     workspace.onSoundtrackPicker = { picker += 1 }
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, isPlaying: true)
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
     workspace.layoutSubtreeIfNeeded()
 
     workspace.soundtrackTransport.onTogglePlayback?()
@@ -126,6 +126,24 @@ struct SoundtrackTransportTests {
     workspace.soundtrackTransport.onOpenPicker?()
     #expect(picker == 1)
     #expect(toggles == 1)
+  }
+
+  @Test
+  func loadingShowsPauseAndFailedOffersRetry() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .loading)
+    #expect(workspace.soundtrackTransport.isPlaying)
+
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .failed)
+    #expect(workspace.soundtrackTransport.isPlaying == false)
+    #expect(workspace.soundtrackTransport.toolTip == "Couldn't play. Click to retry.")
   }
 
   private func makeWorkspace() -> CanvasWorkspaceNSView {

@@ -1,5 +1,4 @@
 import AppKit
-import MosaicCanvas
 import MosaicComponents
 
 @MainActor
@@ -19,13 +18,19 @@ final class SoundtrackPosterView: NSView {
   }
 
   private let artworkView = NSImageView(frame: .zero)
-  private let dimView = NSView(frame: .zero)
   private let playBadge = NSView(frame: .zero)
   private let playShape = CAShapeLayer()
   private var isHovered = false
   private var isPressed = false
   private var showsPlaceholder = true
   private var placeholderTint: NSColor?
+
+  static let neutralPlayFill = NSColor(
+    srgbRed: 71 / 255,
+    green: 71 / 255,
+    blue: 70 / 255,
+    alpha: 1
+  )
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -37,10 +42,6 @@ final class SoundtrackPosterView: NSView {
     artworkView.imageAlignment = .alignCenter
     artworkView.translatesAutoresizingMaskIntoConstraints = false
 
-    dimView.wantsLayer = true
-    dimView.translatesAutoresizingMaskIntoConstraints = false
-    dimView.isHidden = true
-
     playBadge.wantsLayer = true
     playBadge.layer?.masksToBounds = true
     playBadge.isHidden = true
@@ -48,18 +49,12 @@ final class SoundtrackPosterView: NSView {
     playBadge.layer?.addSublayer(playShape)
 
     addSubview(artworkView)
-    addSubview(dimView)
     addSubview(playBadge)
     NSLayoutConstraint.activate([
       artworkView.leadingAnchor.constraint(equalTo: leadingAnchor),
       artworkView.trailingAnchor.constraint(equalTo: trailingAnchor),
       artworkView.topAnchor.constraint(equalTo: topAnchor),
       artworkView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-      dimView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      dimView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      dimView.topAnchor.constraint(equalTo: topAnchor),
-      dimView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
 
     addTrackingArea(
@@ -70,10 +65,6 @@ final class SoundtrackPosterView: NSView {
         userInfo: nil
       )
     )
-
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
-    setAccessibilityLabel("Play soundtrack")
   }
 
   @available(*, unavailable)
@@ -146,7 +137,6 @@ final class SoundtrackPosterView: NSView {
       height: badge
     )
     playBadge.layer?.cornerRadius = badge / 2
-    playBadge.layer?.borderWidth = 0
     playShape.frame = playBadge.bounds
     playShape.path = Self.centeredPlayPath(in: playBadge.bounds)
     playShape.contentsScale = window?.backingScaleFactor ?? 2
@@ -170,26 +160,13 @@ final class SoundtrackPosterView: NSView {
     return path
   }
 
-  static let neutralPlayFill = NSColor(
-    srgbRed: 71 / 255,
-    green: 71 / 255,
-    blue: 70 / 255,
-    alpha: 1
-  )
-
   private func refreshOverlay() {
-    dimView.isHidden = true
-    playBadge.isHidden = !isHovered
+    playBadge.isHidden = onPlay == nil || !isHovered
     withEffectiveAppearance {
       playBadge.layer?.backgroundColor = playBadgeFill.cgColor
-      playBadge.layer?.borderWidth = 0
       playShape.fillColor = NSColor.white.cgColor
     }
     playBadge.alphaValue = isPressed ? 0.82 : 1
-  }
-
-  override func resetCursorRects() {
-    addCursorRect(bounds, cursor: .pointingHand)
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -212,16 +189,17 @@ final class SoundtrackPosterView: NSView {
     let wasPressed = isPressed
     isPressed = false
     refreshOverlay()
-    guard wasPressed else { return }
+    guard wasPressed, onPlay != nil else { return }
     let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
-      SoundtrackDebugLog.notice("cover mouseUp play")
+    if playBadge.frame.contains(local) {
       onPlay?()
     }
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    frame.contains(point) ? self : nil
+    guard onPlay != nil, isHovered else { return nil }
+    let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    return playBadge.frame.contains(local) ? self : nil
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -229,10 +207,6 @@ final class SoundtrackPosterView: NSView {
   var hoverPlayFrameForTesting: NSRect { playBadge.frame }
   var hoverPlayFillForTesting: NSColor? {
     playBadge.layer?.backgroundColor.map { NSColor(cgColor: $0) ?? playBadgeFill }
-  }
-  var hoverPlayHasOutlineForTesting: Bool { (playBadge.layer?.borderWidth ?? 0) > 0.01 }
-  var hoverPlayCentroidForTesting: CGPoint {
-    CGPoint(x: playBadge.bounds.midX, y: playBadge.bounds.midY)
   }
   var isHoverPlayVisibleForTesting: Bool { !playBadge.isHidden }
 
@@ -411,6 +385,16 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if isSkeleton { return nil }
+    guard frame.contains(point) else { return nil }
+    let inCard = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    if let playHit = artworkPoster.hitTest(inCard) {
+      return playHit
+    }
+    return self
+  }
 }
 
 @MainActor
@@ -462,7 +446,7 @@ final class SoundtrackCoverGridView: NSView {
       let card = cards[index]
       card.apply(pick: pick, theme: theme, selected: pick.id == selectedID)
       card.onSelect = { [weak self] in self?.onSelect?(index) }
-      card.onPlay = { [weak self] in self?.onPlay?(index) }
+      card.onPlay = pick.kind == .song ? nil : { [weak self] in self?.onPlay?(index) }
     }
     refreshContentHeight(forWidth: bounds.width)
     needsLayout = true
@@ -591,4 +575,281 @@ final class SoundtrackCoverGridView: NSView {
       card.setSelected(card.pickID == selectedID, accent: accent)
     }
   }
+}
+
+@MainActor
+final class SoundtrackAlbumPageView: NSView {
+  static let artSize: CGFloat = 80
+  static let headerHeight: CGFloat = 96
+  static let rowHeight: CGFloat = 36
+
+  var onPlayContainer: (() -> Void)?
+  var onSelectTrack: ((Int) -> Void)?
+
+  private let artwork = SoundtrackPosterView(frame: .zero)
+  private let titleField = NSTextField(labelWithString: "")
+  private let artistField = NSTextField(labelWithString: "")
+  private let playButton = MosaicButton(title: "Play", style: .primary)
+  private var rows: [SoundtrackTrackRow] = []
+  private var heightConstraint: NSLayoutConstraint?
+  private var theme = MosaicTheme.standard
+  private(set) var tracks: [SoundtrackTrack] = []
+
+  override var isFlipped: Bool { true }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    translatesAutoresizingMaskIntoConstraints = false
+    let height = heightAnchor.constraint(equalToConstant: 1)
+    height.priority = .required
+    heightConstraint = height
+    height.isActive = true
+
+    artwork.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
+    artwork.translatesAutoresizingMaskIntoConstraints = false
+
+    titleField.font = .systemFont(ofSize: 16, weight: .semibold)
+    titleField.lineBreakMode = .byTruncatingTail
+    titleField.translatesAutoresizingMaskIntoConstraints = false
+
+    artistField.font = .systemFont(ofSize: 12, weight: .regular)
+    artistField.lineBreakMode = .byTruncatingTail
+    artistField.translatesAutoresizingMaskIntoConstraints = false
+
+    playButton.translatesAutoresizingMaskIntoConstraints = false
+    playButton.onActivate = { [weak self] in self?.onPlayContainer?() }
+
+    addSubview(artwork)
+    addSubview(titleField)
+    addSubview(artistField)
+    addSubview(playButton)
+
+    NSLayoutConstraint.activate([
+      artwork.leadingAnchor.constraint(equalTo: leadingAnchor),
+      artwork.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+      artwork.widthAnchor.constraint(equalToConstant: Self.artSize),
+      artwork.heightAnchor.constraint(equalToConstant: Self.artSize),
+
+      titleField.leadingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: 12),
+      titleField.trailingAnchor.constraint(equalTo: trailingAnchor),
+      titleField.topAnchor.constraint(equalTo: artwork.topAnchor, constant: 8),
+
+      artistField.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+      artistField.trailingAnchor.constraint(equalTo: titleField.trailingAnchor),
+      artistField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 2),
+
+      playButton.leadingAnchor.constraint(equalTo: titleField.leadingAnchor),
+      playButton.bottomAnchor.constraint(equalTo: artwork.bottomAnchor),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(
+    pick: SoundtrackPick,
+    tracks: [SoundtrackTrack],
+    artworkImage: NSImage?,
+    theme: MosaicTheme
+  ) {
+    self.theme = theme
+    self.tracks = tracks
+    playButton.theme = theme
+    titleField.stringValue = pick.title
+    titleField.textColor = theme.colors.text
+    artistField.stringValue = pick.artistName
+    artistField.textColor = theme.colors.grayText
+    artistField.isHidden = pick.artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    artwork.setArtwork(artworkImage, placeholderTint: theme.colors.grayText)
+
+    while rows.count > tracks.count {
+      rows.removeLast().removeFromSuperview()
+    }
+    while rows.count < tracks.count {
+      let row = SoundtrackTrackRow(frame: .zero)
+      addSubview(row)
+      rows.append(row)
+    }
+    for (index, track) in tracks.enumerated() {
+      rows[index].apply(track: track, theme: theme)
+      rows[index].onSelect = { [weak self] in self?.onSelectTrack?(index) }
+    }
+    needsLayout = true
+    refreshHeight(forWidth: bounds.width)
+  }
+
+  func setArtwork(_ image: NSImage?) {
+    artwork.setArtwork(image)
+  }
+
+  override func layout() {
+    super.layout()
+    let width = bounds.width
+    guard width > 0 else { return }
+    refreshHeight(forWidth: width)
+    let startY = Self.headerHeight
+    for (index, row) in rows.enumerated() {
+      row.frame = NSRect(
+        x: 0,
+        y: startY + CGFloat(index) * Self.rowHeight,
+        width: width,
+        height: Self.rowHeight
+      )
+    }
+  }
+
+  private func refreshHeight(forWidth width: CGFloat) {
+    guard width > 0 else { return }
+    let height = Self.headerHeight + CGFloat(rows.count) * Self.rowHeight
+    if abs((heightConstraint?.constant ?? 0) - height) > 0.5 {
+      heightConstraint?.constant = max(height, 1)
+    }
+  }
+
+  var trackRowsForTesting: [SoundtrackTrackRow] { rows }
+  var playButtonForTesting: MosaicButton { playButton }
+}
+
+@MainActor
+final class SoundtrackTrackRow: NSView {
+  var onSelect: (() -> Void)?
+
+  private let numberField = NSTextField(labelWithString: "")
+  private let playIcon = NSImageView(frame: .zero)
+  private let titleField = NSTextField(labelWithString: "")
+  private let durationField = NSTextField(labelWithString: "")
+  private var isHovered = false
+  private var isPressed = false
+  private var theme = MosaicTheme.standard
+  private var trackNumber = 0
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    setAccessibilityRole(.button)
+
+    numberField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    numberField.alignment = .right
+    numberField.translatesAutoresizingMaskIntoConstraints = false
+
+    playIcon.imageScaling = .scaleProportionallyDown
+    playIcon.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+    playIcon.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+    playIcon.isHidden = true
+    playIcon.translatesAutoresizingMaskIntoConstraints = false
+
+    titleField.font = .systemFont(ofSize: 13, weight: .medium)
+    titleField.lineBreakMode = .byTruncatingTail
+    titleField.translatesAutoresizingMaskIntoConstraints = false
+
+    durationField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    durationField.alignment = .right
+    durationField.setContentHuggingPriority(.required, for: .horizontal)
+    durationField.translatesAutoresizingMaskIntoConstraints = false
+
+    addSubview(numberField)
+    addSubview(playIcon)
+    addSubview(titleField)
+    addSubview(durationField)
+    NSLayoutConstraint.activate([
+      numberField.leadingAnchor.constraint(equalTo: leadingAnchor),
+      numberField.centerYAnchor.constraint(equalTo: centerYAnchor),
+      numberField.widthAnchor.constraint(equalToConstant: 28),
+
+      playIcon.centerXAnchor.constraint(equalTo: numberField.centerXAnchor),
+      playIcon.centerYAnchor.constraint(equalTo: numberField.centerYAnchor),
+      playIcon.widthAnchor.constraint(equalToConstant: 12),
+      playIcon.heightAnchor.constraint(equalToConstant: 12),
+
+      titleField.leadingAnchor.constraint(equalTo: numberField.trailingAnchor, constant: 10),
+      titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+      durationField.leadingAnchor.constraint(equalTo: titleField.trailingAnchor, constant: 8),
+      durationField.trailingAnchor.constraint(equalTo: trailingAnchor),
+      durationField.centerYAnchor.constraint(equalTo: centerYAnchor),
+      durationField.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+    ])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(track: SoundtrackTrack, theme: MosaicTheme) {
+    self.theme = theme
+    trackNumber = track.trackNumber
+    numberField.stringValue = "\(track.trackNumber)"
+    titleField.stringValue = track.title
+    durationField.stringValue = track.durationText
+    setAccessibilityLabel(track.title)
+    refresh()
+  }
+
+  private func refresh() {
+    withEffectiveAppearance {
+      layer?.backgroundColor =
+        isHovered
+        ? theme.colors.controlTrack.cgColor
+        : nil
+      layer?.cornerRadius = theme.cornerRadiusNested
+    }
+    let secondary = theme.colors.grayText
+    numberField.stringValue = "\(trackNumber)"
+    numberField.textColor = secondary
+    numberField.isHidden = isHovered
+    playIcon.isHidden = !isHovered
+    playIcon.contentTintColor = theme.colors.text
+    durationField.textColor = secondary
+    titleField.textColor = theme.colors.text
+  }
+
+  var showsHoverPlayForTesting: Bool { !playIcon.isHidden }
+
+  func setHoveredForTesting(_ hovered: Bool) {
+    isHovered = hovered
+    refresh()
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refresh()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    isPressed = false
+    refresh()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    isPressed = true
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      onSelect?()
+    }
+  }
+
+  override func resetCursorRects() {
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

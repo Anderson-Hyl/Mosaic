@@ -237,12 +237,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public func applySoundtrackTransport(
     soundtrack: RoomSoundtrack?,
     artwork: NSImage?,
-    isPlaying: Bool
+    phase: SoundtrackPlaybackPhase
   ) {
     workspaceView?.applySoundtrackTransport(
       soundtrack: soundtrack,
       artwork: artwork,
-      isPlaying: isPlaying
+      phase: phase
     )
   }
 

@@ -57,4 +57,20 @@ struct RoomSoundtrackTests {
     #expect(soundtrack.kindLabel == "Album")
     #expect(RoomSoundtrack(raw: soundtrack.rawValue) == soundtrack)
   }
+
+  @Test
+  func startTrackJoinsTheDisplayNameAndRoundTrips() {
+    let album = RoomSoundtrack(
+      kind: .album,
+      id: "448545204",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/album/helplessness-blues/448545204")!
+    )
+    let started = album.startingAt(songID: "5", title: "Montezuma")
+    #expect(started.displayName == "Montezuma  ·  Fleet Foxes")
+    #expect(started.startSongID == "5")
+    #expect(RoomSoundtrack(raw: started.rawValue) == started)
+    #expect(RoomSoundtrack(raw: album.rawValue)?.startSongID == nil)
+  }
 }

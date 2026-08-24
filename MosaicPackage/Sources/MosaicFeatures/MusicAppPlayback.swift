@@ -20,12 +20,18 @@ enum MusicKitPlayableLookup {
 @MainActor
 public final class MusicAppPlayback: RoomMusicPlaying {
   private var playGeneration = 0
+  private var isWatchingPlayer = false
+
+  public var didFailLastPlay = false
+  public var onPlayerStateChange: (() -> Void)?
 
   public init() {}
 
   public func play(_ soundtrack: RoomSoundtrack) async {
     playGeneration += 1
     let generation = playGeneration
+    didFailLastPlay = false
+    ensureWatchingPlayer()
     SoundtrackDebugLog.notice(
       "musickit play begin gen=\(generation) kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) title=\(soundtrack.title)"
     )
@@ -37,6 +43,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     SoundtrackDebugLog.notice("musickit authorization=\(String(describing: authorization))")
     guard authorization == .authorized else {
       SoundtrackDebugLog.error("LOAD FAILED: MusicKit not authorized")
+      didFailLastPlay = true
+      onPlayerStateChange?()
       return
     }
 
@@ -70,9 +78,12 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       try? await Task.sleep(for: .milliseconds(400))
       guard isCurrent(generation) else { return }
       logPlaybackOutcome(player, expectedTitle: soundtrack.title)
+      onPlayerStateChange?()
     } catch {
       guard isCurrent(generation) else { return }
       SoundtrackDebugLog.error("PLAY FAILED: \(Self.describe(error))")
+      didFailLastPlay = true
+      onPlayerStateChange?()
     }
   }
 
@@ -93,6 +104,27 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     generation == playGeneration && !Task.isCancelled
   }
 
+  private func ensureWatchingPlayer() {
+    guard !isWatchingPlayer else { return }
+    isWatchingPlayer = true
+    Task { @MainActor [weak self] in
+      let player = ApplicationMusicPlayer.shared
+      var lastStatus = player.state.playbackStatus
+      var lastRate = player.state.playbackRate
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(400))
+        guard let self else { return }
+        let status = player.state.playbackStatus
+        let rate = player.state.playbackRate
+        if status != lastStatus || abs(rate - lastRate) > 0.01 {
+          lastStatus = status
+          lastRate = rate
+          self.onPlayerStateChange?()
+        }
+      }
+    }
+  }
+
   private func enqueue(
     _ soundtrack: RoomSoundtrack,
     on player: ApplicationMusicPlayer,
@@ -110,16 +142,52 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       let album = try await loadAlbum(id: soundtrack.id)
       guard isCurrent(generation) else { return }
       SoundtrackDebugLog.notice(
-        "musickit loaded album id=\(album.id.rawValue) title=\(album.title) playParams=\(album.playParameters != nil)"
+        "musickit loaded album id=\(album.id.rawValue) title=\(album.title) playParams=\(album.playParameters != nil) start=\(soundtrack.startSongID ?? "nil")"
       )
-      player.queue = ApplicationMusicPlayer.Queue(for: [album])
+      player.queue = try await queue(for: album, startingAt: soundtrack.startSongID)
     case .playlist:
       let playlist = try await loadPlaylist(id: soundtrack.id)
       guard isCurrent(generation) else { return }
       SoundtrackDebugLog.notice(
-        "musickit loaded playlist id=\(playlist.id.rawValue) title=\(playlist.name) playParams=\(playlist.playParameters != nil)"
+        "musickit loaded playlist id=\(playlist.id.rawValue) title=\(playlist.name) playParams=\(playlist.playParameters != nil) start=\(soundtrack.startSongID ?? "nil")"
       )
-      player.queue = ApplicationMusicPlayer.Queue(for: [playlist])
+      player.queue = try await queue(for: playlist, startingAt: soundtrack.startSongID)
+    }
+  }
+
+  private func queue(for album: Album, startingAt startID: String?) async throws
+    -> ApplicationMusicPlayer.Queue
+  {
+    guard let startID, !startID.isEmpty else {
+      return ApplicationMusicPlayer.Queue(for: [album])
+    }
+    let detailed = try await album.with([.tracks])
+    let songs = Self.songs(from: detailed.tracks)
+    if let index = songs.firstIndex(where: { $0.id.rawValue == startID }) {
+      return ApplicationMusicPlayer.Queue(for: Array(songs[index...]), startingAt: songs[index])
+    }
+    return ApplicationMusicPlayer.Queue(for: [album])
+  }
+
+  private func queue(for playlist: Playlist, startingAt startID: String?) async throws
+    -> ApplicationMusicPlayer.Queue
+  {
+    guard let startID, !startID.isEmpty else {
+      return ApplicationMusicPlayer.Queue(for: [playlist])
+    }
+    let detailed = try await playlist.with([.tracks])
+    let songs = Self.songs(from: detailed.tracks)
+    if let index = songs.firstIndex(where: { $0.id.rawValue == startID }) {
+      return ApplicationMusicPlayer.Queue(for: Array(songs[index...]), startingAt: songs[index])
+    }
+    return ApplicationMusicPlayer.Queue(for: [playlist])
+  }
+
+  private static func songs(from tracks: MusicItemCollection<Track>?) -> [Song] {
+    guard let tracks else { return [] }
+    return tracks.compactMap { track in
+      if case .song(let song) = track { return song }
+      return nil
     }
   }
 
@@ -243,11 +311,13 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     let time = player.playbackTime
     let rate = player.state.playbackRate
     if player.state.playbackStatus == .playing, rate > 0 {
+      didFailLastPlay = false
       SoundtrackDebugLog.notice(
         "PLAY OK title=\(entry) expected=\(expectedTitle) time=\(time) rate=\(rate)"
       )
       return
     }
+    didFailLastPlay = true
     SoundtrackDebugLog.error(
       "PLAY FAILED status=\(status) entry=\(entry) expected=\(expectedTitle) time=\(time) rate=\(rate)"
     )

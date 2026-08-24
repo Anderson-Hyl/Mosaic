@@ -71,6 +71,21 @@ struct MusicCatalogClientTests {
   }
 
   @Test
+  func trackDurationFormatsMinutesAndSeconds() {
+    let track = SoundtrackTrack(
+      id: "1",
+      title: "Montezuma",
+      artistName: "Fleet Foxes",
+      duration: 217,
+      trackNumber: 5
+    )
+    #expect(track.durationText == "3:37")
+    #expect(
+      SoundtrackTrack(id: "2", title: "A", artistName: "B", trackNumber: 1).durationText.isEmpty
+    )
+  }
+
+  @Test
   func soundtrackRequiresAMusicURL() {
     let missing = CatalogSongHit(id: "1", title: "A", artistName: "B")
     #expect(missing.soundtrack() == nil)

@@ -165,6 +165,65 @@ struct RoomMusicSessionTests {
     await Task.yield()
     #expect(player.played == [first, second])
   }
+
+  @Test
+  func toggleWhileLoadingPausesInsteadOfRestarting() async {
+    let player = SlowRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    let song = RoomSoundtrack.fixture()
+
+    session.observe(song)
+    for _ in 0..<40 {
+      if player.playStarts == 1 { break }
+      await Task.yield()
+    }
+    #expect(session.phase == .loading)
+    #expect(session.showsPauseControl)
+    #expect(player.playStarts == 1)
+
+    session.togglePlayback()
+    #expect(session.phase == .paused)
+    #expect(session.showsPauseControl == false)
+    #expect(session.isPlaying == false)
+
+    await Task.yield()
+    #expect(player.playStarts == 1)
+    #expect(session.phase == .paused)
+  }
+
+  @Test
+  func aStoppedPlayerMarksTheTrackEnded() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture())
+    await Task.yield()
+    #expect(session.phase == .playing)
+
+    player.isActuallyPlaying = false
+    player.onPlayerStateChange?()
+    #expect(session.phase == .ended)
+    #expect(session.showsPauseControl == false)
+
+    session.togglePlayback()
+    await Task.yield()
+    #expect(session.phase == .playing)
+  }
+
+  @Test
+  func aFailedPlayShowsRetry() async {
+    let player = RecordingRoomMusicPlayer()
+    player.shouldFail = true
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture())
+    await Task.yield()
+    #expect(session.phase == .failed)
+    #expect(session.showsPauseControl == false)
+
+    player.shouldFail = false
+    session.togglePlayback()
+    await Task.yield()
+    #expect(session.phase == .playing)
+  }
 }
 
 @MainActor
@@ -173,14 +232,46 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   private(set) var pauseCount = 0
 
   var isActuallyPlaying = false
+  var didFailLastPlay = false
+  var shouldFail = false
+  var onPlayerStateChange: (() -> Void)?
 
   func play(_ soundtrack: RoomSoundtrack) async {
     played.append(soundtrack)
+    if shouldFail {
+      didFailLastPlay = true
+      isActuallyPlaying = false
+      onPlayerStateChange?()
+      return
+    }
+    didFailLastPlay = false
     isActuallyPlaying = true
+    onPlayerStateChange?()
   }
 
   func pause() {
     pauseCount += 1
+    isActuallyPlaying = false
+  }
+}
+
+@MainActor
+private final class SlowRoomMusicPlayer: RoomMusicPlaying {
+  private(set) var playStarts = 0
+
+  var isActuallyPlaying = false
+  var didFailLastPlay = false
+  var onPlayerStateChange: (() -> Void)?
+
+  func play(_ soundtrack: RoomSoundtrack) async {
+    playStarts += 1
+    try? await Task.sleep(for: .seconds(30))
+    guard !Task.isCancelled else { return }
+    isActuallyPlaying = true
+    onPlayerStateChange?()
+  }
+
+  func pause() {
     isActuallyPlaying = false
   }
 }

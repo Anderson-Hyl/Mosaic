@@ -133,7 +133,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private var quickStartConstraints: [NSLayoutConstraint] = []
   private var transportSoundtrack: RoomSoundtrack?
   private var transportArtwork: NSImage?
-  private var transportIsPlaying = false
+  private var transportPhase: SoundtrackPlaybackPhase = .idle
   private var attentionCount = 0
   private var attentionTitles: [String] = []
   private var attentionToSoundtrack: NSLayoutConstraint?
@@ -531,11 +531,11 @@ public final class CanvasWorkspaceNSView: NSView {
   public func applySoundtrackTransport(
     soundtrack: RoomSoundtrack?,
     artwork: NSImage?,
-    isPlaying: Bool
+    phase: SoundtrackPlaybackPhase
   ) {
     transportSoundtrack = soundtrack
     transportArtwork = artwork
-    transportIsPlaying = isPlaying
+    transportPhase = phase
     renderSoundtrackTransport()
   }
 
@@ -580,7 +580,7 @@ public final class CanvasWorkspaceNSView: NSView {
     soundtrackTransport.apply(
       soundtrack: transportSoundtrack,
       artwork: transportArtwork,
-      isPlaying: transportIsPlaying,
+      phase: transportPhase,
       theme: theme
     )
   }
