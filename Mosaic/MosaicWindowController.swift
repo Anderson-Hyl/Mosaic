@@ -24,7 +24,11 @@ final class MosaicWindowController: NSWindowController {
     self.init(window: window)
   }
 
+  var rootController: MosaicRootViewController? {
+    contentViewController as? MosaicRootViewController
+  }
+
   func pauseRoomMusic() {
-    (contentViewController as? MosaicRootViewController)?.pauseRoomMusic()
+    rootController?.pauseRoomMusic()
   }
 }

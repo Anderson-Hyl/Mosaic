@@ -1,9 +1,12 @@
 import AppKit
 import MosaicControl
+import MosaicCore
+import TourKit
 
 @MainActor
 final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   private var windowController: MosaicWindowController?
+  private let whatsNew = TourKitWindowController()
   #if DEBUG
     private var control: ControlServer?
   #endif
@@ -13,8 +16,22 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     self.windowController = windowController
     windowController.showWindow(nil)
     NSApp.activate()
+    presentWhatsNewIfNeeded()
     #if DEBUG
       synthesizeRightClickIfRequested()
+      // The chord surfaces need a direct line to the root controller: they
+      // live on an NSEvent local monitor a synthesized key cannot reach.
+      ControlCommand.chordDriver = ControlCommand.ChordDriver(
+        overviewPeek: { [weak windowController] seconds in
+          windowController?.rootController?.driverOverviewPeek(seconds: seconds) ?? false
+        },
+        overviewToggle: { [weak windowController] in
+          windowController?.rootController?.driverOverviewToggle()
+        },
+        focusBounce: { [weak windowController] in
+          windowController?.rootController?.driverFocusBounce() ?? false
+        }
+      )
       let control = ControlServer()
       control.start()
       self.control = control
@@ -95,5 +112,26 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
 
   @objc func showAbout(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [:])
+  }
+
+  @objc func showWhatsNew(_ sender: Any?) {
+    presentWhatsNew(marking: WhatsNew.currentVersion)
+  }
+
+  private func presentWhatsNewIfNeeded() {
+    guard !WhatsNew.skipsAutomaticPresentation else { return }
+    let version = WhatsNew.currentVersion
+    guard WhatsNewRecord.shouldPresent(currentVersion: version) else { return }
+    presentWhatsNew(marking: version)
+  }
+
+  private func presentWhatsNew(marking version: String) {
+    whatsNew.present(
+      pages: WhatsNew.pages,
+      continueButtonTitle: "Continue",
+      finishButtonTitle: "Done",
+      onFinish: { WhatsNewRecord.markPresented(currentVersion: version) },
+      onClose: { WhatsNewRecord.markPresented(currentVersion: version) }
+    )
   }
 }

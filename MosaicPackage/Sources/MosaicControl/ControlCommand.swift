@@ -18,11 +18,15 @@ public enum ControlCommand {
     "app.activate",
     "canvas.info",
     "window.size",
+    "window.shot",
     "canvas.tiles",
     "tile.text",
     "wait.text",
     "camera.to",
     "camera.info",
+    "overview.peek",
+    "overview.toggle",
+    "focus.bounce",
     "click",
     "control.click",
     "sheet.info",
@@ -31,6 +35,7 @@ public enum ControlCommand {
     "tile.chrome",
     "tile.rain",
     "tile.row",
+    "tile.edit",
     "drag",
     "scroll",
     "menu.open",
@@ -43,6 +48,35 @@ public enum ControlCommand {
     "key",
     "wait",
   ]
+
+  /// The ⌥O / ⌥Tab chords live on an NSEvent local monitor, which
+  /// `window.sendEvent` never reaches — a synthesized key dies before the
+  /// monitor sees it. The app installs these handlers at startup so a script
+  /// can drive the same gates the chords use; a nil driver means this binary
+  /// cannot perform them, and the command says so instead of pretending.
+  public struct ChordDriver {
+    /// ⌥O hold-peek: enter the room overview, hold `seconds`, restore the
+    /// origin viewport. Returns false when the overview is unavailable.
+    public var overviewPeek: (_ seconds: Double) -> Bool
+    /// ⌥O tap: lock the overview open, or restore out of it. Nil when the
+    /// overview is unavailable; otherwise whether it is open afterwards.
+    public var overviewToggle: () -> Bool?
+    /// ⌥Tab tap: swap the top two of the focus MRU and glide to the result.
+    /// Returns false when there are not two tiles to swap between.
+    public var focusBounce: () -> Bool
+
+    public init(
+      overviewPeek: @escaping (_ seconds: Double) -> Bool,
+      overviewToggle: @escaping () -> Bool?,
+      focusBounce: @escaping () -> Bool
+    ) {
+      self.overviewPeek = overviewPeek
+      self.overviewToggle = overviewToggle
+      self.focusBounce = focusBounce
+    }
+  }
+
+  public static var chordDriver: ChordDriver?
 
   public static func run(_ request: Data) -> Data {
     guard
@@ -149,6 +183,13 @@ public enum ControlCommand {
         "screenHeight": visible.height,
       ]
 
+    // A still of the drive window's own pixels, for per-beat acceptance and
+    // benchmark evidence. App-rendered only; no screen-recording permission.
+    case "window.shot":
+      let path = try string("path")
+      let size = try UIDriver.captureWindow(to: path)
+      return ["ok": true, "path": path, "width": size.width, "height": size.height]
+
     // What actually landed, in world coordinates — the only way a script can
     // check its own composition instead of trusting the numbers it sent.
     case "canvas.tiles":
@@ -233,6 +274,31 @@ public enum ControlCommand {
         "zoom": viewport.zoom,
       ]
 
+    // The chord surfaces go through the installed driver — same handler,
+    // same gates as the physical chord. The hold happens inside the driver,
+    // so the reply means "peeked and restored", not "asked to".
+    case "overview.peek":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      let seconds = min(10, max(0, try double("seconds", 2)))
+      guard driver.overviewPeek(seconds) else {
+        throw Failure.chordUnavailable("overview")
+      }
+      return ["ok": true, "seconds": seconds]
+
+    case "overview.toggle":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      guard let open = driver.overviewToggle() else {
+        throw Failure.chordUnavailable("overview")
+      }
+      return ["ok": true, "open": open]
+
+    case "focus.bounce":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      guard driver.focusBounce() else {
+        throw Failure.chordUnavailable("focus bounce")
+      }
+      return ["ok": true]
+
     case "click":
       let at = try point()
       try UIDriver.click(
@@ -283,6 +349,13 @@ public enum ControlCommand {
         tileTitle: arguments["title"] as? String,
         matching: arguments["match"] as? String,
         index: arguments["index"] as? Int
+      )
+      return ["ok": true]
+
+    case "tile.edit":
+      try UIDriver.editTile(
+        id: arguments["id"] as? String,
+        title: arguments["title"] as? String
       )
       return ["ok": true]
 
@@ -390,12 +463,16 @@ public enum ControlCommand {
     case missing(String)
     case unknown(String)
     case noTile
+    case noChordDriver
+    case chordUnavailable(String)
 
     var description: String {
       switch self {
       case let .missing(key): "missing argument: \(key)"
       case let .unknown(name): "unknown command: \(name)"
       case .noTile: "no tile matches"
+      case .noChordDriver: "chord driver not installed in this build"
+      case let .chordUnavailable(name): "\(name) is unavailable right now"
       }
     }
   }

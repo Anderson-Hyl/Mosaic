@@ -14,6 +14,8 @@ public final class CanvasWorkspaceNSView: NSView {
   public let soundtrackTransport = SoundtrackTransportView(frame: .zero)
   /// Left of the soundtrack pill: who is waiting on you.
   public let attentionPill = AttentionPillView(frame: .zero)
+  /// Left of the waiting pill: the file just pointed at in Files or Git.
+  let pathFocusPill = PathFocusPillView(frame: .zero)
   /// Top-left, before the chrome pill: collapses or reveals the sidebar. The
   /// sidebar lives outside this view, so the action only travels up.
   let sidebarButton = MosaicGlyphButton(
@@ -33,7 +35,7 @@ public final class CanvasWorkspaceNSView: NSView {
     chrome: .floating,
     toolTip: "Go to Lobby"
   )
-  /// Far right of the chrome: open the jump palette.
+  /// After the canvas controls: open the jump palette.
   let jumpPaletteButton = MosaicGlyphButton(
     systemImage: "magnifyingglass",
     accessibilityLabel: "Jump to",
@@ -56,6 +58,10 @@ public final class CanvasWorkspaceNSView: NSView {
 
   public var onJumpNextWaiting: (() -> Void)? {
     didSet { attentionPill.onJump = onJumpNextWaiting }
+  }
+
+  public var onPathFocusActivate: (() -> Void)? {
+    didSet { pathFocusPill.onActivate = onPathFocusActivate }
   }
 
   public var onJumpPalette: (() -> Void)? {
@@ -131,6 +137,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private var attentionCount = 0
   private var attentionTitles: [String] = []
   private var attentionToSoundtrack: NSLayoutConstraint?
+  private var pathFocus: RoomPathFocus?
 
   /// Injected from above the canvas so sessions survive this view being rebuilt.
   public var terminalSessions: TerminalSessionStore {
@@ -187,6 +194,7 @@ public final class CanvasWorkspaceNSView: NSView {
     roomButton.translatesAutoresizingMaskIntoConstraints = false
     soundtrackTransport.translatesAutoresizingMaskIntoConstraints = false
     attentionPill.translatesAutoresizingMaskIntoConstraints = false
+    pathFocusPill.translatesAutoresizingMaskIntoConstraints = false
     sidebarButton.translatesAutoresizingMaskIntoConstraints = false
     roomPill.translatesAutoresizingMaskIntoConstraints = false
     lobbyButton.translatesAutoresizingMaskIntoConstraints = false
@@ -203,6 +211,7 @@ public final class CanvasWorkspaceNSView: NSView {
     addSubview(roomButton)
     addSubview(soundtrackTransport)
     addSubview(attentionPill)
+    addSubview(pathFocusPill)
     addSubview(sidebarButton)
     addSubview(lobbyButton)
     addSubview(roomPill)
@@ -238,10 +247,10 @@ public final class CanvasWorkspaceNSView: NSView {
 
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      jumpPaletteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      jumpPaletteButton.leadingAnchor.constraint(equalTo: chromeView.trailingAnchor, constant: 8),
       jumpPaletteButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      roomButton.trailingAnchor.constraint(equalTo: jumpPaletteButton.leadingAnchor, constant: -8),
+      roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       soundtrackTransport.trailingAnchor.constraint(
@@ -251,6 +260,9 @@ public final class CanvasWorkspaceNSView: NSView {
       soundtrackTransport.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       attentionPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+
+      pathFocusPill.trailingAnchor.constraint(equalTo: attentionPill.leadingAnchor, constant: -8),
+      pathFocusPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       minimapView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       minimapView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
@@ -494,6 +506,7 @@ public final class CanvasWorkspaceNSView: NSView {
     roomButton.apply(theme: theme)
     soundtrackTransport.apply(theme: theme)
     attentionPill.apply(theme: theme)
+    pathFocusPill.apply(theme: theme)
     sidebarButton.apply(theme: theme)
     lobbyButton.apply(theme: theme)
     jumpPaletteButton.apply(theme: theme)
@@ -548,6 +561,7 @@ public final class CanvasWorkspaceNSView: NSView {
     isOverviewing = snapshot.isOverviewing
     renderSoundtrackTransport()
     renderAttentionPill()
+    renderPathFocus()
     refreshQuickStart()
     chromeView.update(
       backgroundStyle: snapshot.backgroundStyle,
@@ -577,9 +591,23 @@ public final class CanvasWorkspaceNSView: NSView {
     renderAttentionPill()
   }
 
+  public func applyPathFocus(_ focus: RoomPathFocus?) {
+    pathFocus = focus
+    renderPathFocus()
+  }
+
+  private func renderPathFocus() {
+    if isPresentingMaximize {
+      pathFocusPill.isHidden = true
+      return
+    }
+    pathFocusPill.apply(focus: pathFocus, theme: theme)
+  }
+
   private func renderAttentionPill() {
     if isPresentingMaximize {
       attentionPill.isHidden = true
+      pathFocusPill.isHidden = true
       attentionToSoundtrack?.constant = 0
       return
     }

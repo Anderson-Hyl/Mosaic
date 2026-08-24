@@ -129,14 +129,73 @@ struct OverviewTests {
   }
 
   @Test
-  func maximizeBlocksEnter() async throws {
+  func enterFromMaximizeFitsTheRoomAndKeepsThePresentation() async throws {
     let store = try await readyStore()
+    let viewSize = CanvasSize(width: 400, height: 300)
+    await store.send(.canvas(.viewSizeChanged(viewSize)))
     await store.send(.canvas(.toggleMaximized(first)))
-    let before = store.state.canvas.viewport
-    await store.send(.overview(.enter(viewport: before)))
+    try #require(store.state.canvas.isPresentingMaximize)
+    let origin = store.state.canvas.viewport
+
+    await store.send(.overview(.enter(viewport: origin)))
+    #expect(store.state.canvas.isOverviewing)
+    #expect(store.state.overview?.originViewport == origin)
+    #expect(store.state.canvas.maximizedNodeID == first)
+    #expect(store.state.canvas.focusedNodeID == nil)
+    let frame = try #require(
+      CanvasFeature.roomFrame(
+        nodes: store.state.canvas.nodes,
+        workspaces: store.state.canvas.workspaces
+      )
+    )
+    #expect(
+      store.state.canvas.viewport
+        == CanvasFeature.overviewViewport(
+          fitting: frame,
+          in: viewSize,
+          fallback: origin.zoom
+        )
+    )
+    await store.finish()
+  }
+
+  @Test
+  func escapeFromMaximizeRestoresThePresentation() async throws {
+    let store = try await readyStore()
+    await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
+    await store.send(.canvas(.focusNode(first)))
+    await store.send(.canvas(.toggleMaximized(first)))
+    let origin = store.state.canvas.viewport
+
+    await store.send(.overview(.enter(viewport: origin)))
+    await store.send(.overview(.exitRestore))
     #expect(store.state.overview == nil)
     #expect(store.state.canvas.isOverviewing == false)
-    #expect(store.state.canvas.viewport == before)
+    #expect(store.state.canvas.viewport == origin)
+    #expect(store.state.canvas.maximizedNodeID == first)
+    #expect(store.state.canvas.focusedNodeID == first)
+    await store.finish()
+  }
+
+  @Test
+  func pickFromMaximizeSwitchesTheFullscreenTile() async throws {
+    let store = try await readyStore()
+    await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 400, height: 300))))
+    await store.send(.canvas(.toggleMaximized(first)))
+    let origin = store.state.canvas.viewport
+    let second = try #require(store.state.canvas.nodes.dropFirst().first?.id)
+    #expect(second != first)
+
+    await store.send(.overview(.enter(viewport: origin)))
+    await store.send(.overview(.pick(second)))
+    #expect(store.state.overview == nil)
+    #expect(store.state.canvas.isOverviewing == false)
+    #expect(store.state.canvas.maximizedNodeID == second)
+    #expect(store.state.canvas.focusedNodeID == second)
+    #expect(store.state.canvas.viewport == origin)
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.viewport == origin, "picking from maximize must not persist the overview camera")
     await store.finish()
   }
 }

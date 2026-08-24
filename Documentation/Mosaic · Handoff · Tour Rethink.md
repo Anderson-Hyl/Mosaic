@@ -49,6 +49,15 @@
 
 验收:`UIDriverTests` 各加用例;`ping` 的 commands 列表带新命令(脚本靠它拒绝旧二进制)。walk/HUD(按住 Option 连按 Tab)**不做**——主线用不到,裁剪原则同样约束驱动面。
 
+> **T0 已落地(2026-08-21,branch `tour-rethink`)。** hook 通道 = `ControlCommand.ChordDriver`
+> (`MosaicControl/ControlCommand.swift`):三个闭包由 app 在启动时装配
+> (`Mosaic/MosaicApplicationDelegate.swift`,与 ControlServer 同一 `#if DEBUG` 块),
+> 调 root VC 的 `driverOverviewPeek(seconds:)` / `driverOverviewToggle()` /
+> `driverFocusBounce()`(`MosaicRootViewController.swift`,`#if DEBUG`)——它们复用
+> 快捷键同一条 handler 路径与 gate(`canToggleOverview` / `canSwitchFocus`),并阻塞到
+> 相机落定才回包。peek 的 hold 钳制在 0–10s;driver 未装配回 "not installed"、gate
+> 不满足回 "unavailable",都区别于 unknown command。`UIDriverTests` 增 7 例,MCP 面未动。
+
 ### T1 · tour 脚本改版(Python,`Scripts/tour`)
 
 - 新运行表落地为 `--story three-strands`(默认);rain-check 保留为 `--story rain-check`。**可直接共用的是机器层**:Director / Camera / ownership(`claim_tour_room` 等)/ TourSound。`record_take` 与 `finish_story` 是 rain-check 剧情硬编码(固定分镜、写死的 verdict 文案与 tile 引用)——先抽出 story 框架(每个 story 一个运行表函数,verdict 文案参数化),两个故事再各自落位。
@@ -59,16 +68,75 @@
 - preflight 增项:`command -v tmux`;构图校验——三线全景所需 zoom ≥ 0.35 且最小 tile 屏高 ≥ 48px,不满足即报错。
 - 房间 ownership 文件换名(不再是 `rain-check-tour-rooms.json` 专属语义,或加 story 字段),`--adopt-room` 语义不变。
 
+> **T1 已落地(2026-08-21,branch `tour-rethink`),待真机 smoke。** `Scripts/tour --story three-strands`
+> 为默认,rain-check 原路保留为 `--story rain-check`。机器层(Director / Camera / ownership /
+> TourSound+bell / MCPSession / Control)共用;三条线运行表在 `record_three_strands_take`,
+> 布景在 `stage_three_strands`(三 workspace 语义预建 + 构图校验 zoom≥0.35 / tile≥48px +
+> 两个真 agent session 预热)。Act 0 = `TmuxStage`(专用 `-L mosaic-tour` server,
+> `bell-action none` + `monitor-bell on`:铃标只亮在状态栏,不惊动 Mosaic 注意力层;
+> 三窗口命令在开拍瞬间 send-keys 启动)。brief 在 Act 0 持机段经 MCP 终端输入离屏发出
+> (`Scripts/agent-brief-strand-{a,b}.md`,单行折叠;v0 草稿,T2 定稿),防止 ask 提前把药丸带上镜。
+> 时机判定 = 轮询 `read_canvas` per-tile `status`;waiting 超时走脚本代报(层③)并写进
+> Review note 的 `[degraded]` 行。跳最旧落地的判定 = 「谁的 waiting 被清了」(落地即清)。
+> glance 卡点击 = 总览态下对 tile world 中心发 `click {worldX,worldY}`(canvas 自身的 pick 路径)。
+> ownership 迁移:新文件 `tour-rooms.json`(带 story 字段),旧 `rain-check-tour-rooms.json`
+> 只读兜底。**遗留**:`--release-filter` 默认 MusicAppPlaybackTests(通过=绿,失败 fixture
+> 选题仍开放);真机 smoke 需先重建并替换 /Applications/Mosaic Debug.app(T0 命令是 ping 门槛)。
+
 ### T2 · agent brief 与 waiting 信号
 
 - 新 brief(参照 `Scripts/agent-tour-brief.md` 的占位符模式):两个 agent 各领真实小任务,要求「动手前 `mosaic_set_tile_status`(tile id 由脚本填入 brief)置 waiting 并提出确认问题;收到回复后继续;**任务完成后退出会话**」——不退出就永远不变绿(REPL 提示符算 running)。禁改仓库源文件的边界沿用 rain-check 的 prompt 约束。
 - **三层保险**:① brief + MCP shim 自报;② 实测 claude/codex 的 BEL(BEL → `MosaicTerminalView.bell` 已通;实测结果**顺手关闭注意力层 Handoff 的 Q2**,把结论写回那份文档);③ 脚本代报 `mosaic_set_tile_status` 兜底,take 日志与 Review note 注明。
 - 失败 beat 的 fixture:预备一个聚焦测试目标,真实执行、确定性失败(候选:fixture 分支或专用 fixture 测试;定题时记入 Product Tour.md 第一部分)。真实执行是底线,选题公开在文档里。
 
+> **T2 已落地(2026-08-21,branch `tour-rethink`)。**
+> ① **Brief 定稿**:`Scripts/agent-brief-strand-{a,b}.md`(A 写 `.tour/strand-a-notes.md`
+> 供 diff tile 滚动、结论以 "A:" 行写回 Review note;B 纯只读;两份都要求
+> ask 前置 waiting、答后完成、**完成即退出会话**;MCP 不可用时改为提问同帧打 `\a`)。
+> 脚本 Collect 改为**追加**Review note,agent 写回的行存活。
+> ② **BEL 实测关闭 Q2**(结论在注意力层 Handoff):claude/grok 都在**启动期**响铃
+> (2/3 声),提问与回复完成时刻**未观测到** BEL——原生 BEL 反向覆盖。因此层②只保留
+> brief-instructed `\a`(无需 shim 即可用);脚本在布景后与开拍前各做一次
+> `mosaic_set_tile_status clear` 清扫启动铃噪声,防止药丸提前上镜。
+> ③ **Fixture 定题**:分支 `tour/fixture-release`(f0607af)——`TileFocusMRU.record`
+> 被「优化」掉全量去重,`TileFocusMRUTests.recordingAnOlderTileMovesItToTheFront`
+> 真实失败(已在 worktree 验证,退出码非零)。Release 线在持久 worktree
+> (App Support/`tour-fixture`)跑该套件,preflight/布景预热构建;
+> `--release-filter` 默认 `TileFocusMRUTests`,`--no-fixture` 退回工作树(降级注明)。
+> 分支永不合并。**遗留**:codex 未装、grok 的 ask 时刻未测(探针进不了其 TUI prompt);
+> 真机 smoke 仍待重建安装 Debug app。
+
 ### T3 · 性能与像素验收
 
 - feature inventory 要求的 **0 / 5 / 10 个 live terminal** 基准借此补上;三线 + diff + tmux 同屏是本片的常态负载。
 - **1080p 试渲是 take 验收项**:逐帧检查每句字幕、状态点、药丸、glance 卡的可读性。字幕排版预案(每段专属 caption tile 的世界坐标与字号)写进运行表,不留到剪辑时发现。
+
+> **T3 工具已落地(2026-08-21,branch `tour-rethink`);执行在录制机上进行。**
+> 新增:control 面 `window.shot {path}`(DEBUG,`cacheDisplay` 存 PNG,自渲染像素、
+> 无需录屏权限;rain 的 Metal 层可能拍平,不影响字幕/状态点/药丸/卡片的判读);
+> `Scripts/tour --bench`(0→5→10 个真实滚动终端,每相位:相机四段滑翔 + 8s 稳态,
+> 采样 Mosaic 进程 %cpu/rss,每相位存一张 still,报告写到 `$TMPDIR/mosaic-tour-bench-*/report.md`;
+> Instruments 仍是深查工具,报告里注明);`Scripts/tour --stills [dir]`(每个 act 与每句
+> caption 落定后各存一帧,take 结束补一帧 final——1080p 验收就翻这套图)。
+>
+> **录制机 runbook(按序):**
+> 1. 前置:`brew install tmux`;claude CLI 已登录(可选:配好 Mosaic MCP shim,层①才有);
+>    checkout `tour-rethink` 并 `git fetch origin`(fixture 分支本地不存在时,脚本会自动从 `origin/tour/fixture-release` 建出 worktree)。
+> 2. 构建安装:Xcode Debug 构建 → 替换 `/Applications/Mosaic Debug.app`,退出旧实例。
+> 3. `Scripts/tour --preflight`——校验 socket/命令/工具/tmux/agent 对,并创建+预热
+>    fixture worktree(首次构建几分钟,等它安静)。
+> 4. `Scripts/tour --bench`——基准报告存档(0/5/10 相位)。
+> 5. `Scripts/tour --smoke`——全链路快跑(无 agent、假测试标记,验机器不验剧情)。
+> 6. 试渲:`Scripts/tour --width 1920 --height 1080 --stills`(真 take,同时逐拍存帧)。
+>    stills 现在经 ScreenCaptureKit 截合成像素(终端/Metal 所见即所得);首次会弹
+>    Screen Recording 授权,给 Mosaic Debug 授权后重跑——仍是平板黑块说明权限没给,
+>    此时自动退回 cacheDisplay(终端会黑块/镜像,是伪影不是渲染问题)。
+> 7. **逐帧验收清单**(翻 stills 目录):每句 caption 完整入画、无被 tile 遮挡;
+>    Act 0 的 tmux 状态栏铃标可辨;琥珀点/accent 点在各自 zoom 下可辨;药丸文字可读、
+>    计数变化帧存在;glance 卡名称与状态行可读、红卡可辨;sticky 与 Review note 文字可读;
+>    发现排版问题改 `TS_FRAMES` 的世界坐标(注释里有各拍相机 zoom 依据),不改剪辑。
+> 8. 基准若要深查:Instruments 挂 `Mosaic Debug`,按 inventory 第 7 条跑拖拽/缩放/
+>    Core Animation/卡顿,结论补回 Campus Feature Inventory。
 
 ---
 
@@ -84,9 +152,9 @@
 
 ## Open questions
 
-- Q2(注意力层 Handoff):claude / codex / grok 的 BEL 覆盖率实测——T2 顺手关闭。
-- 失败 fixture 的具体选题。
-- Act 0 `refactor` 窗口成分:短真 claude 任务(一次性成本)还是删减为两窗口(若三窗口拍不出层次)。
+- ~~Q2(注意力层 Handoff):claude / codex / grok 的 BEL 覆盖率实测~~——已关(2026-08-21,结论在注意力层 Handoff;codex 与 grok 的 ask 时刻仍是空白,不阻塞)。
+- ~~失败 fixture 的具体选题~~——已定:`tour/fixture-release` 上的 `TileFocusMRUTests`(见 T2 落地注)。
+- ~~Act 0 `refactor` 窗口成分~~——按三窗口拍(2026-08-21 拍板);若试渲拍不出层次再裁。
 - 新片片名/story id 定名(暂用 `three-strands`)。
 
 ## Do not

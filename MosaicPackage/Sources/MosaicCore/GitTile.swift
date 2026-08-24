@@ -55,6 +55,13 @@ public enum GitSelection: Equatable, Sendable {
     }
   }
 
+  public var relativePath: String? {
+    switch self {
+    case .untracked(let path), .changed(let path): path
+    case .commit: nil
+    }
+  }
+
   public static func parse(itemID: String) -> GitSelection? {
     if let path = itemID.stripPrefix("untracked:"), !path.isEmpty {
       return .untracked(path: path)

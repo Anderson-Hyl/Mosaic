@@ -226,6 +226,38 @@ struct JumpPaletteViewTests {
   }
 
   @Test
+  func clickingALowerRoomRowSwitchesRooms() throws {
+    _ = NSApplication.shared
+    let here = CanvasNodeID()
+    let roomID = UUID()
+    let items = JumpPaletteCatalog.items(
+      loadedTiles: [
+        JumpPaletteSourceTile(id: here, title: "Here", kind: .note)
+      ],
+      rooms: [JumpPaletteSourceRoom(id: roomID, name: "Side Quest")]
+    )
+    var picked: JumpPalettePick?
+    let sheet = JumpPaletteViewController(
+      theme: .standard,
+      onPick: { picked = $0 },
+      onCancel: {}
+    )
+    sheet.loadView()
+    sheet.viewDidLoad()
+    sheet.apply(items: items)
+    sheet.layoutForTesting()
+
+    let roomItem = try #require(items.first { item in
+      if case .room(roomID) = item.destination { return true }
+      return false
+    })
+    #expect(sheet.visibleIDsForTesting().first != roomItem.id)
+    #expect(sheet.hitTestVisibleRowForTesting(roomItem.id))
+    sheet.clickVisibleRowForTesting(roomItem.id)
+    #expect(picked == .room(roomID))
+  }
+
+  @Test
   func commandReturnParsesAsMaximize() {
     _ = NSApplication.shared
     #expect(

@@ -2,6 +2,7 @@ import AppKit
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 /// Drives the app the way a person does: real events through the real window.
@@ -17,10 +18,12 @@ public enum UIDriver {
     case noCanvas
     case noMenu
     case noFocusedText
+    case noTile
     case noControl(String)
     case noSheet
     case noSheetRow(String)
     case unreadableFiles([String])
+    case captureFailed(String)
 
     public var description: String {
       switch self {
@@ -28,10 +31,12 @@ public enum UIDriver {
       case .noCanvas: "no canvas view in the window"
       case .noMenu: "no context menu is open"
       case .noFocusedText: "nothing is focused that accepts typing"
+      case .noTile: "no tile matches"
       case let .noControl(id): "no on-screen control matches \(id)"
       case .noSheet: "no sheet is open"
       case let .noSheetRow(query): "no sheet row matches \(query)"
       case let .unreadableFiles(paths): "not droppable: \(paths.joined(separator: ", "))"
+      case let .captureFailed(reason): "window capture failed: \(reason)"
       }
     }
   }
@@ -80,6 +85,31 @@ public enum UIDriver {
   }
 
   // MARK: - Reading the canvas
+
+  public static func editTile(id: String?, title: String?) throws {
+    let canvas = try canvas()
+    guard let window = canvas.window else { throw Failure.noWindow }
+    let snapshot = canvas.currentSnapshot
+    let node: CanvasNode
+    if let id {
+      guard let uuid = UUID(uuidString: id),
+        let found = snapshot.nodes.first(where: { $0.id.rawValue == uuid })
+      else { throw Failure.noTile }
+      node = found
+    } else {
+      guard let found = try tile(matching: title) else { throw Failure.noTile }
+      node = found
+    }
+    if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+      canvas.endEditing()
+    }
+    canvas.beginEditing(node.id)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.08))
+    guard let editor = firstEditableTextView(in: window.contentView) else {
+      throw Failure.noFocusedText
+    }
+    window.makeFirstResponder(editor)
+  }
 
   /// The tile a text query means: the one whose title contains `title`, latest
   /// first, or the focused tile when no query is given. Latest wins because a
@@ -496,7 +526,10 @@ public enum UIDriver {
   public static func type(_ text: String, charactersPerSecond: Double = 14) throws {
     guard let window else { throw Failure.noWindow }
     try focusTypingSurface(in: window)
-    guard typingSurface(in: window) != nil else { throw Failure.noFocusedText }
+    let responder = window.firstResponder
+    guard responder is MosaicTextField || responder is NSTextView || responder is NSTextField else {
+      throw Failure.noFocusedText
+    }
     let interval = charactersPerSecond > 0 ? 1 / charactersPerSecond : 0
     for character in text {
       insertTypedCharacter(String(character), in: window)
@@ -514,6 +547,10 @@ public enum UIDriver {
     if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
       return
     }
+    if let editor = firstEditableTextView(in: window.contentView) {
+      window.makeFirstResponder(editor)
+      return
+    }
     for id in ["name", "search", "directory"] {
       if let mosaic = findControl(matching: id, in: window.contentView) as? MosaicTextField {
         mosaic.focus()
@@ -523,8 +560,15 @@ public enum UIDriver {
     throw Failure.noFocusedText
   }
 
-  private static func typingSurface(in window: NSWindow) -> NSResponder? {
-    window.firstResponder
+  private static func firstEditableTextView(in view: NSView?) -> NSTextView? {
+    guard let view else { return nil }
+    if let text = view as? NSTextView, text.isEditable, !text.isHidden {
+      return text
+    }
+    for child in view.subviews {
+      if let found = firstEditableTextView(in: child) { return found }
+    }
+    return nil
   }
 
   private static func insertTypedCharacter(_ string: String, in window: NSWindow) {
@@ -562,15 +606,119 @@ public enum UIDriver {
   public static func key(_ name: String, modifiers: NSEvent.ModifierFlags = []) throws {
     guard let window else { throw Failure.noWindow }
     let characters: String
+    let keyCode: UInt16
     switch name.lowercased() {
-    case "escape", "esc": characters = "\u{1B}"
-    case "return", "enter": characters = "\r"
-    case "tab": characters = "\t"
-    case "delete", "backspace": characters = "\u{8}"
-    default: characters = name
+    case "escape", "esc":
+      characters = "\u{1B}"
+      keyCode = 53
+    case "return", "enter":
+      characters = "\r"
+      keyCode = 36
+    case "tab":
+      characters = "\t"
+      keyCode = 48
+    case "delete", "backspace":
+      characters = "\u{8}"
+      keyCode = 51
+    default:
+      characters = name
+      keyCode = 0
     }
-    guard let event = keyEvent(for: characters, in: window, modifiers: modifiers) else { return }
+    guard let event = keyEvent(
+      for: characters,
+      in: window,
+      modifiers: modifiers,
+      keyCode: keyCode
+    ) else { return }
     window.sendEvent(event)
+  }
+
+  // MARK: - Capturing the window
+
+  /// Writes the drive window's on-screen pixels to a PNG at `path`.
+  ///
+  /// Composited pixels via ScreenCaptureKit, so SwiftTerm terminals and
+  /// Metal layers come out exactly as displayed — the first take's stills
+  /// showed black panels and vertically mirrored glyphs because
+  /// `cacheDisplay` re-renders terminal views outside their flipped drawing
+  /// context. cacheDisplay stays as the fallback for windows the server is
+  /// not compositing (offscreen test hosts) or when capture is not
+  /// permitted; a flat still is the signal to grant Screen Recording to the
+  /// Debug app on the recording machine.
+  @discardableResult
+  public static func captureWindow(to path: String) throws -> (width: Int, height: Int) {
+    guard let window else { throw Failure.noWindow }
+    if let composited = compositedImage(of: window) {
+      let rep = NSBitmapImageRep(cgImage: composited)
+      guard let data = rep.representation(using: .png, properties: [:]) else {
+        throw Failure.captureFailed("could not encode the capture as PNG")
+      }
+      try writeCapture(data, to: path)
+      return (composited.width, composited.height)
+    }
+    guard let view = window.contentView else {
+      throw Failure.captureFailed("the window has no content view")
+    }
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+      throw Failure.captureFailed("could not allocate a bitmap for the window")
+    }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    guard let data = rep.representation(using: .png, properties: [:]) else {
+      throw Failure.captureFailed("could not encode the capture as PNG")
+    }
+    try writeCapture(data, to: path)
+    return (rep.pixelsWide, rep.pixelsHigh)
+  }
+
+  /// One frame of our own window from the window server. Runs the async
+  /// ScreenCaptureKit calls off the main actor and spins the run loop the
+  /// way the other driver waits do; nil (enumeration refused, window not
+  /// composited, timeout) sends the caller to the cacheDisplay fallback.
+  private static func compositedImage(of window: NSWindow) -> CGImage? {
+    final class Box: @unchecked Sendable {
+      var image: CGImage?
+      var done = false
+    }
+    let box = Box()
+    let windowID = CGWindowID(window.windowNumber)
+    Task.detached {
+      defer { box.done = true }
+      guard
+        let content = try? await SCShareableContent.excludingDesktopWindows(
+          false,
+          onScreenWindowsOnly: true
+        ),
+        let target = content.windows.first(where: { $0.windowID == windowID })
+      else { return }
+      let filter = SCContentFilter(desktopIndependentWindow: target)
+      let configuration = SCStreamConfiguration()
+      let scale = CGFloat(filter.pointPixelScale)
+      configuration.width = Int(filter.contentRect.width * scale)
+      configuration.height = Int(filter.contentRect.height * scale)
+      configuration.showsCursor = false
+      box.image = try? await SCScreenshotManager.captureImage(
+        contentFilter: filter,
+        configuration: configuration
+      )
+    }
+    let deadline = Date(timeIntervalSinceNow: 3.0)
+    while !box.done, Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    return box.image
+  }
+
+  private static func writeCapture(_ data: Data, to path: String) throws {
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    do {
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try data.write(to: url)
+    } catch {
+      throw Failure.captureFailed(String(describing: error))
+    }
   }
 
   // MARK: - Dropping files
@@ -845,7 +993,8 @@ public enum UIDriver {
   private static func keyEvent(
     for characters: String,
     in window: NSWindow,
-    modifiers: NSEvent.ModifierFlags = []
+    modifiers: NSEvent.ModifierFlags = [],
+    keyCode: UInt16 = 0
   ) -> NSEvent? {
     NSEvent.keyEvent(
       with: .keyDown,
@@ -857,7 +1006,7 @@ public enum UIDriver {
       characters: characters,
       charactersIgnoringModifiers: characters,
       isARepeat: false,
-      keyCode: 0
+      keyCode: keyCode
     )
   }
 }

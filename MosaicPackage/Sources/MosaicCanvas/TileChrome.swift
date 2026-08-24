@@ -6,6 +6,12 @@ import MosaicCore
 enum TileChrome {
   static let padding: CGFloat = 12
   static let titleToBody: CGFloat = 6
+
+  static func titleBarHeight(theme: MosaicTheme = .standard) -> CGFloat {
+    let line = ceil(theme.fontHeadline.ascender - theme.fontHeadline.descender)
+    return padding + line + titleToBody
+  }
+
   static let titleToButtons: CGFloat = 8
   static let buttonSpacing: CGFloat = 2
   static let buttonTrailing: CGFloat = 6

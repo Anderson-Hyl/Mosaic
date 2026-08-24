@@ -261,6 +261,19 @@ struct AgentToolTests {
     #expect(bareTile["shortcut_digit"] == .null)
   }
 
+  @Test
+  func readCanvasReportsTheSharedPathFocus() async throws {
+    let harness = try await makeHarness()
+    let source = try #require(harness.store.canvas.nodes.first?.id)
+    let payload = try await harness.call("mosaic_read_canvas")
+    #expect(payload["presentation"]?["focus_path"] == .null)
+
+    harness.store.send(.pathFocusSet(path: "/tmp/App.swift", source: source))
+    let focused = try await harness.call("mosaic_read_canvas")
+    #expect(focused["presentation"]?["focus_path"]?.stringValue == "/tmp/App.swift")
+    #expect(focused["presentation"]?["focus_path_display"]?.stringValue == "App.swift")
+  }
+
   // MARK: - mosaic_focus_tile
 
   @Test

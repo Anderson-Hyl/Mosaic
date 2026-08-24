@@ -152,6 +152,7 @@ public final class MosaicRootViewController: NSViewController {
       self.applySoundtrackTransport(self.store.soundtrack)
       self.syncAttentionFocus()
       self.refreshAttentionPill()
+      self.canvasController?.applyPathFocus(self.store.pathFocus)
       if self.store.isModalSheetPresented || self.store.isAppLocked {
         self.dismissFocusSwitch(commit: false)
       }
@@ -694,6 +695,12 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
+    }
+    canvas.onPathFocusActivate = { [weak self] in
+      self?.activatePathFocus()
+    }
+    canvas.onPathFocused = { [weak self] id, path in
+      self?.store.send(.pathFocusSet(path: path, source: id))
     }
     canvas.onJumpPalette = { [weak self] in
       self?.toggleJumpPaletteFromKeyboard()
@@ -1468,6 +1475,19 @@ public final class MosaicRootViewController: NSViewController {
     refreshWaitingElsewhere(from: waiting)
   }
 
+  private func activatePathFocus() {
+    guard let focus = store.pathFocus else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(focus.path, forType: .string)
+    canvasController?.onStatusMessage?("Copied")
+    if let id = store.canvas.focusedNodeID,
+      let node = store.canvas.nodes[id: id],
+      node.kind.carriesProcess
+    {
+      _ = try? terminalSessions.sendInput(for: id, text: focus.path, submit: false)
+    }
+  }
+
   private func applyAttentionPill(waiting: [CanvasNodeID]) {
     let titles = Self.waitingTitles(
       waiting: waiting,
@@ -1686,7 +1706,6 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleOverview: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     if store.overview != nil { return true }
-    guard !store.canvas.isPresentingMaximize else { return false }
     return CanvasFeature.roomFrame(
       nodes: store.canvas.nodes,
       workspaces: store.canvas.workspaces
@@ -1900,6 +1919,11 @@ public final class MosaicRootViewController: NSViewController {
   private func pickOverviewTile(_ id: CanvasNodeID) {
     overviewPeeking = false
     guard store.overview != nil else { return }
+    if store.canvas.isPresentingMaximize {
+      store.send(.overview(.pick(id)))
+      canvasController?.moveCamera(to: store.canvas.viewport, duration: 0)
+      return
+    }
     guard let node = store.canvas.nodes[id: id] else { return }
     let start = canvasController?.cameraViewport ?? store.canvas.viewport
     let target = CanvasViewport(
@@ -1916,6 +1940,55 @@ public final class MosaicRootViewController: NSViewController {
     )
     store.send(.overview(.pick(id)))
   }
+
+  #if DEBUG
+    // MARK: - Control-socket chord drivers
+    //
+    // ⌥O and ⌥Tab live on the NSEvent local monitor, which `window.sendEvent`
+    // never reaches — the tour cannot press them. These run the same handlers
+    // the chords call, gates included, and block until the camera has landed
+    // so the socket reply means the gesture is on screen.
+
+    /// ⌥O hold-peek: enter the overview, hold, restore the origin viewport.
+    /// False when the overview is unavailable or already open.
+    public func driverOverviewPeek(seconds: Double) -> Bool {
+      guard canToggleOverview, store.overview == nil else { return false }
+      beginOverviewFromKeyboard()
+      guard store.overview != nil else { return false }
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + max(0, seconds))
+      )
+      // The release after a real hold — past the tap threshold, so restore.
+      overviewPeeking = false
+      exitOverviewRestoring()
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return true
+    }
+
+    /// ⌥O tap: lock the overview open, or restore out of it. Nil when the
+    /// overview is unavailable; otherwise whether it is open afterwards.
+    public func driverOverviewToggle() -> Bool? {
+      guard canToggleOverview else { return nil }
+      mosaicToggleOverview(nil)
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return store.overview != nil
+    }
+
+    /// ⌥Tab tap: swap the top two of the focus MRU and glide to the result.
+    /// False when there are not two tiles to swap between.
+    public func driverFocusBounce() -> Bool {
+      guard canSwitchFocus else { return false }
+      performFocusBounce()
+      RunLoop.current.run(
+        until: Date(timeIntervalSinceNow: CanvasFeature.keyboardZoomDuration + 0.05)
+      )
+      return true
+    }
+  #endif
 
   private func installFocusSwitchHUD() {
     focusSwitchHUD.translatesAutoresizingMaskIntoConstraints = false

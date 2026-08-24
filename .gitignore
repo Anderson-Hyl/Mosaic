@@ -11,3 +11,4 @@ Mosaic.xcodeproj/
 # Coverage droppings from `swift test`
 *.profraw
 take*.log
+!Design/Redesign/mosaic-three-strands-take-20260821/take.log

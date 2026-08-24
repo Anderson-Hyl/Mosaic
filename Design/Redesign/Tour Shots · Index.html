@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>Tour shots · Three strands, an afternoon</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100%;
+    background: #0c0e12;
+    color: #c5ccd6;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 56px 24px 80px; }
+  h1 { font-size: 22px; color: #e8edf4; margin-bottom: 6px; }
+  .sub { color: #818b99; margin-bottom: 36px; }
+  .sub code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 12px; }
+  ol { list-style: none; counter-reset: shot; }
+  li { counter-increment: shot; margin-bottom: 14px; }
+  a.shot {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding: 16px 18px;
+    border-radius: 12px;
+    background: #1e242b;
+    box-shadow: inset 0 0 0 1px #2c333d;
+    text-decoration: none;
+    color: inherit;
+    transition: box-shadow .15s ease, transform .15s ease;
+  }
+  a.shot:hover { box-shadow: inset 0 0 0 1px #4492f2; transform: translateY(-1px); }
+  a.shot::before {
+    content: counter(shot);
+    flex: 0 0 auto;
+    width: 26px; height: 26px;
+    border-radius: 8px;
+    background: #29303a;
+    color: #4492f2;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    align-self: center;
+  }
+  .name { font-weight: 600; color: #e8edf4; }
+  .beat { color: #818b99; font-size: 12.5px; margin-top: 2px; }
+  .meta { margin-left: auto; color: #626c7a; font-size: 12px; flex: 0 0 auto; }
+  .foot { margin-top: 36px; color: #626c7a; font-size: 12.5px; }
+  .foot code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; }
+  a.film {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 26px;
+    padding: 16px 18px;
+    border-radius: 12px;
+    background: #24304a;
+    box-shadow: inset 0 0 0 1px #4492f2;
+    text-decoration: none;
+    color: #e8edf4;
+    font-weight: 600;
+  }
+  a.film .meta { margin-left: auto; color: #9db8e0; font-size: 12px; font-weight: 400; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Tour shots · Three strands, an afternoon</h1>
+    <p class="sub">Concept shots for the main tour (<code>Mosaic · Product Tour.md</code>, part 1).
+    Pain first, then the answer — every shot names the interruption it responds to.
+    Voiceover and a shared generative score play on click.</p>
+    <a class="film" href="Tour Film · Three Strands.html">▶ Full cut — all seven shots, one continuous score
+      <span class="meta">87s · chapters · self-contained</span></a>
+    <ol>
+      <li><a class="shot" href="Tour Shot · One Visible at a Time.html">
+        <div><div class="name">One Visible at a Time</div>
+        <div class="beat">tmux, three sessions. The bell rings in a window you cannot see; the prompt sat waiting, for how long no one knows.</div></div>
+        <div class="meta">12s</div></a></li>
+      <li><a class="shot" href="Tour Shot · Scrolled Away.html">
+        <div><div class="name">Scrolled Away</div>
+        <div class="beat">Last night's result is somewhere in the scrollback. In Mosaic, the conclusion stays where it happened.</div></div>
+        <div class="meta">12s</div></a></li>
+      <li><a class="shot" href="Tour Shot · Mission to Canvas.html">
+        <div><div class="name">Mission to Canvas</div>
+        <div class="beat">Every window at once — still unseen. A bell rings somewhere in the pile. The turn.</div></div>
+        <div class="meta">9s</div></a></li>
+      <li><a class="shot" href="Tour Shot · The Strands.html">
+        <div><div class="name">The Strands</div>
+        <div class="beat">The agent edits, the diff answers. Tests start where you left them.</div></div>
+        <div class="meta">12s</div></a></li>
+      <li><a class="shot" href="Tour Shot · Two Asks.html">
+        <div><div class="name">Two Asks</div>
+        <div class="beat">Bell before picture. Jump to the oldest; the answer was already beside the question.</div></div>
+        <div class="meta">13s</div></a></li>
+      <li><a class="shot" href="Tour Shot · The Glance.html">
+        <div><div class="name">The Glance</div>
+        <div class="beat">⌥O — one done, one failed, seen without moving. Click the red card.</div></div>
+        <div class="meta">12s</div></a></li>
+      <li><a class="shot" href="Tour Shot · Nothing Lost.html">
+        <div><div class="name">Nothing Lost</div>
+        <div class="beat">A sticky where the failure lives. Pull out: many threads, one surface. Lock.</div></div>
+        <div class="meta">12s</div></a></li>
+    </ol>
+    <p class="foot">Audio: <code>tour-shot-audio/</code> — edge-tts voiceover (Andrew, <code>-ava</code> alternates)
+    and <code>tour-music.js</code>, a seeded WebAudio corporate-style track (112 BPM, D major I–V–vi–IV:
+    soft kick, claps, shaker, chord chugs, glockenspiel) that ducks under the VO and ends on a downbeat stab.</p>
+  </div>
+</body>
+</html>

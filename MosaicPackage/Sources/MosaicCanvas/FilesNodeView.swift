@@ -17,6 +17,7 @@ final class FilesNodeView: NSView {
   /// The durable half of an interaction — selecting a file rewrites the
   /// tile's configuration JSON, same debounced path a note's typing takes.
   var onStateChange: ((CanvasNodeID, String) -> Void)?
+  var onPathFocused: ((CanvasNodeID, String) -> Void)?
   /// Directory of the workspace region holding this tile; nil for a free tile.
   var workingDirectory: ((CanvasNodeID) -> String?)?
 
@@ -551,6 +552,7 @@ extension FilesNodeView: NSOutlineViewDataSource, NSOutlineViewDelegate {
     configuration.selectedPath = item.path
     updatePreview()
     onStateChange?(nodeID, configuration.contentValue)
+    onPathFocused?(nodeID, item.path)
   }
 }
 

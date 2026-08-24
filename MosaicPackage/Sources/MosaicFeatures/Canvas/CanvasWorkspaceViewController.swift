@@ -104,6 +104,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// which belongs to the app feature.
   public var onFilesConfigurationSubmitted: ((CanvasNodeID, FilesTileConfiguration) -> Void)?
   public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
+  public var onPathFocused: ((CanvasNodeID, String) -> Void)?
   public var onGitMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
   public var onGitBindContainer: ((CanvasNodeID, String) -> Void)?
   /// The window picker is a sheet over the whole window, so like the others it
@@ -139,6 +140,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public var onJumpNextWaiting: (() -> Void)? {
     didSet { workspaceView?.onJumpNextWaiting = onJumpNextWaiting }
+  }
+
+  public var onPathFocusActivate: (() -> Void)? {
+    didSet { workspaceView?.onPathFocusActivate = onPathFocusActivate }
   }
 
   public var onJumpPalette: (() -> Void)? {
@@ -243,6 +248,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public func applyAttention(count: Int, titles: [String]) {
     workspaceView?.applyAttention(count: count, titles: titles)
+  }
+
+  public func applyPathFocus(_ focus: RoomPathFocus?) {
+    workspaceView?.applyPathFocus(focus)
   }
 
   public init(
@@ -362,6 +371,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.onOverviewPick?(id)
       }
     )
+    workspace.canvasView.callbacks.pathFocused = { [weak self] id, path in
+      self?.onPathFocused?(id, path)
+    }
     workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in
       self?.onGitFollowContainer?(id)
     }
@@ -390,6 +402,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
     workspace.onJumpNextWaiting = onJumpNextWaiting
+    workspace.onPathFocusActivate = onPathFocusActivate
     workspace.onJumpPalette = onJumpPalette
     workspace.onGoHome = onGoHome
     workspace.onQuickStartAction = { [weak self] id in

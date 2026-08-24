@@ -109,6 +109,31 @@ public final class JumpPaletteViewController: NSViewController {
     commit(item, fullscreen: fullscreen)
   }
 
+  func hitTestVisibleRowForTesting(_ id: String) -> Bool {
+    guard let row = rows[id] else { return false }
+    return row.hitTest(NSPoint(x: row.frame.midX, y: row.frame.midY)) != nil
+  }
+
+  func clickVisibleRowForTesting(_ id: String) {
+    guard let row = rows[id] else { return }
+    let pointInSuperview = NSPoint(x: row.frame.midX, y: row.frame.midY)
+    guard row.hitTest(pointInSuperview) != nil else { return }
+    let event = NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: .zero,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: 0,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )
+    if let event {
+      row.mouseDown(with: event)
+    }
+  }
+
   private func build() {
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(.group)
@@ -426,7 +451,7 @@ private final class JumpPaletteRowView: NSView {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    bounds.contains(point) ? self : nil
+    frame.contains(point) ? self : nil
   }
 
   override func mouseEntered(with event: NSEvent) {

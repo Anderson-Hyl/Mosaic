@@ -1,5 +1,5 @@
 {
-  "originHash" : "ea82f4553e5d611ac8a6a2d5cf61cfbeef13cbb981d2afdd008de978a6537a4c",
+  "originHash" : "40cf2c7148149038e113e728108a23ddc4dec13785409b9c08e6b23796b1c819",
   "pins" : [
     {
       "identity" : "combine-schedulers",
@@ -170,6 +170,15 @@
       "state" : {
         "revision" : "3917686ea5f5527c5451aaf371bd90bf3618aa71",
         "version" : "1.16.0"
+      }
+    },
+    {
+      "identity" : "tourkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/rampatra/TourKit",
+      "state" : {
+        "revision" : "0cac3a51069e105286635601e82117c195058ee9",
+        "version" : "1.0.0"
       }
     },
     {

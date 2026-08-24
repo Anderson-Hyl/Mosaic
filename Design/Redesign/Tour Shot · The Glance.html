@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>Tour shot · The glance</title>
+<style>
+  :root {
+    --floor: #15191f;
+    --tile: #1e242b;
+    --accent: #4492f2;
+    --amber: #f5b441;
+    --green: #4fb477;
+    --red: #e5484d;
+    --quiet: #626c7a;
+    --dot: rgba(197, 204, 214, 0.22);
+    --t: 12s;
+    --cam: cubic-bezier(.5, .05, .15, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #0c0e12;
+    color: #c5ccd6;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { display: grid; place-items: center; overflow: hidden; }
+  .frame {
+    position: relative;
+    width: min(96vw, calc(96vh * 16 / 9));
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--floor);
+    box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  }
+  .frame:not(.is-playing) * { animation: none !important; }
+
+  .world {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+    animation: cam var(--t) var(--cam) both;
+  }
+  /* Note → peek (hold) → note → peek (locked) → click the red card → fly to Release */
+  @keyframes cam {
+    0%, 21.7%      { transform: scale(2.8) translate(-36%, -56%); }
+    24.6%, 45.4%   { transform: scale(.92) translate(4.3%, 4.3%); }
+    48.3%, 56.7%   { transform: scale(2.8) translate(-36%, -56%); }
+    59.6%, 86.7%   { transform: scale(.92) translate(4.3%, 4.3%); }
+    93.5%, 100%    { transform: scale(2.3) translate(-64%, -16%); }
+  }
+  .floor {
+    position: absolute;
+    inset: -60%;
+    background-image: radial-gradient(circle, var(--dot) 1.1px, transparent 1.3px);
+    background-size: 22px 22px;
+  }
+
+  .ws {
+    position: absolute;
+    border-radius: 8px;
+    background: rgba(45,116,204,.10);
+    box-shadow: inset 0 0 0 1px rgba(68,146,242,.55);
+    z-index: 1;
+  }
+  .ws .band {
+    height: 12px;
+    background: var(--accent);
+    border-radius: 8px 8px 0 0;
+    color: rgba(255,255,255,.92);
+    font-size: 7px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+  }
+  .ws-a { left: 4%;  top: 18%; width: 29%; height: 42%; }
+  .ws-b { left: 36%; top: 18%; width: 26%; height: 42%; }
+  .ws-c { left: 65%; top: 18%; width: 31%; height: 42%; }
+
+  .win {
+    position: absolute;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--tile);
+    box-shadow: 0 8px 20px rgba(0,0,0,.4);
+    z-index: 4;
+  }
+  .bar {
+    height: 11px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 5px;
+    background: rgba(30,36,43,.94);
+  }
+  .status { width: 5px; height: 5px; border-radius: 50%; background: var(--quiet); flex: 0 0 auto; }
+  .status.running { background: var(--accent); }
+  /* Both flips happen while the camera is on the note — the overview is how you find out. */
+  .status.turns-green { animation: turnGreen var(--t) ease both; }
+  @keyframes turnGreen {
+    0%, 53% { background: var(--accent); }
+    55%, 100% { background: var(--green); }
+  }
+  .status.turns-red { animation: turnRed var(--t) ease both; }
+  @keyframes turnRed {
+    0%, 57% { background: var(--accent); }
+    59%, 100% { background: var(--red); }
+  }
+  .stub { height: 4px; width: 42%; border-radius: 2px; background: rgba(197,204,214,.35); }
+  .body { padding: 5px 6px; }
+  .line { height: 3px; border-radius: 2px; margin-bottom: 4px; background: #3a4148; }
+
+  .agent { background: #3b3348; }
+  .bubble { height: 9px; border-radius: 4px; background: #6d5a86; margin-bottom: 4px; }
+  .dark { background: #14181e; }
+  .del { background: #a33d3d; }
+  .add { background: #2f9e5f; }
+
+  .pop { opacity: 0; animation: pop .3s ease forwards; animation-delay: var(--at); }
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(3px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .a-agent { left: 5.5%; top: 26%; width: 12%;   height: 26%; }
+  .a-diff  { left: 19%;  top: 26%; width: 12.5%; height: 26%; }
+  .b-agent { left: 40%;  top: 26%; width: 17%;   height: 26%; }
+  .c-term  { left: 66.5%; top: 26%; width: 27.5%; height: 26%; }
+
+  .mono { font: 6.5px/1.4 "SF Mono", ui-monospace, Menlo, monospace; color: #9aa5b4; }
+  .prompt { display: flex; align-items: baseline; gap: 4px; margin-bottom: 5px; }
+  .prompt .ps { color: #7dcea0; }
+  .prompt .cmd { color: #e8edf4; }
+  .fail { color: #ff8085; }
+
+  .note {
+    position: absolute;
+    left: 42%; top: 68%;
+    width: 13%; height: 13%;
+    border-radius: 5px;
+    background: #f3ead8;
+    color: #4a4234;
+    font-size: 7px;
+    font-weight: 600;
+    padding: 6px;
+    box-shadow: 0 8px 20px rgba(0,0,0,.4);
+    z-index: 4;
+  }
+  .note .line { background: #c8bca8; margin-top: 4px; margin-bottom: 0; }
+
+  .dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(8, 10, 14, .45);
+    opacity: 0;
+    z-index: 6;
+    pointer-events: none;
+    animation: dimK var(--t) ease both;
+  }
+  @keyframes dimK {
+    0%, 22%        { opacity: 0; }
+    24.6%, 45.4%   { opacity: 1; }
+    48%, 57.5%     { opacity: 0; }
+    60%, 86.7%     { opacity: 1; }
+    91%, 100%      { opacity: 0; }
+  }
+
+  .cards {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    gap: 2.5%;
+    align-items: center;
+    justify-content: center;
+    z-index: 8;
+    opacity: 0;
+    animation: cardsK var(--t) ease both;
+    pointer-events: none;
+  }
+  @keyframes cardsK {
+    0%, 22.5%      { opacity: 0; transform: translateY(24px); }
+    24.8%, 45%     { opacity: 1; transform: none; }
+    47.5%, 58.7%   { opacity: 0; transform: translateY(24px); }
+    61%, 85.4%     { opacity: 1; transform: none; }
+    88.5%, 100%    { opacity: 0; transform: none; }
+  }
+  .card {
+    width: 18%;
+    min-height: 34%;
+    border-radius: 12px;
+    background: #232a33;
+    box-shadow: inset 0 0 0 1px #38404d, 0 18px 48px rgba(0,0,0,.5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 14px;
+  }
+  .card .big { width: 12px; height: 12px; border-radius: 50%; }
+  .card .name { font-size: 13px; font-weight: 600; color: #e8edf4; }
+  .card .sub { font-size: 10px; color: #818b99; }
+  .card .state { display: grid; place-items: center; }
+  .card .state > div { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  /* First peek: everything runs. Locked peek: one done, one failed. */
+  .card .s1 { animation: s1K var(--t) ease both; }
+  @keyframes s1K { 0%, 50% { opacity: 1; } 53%, 100% { opacity: 0; } }
+  .card .s2 { opacity: 0; animation: s2K var(--t) ease both; }
+  @keyframes s2K { 0%, 50% { opacity: 0; } 53%, 100% { opacity: 1; } }
+
+  .keycap {
+    position: absolute;
+    left: 50%;
+    bottom: 8%;
+    transform: translateX(-50%);
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: #29303a;
+    box-shadow: 0 3px 0 #1a1f26, 0 10px 28px rgba(0,0,0,.45);
+    font-size: 12px;
+    font-weight: 600;
+    color: #e8edf4;
+    z-index: 9;
+    opacity: 0;
+    animation: keycapK var(--t) ease both;
+  }
+  @keyframes keycapK {
+    0%, 19%        { opacity: 0; }
+    21%, 44.5%     { opacity: 1; }
+    46.5%, 56%     { opacity: 0; }
+    58%, 86%       { opacity: 1; }
+    88%, 100%      { opacity: 0; }
+  }
+
+  .cursor {
+    position: absolute;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 12px rgba(255,255,255,.45);
+    z-index: 12;
+    pointer-events: none;
+    animation: cursorPath var(--t) ease both;
+  }
+  @keyframes cursorPath {
+    0%, 76%      { opacity: 0; left: 54%; top: 58%; transform: scale(1); }
+    78.3%        { opacity: 1; left: 54%; top: 58%; transform: scale(1); }
+    82.5%        { opacity: 1; left: 60%; top: 47%; transform: scale(1); }
+    84.6%        { opacity: 1; left: 60%; top: 47%; transform: scale(.68); }
+    86.2%        { opacity: 1; left: 60%; top: 47%; transform: scale(1); }
+    88.5%, 100%  { opacity: 0; left: 60%; top: 47%; transform: scale(1); }
+  }
+
+  .pills {
+    position: absolute; right: 16px; top: 12px;
+    display: flex; gap: 8px; z-index: 9;
+    opacity: 0;
+    animation: pillIn var(--t) ease both;
+  }
+  @keyframes pillIn { 0%, 3% { opacity: 0; } 8%, 100% { opacity: 1; } }
+  .pill {
+    height: 26px; padding: 0 10px; border-radius: 13px;
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; background: #29303a;
+    box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  }
+
+  .play-gate {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    background: rgba(12, 14, 18, .28);
+    cursor: pointer;
+    border: 0;
+    color: #e8edf4;
+    font: 13px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  .play-gate span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: #29303a;
+    box-shadow: 0 12px 40px rgba(0,0,0,.4);
+  }
+  .frame.is-playing .play-gate { display: none; }
+  button.mute, button.replay {
+    position: absolute; bottom: 12px; z-index: 9;
+    border: 0; border-radius: 6px; padding: 6px 10px;
+    background: #3a4250; color: #e8edf4; cursor: pointer; font-size: 12px;
+  }
+  button.replay { right: 16px; }
+  button.mute { right: 88px; }
+</style>
+</head>
+<body>
+  <div class="frame" id="shot">
+    <div class="world">
+      <div class="floor"></div>
+
+      <div class="ws ws-a"><div class="band">Refactor</div></div>
+      <div class="ws ws-b"><div class="band">Upgrade</div></div>
+      <div class="ws ws-c"><div class="band">Release</div></div>
+
+      <div class="win a-agent agent">
+        <div class="bar"><i class="status running"></i><i class="stub"></i></div>
+        <div class="body">
+          <div class="bubble" style="width:78%"></div>
+          <div class="bubble" style="width:60%"></div>
+          <div class="bubble" style="width:70%"></div>
+        </div>
+      </div>
+      <div class="win a-diff dark">
+        <div class="bar"><i class="status"></i><i class="stub"></i></div>
+        <div class="body">
+          <div class="line" style="width:64%"></div>
+          <div class="line del" style="width:52%"></div>
+          <div class="line add" style="width:58%"></div>
+          <div class="line add" style="width:68%"></div>
+        </div>
+      </div>
+
+      <div class="win b-agent agent">
+        <div class="bar"><i class="status turns-green"></i><i class="stub"></i></div>
+        <div class="body">
+          <div class="bubble" style="width:82%"></div>
+          <div class="bubble" style="width:58%"></div>
+          <div class="bubble" style="width:66%"></div>
+        </div>
+      </div>
+
+      <div class="win c-term dark">
+        <div class="bar"><i class="status turns-red"></i><i class="stub"></i></div>
+        <div class="body mono">
+          <div class="prompt"><span class="ps">~/mosaic %</span><span class="cmd">swift test</span></div>
+          <div class="line" style="width:70%"></div>
+          <div class="line" style="width:52%; background:#7dcea0"></div>
+          <div class="line" style="width:60%"></div>
+          <div class="prompt pop fail" style="--at:6.9s">✗ ReleaseTests — exit 65</div>
+        </div>
+      </div>
+
+      <div class="note">A meeting at 3.
+        <div class="line" style="width:74%"></div>
+        <div class="line pop" style="--at:.9s; width:60%"></div>
+        <div class="line pop" style="--at:1.7s; width:68%"></div>
+        <div class="line pop" style="--at:6.1s; width:52%"></div>
+      </div>
+    </div>
+
+    <div class="dim"></div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="state"><div><i class="big" style="background:var(--accent)"></i><div class="name">Refactor</div><div class="sub">running</div></div></div>
+      </div>
+      <div class="card">
+        <div class="state">
+          <div class="s1"><i class="big" style="background:var(--accent)"></i><div class="name">Upgrade</div><div class="sub">running</div></div>
+          <div class="s2"><i class="big" style="background:var(--green)"></i><div class="name">Upgrade</div><div class="sub">done</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="state">
+          <div class="s1"><i class="big" style="background:var(--accent)"></i><div class="name">Release</div><div class="sub">running</div></div>
+          <div class="s2"><i class="big" style="background:var(--red)"></i><div class="name">Release</div><div class="sub">exit 65</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="state"><div><i class="big" style="background:var(--quiet)"></i><div class="name">Meeting</div><div class="sub">note</div></div></div>
+      </div>
+    </div>
+
+    <div class="keycap">⌥ O</div>
+    <div class="cursor"></div>
+    <div class="pills"><div class="pill">Studio</div></div>
+    <button class="mute" type="button">Sound on</button>
+    <button class="replay" type="button">Replay</button>
+    <button class="play-gate" type="button"><span>Play shot</span></button>
+  </div>
+  <script src="tour-shot-audio/tour-music.js"></script>
+  <script>
+    const VO_KEY = "tour-shot-audio/one-key.wav";
+    const VO_SEEN = "tour-shot-audio/seen-without.wav";
+    let muted = false;
+    let ctx = null;
+    let vo1 = null;
+    let vo2 = null;
+    let voTimers = [];
+
+    function audioCtx() {
+      if (!ctx) ctx = new AudioContext();
+      return ctx;
+    }
+
+    function noiseBuffer(c, seconds) {
+      const n = Math.floor(c.sampleRate * seconds);
+      const buf = c.createBuffer(1, n, c.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) data[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+
+    function ping(c, t, freq, peak) {
+      const o = c.createOscillator();
+      o.type = "sine";
+      o.frequency.setValueAtTime(freq, t);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.connect(g).connect(c.destination);
+      o.start(t);
+      o.stop(t + 0.2);
+    }
+
+    function sweep(c, t, from, to, peak) {
+      const src = c.createBufferSource();
+      src.buffer = noiseBuffer(c, 0.4);
+      const f = c.createBiquadFilter();
+      f.type = "bandpass";
+      f.frequency.setValueAtTime(from, t);
+      f.frequency.exponentialRampToValueAtTime(to, t + 0.3);
+      f.Q.value = 0.7;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+      src.connect(f).connect(g).connect(c.destination);
+      src.start(t);
+      src.stop(t + 0.4);
+    }
+
+    function key(c, t) {
+      const src = c.createBufferSource();
+      src.buffer = noiseBuffer(c, 0.03);
+      const f = c.createBiquadFilter();
+      f.type = "highpass";
+      f.frequency.value = 2400;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.06, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+      src.connect(f).connect(g).connect(c.destination);
+      src.start(t);
+      src.stop(t + 0.03);
+    }
+
+    function click(c, t) {
+      const o = c.createOscillator();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(1100, t);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.12, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      o.connect(g).connect(c.destination);
+      o.start(t);
+      o.stop(t + 0.07);
+    }
+
+    function playScore() {
+      if (muted) return;
+      const c = audioCtx();
+      if (c.state === "suspended") c.resume();
+      const t0 = c.currentTime;
+      TourMusic.schedule(c, t0, 12, { seed: 51, ducks: [[3.0, 3.1], [7.5, 3.6]] });
+
+      for (let i = 0; i < 5; i++) key(c, t0 + 0.9 + i * 0.11);
+      for (let i = 0; i < 5; i++) key(c, t0 + 1.7 + i * 0.11);
+      sweep(c, t0 + 2.7, 420, 1600, 0.12);       // peek up
+      sweep(c, t0 + 5.55, 1600, 420, 0.1);       // let go
+      for (let i = 0; i < 4; i++) key(c, t0 + 6.1 + i * 0.11);
+      sweep(c, t0 + 7.15, 420, 1600, 0.12);      // peek again, locked
+      ping(c, t0 + 7.9, 300, 0.05);              // the red card registers
+      click(c, t0 + 10.15);                      // click it
+      sweep(c, t0 + 10.5, 420, 1800, 0.13);      // fly to Release
+      ping(c, t0 + 11.3, 660, 0.04);
+
+      vo1.currentTime = 0;
+      vo2.currentTime = 0;
+      voTimers.push(window.setTimeout(() => { if (!muted) vo1.play().catch(() => {}); }, 3000));
+      voTimers.push(window.setTimeout(() => { if (!muted) vo2.play().catch(() => {}); }, 7500));
+    }
+
+    function stopVO() {
+      voTimers.forEach(window.clearTimeout);
+      voTimers = [];
+      if (vo1) { vo1.pause(); vo1.currentTime = 0; }
+      if (vo2) { vo2.pause(); vo2.currentTime = 0; }
+    }
+
+    function startShot(frame) {
+      stopVO();
+      frame.classList.remove("is-playing");
+      void frame.offsetWidth;
+      frame.classList.add("is-playing");
+      playScore();
+    }
+
+    function bind(frame) {
+      if (!vo1) {
+        vo1 = new Audio(VO_KEY);
+        vo2 = new Audio(VO_SEEN);
+        vo1.preload = "auto";
+        vo2.preload = "auto";
+        vo1.volume = 0.88;
+        vo2.volume = 0.88;
+      }
+      frame.querySelector(".play-gate").addEventListener("click", () => startShot(frame));
+      frame.querySelector(".replay").addEventListener("click", () => startShot(frame));
+      frame.querySelector(".mute").addEventListener("click", (e) => {
+        muted = !muted;
+        e.currentTarget.textContent = muted ? "Sound off" : "Sound on";
+        if (muted) { stopVO(); TourMusic.stop(0.3); }
+      });
+    }
+
+    bind(document.getElementById("shot"));
+  </script>
+</body>
+</html>

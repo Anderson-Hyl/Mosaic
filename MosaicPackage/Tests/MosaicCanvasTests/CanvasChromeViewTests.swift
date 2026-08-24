@@ -69,6 +69,32 @@ struct CanvasChromeViewTests {
   }
 
   @Test
+  func pathFocusPillAppearsLeftOfWaiting() {
+    _ = NSApplication.shared
+    let view = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    view.layoutSubtreeIfNeeded()
+    #expect(view.pathFocusPill.isHidden)
+    view.applyPathFocus(
+      RoomPathFocus(path: "/tmp/App.swift", displayName: "App.swift")
+    )
+    view.layoutSubtreeIfNeeded()
+    #expect(!view.pathFocusPill.isHidden)
+    #expect(view.pathFocusPill.frame.maxX <= view.attentionPill.frame.minX + 0.5)
+  }
+
+  @Test
+  func jumpPaletteSitsAfterTheCanvasControls() {
+    _ = NSApplication.shared
+    let view = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    view.layoutSubtreeIfNeeded()
+    #expect(view.jumpPaletteButton.frame.minX >= view.chromeView.frame.maxX)
+    #expect(
+      view.jumpPaletteButton.frame.midX < view.bounds.midX,
+      "jump sits with the canvas controls, not the trailing room cluster"
+    )
+  }
+
+  @Test
   func zoomRowFiresTheVisibleCommands() {
     let chrome = makeChrome()
     var zoomIn = 0

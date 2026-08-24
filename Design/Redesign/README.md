@@ -12,6 +12,8 @@ Original Claude Design export (2026-08-17).
 | `Mosaic Tile 设计图（离线版）.html` | Per-tile target states. Schematic — do not paste content |
 | `Soundtrack Picker 提案（离线版）.html` | Picker brand vs accent, maximized single-row toolbar |
 | `Companion 设计（离线版）.html` | Parked 2026-08-20. Snapshot of the old target (House / thread / pairing). PNGs in `companion/` |
+| `Tour Shots · Index.html` | 2026-08-20 concept-shot series for the main tour (Product Tour.md part 1). Seven beats, pain first: One Visible at a Time (Act 0 tabs) → Scrolled Away → Mission to Canvas → The Strands → Two Asks → The Glance → Nothing Lost. VO + shared generative score in `tour-shot-audio/` |
+| `Tour Film · Three Strands.html` | 2026-08-21 full cut: the seven shots stitched into one 87s film — one continuous score with a finale, chapter bar, crossfade cuts. Self-contained (VO embedded as AAC data URIs); the per-shot files stay the editing masters |
 
 Implementation status and the remaining steps:
 
