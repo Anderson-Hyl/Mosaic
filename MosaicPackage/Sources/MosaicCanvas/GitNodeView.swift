@@ -8,6 +8,7 @@ final class GitNodeView: NSView {
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
   var onStateChange: ((CanvasNodeID, String) -> Void)?
+  var onPathFocused: ((CanvasNodeID, String) -> Void)?
   var onFollowContainer: ((CanvasNodeID) -> Void)?
   var onMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
   var onBindContainer: ((CanvasNodeID) -> Void)?
@@ -704,6 +705,11 @@ final class GitNodeView: NSView {
     invalidatePreview()
     renderPreview()
     onStateChange?(nodeID, configuration.contentValue)
+    if let relative = GitSelection.parse(itemID: itemID)?.relativePath,
+      let root = snapshot?.repositoryRoot
+    {
+      onPathFocused?(nodeID, (root as NSString).appendingPathComponent(relative))
+    }
   }
 
   private func invalidatePreview() {

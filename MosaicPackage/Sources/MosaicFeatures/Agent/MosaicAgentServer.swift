@@ -215,7 +215,8 @@ public final class MosaicAgentServer {
         Read the loaded room's canvas: workspace regions with their frames \
         and layouts, every tile with its geometry, content, camera shortcut \
         and the workspace containing it (tiles outside every region are \
-        free), and `presentation` — what the user is looking at right now. A \
+        free), and `presentation` — what the user is looking at right now \
+        (`focus_path` is the file they last pointed at in Files or Git). A \
         windowStream tile also reports the window it is showing. A web tile \
         reports its stored homepage, not the page currently on screen.
         """,
@@ -255,6 +256,8 @@ public final class MosaicAgentServer {
             "background_style": .string(state.canvas.backgroundStyle.rawValue),
             "can_undo": .bool(!state.undoStack.isEmpty),
             "can_redo": .bool(!state.redoStack.isEmpty),
+            "focus_path": state.pathFocus.map { .string($0.path) } ?? .null,
+            "focus_path_display": state.pathFocus.map { .string($0.displayName) } ?? .null,
           ]),
           "workspaces": .array(
             state.canvas.workspaces.map { region in

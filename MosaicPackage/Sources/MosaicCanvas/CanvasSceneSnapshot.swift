@@ -121,6 +121,7 @@ public struct CanvasSceneCallbacks: Sendable {
   public var exitMaximizedRequested: @MainActor @Sendable () -> Void
   /// A click on a glance card while the room is in overview.
   public var overviewPickRequested: @MainActor @Sendable (CanvasNodeID) -> Void
+  public var pathFocused: @MainActor @Sendable (CanvasNodeID, String) -> Void
   /// A region was moved, resized, or brought to the front.
   public var regionsChanged: @MainActor @Sendable ([CanvasWorkspaceRegion]) -> Void
   /// A region was clicked — anywhere inside it, not just the title strip.
@@ -177,7 +178,8 @@ public struct CanvasSceneCallbacks: Sendable {
     regionMaximizeToggleRequested: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {},
-    overviewPickRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
+    overviewPickRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
+    pathFocused: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in }
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
     self.nodesReordered = nodesReordered
@@ -200,6 +202,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.regionLayoutMenuRequested = regionLayoutMenuRequested
     self.exitMaximizedRequested = exitMaximizedRequested
     self.overviewPickRequested = overviewPickRequested
+    self.pathFocused = pathFocused
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved

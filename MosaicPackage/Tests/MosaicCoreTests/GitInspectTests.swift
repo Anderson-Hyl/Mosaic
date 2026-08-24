@@ -160,9 +160,11 @@ struct GitInspectParseTests {
 
   @Test
   func selectionIDsRoundTrip() {
+    #expect(GitSelection.parse(itemID: "untracked:.agent/")?.relativePath == ".agent/")
     #expect(GitSelection.parse(itemID: "untracked:.agent/") == .untracked(path: ".agent/"))
     #expect(GitSelection.parse(itemID: "changed:Foo.swift") == .changed(path: "Foo.swift"))
     #expect(GitSelection.parse(itemID: "commit:4abb4232") == .commit(sha: "4abb4232"))
+    #expect(GitSelection.parse(itemID: "commit:4abb4232")?.relativePath == nil)
     #expect(GitSelection.parse(itemID: "group:untracked") == nil)
   }
 

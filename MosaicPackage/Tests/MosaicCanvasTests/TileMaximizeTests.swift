@@ -67,6 +67,151 @@ struct TileMaximizeTests {
     return walk(host)
   }
 
+  private func viewPoint(_ world: CanvasPoint) -> NSPoint {
+    NSPoint(x: 400 + world.x, y: 300 + world.y)
+  }
+
+  private func mouse(
+    _ type: NSEvent.EventType,
+    at viewPoint: NSPoint,
+    clickCount: Int = 1,
+    in canvas: InfiniteCanvasNSView,
+    window: NSWindow
+  ) -> NSEvent {
+    let windowPoint = canvas.convert(viewPoint, to: nil)
+    return NSEvent.mouseEvent(
+      with: type,
+      location: windowPoint,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: clickCount,
+      pressure: 1
+    )!
+  }
+
+  @Test func doubleClickingTheTitleBarMaximizes() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    var toggled: CanvasNodeID?
+    var focused: CanvasNodeID??
+    canvas.callbacks = CanvasSceneCallbacks(
+      focusChanged: { focused = $0 },
+      maximizeToggleRequested: { toggled = $0 }
+    )
+
+    let point = viewPoint(CanvasPoint(x: 0, y: node.frame.minY + 10))
+    canvas.mouseDown(
+      with: mouse(.leftMouseDown, at: point, clickCount: 2, in: canvas, window: window)
+    )
+    #expect(toggled == node.id)
+    #expect(focused == nil, "maximize is a chrome gesture, not an edit")
+  }
+
+  @Test func doubleClickingTheBodyDoesNotMaximize() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let point = viewPoint(node.frame.center)
+    canvas.mouseDown(
+      with: mouse(.leftMouseDown, at: point, clickCount: 2, in: canvas, window: window)
+    )
+    #expect(toggled == nil)
+  }
+
+  @Test func aSingleClickOnTheTitleBarDoesNotMaximize() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let point = viewPoint(CanvasPoint(x: 0, y: node.frame.minY + 10))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: point, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: point, in: canvas, window: window))
+    #expect(toggled == nil)
+  }
+
+  @Test func clickingTheTitleBarSelectsWithoutEditing() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    var selection: Set<CanvasNodeID> = []
+    var focused: CanvasNodeID??
+    canvas.callbacks = CanvasSceneCallbacks(
+      selectionChanged: { selection = $0 },
+      focusChanged: { focused = $0 }
+    )
+
+    let point = viewPoint(CanvasPoint(x: 0, y: node.frame.minY + 10))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: point, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: point, in: canvas, window: window))
+    #expect(selection == [node.id])
+    #expect(focused == nil, "the title bar is chrome, like a window's")
+  }
+
+  @Test func doubleClickingTheTitleBarWhileMaximizedRestores() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [node.id],
+        focusedNodeID: node.id,
+        maximizedNodeID: node.id
+      ),
+      forceViewport: true
+    )
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let host = firstHost(in: canvas, id: node.id)
+    let point = NSPoint(x: canvas.bounds.midX, y: (host?.frame.minY ?? 38) + 10)
+    canvas.mouseDown(
+      with: mouse(.leftMouseDown, at: point, clickCount: 2, in: canvas, window: window)
+    )
+    #expect(toggled == node.id)
+  }
+
+  @Test func doubleClickingTheTitleBarOnAZoomedOutCanvasMaximizes() {
+    let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [node])
+    defer { window.orderOut(nil) }
+
+    let zoom = 0.5
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: zoom)
+      ),
+      forceViewport: true
+    )
+
+    var toggled: CanvasNodeID?
+    canvas.callbacks = CanvasSceneCallbacks(maximizeToggleRequested: { toggled = $0 })
+
+    let world = CanvasPoint(x: 0, y: node.frame.minY + 10)
+    let point = NSPoint(x: 400 + world.x * zoom, y: 300 + world.y * zoom)
+    canvas.mouseDown(
+      with: mouse(.leftMouseDown, at: point, clickCount: 2, in: canvas, window: window)
+    )
+    #expect(toggled == node.id)
+  }
+
   @Test func maximizingFillsTheViewportAtOneToOne() throws {
     let node = note("A", frame: CanvasRect(x: -80, y: -60, width: 160, height: 120))
     let (window, canvas) = makeCanvas(nodes: [node])
@@ -128,6 +273,49 @@ struct TileMaximizeTests {
 
     // The button now reads "Restore".
     #expect(titleBarButton("Restore", on: canvas, forNode: node.id) != nil)
+  }
+
+  /// ⌥O while fullscreen must still open the room switcher: the maximize
+  /// window stays, the 1:1 projection steps aside, and every tile in view
+  /// becomes a glance card.
+  @Test func overviewWhileMaximizedShowsTheRoomAsGlanceCards() throws {
+    let a = note("A", frame: CanvasRect(x: -200, y: -80, width: 160, height: 120))
+    let b = note("B", frame: CanvasRect(x: 40, y: -80, width: 160, height: 120))
+    let (window, canvas) = makeCanvas(nodes: [a, b])
+    defer { window.orderOut(nil) }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [a, b],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [a.id],
+        focusedNodeID: a.id,
+        maximizedNodeID: a.id
+      ),
+      forceViewport: true
+    )
+    let maximized = try #require(firstHost(in: canvas, id: a.id))
+    #expect(maximized.frame.width == canvas.bounds.width)
+    #expect(firstHost(in: canvas, id: b.id) == nil)
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        nodes: [a, b],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        maximizedNodeID: a.id,
+        isOverviewing: true
+      ),
+      forceViewport: true
+    )
+
+    let hostA = try #require(firstHost(in: canvas, id: a.id))
+    let hostB = try #require(firstHost(in: canvas, id: b.id))
+    #expect(hostA.isShowingGlanceForTesting)
+    #expect(hostB.isShowingGlanceForTesting)
+    #expect(
+      hostA.frame.width < canvas.bounds.width,
+      "glance cards are the tile's screen box, not the window"
+    )
   }
 
   /// A click on the maximized tile outside every button and the content itself

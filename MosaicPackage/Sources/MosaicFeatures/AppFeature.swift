@@ -398,6 +398,8 @@ public struct AppFeature {
     public var isJumpPalettePresented: Bool
     /// After a palette pick in another room, maximize once that canvas lands.
     var pendingPaletteMaximize: Bool
+    /// File the user just pointed at in Files or Git. Runtime only.
+    public var pathFocus: RoomPathFocus?
 
     public init(
       phase: Phase = .launching,
@@ -437,7 +439,8 @@ public struct AppFeature {
       focusMRU: TileFocusMRU = TileFocusMRU(),
       focusWalk: TileFocusWalk? = nil,
       overview: TileOverview? = nil,
-      isJumpPalettePresented: Bool = false
+      isJumpPalettePresented: Bool = false,
+      pathFocus: RoomPathFocus? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -480,6 +483,7 @@ public struct AppFeature {
       self.overview = overview
       self.isJumpPalettePresented = isJumpPalettePresented
       self.pendingPaletteMaximize = false
+      self.pathFocus = pathFocus
     }
 
     /// Any store-owned modal is up. Wallpaper is presented locally and is
@@ -722,6 +726,7 @@ public struct AppFeature {
     case mru(MRUAction)
     case overview(OverviewAction)
     case jumpPalette(JumpPaletteAction)
+    case pathFocusSet(path: String, source: CanvasNodeID)
   }
 
   public enum CancelID: Hashable, Sendable {
@@ -1079,6 +1084,7 @@ public struct AppFeature {
         // A walk belongs to the room it started in.
         state.cancelFocusWalk()
         state.cancelOverview()
+        state.pathFocus = nil
         // A different room is a different history — and the undo card offered
         // a step from the history that just ended.
         state.undoStack = []
@@ -2410,6 +2416,7 @@ public struct AppFeature {
         state.roomDirectory = snapshot.roomDirectory
         state.cancelFocusWalk()
         state.cancelOverview()
+        state.pathFocus = nil
         // A different room is a different history (also when arriving via close).
         state.undoStack = []
         state.redoStack = []
@@ -2449,6 +2456,13 @@ public struct AppFeature {
 
       case let .jumpPalette(paletteAction):
         return applyJumpPalette(paletteAction, state: &state)
+
+      case let .pathFocusSet(path, source):
+        let roots = [state.activeWorkspaceDirectory, state.roomDirectory].compactMap { $0 }
+        let next = RoomPathFocus.make(path: path, relativeTo: roots, sourceTileID: source)
+        guard state.pathFocus != next else { return .none }
+        state.pathFocus = next
+        return .none
 
       case .canvas(.viewportSettled):
         if state.overview != nil { return .none }
@@ -3026,7 +3040,6 @@ public struct AppFeature {
     switch action {
     case let .enter(viewport):
       guard state.overview == nil else { return .none }
-      guard !state.canvas.isPresentingMaximize else { return .none }
       guard
         let frame = CanvasFeature.roomFrame(
           nodes: state.canvas.nodes,
@@ -3059,8 +3072,13 @@ public struct AppFeature {
 
     case let .pick(id):
       guard state.canvas.nodes[id: id] != nil else { return .none }
+      let originViewport = state.overview?.originViewport
+      let keepOriginCamera = state.canvas.isPresentingMaximize
       state.overview = nil
       state.canvas.isOverviewing = false
+      if keepOriginCamera, let originViewport {
+        state.canvas.viewport = originViewport
+      }
       state.canvas.focusTile(id, fit: true)
       state.recordFocus(id)
       return persistCanvasEffect(state: state)

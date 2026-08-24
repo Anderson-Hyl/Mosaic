@@ -21,6 +21,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// A tile rewrote durable configuration that rides in `content` (files,
   /// git, rain intensity). Same debounced persist path a note's typing takes.
   public var onFilesStateChange: ((CanvasNodeID, String) -> Void)?
+  public var onPathFocused: ((CanvasNodeID, String) -> Void)?
   public var gitPlacementContext: ((CanvasNodeID) -> GitPlacementContext)?
   public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
   public var onGitMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
@@ -134,6 +135,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onStateChange = { [weak self] id, content in
         self?.onFilesStateChange?(id, content)
       }
+      view.onPathFocused = { [weak self] id, path in
+        self?.onPathFocused?(id, path)
+      }
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
       }
@@ -194,6 +198,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onStateChange = { [weak self] id, content in
         self?.onFilesStateChange?(id, content)
+      }
+      view.onPathFocused = { [weak self] id, path in
+        self?.onPathFocused?(id, path)
       }
       view.onFollowContainer = { [weak self] id in
         self?.onGitFollowContainer?(id)

@@ -152,6 +152,7 @@ public final class MosaicRootViewController: NSViewController {
       self.applySoundtrackTransport(self.store.soundtrack)
       self.syncAttentionFocus()
       self.refreshAttentionPill()
+      self.canvasController?.applyPathFocus(self.store.pathFocus)
       if self.store.isModalSheetPresented || self.store.isAppLocked {
         self.dismissFocusSwitch(commit: false)
       }
@@ -694,6 +695,12 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
+    }
+    canvas.onPathFocusActivate = { [weak self] in
+      self?.activatePathFocus()
+    }
+    canvas.onPathFocused = { [weak self] id, path in
+      self?.store.send(.pathFocusSet(path: path, source: id))
     }
     canvas.onJumpPalette = { [weak self] in
       self?.toggleJumpPaletteFromKeyboard()
@@ -1468,6 +1475,19 @@ public final class MosaicRootViewController: NSViewController {
     refreshWaitingElsewhere(from: waiting)
   }
 
+  private func activatePathFocus() {
+    guard let focus = store.pathFocus else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(focus.path, forType: .string)
+    canvasController?.onStatusMessage?("Copied")
+    if let id = store.canvas.focusedNodeID,
+      let node = store.canvas.nodes[id: id],
+      node.kind.carriesProcess
+    {
+      _ = try? terminalSessions.sendInput(for: id, text: focus.path, submit: false)
+    }
+  }
+
   private func applyAttentionPill(waiting: [CanvasNodeID]) {
     let titles = Self.waitingTitles(
       waiting: waiting,
@@ -1686,7 +1706,6 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleOverview: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     if store.overview != nil { return true }
-    guard !store.canvas.isPresentingMaximize else { return false }
     return CanvasFeature.roomFrame(
       nodes: store.canvas.nodes,
       workspaces: store.canvas.workspaces
@@ -1900,6 +1919,11 @@ public final class MosaicRootViewController: NSViewController {
   private func pickOverviewTile(_ id: CanvasNodeID) {
     overviewPeeking = false
     guard store.overview != nil else { return }
+    if store.canvas.isPresentingMaximize {
+      store.send(.overview(.pick(id)))
+      canvasController?.moveCamera(to: store.canvas.viewport, duration: 0)
+      return
+    }
     guard let node = store.canvas.nodes[id: id] else { return }
     let start = canvasController?.cameraViewport ?? store.canvas.viewport
     let target = CanvasViewport(

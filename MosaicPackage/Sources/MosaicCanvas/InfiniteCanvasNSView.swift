@@ -129,6 +129,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// which would undo the extension the click just made.
   private var pendingActivationExtendsSelection = false
   private var pendingActivationWasAlreadySelected = false
+  private var mouseDownWasTitleBar = false
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
   private var pendingOverviewPickID: CanvasNodeID?
@@ -456,6 +457,9 @@ public final class InfiniteCanvasNSView: NSView {
         self.snapshot.nodes[index].content = content
       }
       self.callbacks.nodeContentChanged(id, content)
+    }
+    factory.onPathFocused = { [weak self] id, path in
+      self?.callbacks.pathFocused(id, path)
     }
     // A terminal opens in the folder of whichever region it sits inside; a free
     // tile gets no folder and falls back to the store's default.
@@ -967,6 +971,7 @@ public final class InfiniteCanvasNSView: NSView {
 
     window?.makeFirstResponder(self)
     let viewPoint = convert(event.locationInWindow, from: nil)
+    mouseDownWasTitleBar = false
 
     if snapshot.isOverviewing {
       handleOverviewMouseDown(at: viewPoint)
@@ -1256,6 +1261,16 @@ public final class InfiniteCanvasNSView: NSView {
     event: NSEvent,
     limitedTo members: Set<CanvasNodeID>?
   ) {
+    mouseDownWasTitleBar = isTitleBarClick(node, at: viewPoint)
+    if event.clickCount >= 2, mouseDownWasTitleBar {
+      if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
+        endEditing()
+      }
+      updateSelection([node.id])
+      raiseToFront(node.id)
+      callbacks.maximizeToggleRequested(node.id)
+      return
+    }
     if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
       endEditing()
     }
@@ -1537,8 +1552,12 @@ public final class InfiniteCanvasNSView: NSView {
   /// onto that same space — the same arrangement, at window size. The header
   /// names the workspace either way. Content renders at 1:1, so a terminal
   /// reflows to more columns instead of showing bigger glyphs.
+  ///
+  /// Overview wins: glance cards need the room camera, not the fullscreen
+  /// projection. The maximize window stays; only the projection steps aside.
   private func maximizePresentation() -> MaximizePresentation? {
     guard bounds.width > 0, bounds.height > 0 else { return nil }
+    guard !snapshot.isOverviewing else { return nil }
 
     // A maximized tile wins over a maximized region: it is the inner level —
     // maximizing a tile from inside a fullscreen workspace covers it.
@@ -1575,6 +1594,11 @@ public final class InfiniteCanvasNSView: NSView {
   ) {
     guard let projection = presentation.projection else {
       guard let node = presentation.hitTile(at: viewPoint) else { return }
+      mouseDownWasTitleBar = isTitleBarClick(node, at: viewPoint)
+      if event.clickCount >= 2, mouseDownWasTitleBar {
+        callbacks.maximizeToggleRequested(node.id)
+        return
+      }
       if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
         endEditing()
       }
@@ -2045,7 +2069,10 @@ public final class InfiniteCanvasNSView: NSView {
     if let pendingActivationNodeID, let mouseDownViewPoint, !pendingActivationExtendsSelection {
       let end = convert(event.locationInWindow, from: nil)
       let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
-      if moved <= dragActivationSlop, shouldBeginEditing(pendingActivationNodeID) {
+      if moved <= dragActivationSlop,
+        !mouseDownWasTitleBar,
+        shouldBeginEditing(pendingActivationNodeID)
+      {
         beginEditing(pendingActivationNodeID)
       }
     }
@@ -2485,6 +2512,11 @@ public final class InfiniteCanvasNSView: NSView {
     return snapshot.nodes.last {
       candidates.contains($0.id) && $0.frame.contains(worldPoint)
     }
+  }
+
+  private func isTitleBarClick(_ node: CanvasNode, at viewPoint: CGPoint) -> Bool {
+    guard node.kind != .text else { return false }
+    return hostViews[node.id]?.isTitleBar(atCanvasPoint: viewPoint, from: self) ?? false
   }
 
   private func rebuildSpatialIndex() {

@@ -76,6 +76,15 @@ final class CanvasNodeHostView: NSView {
     return super.hitTest(point)
   }
 
+  func isTitleBar(atCanvasPoint point: CGPoint, from canvas: NSView) -> Bool {
+    let local = convert(point, from: canvas)
+    guard bounds.contains(local) else { return false }
+    let size = scaleView.frame.size
+    guard size.width > 0, size.height > 0 else { return false }
+    let worldY = local.y / size.height * scaleView.bounds.height
+    return worldY >= 0 && worldY < TileChrome.titleBarHeight(theme: theme)
+  }
+
   var terminalText: String? { (contentView as? TerminalNodeView)?.terminalText }
 
   func update(
@@ -258,6 +267,10 @@ final class CanvasNodeHostView: NSView {
   private func layoutGlance() {
     guard glanceView.superview === self else { return }
     glanceView.frame = bounds
+  }
+
+  var isShowingGlanceForTesting: Bool {
+    glanceView.superview === self && !glanceView.isHidden
   }
 
   /// The gesture-time half of `layoutContent`: same on-screen box, but carried
