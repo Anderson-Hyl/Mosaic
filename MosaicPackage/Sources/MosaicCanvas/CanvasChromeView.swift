@@ -421,6 +421,7 @@ public final class CanvasChromeView: NSView {
     ("⌥/⌘ scroll", "zoom"),
     ("space-drag", "pan"),
     ("⌘-drag", "new workspace"),
+    ("⌘W", "close tile"),
   ]
 }
 

@@ -420,6 +420,22 @@ struct TileShortcutTests {
       ) == nil,
       "plain ⌘K opens the jump palette"
     )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "w", modifiers: .command)
+      ) == .closeTile
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "W", modifiers: .command)
+      ) == .closeTile
+    )
+    #expect(
+      MosaicRootViewController.canvasChromeChord(
+        from: keyEvent(characters: "w", modifiers: [.command, .shift])
+      ) == nil,
+      "plain ⌘W closes a tile, not the window"
+    )
   }
 
   @Test

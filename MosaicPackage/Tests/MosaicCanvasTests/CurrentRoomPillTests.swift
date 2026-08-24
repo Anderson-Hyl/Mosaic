@@ -1,4 +1,5 @@
 import AppKit
+import MosaicComponents
 import MosaicCore
 import Testing
 
@@ -23,5 +24,13 @@ struct CurrentRoomPillTests {
     #expect(pill.showsPinForTesting == true)
     pill.tint = nil
     #expect(pill.showsPinForTesting == false)
+  }
+
+  @Test
+  func plateMatchesControlHeight() {
+    let pill = CurrentRoomPill(frame: .zero)
+    pill.title = "Lab"
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    #expect(abs(pill.fittingSize.height - MosaicTheme.standard.controlHeight) < 0.5)
   }
 }

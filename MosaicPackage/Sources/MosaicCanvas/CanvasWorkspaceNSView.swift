@@ -416,7 +416,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private func pillOverlayConstraints(for overlay: NSView) -> [NSLayoutConstraint] {
     let size = roomPill.fittingSize
     let width = size.width > 1 ? size.width : roomPill.bounds.width
-    let height = size.height > 1 ? size.height : 26
+    let height = size.height > 1 ? size.height : MosaicTheme.standard.controlHeight
     return [
       overlay.leadingAnchor.constraint(equalTo: roomPill.leadingAnchor),
       overlay.topAnchor.constraint(equalTo: roomPill.topAnchor),
@@ -502,7 +502,7 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func measuredOverlayHeight(_ overlay: NSView) -> CGFloat {
-    let maxHeight = max(26, bounds.height - 16)
+    let maxHeight = max(MosaicTheme.standard.controlHeight, bounds.height - 16)
     let fitted = overlay.fittingSize.height
     if fitted > 1 { return min(maxHeight, fitted) }
     return min(maxHeight, 180)
@@ -692,6 +692,7 @@ final class CurrentRoomPill: NSView {
   private let titleLabel = NSTextField(labelWithString: "Room")
   private var pinWidth: NSLayoutConstraint!
   private var titleAfterPin: NSLayoutConstraint!
+  private var heightConstraint: NSLayoutConstraint!
   private var theme = MosaicTheme.standard
   private var isHovered = false
   private var isPressed = false
@@ -714,6 +715,7 @@ final class CurrentRoomPill: NSView {
 
     pinWidth = pinView.widthAnchor.constraint(equalToConstant: 0)
     titleAfterPin = titleLabel.leadingAnchor.constraint(equalTo: pinView.trailingAnchor, constant: 0)
+    heightConstraint = heightAnchor.constraint(equalToConstant: MosaicTheme.standard.controlHeight)
 
     NSLayoutConstraint.activate([
       pinView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -726,7 +728,7 @@ final class CurrentRoomPill: NSView {
       titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
       titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
 
-      heightAnchor.constraint(equalToConstant: 26),
+      heightConstraint,
     ])
     setContentHuggingPriority(.required, for: .horizontal)
     setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -756,6 +758,8 @@ final class CurrentRoomPill: NSView {
   func apply(theme: MosaicTheme) {
     self.theme = theme
     titleLabel.font = .systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
+    heightConstraint.constant = theme.controlHeight
+    invalidateIntrinsicContentSize()
     refresh()
   }
 
@@ -871,7 +875,7 @@ private final class CanvasRoomButton: NSView {
       iconView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      heightAnchor.constraint(equalToConstant: 28),
+      heightAnchor.constraint(equalToConstant: MosaicTheme.standard.controlHeight),
     ])
 
     addTrackingArea(

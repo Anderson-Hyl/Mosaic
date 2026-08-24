@@ -764,6 +764,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     store.send(.deleteSelection)
   }
 
+  public func closeTile(_ id: CanvasNodeID) {
+    closeNode(id)
+  }
+
   /// The title bar's close button — one specific tile, regardless of whatever
   /// else is selected.
   private func closeNode(_ id: CanvasNodeID) {

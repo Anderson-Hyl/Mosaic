@@ -102,6 +102,20 @@ struct CanvasChromeViewTests {
   }
 
   @Test
+  func topLeadingChromeSharesControlHeight() {
+    _ = NSApplication.shared
+    let view = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    view.roomName = "Lab"
+    view.layoutSubtreeIfNeeded()
+    let height = MosaicTheme.standard.controlHeight
+    let row = [view.lobbyButton, view.roomPill, view.chromeView, view.jumpPaletteButton]
+    for item in row {
+      #expect(abs(item.frame.height - height) < 0.5)
+      #expect(abs(item.frame.midY - view.lobbyButton.frame.midY) < 0.5)
+    }
+  }
+
+  @Test
   func zoomRowFiresTheVisibleCommands() {
     let chrome = makeChrome()
     var zoomIn = 0
@@ -134,6 +148,7 @@ struct CanvasChromeViewTests {
         "⌥/⌘ scroll",
         "space-drag",
         "⌘-drag",
+        "⌘W",
       ]
     )
   }
