@@ -74,6 +74,14 @@ enum MosaicApplication {
     )
     openPRReview.keyEquivalentModifierMask = [.command, .shift]
     fileMenu.addItem(openPRReview)
+    fileMenu.addItem(.separator())
+    let closeTile = NSMenuItem(
+      title: "Close Tile",
+      action: #selector(MosaicRootViewController.mosaicCloseTile(_:)),
+      keyEquivalent: "w"
+    )
+    closeTile.keyEquivalentModifierMask = [.command]
+    fileMenu.addItem(closeTile)
     let fileItem = NSMenuItem()
     fileItem.submenu = fileMenu
     mainMenu.addItem(fileItem)

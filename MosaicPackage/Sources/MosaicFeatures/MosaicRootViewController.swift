@@ -274,10 +274,10 @@ public final class MosaicRootViewController: NSViewController {
     return true
   }
 
-  /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⇧⌘M maximize,
-  /// ⌘U soundtrack picker, ⌘K jump palette, ⌥` jump to the next waiting tile,
-  /// ⌥Tab bounces focus, ⌥O toggles room overview, and ⌥H goes to the lobby.
-  /// Same window and sheet gates as camera shortcuts.
+  /// ⌘± steps zoom along 25/50/75/100/150/200, ⌘0 fit, ⌘N new, ⌘W close tile,
+  /// ⇧⌘M maximize, ⌘U soundtrack picker, ⌘K jump palette, ⌥` jump to the next
+  /// waiting tile, ⌥Tab bounces focus, ⌥O toggles room overview, and ⌥H goes
+  /// to the lobby. Same window and sheet gates as camera shortcuts.
   ///
   /// Not gated on "is a text field first responder": selecting a tile always
   /// focuses its note/shell so typing works, and ⌘-chords never insert text.
@@ -310,6 +310,8 @@ public final class MosaicRootViewController: NSViewController {
       toggleJumpPaletteFromKeyboard()
     case .goHome:
       goHomeFromChrome()
+    case .closeTile:
+      closeTileFromKeyboard()
     }
     return true
   }
@@ -357,11 +359,12 @@ public final class MosaicRootViewController: NSViewController {
     case toggleOverview
     case jumpPalette
     case goHome
+    case closeTile
   }
 
-  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⇧⌘M (maximize), ⇧⌘E
-  /// (move to open space), ⌘U (soundtrack picker), ⌘K (jump palette), ⌥` (next waiting),
-  /// ⌥Tab (MRU bounce), ⌥O (overview), ⌥H (lobby). Nil for anything else.
+  /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⌘W (close tile),
+  /// ⇧⌘M (maximize), ⇧⌘E (move to open space), ⌘U (soundtrack picker), ⌘K (jump palette),
+  /// ⌥` (next waiting), ⌥Tab (MRU bounce), ⌥O (overview), ⌥H (lobby). Nil for anything else.
   ///
   /// ⌘0 is Fit — lobby does not steal it.
   static func canvasChromeChord(from event: NSEvent) -> CanvasChromeChord? {
@@ -404,6 +407,8 @@ public final class MosaicRootViewController: NSViewController {
       return .openSoundtrack
     case "k", "K":
       return .jumpPalette
+    case "w", "W":
+      return .closeTile
     default:
       return nil
     }
@@ -438,6 +443,12 @@ public final class MosaicRootViewController: NSViewController {
     if let regionID = store.activeWorkspaceID {
       store.send(.canvas(.toggleRegionMaximized(regionID)))
     }
+  }
+
+  private func closeTileFromKeyboard() {
+    guard !store.isAppLocked else { return }
+    guard let id = store.canvas.focusedNodeID ?? store.canvas.selection.first else { return }
+    canvasController?.closeTile(id)
   }
 
   /// Sheets, foreign key windows, and missing canvas block every canvas chord.
@@ -1335,6 +1346,8 @@ public final class MosaicRootViewController: NSViewController {
       return canOpenJumpPalette
     case #selector(mosaicGoHome(_:)):
       return canGoHome
+    case #selector(mosaicCloseTile(_:)):
+      return canCloseTile
     default:
       return true
     }
@@ -1412,8 +1425,19 @@ public final class MosaicRootViewController: NSViewController {
     goHomeFromChrome()
   }
 
+  @objc public func mosaicCloseTile(_ sender: Any?) {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    closeTileFromKeyboard()
+  }
+
   private var canGoHome: Bool {
     canvasKeyboardShortcutsAreAvailable() && store.outline.contains(where: \.isLobby)
+  }
+
+  private var canCloseTile: Bool {
+    canvasKeyboardShortcutsAreAvailable()
+      && !store.isAppLocked
+      && (store.canvas.focusedNodeID ?? store.canvas.selection.first) != nil
   }
 
   private func goHomeFromChrome() {
