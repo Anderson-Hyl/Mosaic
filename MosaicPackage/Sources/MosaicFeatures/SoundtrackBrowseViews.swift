@@ -214,6 +214,24 @@ final class SoundtrackPosterView: NSView {
     isHovered = hovered
     refreshOverlay()
   }
+
+  func syncHoverFromMouse() {
+    guard let window else {
+      if isHovered {
+        isHovered = false
+        isPressed = false
+        refreshOverlay()
+      }
+      return
+    }
+    let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    let hovered = bounds.contains(local)
+    if hovered != isHovered {
+      isHovered = hovered
+      if !hovered { isPressed = false }
+      refreshOverlay()
+    }
+  }
 }
 
 @MainActor
@@ -349,6 +367,27 @@ final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
   }
 
   var posterForTesting: SoundtrackPosterView { artworkPoster }
+
+  func syncHoverFromMouse() {
+    guard !isSkeleton else { return }
+    guard let window else {
+      if isHovered {
+        isHovered = false
+        isPressed = false
+        MosaicHoverLift.apply(to: self, lifted: false)
+      }
+      artworkPoster.syncHoverFromMouse()
+      return
+    }
+    let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    let hovered = bounds.contains(local)
+    if hovered != isHovered {
+      isHovered = hovered
+      if !hovered { isPressed = false }
+      MosaicHoverLift.apply(to: self, lifted: hovered && !isPressed)
+    }
+    artworkPoster.syncHoverFromMouse()
+  }
 
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: .pointingHand)
@@ -534,6 +573,9 @@ final class SoundtrackCoverGridView: NSView {
       card.frame = NSRect(x: x, y: y, width: cover, height: cellHeight)
     }
     revealVisibleCards()
+    for card in cards {
+      card.syncHoverFromMouse()
+    }
   }
 
   func contentHeight(forWidth width: CGFloat) -> CGFloat {
@@ -567,6 +609,9 @@ final class SoundtrackCoverGridView: NSView {
 
   @objc private func clipViewBoundsChanged(_ notification: Notification) {
     revealVisibleCards()
+    for card in cards {
+      card.syncHoverFromMouse()
+    }
   }
 
   private func refreshSelection() {
@@ -594,7 +639,6 @@ final class SoundtrackAlbumPageView: NSView {
   private var heightConstraint: NSLayoutConstraint?
   private var theme = MosaicTheme.standard
   private(set) var tracks: [SoundtrackTrack] = []
-
   override var isFlipped: Bool { true }
 
   override init(frame frameRect: NSRect) {
@@ -624,6 +668,15 @@ final class SoundtrackAlbumPageView: NSView {
     addSubview(artistField)
     addSubview(playButton)
 
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+
     NSLayoutConstraint.activate([
       artwork.leadingAnchor.constraint(equalTo: leadingAnchor),
       artwork.topAnchor.constraint(equalTo: topAnchor, constant: 4),
@@ -646,6 +699,58 @@ final class SoundtrackAlbumPageView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    NotificationCenter.default.removeObserver(
+      self,
+      name: NSView.boundsDidChangeNotification,
+      object: nil
+    )
+    guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+    clip.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(clipViewBoundsChanged),
+      name: NSView.boundsDidChangeNotification,
+      object: clip
+    )
+    syncRowHoverFromMouse()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    syncRowHover(at: convert(event.locationInWindow, from: nil))
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    syncRowHover(at: convert(event.locationInWindow, from: nil))
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.contains(local) {
+      syncRowHover(at: local)
+    } else {
+      syncRowHover(at: nil)
+    }
   }
 
   func apply(
@@ -698,6 +803,34 @@ final class SoundtrackAlbumPageView: NSView {
         height: Self.rowHeight
       )
     }
+    if window != nil {
+      syncRowHoverFromMouse()
+    }
+  }
+
+  @objc private func clipViewBoundsChanged(_ notification: Notification) {
+    syncRowHoverFromMouse()
+  }
+
+  func syncRowHoverFromMouse() {
+    guard let window else {
+      syncRowHover(at: nil)
+      return
+    }
+    syncRowHover(at: convert(window.mouseLocationOutsideOfEventStream, from: nil))
+  }
+
+  func syncRowHover(at pointInPage: NSPoint?) {
+    for row in rows {
+      let hovered: Bool
+      if let pointInPage {
+        let local = row.convert(pointInPage, from: self)
+        hovered = row.bounds.contains(local)
+      } else {
+        hovered = false
+      }
+      row.setHovered(hovered)
+    }
   }
 
   private func refreshHeight(forWidth width: CGFloat) {
@@ -716,6 +849,7 @@ final class SoundtrackAlbumPageView: NSView {
 final class SoundtrackTrackRow: NSView {
   var onSelect: (() -> Void)?
 
+  private let indexSlot = NSView(frame: .zero)
   private let numberField = NSTextField(labelWithString: "")
   private let playIcon = NSImageView(frame: .zero)
   private let titleField = NSTextField(labelWithString: "")
@@ -731,14 +865,17 @@ final class SoundtrackTrackRow: NSView {
     setAccessibilityRole(.button)
 
     numberField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    numberField.alignment = .right
+    numberField.alignment = .center
     numberField.translatesAutoresizingMaskIntoConstraints = false
 
     playIcon.imageScaling = .scaleProportionallyDown
+    playIcon.imageAlignment = .alignCenter
     playIcon.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
-    playIcon.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+    playIcon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
     playIcon.isHidden = true
     playIcon.translatesAutoresizingMaskIntoConstraints = false
+
+    indexSlot.translatesAutoresizingMaskIntoConstraints = false
 
     titleField.font = .systemFont(ofSize: 13, weight: .medium)
     titleField.lineBreakMode = .byTruncatingTail
@@ -749,21 +886,28 @@ final class SoundtrackTrackRow: NSView {
     durationField.setContentHuggingPriority(.required, for: .horizontal)
     durationField.translatesAutoresizingMaskIntoConstraints = false
 
-    addSubview(numberField)
-    addSubview(playIcon)
+    indexSlot.addSubview(numberField)
+    indexSlot.addSubview(playIcon)
+    addSubview(indexSlot)
     addSubview(titleField)
     addSubview(durationField)
     NSLayoutConstraint.activate([
-      numberField.leadingAnchor.constraint(equalTo: leadingAnchor),
-      numberField.centerYAnchor.constraint(equalTo: centerYAnchor),
-      numberField.widthAnchor.constraint(equalToConstant: 28),
+      indexSlot.leadingAnchor.constraint(equalTo: leadingAnchor),
+      indexSlot.centerYAnchor.constraint(equalTo: centerYAnchor),
+      indexSlot.widthAnchor.constraint(equalToConstant: 22),
+      indexSlot.heightAnchor.constraint(equalToConstant: 22),
 
-      playIcon.centerXAnchor.constraint(equalTo: numberField.centerXAnchor),
-      playIcon.centerYAnchor.constraint(equalTo: numberField.centerYAnchor),
-      playIcon.widthAnchor.constraint(equalToConstant: 12),
-      playIcon.heightAnchor.constraint(equalToConstant: 12),
+      numberField.leadingAnchor.constraint(equalTo: indexSlot.leadingAnchor),
+      numberField.trailingAnchor.constraint(equalTo: indexSlot.trailingAnchor),
+      numberField.topAnchor.constraint(equalTo: indexSlot.topAnchor),
+      numberField.bottomAnchor.constraint(equalTo: indexSlot.bottomAnchor),
 
-      titleField.leadingAnchor.constraint(equalTo: numberField.trailingAnchor, constant: 10),
+      playIcon.leadingAnchor.constraint(equalTo: indexSlot.leadingAnchor),
+      playIcon.trailingAnchor.constraint(equalTo: indexSlot.trailingAnchor),
+      playIcon.topAnchor.constraint(equalTo: indexSlot.topAnchor),
+      playIcon.bottomAnchor.constraint(equalTo: indexSlot.bottomAnchor),
+
+      titleField.leadingAnchor.constraint(equalTo: indexSlot.trailingAnchor, constant: 10),
       titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
 
       durationField.leadingAnchor.constraint(equalTo: titleField.trailingAnchor, constant: 8),
@@ -809,28 +953,41 @@ final class SoundtrackTrackRow: NSView {
     numberField.stringValue = "\(trackNumber)"
     numberField.textColor = secondary
     numberField.isHidden = isHovered
+    numberField.alphaValue = isHovered ? 0 : 1
     playIcon.isHidden = !isHovered
+    playIcon.alphaValue = isHovered ? 1 : 0
     playIcon.contentTintColor = theme.colors.text
     durationField.textColor = secondary
     titleField.textColor = theme.colors.text
   }
 
   var showsHoverPlayForTesting: Bool { !playIcon.isHidden }
+  var showsTrackNumberForTesting: Bool { !numberField.isHidden }
+  var trackNumberFrameForTesting: NSRect { indexSlot.frame }
+  var hoverPlayFrameForTesting: NSRect { indexSlot.frame }
 
   func setHoveredForTesting(_ hovered: Bool) {
+    setHovered(hovered)
+  }
+
+  func setHovered(_ hovered: Bool) {
+    guard hovered != isHovered else { return }
     isHovered = hovered
+    if !hovered { isPressed = false }
     refresh()
   }
 
   override func mouseEntered(with event: NSEvent) {
-    isHovered = true
-    refresh()
+    setHovered(true)
   }
 
   override func mouseExited(with event: NSEvent) {
-    isHovered = false
-    isPressed = false
-    refresh()
+    guard let window else {
+      setHovered(false)
+      return
+    }
+    let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    setHovered(bounds.contains(local))
   }
 
   override func mouseDown(with event: NSEvent) {

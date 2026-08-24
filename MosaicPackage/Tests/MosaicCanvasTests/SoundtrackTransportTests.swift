@@ -104,28 +104,6 @@ struct SoundtrackTransportTests {
   }
 
   @Test
-  func playControlStillReceivesHitsWhenBound() {
-    _ = NSApplication.shared
-    let workspace = makeWorkspace()
-    let song = RoomSoundtrack(
-      id: "song.1",
-      title: "Helplessness Blues",
-      artistName: "Fleet Foxes",
-      url: URL(string: "https://music.apple.com/us/song/song.1")!
-    )
-    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
-    workspace.layoutSubtreeIfNeeded()
-    let transport = workspace.soundtrackTransport
-    let play = workspace.convert(
-      NSPoint(x: transport.bounds.maxX - 17, y: transport.bounds.midY),
-      from: transport
-    )
-    let hit = workspace.hitTest(play)
-    #expect(hit != nil)
-    #expect(hit !== transport)
-  }
-
-  @Test
   func playButtonTogglesWithoutOpeningPicker() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()
@@ -213,6 +191,32 @@ struct SoundtrackTransportTests {
     let title = workspace.convert(NSPoint(x: 50, y: 14), from: transport)
     #expect(workspace.hitTest(mark) === transport)
     #expect(workspace.hitTest(title) === transport)
+  }
+
+  @Test
+  func playingLightsTheCollapsedMark() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
+    workspace.layoutSubtreeIfNeeded()
+    let transport = workspace.soundtrackTransport
+    #expect(transport.showsPlayingIndicator)
+    #expect(transport.accessibilityLabelForTesting == "Soundtrack, Playing, \(song.displayName)")
+
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .paused)
+    workspace.layoutSubtreeIfNeeded()
+    #expect(transport.showsPlayingIndicator == false)
+    #expect(transport.accessibilityLabelForTesting == "Soundtrack, Paused, \(song.displayName)")
+
+    workspace.applySoundtrackTransport(soundtrack: nil, artwork: nil, phase: .idle)
+    #expect(transport.showsPlayingIndicator == false)
+    #expect(transport.accessibilityLabelForTesting == "Soundtrack")
   }
 
   @Test

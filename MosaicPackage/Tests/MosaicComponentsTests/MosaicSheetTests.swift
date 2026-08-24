@@ -298,6 +298,18 @@ struct AppleMusicMarkTests {
     mark.layoutSubtreeIfNeeded()
     #expect(abs(mark.cornerRadiusForTesting - 10) < 0.01)
   }
+
+  @Test func playingShowsEqualizerBars() {
+    _ = NSApplication.shared
+    let mark = AppleMusicMarkView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    mark.apply(artwork: nil, isBound: true, isPlaying: true)
+    mark.layoutSubtreeIfNeeded()
+    #expect(mark.showsPlayingIndicator)
+    #expect(mark.showsArtwork == false)
+
+    mark.apply(artwork: nil, isBound: true, isPlaying: false)
+    #expect(mark.showsPlayingIndicator == false)
+  }
 }
 
 func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.02) -> Bool {

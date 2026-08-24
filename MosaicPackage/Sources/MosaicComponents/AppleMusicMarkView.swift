@@ -4,12 +4,17 @@ import MosaicCore
 @MainActor
 public final class AppleMusicMarkView: NSView {
   public private(set) var showsArtwork = false
+  public private(set) var showsPlayingIndicator = false
   var cornerRadiusForTesting: CGFloat { layer?.cornerRadius ?? 0 }
 
   private let gradientLayer = CAGradientLayer()
   private let artworkLayer = CALayer()
+  private let dimLayer = CALayer()
+  private let barsHost = CALayer()
+  private let barLayers = (0..<3).map { _ in CALayer() }
   private let noteView = NSImageView(frame: .zero)
   private var noteSizeConstraint: NSLayoutConstraint?
+  private var isPlaying = false
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -25,6 +30,9 @@ public final class AppleMusicMarkView: NSView {
 
     artworkLayer.contentsGravity = .resizeAspectFill
     artworkLayer.isHidden = true
+    dimLayer.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
+    dimLayer.isHidden = true
+    barsHost.isHidden = true
 
     noteView.imageScaling = .scaleProportionallyDown
     noteView.imageAlignment = .alignCenter
@@ -34,6 +42,12 @@ public final class AppleMusicMarkView: NSView {
 
     layer?.insertSublayer(gradientLayer, at: 0)
     layer?.addSublayer(artworkLayer)
+    layer?.addSublayer(dimLayer)
+    layer?.addSublayer(barsHost)
+    for bar in barLayers {
+      bar.backgroundColor = NSColor.white.cgColor
+      barsHost.addSublayer(bar)
+    }
     addSubview(noteView)
 
     let noteSize = noteView.widthAnchor.constraint(equalToConstant: 10)
@@ -51,22 +65,22 @@ public final class AppleMusicMarkView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  public func apply(artwork: NSImage?, isBound: Bool = false) {
+  public func apply(artwork: NSImage?, isBound: Bool = false, isPlaying: Bool = false) {
     if let artwork, let cgImage = Self.cgImage(from: artwork) {
       showsArtwork = true
       artworkLayer.contents = cgImage
       artworkLayer.isHidden = false
       gradientLayer.isHidden = true
-      noteView.isHidden = true
     } else {
       showsArtwork = false
       artworkLayer.contents = nil
       artworkLayer.isHidden = true
       gradientLayer.isHidden = false
-      noteView.isHidden = false
     }
     layer?.borderWidth = isBound ? 1 : 0
     layer?.borderColor = isBound ? Self.markBottom.cgColor : nil
+    self.isPlaying = isPlaying
+    refreshPlaying()
   }
 
   public override func layout() {
@@ -75,10 +89,18 @@ public final class AppleMusicMarkView: NSView {
     layer?.cornerRadius = side / 2
     gradientLayer.frame = bounds
     artworkLayer.frame = bounds
+    dimLayer.frame = bounds
+    barsHost.frame = bounds
+    layoutBars(side: side)
     let note = max(8, (side * 0.48).rounded())
     noteSizeConstraint?.constant = note
     noteView.symbolConfiguration = .init(pointSize: max(7, note * 0.72), weight: .semibold)
     refreshBackingScale()
+  }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    refreshPlaying()
   }
 
   public override func viewDidChangeBackingProperties() {
@@ -86,11 +108,76 @@ public final class AppleMusicMarkView: NSView {
     refreshBackingScale()
   }
 
+  private func refreshPlaying() {
+    showsPlayingIndicator = isPlaying
+    dimLayer.isHidden = !(isPlaying && showsArtwork)
+    barsHost.isHidden = !isPlaying
+    noteView.isHidden = showsArtwork || isPlaying
+    layoutBars(side: min(bounds.width, bounds.height))
+    syncPlayingAnimation()
+  }
+
+  private func layoutBars(side: CGFloat) {
+    guard side > 0 else { return }
+    let barWidth = max(1.5, (side * 0.10 * 2).rounded() / 2)
+    let gap = max(1.5, (side * 0.08 * 2).rounded() / 2)
+    let maxHeight = max(6, (side * 0.52).rounded())
+    let total = barWidth * 3 + gap * 2
+    let originX = ((side - total) / 2).rounded()
+    let originY = ((side - maxHeight) / 2).rounded()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (index, bar) in barLayers.enumerated() {
+      bar.anchorPoint = CGPoint(x: 0.5, y: 0)
+      bar.bounds = CGRect(x: 0, y: 0, width: barWidth, height: maxHeight)
+      bar.position = CGPoint(
+        x: originX + CGFloat(index) * (barWidth + gap) + barWidth / 2,
+        y: originY
+      )
+      bar.cornerRadius = barWidth / 2
+      bar.backgroundColor = NSColor.white.cgColor
+    }
+    CATransaction.commit()
+  }
+
+  private func syncPlayingAnimation() {
+    let key = "mosaic.soundtrack.bar"
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let attached = window != nil
+    for (index, bar) in barLayers.enumerated() {
+      bar.removeAnimation(forKey: key)
+      guard isPlaying, attached else {
+        bar.transform = CATransform3DIdentity
+        continue
+      }
+      if reduceMotion {
+        let scales: [CGFloat] = [0.55, 0.85, 0.4]
+        bar.transform = CATransform3DMakeScale(1, scales[index], 1)
+        continue
+      }
+      bar.transform = CATransform3DIdentity
+      let anim = CABasicAnimation(keyPath: "transform.scale.y")
+      anim.fromValue = 0.28
+      anim.toValue = 1
+      anim.duration = [0.32, 0.44, 0.38][index]
+      anim.autoreverses = true
+      anim.repeatCount = .infinity
+      anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      anim.beginTime = CACurrentMediaTime() + [0, 0.12, 0.05][index]
+      bar.add(anim, forKey: key)
+    }
+  }
+
   private func refreshBackingScale() {
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     layer?.contentsScale = scale
     gradientLayer.contentsScale = scale
     artworkLayer.contentsScale = scale
+    dimLayer.contentsScale = scale
+    barsHost.contentsScale = scale
+    for bar in barLayers {
+      bar.contentsScale = scale
+    }
   }
 
   private static let markTop = NSColor(srgbRed: 251 / 255, green: 77 / 255, blue: 133 / 255, alpha: 1)

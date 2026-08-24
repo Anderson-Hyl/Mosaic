@@ -157,11 +157,55 @@ struct SoundtrackPickerTests {
       ),
       theme: .standard
     )
+    row.layoutSubtreeIfNeeded()
     #expect(row.showsHoverPlayForTesting == false)
+    #expect(row.showsTrackNumberForTesting)
+    let numberFrame = row.trackNumberFrameForTesting
     row.setHoveredForTesting(true)
     #expect(row.showsHoverPlayForTesting)
+    #expect(row.showsTrackNumberForTesting == false)
+    #expect(row.hoverPlayFrameForTesting == numberFrame)
     row.setHoveredForTesting(false)
     #expect(row.showsHoverPlayForTesting == false)
+    #expect(row.showsTrackNumberForTesting)
+  }
+
+  @Test
+  func albumTrackHoverKeepsOnlyTheRowUnderTheMouse() {
+    _ = NSApplication.shared
+    let page = SoundtrackAlbumPageView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
+    page.apply(
+      pick: SoundtrackPick(
+        id: "album.1",
+        kind: .album,
+        title: "Helplessness Blues",
+        artistName: "Fleet Foxes"
+      ),
+      tracks: (1...6).map { index in
+        SoundtrackTrack(
+          id: "s\(index)",
+          title: "Track \(index)",
+          artistName: "Fleet Foxes",
+          duration: 200,
+          trackNumber: index
+        )
+      },
+      artworkImage: nil,
+      theme: .standard
+    )
+    page.layout()
+    let rows = page.trackRowsForTesting
+    #expect(rows.count == 6)
+    rows[0].setHoveredForTesting(true)
+    rows[1].setHoveredForTesting(true)
+    #expect(rows[0].showsHoverPlayForTesting)
+    #expect(rows[1].showsHoverPlayForTesting)
+
+    page.syncRowHover(at: NSPoint(x: rows[3].frame.midX, y: rows[3].frame.midY))
+    #expect(rows[0].showsHoverPlayForTesting == false)
+    #expect(rows[1].showsHoverPlayForTesting == false)
+    #expect(rows[3].showsHoverPlayForTesting)
+    #expect(rows.filter(\.showsHoverPlayForTesting).count == 1)
   }
 
   @Test

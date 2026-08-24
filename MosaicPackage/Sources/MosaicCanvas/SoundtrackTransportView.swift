@@ -18,10 +18,6 @@ public final class SoundtrackTransportView: NSView {
 
   private let markView = AppleMusicMarkView(frame: .zero)
   private let titleLabel = NSTextField(labelWithString: "")
-  private let playButton = TileTitleBarButton(
-    systemImage: "pause.fill",
-    accessibilityLabel: "Pause Soundtrack"
-  )
   private let artView = SoundtrackNowPlayingArtView(frame: .zero)
   private let songTitleLabel = NSTextField(labelWithString: "")
   private let artistLabel = NSTextField(labelWithString: "")
@@ -63,10 +59,7 @@ public final class SoundtrackTransportView: NSView {
   private var isScrubbing = false
   private var expansionWork: DispatchWorkItem?
 
-  private var titleToPlayConstraint: NSLayoutConstraint?
   private var titleToTrailingConstraint: NSLayoutConstraint?
-  private var playTrailingConstraint: NSLayoutConstraint?
-  private var playCenterCollapsedConstraint: NSLayoutConstraint?
   private var collapsedConstraints: [NSLayoutConstraint] = []
   private var expandedConstraints: [NSLayoutConstraint] = []
 
@@ -90,16 +83,6 @@ public final class SoundtrackTransportView: NSView {
     titleLabel.maximumNumberOfLines = 1
     titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    playButton.translatesAutoresizingMaskIntoConstraints = false
-    playButton.isHidden = true
-    playButton.setContentHuggingPriority(.required, for: .horizontal)
-    playButton.onActivate = { [weak self] in
-      SoundtrackDebugLog.notice(
-        "chrome play button isPlaying=\(self?.isPlaying == true) title=\(self?.titleText ?? "")"
-      )
-      self?.onTogglePlayback?()
-    }
 
     artView.translatesAutoresizingMaskIntoConstraints = false
     artView.setContentHuggingPriority(.required, for: .horizontal)
@@ -196,22 +179,10 @@ public final class SoundtrackTransportView: NSView {
     addSubview(markView)
     addSubview(titleLabel)
     addSubview(expandedStack)
-    addSubview(playButton)
 
-    titleToPlayConstraint = playButton.leadingAnchor.constraint(
-      equalTo: titleLabel.trailingAnchor,
-      constant: 6
-    )
-    playTrailingConstraint = playButton.trailingAnchor.constraint(
-      equalTo: trailingAnchor,
-      constant: -8
-    )
     titleToTrailingConstraint = titleLabel.trailingAnchor.constraint(
       equalTo: trailingAnchor,
       constant: -12
-    )
-    playCenterCollapsedConstraint = playButton.centerYAnchor.constraint(
-      equalTo: markView.centerYAnchor
     )
 
     collapsedConstraints = [
@@ -254,7 +225,7 @@ public final class SoundtrackTransportView: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Soundtrack")
-    setAccessibilityChildren([playButton])
+    setAccessibilityChildren([])
     toolTip = "Choose a soundtrack"
   }
 
@@ -275,7 +246,7 @@ public final class SoundtrackTransportView: NSView {
     self.artwork = artwork
     self.phase = phase
     self.progress = progress
-    self.isPlaying = phase == .loading || phase == .playing
+    self.isPlaying = soundtrack != nil && (phase == .loading || phase == .playing)
     plateColor = SoundtrackNowPlayingPlate.color(from: artwork)
     artView.apply(artwork: artwork, cornerRadius: theme.cornerRadiusNested)
     if let soundtrack {
@@ -291,12 +262,11 @@ public final class SoundtrackTransportView: NSView {
       songTitleLabel.stringValue = songTitleText
       artistLabel.stringValue = artistText
       statusLabel.stringValue = Self.statusText(for: phase)
-      markView.apply(artwork: artwork, isBound: true)
+      markView.apply(artwork: artwork, isBound: true, isPlaying: isPlaying)
       let control = Self.playControl(for: phase)
-      playButton.setSystemImage(control.image, accessibilityLabel: control.label)
       expandedPlayButton.setSystemImage(control.image, accessibilityLabel: control.label)
       toolTip = isExpanded ? nil : control.tooltip
-      setAccessibilityLabel("Soundtrack, \(soundtrack.displayName)")
+      setAccessibilityLabel(Self.accessibilityTitle(soundtrack: soundtrack, phase: phase))
     } else {
       titleText = "Soundtrack"
       titleLabel.stringValue = "Soundtrack"
@@ -305,8 +275,7 @@ public final class SoundtrackTransportView: NSView {
       songTitleLabel.stringValue = ""
       artistLabel.stringValue = ""
       statusLabel.stringValue = ""
-      markView.apply(artwork: nil, isBound: false)
-      playButton.isHidden = true
+      markView.apply(artwork: nil, isBound: false, isPlaying: false)
       toolTip = "Choose a soundtrack"
       setAccessibilityLabel("Soundtrack")
       setExpanded(false, animated: false)
@@ -340,6 +309,17 @@ public final class SoundtrackTransportView: NSView {
     case .failed: "Couldn't play"
     case .idle: ""
     }
+  }
+
+  private static func accessibilityTitle(
+    soundtrack: RoomSoundtrack,
+    phase: SoundtrackPlaybackPhase
+  ) -> String {
+    let status = statusText(for: phase)
+    if status.isEmpty {
+      return "Soundtrack, \(soundtrack.displayName)"
+    }
+    return "Soundtrack, \(status), \(soundtrack.displayName)"
   }
 
   private static func nonEmpty(_ raw: String?) -> String? {
@@ -440,14 +420,14 @@ public final class SoundtrackTransportView: NSView {
       }
       return hit ?? self
     }
-    let local = convert(point, from: superview)
-    if !playButton.isHidden, let playHit = playButton.hitTest(local) {
-      return playHit
-    }
     return self
   }
 
   var showsBoundArtworkMark: Bool { markView.showsArtwork }
+  var showsPlayingIndicator: Bool { markView.showsPlayingIndicator }
+  var accessibilityLabelForTesting: String {
+    accessibilityLabel() ?? ""
+  }
 
   func setHoveredForTesting(_ hovered: Bool) {
     isHovered = hovered
@@ -505,13 +485,7 @@ public final class SoundtrackTransportView: NSView {
 
   private func applyPlayPlacement() {
     let bound = soundtrack != nil
-    playButton.isHidden = !bound || isExpanded
-    playButton.setProminent(false)
-    playTrailingConstraint?.constant = -8
-    playTrailingConstraint?.isActive = bound && !isExpanded
-    playCenterCollapsedConstraint?.isActive = bound && !isExpanded
-    titleToPlayConstraint?.isActive = bound && !isExpanded
-    titleToTrailingConstraint?.isActive = !bound
+    titleToTrailingConstraint?.isActive = true
     skipBackButton.isEnabled = progress.canSkipPrevious || bound
     skipForwardButton.isEnabled = progress.canSkipNext || bound
   }
@@ -558,16 +532,18 @@ public final class SoundtrackTransportView: NSView {
 
     if isExpanded {
       toolTip = nil
-      setAccessibilityLabel("Soundtrack, \(titleText)")
+      if let soundtrack {
+        setAccessibilityLabel(Self.accessibilityTitle(soundtrack: soundtrack, phase: phase))
+      }
       setAccessibilityChildren([
         skipBackButton, expandedPlayButton, skipForwardButton, scrubber,
       ])
     } else if soundtrack != nil {
       toolTip = nil
-      setAccessibilityChildren([playButton])
+      setAccessibilityChildren([])
     } else {
       toolTip = "Choose a soundtrack"
-      setAccessibilityChildren([playButton])
+      setAccessibilityChildren([])
     }
     refresh()
   }
@@ -647,8 +623,6 @@ public final class SoundtrackTransportView: NSView {
       remainingLabel.textColor = NSColor.white.withAlphaComponent(0.72)
       statusLabel.textColor = NSColor.white.withAlphaComponent(0.72)
       brandLabel.textColor = NSColor.white.withAlphaComponent(0.72)
-      playButton.hoverTint = .white
-      playButton.apply(tint: .white)
       skipBackButton.hoverTint = .white
       skipForwardButton.hoverTint = .white
       expandedPlayButton.hoverTint = .white
@@ -658,11 +632,8 @@ public final class SoundtrackTransportView: NSView {
       scrubber.tint = .white
       return
     }
-    playButton.hoverTint = nil
-    let engaged = isHovered || isPressed
-    let glyph = engaged ? theme.colors.text : theme.colors.grayText
-    titleLabel.textColor = glyph
-    playButton.apply(tint: glyph)
+    let engaged = isPlaying || isHovered || isPressed
+    titleLabel.textColor = engaged ? theme.colors.text : theme.colors.grayText
   }
 }
 
