@@ -16,4 +16,10 @@ enum ProcessAttention {
     guard fg >= 0, shell >= 0 else { return .unknown }
     return fg == shell ? .atShell : .awayFromShell
   }
+
+  static func foregroundGroup(fd: Int32) -> pid_t {
+    guard fd >= 0 else { return 0 }
+    let group = tcgetpgrp(fd)
+    return group > 0 ? group : 0
+  }
 }

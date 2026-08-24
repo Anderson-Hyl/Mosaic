@@ -25,7 +25,51 @@ struct AgentSessionTests {
     #expect(parsed.tool == .codex)
     #expect(parsed.sessionID == sessionID)
     #expect(parsed.contentValue.contains("sessionID"))
+    #expect(parsed.workingDirectory == nil)
     #expect(parsed.forgettingSession().contentValue == "codex")
+  }
+
+  @Test
+  func jsonStoresASessionDirectoryThatIsNotTheTiles() throws {
+    let sessionID = UUID(uuidString: "AAEAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+    let configuration = AgentTileConfiguration(
+      tool: .grok,
+      sessionID: sessionID,
+      workingDirectory: "/tmp/other-proj"
+    )
+    let parsed = try #require(AgentTileConfiguration.parse(content: configuration.contentValue))
+    #expect(parsed.workingDirectory == "/tmp/other-proj")
+    #expect(parsed.contentValue.contains("workingDirectory"))
+    #expect(parsed.forgettingSession().workingDirectory == nil)
+  }
+
+  @Test
+  func launchDoesNotTreatATerminalAsAnAgent() {
+    let node = CanvasNode(
+      kind: .terminal,
+      title: "Terminal",
+      frame: .zero,
+      content: "grok"
+    )
+    #expect(AgentLaunch.plan(node: node, workingDirectory: "/tmp/proj") == nil)
+    #expect(node.agentTool == nil)
+  }
+
+  @Test
+  func sessionIDIsReadFromCLIArguments() {
+    let id = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+    #expect(
+      AgentTool.sessionID(inArguments: ["claude", "--session-id", id.uuidString.lowercased()]) == id
+    )
+    #expect(
+      AgentTool.sessionID(inArguments: ["codex", "resume", id.uuidString]) == id
+    )
+    #expect(
+      AgentTool.sessionID(inArguments: ["grok", "--resume=\(id.uuidString)"]) == id
+    )
+    #expect(AgentTool.sessionID(inArguments: ["grok"]) == nil)
+    #expect(AgentTool(executableName: "/opt/homebrew/bin/grok") == .grok)
+    #expect(AgentTool(executableName: "node") == nil)
   }
 
   @Test
@@ -103,6 +147,123 @@ struct AgentSessionTests {
   }
 
   @Test
+  func grokMatchesARunningSessionByPidNotFolder() throws {
+    try withLocatorHome { home in
+      let cwd = "/tmp/mosaic-grok-shared"
+      let mine = UUID(uuidString: "12121212-1212-1212-1212-121212121212")!
+      let other = UUID(uuidString: "34343434-3434-3434-3434-343434343434")!
+      let locator = AgentSessionLocator(homeDirectory: home)
+      let payload = """
+        [
+          {"session_id":"\(other.uuidString.lowercased())","pid":99,"cwd":"\(cwd)","opened_at":"2026-08-24T13:00:00Z"},
+          {"session_id":"\(mine.uuidString.lowercased())","pid":42,"cwd":"\(cwd)","opened_at":"2026-08-24T12:00:00Z"}
+        ]
+        """
+      try FileManager.default.createDirectory(
+        at: home.appendingPathComponent(".grok", isDirectory: true),
+        withIntermediateDirectories: true
+      )
+      try Data(payload.utf8).write(
+        to: home.appendingPathComponent(".grok/active_sessions.json")
+      )
+      #expect(locator.grokSessionID(matchingPids: [42]) == mine)
+      #expect(locator.grokSessionID(matchingPids: [99]) == other)
+      #expect(locator.grokSessionID(matchingPids: [7]) == nil)
+      #expect(
+        locator.runningGrokSessionID(workingDirectory: cwd) == other,
+        "folder matching still prefers the newest row; pid matching is what tiles use"
+      )
+    }
+  }
+
+  @Test
+  func discoveryBindsGrokByPidEvenWhenTheProcessNameIsTheShell() throws {
+    try withLocatorHome { home in
+      let cwd = "/tmp/mosaic-host-grok"
+      let session = UUID(uuidString: "56565656-5656-5656-5656-565656565656")!
+      let other = UUID(uuidString: "78787878-7878-7878-7878-787878787878")!
+      let locator = AgentSessionLocator(homeDirectory: home)
+      let payload = """
+        [
+          {"session_id":"\(other.uuidString.lowercased())","pid":100,"cwd":"\(cwd)","opened_at":"2026-08-24T14:00:00Z"},
+          {"session_id":"\(session.uuidString.lowercased())","pid":42,"cwd":"\(cwd)","opened_at":"2026-08-24T12:00:00Z"}
+        ]
+        """
+      try FileManager.default.createDirectory(
+        at: home.appendingPathComponent(".grok", isDirectory: true),
+        withIntermediateDirectories: true
+      )
+      try Data(payload.utf8).write(
+        to: home.appendingPathComponent(".grok/active_sessions.json")
+      )
+      let bound = AgentHostDiscovery.configuration(
+        processes: [
+          AgentHostDiscovery.ProcessSnapshot(pid: 1, executableName: "zsh"),
+          AgentHostDiscovery.ProcessSnapshot(pid: 42, executableName: "zsh"),
+        ],
+        locator: locator,
+        workingDirectory: cwd
+      )
+      #expect(bound?.tool == .grok)
+      #expect(bound?.sessionID == session)
+      #expect(bound?.workingDirectory == nil)
+
+      let relocated = AgentHostDiscovery.configuration(
+        processes: [
+          AgentHostDiscovery.ProcessSnapshot(pid: 42, executableName: "grok")
+        ],
+        locator: locator,
+        workingDirectory: "/tmp/room-path"
+      )
+      #expect(relocated?.sessionID == session)
+      #expect(relocated?.workingDirectory == cwd)
+
+      let missed = AgentHostDiscovery.configuration(
+        processes: [
+          AgentHostDiscovery.ProcessSnapshot(pid: 1, executableName: "zsh")
+        ],
+        locator: locator,
+        workingDirectory: cwd
+      )
+      #expect(missed == nil, "a shell in the same folder must not inherit another tile's grok")
+    }
+  }
+
+  @Test
+  func discoveryBindsClaudeFromArgumentsOrARecentTranscript() throws {
+    try withLocatorHome { home in
+      let cwd = "/tmp/mosaic-host-claude"
+      let parsed = UUID(uuidString: "9A9A9A9A-9A9A-9A9A-9A9A-9A9A9A9A9A9A")!
+      let planted = UUID(uuidString: "8B8B8B8B-8B8B-8B8B-8B8B-8B8B8B8B8B8B")!
+      let locator = AgentSessionLocator(homeDirectory: home)
+      let fromArgs = AgentHostDiscovery.configuration(
+        processes: [
+          AgentHostDiscovery.ProcessSnapshot(
+            pid: 9,
+            executableName: "claude",
+            arguments: ["claude", "--session-id", parsed.uuidString.lowercased()]
+          )
+        ],
+        locator: locator,
+        workingDirectory: cwd
+      )
+      #expect(fromArgs?.tool == .claude)
+      #expect(fromArgs?.sessionID == parsed)
+
+      try plantClaudeSession(home: home, cwd: cwd, sessionID: planted)
+      let fromDisk = AgentHostDiscovery.configuration(
+        processes: [
+          AgentHostDiscovery.ProcessSnapshot(pid: 9, executableName: "claude")
+        ],
+        locator: locator,
+        workingDirectory: cwd,
+        createdAfter: Date().addingTimeInterval(-60)
+      )
+      #expect(fromDisk?.sessionID == planted)
+    }
+  }
+
+  @Test
   func grokReadsARunningSessionForTheSameFolder() throws {
     try withLocatorHome { home in
       let cwd = "/tmp/mosaic-grok-live"
@@ -120,6 +281,55 @@ struct AgentSessionTests {
       )
       #expect(
         locator.runningGrokSessionID(workingDirectory: cwd) == running
+      )
+    }
+  }
+
+  @Test
+  func grokResumesFromTheSessionDirectoryWhenTheTileLivesInADifferentRoom() throws {
+    try withLocatorHome { home in
+      let sessionCwd = "/tmp/mosaic-grok-elsewhere"
+      let roomCwd = "/tmp/mosaic-grok-room"
+      let stored = UUID(uuidString: "ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB")!
+      let locator = AgentSessionLocator(homeDirectory: home)
+      try plantGrokSession(home: home, cwd: sessionCwd, sessionID: stored)
+
+      let bound = CanvasNode(
+        kind: .agent,
+        title: "Grok",
+        frame: .zero,
+        content: AgentTileConfiguration(
+          tool: .grok,
+          sessionID: stored,
+          workingDirectory: sessionCwd
+        ).contentValue
+      )
+      let boundPlan = try #require(
+        AgentLaunch.plan(node: bound, workingDirectory: roomCwd, locator: locator)
+      )
+      #expect(boundPlan.isResuming)
+      #expect(
+        boundPlan.command
+          == "grok --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
+      )
+
+      let recovered = CanvasNode(
+        kind: .agent,
+        title: "Grok",
+        frame: .zero,
+        content: AgentTileConfiguration(tool: .grok, sessionID: stored).contentValue
+      )
+      let recoveredPlan = try #require(
+        AgentLaunch.plan(node: recovered, workingDirectory: roomCwd, locator: locator)
+      )
+      #expect(recoveredPlan.isResuming)
+      #expect(
+        recoveredPlan.command
+          == "grok --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
+      )
+      #expect(
+        AgentTileConfiguration.parse(content: recoveredPlan.content)?.workingDirectory
+          == sessionCwd
       )
     }
   }
@@ -268,6 +478,16 @@ struct AgentSessionTests {
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: home) }
     try body(home)
+  }
+
+  private func plantClaudeSession(home: URL, cwd: String, sessionID: UUID) throws {
+    let project = home
+      .appendingPathComponent(".claude/projects", isDirectory: true)
+      .appendingPathComponent(AgentSessionLocator.claudeProjectSlug(cwd), isDirectory: true)
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try Data("{}\n".utf8).write(
+      to: project.appendingPathComponent("\(sessionID.uuidString.lowercased()).jsonl")
+    )
   }
 
   private func plantGrokSession(home: URL, cwd: String, sessionID: UUID) throws {

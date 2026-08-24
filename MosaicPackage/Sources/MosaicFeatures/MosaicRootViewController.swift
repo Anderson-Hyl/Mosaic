@@ -172,6 +172,13 @@ public final class MosaicRootViewController: NSViewController {
     attentionObserver = terminalSessions.attention.observeAll { [weak self] in
       self?.refreshAttentionPill()
     }
+    terminalSessions.boundAgentSessionIDs = { [weak self] in
+      guard let self else { return [] }
+      return Set(self.store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
+    }
+    terminalSessions.onHostedAgent = { [weak self] id, configuration in
+      self?.store.send(.canvas(.bindHostedAgent(id, configuration)))
+    }
 
     store.send(.viewAppeared)
     if MosaicLockFlag.isLocked {
@@ -1473,9 +1480,28 @@ public final class MosaicRootViewController: NSViewController {
 
   private func captureRunningAgentSessions() {
     let locator = AgentSessionLocator()
-    let bound = Set(store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
-    for node in store.canvas.nodes where node.kind == .agent {
-      guard node.agentConfiguration?.sessionID == nil, let tool = node.agentTool else { continue }
+    var bound = Set(store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
+    for node in store.canvas.nodes {
+      if node.kind != .terminal && node.kind != .agent { continue }
+      var excluding = bound
+      if let owned = node.agentConfiguration?.sessionID {
+        excluding.remove(owned)
+      }
+
+      if let hosted = terminalSessions.hostedAgent(
+        for: node.id,
+        excluding: excluding,
+        locator: locator
+      ) {
+        store.send(.canvas(.bindHostedAgent(node.id, hosted)))
+        if let sessionID = hosted.sessionID {
+          bound.insert(sessionID)
+        }
+        continue
+      }
+
+      if node.agentConfiguration?.sessionID != nil { continue }
+      guard node.kind == .agent, let tool = node.agentTool else { continue }
       let directory = TileDirectory.inherited(
         workspace: store.canvas.workspaces.region(containing: node.frame)?.directoryPath,
         room: store.roomDirectory
@@ -1499,14 +1525,14 @@ public final class MosaicRootViewController: NSViewController {
         found = nil
       }
       if let found {
-        store.send(
-          .canvas(
-            .nodeContentChanged(
-              node.id,
-              AgentTileConfiguration(tool: tool, sessionID: found).contentValue
-            )
-          )
+        let cwd = tool == .grok ? locator.grokWorkingDirectory(containing: found) : directory
+        let configuration = AgentTileConfiguration(
+          tool: tool,
+          sessionID: found,
+          workingDirectory: cwd == directory ? nil : cwd
         )
+        store.send(.canvas(.bindHostedAgent(node.id, configuration)))
+        bound.insert(found)
       }
     }
   }

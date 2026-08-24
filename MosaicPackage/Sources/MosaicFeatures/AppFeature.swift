@@ -2486,7 +2486,8 @@ public struct AppFeature {
         .canvas(.regionAccentChanged),
         .canvas(.regionWallpaperChanged),
         .canvas(.setTileShortcut),
-        .canvas(.stickyColorChanged):
+        .canvas(.stickyColorChanged),
+        .canvas(.bindHostedAgent):
         return persistCanvasEffect(state: state)
 
       case .canvas(.shortcutTriggered), .canvas(.focusTile):

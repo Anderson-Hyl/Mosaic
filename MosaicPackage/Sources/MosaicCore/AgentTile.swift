@@ -9,10 +9,14 @@ import Foundation
 public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   public var tool: AgentTool
   public var sessionID: UUID?
+  /// Grok keys transcripts by this folder, which can differ from the tile's
+  /// room/workspace path when the session was started after `cd` or relocated.
+  public var workingDirectory: String?
 
-  public init(tool: AgentTool, sessionID: UUID? = nil) {
+  public init(tool: AgentTool, sessionID: UUID? = nil, workingDirectory: String? = nil) {
     self.tool = tool
     self.sessionID = sessionID
+    self.workingDirectory = AgentSessionLocator.trimmedPath(workingDirectory)
   }
 
   public static func parse(content: String) -> AgentTileConfiguration? {
@@ -24,11 +28,15 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     guard let data = trimmed.data(using: .utf8),
       let configuration = try? JSONDecoder().decode(AgentTileConfiguration.self, from: data)
     else { return nil }
-    return configuration
+    return AgentTileConfiguration(
+      tool: configuration.tool,
+      sessionID: configuration.sessionID,
+      workingDirectory: configuration.workingDirectory
+    )
   }
 
   public var contentValue: String {
-    guard sessionID != nil else { return tool.rawValue }
+    guard sessionID != nil || workingDirectory != nil else { return tool.rawValue }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let data = try? encoder.encode(self) else { return tool.rawValue }
@@ -37,6 +45,19 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
 
   public func forgettingSession() -> AgentTileConfiguration {
     AgentTileConfiguration(tool: tool)
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case tool
+    case sessionID
+    case workingDirectory
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(tool, forKey: .tool)
+    try container.encodeIfPresent(sessionID, forKey: .sessionID)
+    try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
   }
 }
 
@@ -115,6 +136,50 @@ public struct AgentSessionLocator: Equatable, Sendable {
     return matches.max(by: { $0.1 < $1.1 })?.0
   }
 
+  public func grokSessionID(matchingPids pids: Set<Int32>) -> UUID? {
+    grokSession(matchingPids: pids)?.sessionID
+  }
+
+  public func grokSession(matchingPids pids: Set<Int32>) -> LocatedAgentSession? {
+    guard !pids.isEmpty else { return nil }
+    let matches = grokActiveSessions().compactMap { row -> (UUID, String, String?)? in
+      guard pids.contains(row.pid) else { return nil }
+      guard let id = UUID(uuidString: row.sessionID) else { return nil }
+      return (id, row.openedAt ?? "", Self.trimmedPath(row.cwd))
+    }
+    guard let best = matches.max(by: { $0.1 < $1.1 }) else { return nil }
+    return LocatedAgentSession(sessionID: best.0, workingDirectory: best.2)
+  }
+
+  public func grokWorkingDirectory(containing sessionID: UUID) -> String? {
+    let id = sessionID.uuidString.lowercased()
+    if let cwd = grokActiveSessions().first(where: { $0.sessionID.lowercased() == id }).flatMap({
+      Self.trimmedPath($0.cwd)
+    }) {
+      return cwd
+    }
+    for rootName in ["sessions", "archived_sessions"] {
+      let root = homeDirectory.appendingPathComponent(".grok/\(rootName)", isDirectory: true)
+      guard
+        let folders = try? FileManager.default.contentsOfDirectory(
+          at: root,
+          includingPropertiesForKeys: [.isDirectoryKey],
+          options: [.skipsHiddenFiles]
+        )
+      else { continue }
+      for folder in folders {
+        let values = try? folder.resourceValues(forKeys: [.isDirectoryKey])
+        guard values?.isDirectory == true else { continue }
+        let candidate = folder.appendingPathComponent(id, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: candidate.path) else { continue }
+        if let decoded = folder.lastPathComponent.removingPercentEncoding {
+          return Self.trimmedPath(decoded)
+        }
+      }
+    }
+    return nil
+  }
+
   public func newestGrokSessionID(
     workingDirectory: String?,
     excluding bound: Set<UUID> = [],
@@ -146,6 +211,52 @@ public struct AgentSessionLocator: Equatable, Sendable {
     excluding bound: Set<UUID>,
     now: Date = Date()
   ) -> UUID? {
+    newestCodexSessionID(
+      workingDirectory: workingDirectory,
+      excluding: bound,
+      createdAfter: now.addingTimeInterval(-Self.adoptionWindow)
+    )
+  }
+
+  public func newestClaudeSessionID(
+    workingDirectory: String?,
+    excluding bound: Set<UUID> = [],
+    createdAfter: Date
+  ) -> UUID? {
+    guard let cwd = resolvedWorkingDirectory(workingDirectory) else { return nil }
+    let project = homeDirectory
+      .appendingPathComponent(".claude/projects", isDirectory: true)
+      .appendingPathComponent(Self.claudeProjectSlug(cwd), isDirectory: true)
+    guard let contents = try? FileManager.default.contentsOfDirectory(
+      at: project,
+      includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+      options: [.skipsHiddenFiles]
+    ) else { return nil }
+
+    var best: (id: UUID, modified: Date)?
+    for url in contents {
+      guard url.pathExtension == "jsonl" else { continue }
+      let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+      guard values?.isRegularFile == true else { continue }
+      guard let modified = values?.contentModificationDate, modified >= createdAfter else {
+        continue
+      }
+      guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else {
+        continue
+      }
+      guard !bound.contains(id) else { continue }
+      if best == nil || modified > best!.modified {
+        best = (id, modified)
+      }
+    }
+    return best?.id
+  }
+
+  public func newestCodexSessionID(
+    workingDirectory: String?,
+    excluding bound: Set<UUID> = [],
+    createdAfter: Date
+  ) -> UUID? {
     guard let cwd = resolvedWorkingDirectory(workingDirectory) else { return nil }
     let root = homeDirectory.appendingPathComponent(".codex/sessions", isDirectory: true)
     guard let enumerator = FileManager.default.enumerator(
@@ -155,12 +266,13 @@ public struct AgentSessionLocator: Equatable, Sendable {
     ) else { return nil }
 
     var best: (id: UUID, modified: Date)?
-    let cutoff = now.addingTimeInterval(-Self.adoptionWindow)
     for case let url as URL in enumerator {
       guard url.pathExtension == "jsonl" else { continue }
       let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
       guard values?.isRegularFile == true else { continue }
-      guard let modified = values?.contentModificationDate, modified >= cutoff else { continue }
+      guard let modified = values?.contentModificationDate, modified >= createdAfter else {
+        continue
+      }
       guard let meta = Self.codexMeta(at: url) else { continue }
       guard meta.originator == "codex-tui" else { continue }
       guard Self.normalizedPath(meta.cwd) == cwd else { continue }
@@ -259,18 +371,21 @@ public struct AgentSessionLocator: Equatable, Sendable {
   }
 
   private func grokTranscriptExists(sessionID: String, workingDirectory: String?) -> Bool {
-    guard let cwd = workingDirectory else { return false }
-    let encoded = Self.grokDirectoryName(cwd)
-    let live = homeDirectory
-      .appendingPathComponent(".grok/sessions", isDirectory: true)
-      .appendingPathComponent(encoded, isDirectory: true)
-      .appendingPathComponent(sessionID, isDirectory: true)
-    if FileManager.default.fileExists(atPath: live.path) { return true }
-    let archived = homeDirectory
-      .appendingPathComponent(".grok/archived_sessions", isDirectory: true)
-      .appendingPathComponent(encoded, isDirectory: true)
-      .appendingPathComponent(sessionID, isDirectory: true)
-    return FileManager.default.fileExists(atPath: archived.path)
+    if let cwd = workingDirectory {
+      let encoded = Self.grokDirectoryName(cwd)
+      let live = homeDirectory
+        .appendingPathComponent(".grok/sessions", isDirectory: true)
+        .appendingPathComponent(encoded, isDirectory: true)
+        .appendingPathComponent(sessionID, isDirectory: true)
+      if FileManager.default.fileExists(atPath: live.path) { return true }
+      let archived = homeDirectory
+        .appendingPathComponent(".grok/archived_sessions", isDirectory: true)
+        .appendingPathComponent(encoded, isDirectory: true)
+        .appendingPathComponent(sessionID, isDirectory: true)
+      if FileManager.default.fileExists(atPath: archived.path) { return true }
+    }
+    guard let id = UUID(uuidString: sessionID) else { return false }
+    return grokWorkingDirectory(containing: id) != nil
   }
 
   private func codexTranscriptExists(sessionID: String) -> Bool {
@@ -298,14 +413,22 @@ public struct AgentSessionLocator: Equatable, Sendable {
   }
 
   public static func normalizedPath(_ path: String?) -> String? {
-    guard let path else { return nil }
-    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    let standardized = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+    guard let path = trimmedPath(path) else { return nil }
+    let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
     if standardized.count > 1, standardized.hasSuffix("/") {
       return String(standardized.dropLast())
     }
     return standardized
+  }
+
+  public static func trimmedPath(_ path: String?) -> String? {
+    guard let path else { return nil }
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if trimmed.count > 1, trimmed.hasSuffix("/") {
+      return String(trimmed.dropLast())
+    }
+    return trimmed
   }
 
   private struct CodexMeta {
@@ -328,6 +451,16 @@ public struct AgentSessionLocator: Equatable, Sendable {
     else { return nil }
     let originator = payload["originator"] as? String ?? ""
     return CodexMeta(sessionID: sessionID, cwd: cwd, originator: originator)
+  }
+}
+
+public struct LocatedAgentSession: Equatable, Sendable {
+  public var sessionID: UUID
+  public var workingDirectory: String?
+
+  public init(sessionID: UUID, workingDirectory: String? = nil) {
+    self.sessionID = sessionID
+    self.workingDirectory = workingDirectory
   }
 }
 
@@ -365,20 +498,20 @@ public enum AgentLaunch {
     guard var configuration = node.agentConfiguration else { return nil }
     let implicitID = node.id.rawValue
     let sessionID: UUID
-    let content: String
+    var content: String
     if let stored = configuration.sessionID {
       sessionID = stored
       content = node.content
     } else if locator.transcriptExists(
       tool: configuration.tool,
       sessionID: implicitID,
-      workingDirectory: workingDirectory
+      workingDirectory: configuration.workingDirectory ?? workingDirectory
     ) {
       sessionID = implicitID
       content = node.content
     } else if let adopted = Self.adoptableSessionID(
       for: configuration.tool,
-      workingDirectory: workingDirectory,
+      workingDirectory: configuration.workingDirectory ?? workingDirectory,
       excluding: boundSessionIDs.union([implicitID]),
       locator: locator
     ) {
@@ -390,12 +523,22 @@ public enum AgentLaunch {
       content = node.content
     }
 
+    var directory = configuration.workingDirectory ?? workingDirectory
+    if configuration.tool == .grok, let found = locator.grokWorkingDirectory(containing: sessionID) {
+      directory = found
+      let inherited = AgentSessionLocator.trimmedPath(workingDirectory)
+      if found != inherited, configuration.workingDirectory != found {
+        configuration.workingDirectory = found
+        content = configuration.contentValue
+      }
+    }
+
     let resuming =
       configuration.sessionID != nil
       || locator.transcriptExists(
         tool: configuration.tool,
         sessionID: sessionID,
-        workingDirectory: workingDirectory
+        workingDirectory: directory
       )
     return AgentLaunchPlan(
       tool: configuration.tool,
@@ -403,7 +546,7 @@ public enum AgentLaunch {
       command: configuration.tool.startupCommand(
         sessionID: sessionID,
         resuming: resuming,
-        workingDirectory: workingDirectory
+        workingDirectory: directory
       ),
       content: content,
       isResuming: resuming

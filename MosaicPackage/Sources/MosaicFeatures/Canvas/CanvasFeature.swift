@@ -112,6 +112,7 @@ public struct CanvasFeature {
     case regionAccentChanged(id: UUID, accent: WorkspaceAccent)
     case regionWallpaperChanged(id: UUID, wallpaper: WorkspaceWallpaper)
     case nodeContentChanged(CanvasNodeID, String)
+    case bindHostedAgent(CanvasNodeID, AgentTileConfiguration)
     case backgroundStyleChanged(CanvasBackgroundStyle)
     case createTile(
       kind: CanvasNodeKind,
@@ -707,6 +708,30 @@ public struct CanvasFeature {
         }
         // Assign the whole node so Observation sees the mutation. Field writes
         // through `nodes[id:]?.frame` can stay invisible to the canvas observe.
+        state.nodes[id: id] = node
+        return .none
+
+      case let .bindHostedAgent(id, configuration):
+        guard configuration.sessionID != nil else { return .none }
+        guard var node = state.nodes[id: id] else { return .none }
+        guard node.kind == .terminal || node.kind == .agent else { return .none }
+        if node.kind == .agent, let existing = node.agentTool, existing != configuration.tool {
+          return .none
+        }
+        let content = configuration.contentValue
+        var changed = false
+        if node.kind != .agent {
+          node.kind = .agent
+          if node.title == defaultTitle(for: .terminal) {
+            node.title = configuration.tool.title
+          }
+          changed = true
+        }
+        if node.content != content {
+          node.content = content
+          changed = true
+        }
+        guard changed else { return .none }
         state.nodes[id: id] = node
         return .none
 

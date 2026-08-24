@@ -130,6 +130,12 @@ public final class TerminalSessionStore {
   private var foregroundProbe: Timer?
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
+  private var sessionStartedAt: [CanvasNodeID: Date] = [:]
+  private var hostedBindings: [CanvasNodeID: AgentTileConfiguration] = [:]
+  /// Session ids already stored on tiles, so a probe does not steal one.
+  public var boundAgentSessionIDs: () -> Set<UUID> = { [] }
+  /// A shell's process tree is running an agent Mosaic did not launch itself.
+  public var onHostedAgent: ((CanvasNodeID, AgentTileConfiguration) -> Void)?
   /// Rewrites Shift+Enter for every live session. SwiftTerm cannot be
   /// subclassed for `keyDown`/`doCommand` from outside its module (`public`
   /// overrides, not `open`), so a local event monitor is the seam.
@@ -203,6 +209,8 @@ public final class TerminalSessionStore {
     bindAttention(view, id: id)
     sessions[id] = view
     sessionDirectories[id] = directory
+    sessionStartedAt[id] = Date()
+    hostedBindings.removeValue(forKey: id)
     view.startProcess(
       executable: configuration.executable,
       args: configuration.arguments,
@@ -348,6 +356,8 @@ public final class TerminalSessionStore {
     view.removeFromSuperview()
     sessions.removeValue(forKey: id)
     sessionDirectories.removeValue(forKey: id)
+    sessionStartedAt.removeValue(forKey: id)
+    hostedBindings.removeValue(forKey: id)
     lastOutputAt.removeValue(forKey: id)
     return true
   }
@@ -356,6 +366,8 @@ public final class TerminalSessionStore {
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }
     sessionDirectories.removeValue(forKey: id)
+    sessionStartedAt.removeValue(forKey: id)
+    hostedBindings.removeValue(forKey: id)
     lastOutputAt.removeValue(forKey: id)
     view.processDelegate = nil
     view.terminate()
@@ -432,7 +444,42 @@ public final class TerminalSessionStore {
     foregroundProbe = timer
   }
 
+  public func hostedAgent(
+    for id: CanvasNodeID,
+    excluding bound: Set<UUID> = [],
+    locator: AgentSessionLocator = AgentSessionLocator()
+  ) -> AgentTileConfiguration? {
+    hostedAgent(for: id, excluding: bound, locator: locator, table: nil)
+  }
+
+  func hostedAgent(
+    for id: CanvasNodeID,
+    excluding bound: Set<UUID>,
+    locator: AgentSessionLocator,
+    table: ProcessTable.Image?
+  ) -> AgentTileConfiguration? {
+    guard let view = sessions[id], view.process?.running == true else { return nil }
+    let shellPid = view.process.shellPid
+    guard shellPid > 0 else { return nil }
+    let image = table ?? ProcessTable.load()
+    let pids = image.relatedPids(
+      shellPid: shellPid,
+      foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd)
+    )
+    return AgentHostDiscovery.configuration(
+      processes: image.snapshots(in: pids),
+      locator: locator,
+      workingDirectory: sessionDirectories[id],
+      excluding: bound,
+      createdAfter: sessionStartedAt[id] ?? .distantPast
+    )
+  }
+
   private func probeForeground() {
+    let discoverHosts = onHostedAgent != nil && !sessions.isEmpty
+    let table = discoverHosts ? ProcessTable.load() : nil
+    let locator = discoverHosts ? AgentSessionLocator() : nil
+    var bound = discoverHosts ? boundAgentSessionIDs() : []
     for (id, view) in sessions {
       guard view.process.running else { continue }
       considerForeground(
@@ -442,6 +489,23 @@ public final class TerminalSessionStore {
         ),
         for: id
       )
+      if let table, let locator {
+        guard
+          let hosted = hostedAgent(
+            for: id,
+            excluding: bound,
+            locator: locator,
+            table: table
+          )
+        else { continue }
+        if hostedBindings[id] != hosted {
+          hostedBindings[id] = hosted
+          if let sessionID = hosted.sessionID {
+            bound.insert(sessionID)
+          }
+          onHostedAgent?(id, hosted)
+        }
+      }
     }
     attention.applyDecay()
   }

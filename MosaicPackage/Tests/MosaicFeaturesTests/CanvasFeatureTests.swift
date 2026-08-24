@@ -568,3 +568,101 @@ func cloningAnAgentTileStartsANewConversation() async {
     $0.focusedNodeID = clone.id
   }
 }
+
+@MainActor
+@Test
+func bindHostedAgentPromotesATerminalAndKeepsACustomTitle() async {
+  let id = CanvasNodeID()
+  let sessionID = UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!
+  let terminal = CanvasNode(
+    id: id,
+    kind: .terminal,
+    title: "Repo shell",
+    frame: CanvasRect(x: 0, y: 0, width: 320, height: 200)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [terminal], viewport: .default)
+  ) {
+    CanvasFeature()
+  }
+  let configuration = AgentTileConfiguration(tool: .grok, sessionID: sessionID)
+  await store.send(.bindHostedAgent(id, configuration)) {
+    var node = terminal
+    node.kind = .agent
+    node.content = configuration.contentValue
+    $0.nodes = [node]
+  }
+  #expect(store.state.nodes[id: id]?.agentSessionID == sessionID)
+}
+
+@MainActor
+@Test
+func bindHostedAgentRenamesADefaultTerminal() async {
+  let id = CanvasNodeID()
+  let sessionID = UUID(uuidString: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB")!
+  let terminal = CanvasNode(
+    id: id,
+    kind: .terminal,
+    title: defaultTitle(for: .terminal),
+    frame: CanvasRect(x: 0, y: 0, width: 320, height: 200)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [terminal], viewport: .default)
+  ) {
+    CanvasFeature()
+  }
+  let configuration = AgentTileConfiguration(tool: .claude, sessionID: sessionID)
+  await store.send(.bindHostedAgent(id, configuration)) {
+    var node = terminal
+    node.kind = .agent
+    node.title = "Claude"
+    node.content = configuration.contentValue
+    $0.nodes = [node]
+  }
+}
+
+@MainActor
+@Test
+func bindHostedAgentStoresASessionOnAnExistingAgentTile() async {
+  let id = CanvasNodeID()
+  let sessionID = UUID(uuidString: "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC")!
+  let agent = CanvasNode(
+    id: id,
+    kind: .agent,
+    title: "Grok",
+    frame: CanvasRect(x: 0, y: 0, width: 380, height: 260),
+    content: "grok"
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [agent], viewport: .default)
+  ) {
+    CanvasFeature()
+  }
+  let configuration = AgentTileConfiguration(tool: .grok, sessionID: sessionID)
+  await store.send(.bindHostedAgent(id, configuration)) {
+    var node = agent
+    node.content = configuration.contentValue
+    $0.nodes = [node]
+  }
+}
+
+@MainActor
+@Test
+func bindHostedAgentIgnoresTilesThatAreNotShells() async {
+  let id = CanvasNodeID()
+  let note = CanvasNode(
+    id: id,
+    kind: .note,
+    title: "Note",
+    frame: CanvasRect(x: 0, y: 0, width: 240, height: 160),
+    content: "hello"
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(nodes: [note], viewport: .default)
+  ) {
+    CanvasFeature()
+  }
+  await store.send(
+    .bindHostedAgent(id, AgentTileConfiguration(tool: .grok, sessionID: UUID()))
+  )
+}

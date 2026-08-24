@@ -320,36 +320,14 @@ final class TerminalNodeView: NSView {
 
   private func bindDiscoveredAgentSession() {
     sessionBindTask?.cancel()
-    guard let node = appliedNode, let tool = node.agentTool else { return }
-    let directory = workingDirectory?(node.id)
+    guard let node = appliedNode, node.agentTool != nil else { return }
     let bound = boundSessionIDs?() ?? []
-    let startedAt = Date()
     sessionBindTask = Task { @MainActor [weak self] in
-      let locator = AgentSessionLocator()
       for _ in 0..<24 {
         if Task.isCancelled { return }
-        let found: UUID?
-        switch tool {
-        case .grok:
-          found =
-            locator.runningGrokSessionID(workingDirectory: directory, excluding: bound)
-            ?? locator.newestGrokSessionID(
-              workingDirectory: directory,
-              excluding: bound,
-              createdAfter: startedAt.addingTimeInterval(-2)
-            )
-        case .codex:
-          found = locator.latestAdoptableCodexSessionID(
-            workingDirectory: directory,
-            excluding: bound
-          )
-        case .claude:
-          found = nil
-        }
-        if let found {
-          self?.onSessionBound?(
-            AgentTileConfiguration(tool: tool, sessionID: found).contentValue
-          )
+        guard let self else { return }
+        if let hosted = self.sessions.hostedAgent(for: node.id, excluding: bound) {
+          self.onSessionBound?(hosted.contentValue)
           return
         }
         try? await Task.sleep(for: .milliseconds(250))
