@@ -35,6 +35,10 @@ let package = Package(
       from: "1.14.1"
     ),
     .package(
+      url: "https://github.com/pointfreeco/swift-snapshot-testing",
+      from: "1.19.4"
+    ),
+    .package(
       url: "https://github.com/pointfreeco/swift-structured-queries",
       from: "0.35.0"
     ),
@@ -115,7 +119,9 @@ let package = Package(
         "MosaicCanvas",
         "MosaicComponents",
         "MosaicCore",
-      ]
+        .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
+      ],
+      exclude: ["__Snapshots__"]
     ),
     .testTarget(
       name: "MosaicComponentsTests",

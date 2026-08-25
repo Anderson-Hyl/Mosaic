@@ -1,30 +1,34 @@
 import AppKit
+import MosaicComponents
 import MosaicCore
-import TourKit
 
 enum WhatsNew {
-  static let pages: [TourPage] = [
-    TourPage(
-      imageName: "WhatsNewGround",
-      title: "Every session has its own ground",
-      description: "Tabs hide everything but one. Mosaic lays the work out so nothing has to wait off-screen."
-    ),
-    TourPage(
-      imageName: "WhatsNewWaiting",
-      title: "See who is waiting",
-      description: "A bell you missed in another tab is a pill you can click. Jump to the oldest ask."
-    ),
-    TourPage(
-      imageName: "WhatsNewBeside",
-      title: "The answer stays beside the question",
-      description: "Diff, session, and notes live on the same strand. You don't hunt scrollback."
-    ),
-    TourPage(
-      imageName: "WhatsNewGlance",
-      title: "Look around without leaving",
-      description: "Hold ⌥O to peek the whole room. Status stays readable when the pixels recede."
-    ),
-  ]
+  @MainActor
+  static var pages: [MosaicTourPage] {
+    [
+      MosaicTourPage(
+        media: .named("WhatsNewGround"),
+        title: "Every session has its own ground",
+        body:
+          "Tabs hide everything but one. Mosaic lays the work out so nothing has to wait off-screen."
+      ),
+      MosaicTourPage(
+        media: .named("WhatsNewWaiting"),
+        title: "See who is waiting",
+        body: "A bell you missed in another tab is a pill you can click. Jump to the oldest ask."
+      ),
+      MosaicTourPage(
+        media: .named("WhatsNewBeside"),
+        title: "The answer stays beside the question",
+        body: "Diff, session, and notes live on the same strand. You don't hunt scrollback."
+      ),
+      MosaicTourPage(
+        media: .named("WhatsNewGlance"),
+        title: "Look around without leaving",
+        body: "Hold ⌥O to peek the whole room. Status stays readable when the pixels recede."
+      ),
+    ]
+  }
 
   static var currentVersion: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
