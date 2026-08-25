@@ -63,7 +63,8 @@ struct RoomMusicSessionTests {
 
     session.setLocked(false)
     await Task.yield()
-    #expect(player.played == [song, song])
+    #expect(player.played == [song])
+    #expect(player.resumeCount == 1)
     #expect(session.wantsPlayback)
   }
 
@@ -83,7 +84,8 @@ struct RoomMusicSessionTests {
 
     session.togglePlayback()
     await Task.yield()
-    #expect(player.played == [song, song])
+    #expect(player.played == [song])
+    #expect(player.resumeCount == 1)
     #expect(session.isPlaying)
   }
 
@@ -226,6 +228,139 @@ struct RoomMusicSessionTests {
   }
 
   @Test
+  func aSteadyPlayerTickStillRepaintsTheCard() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist, id: "pl.1", title: "Chill"))
+    await Task.yield()
+    #expect(session.phase == .playing)
+
+    var repaints = 0
+    session.onPlaybackStateChange = { repaints += 1 }
+    player.progress = SoundtrackPlaybackProgress(elapsed: 12, duration: 200)
+    player.onPlayerStateChange?()
+    #expect(session.phase == .playing)
+    #expect(repaints == 1)
+    #expect(session.progress.elapsed == 12)
+  }
+
+  @Test
+  func skippingInsideAMixMovesTheCardToTheNextTrack() async {
+    let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      elapsed: 30,
+      duration: 200,
+      trackTitle: "安靜的美好",
+      trackArtist: "Lambert",
+      canSkipPrevious: true,
+      canSkipNext: true
+    )
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist, id: "pl.1", title: "Chill"))
+    await Task.yield()
+    #expect(session.progress.trackTitle == "安靜的美好")
+
+    var repaints = 0
+    session.onPlaybackStateChange = { repaints += 1 }
+    session.skipNext()
+    player.progress = SoundtrackPlaybackProgress(
+      elapsed: 0,
+      duration: 180,
+      trackTitle: "風的季節",
+      trackArtist: "Lambert",
+      canSkipPrevious: true,
+      canSkipNext: true
+    )
+    player.onPlayerStateChange?()
+    #expect(player.skipNextCount == 1)
+    #expect(session.progress.trackTitle == "風的季節")
+    #expect(repaints == 2)
+  }
+
+  @Test
+  func aOneEntryQueueCannotSkipForward() async {
+    let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      elapsed: 5,
+      duration: 200,
+      trackTitle: "安靜的美好",
+      trackArtist: "Lambert",
+      canSkipPrevious: true,
+      canSkipNext: false
+    )
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist, id: "pl.1", title: "Chill"))
+    await Task.yield()
+    #expect(session.progress.canSkipNext == false)
+    #expect(session.progress.canSkipPrevious)
+  }
+
+  @Test
+  func resumingAPauseKeepsTheLoadedQueue() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist, id: "pl.1", title: "Chill"))
+    await Task.yield()
+    #expect(session.phase == .playing)
+    #expect(player.played.count == 1)
+
+    session.togglePlayback()
+    #expect(session.phase == .paused)
+
+    session.togglePlayback()
+    #expect(player.resumeCount == 1)
+    #expect(player.played.count == 1)
+    #expect(session.phase == .playing)
+  }
+
+  @Test
+  func unlockingResumesInsteadOfReloading() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture())
+    await Task.yield()
+    #expect(player.played.count == 1)
+
+    session.setLocked(true)
+    #expect(session.phase == .paused)
+    session.setLocked(false)
+    #expect(player.resumeCount == 1)
+    #expect(player.played.count == 1)
+  }
+
+  @Test
+  func aNewBindingReloadsRatherThanResumes() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(id: "song.1"))
+    await Task.yield()
+    session.togglePlayback()
+    #expect(session.phase == .paused)
+
+    session.observe(RoomSoundtrack.fixture(id: "song.2", title: "Blue Ridge"))
+    await Task.yield()
+    #expect(player.resumeCount == 0)
+    #expect(player.played.count == 2)
+    #expect(session.phase == .playing)
+  }
+
+  @Test
+  func aFinishedTrackReloadsRatherThanResumes() async {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture())
+    await Task.yield()
+    player.isActuallyPlaying = false
+    player.onPlayerStateChange?()
+    #expect(session.phase == .ended)
+
+    session.togglePlayback()
+    await Task.yield()
+    #expect(player.resumeCount == 0)
+    #expect(player.played.count == 2)
+  }
+
+  @Test
   func skipAndSeekForwardToThePlayer() {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)
@@ -243,6 +378,7 @@ struct RoomMusicSessionTests {
 private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   private(set) var played: [RoomSoundtrack] = []
   private(set) var pauseCount = 0
+  private(set) var resumeCount = 0
   private(set) var skipNextCount = 0
   private(set) var skipPreviousCount = 0
   private(set) var seekTimes: [TimeInterval] = []
@@ -250,6 +386,7 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   var isActuallyPlaying = false
   var didFailLastPlay = false
   var shouldFail = false
+  var progress = SoundtrackPlaybackProgress.empty
   var onPlayerStateChange: (() -> Void)?
 
   func play(_ soundtrack: RoomSoundtrack) async {
@@ -268,6 +405,12 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   func pause() {
     pauseCount += 1
     isActuallyPlaying = false
+  }
+
+  func resume() {
+    resumeCount += 1
+    isActuallyPlaying = true
+    onPlayerStateChange?()
   }
 
   func skipToNext() {

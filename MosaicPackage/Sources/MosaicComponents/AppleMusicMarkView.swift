@@ -15,6 +15,9 @@ public final class AppleMusicMarkView: NSView {
   private let noteView = NSImageView(frame: .zero)
   private var noteSizeConstraint: NSLayoutConstraint?
   private var isPlaying = false
+  private var artworkSource: NSImage?
+  private var hasAppliedArtwork = false
+  var barAnimationStartsForTesting = 0
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -66,16 +69,20 @@ public final class AppleMusicMarkView: NSView {
   }
 
   public func apply(artwork: NSImage?, isBound: Bool = false, isPlaying: Bool = false) {
-    if let artwork, let cgImage = Self.cgImage(from: artwork) {
-      showsArtwork = true
-      artworkLayer.contents = cgImage
-      artworkLayer.isHidden = false
-      gradientLayer.isHidden = true
-    } else {
-      showsArtwork = false
-      artworkLayer.contents = nil
-      artworkLayer.isHidden = true
-      gradientLayer.isHidden = false
+    if !hasAppliedArtwork || artwork !== artworkSource {
+      hasAppliedArtwork = true
+      artworkSource = artwork
+      if let artwork, let cgImage = Self.cgImage(from: artwork) {
+        showsArtwork = true
+        artworkLayer.contents = cgImage
+        artworkLayer.isHidden = false
+        gradientLayer.isHidden = true
+      } else {
+        showsArtwork = false
+        artworkLayer.contents = nil
+        artworkLayer.isHidden = true
+        gradientLayer.isHidden = false
+      }
     }
     layer?.borderWidth = isBound ? 1 : 0
     layer?.borderColor = isBound ? Self.markBottom.cgColor : nil
@@ -144,17 +151,26 @@ public final class AppleMusicMarkView: NSView {
     let key = "mosaic.soundtrack.bar"
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let attached = window != nil
+    guard isPlaying, attached else {
+      for bar in barLayers {
+        bar.removeAnimation(forKey: key)
+        bar.transform = CATransform3DIdentity
+      }
+      return
+    }
+    if reduceMotion {
+      let scales: [CGFloat] = [0.55, 0.85, 0.4]
+      for (index, bar) in barLayers.enumerated() {
+        bar.removeAnimation(forKey: key)
+        bar.transform = CATransform3DMakeScale(1, scales[index], 1)
+      }
+      return
+    }
+    // A repaint per player tick must not restart the bars mid-bounce.
+    guard barLayers.contains(where: { $0.animation(forKey: key) == nil }) else { return }
+    barAnimationStartsForTesting += 1
     for (index, bar) in barLayers.enumerated() {
       bar.removeAnimation(forKey: key)
-      guard isPlaying, attached else {
-        bar.transform = CATransform3DIdentity
-        continue
-      }
-      if reduceMotion {
-        let scales: [CGFloat] = [0.55, 0.85, 0.4]
-        bar.transform = CATransform3DMakeScale(1, scales[index], 1)
-        continue
-      }
       bar.transform = CATransform3DIdentity
       let anim = CABasicAnimation(keyPath: "transform.scale.y")
       anim.fromValue = 0.28

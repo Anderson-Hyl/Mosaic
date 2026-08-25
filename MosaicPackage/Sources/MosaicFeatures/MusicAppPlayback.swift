@@ -46,6 +46,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   private var playGeneration = 0
   private var isWatchingPlayer = false
   private var loadedDuration: TimeInterval = 0
+  private var upNextIDs: [String] = []
+  private var loadedSong: Song?
 
   public var didFailLastPlay = false
   public var onPlayerStateChange: (() -> Void)?
@@ -56,6 +58,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     playGeneration += 1
     let generation = playGeneration
     didFailLastPlay = false
+    loadedSong = nil
     ensureWatchingPlayer()
     SoundtrackDebugLog.notice(
       "musickit play begin gen=\(generation) kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) title=\(soundtrack.title) start=\(soundtrack.startSongID ?? "nil") startTitle=\(soundtrack.startSongTitle ?? "nil")"
@@ -81,6 +84,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     )
     let expectedTitle = soundtrack.startSongTitle ?? soundtrack.title
     let matchTitle = soundtrack.kind == .song ? soundtrack.title : soundtrack.startSongTitle
+    var triedCatalogSongs = false
     do {
       try await enqueue(soundtrack, on: player, generation: generation)
       guard isCurrent(generation) else {
@@ -95,6 +99,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         SoundtrackDebugLog.notice(
           "playlist queue mismatch, trying catalog songs start=\(soundtrack.startSongID ?? "nil")"
         )
+        triedCatalogSongs = true
         if await enqueuePlaylistCatalogSongs(
           soundtrack,
           on: player,
@@ -104,26 +109,22 @@ public final class MusicAppPlayback: RoomMusicPlaying {
           logQueue("after catalog songs", player, expectedTitle: matchTitle)
         }
       }
-      if soundtrack.kind == .playlist,
-        player.queue.currentEntry == nil
-      {
-        if let startID = soundtrack.startSongID,
-          await retryPlaylistAsSong(startID, on: player, generation: generation)
-        {
-          return
-        }
-        SoundtrackDebugLog.error("PLAY FAILED: playlist queue empty")
-        didFailLastPlay = true
-        onPlayerStateChange?()
-        return
-      }
       try await startPlayer(player, generation: generation, expectedTitle: expectedTitle)
+      if soundtrack.kind == .song, let song = loadedSong {
+        extendSongQueue(song, on: player, generation: generation)
+      }
     } catch {
       guard isCurrent(generation) else { return }
       SoundtrackDebugLog.notice("play threw \(Self.describe(error))")
       if soundtrack.kind == .playlist,
-        let startID = soundtrack.startSongID,
-        await retryPlaylistAsSong(startID, on: player, generation: generation)
+        await recoverPlaylist(
+          soundtrack,
+          on: player,
+          generation: generation,
+          expectedTitle: expectedTitle,
+          matchTitle: matchTitle,
+          triedCatalogSongs: triedCatalogSongs
+        )
       {
         return
       }
@@ -131,6 +132,33 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       didFailLastPlay = true
       onPlayerStateChange?()
     }
+  }
+
+  /// Falling straight back to the picked song leaves a one-entry queue, and Next dies with it.
+  private func recoverPlaylist(
+    _ soundtrack: RoomSoundtrack,
+    on player: ApplicationMusicPlayer,
+    generation: Int,
+    expectedTitle: String,
+    matchTitle: String?,
+    triedCatalogSongs: Bool
+  ) async -> Bool {
+    if !triedCatalogSongs,
+      await enqueuePlaylistCatalogSongs(soundtrack, on: player, generation: generation)
+    {
+      guard isCurrent(generation) else { return true }
+      await waitForQueue(player, generation: generation, expectedTitle: matchTitle)
+      logQueue("after catalog songs recovery", player, expectedTitle: matchTitle)
+      do {
+        try await startPlayer(player, generation: generation, expectedTitle: expectedTitle)
+        return true
+      } catch {
+        SoundtrackDebugLog.notice("recovered playlist play threw \(Self.describe(error))")
+      }
+    }
+    guard isCurrent(generation) else { return true }
+    guard let startID = soundtrack.startSongID else { return false }
+    return await retryPlaylistAsSong(startID, on: player, generation: generation)
   }
 
   public func pause() {
@@ -141,27 +169,51 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     )
   }
 
+  /// Resumes the loaded queue where it stopped. Reloading through `play` would
+  /// stop the player and rebuild the queue, which restarts the track at 0:00.
+  public func resume() {
+    ensureWatchingPlayer()
+    didFailLastPlay = false
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      do {
+        try await Self.playShared()
+        SoundtrackDebugLog.notice(
+          "musickit resume ok status=\(String(describing: ApplicationMusicPlayer.shared.state.playbackStatus)) time=\(ApplicationMusicPlayer.shared.playbackTime)"
+        )
+      } catch {
+        SoundtrackDebugLog.error("RESUME FAILED \(Self.describe(error))")
+        self.didFailLastPlay = true
+      }
+      self.onPlayerStateChange?()
+    }
+  }
+
   public func skipToNext() {
     Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.logQueue("before skip next", ApplicationMusicPlayer.shared, expectedTitle: nil)
       do {
-        try await ApplicationMusicPlayer.shared.skipToNextEntry()
-        SoundtrackDebugLog.notice("musickit skip next")
-        self?.onPlayerStateChange?()
+        try await Self.skipToNextShared()
+        self.logQueue("after skip next", ApplicationMusicPlayer.shared, expectedTitle: nil)
       } catch {
         SoundtrackDebugLog.notice("musickit skip next failed \(Self.describe(error))")
       }
+      self.onPlayerStateChange?()
     }
   }
 
   public func skipToPrevious() {
     Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.logQueue("before skip previous", ApplicationMusicPlayer.shared, expectedTitle: nil)
       do {
-        try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
-        SoundtrackDebugLog.notice("musickit skip previous")
-        self?.onPlayerStateChange?()
+        try await Self.skipToPreviousShared()
+        self.logQueue("after skip previous", ApplicationMusicPlayer.shared, expectedTitle: nil)
       } catch {
         SoundtrackDebugLog.notice("musickit skip previous failed \(Self.describe(error))")
       }
+      self.onPlayerStateChange?()
     }
   }
 
@@ -195,8 +247,9 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       duration: max(0, duration),
       trackTitle: title,
       trackArtist: artist,
+      trackArtworkURL: Self.artworkURL(of: player.queue.currentEntry),
       canSkipPrevious: true,
-      canSkipNext: index.map { $0 + 1 < entries.count } ?? (entries.count != 1)
+      canSkipNext: index.map { $0 + 1 < entries.count } ?? (entries.count > 1)
     )
   }
 
@@ -248,6 +301,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       let song = try await loadSong(id: soundtrack.id)
       guard isCurrent(generation) else { return }
       loadedDuration = song.duration ?? 0
+      loadedSong = song
       SoundtrackDebugLog.notice(
         "musickit loaded song id=\(song.id.rawValue) title=\(song.title) playParams=\(song.playParameters != nil)"
       )
@@ -271,6 +325,85 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         startingAt: soundtrack.startSongID,
         startTitle: soundtrack.startSongTitle
       )
+    }
+  }
+
+  /// What the picker had below the row that was played, so Next means "the next
+  /// row in the list" rather than "the next track on some album".
+  public func setUpNext(_ songIDs: [String]) {
+    upNextIDs = songIDs
+    SoundtrackDebugLog.notice("up next count=\(songIDs.count)")
+  }
+
+  /// A picked song still needs somewhere to skip to, but it should start playing
+  /// now — so the rest arrives behind it once the player is already running.
+  private func extendSongQueue(
+    _ song: Song,
+    on player: ApplicationMusicPlayer,
+    generation: Int
+  ) {
+    if let start = upNextIDs.firstIndex(of: song.id.rawValue) {
+      let rest = Array(upNextIDs[(start + 1)...].prefix(24))
+      guard !rest.isEmpty else { return }
+      Task { await self.appendLoading(rest, on: player, generation: generation) }
+    } else {
+      Task { await self.appendAlbumTail(after: song, on: player, generation: generation) }
+    }
+  }
+
+  private func appendLoading(
+    _ ids: [String],
+    on player: ApplicationMusicPlayer,
+    generation: Int
+  ) async {
+    var batch: [Song] = []
+    for id in ids {
+      guard isCurrent(generation) else { return }
+      guard let next = try? await loadSong(id: id), next.playParameters != nil else { continue }
+      batch.append(next)
+      guard batch.count == 4 else { continue }
+      await append(batch, on: player, generation: generation)
+      batch = []
+    }
+    guard !batch.isEmpty else { return }
+    await append(batch, on: player, generation: generation)
+  }
+
+  private func appendAlbumTail(
+    after song: Song,
+    on player: ApplicationMusicPlayer,
+    generation: Int
+  ) async {
+    do {
+      guard let album = try await song.with([.albums]).albums?.first else { return }
+      guard isCurrent(generation) else { return }
+      let songs = Self.songs(from: try await album.with([.tracks]).tracks)
+      guard let index = songs.firstIndex(where: { $0.id.rawValue == song.id.rawValue }) else {
+        return
+      }
+      let tail = Array(songs.dropFirst(index + 1).prefix(24))
+      guard !tail.isEmpty else { return }
+      SoundtrackDebugLog.notice("song album tail album=\(album.title) tracks=\(tail.count)")
+      await append(tail, on: player, generation: generation)
+    } catch {
+      SoundtrackDebugLog.notice("song album tail failed \(Self.describe(error))")
+    }
+  }
+
+  private func append(
+    _ songs: [Song],
+    on player: ApplicationMusicPlayer,
+    generation: Int
+  ) async {
+    guard isCurrent(generation) else { return }
+    do {
+      try await Self.insertShared(songs)
+      SoundtrackDebugLog.notice(
+        "queue extended by=\(songs.count) entries=\(player.queue.entries.count)"
+      )
+      onPlayerStateChange?()
+    } catch {
+      SoundtrackDebugLog.notice("queue extend failed \(Self.describe(error))")
     }
   }
 
@@ -659,12 +792,29 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     )
   }
 
+  private static func artworkURL(of entry: ApplicationMusicPlayer.Queue.Entry?) -> URL? {
+    guard let artwork = entry?.artwork else { return nil }
+    return artwork.url(width: 240, height: 240)
+  }
+
   nonisolated private static func prepareShared() async throws {
     try await ApplicationMusicPlayer.shared.prepareToPlay()
   }
 
   nonisolated private static func playShared() async throws {
     try await ApplicationMusicPlayer.shared.play()
+  }
+
+  nonisolated private static func insertShared(_ songs: [Song]) async throws {
+    try await ApplicationMusicPlayer.shared.queue.insert(songs, position: .tail)
+  }
+
+  nonisolated private static func skipToNextShared() async throws {
+    try await ApplicationMusicPlayer.shared.skipToNextEntry()
+  }
+
+  nonisolated private static func skipToPreviousShared() async throws {
+    try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
   }
 
   private static func describe(_ error: Error) -> String {

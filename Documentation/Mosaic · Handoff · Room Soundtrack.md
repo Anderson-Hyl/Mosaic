@@ -73,9 +73,10 @@ swift test --package-path MosaicPackage --filter soundtrackSetPersists
 | Play path | MusicKit queue in-process. Do not activate Music.app. Do not AX-click Play. `SystemMusicPlayer` is unavailable on macOS. |
 | Persistence | `RoomSoundtrack` + `appSettings.soundtrackRaw` (v7). `rooms.soundtrackRaw` dropped. `kind`: `song` / `album` / `playlist`. |
 | Runtime session | App-wide. Room switch does not change the song. Chrome / lock / quit pauses. A row pick or cover play binds and starts play. |
-| Settings chrome | Dedicated Soundtrack sheet from the chrome pill. Controls use the app accent (`MosaicBrand.tint`). Brand red (`MosaicBrand.appleMusicTint` `#EA4359`) is only the header note and the hero play badge — do not `replacingTint` the whole sheet. Full width is only for bands (now-playing bar, cover grid, footer). Compact hero is a 480pt card (art 72); maximized is a 60pt full-width bar (art 40, Clear on the right rail). Toolbar is Finder-style: segments hug left (≤160pt each), search is a fixed 380pt field on the right. Maximized content/footer inset is 28. Loading uses skeleton covers plus a centered pill, not a bare spinner. Cover hover play is a `#474746` circle with a centered white triangle. Album/mix track hover is owned by the page: scroll syncs from the mouse location so only one row shows play. Clicking the dimmed area outside any Mosaic sheet dismisses it. Playlists segment removed. |
+| Settings chrome | Dedicated Soundtrack sheet from the chrome pill: a search field over one grouped list. Controls use the app accent (`MosaicBrand.tint`); brand red (`MosaicBrand.appleMusicTint` `#EA4359`) is the header note only — do not `replacingTint` the whole sheet. The header is an `NSStackView` of search / now-playing / breadcrumb: a row leaves the stack when it has nothing to say, so there is no second layout to keep in step. Maximizing changes insets (28) and the list's height, nothing else. Rows are 42pt with a 34pt thumbnail; a container shows a chevron and hover-play on its thumbnail, a song shows neither. The kind column appears only under Recent, where kinds mix. Sections page with a *More …* row. Loading uses skeleton rows. Clicking the dimmed area outside any Mosaic sheet dismisses it. |
 | Canvas poster | Viewport-locked, z = −1.5, hidden when maximized. |
-| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. While audio is loading or playing, the mark shows equalizer bars and the title stays at full text color — collapsed play/pause is gone; hover is the transport. Hover expands a bound pill into an artwork-tinted now-playing card (square art, title, artist, previous / pause / next, scrubber, Playing / Apple Music). Empty does not expand. Click still opens the picker. ⌘U / View ▸ Soundtrack… opens the picker. |
+| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. While audio is loading or playing, the mark shows equalizer bars and the title stays at full text color — collapsed play/pause is gone; hover is the transport. Hover expands a bound pill into an artwork-tinted now-playing card (square art, title, artist, previous / pause / next, scrubber, Playing / Apple Music). Empty does not expand. Click still opens the picker. ⌘U / View ▸ Soundtrack… opens the picker. The card repaints on every player tick, so the scrubber runs and the title follows the queue when a container moves to its next track. The collapsed pill and the mark's artwork follow it too: both read the current entry, not the row that was picked at bind time. Next and previous read `progress.canSkip…` from the real queue — a one-entry queue dims Next instead of swallowing the click. |
+| Picker interaction | Opens focused on search; typing searches Apple Music and groups the hits by kind rather than filtering to one segment. ↑↓ walk the rows past headers and stop at the ends, ⏎ plays a song or opens a record, → enters a record and ← leaves it (both only while the field is empty — otherwise they belong to the caret), esc backs out one level then closes. Inside a record the cursor starts on the record itself, so ⏎⏎ binds the whole album. The last 8 bindings are kept in `soundtrack-recents.json` under Application Support and lead the list. |
 | MCP | `mosaic_list_soundtracks`, `mosaic_set_soundtrack` (`catalog_id` + `kind`). Overview / `read_canvas` report the binding at the top level. |
 
 ---
@@ -144,10 +145,19 @@ Resolve the bound `Song` / `Album` / `Playlist` through MusicKit
 (catalog first for catalog ids, library first for `i.` / `l.` / `p.`).
 `stop()` the player and wait for an empty queue before replacing it.
 Mixes use `Queue(playlist:startingAt: entry)`; if that entry never
-arrives, fall back to catalog songs, then a single-song retry. Then
+arrives, fall back to catalog songs, then a single-song retry. A thrown
+load takes the same order — `recoverPlaylist` tries the playlist's own
+tracks first, because the single-song retry leaves one entry and Next
+has nowhere to go. Then
 `play()`, and if the player comes back `paused` at `rate == 0`, set
 `playbackRate = 1` and `play()` once more. Chrome `isPlaying` is the
 real player state, not “the room has a binding”.
+
+Lifting a pause never goes back through `play`. `RoomMusicSession`
+remembers which binding the player's queue holds, and a resume on that
+same binding calls `resume()` — a bare `ApplicationMusicPlayer.play()`
+that keeps the playhead. A different binding, a failed load, or a
+finished queue loads again. Lock/unlock takes the same path.
 
 Switching songs stops the previous play and drops stale `play()` work
 with a generation token. Saving the same binding again calls `replay()`.
@@ -157,7 +167,9 @@ cover is the same bind. Room switch does not call `observe` with a new
 value.
 
 Load vs play failures are written to `/tmp/mosaic-soundtrack.log`
-(`LOAD FAILED` / `PLAY FAILED` / `PLAY OK`).
+(`LOAD FAILED` / `PLAY FAILED` / `PLAY OK`). A dead Next is read there
+too: `queue before skip next` / `after skip next` print `entries=`, and
+`entries=1` means the fallback collapsed the mix to one song.
 
 ---
 

@@ -241,16 +241,19 @@ public final class SoundtrackTransportView: NSView {
     theme: MosaicTheme,
     progress: SoundtrackPlaybackProgress = .empty
   ) {
+    let artworkChanged = artwork !== self.artwork
     self.theme = theme
     self.soundtrack = soundtrack
     self.artwork = artwork
     self.phase = phase
     self.progress = progress
     self.isPlaying = soundtrack != nil && (phase == .loading || phase == .playing)
-    plateColor = SoundtrackNowPlayingPlate.color(from: artwork)
+    if artworkChanged {
+      plateColor = SoundtrackNowPlayingPlate.color(from: artwork)
+    }
     artView.apply(artwork: artwork, cornerRadius: theme.cornerRadiusNested)
     if let soundtrack {
-      titleText = soundtrack.displayName
+      titleText = Self.pillTitle(soundtrack: soundtrack, progress: progress)
       titleLabel.stringValue = titleText
       songTitleText = Self.nonEmpty(progress.trackTitle)
         ?? soundtrack.startSongTitle
@@ -284,6 +287,17 @@ public final class SoundtrackTransportView: NSView {
     applyFonts()
     applyPlayPlacement()
     refresh()
+  }
+
+  /// The collapsed pill names whatever the queue is on now, not the row that
+  /// was picked when the room was bound — a container moves past that track.
+  private static func pillTitle(
+    soundtrack: RoomSoundtrack,
+    progress: SoundtrackPlaybackProgress
+  ) -> String {
+    guard let track = nonEmpty(progress.trackTitle) else { return soundtrack.displayName }
+    guard let artist = nonEmpty(progress.trackArtist) else { return track }
+    return "\(track)  ·  \(artist)"
   }
 
   private static func playControl(for phase: SoundtrackPlaybackPhase) -> (
@@ -438,6 +452,8 @@ public final class SoundtrackTransportView: NSView {
     setExpanded(hovered && soundtrack != nil, animated: false)
   }
 
+  var canSkipForwardForTesting: Bool { skipForwardButton.isEnabled }
+  var canSkipBackForTesting: Bool { skipBackButton.isEnabled }
   var statusTextForTesting: String { statusLabel.stringValue }
   var brandTextForTesting: String { brandLabel.stringValue }
   var elapsedTextForTesting: String { elapsedLabel.stringValue }
@@ -484,10 +500,9 @@ public final class SoundtrackTransportView: NSView {
   }
 
   private func applyPlayPlacement() {
-    let bound = soundtrack != nil
     titleToTrailingConstraint?.isActive = true
-    skipBackButton.isEnabled = progress.canSkipPrevious || bound
-    skipForwardButton.isEnabled = progress.canSkipNext || bound
+    skipBackButton.isEnabled = progress.canSkipPrevious
+    skipForwardButton.isEnabled = progress.canSkipNext
   }
 
   private func applyExpansion(animated: Bool) {
@@ -755,6 +770,8 @@ private final class SoundtrackScrubber: NSView {
 private final class SoundtrackNowPlayingArtView: NSView {
   private let artworkLayer = CALayer()
   private let noteView = NSImageView(frame: .zero)
+  private var artworkSource: NSImage?
+  private var hasAppliedArtwork = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -785,6 +802,9 @@ private final class SoundtrackNowPlayingArtView: NSView {
 
   func apply(artwork: NSImage?, cornerRadius: CGFloat) {
     layer?.cornerRadius = cornerRadius
+    guard !hasAppliedArtwork || artwork !== artworkSource else { return }
+    hasAppliedArtwork = true
+    artworkSource = artwork
     if let artwork, let cgImage = Self.cgImage(from: artwork) {
       artworkLayer.contents = cgImage
       artworkLayer.isHidden = false

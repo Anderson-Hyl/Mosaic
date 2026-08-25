@@ -324,6 +324,158 @@ struct SoundtrackTransportTests {
   }
 
   @Test
+  func nextGoesDimWhenTheQueueHasNowhereToGo() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let mix = RoomSoundtrack(
+      kind: .playlist,
+      id: "pl.1",
+      title: "Chill",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/cn/playlist/chill/pl.1")!
+    )
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 8,
+        duration: 200,
+        canSkipPrevious: true,
+        canSkipNext: false
+      )
+    )
+    let transport = workspace.soundtrackTransport
+    transport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    #expect(transport.canSkipForwardForTesting == false)
+    #expect(transport.canSkipBackForTesting)
+
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 8,
+        duration: 200,
+        canSkipPrevious: true,
+        canSkipNext: true
+      )
+    )
+    workspace.layoutSubtreeIfNeeded()
+    #expect(transport.canSkipForwardForTesting)
+  }
+
+  @Test
+  func aPlayerTickMovesTheCardToTheNewTrack() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let mix = RoomSoundtrack(
+      kind: .playlist,
+      id: "pl.1",
+      title: "Chill",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/cn/playlist/chill/pl.1")!
+    )
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 30,
+        duration: 200,
+        trackTitle: "安靜的美好",
+        trackArtist: "Lambert",
+        canSkipPrevious: true,
+        canSkipNext: true
+      )
+    )
+    let transport = workspace.soundtrackTransport
+    transport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    #expect(transport.songTitleText == "安靜的美好")
+    #expect(transport.elapsedTextForTesting == "0:30")
+
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 2,
+        duration: 180,
+        trackTitle: "風的季節",
+        trackArtist: "Lambert",
+        canSkipPrevious: true,
+        canSkipNext: true
+      )
+    )
+    workspace.layoutSubtreeIfNeeded()
+    #expect(transport.songTitleText == "風的季節")
+    #expect(transport.elapsedTextForTesting == "0:02")
+    #expect(transport.remainingTextForTesting == "3:00")
+  }
+
+  @Test
+  func theCollapsedPillFollowsTheQueuePastThePickedTrack() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let mix = RoomSoundtrack(
+      kind: .playlist,
+      id: "pl.1",
+      title: "Chill",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/cn/playlist/chill/pl.1")!,
+      startSongID: "song.1",
+      startSongTitle: "安靜的美好"
+    )
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 30,
+        duration: 200,
+        trackTitle: "安靜的美好",
+        trackArtist: "Lambert",
+        canSkipNext: true
+      )
+    )
+    let transport = workspace.soundtrackTransport
+    #expect(transport.titleText.contains("安靜的美好"))
+
+    workspace.applySoundtrackTransport(
+      soundtrack: mix,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 2,
+        duration: 180,
+        trackTitle: "風的季節",
+        trackArtist: "Lambert",
+        canSkipNext: true
+      )
+    )
+    #expect(transport.titleText.contains("風的季節"))
+    #expect(transport.titleText.contains("Lambert"))
+    #expect(!transport.titleText.contains("安靜的美好"))
+  }
+
+  @Test
+  func anUnplayedPillStillNamesTheBinding() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let song = RoomSoundtrack(
+      kind: .song,
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .paused)
+    #expect(workspace.soundtrackTransport.titleText == song.displayName)
+  }
+
+  @Test
   func playStillTogglesWhileTheCardIsExpanded() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()

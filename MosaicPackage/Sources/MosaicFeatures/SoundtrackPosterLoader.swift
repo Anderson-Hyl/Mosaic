@@ -52,6 +52,10 @@ public final class SoundtrackPosterLoader {
     thumb.apply(soundtrack?.artworkURL, into: deliver)
   }
 
+  public func applyThumb(url: URL?, into deliver: @escaping (NSImage?) -> Void) {
+    thumb.apply(url, into: deliver)
+  }
+
   private static func blur(_ image: NSImage) -> NSImage? {
     guard let tiff = image.tiffRepresentation,
       let bitmap = NSBitmapImageRep(data: tiff),
