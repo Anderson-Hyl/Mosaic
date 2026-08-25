@@ -1,0 +1,88 @@
+#!/bin/zsh -f
+# Copy site/ to the public mosaic-web repo and optionally create GitHub Pages.
+cd ${0:A:h:h} || exit 1
+setopt pipe_fail
+path+=(/opt/homebrew/bin /usr/local/bin)
+
+dest=${MOSAIC_WEB:-${0:A:h:h:h}/mosaic-web}
+site=$PWD/site
+mode=${1:-publish}
+
+usage() {
+  print "usage: Scripts/publish-site [publish|push|create]"
+  print "  publish  copy site/ → $dest and commit (default)"
+  print "  push     publish, then git push"
+  print "  create   publish, create public Anderson-Hyl/mosaic-web, enable Pages, push"
+  print "override destination with MOSAIC_WEB=/path"
+}
+
+copy_site() {
+  [[ -d $site ]] || { print "missing $site" >&2; exit 1 }
+  mkdir -p $dest
+  rsync -a --delete --exclude .git --exclude .DS_Store $site/ $dest/
+}
+
+ensure_git() {
+  if [[ ! -d $dest/.git ]]; then
+    git -C $dest init -b main >/dev/null
+    print "initialized $dest"
+  fi
+}
+
+commit_if_needed() {
+  git -C $dest add -A
+  if git -C $dest diff --cached --quiet; then
+    print "mosaic-web already up to date"
+    return 1
+  fi
+  git -C $dest commit -m "Publish Mosaic homepage."
+}
+
+publish() {
+  copy_site
+  ensure_git
+  commit_if_needed || true
+  print "local copy: $dest"
+}
+
+require_gh() {
+  gh auth status >/dev/null 2>&1 || {
+    print "gh is not logged in. Run: gh auth login" >&2
+    exit 1
+  }
+}
+
+case $mode in
+  -h|--help) usage; exit 0 ;;
+  publish)
+    publish
+    ;;
+  push)
+    publish
+    git -C $dest remote get-url origin >/dev/null 2>&1 || {
+      print "no origin. Run: Scripts/publish-site create" >&2
+      exit 1
+    }
+    git -C $dest push -u origin HEAD
+    ;;
+  create)
+    require_gh
+    publish
+    if git -C $dest remote get-url origin >/dev/null 2>&1; then
+      print "origin already set; pushing"
+    else
+      gh repo create mosaic-web --public --source=$dest --remote=origin --push
+    fi
+    git -C $dest push -u origin HEAD
+    user=$(gh api user --jq .login)
+    # Idempotent: 409 means Pages is already on.
+    gh api --method POST repos/$user/mosaic-web/pages \
+      -f 'source[branch]=main' -f 'source[path]=/' >/dev/null 2>&1 || true
+    print "Pages: https://$user.github.io/mosaic-web/"
+    ;;
+  *)
+    print "unknown command: $mode" >&2
+    usage
+    exit 2
+    ;;
+esac

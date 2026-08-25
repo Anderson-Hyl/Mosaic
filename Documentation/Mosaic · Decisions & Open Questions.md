@@ -19,6 +19,9 @@
   `CanvasNodeKind`。库里只存绑定意图；播放器和封面像素不进 SQLite。平台配置见
   `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
   MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
+- 产品主页：源码在本仓 `site/`，发布到独立 public 仓库 `mosaic-web` 的
+  GitHub Pages。不在 Mosaic 本仓开 Pages（private + Free 开不了）。
+  发布：`Scripts/publish-site`；第一次建远程：`Scripts/publish-site create`
 
 ## 已验证（Room soundtrack, 2026-08-15）
 

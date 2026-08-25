@@ -42,6 +42,10 @@ let package = Package(
       url: "https://github.com/migueldeicaza/SwiftTerm",
       from: "1.16.0"
     ),
+    .package(
+      url: "https://github.com/pointfreeco/swift-snapshot-testing",
+      from: "1.18.0"
+    ),
   ],
   targets: [
     .target(
@@ -115,7 +119,12 @@ let package = Package(
         "MosaicCanvas",
         "MosaicComponents",
         "MosaicCore",
-      ]
+        .product(
+          name: "SnapshotTesting",
+          package: "swift-snapshot-testing"
+        ),
+      ],
+      exclude: ["__Snapshots__"]
     ),
     .testTarget(
       name: "MosaicComponentsTests",
