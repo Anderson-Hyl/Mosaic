@@ -4,16 +4,17 @@ import MosaicComponents
 import MosaicCore
 import os
 
-/// The room's soundtrack picker: a search field over one list.
+/// The room's soundtrack picker: one search field over four source tabs.
 ///
-/// Every state — library, search hits, recents, loading, an opened record — is
-/// the same column in the same place. Nothing re-anchors when the content
-/// changes, so there is no compact/maximized or hero/no-hero layout to keep in
-/// step: rows leave the header stack when they have nothing to say, and the
-/// list swaps its items.
+/// Every state — source shelves, search hits, recents, loading, an opened
+/// record — is the same column in the same place. Nothing re-anchors when the
+/// content changes, so there is no compact/maximized or hero/no-hero layout to
+/// keep in step: rows leave the header stack when they have nothing to say,
+/// and the list swaps its items.
 @MainActor
 public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let searchField = MosaicTextField(frame: .zero)
+  private let sourceControl = MosaicSegmentedControl(frame: .zero)
   private let nowPlayingRow = SoundtrackNowPlayingRow(frame: .zero)
   private let crumbRow = SoundtrackCrumbRow(frame: .zero)
   private let headerStack = NSStackView()
@@ -30,11 +31,32 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     set { browseStore.session = newValue }
   }
   private var searchResults: [SoundtrackPick] = []
+  private var searchIsLoading = false
   private var recents: [SoundtrackPick] = []
+  private var destination: SoundtrackDestination = .forYou
+  private var activeFeed: SoundtrackFeed?
+  private var loadingFeeds: Set<SoundtrackFeed> = []
+  private var pagingFeeds: Set<SoundtrackFeed> = []
+  private var legacyPresentation = false
+  private struct ListRouteState: Equatable {
+    var selected: SoundtrackListItem?
+    var scrollY: CGFloat
+  }
+  private struct SearchOrigin {
+    var state: ListRouteState
+    var destination: SoundtrackDestination
+    var activeFeed: SoundtrackFeed?
+  }
+  private var overviewStates: [SoundtrackDestination: ListRouteState] = [:]
+  private var feedStates: [SoundtrackFeed: ListRouteState] = [:]
+  private var pendingRouteState: ListRouteState?
+  private var searchOrigin: SearchOrigin?
+  private var routeGeneration = 0
   private var loadingSections: Set<SoundtrackBrowse> = []
   private var pagingSections: Set<SoundtrackBrowse> = []
   private var hasAnyLibrary = false
   private var searchTask: Task<Void, Never>?
+  private var searchGeneration = 0
   private var resolveGeneration = 0
   private var tracksGeneration = 0
   private var artworkByURL: [URL: NSImage] {
@@ -45,6 +67,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private var heroArtworkTask: Task<Void, Never>?
   private var compactListHeight: NSLayoutConstraint?
   private var documentWidth: NSLayoutConstraint?
+
+  private var controlTheme: MosaicTheme { theme.replacingTint(MosaicBrand.tint) }
 
   private let catalog: MusicCatalogClient
   private let recentStore: SoundtrackRecents
@@ -99,8 +123,14 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
         self?.onDismiss()
       }
     )
+    confirmButton?.theme = controlTheme
     recents = recentStore.load()
-    setLoading(!browseStore.hasAnySection)
+    setLoading(false)
+    // A cached page is settled even when it has zero rows. Only feeds that
+    // have never produced a page should show loading skeletons on reopen.
+    loadingFeeds = Set(
+      destination.feeds.filter { !$0.isLocal && !browseMemory.hasLoaded($0) }
+    )
     refreshNowPlaying()
     refreshCrumb()
     refreshList()
@@ -117,15 +147,26 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private func buildContent() {
     searchField.placeholder = "Search Apple Music"
     searchField.leadingSystemImage = "magnifyingglass"
-    searchField.theme = theme
+    searchField.theme = controlTheme
     searchField.onChange = { [weak self] term in self?.search(term) }
     searchField.onCommit = { [weak self] _ in self?.activateSelection() }
     searchField.onCommand = { [weak self] command in
       self?.handle(command) ?? false
     }
 
+    sourceControl.items = SoundtrackDestination.allCases.enumerated().map { index, destination in
+      MosaicSegmentItem(title: destination.title, tag: index)
+    }
+    sourceControl.maxSegmentWidth = 112
+    sourceControl.selectedTag = SoundtrackDestination.allCases.firstIndex(of: destination) ?? 0
+    sourceControl.theme = controlTheme
+    sourceControl.onSelectionChange = { [weak self] tag in
+      guard let destination = SoundtrackDestination.allCases[safe: tag] else { return }
+      self?.selectDestination(destination)
+    }
+
     nowPlayingRow.onClear = { [weak self] in self?.clearSoundtrack() }
-    crumbRow.onBack = { [weak self] in self?.closeRecord() }
+    crumbRow.onBack = { [weak self] in _ = self?.navigateBack() }
 
     headerStack.orientation = .vertical
     headerStack.alignment = .leading
@@ -133,14 +174,17 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     headerStack.spacing = 10
     headerStack.translatesAutoresizingMaskIntoConstraints = false
     headerStack.addArrangedSubview(searchField)
+    headerStack.addArrangedSubview(sourceControl)
     headerStack.addArrangedSubview(nowPlayingRow)
     headerStack.addArrangedSubview(crumbRow)
 
-    list.theme = theme
+    list.theme = controlTheme
     list.onActivate = { [weak self] index in self?.activate(at: index) }
     list.onOpen = { [weak self] index in self?.openRecord(at: index) }
     list.onPlayNow = { [weak self] index in self?.playNow(at: index) }
     list.onReveal = { [weak self] index in self?.loadMoreIfNeeded(revealing: index) }
+    list.onSeeAll = { [weak self] index in self?.openFeed(at: index) }
+    list.onRetry = { [weak self] index in self?.retryFeed(at: index) }
 
     albumPage.onPlayContainer = { [weak self] in
       guard let pick = self?.openedRecord else { return }
@@ -182,6 +226,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
       searchField.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
       searchField.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
+      sourceControl.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
+      sourceControl.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
       nowPlayingRow.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
       nowPlayingRow.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
       crumbRow.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
@@ -218,6 +264,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   public override func applyTheme() {
     super.applyTheme()
     guard isViewLoaded else { return }
+    confirmButton?.theme = controlTheme
     applySheetColors()
   }
 
@@ -228,8 +275,9 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   }
 
   private func applySheetColors() {
-    searchField.theme = theme
-    list.theme = theme
+    searchField.theme = controlTheme
+    sourceControl.theme = controlTheme
+    list.theme = controlTheme
     statusLabel.font = theme.fontRegular
     statusLabel.textColor = theme.colors.grayText
     statusPill.withEffectiveAppearance {
@@ -252,24 +300,117 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       return
     }
     nowPlayingRow.isHidden = false
-    nowPlayingRow.apply(bound, theme: theme)
+    nowPlayingRow.apply(bound, theme: controlTheme)
     loadHeroArtwork(bound.artworkURL)
   }
 
   private func refreshCrumb() {
     guard let openedRecord else {
-      crumbRow.isHidden = true
+      guard let activeFeed else {
+        crumbRow.isHidden = true
+        return
+      }
+      crumbRow.isHidden = false
+      crumbRow.apply(current: activeFeed.title, theme: controlTheme)
       return
     }
     crumbRow.isHidden = false
-    crumbRow.apply(current: openedRecord.title, theme: theme)
+    crumbRow.apply(current: openedRecord.title, theme: controlTheme)
   }
 
   private func refreshFooterHint() {
     if openedRecord != nil {
       setFooterNote("↑↓ move · ⏎ play from here · ← back")
+    } else if activeFeed != nil {
+      setFooterNote("↑↓ move · ⏎ play · ← all \(destination.title)")
     } else {
-      setFooterNote("↑↓ move · ⏎ play · → tracks · esc close")
+      setFooterNote("↑↓ move · ⏎ play · → open · esc close")
+    }
+  }
+
+  @discardableResult
+  private func navigateBack() -> Bool {
+    if openedRecord != nil {
+      closeRecord()
+      return true
+    }
+    guard activeFeed != nil else { return false }
+    saveCurrentListState()
+    routeGeneration += 1
+    pendingRouteState = overviewStates[destination]
+    activeFeed = nil
+    refreshCrumb()
+    refreshFooterHint()
+    setStatus("")
+    refreshList()
+    _ = searchField.focus()
+    return true
+  }
+
+  private func selectDestination(_ next: SoundtrackDestination) {
+    guard next != destination || activeFeed != nil else { return }
+    saveCurrentListState()
+    routeGeneration += 1
+    pendingRouteState = overviewStates[next]
+    if openedRecord != nil {
+      openedRecord = nil
+      tracksGeneration += 1
+      show(document: list)
+    }
+    destination = next
+    activeFeed = nil
+    sourceControl.selectedTag = SoundtrackDestination.allCases.firstIndex(of: next) ?? 0
+    loadingFeeds = Set(next.feeds.filter { !$0.isLocal && !browseMemory.hasLoaded($0) })
+    refreshCrumb()
+    refreshFooterHint()
+    setStatus("")
+    refreshList()
+    Task { await self.startDestination(next) }
+  }
+
+  private func openFeed(at index: Int) {
+    guard list.items.indices.contains(index), case .seeAll(let feed) = list.items[index] else {
+      return
+    }
+    openFeed(feed)
+  }
+
+  private func openFeed(_ feed: SoundtrackFeed) {
+    guard !feed.isLocal else { return }
+    saveCurrentListState()
+    routeGeneration += 1
+    pendingRouteState = feedStates[feed]
+    if openedRecord != nil {
+      openedRecord = nil
+      tracksGeneration += 1
+      show(document: list)
+    }
+    activeFeed = feed
+    destination = feed.destination
+    sourceControl.selectedTag = SoundtrackDestination.allCases.firstIndex(of: destination) ?? 0
+    refreshCrumb()
+    refreshFooterHint()
+    setStatus("")
+    refreshList()
+    if !browseMemory.hasLoaded(feed) {
+      Task { await self.loadFirstFeed(feed) }
+    }
+  }
+
+  private func retryFeed(at index: Int) {
+    guard list.items.indices.contains(index), case .retry(let feed) = list.items[index] else {
+      return
+    }
+    retryFeed(feed)
+  }
+
+  /// Mouse and Return share this path so a failed next-page request retries
+  /// the retained cursor instead of silently restarting page one.
+  private func retryFeed(_ feed: SoundtrackFeed) {
+    if browseMemory.hasLoaded(feed), browseMemory.next(for: feed) != nil {
+      Task { await self.loadMoreFeed(feed, allowInactive: true) }
+    } else {
+      Task { await self.loadFirstFeed(feed, force: true) }
     }
   }
 
@@ -279,10 +420,17 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     !searchField.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// The whole picker in one array. Recents lead because they are what actually
-  /// gets replayed; a search replaces them with the hits, grouped the same way
-  /// the library is so the two states read alike.
+  /// The visible document is either the source overview, one scoped shelf, or
+  /// a cross-source search. Legacy test fixtures still use the old grouped
+  /// list so callers can migrate without changing the binding contract.
   private func buildItems() -> [SoundtrackListItem] {
+    if legacyPresentation { return buildLegacyItems() }
+    if isSearching { return buildSearchItems() }
+    if let activeFeed { return buildFeedItems(activeFeed) }
+    return buildOverviewItems()
+  }
+
+  private func buildLegacyItems() -> [SoundtrackListItem] {
     if isSearching {
       var items: [SoundtrackListItem] = []
       for section in SoundtrackBrowse.allCases {
@@ -313,6 +461,87 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     return items
   }
 
+  private func buildSearchItems() -> [SoundtrackListItem] {
+    if searchResults.isEmpty, searchIsLoading {
+      return Array(repeating: .skeleton, count: 4)
+    }
+    var items: [SoundtrackListItem] = []
+    for kind in [RoomSoundtrack.Kind.album, .song, .playlist, .station] {
+      let matches = searchResults.filter { $0.kind == kind }
+      guard !matches.isEmpty else { continue }
+      items.append(.header(Self.kindLabel(for: kind)))
+      items.append(contentsOf: matches.map { .pick($0, namesKind: false) })
+    }
+    return items
+  }
+
+  private func buildOverviewItems() -> [SoundtrackListItem] {
+    let feeds = destination.feeds
+    let hasSettledFeed = feeds.contains { feed in
+      if feed == .mosaicRecent { return true }
+      return browseMemory.hasLoaded(feed) || browseMemory.error(for: feed) != nil
+    }
+    if !hasSettledFeed, !loadingFeeds.isEmpty {
+      return Array(repeating: .skeleton, count: 6)
+    }
+
+    var items: [SoundtrackListItem] = []
+    for feed in feeds {
+      let picks = feed == .mosaicRecent ? recents : browseMemory.items(for: feed)
+      let error = browseMemory.error(for: feed)
+      guard !picks.isEmpty || error != nil || loadingFeeds.contains(feed) else { continue }
+      items.append(.header(feed.title))
+      if picks.isEmpty, loadingFeeds.contains(feed) {
+        items.append(contentsOf: Array(repeating: .skeleton, count: 2))
+      } else {
+        let mixed = feed == .recentlyPlayed || feed == .recentStations
+        let limit = feed == .mosaicRecent ? SoundtrackRecents.limit : Self.previewLimit
+        let namesKind = mixed || feed == .mosaicRecent
+        items.append(contentsOf: picks.prefix(limit).map { .pick($0, namesKind: namesKind) })
+      }
+      if error != nil {
+        items.append(.retry(feed))
+      } else if !feed.isLocal,
+        picks.count > Self.previewLimit || browseMemory.next(for: feed) != nil
+      {
+        items.append(.seeAll(feed))
+      }
+    }
+    return items
+  }
+
+  private func buildFeedItems(_ feed: SoundtrackFeed) -> [SoundtrackListItem] {
+    var items: [SoundtrackListItem] = [.header(feed.title)]
+    let picks = browseMemory.items(for: feed)
+    let mixed = feed == .recentlyPlayed || feed == .recentStations
+    items.append(contentsOf: picks.map { .pick($0, namesKind: mixed) })
+    if picks.isEmpty, loadingFeeds.contains(feed) {
+      items.append(contentsOf: Array(repeating: .skeleton, count: 4))
+    }
+    if browseMemory.error(for: feed) != nil {
+      items.append(.retry(feed))
+    } else if browseMemory.isLoading(feed) {
+      // Keep existing rows in place while the active feed appends its next
+      // page. The sentinel disappears for the duration of the request, so
+      // visible-row reveals cannot start a second request.
+      items.append(contentsOf: Array(repeating: .skeleton, count: 2))
+    } else if browseMemory.next(for: feed) != nil {
+      items.append(.moreFeed(feed))
+    }
+    return items
+  }
+
+  private static let previewLimit = 4
+
+  private static func kindLabel(for kind: RoomSoundtrack.Kind) -> String {
+    switch kind {
+    case .album: "Albums"
+    case .song: "Songs"
+    case .playlist: "Playlists"
+    case .station: "Stations"
+    }
+  }
+
   private static func belongs(_ pick: SoundtrackPick, to section: SoundtrackBrowse) -> Bool {
     switch section {
     case .albums: pick.kind == .album
@@ -324,20 +553,52 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private func refreshList() {
     let previous = list.selectedItem()
     let items = buildItems()
-    let restored = previous.flatMap { items.firstIndex(of: $0) }
-    list.theme = theme
+    let state = pendingRouteState
+    pendingRouteState = nil
+    let selected = state?.selected ?? previous
+    let restored = selected.flatMap { items.firstIndex(of: $0) }
+    list.theme = controlTheme
     list.apply(items: items, selecting: restored)
     for (index, item) in items.enumerated() {
       guard let pick = item.pick, let host = list.host(at: index) else { continue }
       loadRowArtwork(pick.artworkURL, into: host)
     }
+    if let state {
+      restoreListPosition(state.scrollY, generation: routeGeneration)
+    }
     presentEmptyStatus()
+  }
+
+  private func saveCurrentListState() {
+    let state = ListRouteState(
+      selected: list.selectedItem(),
+      scrollY: max(0, scrollView.contentView.bounds.origin.y)
+    )
+    if let activeFeed {
+      feedStates[activeFeed] = state
+    } else {
+      overviewStates[destination] = state
+    }
+  }
+
+  private func restoreListPosition(_ y: CGFloat, generation: Int) {
+    guard y > 0 else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, generation == self.routeGeneration else { return }
+      let clip = self.scrollView.contentView
+      let documentHeight = self.scrollView.documentView?.bounds.height ?? 0
+      let maxY = max(0, documentHeight - clip.bounds.height)
+      let origin = NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY))
+      clip.setBoundsOrigin(origin)
+      self.scrollView.reflectScrolledClipView(clip)
+    }
   }
 
   private func presentEmptyStatus() {
     guard openedRecord == nil else { return }
     if isSearching {
-      if searchResults.isEmpty, !loadingSections.contains(.albums) {
+      let isLoadingSearch = legacyPresentation ? loadingSections.contains(.albums) : searchIsLoading
+      if searchResults.isEmpty, !isLoadingSearch {
         let term = searchField.text.trimmingCharacters(in: .whitespacesAndNewlines)
         setStatus("Nothing in Apple Music for “\(term)”.")
       } else {
@@ -345,7 +606,24 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       }
       return
     }
-    if list.items.isEmpty, loadingSections.isEmpty, hasAnyLibrary {
+    if !legacyPresentation, let activeFeed, let error = browseMemory.error(for: activeFeed) {
+      setStatus(error)
+    } else if !legacyPresentation, let activeFeed,
+      browseMemory.hasLoaded(activeFeed), browseMemory.items(for: activeFeed).isEmpty
+    {
+      setStatus("No " + activeFeed.title.lowercased() + " available right now.")
+    } else if !legacyPresentation,
+      list.items.isEmpty,
+      loadingFeeds.isEmpty,
+      destination.feeds.allSatisfy({ feed in
+        feed.isLocal || browseMemory.hasLoaded(feed) || browseMemory.error(for: feed) != nil
+      })
+    {
+      let copy = destination == .library
+        ? "Nothing in your library yet. Search Apple Music above."
+        : "Nothing available in " + destination.title + " right now."
+      setStatus(copy)
+    } else if list.items.isEmpty, loadingSections.isEmpty, loadingFeeds.isEmpty, hasAnyLibrary {
       setStatus("Nothing in your library yet. Search Apple Music above.")
     } else if !list.items.isEmpty {
       setStatus("")
@@ -381,9 +659,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       return openSelection()
     case .moveLeft:
       guard !isSearching else { return false }
-      guard openedRecord != nil else { return false }
-      closeRecord()
-      return true
+      return navigateBack()
     }
   }
 
@@ -405,10 +681,24 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   @discardableResult
   private func openSelection() -> Bool {
-    guard let index = list.selectedIndex, let pick = list.items[index].pick else { return false }
-    guard pick.kind != .song else { return false }
-    openRecord(pick)
-    return true
+    guard let index = list.selectedIndex, list.items.indices.contains(index) else { return false }
+    switch list.items[index] {
+    case .pick(let pick, _):
+      guard pick.kind != .song, pick.kind != .station else { return false }
+      openRecord(pick)
+      return true
+    case .seeAll(let feed):
+      openFeed(feed)
+      return true
+    case .moreFeed(let feed):
+      Task { await self.loadMoreFeed(feed) }
+      return true
+    case .more(let section):
+      Task { await self.loadMore(section) }
+      return true
+    case .header, .retry, .skeleton:
+      return false
+    }
   }
 
   public override func cancelOperation(_ sender: Any?) {
@@ -421,6 +711,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       search("")
       return
     }
+    if navigateBack() { return }
     super.cancelOperation(sender)
   }
 
@@ -434,7 +725,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       SoundtrackDebugLog.notice(
         "row activate kind=\(pick.kind.rawValue) title=\(pick.displayName)"
       )
-      if pick.kind == .song {
+      if pick.kind == .song || pick.kind == .station {
         onUpNext(Self.songRun(in: list.items, from: index))
         resolveAndPlay(pick)
       } else {
@@ -442,13 +733,21 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       }
     case .more(let section):
       Task { await self.loadMore(section) }
+    case .moreFeed(let feed):
+      Task { await self.loadMoreFeed(feed) }
+    case .seeAll(let feed):
+      openFeed(feed)
+    case .retry(let feed):
+      retryFeed(feed)
     case .header, .skeleton:
       break
     }
   }
 
   private func openRecord(at index: Int) {
-    guard let pick = list.items[safe: index]?.pick, pick.kind != .song else { return }
+    guard let pick = list.items[safe: index]?.pick,
+      pick.kind == .album || pick.kind == .playlist
+    else { return }
     list.select(index)
     openRecord(pick)
   }
@@ -474,6 +773,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   // MARK: - Record page
 
   private func openRecord(_ pick: SoundtrackPick) {
+    saveCurrentListState()
     onUpNext([])
     openedRecord = pick
     tracksGeneration += 1
@@ -501,6 +801,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   }
 
   private func closeRecord() {
+    routeGeneration += 1
+    pendingRouteState = activeFeed.flatMap { feedStates[$0] } ?? overviewStates[destination]
     openedRecord = nil
     tracksGeneration += 1
     show(document: list)
@@ -524,6 +826,14 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   // MARK: - Loading
 
   private func start() async {
+    if legacyPresentation {
+      await startLegacy()
+    } else {
+      await startDestination(destination)
+    }
+  }
+
+  private func startLegacy() async {
     if browseStore.hasAnySection {
       hasAnyLibrary = true
       refreshList()
@@ -534,6 +844,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       refreshList()
       return
     }
+    setLoading(true)
     let status = await authorizedStatus()
     guard status == .authorized else {
       setLoading(false)
@@ -544,6 +855,27 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     setStatus("")
     let loads = pending.map { section in
       Task { await self.loadFirstPage(section) }
+    }
+    for load in loads { await load.value }
+  }
+
+  private func startDestination(_ destination: SoundtrackDestination) async {
+    let pending = browseStore.pending(for: destination)
+    if pending.isEmpty {
+      loadingFeeds.subtract(destination.feeds)
+      refreshList()
+      return
+    }
+    let status = await authorizedStatus()
+    guard status == .authorized else {
+      loadingFeeds.subtract(destination.feeds)
+      refreshList()
+      setStatus(Self.authorizationMessage(status))
+      return
+    }
+    setStatus("")
+    let loads = pending.map { feed in
+      Task { await self.loadFirstFeed(feed) }
     }
     for load in loads { await load.value }
   }
@@ -579,11 +911,68 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     }
   }
 
+  private func loadFirstFeed(_ feed: SoundtrackFeed, force: Bool = false) async {
+    guard !feed.isLocal else { return }
+    guard !browseMemory.isLoading(feed) else { return }
+    guard force || !browseMemory.hasLoaded(feed) else {
+      loadingFeeds.remove(feed)
+      return
+    }
+    loadingFeeds.insert(feed)
+    browseMemory.beginLoading(feed)
+    defer {
+      loadingFeeds.remove(feed)
+      refreshList()
+    }
+    do {
+      let page = try await browseFeedPage(feed, nil)
+      browseMemory.apply(page, to: feed)
+      refreshList()
+    } catch {
+      browseMemory.fail(feed, message: Self.feedFailureMessage(feed, error: error))
+      refreshList()
+    }
+  }
+
   private func loadMoreIfNeeded(revealing row: Int) {
     guard !isSearching, openedRecord == nil else { return }
-    guard case .more(let section) = list.items[safe: row] else { return }
-    guard !pagingSections.contains(section) else { return }
-    Task { await self.loadMore(section) }
+    if legacyPresentation {
+      guard case .more(let section) = list.items[safe: row] else { return }
+      guard !pagingSections.contains(section) else { return }
+      Task { await self.loadMore(section) }
+      return
+    }
+    guard let activeFeed, case .moreFeed(let feed) = list.items[safe: row], feed == activeFeed else {
+      return
+    }
+    guard !pagingFeeds.contains(feed) else { return }
+    Task { await self.loadMoreFeed(feed) }
+  }
+
+  private func loadMoreFeed(_ feed: SoundtrackFeed, allowInactive: Bool = false) async {
+    guard (allowInactive || activeFeed == feed), !pagingFeeds.contains(feed) else { return }
+    guard let cursor = browseMemory.next(for: feed) else { return }
+    pagingFeeds.insert(feed)
+    browseMemory.beginLoading(feed)
+    defer {
+      pagingFeeds.remove(feed)
+      refreshList()
+    }
+    let before = browseMemory.items(for: feed).count
+    do {
+      let page = try await browseFeedPage(feed, cursor)
+      browseMemory.apply(page, to: feed)
+      if browseMemory.items(for: feed).count == before {
+        browseMemory.finish(feed)
+      }
+    } catch {
+      browseMemory.fail(feed, message: Self.feedFailureMessage(feed, error: error))
+    }
+    refreshList()
+  }
+
+  private static func feedFailureMessage(_ feed: SoundtrackFeed, error: Error) -> String {
+    "Could not load \(feed.title.lowercased()): \(error.localizedDescription)"
   }
 
   private func loadMore(_ section: SoundtrackBrowse) async {
@@ -612,23 +1001,64 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     if openedRecord != nil { closeRecord() }
     let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     searchTask?.cancel()
+    searchGeneration += 1
+    let generation = searchGeneration
     guard !term.isEmpty else {
+      if let searchOrigin {
+        // Search is global, so a tab click while it is active must not change
+        // the route we return to when the query is cleared.
+        destination = searchOrigin.destination
+        activeFeed = searchOrigin.activeFeed
+        sourceControl.selectedTag =
+          SoundtrackDestination.allCases.firstIndex(of: destination) ?? 0
+        loadingFeeds = Set(
+          destination.feeds.filter { !$0.isLocal && !browseMemory.hasLoaded($0) }
+        )
+        pendingRouteState = searchOrigin.state
+        self.searchOrigin = nil
+        routeGeneration += 1
+        refreshCrumb()
+        refreshFooterHint()
+      }
+      searchIsLoading = false
       searchResults = []
       setStatus("")
       refreshList()
+      if !legacyPresentation {
+        Task { await self.startDestination(destination) }
+      }
       return
     }
+    if searchOrigin == nil {
+      searchOrigin = SearchOrigin(
+        state: ListRouteState(
+          selected: list.selectedItem(),
+          scrollY: max(0, scrollView.contentView.bounds.origin.y)
+        ),
+        destination: destination,
+        activeFeed: activeFeed
+      )
+    }
+    searchIsLoading = !legacyPresentation
+    refreshList()
     searchTask = Task {
+      defer {
+        if generation == searchGeneration {
+          searchIsLoading = false
+        }
+      }
       try? await Task.sleep(for: .milliseconds(220))
       guard !Task.isCancelled, isSearching else { return }
       do {
         let results = try await self.searchPicks(term)
         guard !Task.isCancelled, isSearching else { return }
         searchResults = results
+        searchIsLoading = false
         refreshList()
       } catch {
         guard !Task.isCancelled, isSearching else { return }
         searchResults = []
+        searchIsLoading = false
         refreshList()
         setStatus("Search failed: \(error.localizedDescription)")
       }
@@ -646,6 +1076,14 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   ) async throws -> SoundtrackBrowsePage {
     let catalog = catalog
     return try await Task.detached { try await catalog.browse(section, cursor) }.value
+  }
+
+  private func browseFeedPage(
+    _ feed: SoundtrackFeed,
+    _ cursor: String?
+  ) async throws -> SoundtrackBrowsePage {
+    let catalog = catalog
+    return try await Task.detached { try await catalog.browseFeed(feed, cursor) }.value
   }
 
   private func searchPicks(_ term: String) async throws -> [SoundtrackPick] {
@@ -740,7 +1178,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     if let catalogError = error as? MusicCatalogClientError {
       switch catalogError {
       case .noPlayableItem:
-        return "“\(pick.title)” has no Music URL. Stations and radio cannot be a soundtrack."
+        return "“\(pick.title)” has no Music URL or playable item."
       case .notFound:
         return "Could not find “\(pick.title)” in Apple Music."
       }
@@ -820,8 +1258,11 @@ extension SoundtrackPickerViewController {
   var albumTrackCountForTesting: Int { albumPage.tracks.count }
   var scrollViewForTesting: NSScrollView { scrollView }
   var headerStackForTesting: NSStackView { headerStack }
+  var sourceControlForTesting: MosaicSegmentedControl { sourceControl }
+  var destinationForTesting: SoundtrackDestination { destination }
 
   func applyBrowseForTesting(_ pages: [SoundtrackBrowse: [SoundtrackPick]]) {
+    legacyPresentation = true
     for (section, picks) in pages {
       browseMemory.apply(SoundtrackBrowsePage(items: picks), to: section)
     }
@@ -835,6 +1276,7 @@ extension SoundtrackPickerViewController {
     _ picks: [SoundtrackPick],
     _ next: String?
   ) {
+    legacyPresentation = true
     browseMemory.apply(SoundtrackBrowsePage(items: picks, next: next), to: section)
     hasAnyLibrary = true
     loadingSections.removeAll()
@@ -842,11 +1284,45 @@ extension SoundtrackPickerViewController {
   }
 
   func applyRecentsForTesting(_ picks: [SoundtrackPick]) {
+    legacyPresentation = true
     recents = picks
     refreshList()
   }
 
+  func useSourcePresentationForTesting() {
+    legacyPresentation = false
+    refreshList()
+  }
+
+  func applyFeedForTesting(
+    _ feed: SoundtrackFeed,
+    _ picks: [SoundtrackPick],
+    _ next: String? = nil
+  ) {
+    legacyPresentation = false
+    browseMemory.apply(SoundtrackBrowsePage(items: picks, next: next), to: feed)
+    loadingFeeds.removeAll()
+    refreshList()
+  }
+
+  func selectDestinationForTesting(_ next: SoundtrackDestination) {
+    legacyPresentation = false
+    selectDestination(next)
+  }
+
+  func openFeedForTesting(_ feed: SoundtrackFeed) {
+    legacyPresentation = false
+    openFeed(feed)
+  }
+
   func searchForTesting(_ term: String) {
+    legacyPresentation = true
+    searchField.text = term
+    search(term)
+  }
+
+  func searchInSourceForTesting(_ term: String) {
+    legacyPresentation = false
     searchField.text = term
     search(term)
   }
@@ -881,7 +1357,11 @@ extension SoundtrackPickerViewController {
   }
 
   func revealForTesting(_ index: Int) async {
-    guard case .more(let section) = list.items[safe: index] else { return }
-    await loadMore(section)
+    guard let item = list.items[safe: index] else { return }
+    switch item {
+    case .more(let section): await loadMore(section)
+    case .moreFeed(let feed): await loadMoreFeed(feed)
+    default: break
+    }
   }
 }

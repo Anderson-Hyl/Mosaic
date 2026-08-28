@@ -10,11 +10,14 @@ enum SoundtrackListItem: Equatable {
   /// the column would repeat what the group already said.
   case pick(SoundtrackPick, namesKind: Bool)
   case more(SoundtrackBrowse)
+  case moreFeed(SoundtrackFeed)
+  case seeAll(SoundtrackFeed)
+  case retry(SoundtrackFeed)
   case skeleton
 
   var isSelectable: Bool {
     switch self {
-    case .pick, .more: true
+    case .pick, .more, .moreFeed, .seeAll, .retry: true
     case .header, .skeleton: false
     }
   }
@@ -23,7 +26,7 @@ enum SoundtrackListItem: Equatable {
     switch self {
     case .header: 24
     case .pick, .skeleton: 42
-    case .more: 32
+    case .more, .moreFeed, .seeAll, .retry: 32
     }
   }
 
@@ -153,7 +156,7 @@ final class SoundtrackResultRow: NSView, SoundtrackArtworkHost {
   func apply(pick: SoundtrackPick, theme: MosaicTheme, selected: Bool, namesKind: Bool) {
     self.theme = theme
     isSelected = selected
-    opensTracks = pick.kind != .song
+    opensTracks = pick.kind == .album || pick.kind == .playlist
     titleField.font = theme.fontHeadline
     detailField.font = theme.fontCaption
     kindField.font = theme.fontCaption
@@ -161,8 +164,9 @@ final class SoundtrackResultRow: NSView, SoundtrackArtworkHost {
     let artist = pick.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
     detailField.stringValue = artist
     detailField.isHidden = artist.isEmpty
-    kindField.stringValue = namesKind ? pick.kindLabel : ""
-    kindField.isHidden = !namesKind
+    let badge = pick.isLive ? "LIVE" : (namesKind ? pick.kindLabel : "")
+    kindField.stringValue = badge
+    kindField.isHidden = badge.isEmpty
     chevron.isHidden = !opensTracks
     poster.setArtwork(nil, placeholderTint: theme.colors.grayText)
     poster.setSkeleton(false, fill: theme.colors.controlTrack)
@@ -289,6 +293,8 @@ final class SoundtrackResultRow: NSView, SoundtrackArtworkHost {
   var showsChevronForTesting: Bool { !chevron.isHidden }
   var isSelectedForTesting: Bool { isSelected }
   var posterForTesting: SoundtrackPosterView { poster }
+  var posterLeadingForTesting: CGFloat { poster.frame.minX }
+  var titleLeadingForTesting: CGFloat { titleField.frame.minX }
 
   func setHoveredForTesting(_ hovered: Bool) {
     setHovered(hovered)
@@ -407,6 +413,130 @@ final class SoundtrackMoreRow: NSView {
   var titleForTesting: String { field.stringValue }
 }
 
+@MainActor
+final class SoundtrackFeedActionRow: NSView {
+  var onActivate: (() -> Void)?
+
+  private let field = NSTextField(labelWithString: "")
+  private let chevron = NSImageView(frame: .zero)
+  private var theme = MosaicTheme.standard
+  private var isHovered = false
+  private var isSelected = false
+  private var isPressed = false
+  private var pressStartedInside = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    setAccessibilityRole(.button)
+    field.translatesAutoresizingMaskIntoConstraints = false
+    chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+    chevron.imageScaling = .scaleProportionallyDown
+    chevron.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(field)
+    addSubview(chevron)
+    NSLayoutConstraint.activate([
+      field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      field.centerYAnchor.constraint(equalTo: centerYAnchor),
+      chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+      chevron.widthAnchor.constraint(equalToConstant: 10),
+      field.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -8),
+    ])
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func apply(
+    title: String,
+    theme: MosaicTheme,
+    selected: Bool,
+    accessibilityLabel: String? = nil
+  ) {
+    self.theme = theme
+    isSelected = selected
+    field.stringValue = title
+    field.font = theme.fontMedium
+    setAccessibilityLabel(accessibilityLabel ?? title)
+    refresh()
+  }
+
+  func setSelected(_ selected: Bool) {
+    guard selected != isSelected else { return }
+    isSelected = selected
+    refresh()
+  }
+
+  private func refresh() {
+    withEffectiveAppearance {
+      let fill: NSColor? =
+        isSelected
+        ? theme.colors.accentMuted
+        : (isPressed ? theme.colors.text.withAlphaComponent(theme.alphaPressed)
+        : (isHovered ? theme.colors.text.withAlphaComponent(theme.alphaHover) : nil)
+        )
+      layer?.backgroundColor = fill?.cgColor
+      layer?.cornerRadius = theme.cornerRadiusSmall
+    }
+    field.textColor = theme.colors.accent
+    chevron.contentTintColor = theme.colors.accent
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    refresh()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    refresh()
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // `NSView.hitTest(_:)` is asked with the point in the superview's
+    // coordinate space here. Using bounds would only work while a row sat at
+    // the origin and would let a click fall through to the sheet backdrop.
+    frame.contains(point) ? self : nil
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    pressStartedInside = bounds.contains(convert(event.locationInWindow, from: nil))
+    isPressed = pressStartedInside
+    refresh()
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let releasedInside = bounds.contains(convert(event.locationInWindow, from: nil))
+    let shouldActivate = pressStartedInside && releasedInside
+    pressStartedInside = false
+    isPressed = false
+    refresh()
+    guard shouldActivate else { return }
+    onActivate?()
+  }
+
+  override func resetCursorRects() {
+    addCursorRect(bounds, cursor: .pointingHand)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  var titleForTesting: String { field.stringValue }
+  var contentLeadingForTesting: CGFloat { field.frame.minX }
+  var isPressedForTesting: Bool { isPressed }
+}
+
 /// The picker's one list. Every state — library, search results, recents,
 /// loading — is the same array of rows, so there is nothing to swap when the
 /// content changes: only the items differ.
@@ -417,6 +547,8 @@ final class SoundtrackResultListView: NSView {
   var onOpen: ((Int) -> Void)?
   var onPlayNow: ((Int) -> Void)?
   var onReveal: ((Int) -> Void)?
+  var onSeeAll: ((Int) -> Void)?
+  var onRetry: ((Int) -> Void)?
 
   private(set) var items: [SoundtrackListItem] = []
   private var rowViews: [NSView] = []
@@ -454,6 +586,7 @@ final class SoundtrackResultListView: NSView {
       case .header: SoundtrackSectionHeader(frame: .zero)
       case .pick, .skeleton: SoundtrackResultRow(frame: .zero)
       case .more: SoundtrackMoreRow(frame: .zero)
+      case .moreFeed, .seeAll, .retry: SoundtrackFeedActionRow(frame: .zero)
       }
     }
     rowViews.forEach(addSubview)
@@ -479,6 +612,33 @@ final class SoundtrackResultListView: NSView {
         guard let row = rowViews[index] as? SoundtrackMoreRow else { continue }
         row.apply(section: section, theme: theme, selected: selected)
         row.onActivate = { [weak self] in self?.onActivate?(index) }
+      case .seeAll(let feed):
+        guard let row = rowViews[index] as? SoundtrackFeedActionRow else { continue }
+        row.apply(
+          title: "See all \(feed.title.lowercased())",
+          theme: theme,
+          selected: selected,
+          accessibilityLabel: "See all \(feed.title)"
+        )
+        row.onActivate = { [weak self] in self?.onSeeAll?(index) }
+      case .moreFeed(let feed):
+        guard let row = rowViews[index] as? SoundtrackFeedActionRow else { continue }
+        row.apply(
+          title: "Load more \(feed.title.lowercased())",
+          theme: theme,
+          selected: selected,
+          accessibilityLabel: "Load more \(feed.title)"
+        )
+        row.onActivate = { [weak self] in self?.onActivate?(index) }
+      case .retry(let feed):
+        guard let row = rowViews[index] as? SoundtrackFeedActionRow else { continue }
+        row.apply(
+          title: "Retry \(feed.title.lowercased())",
+          theme: theme,
+          selected: selected,
+          accessibilityLabel: "Retry \(feed.title)"
+        )
+        row.onActivate = { [weak self] in self?.onRetry?(index) }
       case .skeleton:
         (rowViews[index] as? SoundtrackResultRow)?.applySkeleton(theme: theme, seed: index)
       }
@@ -496,11 +656,13 @@ final class SoundtrackResultListView: NSView {
     if let previous = selectedIndex, rowViews.indices.contains(previous) {
       (rowViews[previous] as? SoundtrackResultRow)?.setSelected(false)
       (rowViews[previous] as? SoundtrackMoreRow)?.setSelected(false)
+      (rowViews[previous] as? SoundtrackFeedActionRow)?.setSelected(false)
     }
     selectedIndex = index
     guard let index, rowViews.indices.contains(index) else { return }
     (rowViews[index] as? SoundtrackResultRow)?.setSelected(true)
     (rowViews[index] as? SoundtrackMoreRow)?.setSelected(true)
+    (rowViews[index] as? SoundtrackFeedActionRow)?.setSelected(true)
     scrollSelectionIntoView()
   }
 
@@ -606,6 +768,9 @@ final class SoundtrackResultListView: NSView {
   }
   var moreRowsForTesting: [SoundtrackMoreRow] {
     rowViews.compactMap { $0 as? SoundtrackMoreRow }
+  }
+  var feedActionRowsForTesting: [SoundtrackFeedActionRow] {
+    rowViews.compactMap { $0 as? SoundtrackFeedActionRow }
   }
 
   func syncHoverFromMouse() {

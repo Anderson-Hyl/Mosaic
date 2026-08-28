@@ -82,7 +82,7 @@ enum SoundtrackRecentsFile {
   }
 
   static func merge(_ pick: SoundtrackPick, into existing: [SoundtrackPick]) -> [SoundtrackPick] {
-    var next = existing.filter { $0.id != pick.id }
+    var next = existing.filter { $0.id != pick.id || $0.kind != pick.kind }
     next.insert(pick, at: 0)
     return Array(next.prefix(SoundtrackRecents.limit))
   }
@@ -93,6 +93,16 @@ enum SoundtrackRecentsFile {
     var title: String
     var artistName: String
     var artworkURL: URL?
+    var isLive: Bool
+
+    private enum CodingKeys: String, CodingKey {
+      case id
+      case kind
+      case title
+      case artistName
+      case artworkURL
+      case isLive
+    }
 
     init(pick: SoundtrackPick) {
       id = pick.id
@@ -100,6 +110,18 @@ enum SoundtrackRecentsFile {
       title = pick.title
       artistName = pick.artistName
       artworkURL = pick.artworkURL
+      isLive = pick.isLive
+    }
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      id = try container.decode(String.self, forKey: .id)
+      kind = try container.decode(String.self, forKey: .kind)
+      title = try container.decode(String.self, forKey: .title)
+      artistName = try container.decode(String.self, forKey: .artistName)
+      artworkURL = try container.decodeIfPresent(URL.self, forKey: .artworkURL)
+      // Recent files written before station support have no isLive key.
+      isLive = try container.decodeIfPresent(Bool.self, forKey: .isLive) ?? false
     }
 
     var pick: SoundtrackPick {
@@ -108,7 +130,8 @@ enum SoundtrackRecentsFile {
         kind: RoomSoundtrack.Kind(rawValue: kind) ?? .song,
         title: title,
         artistName: artistName,
-        artworkURL: artworkURL
+        artworkURL: artworkURL,
+        isLive: isLive
       )
     }
   }
@@ -123,7 +146,8 @@ extension RoomSoundtrack {
       kind: kind,
       title: title,
       artistName: artistName,
-      artworkURL: artworkURL
+      artworkURL: artworkURL,
+      isLive: isLive
     )
   }
 }

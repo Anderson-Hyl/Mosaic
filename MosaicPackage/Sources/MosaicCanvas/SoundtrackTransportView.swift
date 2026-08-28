@@ -264,7 +264,7 @@ public final class SoundtrackTransportView: NSView {
       artistText = artist
       songTitleLabel.stringValue = songTitleText
       artistLabel.stringValue = artistText
-      statusLabel.stringValue = Self.statusText(for: phase)
+      statusLabel.stringValue = Self.statusText(for: phase, soundtrack: soundtrack)
       markView.apply(artwork: artwork, isBound: true, isPlaying: isPlaying)
       let control = Self.playControl(for: phase)
       expandedPlayButton.setSystemImage(control.image, accessibilityLabel: control.label)
@@ -315,8 +315,14 @@ public final class SoundtrackTransportView: NSView {
     }
   }
 
-  private static func statusText(for phase: SoundtrackPlaybackPhase) -> String {
-    switch phase {
+  private static func statusText(
+    for phase: SoundtrackPlaybackPhase,
+    soundtrack: RoomSoundtrack? = nil
+  ) -> String {
+    if soundtrack?.kind == .station, soundtrack?.isLive == true, phase != .failed {
+      return "LIVE"
+    }
+    return switch phase {
     case .loading, .playing: "Playing"
     case .paused: "Paused"
     case .ended: "Ended"
@@ -329,7 +335,7 @@ public final class SoundtrackTransportView: NSView {
     soundtrack: RoomSoundtrack,
     phase: SoundtrackPlaybackPhase
   ) -> String {
-    let status = statusText(for: phase)
+    let status = statusText(for: phase, soundtrack: soundtrack)
     if status.isEmpty {
       return "Soundtrack, \(soundtrack.displayName)"
     }
@@ -458,6 +464,7 @@ public final class SoundtrackTransportView: NSView {
   var brandTextForTesting: String { brandLabel.stringValue }
   var elapsedTextForTesting: String { elapsedLabel.stringValue }
   var remainingTextForTesting: String { remainingLabel.stringValue }
+  var showsScrubberForTesting: Bool { !scrubber.isHidden }
   var plateColorForTesting: NSColor? {
     layer?.backgroundColor.flatMap { NSColor(cgColor: $0) }
   }
@@ -586,11 +593,17 @@ public final class SoundtrackTransportView: NSView {
   }
 
   private func applyProgress() {
+    let isStation = soundtrack?.kind == .station
+    let isLiveStation = isStation && soundtrack?.isLive == true
+    let hasDuration = progress.duration.isFinite && progress.duration > 0.5
+    let canShowTimeline = !isLiveStation && (!isStation || hasDuration)
+    scrubber.isHidden = !canShowTimeline
+    timesRow.isHidden = !canShowTimeline
     if !isScrubbing {
       scrubber.apply(elapsed: progress.elapsed, duration: progress.duration)
     }
     elapsedLabel.stringValue = Self.formatTime(progress.elapsed)
-    if progress.duration > 0.5 {
+    if hasDuration {
       remainingLabel.stringValue = Self.formatTime(progress.duration)
     } else {
       remainingLabel.stringValue = "--:--"

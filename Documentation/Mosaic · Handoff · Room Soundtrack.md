@@ -44,7 +44,7 @@ Reproduce from the chrome soundtrack pill after a Debug rebuild.
 | Mix empty or all “playlists” | Mix **is** playlists (`personalMix` / Replay / name contains “Mix” or “Replay”). Playlists segment was removed because of that | `loadMixes()` tries recommendations, then library playlists with `onlyMixes` |
 | Row has no artwork | Feed used `{w}x{h}` template but catalog include missing; or fetch failed | `RecentlyAddedFeed` fills `{w}` `{h}` `{c}` `{f}`; library artwork is enough without catalog include |
 | Clicking a cover plays / paints the floor | Intended. A pick binds Mosaic and starts playback | Cover hover-play is the same bind. Done only dismisses. |
-| Mix / `pl.pm-` playlist binds but chrome says Couldn't play | `Queue(for: [playlist])` and playlist-track `Song` values throw `MPMusicPlayerControllerErrorDomain` 6. Assigning `Queue(for: [catalogSong])` can also leave the previous entry or an empty queue. | Primary queue is `Queue(playlist:startingAt: entry)`. Wait for that entry, not any leftover track. Catalog-song queue and a single-song retry are fallbacks. `stop()` before replacing the queue. Check `/tmp/mosaic-soundtrack.log` for `queue after enqueue` / `playlist queued via entries`. |
+| Mix / `pl.pm-` playlist binds but chrome says Couldn't play | `Queue(for: [playlist])` and playlist-track `Song` values can throw `MPMusicPlayerControllerErrorDomain` 6. A newly assigned container queue may also report `currentEntry=nil` / `entries=0` until playback starts. | Assign the primary `Queue(playlist:startingAt: entry)` (or `Queue(album:startingAt: track)`), call `prepareToPlay()` / `play()`, then wait for post-play materialization. Match the **current** `Queue.Entry.item` Song ID first and exact title second; a matching tail entry is not a started queue, and a stale entry after `stop()` is not a match. If initialization or playback fails, keep a runtime-only ordered container plan, play the selected Song, and insert its remaining playable tail in batches. A one-entry fallback is not success while the logical plan still has a next item. Check `/tmp/mosaic-soundtrack.log` for `queue after play/materialize`, `after plan fallback`, and `queue before skip next`. |
 | Bind works, list id is `l.…` / `i.…` | No `include=catalog` on that page | `loadLibraryPage` adds `include=catalog`; id prefers catalog, then `playParams.catalogId`. Resolve falls back to a `music.apple.com/library/…` URL. |
 
 Do **not** switch album/song play back to AppleScript `play` / `search`
@@ -143,12 +143,25 @@ MusicKit stays out of `MosaicCore` / `MosaicCanvas`.
 
 Resolve the bound `Song` / `Album` / `Playlist` through MusicKit
 (catalog first for catalog ids, library first for `i.` / `l.` / `p.`).
-`stop()` the player and wait for an empty queue before replacing it.
-Mixes use `Queue(playlist:startingAt: entry)`; if that entry never
-arrives, fall back to catalog songs, then a single-song retry. A thrown
-load takes the same order — `recoverPlaylist` tries the playlist's own
-tracks first, because the single-song retry leaves one entry and Next
-has nowhere to go. Then
+`stop()` the player, wait briefly for the previous queue to settle, and
+assign the new queue. Container queues are validated only after
+`prepareToPlay()` / `play()`: an empty pre-play queue is normal, and a
+stale entry left by `stop()` cannot validate the replacement. Match the
+materialized `Queue.Entry.item` Song ID first, with exact title as the
+bounded library/catalog fallback. The match must be the queue's
+`currentEntry`; seeing the selected song somewhere in `entries` (the tail)
+does not prove that playback started at that song.
+
+Albums use `Queue(album:startingAt: track)`; mixes use
+`Queue(playlist:startingAt: entry)`. If the initializer or playback
+fails, keep a runtime-only ordered plan, start the selected Song, and
+insert the remaining playable tail in batches. The plan supplies Next while
+MusicKit catches up and is never persisted or folded into the soundtrack
+binding. A one-song queue must not be reported as a successful terminal
+fallback while the plan still has a logical tail. If a logical Next insert,
+native skip, or current-entry wait fails, retain that same plan item and retry
+it through a one-song queue; remove an item only after resolution confirms it
+is unavailable. Then
 `play()`, and if the player comes back `paused` at `rate == 0`, set
 `playbackRate = 1` and `play()` once more. Chrome `isPlaying` is the
 real player state, not “the room has a binding”.
@@ -160,7 +173,9 @@ that keeps the playhead. A different binding, a failed load, or a
 finished queue loads again. Lock/unlock takes the same path.
 
 Switching songs stops the previous play and drops stale `play()` work
-with a generation token. Saving the same binding again calls `replay()`.
+with a generation token. Queue mutations also capture a queue-assignment
+token and re-check it after every await. Saving the same binding again calls
+`replay()`.
 
 A picker row pick binds immediately. Done dismisses. Hover-play on a
 cover is the same bind. Room switch does not call `observe` with a new

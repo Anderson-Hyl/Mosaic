@@ -324,6 +324,64 @@ struct SoundtrackTransportTests {
   }
 
   @Test
+  func liveStationHidesTheSeekControls() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let station = RoomSoundtrack(
+      kind: .station,
+      id: "ra.123",
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/us/station/ra.123")!,
+      isLive: true
+    )
+    workspace.applySoundtrackTransport(
+      soundtrack: station,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(
+        elapsed: 0,
+        duration: 0,
+        trackTitle: "Apple Music 1",
+        trackArtist: "Apple Music"
+      )
+    )
+    workspace.soundtrackTransport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    #expect(workspace.soundtrackTransport.showsScrubberForTesting == false)
+    #expect(workspace.soundtrackTransport.remainingTextForTesting == "--:--")
+    #expect(workspace.soundtrackTransport.statusTextForTesting == "LIVE")
+    #expect(
+      workspace.soundtrackTransport.accessibilityLabelForTesting
+        == "Soundtrack, LIVE, \(station.displayName)"
+    )
+  }
+
+  @Test
+  func nonLiveStationWithDurationKeepsItsTimeline() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let station = RoomSoundtrack(
+      kind: .station,
+      id: "ra.123",
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/us/station/ra.123")!,
+      isLive: false
+    )
+    workspace.applySoundtrackTransport(
+      soundtrack: station,
+      artwork: nil,
+      phase: .playing,
+      progress: SoundtrackPlaybackProgress(elapsed: 12, duration: 180)
+    )
+    workspace.soundtrackTransport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    #expect(workspace.soundtrackTransport.showsScrubberForTesting)
+    #expect(workspace.soundtrackTransport.remainingTextForTesting == "3:00")
+  }
+
+  @Test
   func nextGoesDimWhenTheQueueHasNowhereToGo() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()

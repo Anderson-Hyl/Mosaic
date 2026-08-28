@@ -38,6 +38,25 @@ struct MusicCatalogClientTests {
       MusicCatalogIdentity.playableURL(kind: .playlist, id: "pl.u-1")
         == URL(string: "https://music.apple.com/playlist/pl.u-1")
     )
+    #expect(
+      MusicCatalogIdentity.playableURL(kind: .station, id: "ra.123")
+        == URL(string: "https://music.apple.com/station/ra.123")
+    )
+    #expect(
+      MusicCatalogIdentity.id(from: URL(string: "https://music.apple.com/us/station/ra.123")!)
+        == "ra.123"
+    )
+  }
+
+  @Test
+  func personalStationURLUsesTheStationsCollectionEndpoint() throws {
+    let url = try #require(MusicCatalogClient.personalStationURL(storefront: "us"))
+    #expect(url.path == "/v1/catalog/us/stations")
+    #expect(url.path.contains("/stations/personal") == false)
+    #expect(
+      URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        == [URLQueryItem(name: "filter[identity]", value: "personal")]
+    )
   }
 
   @Test
@@ -57,6 +76,54 @@ struct MusicCatalogClientTests {
 
     let unnamed = SoundtrackPick(id: "i.song", kind: .song, title: "", artistName: "")
     #expect(unnamed.fallbackSoundtrack() == nil)
+
+    let station = SoundtrackPick(
+      id: "ra.123",
+      kind: .station,
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      isLive: true
+    )
+    #expect(station.fallbackSoundtrack() == nil)
+  }
+
+  @Test
+  func recentStationKeepsLiveMetadataAndOldRecentEntriesDefaultToFalse() throws {
+    let live = SoundtrackPick(
+      id: "ra.123",
+      kind: .station,
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      isLive: true
+    )
+    let encoded = try JSONEncoder().encode([SoundtrackRecentsFile.Entry(pick: live)])
+    let decoded = try JSONDecoder().decode(
+      [SoundtrackRecentsFile.Entry].self,
+      from: encoded
+    )
+    #expect(decoded.first?.pick.isLive == true)
+
+    let old = """
+      [{"id":"ra.123","kind":"station","title":"Apple Music 1","artistName":"Apple Music","artworkURL":null}]
+      """
+    let oldDecoded = try JSONDecoder().decode(
+      [SoundtrackRecentsFile.Entry].self,
+      from: Data(old.utf8)
+    )
+    #expect(oldDecoded.first?.pick.isLive == false)
+  }
+
+  @Test
+  func recentPickCarriesLiveMetadataIntoReplay() {
+    let station = RoomSoundtrack(
+      kind: .station,
+      id: "ra.123",
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/us/station/ra.123")!,
+      isLive: true
+    )
+    #expect(station.recentPick.isLive)
   }
 
   @Test
@@ -160,6 +227,32 @@ struct MusicCatalogClientTests {
     #expect(picks[0].kind == .song)
     #expect(picks[0].id == "11")
     #expect(picks[0].title == "Montezuma")
+  }
+
+  @Test
+  func libraryFeedDecodesStationsWithLiveMetadata() throws {
+    let json = """
+      {
+        "data": [
+          {
+            "id": "ra.123",
+            "type": "stations",
+            "attributes": {
+              "name": "Apple Music 1",
+              "stationProviderName": "Apple Music",
+              "isLive": true,
+              "artwork": { "url": "https://example.com/{w}x{h}.jpg" }
+            }
+          }
+        ]
+      }
+      """
+    let picks = try RecentlyAddedFeed.decode(Data(json.utf8), kinds: [.station])
+    #expect(picks.count == 1)
+    #expect(picks[0].kind == .station)
+    #expect(picks[0].id == "ra.123")
+    #expect(picks[0].artistName == "Apple Music")
+    #expect(picks[0].isLive)
   }
 
   @Test
@@ -338,6 +431,40 @@ struct MusicCatalogClientTests {
     session.apply(SoundtrackBrowsePage(items: [], next: "cursor-3"), to: .songs)
     #expect(session.items(for: .songs).map(\.id) == ["1"])
     #expect(session.next(for: .songs) == nil)
+  }
+
+  @Test
+  func feedSessionSeparatesKindsAndRetainsRetryCursor() {
+    var session = SoundtrackBrowseSession()
+    let album = SoundtrackPick(id: "shared", kind: .album, title: "Album", artistName: "A")
+    let song = SoundtrackPick(id: "shared", kind: .song, title: "Song", artistName: "A")
+
+    session.apply(
+      SoundtrackBrowsePage(items: [album], next: "cursor-2"),
+      to: .recentlyPlayed
+    )
+    session.apply(
+      SoundtrackBrowsePage(items: [album, song], next: "cursor-3"),
+      to: .recentlyPlayed
+    )
+    #expect(session.items(for: .recentlyPlayed).map(\.kind) == [.album, .song])
+    #expect(session.next(for: .recentlyPlayed) == "cursor-3")
+
+    session.beginLoading(.recentlyPlayed)
+    #expect(session.state(for: .recentlyPlayed) == .loading(cursor: "cursor-3"))
+    session.fail(.recentlyPlayed, message: "network")
+    #expect(
+      session.state(for: .recentlyPlayed) == .failed(cursor: "cursor-3", message: "network")
+    )
+  }
+
+  @Test
+  func sourceDestinationsOwnIndependentFeeds() {
+    #expect(SoundtrackDestination.allCases.map(\.title) == ["For You", "Discover", "Radio", "Library"])
+    #expect(SoundtrackDestination.forYou.feeds.contains(.mosaicRecent))
+    #expect(SoundtrackDestination.library.feeds.contains(.libraryPlaylists))
+    #expect(SoundtrackFeed.liveStations.destination == .radio)
+    #expect(SoundtrackFeed.mosaicRecent.isLocal)
   }
 
   @Test

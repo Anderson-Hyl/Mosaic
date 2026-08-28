@@ -106,6 +106,45 @@ struct SoundtrackPickerTests {
   }
 
   @Test
+  func liveStationsShowALiveBadge() {
+    let picker = makePicker(soundtrack: nil)
+    picker.selectDestinationForTesting(.radio)
+    picker.applyFeedForTesting(
+      .liveStations,
+      [SoundtrackPick(
+        id: "ra.1",
+        kind: .station,
+        title: "Apple Music 1",
+        artistName: "Apple Music",
+        isLive: true
+      )]
+    )
+    #expect(picker.listForTesting.pickRowsForTesting.first?.kindForTesting == "LIVE")
+  }
+
+  @Test
+  func cachedEmptyFeedSettlesWhenAnotherFeedFinishesLoading() async {
+    let browse = SoundtrackBrowseStore()
+    browse.session.apply(SoundtrackBrowsePage(), to: SoundtrackFeed.recentlyPlayed)
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .authorized },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browseFeed: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: { _ in throw MusicCatalogClientError.notFound }
+    )
+    let picker = makePicker(soundtrack: nil, catalog: catalog, browse: browse)
+
+    await waitUntil(timeout: .seconds(2)) {
+      !picker.isShowingSkeletonsForTesting && picker.isStatusVisibleForTesting
+    }
+    #expect(picker.isShowingSkeletonsForTesting == false)
+    #expect(picker.statusTextForTesting.contains("Nothing available") ||
+      picker.statusTextForTesting.contains("Nothing in"))
+  }
+
+  @Test
   func aSectionWithMorePagesOffersAMoreRow() {
     let picker = makePicker(soundtrack: nil)
     picker.applyBrowseForTestingWithCursor(.albums, [Self.pick("album.1", .album, "One")], "1")
@@ -143,6 +182,23 @@ struct SoundtrackPickerTests {
     #expect(picker.listItemsForTesting.compactMap(\.pick).map(\.id) == ["song.7"])
 
     picker.searchForTesting("")
+    #expect(picker.listItemsForTesting.compactMap(\.pick).map(\.id) == ["album.1"])
+  }
+
+  @Test
+  func clearingGlobalSearchRestoresTheSourceTab() async {
+    let picker = makePicker(
+      soundtrack: nil,
+      catalog: Self.catalog(search: [Self.pick("song.7", .song, "Blue in Green")])
+    )
+    picker.selectDestinationForTesting(.library)
+    picker.applyFeedForTesting(.libraryAlbums, [Self.pick("album.1", .album, "Kind of Blue")])
+    picker.searchInSourceForTesting("blue")
+    await picker.awaitSearchForTesting()
+
+    picker.selectDestinationForTesting(.radio)
+    picker.searchInSourceForTesting("")
+    #expect(picker.destinationForTesting == .library)
     #expect(picker.listItemsForTesting.compactMap(\.pick).map(\.id) == ["album.1"])
   }
 
@@ -399,6 +455,19 @@ struct SoundtrackPickerTests {
     #expect(recents.load().map(\.id) == ["song.1", "song.2"])
   }
 
+  @Test
+  func resumeInMosaicShowsAllEightStoredRecents() {
+    let picks = (1...SoundtrackRecents.limit).map {
+      Self.pick("song.\($0)", .song, "Track \($0)")
+    }
+    let picker = makePicker(
+      soundtrack: nil,
+      recents: SoundtrackRecents.memory(picks)
+    )
+    picker.useSourcePresentationForTesting()
+    #expect(picker.listItemsForTesting.compactMap(\.pick).count == SoundtrackRecents.limit)
+  }
+
   // MARK: - Chrome
 
   @Test
@@ -430,6 +499,196 @@ struct SoundtrackPickerTests {
     #expect(picker.isShowingSkeletonsForTesting)
     picker.applyBrowseForTesting([.albums: [Self.pick("album.1", .album, "One")]])
     #expect(picker.isShowingSkeletonsForTesting == false)
+  }
+
+  // MARK: - Source tabs
+
+  @Test
+  func sourceTabsKeepShelvesIndependent() {
+    let picker = makePicker(soundtrack: nil)
+    #expect(picker.sourceControlForTesting.items.map(\.title) == ["For You", "Discover", "Radio", "Library"])
+
+    picker.applyFeedForTesting(
+      .recentlyPlayed,
+      [Self.pick("album.1", .album, "Recent album")]
+    )
+    picker.applyFeedForTesting(
+      .recommendations,
+      [Self.pick("pl.1", .playlist, "Made for you")]
+    )
+    let titles = picker.listForTesting.headersForTesting.map(\.titleForTesting)
+    #expect(titles == ["RECENTLY PLAYED", "MADE FOR YOU"])
+    #expect(picker.listItemsForTesting.contains { item in
+      if case .seeAll(.recentlyPlayed) = item { return true }
+      return false
+    } == false)
+  }
+
+  @Test
+  func scopedFeedUsesItsOwnMoreRow() {
+    let first = Self.pick("album.1", .album, "One")
+    let picker = makePicker(soundtrack: nil)
+    picker.applyFeedForTesting(.libraryAlbums, [first], "cursor-2")
+    picker.openFeedForTesting(.libraryAlbums)
+    #expect(picker.destinationForTesting == .library)
+    #expect(picker.listItemsForTesting.contains { item in
+      if case .moreFeed(.libraryAlbums) = item { return true }
+      return false
+    })
+  }
+
+  @Test
+  func mouseAndReturnRetryTheRetainedNextPageCursor() async {
+    let recorder = CursorRecorder()
+    let catalog = MusicCatalogClient(
+      requestAuthorization: { .unavailable },
+      search: { _ in [] },
+      resolve: { $0 },
+      recentlyAdded: { [] },
+      browseFeed: { feed, cursor in
+        guard feed == .libraryAlbums else { return SoundtrackBrowsePage() }
+        recorder.append(cursor)
+        throw MusicCatalogClientError.notFound
+      },
+      resolvePick: { _ in throw MusicCatalogClientError.notFound }
+    )
+    let picker = makePicker(soundtrack: nil, catalog: catalog)
+    picker.applyFeedForTesting(
+      .libraryAlbums,
+      [Self.pick("album.1", .album, "One")],
+      "cursor-2"
+    )
+    picker.openFeedForTesting(.libraryAlbums)
+    await picker.revealForTesting(2)
+    #expect(picker.listItemsForTesting.contains { item in
+      if case .retry(.libraryAlbums) = item { return true }
+      return false
+    })
+    picker.listForTesting.onRetry?(2)
+    await waitUntil {
+      recorder.count == 2
+    }
+    picker.activateForTesting(2)
+    await waitUntil {
+      recorder.count == 3
+    }
+    #expect(recorder.values == ["cursor-2", "cursor-2", "cursor-2"])
+  }
+
+  @Test
+  func overviewOffersSeeAllWhenTheCachedShelfExceedsItsPreview() {
+    let picks = (1...5).map {
+      Self.pick("album.\($0)", .album, "Album \($0)")
+    }
+    let picker = makePicker(soundtrack: nil)
+    picker.selectDestinationForTesting(.library)
+    picker.applyFeedForTesting(.libraryAlbums, picks)
+    #expect(picker.listItemsForTesting.contains { item in
+      if case .seeAll(.libraryAlbums) = item { return true }
+      return false
+    })
+  }
+
+  @Test
+  func feedActionRowOwnsTheMouseCycleAndUsesContentInset() {
+    _ = NSApplication.shared
+    let row = SoundtrackFeedActionRow(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
+    row.apply(title: "See all albums", theme: .standard, selected: false)
+    let resultRow = SoundtrackResultRow(frame: NSRect(x: 0, y: 0, width: 240, height: 42))
+    resultRow.apply(
+      pick: Self.pick("album.1", .album, "Kind of Blue"),
+      theme: .standard,
+      selected: false,
+      namesKind: false
+    )
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
+    host.addSubview(row)
+    host.addSubview(resultRow)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 32),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    #expect(abs(row.contentLeadingForTesting - 8) < 0.5)
+    #expect(abs(resultRow.posterLeadingForTesting - 8) < 0.5)
+    #expect(abs(resultRow.titleLeadingForTesting - 52) < 0.5)
+    #expect(row.contentLeadingForTesting != resultRow.titleLeadingForTesting)
+    #expect(row.hitTest(NSPoint(x: 12, y: 12)) === row)
+    #expect(row.hitTest(NSPoint(x: 241, y: 12)) == nil)
+
+    var activations = 0
+    row.onActivate = { activations += 1 }
+    row.mouseDown(with: Self.mouseEvent(.leftMouseDown, at: NSPoint(x: 12, y: 12), in: window))
+    #expect(row.isPressedForTesting)
+    row.mouseUp(with: Self.mouseEvent(.leftMouseUp, at: NSPoint(x: 241, y: 12), in: window))
+    #expect(activations == 0)
+    #expect(row.isPressedForTesting == false)
+
+    row.mouseDown(with: Self.mouseEvent(.leftMouseDown, at: NSPoint(x: 241, y: 12), in: window))
+    row.mouseUp(with: Self.mouseEvent(.leftMouseUp, at: NSPoint(x: 12, y: 12), in: window))
+    #expect(activations == 0)
+
+    row.mouseDown(with: Self.mouseEvent(.leftMouseDown, at: NSPoint(x: 12, y: 12), in: window))
+    row.mouseUp(with: Self.mouseEvent(.leftMouseUp, at: NSPoint(x: 12, y: 12), in: window))
+    #expect(activations == 1)
+  }
+
+  @Test
+  func feedActionRowIsHitThroughSheetHostAtItsRealNonZeroOrigin() {
+    _ = NSApplication.shared
+    let host = MosaicSheetHostView(frame: NSRect(x: 0, y: 0, width: 420, height: 320))
+    let panel = NSView(frame: NSRect(x: 40, y: 50, width: 300, height: 180))
+    let list = SoundtrackResultListView(frame: NSRect(x: 20, y: 30, width: 240, height: 56))
+    host.panel = panel
+    host.addSubview(panel)
+    panel.addSubview(list)
+    list.theme = .standard
+    list.apply(items: [.header("Albums"), .seeAll(.libraryAlbums)], selecting: 1)
+    host.layoutSubtreeIfNeeded()
+    list.layoutSubtreeIfNeeded()
+
+    guard let row = list.feedActionRowsForTesting.first else {
+      Issue.record("Expected a feed action row")
+      return
+    }
+    #expect(row.frame.minY > 0)
+
+    var activations = 0
+    var dismissed = 0
+    row.onActivate = { activations += 1 }
+    host.onBackdropClick = { dismissed += 1 }
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let rowPoint = host.convert(
+      NSPoint(x: row.bounds.midX, y: row.bounds.midY),
+      from: row
+    )
+    guard let hit = host.hitTest(rowPoint), hit === row else {
+      Issue.record("The sheet host did not route the non-zero action row hit")
+      return
+    }
+
+    hit.mouseDown(with: Self.mouseEvent(.leftMouseDown, at: rowPoint, in: window))
+    hit.mouseUp(with: Self.mouseEvent(.leftMouseUp, at: rowPoint, in: window))
+    #expect(activations == 1)
+    #expect(dismissed == 0)
+
+    let backdropPoint = NSPoint(x: 8, y: 8)
+    #expect(host.hitTest(backdropPoint) === host)
+    host.mouseDown(with: Self.mouseEvent(.leftMouseDown, at: backdropPoint, in: window))
+    #expect(dismissed == 1)
   }
 
   // MARK: - Fixtures
@@ -506,6 +765,7 @@ struct SoundtrackPickerTests {
     soundtrack: RoomSoundtrack?,
     catalog: MusicCatalogClient = .unavailable,
     recents: SoundtrackRecents = .none,
+    browse: SoundtrackBrowseStore = SoundtrackBrowseStore(),
     onBind: @escaping (RoomSoundtrack?) -> Void = { _ in },
     onDismiss: @escaping () -> Void = {}
   ) -> SoundtrackPickerViewController {
@@ -515,7 +775,7 @@ struct SoundtrackPickerTests {
       soundtrack: soundtrack,
       catalog: catalog,
       recents: recents,
-      browse: SoundtrackBrowseStore(),
+      browse: browse,
       onBind: onBind,
       onDismiss: onDismiss
     )
@@ -550,6 +810,24 @@ struct SoundtrackPickerTests {
     }
   }
 
+  private static func mouseEvent(
+    _ type: NSEvent.EventType,
+    at location: NSPoint,
+    in window: NSWindow
+  ) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type,
+      location: location,
+      modifierFlags: [],
+      timestamp: 0,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )!
+  }
+
   private func colorsClose(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.03) -> Bool {
     guard let lhs = lhs.usingColorSpace(.sRGB), let rhs = rhs.usingColorSpace(.sRGB) else {
       return false
@@ -557,5 +835,28 @@ struct SoundtrackPickerTests {
     return abs(lhs.redComponent - rhs.redComponent) < epsilon
       && abs(lhs.greenComponent - rhs.greenComponent) < epsilon
       && abs(lhs.blueComponent - rhs.blueComponent) < epsilon
+  }
+}
+
+private final class CursorRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String?] = []
+
+  func append(_ cursor: String?) {
+    lock.lock()
+    storage.append(cursor)
+    lock.unlock()
+  }
+
+  var count: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage.count
+  }
+
+  var values: [String?] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
   }
 }
