@@ -53,6 +53,7 @@ public protocol RoomMusicPlaying: AnyObject {
   func play(_ soundtrack: RoomSoundtrack) async
   func pause()
   func resume()
+  func setUpNext(_ songIDs: [String])
   func skipToNext()
   func skipToPrevious()
   func seek(to time: TimeInterval)
@@ -64,6 +65,7 @@ public protocol RoomMusicPlaying: AnyObject {
 
 extension RoomMusicPlaying {
   public func resume() {}
+  public func setUpNext(_ songIDs: [String]) {}
   public func skipToNext() {}
   public func skipToPrevious() {}
   public func seek(to time: TimeInterval) {}
@@ -227,11 +229,7 @@ public final class RoomMusicSession {
         let artist = soundtrack.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         next.trackArtist = artist.isEmpty ? soundtrack.kind.label : artist
       }
-      // The player reports capabilities from the real native queue. This
-      // session is the only domain mask: only a playing/paused album or
-      // playlist may expose its materialized predecessor/successor. A pause
-      // keeps those directions so resuming does not lose the loaded queue.
-      let canUseNativeNeighbors = (soundtrack.kind == .album || soundtrack.kind == .playlist)
+      let canUseNativeNeighbors = soundtrack.kind != .station
         && (phase == .playing || phase == .paused)
       if !canUseNativeNeighbors {
         next.canSkipPrevious = false
@@ -242,6 +240,10 @@ public final class RoomMusicSession {
       next.canSkipNext = false
     }
     return next
+  }
+
+  public func setUpNext(_ songIDs: [String]) {
+    player.setUpNext(songIDs)
   }
 
   public func skipNext() {

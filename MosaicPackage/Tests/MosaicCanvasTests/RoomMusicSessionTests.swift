@@ -424,6 +424,23 @@ struct RoomMusicSessionTests {
   }
 
   @Test
+  func aPlayingSongKeepsAValidatedNext() async {
+    let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      trackTitle: "First",
+      trackArtist: "Artist",
+      canSkipPrevious: true,
+      canSkipNext: true
+    )
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .song, id: "111", title: "First"))
+    await Task.yield()
+    #expect(session.phase == .playing)
+    #expect(session.progress.canSkipNext)
+    #expect(session.progress.canSkipPrevious)
+  }
+
+  @Test
   func skipActionsRequireThePlayerCapability() {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)

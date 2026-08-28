@@ -18,6 +18,13 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
+  func songQueueIDsStartAtThePlayedSongAndKeepTheFollowingRun() {
+    #expect(MusicKitPlayableLookup.songQueueIDs(playedID: "a", run: []) == ["a"])
+    #expect(MusicKitPlayableLookup.songQueueIDs(playedID: "b", run: ["a", "b", "c"]) == ["b", "c"])
+    #expect(MusicKitPlayableLookup.songQueueIDs(playedID: "z", run: ["a", "b"]) == ["z", "a", "b"])
+  }
+
+  @Test
   func startingSelectionPrefersIDThenExactTitleAndDefaultsToFirst() {
     let ids = ["111", "222", "333", "444"]
     let titles = ["A", "B", "C", "D"]
@@ -391,10 +398,9 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
-  func onlyAValidatedActiveNativeContainerWithRealNeighborsGetsSkipCapabilities() {
+  func aValidatedQueueCanRestartPreviousAndSkipWhenItHasASuccessor() {
     let first = MusicKitPlaybackValidation.canSkipNext(
       activeMode: .container,
-      queueIdentityMatches: true,
       queueIsValidated: true,
       currentIndex: 0,
       entryCount: 3,
@@ -402,19 +408,26 @@ struct MusicAppPlaybackTests {
     )
     let firstPrevious = MusicKitPlaybackValidation.canSkipPrevious(
       activeMode: .container,
-      queueIdentityMatches: true,
       queueIsValidated: true,
       currentIndex: 0,
       entryCount: 3,
       playbackIsActive: true
     )
     #expect(first)
-    #expect(firstPrevious == false)
+    #expect(firstPrevious)
 
     #expect(
       MusicKitPlaybackValidation.canSkipPrevious(
-        activeMode: .container,
-        queueIdentityMatches: true,
+        activeMode: .song,
+        queueIsValidated: true,
+        currentIndex: 1,
+        entryCount: 3,
+        playbackIsActive: true
+      )
+    )
+    #expect(
+      MusicKitPlaybackValidation.canSkipNext(
+        activeMode: .fallback,
         queueIsValidated: true,
         currentIndex: 1,
         entryCount: 3,
@@ -424,17 +437,6 @@ struct MusicAppPlaybackTests {
     #expect(
       MusicKitPlaybackValidation.canSkipNext(
         activeMode: .container,
-        queueIdentityMatches: true,
-        queueIsValidated: true,
-        currentIndex: 1,
-        entryCount: 3,
-        playbackIsActive: true
-      )
-    )
-    #expect(
-      MusicKitPlaybackValidation.canSkipNext(
-        activeMode: .container,
-        queueIdentityMatches: true,
         queueIsValidated: true,
         currentIndex: 2,
         entryCount: 3,
@@ -444,11 +446,10 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
-  func pausedContainerRetainsMaterializedNeighbors() {
+  func pausedPlaybackKeepsMaterializedNeighbors() {
     #expect(
       MusicKitPlaybackValidation.canSkipPrevious(
         activeMode: .container,
-        queueIdentityMatches: true,
         queueIsValidated: true,
         currentIndex: 1,
         entryCount: 3,
@@ -458,7 +459,6 @@ struct MusicAppPlaybackTests {
     #expect(
       MusicKitPlaybackValidation.canSkipNext(
         activeMode: .container,
-        queueIdentityMatches: true,
         queueIsValidated: true,
         currentIndex: 1,
         entryCount: 3,
@@ -468,15 +468,14 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
-  func songFallbackStationAndStaleOrUnvalidatedQueuesDisableBothDirections() {
-    let nonContainerModes: [ActiveQueueMode] = [
-      .none, .loading, .song, .fallback, .station, .ended, .failed, .stopped, .stale,
+  func stationAndUnvalidatedQueuesDisableBothDirections() {
+    let blocked: [ActiveQueueMode] = [
+      .none, .loading, .station, .ended, .failed, .stopped, .stale,
     ]
-    for mode in nonContainerModes {
+    for mode in blocked {
       #expect(
         MusicKitPlaybackValidation.canSkipPrevious(
           activeMode: mode,
-          queueIdentityMatches: true,
           queueIsValidated: true,
           currentIndex: 1,
           entryCount: 3,
@@ -486,7 +485,6 @@ struct MusicAppPlaybackTests {
       #expect(
         MusicKitPlaybackValidation.canSkipNext(
           activeMode: mode,
-          queueIdentityMatches: true,
           queueIsValidated: true,
           currentIndex: 1,
           entryCount: 3,
@@ -497,17 +495,6 @@ struct MusicAppPlaybackTests {
     #expect(
       MusicKitPlaybackValidation.canSkipNext(
         activeMode: .container,
-        queueIdentityMatches: false,
-        queueIsValidated: true,
-        currentIndex: 1,
-        entryCount: 3,
-        playbackIsActive: true
-      ) == false
-    )
-    #expect(
-      MusicKitPlaybackValidation.canSkipNext(
-        activeMode: .container,
-        queueIdentityMatches: true,
         queueIsValidated: false,
         currentIndex: 1,
         entryCount: 3,
@@ -517,12 +504,25 @@ struct MusicAppPlaybackTests {
     #expect(
       MusicKitPlaybackValidation.canSkipNext(
         activeMode: .container,
-        queueIdentityMatches: true,
         queueIsValidated: true,
         currentIndex: 1,
         entryCount: 3,
         playbackIsActive: false
       ) == false
+    )
+  }
+
+  @Test
+  func previousRestartsWhenThereIsNoPredecessorOrThePlayheadHasMoved() {
+    #expect(
+      MusicKitPlaybackValidation.shouldRestartCurrentEntry(elapsed: 0, hasPrevious: false)
+    )
+    #expect(
+      MusicKitPlaybackValidation.shouldRestartCurrentEntry(elapsed: 4, hasPrevious: true)
+    )
+    #expect(
+      MusicKitPlaybackValidation.shouldRestartCurrentEntry(elapsed: 1, hasPrevious: true)
+        == false
     )
   }
 }

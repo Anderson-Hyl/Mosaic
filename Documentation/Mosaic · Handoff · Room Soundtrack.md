@@ -75,7 +75,7 @@ swift test --package-path MosaicPackage --filter soundtrackSetPersists
 | Runtime session | App-wide. Room switch does not change the song. Chrome / lock / quit pauses. A row pick or cover play binds and starts play. |
 | Settings chrome | Dedicated Soundtrack sheet from the chrome pill: a search field over one grouped list. Controls use the app accent (`MosaicBrand.tint`); brand red (`MosaicBrand.appleMusicTint` `#EA4359`) is the header note only — do not `replacingTint` the whole sheet. The header is an `NSStackView` of search / now-playing / breadcrumb: a row leaves the stack when it has nothing to say, so there is no second layout to keep in step. Maximizing changes insets (28) and the list's height, nothing else. Rows are 42pt with a 34pt thumbnail; a container shows a chevron and hover-play on its thumbnail, a song shows neither. The kind column appears only under Recent, where kinds mix. Sections page with a *More …* row. Loading uses skeleton rows. Clicking the dimmed area outside any Mosaic sheet dismisses it. |
 | Canvas poster | Viewport-locked, z = −1.5, hidden when maximized. |
-| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. While audio is loading or playing, the mark shows equalizer bars and the title stays at full text color — collapsed play/pause is gone; hover is the transport. Hover expands a bound pill into an artwork-tinted now-playing card (square art, title, artist, previous / pause / next, scrubber, Playing / Apple Music). Empty does not expand. Click still opens the picker. ⌘U / View ▸ Soundtrack… opens the picker. The card repaints on every player tick, so the scrubber runs and the title follows the queue when a container moves to its next track. The collapsed pill and the mark's artwork follow it too: both read the current entry, not the row that was picked at bind time. Next and previous read `progress.canSkip…` from the real queue — a one-entry queue dims Next instead of swallowing the click. |
+| Chrome transport | Pill left of the room button. Always visible except when maximized. Empty state is the Apple Music mark plus Soundtrack. A bound song keeps that mark shape and fills it with artwork. While audio is loading or playing, the mark shows equalizer bars and the title stays at full text color — collapsed play/pause is gone; hover is the transport. Hover expands a bound pill into an artwork-tinted now-playing card (square art, title, artist, previous / pause / next, scrubber, Playing / Apple Music). Empty does not expand. Click still opens the picker. ⌘U / View ▸ Soundtrack… opens the picker. The card repaints on every player tick, so the scrubber runs and the title follows the queue when a container moves to its next track. The collapsed pill and the mark's artwork follow it too: both read the current entry, not the row that was picked at bind time. Next and previous read `progress.canSkip…` from the live MusicKit queue. A one-entry queue dims Next instead of swallowing the click. Previous stays available to restart the current entry. |
 | Picker interaction | Opens focused on search; typing searches Apple Music and groups the hits by kind rather than filtering to one segment. ↑↓ walk the rows past headers and stop at the ends, ⏎ plays a song or opens a record, → enters a record and ← leaves it (both only while the field is empty — otherwise they belong to the caret), esc backs out one level then closes. Inside a record the cursor starts on the record itself, so ⏎⏎ binds the whole album. The last 8 bindings are kept in `soundtrack-recents.json` under Application Support and lead the list. |
 | MCP | `mosaic_list_soundtracks`, `mosaic_set_soundtrack` (`catalog_id` + `kind`). Overview / `read_canvas` report the binding at the top level. |
 
@@ -154,12 +154,16 @@ prove that playback started at that song.
 
 Albums use `Queue(album:startingAt: track)`; mixes use
 `Queue(playlist:startingAt: entry)`. Give each native container at most two
-complete attempts. If both fail, resolve the selected/first playable `Song`,
-assign one single-song queue, and run the same post-play current validation.
-Do not synthesize additional queue entries. Next and Previous are enabled
-only when the active native container has a real materialized successor or
-predecessor; song, fallback, station, nil, loading, ended, failed, stopped,
-or stale identity states disable both. Then `play()`, and if the player comes
+complete attempts. After a native start, if MusicKit has not materialized a
+successor, append the remaining playable `Song`s with `queue.insert(_:position:
+.tail)`. If both native attempts fail, assign `Queue(for: songs, startingAt:)`
+for the playable container songs, then the same post-play current validation.
+A picker song row seeds that same `Queue(for:)` with the visible song run.
+Next is enabled when the live queue has a materialized successor. Previous
+is enabled whenever a skippable queue is playing or paused: it calls
+`restartCurrentEntry()` on the first track or after 3 seconds, otherwise
+`skipToPreviousEntry()`. Station, loading, ended, failed, stopped, and
+unvalidated queues disable both. Then `play()`, and if the player comes
 back `paused` at `rate == 0`, set `playbackRate = 1` and `play()` once more.
 Chrome `isPlaying` is the real player state, not “the room has a binding”.
 

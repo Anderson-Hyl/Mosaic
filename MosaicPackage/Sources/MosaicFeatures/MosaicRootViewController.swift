@@ -1028,6 +1028,9 @@ public final class MosaicRootViewController: NSViewController {
             self.applySoundtrackTransport(soundtrack)
           }
         },
+        onUpNext: { [weak self] ids in
+          self?.musicSession.setUpNext(ids)
+        },
         onDismiss: { [weak self] in
           self?.store.send(.soundtrackPickerDismissed)
         }

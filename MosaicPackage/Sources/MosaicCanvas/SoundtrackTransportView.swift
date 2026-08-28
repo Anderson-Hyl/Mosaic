@@ -246,8 +246,6 @@ public final class SoundtrackTransportView: NSView {
     self.soundtrack = soundtrack
     self.artwork = artwork
     self.phase = phase
-    // RoomMusicSession owns domain/capability masking. The transport is a
-    // literal projection of the session's already-validated progress.
     self.progress = progress
     self.isPlaying = soundtrack != nil && (phase == .loading || phase == .playing)
     if artworkChanged {

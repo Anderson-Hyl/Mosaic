@@ -34,6 +34,14 @@ enum MusicKitPlayableLookup {
     }
     return 0
   }
+
+  static func songQueueIDs(playedID: String, run: [String]) -> [String] {
+    if let index = run.firstIndex(of: playedID) {
+      return Array(run[index...])
+    }
+    if run.isEmpty { return [playedID] }
+    return [playedID] + run.filter { $0 != playedID }
+  }
 }
 
 /// The only queue state Mosaic keeps. It describes the native MusicKit queue
@@ -317,21 +325,28 @@ enum MusicKitPlaybackValidation {
     return currentTitle == title
   }
 
+  static let restartCurrentEntryAfter: TimeInterval = 3
+
+  static func isSkipCapable(_ activeMode: ActiveQueueMode) -> Bool {
+    switch activeMode {
+    case .container, .song, .fallback: true
+    case .none, .loading, .station, .ended, .failed, .stopped, .stale: false
+    }
+  }
+
   static func canSkipPrevious(
     activeMode: ActiveQueueMode,
-    queueIdentityMatches: Bool,
     queueIsValidated: Bool,
     currentIndex: Int?,
     entryCount: Int,
     playbackIsActive: Bool
   ) -> Bool {
-    guard activeMode == .container,
-      queueIdentityMatches,
+    guard isSkipCapable(activeMode),
       queueIsValidated,
       playbackIsActive,
       let currentIndex,
-      currentIndex > 0,
-      currentIndex < entryCount
+      currentIndex >= 0,
+      currentIndex < max(entryCount, 1)
     else {
       return false
     }
@@ -340,14 +355,12 @@ enum MusicKitPlaybackValidation {
 
   static func canSkipNext(
     activeMode: ActiveQueueMode,
-    queueIdentityMatches: Bool,
     queueIsValidated: Bool,
     currentIndex: Int?,
     entryCount: Int,
     playbackIsActive: Bool
   ) -> Bool {
-    guard activeMode == .container,
-      queueIdentityMatches,
+    guard isSkipCapable(activeMode),
       queueIsValidated,
       playbackIsActive,
       let currentIndex,
@@ -357,6 +370,13 @@ enum MusicKitPlaybackValidation {
       return false
     }
     return currentIndex + 1 < entryCount
+  }
+
+  static func shouldRestartCurrentEntry(
+    elapsed: TimeInterval,
+    hasPrevious: Bool
+  ) -> Bool {
+    !hasPrevious || elapsed > restartCurrentEntryAfter
   }
 }
 
@@ -377,6 +397,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   private var loadedDuration: TimeInterval = 0
   private var isWatchingPlayer = false
   private var playerObserverTask: Task<Void, Never>?
+  private var pendingSongIDs: [String] = []
 
   public var didFailLastPlay = false
   public var onPlayerStateChange: (() -> Void)?
@@ -416,18 +437,17 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     do {
       switch soundtrack.kind {
       case .song:
-        let song = try await loadSong(id: soundtrack.id)
-        guard isCurrent(generation) else { throw PlaybackQueueError.stale }
-        try await playSingle(
-          song,
-          mode: .song,
-          generation: generation,
-          expectedID: song.id.rawValue,
-          expectedTitle: song.title
+        let run = MusicKitPlayableLookup.songQueueIDs(
+          playedID: soundtrack.id,
+          run: pendingSongIDs
         )
+        pendingSongIDs = []
+        try await playSongRun(run, playedID: soundtrack.id, generation: generation)
       case .album, .playlist:
+        pendingSongIDs = []
         try await playContainer(soundtrack, generation: generation)
       case .station:
+        pendingSongIDs = []
         let station = try await loadStation(id: soundtrack.id)
         guard isCurrent(generation) else { throw PlaybackQueueError.stale }
         try await playNativeItem(
@@ -523,19 +543,42 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       guard self.isCurrentStart(generation: generation, assignment: assignment) else {
         return
       }
+      let entries = Array(ApplicationMusicPlayer.shared.queue.entries)
+      let currentIndex = Self.currentIndex(
+        current: ApplicationMusicPlayer.shared.queue.currentEntry,
+        entries: entries
+      )
+      let hasPrevious = currentIndex.map { $0 > 0 } ?? false
+      let elapsed = ApplicationMusicPlayer.shared.playbackTime
       do {
-        SoundtrackDebugLog.notice("queue before skip previous entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
-        try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
+        SoundtrackDebugLog.notice(
+          "queue before skip previous entries=\(entries.count) elapsed=\(elapsed)"
+        )
+        if MusicKitPlaybackValidation.shouldRestartCurrentEntry(
+          elapsed: elapsed,
+          hasPrevious: hasPrevious
+        ) {
+          // skipToPreviousEntry() at the first entry ends playback.
+          ApplicationMusicPlayer.shared.restartCurrentEntry()
+        } else {
+          try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
+        }
         guard self.isCurrentStart(generation: generation, assignment: assignment) else {
           return
         }
-        SoundtrackDebugLog.notice("queue after skip previous entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
+        SoundtrackDebugLog.notice(
+          "queue after skip previous entries=\(ApplicationMusicPlayer.shared.queue.entries.count)"
+        )
       } catch {
         SoundtrackDebugLog.notice("musickit skip previous failed \(Self.describe(error))")
       }
       guard self.isCurrent(generation) else { return }
       self.onPlayerStateChange?()
     }
+  }
+
+  public func setUpNext(_ songIDs: [String]) {
+    pendingSongIDs = songIDs
   }
 
   public func seek(to time: TimeInterval) {
@@ -551,28 +594,24 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   public var progress: SoundtrackPlaybackProgress {
     let player = ApplicationMusicPlayer.shared
     let queue = player.queue
-    let queueIdentityMatches = activeQueueIdentity == ObjectIdentifier(queue)
     let entries = Array(queue.entries)
-    let current = queueIdentityMatches ? queue.currentEntry : nil
-    let currentIndex = current.flatMap { current in
-      entries.firstIndex(where: { $0.id == current.id })
-    }
+    let current = queue.currentEntry
+    let currentIndex = Self.currentIndex(current: current, entries: entries)
+    let entryCount = max(entries.count, currentIndex.map { $0 + 1 } ?? 0)
     let state = player.state
     let playbackIsActive = state.playbackStatus == .playing || state.playbackStatus == .paused
     let canSkipPrevious = MusicKitPlaybackValidation.canSkipPrevious(
       activeMode: activeQueueMode,
-      queueIdentityMatches: queueIdentityMatches,
       queueIsValidated: queueIsValidated,
       currentIndex: currentIndex,
-      entryCount: entries.count,
+      entryCount: max(entryCount, 1),
       playbackIsActive: playbackIsActive
     )
     let canSkipNext = MusicKitPlaybackValidation.canSkipNext(
       activeMode: activeQueueMode,
-      queueIdentityMatches: queueIdentityMatches,
       queueIsValidated: queueIsValidated,
       currentIndex: currentIndex,
-      entryCount: entries.count,
+      entryCount: entryCount,
       playbackIsActive: playbackIsActive
     )
     let nowPlaying = MPNowPlayingInfoCenter.default().nowPlayingInfo
@@ -600,26 +639,38 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   // MARK: - Native queue loading
 
   private enum ContainerSelection {
-    case album(container: Album, track: Track, song: Song)
+    case album(container: Album, track: Track, songs: [Song], startIndex: Int)
     case playlist(
       container: Playlist,
       nativeEntry: Playlist.Entry?,
       nativeTarget: PlaylistNativeStartTarget?,
-      song: Song?
+      songs: [Song],
+      startIndex: Int
     )
 
-    var song: Song? {
+    var songs: [Song] {
       switch self {
-      case .album(_, _, let song): song
-      case .playlist(_, _, _, let song): song
+      case .album(_, _, let songs, _): songs
+      case .playlist(_, _, _, let songs, _): songs
       }
+    }
+
+    var startIndex: Int {
+      switch self {
+      case .album(_, _, _, let startIndex): startIndex
+      case .playlist(_, _, _, _, let startIndex): startIndex
+      }
+    }
+
+    var startSong: Song? {
+      songs.indices.contains(startIndex) ? songs[startIndex] : songs.first
     }
 
     var hasNativeStart: Bool {
       switch self {
       case .album:
         return true
-      case .playlist(_, let nativeEntry, let nativeTarget, _):
+      case .playlist(_, let nativeEntry, let nativeTarget, _, _):
         return nativeEntry != nil && nativeTarget != nil
       }
     }
@@ -640,7 +691,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         do {
           guard isCurrent(generation) else { throw PlaybackQueueError.stale }
           switch selection {
-          case .album(let container, let track, let song):
+          case .album(let container, let track, let songs, let startIndex):
+            let song = songs.indices.contains(startIndex) ? songs[startIndex] : songs[0]
             try await playNativeItem(
               ApplicationMusicPlayer.Queue(album: container, startingAt: track),
               mode: .container,
@@ -653,6 +705,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
             let container,
             let nativeEntry,
             let nativeTarget,
+            _,
             _
           ):
             guard let nativeEntry, let nativeTarget else {
@@ -670,6 +723,11 @@ public final class MusicAppPlayback: RoomMusicPlaying {
           SoundtrackDebugLog.notice(
             "native container play ok attempt=\(policy.nativeAttempts) kind=\(soundtrack.kind.rawValue)"
           )
+          try await appendMissingTail(
+            songs: selection.songs,
+            startIndex: selection.startIndex,
+            generation: generation
+          )
           return
         } catch {
           if Self.isStale(error) || !isCurrent(generation) {
@@ -682,7 +740,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       }
     }
 
-    guard let fallback = selection.song else {
+    guard let fallback = selection.startSong else {
       throw PlaybackQueueError.noPlayableSong
     }
     if selection.hasNativeStart {
@@ -691,15 +749,25 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       }
     }
     SoundtrackDebugLog.notice(
-      "container fallback selected song id=\(fallback.id.rawValue) title=\(fallback.title) afterNativeAttempts=\(policy.nativeAttempts)"
+      "container fallback song queue count=\(selection.songs.count) start=\(fallback.title) afterNativeAttempts=\(policy.nativeAttempts)"
     )
-    try await playSingle(
-      fallback,
-      mode: .fallback,
-      generation: generation,
-      expectedID: fallback.id.rawValue,
-      expectedTitle: fallback.title
-    )
+    do {
+      try await playSongs(
+        selection.songs,
+        startingAt: selection.startIndex,
+        mode: .fallback,
+        generation: generation
+      )
+    } catch {
+      if Self.isStale(error) || !isCurrent(generation) {
+        throw PlaybackQueueError.stale
+      }
+      try await playSingle(
+        fallback,
+        mode: .fallback,
+        generation: generation
+      )
+    }
   }
 
   private func loadContainerSelection(
@@ -726,7 +794,12 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       SoundtrackDebugLog.notice(
         "album native selection tracks=\(playable.count) startIndex=\(index) title=\(selected.1.title) id=\(selected.1.id.rawValue)"
       )
-      return .album(container: detailed, track: selected.0, song: selected.1)
+      return .album(
+        container: detailed,
+        track: selected.0,
+        songs: playable.map(\.1),
+        startIndex: index
+      )
     case .playlist:
       let playlist = try await loadPlaylist(id: soundtrack.id)
       let detailed = try await playlist.with([.entries, .tracks])
@@ -777,35 +850,141 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         nativeEntry = entries[index]
         nativeTarget = target
       }
+      var songs: [Song] = []
+      var seen = Set<String>()
+      for entry in entries {
+        if let song = Self.playableSong(from: entry), seen.insert(song.id.rawValue).inserted {
+          songs.append(song)
+        }
+      }
+      for track in tracks {
+        if let song = Self.playableSong(from: track), seen.insert(song.id.rawValue).inserted {
+          songs.append(song)
+        }
+      }
+      let startIndex = fallbackSong.flatMap { fallback in
+        songs.firstIndex { $0.id.rawValue == fallback.id.rawValue }
+      } ?? MusicKitPlayableLookup.startIndex(
+        ids: songs.map(\.id.rawValue),
+        titles: songs.map(\.title),
+        startID: soundtrack.startSongID,
+        startTitle: soundtrack.startSongTitle
+      )
       SoundtrackDebugLog.notice(
-        "playlist selection entries=\(entries.count) tracks=\(tracks.count) nativeEntry=\(nativeEntry?.id.rawValue ?? "nil") nativeTarget=\(nativeTarget?.expectedID ?? "nil") fallbackSong=\(fallbackSong?.id.rawValue ?? "nil")"
+        "playlist selection entries=\(entries.count) tracks=\(tracks.count) songs=\(songs.count) nativeEntry=\(nativeEntry?.id.rawValue ?? "nil") nativeTarget=\(nativeTarget?.expectedID ?? "nil") start=\(songs.indices.contains(startIndex) ? songs[startIndex].id.rawValue : "nil")"
       )
       return .playlist(
         container: detailed,
         nativeEntry: nativeEntry,
         nativeTarget: nativeTarget,
-        song: fallbackSong
+        songs: songs,
+        startIndex: startIndex
       )
     default:
       throw PlaybackQueueError.noPlayableSong
     }
   }
 
+  private func playSongRun(
+    _ ids: [String],
+    playedID: String,
+    generation: Int
+  ) async throws {
+    let startSong = try await loadSong(id: playedID)
+    guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+    var loaded: [String: Song] = [startSong.id.rawValue: startSong]
+    for id in ids where loaded[id] == nil {
+      guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+      if let song = try? await loadSong(id: id) {
+        loaded[song.id.rawValue] = song
+      }
+    }
+    let songs = ids.compactMap { loaded[$0] }
+    let queueSongs = songs.isEmpty ? [startSong] : songs
+    let startIndex = queueSongs.firstIndex { $0.id.rawValue == startSong.id.rawValue } ?? 0
+    do {
+      try await playSongs(
+        queueSongs,
+        startingAt: startIndex,
+        mode: .song,
+        generation: generation
+      )
+    } catch {
+      if Self.isStale(error) || !isCurrent(generation) {
+        throw PlaybackQueueError.stale
+      }
+      try await playSingle(
+        startSong,
+        mode: .song,
+        generation: generation
+      )
+    }
+  }
+
+  private func playSongs(
+    _ songs: [Song],
+    startingAt index: Int,
+    mode: ActiveQueueMode,
+    generation: Int
+  ) async throws {
+    let index = songs.indices.contains(index) ? index : 0
+    let start = songs[index]
+    try await playNativeItem(
+      ApplicationMusicPlayer.Queue(for: songs, startingAt: start),
+      mode: mode,
+      generation: generation,
+      expectedID: start.id.rawValue,
+      expectedTitle: start.title,
+      duration: start.duration ?? 0
+    )
+  }
+
   private func playSingle(
     _ song: Song,
     mode: ActiveQueueMode,
-    generation: Int,
-    expectedID: String?,
-    expectedTitle: String?
+    generation: Int
   ) async throws {
-    try await playNativeItem(
-      ApplicationMusicPlayer.Queue(for: [song], startingAt: song),
+    try await playSongs(
+      [song],
+      startingAt: 0,
       mode: mode,
-      generation: generation,
-      expectedID: expectedID,
-      expectedTitle: expectedTitle,
-      duration: song.duration ?? 0
+      generation: generation
     )
+  }
+
+  private func appendMissingTail(
+    songs: [Song],
+    startIndex: Int,
+    generation: Int
+  ) async throws {
+    let assignment = queueAssignmentGeneration
+    guard isCurrentStart(generation: generation, assignment: assignment) else {
+      throw PlaybackQueueError.stale
+    }
+    guard !songs.isEmpty, startIndex < songs.count else { return }
+    let entries = Array(ApplicationMusicPlayer.shared.queue.entries)
+    var existing = Set(entries.compactMap { $0.item?.id.rawValue })
+    if let currentID = ApplicationMusicPlayer.shared.queue.currentEntry?.item?.id.rawValue {
+      existing.insert(currentID)
+    }
+    let tail = Array(
+      songs.suffix(from: startIndex + 1).filter {
+        !existing.contains($0.id.rawValue)
+      }
+    )
+    guard !tail.isEmpty else { return }
+    do {
+      try await ApplicationMusicPlayer.shared.queue.insert(tail, position: .tail)
+      guard isCurrentStart(generation: generation, assignment: assignment) else {
+        throw PlaybackQueueError.stale
+      }
+      activeQueueIdentity = ObjectIdentifier(ApplicationMusicPlayer.shared.queue)
+      SoundtrackDebugLog.notice(
+        "queue after tail insert added=\(tail.count) entries=\(ApplicationMusicPlayer.shared.queue.entries.count)"
+      )
+    } catch {
+      SoundtrackDebugLog.notice("queue tail insert failed \(Self.describe(error))")
+    }
   }
 
   private func playNativeItem(
@@ -839,6 +1018,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     guard isCurrentStart(generation: generation, assignment: assignment) else {
       throw PlaybackQueueError.stale
     }
+    activeQueueIdentity = ObjectIdentifier(ApplicationMusicPlayer.shared.queue)
     queueIsValidated = true
     activeQueueMode = mode
     loadedDuration = duration
@@ -979,6 +1159,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       var lastRate = ApplicationMusicPlayer.shared.state.playbackRate
       var lastEntryID = ApplicationMusicPlayer.shared.queue.currentEntry?.id
       var lastTime = ApplicationMusicPlayer.shared.playbackTime
+      var lastEntryCount = ApplicationMusicPlayer.shared.queue.entries.count
       while !Task.isCancelled {
         do {
           try await Task.sleep(for: .milliseconds(250))
@@ -992,13 +1173,16 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         let rate = player.state.playbackRate
         let entryID = player.queue.currentEntry?.id
         let time = player.playbackTime
+        let entryCount = player.queue.entries.count
         if status != lastStatus || abs(rate - lastRate) > 0.01
           || entryID != lastEntryID || abs(time - lastTime) >= 0.2
+          || entryCount != lastEntryCount
         {
           lastStatus = status
           lastRate = rate
           lastEntryID = entryID
           lastTime = time
+          lastEntryCount = entryCount
           self.onPlayerStateChange?()
         }
       }
@@ -1037,6 +1221,17 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     guard let error = error as? PlaybackQueueError else { return false }
     if case .stale = error { return true }
     return false
+  }
+
+  private static func currentIndex(
+    current: ApplicationMusicPlayer.Queue.Entry?,
+    entries: [ApplicationMusicPlayer.Queue.Entry]
+  ) -> Int? {
+    guard let current else { return nil }
+    if let index = entries.firstIndex(where: { $0.id == current.id }) {
+      return index
+    }
+    return entries.isEmpty ? 0 : nil
   }
 
   private func failPlay(_ message: String, generation: Int) {
