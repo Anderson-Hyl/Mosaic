@@ -34,16 +34,232 @@ enum MusicKitPlayableLookup {
     }
     return 0
   }
+}
 
-  static func queueIDs(_ ids: [String], startingAt startID: String?) -> [String] {
-    let index = startIndex(ids: ids, startID: startID)
-    return Array(ids[index...])
+/// The only queue state Mosaic keeps. It describes the native MusicKit queue
+/// currently assigned to the shared player; it is not a second queue model.
+enum ActiveQueueMode: Equatable, Sendable {
+  case none
+  case loading
+  case song
+  case container
+  case fallback
+  case station
+  case ended
+  case failed
+  case stopped
+  case stale
+}
+
+/// Native containers are given two complete attempts. If both attempts fail,
+/// playback gets one selected/first playable song queue and no synthetic tail.
+struct ContainerPlaybackPolicy: Equatable, Sendable {
+  static let maxNativeAttempts = 2
+
+  private(set) var nativeAttempts = 0
+
+  mutating func beginNativeAttempt() -> Bool {
+    guard nativeAttempts < Self.maxNativeAttempts else { return false }
+    nativeAttempts += 1
+    return true
+  }
+
+  var shouldUseSingleSongFallback: Bool {
+    nativeAttempts >= Self.maxNativeAttempts
   }
 }
 
-/// Pure queue observations keep the materialization decision testable without
-/// constructing a live MusicKit player. A matching item in the tail is not a
-/// successful start until the matching entry is current.
+struct PlaylistNativeStartTarget: Equatable, Sendable {
+  var expectedID: String?
+  var expectedTitle: String
+}
+
+enum PlaylistFallbackChoice: Equatable, Sendable {
+  case entrySong(index: Int)
+  case track(index: Int)
+}
+
+struct PlaylistEntryPlaybackCandidate: Equatable, Sendable {
+  var id: String
+  var itemID: String?
+  var title: String
+  var itemTitle: String?
+  var entryPlayable: Bool
+  var independentlyPlayableSong: Bool
+
+  var isNativePlayable: Bool {
+    entryPlayable || independentlyPlayableSong
+  }
+}
+
+struct PlaylistTrackPlaybackCandidate: Equatable, Sendable {
+  var id: String
+  var title: String
+  var independentlyPlayable: Bool
+}
+
+struct PlaylistPlaybackSelection: Equatable, Sendable {
+  var nativeEntryIndex: Int?
+  var nativeTarget: PlaylistNativeStartTarget?
+  var fallback: PlaylistFallbackChoice?
+}
+
+enum PlaylistPlaybackPolicy {
+  static func select(
+    entries: [PlaylistEntryPlaybackCandidate],
+    tracks: [PlaylistTrackPlaybackCandidate],
+    startID: String?,
+    startTitle: String?
+  ) -> PlaylistPlaybackSelection {
+    let nativeIndices = entries.indices.filter { entries[$0].isNativePlayable }
+    let requestedEntryIndex = explicitEntryIndex(
+      entries,
+      among: Array(entries.indices),
+      startID: startID,
+      startTitle: startTitle
+    )
+    let nativeIndex: Int?
+    if let requestedEntryIndex {
+      // An explicit target is authoritative. If that full-list match is not
+      // eligible, do not silently start a different eligible entry.
+      nativeIndex = entries[requestedEntryIndex].isNativePlayable
+        ? requestedEntryIndex
+        : nil
+    } else {
+      nativeIndex = nativeIndices.first
+    }
+    let independentEntryIndices = entries.indices.filter {
+      entries[$0].independentlyPlayableSong
+    }
+    let fallbackEntryIndex: Int?
+    if let nativeIndex, entries[nativeIndex].independentlyPlayableSong {
+      fallbackEntryIndex = nativeIndex
+    } else {
+      fallbackEntryIndex = preferredEntryIndex(
+        entries,
+        among: independentEntryIndices,
+        startID: startID,
+        startTitle: startTitle
+      )
+    }
+    let playableTrackIndices = tracks.indices.filter { tracks[$0].independentlyPlayable }
+
+    let fallback: PlaylistFallbackChoice?
+    if let nativeIndex,
+      entries[nativeIndex].independentlyPlayableSong
+    {
+      fallback = .entrySong(index: nativeIndex)
+    } else if let nativeIndex,
+      let itemID = entries[nativeIndex].itemID,
+      let trackIndex = playableTrackIndices.first(where: { tracks[$0].id == itemID })
+    {
+      // Keep the selected native entry as the target, but use its independently
+      // playable Song only for the one-song fallback.
+      fallback = .track(index: trackIndex)
+    } else if let trackIndex = preferredTrackIndex(
+      tracks,
+      among: playableTrackIndices,
+      startID: startID,
+      startTitle: startTitle
+    ) {
+      fallback = .track(index: trackIndex)
+    } else if let trackIndex = playableTrackIndices.first {
+      fallback = .track(index: trackIndex)
+    } else if let fallbackEntryIndex {
+      fallback = .entrySong(index: fallbackEntryIndex)
+    } else {
+      fallback = nil
+    }
+
+    let nativeTarget = nativeIndex.map { index in
+      let entry = entries[index]
+      return PlaylistNativeStartTarget(
+        expectedID: entry.itemID,
+        expectedTitle: entry.itemTitle ?? entry.title
+      )
+    }
+    return PlaylistPlaybackSelection(
+      nativeEntryIndex: nativeIndex,
+      nativeTarget: nativeTarget,
+      fallback: fallback
+    )
+  }
+
+  private static func preferredEntryIndex(
+    _ entries: [PlaylistEntryPlaybackCandidate],
+    among indices: [Int],
+    startID: String?,
+    startTitle: String?
+  ) -> Int? {
+    if let startID,
+      let match = indices.first(where: {
+        entries[$0].id == startID || entries[$0].itemID == startID
+      })
+    {
+      return match
+    }
+    if let startTitle {
+      let needle = startTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !needle.isEmpty,
+        let match = indices.first(where: {
+          entries[$0].title == needle || entries[$0].itemTitle == needle
+        })
+      {
+        return match
+      }
+    }
+    return indices.first
+  }
+
+  private static func explicitEntryIndex(
+    _ entries: [PlaylistEntryPlaybackCandidate],
+    among indices: [Int],
+    startID: String?,
+    startTitle: String?
+  ) -> Int? {
+    if let startID,
+      !startID.isEmpty,
+      let match = indices.first(where: {
+        entries[$0].id == startID || entries[$0].itemID == startID
+      })
+    {
+      return match
+    }
+    if let startTitle {
+      let needle = startTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !needle.isEmpty,
+        let match = indices.first(where: {
+          entries[$0].title == needle || entries[$0].itemTitle == needle
+        })
+      {
+        return match
+      }
+    }
+    return nil
+  }
+
+  private static func preferredTrackIndex(
+    _ tracks: [PlaylistTrackPlaybackCandidate],
+    among indices: [Int],
+    startID: String?,
+    startTitle: String?
+  ) -> Int? {
+    if let startID, let match = indices.first(where: { tracks[$0].id == startID }) {
+      return match
+    }
+    if let startTitle {
+      let needle = startTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !needle.isEmpty, let match = indices.first(where: { tracks[$0].title == needle }) {
+        return match
+      }
+    }
+    return indices.first
+  }
+}
+
+/// Pure checks used by the player and by policy tests. In particular, a
+/// matching entry somewhere in `entries` is not enough: the target must be
+/// the queue's current entry after playback has started.
 enum MusicKitPlaybackValidation {
   static func generationMatches(expected: Int, current: Int) -> Bool {
     expected == current
@@ -53,8 +269,21 @@ enum MusicKitPlaybackValidation {
     expected == current
   }
 
-  static func isConfirmedUnavailable(_ error: Error) -> Bool {
-    (error as? MusicCatalogClientError) == .notFound
+  static func startIsValid(
+    expectedGeneration: Int,
+    currentGeneration: Int,
+    taskIsCancelled: Bool,
+    expectedQueueAssignment: Int,
+    currentQueueAssignment: Int,
+    queueIdentityMatches: Bool
+  ) -> Bool {
+    generationMatches(expected: expectedGeneration, current: currentGeneration)
+      && !taskIsCancelled
+      && queueAssignmentMatches(
+        expected: expectedQueueAssignment,
+        current: currentQueueAssignment
+      )
+      && queueIdentityMatches
   }
 
   static func currentEntryMatchesExpected(
@@ -64,139 +293,115 @@ enum MusicKitPlaybackValidation {
     expectedTitle: String?
   ) -> Bool {
     let title = expectedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let currentTitle = currentTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let hasExpectedID = !(expectedID?.isEmpty ?? true)
     guard hasExpectedID || !title.isEmpty else {
-      return currentID != nil
-        || !(currentTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+      return currentID != nil || !currentTitle.isEmpty
     }
     if hasExpectedID, currentID == expectedID {
       return true
     }
-    return !title.isEmpty && currentTitle == title
-  }
-}
+    guard !title.isEmpty else { return false }
 
-/// The ordered, in-memory view of a container that the player can fall back
-/// to when MusicKit has not materialized (or cannot materialize) the native
-/// container queue. This is deliberately runtime-only: the soundtrack keeps
-/// the user's binding, while this plan only describes the currently loaded
-/// playback attempt.
-struct MusicKitPlaybackPlan: Equatable, Sendable {
-  struct Item: Equatable, Sendable {
-    var id: String
-    var title: String
-
-    init(id: String, title: String) {
-      self.id = id
-      self.title = title
+    // Library and catalog representations of the same song can carry
+    // different IDs. Exact title is the bounded fallback for that case (or
+    // when MusicKit has not materialized an item ID yet), not a way to accept
+    // two unrelated catalog IDs with the same title.
+    guard currentID == nil else {
+      guard let expectedID, let currentID else { return currentTitle == title }
+      let expectedIsLibrary = MusicCatalogIdentity.isLibraryID(expectedID)
+      let currentIsLibrary = MusicCatalogIdentity.isLibraryID(currentID)
+      guard expectedIsLibrary != currentIsLibrary else { return false }
+      return currentTitle == title
     }
+    return currentTitle == title
   }
 
-  private(set) var items: [Item]
-  private(set) var currentIndex: Int
-
-  init(items: [Item], startID: String? = nil, startTitle: String? = nil) {
-    self.items = items
-    self.currentIndex = MusicKitPlayableLookup.startIndex(
-      ids: items.map(\.id),
-      titles: items.map(\.title),
-      startID: startID,
-      startTitle: startTitle
-    )
-  }
-
-  var current: Item? {
-    guard items.indices.contains(currentIndex) else { return nil }
-    return items[currentIndex]
-  }
-
-  var next: Item? {
-    let nextIndex = currentIndex + 1
-    guard items.indices.contains(nextIndex) else { return nil }
-    return items[nextIndex]
-  }
-
-  var hasNext: Bool { next != nil }
-
-  /// A native queue can still expose only the current entry while its tail is
-  /// being materialized. Keep Next enabled when the runtime plan knows about
-  /// a logical successor in that state.
-  func canSkipNext(materializedNext: Bool) -> Bool {
-    materializedNext || hasNext
-  }
-
-  /// Align the logical cursor with a materialized queue entry. IDs are
-  /// preferred, but catalog/library IDs can differ, so exact title is the
-  /// bounded fallback.
-  mutating func align(id: String?, title: String?) {
-    if let id, let index = items.firstIndex(where: { $0.id == id }) {
-      currentIndex = index
-      return
+  static func canSkipPrevious(
+    activeMode: ActiveQueueMode,
+    queueIdentityMatches: Bool,
+    queueIsValidated: Bool,
+    currentIndex: Int?,
+    entryCount: Int,
+    playbackIsActive: Bool
+  ) -> Bool {
+    guard activeMode == .container,
+      queueIdentityMatches,
+      queueIsValidated,
+      playbackIsActive,
+      let currentIndex,
+      currentIndex > 0,
+      currentIndex < entryCount
+    else {
+      return false
     }
-    let needle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !needle.isEmpty, let index = items.firstIndex(where: { $0.title == needle }) else {
-      return
-    }
-    currentIndex = index
+    return true
   }
 
-  @discardableResult
-  mutating func advance() -> Item? {
-    guard items.indices.contains(currentIndex + 1) else { return nil }
-    currentIndex += 1
-    return current
-  }
-
-  /// Removes an item that could not be loaded. Keeping failed items out of
-  /// the plan means canSkipNext reflects the remaining playable tail.
-  mutating func remove(at index: Int) {
-    guard items.indices.contains(index) else { return }
-    items.remove(at: index)
-    if items.isEmpty {
-      currentIndex = 0
-    } else if index < currentIndex {
-      currentIndex -= 1
-    } else if currentIndex >= items.count {
-      currentIndex = items.count - 1
+  static func canSkipNext(
+    activeMode: ActiveQueueMode,
+    queueIdentityMatches: Bool,
+    queueIsValidated: Bool,
+    currentIndex: Int?,
+    entryCount: Int,
+    playbackIsActive: Bool
+  ) -> Bool {
+    guard activeMode == .container,
+      queueIdentityMatches,
+      queueIsValidated,
+      playbackIsActive,
+      let currentIndex,
+      currentIndex >= 0,
+      currentIndex < entryCount
+    else {
+      return false
     }
+    return currentIndex + 1 < entryCount
   }
 }
 
 private enum PlaybackQueueError: Error {
-  case startItemNotMaterialized
+  case noPlayableSong
+  case notMaterialized
   case notPlaying
+  case stale
 }
 
 @MainActor
 public final class MusicAppPlayback: RoomMusicPlaying {
   private var playGeneration = 0
-  private var isWatchingPlayer = false
-  private var loadedDuration: TimeInterval = 0
-  private var upNextIDs: [String] = []
-  private var loadedSong: Song?
-  private var playbackPlan: MusicKitPlaybackPlan?
-  private var activeQueue: ApplicationMusicPlayer.Queue?
   private var queueAssignmentGeneration = 0
+  private var activeQueueIdentity: ObjectIdentifier?
+  private var activeQueueMode: ActiveQueueMode = .none
   private var queueIsValidated = false
+  private var loadedDuration: TimeInterval = 0
+  private var isWatchingPlayer = false
+  private var playerObserverTask: Task<Void, Never>?
 
   public var didFailLastPlay = false
   public var onPlayerStateChange: (() -> Void)?
 
   public init() {}
 
+  deinit {
+    playerObserverTask?.cancel()
+  }
+
   public func play(_ soundtrack: RoomSoundtrack) async {
-    playGeneration += 1
+    playGeneration &+= 1
     let generation = playGeneration
     didFailLastPlay = false
-    loadedSong = nil
-    playbackPlan = nil
-    activeQueue = nil
+    loadedDuration = 0
+    activeQueueIdentity = nil
+    activeQueueMode = .loading
     queueIsValidated = false
     queueAssignmentGeneration &+= 1
     ensureWatchingPlayer()
+
     SoundtrackDebugLog.notice(
       "musickit play begin gen=\(generation) kind=\(soundtrack.kind.rawValue) id=\(soundtrack.id) title=\(soundtrack.title) start=\(soundtrack.startSongID ?? "nil") startTitle=\(soundtrack.startSongTitle ?? "nil")"
     )
+
     let authorization = await MusicAuthorization.request()
     guard isCurrent(generation) else {
       SoundtrackDebugLog.notice("musickit stale after auth gen=\(generation)")
@@ -204,229 +409,127 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     }
     SoundtrackDebugLog.notice("musickit authorization=\(String(describing: authorization))")
     guard authorization == .authorized else {
-      SoundtrackDebugLog.error("LOAD FAILED: MusicKit not authorized")
-      didFailLastPlay = true
-      onPlayerStateChange?()
+      failPlay("MusicKit not authorized", generation: generation)
       return
     }
 
-    let player = ApplicationMusicPlayer.shared
-    player.stop()
-    await waitForIdleQueue(player, generation: generation)
-    SoundtrackDebugLog.notice(
-      "musickit stopped before queue status=\(String(describing: player.state.playbackStatus)) entry=\(player.queue.currentEntry?.title ?? "nil") entries=\(player.queue.entries.count)"
-    )
-    let expectedTitle = soundtrack.startSongTitle ?? soundtrack.title
     do {
-      let queue = try await enqueue(soundtrack, on: player, generation: generation)
-      guard isCurrent(generation) else {
-        SoundtrackDebugLog.notice("musickit stale after load gen=\(generation)")
+      switch soundtrack.kind {
+      case .song:
+        let song = try await loadSong(id: soundtrack.id)
+        guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+        try await playSingle(
+          song,
+          mode: .song,
+          generation: generation,
+          expectedID: song.id.rawValue,
+          expectedTitle: song.title
+        )
+      case .album, .playlist:
+        try await playContainer(soundtrack, generation: generation)
+      case .station:
+        let station = try await loadStation(id: soundtrack.id)
+        guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+        try await playNativeItem(
+          ApplicationMusicPlayer.Queue(for: [station]),
+          mode: .station,
+          generation: generation,
+          expectedID: nil,
+          expectedTitle: station.name,
+          duration: station.duration ?? 0
+        )
+      }
+      guard isCurrent(generation) else { return }
+      didFailLastPlay = false
+      onPlayerStateChange?()
+    } catch {
+      if Self.isStale(error) || !isCurrent(generation) {
         return
       }
-      let queueAssignment = queueAssignmentGeneration
-      try await startPlayer(player, generation: generation, expectedTitle: expectedTitle)
-      guard isCurrent(generation) else { return }
-
-      // A freshly assigned container queue commonly reports no current entry
-      // (and sometimes no entries at all) until play has started. Waiting and
-      // validating here avoids treating that normal pre-play state as a
-      // failed queue. The assigned queue identity also keeps a stale entry
-      // left behind by stop() from proving that this queue loaded.
-      let expectedID = playbackPlan?.current?.id ?? soundtrack.startSongID
-      let expectedItemTitle = playbackPlan?.current?.title
-        ?? soundtrack.startSongTitle
-        ?? (soundtrack.kind == .song ? soundtrack.title : nil)
-      let materialized = await waitForQueueMaterialization(
-        player,
-        assignedQueue: queue,
-        queueAssignment: queueAssignment,
-        generation: generation,
-        expectedID: expectedID,
-        expectedTitle: expectedItemTitle
-      )
-      logQueue("after play/materialize", player, expectedTitle: expectedItemTitle)
-      guard isCurrent(generation) else { return }
-      if !materialized {
-        throw PlaybackQueueError.startItemNotMaterialized
-      }
-      queueIsValidated = true
-      syncPlaybackPlan(with: player.queue.currentEntry)
-      if soundtrack.kind == .song, let song = loadedSong {
-        extendSongQueue(song, on: player, generation: generation)
-      }
-    } catch {
-      guard isCurrent(generation) else { return }
-      SoundtrackDebugLog.notice("play threw \(Self.describe(error))")
-      if soundtrack.kind == .album || soundtrack.kind == .playlist {
-        let recovered = await recoverContainer(
-          soundtrack,
-          on: player,
-          generation: generation,
-          expectedTitle: expectedTitle,
-          failure: error
-        )
-        guard isCurrent(generation) else { return }
-        if recovered { return }
-      }
-      guard isCurrent(generation) else { return }
-      SoundtrackDebugLog.error("PLAY FAILED: \(Self.describe(error))")
-      didFailLastPlay = true
-      onPlayerStateChange?()
-    }
-  }
-
-  /// Recover a failed container without changing the app-level binding. The
-  /// first fallback keeps the ordered plan and inserts a tail behind the
-  /// selected song; the plan remains available even if insertion itself is
-  /// temporarily rejected by MusicKit.
-  private func recoverContainer(
-    _ soundtrack: RoomSoundtrack,
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    expectedTitle: String,
-    failure: Error
-  ) async -> Bool {
-    SoundtrackDebugLog.notice(
-      "container fallback kind=\(soundtrack.kind.rawValue) reason=\(Self.describe(failure))"
-    )
-    guard isCurrent(generation) else { return true }
-
-    // A queue initializer can fail before the plan is built. Re-fetch the
-    // container's tracks/entries in that case, so a successful song fallback
-    // still has a logical tail to offer.
-    if playbackPlan == nil {
-      await loadPlaybackPlan(for: soundtrack, generation: generation)
-    }
-    guard isCurrent(generation) else { return true }
-    guard await enqueuePlanStart(soundtrack, on: player, generation: generation) else {
-      SoundtrackDebugLog.notice("container fallback has no playable plan")
-      return false
-    }
-    do {
-      let expectedID = playbackPlan?.current?.id ?? soundtrack.startSongID
-      let expectedItemTitle = playbackPlan?.current?.title ?? soundtrack.startSongTitle
-        ?? soundtrack.title
-      try await startPlayer(player, generation: generation, expectedTitle: expectedTitle)
-      guard isCurrent(generation) else { return true }
-      let assignedQueue = activeQueue
-      let queueAssignment = queueAssignmentGeneration
-      let materialized = await waitForQueueMaterialization(
-        player,
-        assignedQueue: assignedQueue,
-        queueAssignment: queueAssignment,
-        generation: generation,
-        expectedID: expectedID,
-        expectedTitle: expectedItemTitle
-      )
-      guard materialized else { throw PlaybackQueueError.startItemNotMaterialized }
-      queueIsValidated = true
-      syncPlaybackPlan(with: player.queue.currentEntry)
-      appendPlaybackPlanTail(on: player, generation: generation)
-      logQueue("after plan fallback", player, expectedTitle: expectedItemTitle)
-      return player.state.playbackStatus == .playing && player.state.playbackRate > 0
-    } catch {
-      SoundtrackDebugLog.notice("container plan fallback play threw \(Self.describe(error))")
-      return false
+      failPlay(Self.describe(error), generation: generation)
     }
   }
 
   public func pause() {
-    let player = ApplicationMusicPlayer.shared
-    player.pause()
+    // Invalidating the generation drops any in-flight load/play work while
+    // leaving the assigned queue intact for a true in-place resume.
+    playGeneration &+= 1
+    ApplicationMusicPlayer.shared.pause()
+    didFailLastPlay = false
     SoundtrackDebugLog.notice(
-      "musickit pause status=\(String(describing: player.state.playbackStatus))"
+      "musickit pause status=\(ApplicationMusicPlayer.shared.state.playbackStatus)"
     )
+    onPlayerStateChange?()
   }
 
-  /// Resumes the loaded queue where it stopped. Reloading through `play` would
-  /// stop the player and rebuild the queue, which restarts the track at 0:00.
   public func resume() {
     ensureWatchingPlayer()
-    didFailLastPlay = false
     let generation = playGeneration
-    let queueAssignment = queueAssignmentGeneration
+    let assignment = queueAssignmentGeneration
     Task { @MainActor [weak self] in
       guard let self else { return }
-      guard self.isCurrent(generation), self.isCurrentQueue(
-        ApplicationMusicPlayer.shared,
-        assignment: queueAssignment
-      ) else { return }
+      guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+        return
+      }
       do {
-        try await Self.playShared()
-        guard self.isCurrent(generation), self.isCurrentQueue(
-          ApplicationMusicPlayer.shared,
-          assignment: queueAssignment
-        ) else { return }
+        // A resume is deliberately a bare player play: replacing the queue
+        // here would reset the playhead and turn a pause into a replay.
+        try await ApplicationMusicPlayer.shared.play()
+        guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+          return
+        }
+        self.didFailLastPlay = false
         SoundtrackDebugLog.notice(
-          "musickit resume ok status=\(String(describing: ApplicationMusicPlayer.shared.state.playbackStatus)) time=\(ApplicationMusicPlayer.shared.playbackTime)"
+          "musickit resume ok status=\(ApplicationMusicPlayer.shared.state.playbackStatus) time=\(ApplicationMusicPlayer.shared.playbackTime)"
         )
       } catch {
         guard self.isCurrent(generation) else { return }
-        SoundtrackDebugLog.error("RESUME FAILED \(Self.describe(error))")
         self.didFailLastPlay = true
+        self.activeQueueMode = .failed
+        SoundtrackDebugLog.error("RESUME FAILED \(Self.describe(error))")
       }
       self.onPlayerStateChange?()
     }
   }
 
   public func skipToNext() {
+    let generation = playGeneration
+    let assignment = queueAssignmentGeneration
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let generation = self.playGeneration
-      let player = ApplicationMusicPlayer.shared
-      let queueAssignment = self.queueAssignmentGeneration
-      self.logQueue("before skip next", player, expectedTitle: nil)
-      var moved = false
-      if self.hasMaterializedNext(on: player, assignment: queueAssignment) {
-        let before = Self.entryToken(player.queue.currentEntry)
-        do {
-          guard self.isCurrent(generation), self.isCurrentQueue(player, assignment: queueAssignment) else {
-            return
-          }
-          try await Self.skipToNextShared()
-          guard self.isCurrent(generation), self.isCurrentQueue(player, assignment: queueAssignment) else {
-            return
-          }
-          moved = await self.waitForEntryChange(
-            on: player,
-            from: before,
-            expectedID: nil,
-            expectedTitle: nil,
-            generation: generation,
-            assignedQueue: self.activeQueue,
-            queueAssignment: queueAssignment
-          )
-        } catch {
-          SoundtrackDebugLog.notice("musickit skip next failed \(Self.describe(error))")
-        }
+      guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+        return
       }
-      if !moved {
-        moved = await self.advanceUsingPlaybackPlan(
-          on: player,
-          generation: generation
-        )
+      do {
+        SoundtrackDebugLog.notice("queue before skip next entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
+        try await ApplicationMusicPlayer.shared.skipToNextEntry()
+        guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+          return
+        }
+        SoundtrackDebugLog.notice("queue after skip next entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
+      } catch {
+        SoundtrackDebugLog.notice("musickit skip next failed \(Self.describe(error))")
       }
       guard self.isCurrent(generation) else { return }
-      self.syncPlaybackPlan(with: player.queue.currentEntry)
-      self.logQueue("after skip next", player, expectedTitle: nil)
       self.onPlayerStateChange?()
     }
   }
 
   public func skipToPrevious() {
+    let generation = playGeneration
+    let assignment = queueAssignmentGeneration
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let generation = self.playGeneration
-      let queueAssignment = self.queueAssignmentGeneration
-      self.logQueue("before skip previous", ApplicationMusicPlayer.shared, expectedTitle: nil)
+      guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+        return
+      }
       do {
-        guard self.isCurrent(generation), self.isCurrentQueue(
-          ApplicationMusicPlayer.shared,
-          assignment: queueAssignment
-        ) else { return }
-        try await Self.skipToPreviousShared()
-        guard self.isCurrent(generation) else { return }
-        self.logQueue("after skip previous", ApplicationMusicPlayer.shared, expectedTitle: nil)
+        SoundtrackDebugLog.notice("queue before skip previous entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
+        try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
+        guard self.isCurrentStart(generation: generation, assignment: assignment) else {
+          return
+        }
+        SoundtrackDebugLog.notice("queue after skip previous entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
       } catch {
         SoundtrackDebugLog.notice("musickit skip previous failed \(Self.describe(error))")
       }
@@ -440,48 +543,466 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     onPlayerStateChange?()
   }
 
+  public var isActuallyPlaying: Bool {
+    let state = ApplicationMusicPlayer.shared.state
+    return state.playbackStatus == .playing && state.playbackRate > 0
+  }
+
   public var progress: SoundtrackPlaybackProgress {
     let player = ApplicationMusicPlayer.shared
-    let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+    let queue = player.queue
+    let queueIdentityMatches = activeQueueIdentity == ObjectIdentifier(queue)
+    let entries = Array(queue.entries)
+    let current = queueIdentityMatches ? queue.currentEntry : nil
+    let currentIndex = current.flatMap { current in
+      entries.firstIndex(where: { $0.id == current.id })
+    }
+    let state = player.state
+    let playbackIsActive = state.playbackStatus == .playing || state.playbackStatus == .paused
+    let canSkipPrevious = MusicKitPlaybackValidation.canSkipPrevious(
+      activeMode: activeQueueMode,
+      queueIdentityMatches: queueIdentityMatches,
+      queueIsValidated: queueIsValidated,
+      currentIndex: currentIndex,
+      entryCount: entries.count,
+      playbackIsActive: playbackIsActive
+    )
+    let canSkipNext = MusicKitPlaybackValidation.canSkipNext(
+      activeMode: activeQueueMode,
+      queueIdentityMatches: queueIdentityMatches,
+      queueIsValidated: queueIsValidated,
+      currentIndex: currentIndex,
+      entryCount: entries.count,
+      playbackIsActive: playbackIsActive
+    )
+    let nowPlaying = MPNowPlayingInfoCenter.default().nowPlayingInfo
     let elapsed =
-      (info?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? NSNumber)?.doubleValue
+      (nowPlaying?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? NSNumber)?.doubleValue
       ?? player.playbackTime
     let duration =
-      (info?[MPMediaItemPropertyPlaybackDuration] as? NSNumber)?.doubleValue
+      (nowPlaying?[MPMediaItemPropertyPlaybackDuration] as? NSNumber)?.doubleValue
       ?? loadedDuration
-    let queueIsActive = activeQueue == nil || player.queue === activeQueue
-    let currentEntry = queueIsActive ? player.queue.currentEntry : nil
-    let entries = queueIsActive ? Array(player.queue.entries) : []
-    if queueIsActive, queueIsValidated {
-      syncPlaybackPlan(with: currentEntry)
-    }
-    let title =
-      currentEntry?.title
-      ?? playbackPlan?.current?.title
-      ?? info?[MPMediaItemPropertyTitle] as? String
-    let artist =
-      currentEntry?.subtitle
-      ?? (info?[MPMediaItemPropertyArtist] as? String)
-    var index: Int?
-    if let current = currentEntry {
-      index = entries.firstIndex { $0.id == current.id }
-    }
-    let queueHasNext = index.map { $0 + 1 < entries.count } ?? (entries.count > 1)
+    let title = current?.title ?? nowPlaying?[MPMediaItemPropertyTitle] as? String
+    let artist = current?.subtitle ?? nowPlaying?[MPMediaItemPropertyArtist] as? String
+    let artworkURL = current?.artwork?.url(width: 240, height: 240)
+
     return SoundtrackPlaybackProgress(
       elapsed: max(0, elapsed),
       duration: max(0, duration),
       trackTitle: title,
       trackArtist: artist,
-      trackArtworkURL: Self.artworkURL(of: currentEntry),
-      canSkipPrevious: true,
-      canSkipNext: playbackPlan?.canSkipNext(materializedNext: queueHasNext)
-        ?? queueHasNext
+      trackArtworkURL: artworkURL,
+      canSkipPrevious: canSkipPrevious,
+      canSkipNext: canSkipNext
     )
   }
 
-  public var isActuallyPlaying: Bool {
-    ApplicationMusicPlayer.shared.state.playbackStatus == .playing
-      && ApplicationMusicPlayer.shared.state.playbackRate > 0
+  // MARK: - Native queue loading
+
+  private enum ContainerSelection {
+    case album(container: Album, track: Track, song: Song)
+    case playlist(
+      container: Playlist,
+      nativeEntry: Playlist.Entry?,
+      nativeTarget: PlaylistNativeStartTarget?,
+      song: Song?
+    )
+
+    var song: Song? {
+      switch self {
+      case .album(_, _, let song): song
+      case .playlist(_, _, _, let song): song
+      }
+    }
+
+    var hasNativeStart: Bool {
+      switch self {
+      case .album:
+        return true
+      case .playlist(_, let nativeEntry, let nativeTarget, _):
+        return nativeEntry != nil && nativeTarget != nil
+      }
+    }
+  }
+
+  private func playContainer(
+    _ soundtrack: RoomSoundtrack,
+    generation: Int
+  ) async throws {
+    let selection = try await loadContainerSelection(
+      for: soundtrack,
+      generation: generation
+    )
+    var policy = ContainerPlaybackPolicy()
+
+    if selection.hasNativeStart {
+      while policy.beginNativeAttempt() {
+        do {
+          guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+          switch selection {
+          case .album(let container, let track, let song):
+            try await playNativeItem(
+              ApplicationMusicPlayer.Queue(album: container, startingAt: track),
+              mode: .container,
+              generation: generation,
+              expectedID: song.id.rawValue,
+              expectedTitle: song.title,
+              duration: song.duration ?? 0
+            )
+          case .playlist(
+            let container,
+            let nativeEntry,
+            let nativeTarget,
+            _
+          ):
+            guard let nativeEntry, let nativeTarget else {
+              throw PlaybackQueueError.stale
+            }
+            try await playNativeItem(
+              ApplicationMusicPlayer.Queue(playlist: container, startingAt: nativeEntry),
+              mode: .container,
+              generation: generation,
+              expectedID: nativeTarget.expectedID,
+              expectedTitle: nativeTarget.expectedTitle,
+              duration: nativeEntry.duration ?? 0
+            )
+          }
+          SoundtrackDebugLog.notice(
+            "native container play ok attempt=\(policy.nativeAttempts) kind=\(soundtrack.kind.rawValue)"
+          )
+          return
+        } catch {
+          if Self.isStale(error) || !isCurrent(generation) {
+            throw PlaybackQueueError.stale
+          }
+          SoundtrackDebugLog.notice(
+            "native container attempt \(policy.nativeAttempts) failed \(Self.describe(error))"
+          )
+        }
+      }
+    }
+
+    guard let fallback = selection.song else {
+      throw PlaybackQueueError.noPlayableSong
+    }
+    if selection.hasNativeStart {
+      guard policy.shouldUseSingleSongFallback else {
+        throw PlaybackQueueError.noPlayableSong
+      }
+    }
+    SoundtrackDebugLog.notice(
+      "container fallback selected song id=\(fallback.id.rawValue) title=\(fallback.title) afterNativeAttempts=\(policy.nativeAttempts)"
+    )
+    try await playSingle(
+      fallback,
+      mode: .fallback,
+      generation: generation,
+      expectedID: fallback.id.rawValue,
+      expectedTitle: fallback.title
+    )
+  }
+
+  private func loadContainerSelection(
+    for soundtrack: RoomSoundtrack,
+    generation: Int
+  ) async throws -> ContainerSelection {
+    switch soundtrack.kind {
+    case .album:
+      let album = try await loadAlbum(id: soundtrack.id)
+      let detailed = try await album.with([.tracks])
+      guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+      let playable = Array(detailed.tracks ?? []).compactMap { track -> (Track, Song)? in
+        guard let song = Self.playableSong(from: track) else { return nil }
+        return (track, song)
+      }
+      guard !playable.isEmpty else { throw PlaybackQueueError.noPlayableSong }
+      let index = MusicKitPlayableLookup.startIndex(
+        ids: playable.map { $0.1.id.rawValue },
+        titles: playable.map { $0.1.title },
+        startID: soundtrack.startSongID,
+        startTitle: soundtrack.startSongTitle
+      )
+      let selected = playable[index]
+      SoundtrackDebugLog.notice(
+        "album native selection tracks=\(playable.count) startIndex=\(index) title=\(selected.1.title) id=\(selected.1.id.rawValue)"
+      )
+      return .album(container: detailed, track: selected.0, song: selected.1)
+    case .playlist:
+      let playlist = try await loadPlaylist(id: soundtrack.id)
+      let detailed = try await playlist.with([.entries, .tracks])
+      guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+      let entries = Array(detailed.entries ?? [])
+      let tracks = Array(detailed.tracks ?? [])
+      let selection = PlaylistPlaybackPolicy.select(
+        entries: entries.map { entry in
+          PlaylistEntryPlaybackCandidate(
+            id: entry.id.rawValue,
+            itemID: entry.item?.id.rawValue,
+            title: entry.title,
+            itemTitle: entry.item?.title,
+            entryPlayable: entry.playParameters != nil,
+            independentlyPlayableSong: Self.playableSong(from: entry) != nil
+          )
+        },
+        tracks: tracks.map { track in
+          PlaylistTrackPlaybackCandidate(
+            id: track.id.rawValue,
+            title: track.title,
+            independentlyPlayable: Self.playableSong(from: track) != nil
+          )
+        },
+        startID: soundtrack.startSongID,
+        startTitle: soundtrack.startSongTitle
+      )
+      let fallbackSong: Song?
+      switch selection.fallback {
+      case .entrySong(let index):
+        fallbackSong = entries.indices.contains(index)
+          ? Self.playableSong(from: entries[index])
+          : nil
+      case .track(let index):
+        fallbackSong = tracks.indices.contains(index)
+          ? Self.playableSong(from: tracks[index])
+          : nil
+      case nil:
+        fallbackSong = nil
+      }
+
+      var nativeEntry: Playlist.Entry?
+      var nativeTarget: PlaylistNativeStartTarget?
+      if let index = selection.nativeEntryIndex,
+        entries.indices.contains(index),
+        let target = selection.nativeTarget
+      {
+        nativeEntry = entries[index]
+        nativeTarget = target
+      }
+      SoundtrackDebugLog.notice(
+        "playlist selection entries=\(entries.count) tracks=\(tracks.count) nativeEntry=\(nativeEntry?.id.rawValue ?? "nil") nativeTarget=\(nativeTarget?.expectedID ?? "nil") fallbackSong=\(fallbackSong?.id.rawValue ?? "nil")"
+      )
+      return .playlist(
+        container: detailed,
+        nativeEntry: nativeEntry,
+        nativeTarget: nativeTarget,
+        song: fallbackSong
+      )
+    default:
+      throw PlaybackQueueError.noPlayableSong
+    }
+  }
+
+  private func playSingle(
+    _ song: Song,
+    mode: ActiveQueueMode,
+    generation: Int,
+    expectedID: String?,
+    expectedTitle: String?
+  ) async throws {
+    try await playNativeItem(
+      ApplicationMusicPlayer.Queue(for: [song], startingAt: song),
+      mode: mode,
+      generation: generation,
+      expectedID: expectedID,
+      expectedTitle: expectedTitle,
+      duration: song.duration ?? 0
+    )
+  }
+
+  private func playNativeItem(
+    _ queue: ApplicationMusicPlayer.Queue,
+    mode: ActiveQueueMode,
+    generation: Int,
+    expectedID: String?,
+    expectedTitle: String?,
+    duration: TimeInterval
+  ) async throws {
+    let player = ApplicationMusicPlayer.shared
+    player.stop()
+    await waitForIdleQueue(generation: generation)
+    guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+    let assignment = assign(queue, mode: mode, duration: duration)
+    try await startPlayer(
+      generation: generation,
+      assignment: assignment,
+      expectedTitle: expectedTitle ?? ""
+    )
+    guard isCurrentStart(generation: generation, assignment: assignment) else {
+      throw PlaybackQueueError.stale
+    }
+    let materialized = await waitForQueueMaterialization(
+      assignment: assignment,
+      generation: generation,
+      expectedID: expectedID,
+      expectedTitle: expectedTitle
+    )
+    guard materialized else { throw PlaybackQueueError.notMaterialized }
+    guard isCurrentStart(generation: generation, assignment: assignment) else {
+      throw PlaybackQueueError.stale
+    }
+    queueIsValidated = true
+    activeQueueMode = mode
+    loadedDuration = duration
+    SoundtrackDebugLog.notice(
+      "PLAY OK mode=\(mode) expected=\(expectedTitle ?? "nil") duration=\(duration)"
+    )
+    logQueue("after play/materialize", expectedTitle: expectedTitle)
+  }
+
+  @discardableResult
+  private func assign(
+    _ queue: ApplicationMusicPlayer.Queue,
+    mode: ActiveQueueMode,
+    duration: TimeInterval
+  ) -> Int {
+    queueAssignmentGeneration &+= 1
+    ApplicationMusicPlayer.shared.queue = queue
+    activeQueueIdentity = ObjectIdentifier(ApplicationMusicPlayer.shared.queue)
+    activeQueueMode = mode
+    queueIsValidated = false
+    loadedDuration = duration
+    return queueAssignmentGeneration
+  }
+
+  private func startPlayer(
+    generation: Int,
+    assignment: Int,
+    expectedTitle: String
+  ) async throws {
+    try requireCurrentStart(generation: generation, assignment: assignment)
+    do {
+      try await ApplicationMusicPlayer.shared.prepareToPlay()
+    } catch {
+      // prepareToPlay is useful when available, but play remains the source
+      // of truth for whether MusicKit accepted the queue.
+      SoundtrackDebugLog.notice("prepareToPlay \(Self.describe(error))")
+    }
+    try requireCurrentStart(generation: generation, assignment: assignment)
+    do {
+      try await ApplicationMusicPlayer.shared.play()
+    } catch {
+      guard isCurrentStart(generation: generation, assignment: assignment) else {
+        throw PlaybackQueueError.stale
+      }
+      throw error
+    }
+    try requireCurrentStart(generation: generation, assignment: assignment)
+
+    let state = ApplicationMusicPlayer.shared.state
+    if state.playbackStatus == .paused || state.playbackRate == 0 {
+      SoundtrackDebugLog.notice(
+        "musickit play returned \(state.playbackStatus) rate=\(state.playbackRate); setting rate=1 and retrying play()"
+      )
+      try requireCurrentStart(generation: generation, assignment: assignment)
+      state.playbackRate = 1
+      try requireCurrentStart(generation: generation, assignment: assignment)
+      do {
+        try await ApplicationMusicPlayer.shared.play()
+      } catch {
+        guard isCurrentStart(generation: generation, assignment: assignment) else {
+          throw PlaybackQueueError.stale
+        }
+        throw error
+      }
+    }
+    try requireCurrentStart(generation: generation, assignment: assignment)
+    try await Task.sleep(for: .milliseconds(250))
+    try requireCurrentStart(generation: generation, assignment: assignment)
+    let finalState = ApplicationMusicPlayer.shared.state
+    guard finalState.playbackStatus == .playing, finalState.playbackRate > 0 else {
+      didFailLastPlay = true
+      SoundtrackDebugLog.error(
+        "PLAY FAILED status=\(finalState.playbackStatus) expected=\(expectedTitle) rate=\(finalState.playbackRate)"
+      )
+      throw PlaybackQueueError.notPlaying
+    }
+    didFailLastPlay = false
+  }
+
+  private func waitForQueueMaterialization(
+    assignment: Int,
+    generation: Int,
+    expectedID: String?,
+    expectedTitle: String?
+  ) async -> Bool {
+    for step in 0..<40 {
+      guard isCurrentStart(generation: generation, assignment: assignment) else {
+        return false
+      }
+      let queue = ApplicationMusicPlayer.shared.queue
+      guard activeQueueIdentity == ObjectIdentifier(queue) else {
+        SoundtrackDebugLog.notice("queue materialization replaced assigned queue")
+        return false
+      }
+      if let current = queue.currentEntry,
+        MusicKitPlaybackValidation.currentEntryMatchesExpected(
+          currentID: current.item?.id.rawValue,
+          currentTitle: current.title,
+          expectedID: expectedID,
+          expectedTitle: expectedTitle
+        )
+      {
+        return true
+      }
+      if step == 10 || step == 25 {
+        logQueue("waiting materialization step=\(step)", expectedTitle: expectedTitle)
+      }
+      do {
+        try await Task.sleep(for: .milliseconds(50))
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
+  private func waitForIdleQueue(generation: Int) async {
+    for _ in 0..<20 {
+      guard isCurrent(generation) else { return }
+      let queue = ApplicationMusicPlayer.shared.queue
+      if queue.currentEntry == nil, queue.entries.isEmpty { return }
+      do {
+        try await Task.sleep(for: .milliseconds(50))
+      } catch {
+        return
+      }
+    }
+    logQueue("still occupied after stop", expectedTitle: nil)
+  }
+
+  // MARK: - Player observation and fencing
+
+  private func ensureWatchingPlayer() {
+    guard !isWatchingPlayer else { return }
+    isWatchingPlayer = true
+    playerObserverTask = Task { @MainActor [weak self] in
+      var lastStatus = ApplicationMusicPlayer.shared.state.playbackStatus
+      var lastRate = ApplicationMusicPlayer.shared.state.playbackRate
+      var lastEntryID = ApplicationMusicPlayer.shared.queue.currentEntry?.id
+      var lastTime = ApplicationMusicPlayer.shared.playbackTime
+      while !Task.isCancelled {
+        do {
+          try await Task.sleep(for: .milliseconds(250))
+        } catch {
+          return
+        }
+        guard !Task.isCancelled else { return }
+        guard let self else { return }
+        let player = ApplicationMusicPlayer.shared
+        let status = player.state.playbackStatus
+        let rate = player.state.playbackRate
+        let entryID = player.queue.currentEntry?.id
+        let time = player.playbackTime
+        if status != lastStatus || abs(rate - lastRate) > 0.01
+          || entryID != lastEntryID || abs(time - lastTime) >= 0.2
+        {
+          lastStatus = status
+          lastRate = rate
+          lastEntryID = entryID
+          lastTime = time
+          self.onPlayerStateChange?()
+        }
+      }
+    }
   }
 
   private func isCurrent(_ generation: Int) -> Bool {
@@ -491,958 +1012,52 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     ) && !Task.isCancelled
   }
 
-  /// Queue objects are reference types, so the assignment counter closes the
-  /// gap between two awaits even if a future MusicKit implementation returns a
-  /// fresh queue wrapper for the same underlying player queue.
-  private func isCurrentQueue(
-    _ player: ApplicationMusicPlayer,
-    assignment: Int
-  ) -> Bool {
-    guard MusicKitPlaybackValidation.queueAssignmentMatches(
-      expected: assignment,
-      current: queueAssignmentGeneration
-    ), let activeQueue else {
-      return false
-    }
-    return player.queue === activeQueue
-  }
-
-  private func ensureWatchingPlayer() {
-    guard !isWatchingPlayer else { return }
-    isWatchingPlayer = true
-    Task { @MainActor [weak self] in
-      let player = ApplicationMusicPlayer.shared
-      var lastStatus = player.state.playbackStatus
-      var lastRate = player.state.playbackRate
-      var lastTime = player.playbackTime
-      var lastTitle = player.queue.currentEntry?.title
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(250))
-        guard let self else { return }
-        let status = player.state.playbackStatus
-        let rate = player.state.playbackRate
-        let time = player.playbackTime
-        let title = player.queue.currentEntry?.title
-        if status != lastStatus || abs(rate - lastRate) > 0.01
-          || title != lastTitle || abs(time - lastTime) >= 0.2
-        {
-          lastStatus = status
-          lastRate = rate
-          lastTime = time
-          lastTitle = title
-          self.onPlayerStateChange?()
-        }
-      }
-    }
-  }
-
-  private func enqueue(
-    _ soundtrack: RoomSoundtrack,
-    on player: ApplicationMusicPlayer,
-    generation: Int
-  ) async throws -> ApplicationMusicPlayer.Queue {
-    switch soundtrack.kind {
-    case .song:
-      let song = try await loadSong(id: soundtrack.id)
-      guard isCurrent(generation) else { throw CancellationError() }
-      loadedDuration = song.duration ?? 0
-      loadedSong = song
-      SoundtrackDebugLog.notice(
-        "musickit loaded song id=\(song.id.rawValue) title=\(song.title) playParams=\(song.playParameters != nil)"
-      )
-      let queue = ApplicationMusicPlayer.Queue(for: [song])
-      assign(queue, to: player)
-      return queue
-    case .album:
-      let album = try await loadAlbum(id: soundtrack.id)
-      guard isCurrent(generation) else { throw CancellationError() }
-      loadedDuration = 0
-      SoundtrackDebugLog.notice(
-        "musickit loaded album id=\(album.id.rawValue) title=\(album.title) playParams=\(album.playParameters != nil) start=\(soundtrack.startSongID ?? "nil")"
-      )
-      let queue = try await queue(
-        for: album,
-        startingAt: soundtrack.startSongID,
-        startTitle: soundtrack.startSongTitle,
-        generation: generation
-      )
-      assign(queue, to: player)
-      return queue
-    case .playlist:
-      let playlist = try await loadPlaylist(id: soundtrack.id)
-      guard isCurrent(generation) else { throw CancellationError() }
-      SoundtrackDebugLog.notice(
-        "musickit loaded playlist id=\(playlist.id.rawValue) title=\(playlist.name) kind=\(String(describing: playlist.kind)) playParams=\(playlist.playParameters != nil) start=\(soundtrack.startSongID ?? "nil") startTitle=\(soundtrack.startSongTitle ?? "nil")"
-      )
-      let queue = try await queue(
-        for: playlist,
-        startingAt: soundtrack.startSongID,
-        startTitle: soundtrack.startSongTitle,
-        generation: generation
-      )
-      assign(queue, to: player)
-      return queue
-    case .station:
-      let station = try await loadStation(id: soundtrack.id)
-      guard isCurrent(generation) else { throw CancellationError() }
-      loadedDuration = station.duration ?? 0
-      SoundtrackDebugLog.notice(
-        "musickit loaded station id=\(station.id.rawValue) name=\(station.name) live=\(station.isLive) playParams=\(station.playParameters != nil)"
-      )
-      let queue = ApplicationMusicPlayer.Queue(for: [station])
-      assign(queue, to: player)
-      return queue
-    }
-  }
-
-  @discardableResult
-  private func assign(
-    _ queue: ApplicationMusicPlayer.Queue,
-    to player: ApplicationMusicPlayer
-  ) -> Int {
-    queueAssignmentGeneration &+= 1
-    player.queue = queue
-    activeQueue = queue
-    queueIsValidated = false
-    return queueAssignmentGeneration
-  }
-
-  /// What the picker had below the row that was played, so Next means "the next
-  /// row in the list" rather than "the next track on some album".
-  public func setUpNext(_ songIDs: [String]) {
-    upNextIDs = songIDs
-    SoundtrackDebugLog.notice("up next count=\(songIDs.count)")
-  }
-
-  /// A picked song still needs somewhere to skip to, but it should start playing
-  /// now — so the rest arrives behind it once the player is already running.
-  private func extendSongQueue(
-    _ song: Song,
-    on player: ApplicationMusicPlayer,
-    generation: Int
-  ) {
-    let queueAssignment = queueAssignmentGeneration
-    if let start = upNextIDs.firstIndex(of: song.id.rawValue) {
-      let rest = Array(upNextIDs[(start + 1)...].prefix(24))
-      guard !rest.isEmpty else { return }
-      Task {
-        await self.appendLoading(
-          rest,
-          on: player,
-          generation: generation,
-          queueAssignment: queueAssignment
-        )
-      }
-    } else {
-      Task {
-        await self.appendAlbumTail(
-          after: song,
-          on: player,
-          generation: generation,
-          queueAssignment: queueAssignment
-        )
-      }
-    }
-  }
-
-  private func appendLoading(
-    _ ids: [String],
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    queueAssignment: Int
-  ) async {
-    var batch: [Song] = []
-    for id in ids {
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else { return }
-      guard let next = try? await loadSong(id: id) else { continue }
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else { return }
-      guard next.playParameters != nil else { continue }
-      batch.append(next)
-      guard batch.count == 4 else { continue }
-      await append(
-        batch,
-        on: player,
-        generation: generation,
-        queueAssignment: queueAssignment
-      )
-      batch = []
-    }
-    guard !batch.isEmpty else { return }
-    await append(
-      batch,
-      on: player,
-      generation: generation,
-      queueAssignment: queueAssignment
+  private func isCurrentStart(generation: Int, assignment: Int) -> Bool {
+    let queue = ApplicationMusicPlayer.shared.queue
+    return MusicKitPlaybackValidation.startIsValid(
+      expectedGeneration: generation,
+      currentGeneration: playGeneration,
+      taskIsCancelled: Task.isCancelled,
+      expectedQueueAssignment: assignment,
+      currentQueueAssignment: queueAssignmentGeneration,
+      queueIdentityMatches: activeQueueIdentity == ObjectIdentifier(queue)
     )
   }
 
-  private func appendAlbumTail(
-    after song: Song,
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    queueAssignment: Int
-  ) async {
-    do {
-      guard let album = try await song.with([.albums]).albums?.first else { return }
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return
-      }
-      let songs = Self.songs(from: try await album.with([.tracks]).tracks)
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return
-      }
-      guard let index = songs.firstIndex(where: { $0.id.rawValue == song.id.rawValue }) else {
-        return
-      }
-      let tail = Array(songs.dropFirst(index + 1).prefix(24))
-      guard !tail.isEmpty else { return }
-      SoundtrackDebugLog.notice("song album tail album=\(album.title) tracks=\(tail.count)")
-      await append(
-        tail,
-        on: player,
-        generation: generation,
-        queueAssignment: queueAssignment
-      )
-    } catch {
-      SoundtrackDebugLog.notice("song album tail failed \(Self.describe(error))")
-    }
-  }
-
-  private func append(
-    _ songs: [Song],
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    queueAssignment: Int
-  ) async {
-    guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-      return
-    }
-    do {
-      try await Self.insertShared(songs)
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return
-      }
+  private func requireCurrentStart(generation: Int, assignment: Int) throws {
+    guard isCurrentStart(generation: generation, assignment: assignment) else {
       SoundtrackDebugLog.notice(
-        "queue extended by=\(songs.count) entries=\(player.queue.entries.count)"
+        "musickit stale start gen=\(generation) assignment=\(assignment)"
       )
-      onPlayerStateChange?()
-    } catch {
-      SoundtrackDebugLog.notice("queue extend failed \(Self.describe(error))")
+      throw PlaybackQueueError.stale
     }
   }
 
-  private func queue(
-    for album: Album,
-    startingAt startID: String?,
-    startTitle: String?,
-    generation: Int
-  ) async throws -> ApplicationMusicPlayer.Queue {
-    let detailed = try await album.with([.tracks])
-    guard isCurrent(generation) else { throw CancellationError() }
-    let tracks = Array(detailed.tracks ?? [])
-    let playable = tracks.compactMap(Self.playableSong(from:))
-    let items = playable.map {
-      MusicKitPlaybackPlan.Item(id: $0.id.rawValue, title: $0.title)
-    }
-    guard !items.isEmpty else {
-      playbackPlan = nil
-      SoundtrackDebugLog.notice(
-        "album has no playable tracks id=\(album.id.rawValue) tracks=\(tracks.count)"
-      )
-      return ApplicationMusicPlayer.Queue(for: [album])
-    }
-    let plan = MusicKitPlaybackPlan(
-      items: items,
-      startID: startID,
-      startTitle: startTitle
-    )
-    playbackPlan = plan
-    let startTrack = playable[plan.currentIndex]
-    loadedDuration = startTrack.duration ?? 0
-    SoundtrackDebugLog.notice(
-      "album queue tracks=\(tracks.count) playable=\(playable.count) startIndex=\(plan.currentIndex) start=\(startTrack.title) id=\(startTrack.id.rawValue)"
-    )
-    return ApplicationMusicPlayer.Queue(album: detailed, startingAt: .song(startTrack))
-  }
-
-  private func queue(
-    for playlist: Playlist,
-    startingAt startID: String?,
-    startTitle: String?,
-    generation: Int
-  ) async throws -> ApplicationMusicPlayer.Queue {
-    let detailed = try await playlist.with([.entries, .tracks])
-    guard isCurrent(generation) else { throw CancellationError() }
-    let entries = Array(detailed.entries ?? [])
-    let tracks = Array(detailed.tracks ?? [])
-    let songs = tracks.compactMap(Self.playableSong(from:))
-    SoundtrackDebugLog.notice(
-      "playlist entries=\(entries.count) tracks=\(tracks.count) playableTracks=\(songs.count) startID=\(startID ?? "nil") startTitle=\(startTitle ?? "nil")"
-    )
-    for (index, entry) in entries.prefix(5).enumerated() {
-      SoundtrackDebugLog.notice(
-        "playlist entry[\(index)] id=\(entry.id.rawValue) title=\(entry.title) item=\(Self.describeEntryItem(entry)) playParams=\(entry.playParameters != nil)"
-      )
-    }
-    let playableEntries = entries.filter(Self.isPlayableEntry(_:))
-    if let start = Self.matchingEntry(
-      playableEntries,
-      startID: startID,
-      startTitle: startTitle
-    ) {
-      let planItems = Self.playbackPlanItems(entries: playableEntries, songs: songs)
-      let startIndex = playableEntries.firstIndex(where: { $0.id == start.id }) ?? 0
-      playbackPlan = MusicKitPlaybackPlan(
-        items: planItems,
-        startID: planItems.indices.contains(startIndex) ? planItems[startIndex].id : nil,
-        startTitle: start.title
-      )
-      loadedDuration = start.duration ?? 0
-      SoundtrackDebugLog.notice(
-        "playlist queued via entries start=\(start.title) entry=\(start.id.rawValue) item=\(Self.describeEntryItem(start))"
-      )
-      return ApplicationMusicPlayer.Queue(playlist: detailed, startingAt: start)
-    }
-    if !songs.isEmpty {
-      playbackPlan = MusicKitPlaybackPlan(
-        items: songs.map {
-          MusicKitPlaybackPlan.Item(id: $0.id.rawValue, title: $0.title)
-        },
-        startID: startID,
-        startTitle: startTitle
-      )
-    } else {
-      playbackPlan = nil
-    }
-    SoundtrackDebugLog.notice(
-      "playlist falling back to container queue id=\(playlist.id.rawValue) entries=\(entries.count)"
-    )
-    return ApplicationMusicPlayer.Queue(for: [playlist])
-  }
-
-  private func loadPlaybackPlan(
-    for soundtrack: RoomSoundtrack,
-    generation: Int
-  ) async {
-    do {
-      switch soundtrack.kind {
-      case .album:
-        let album = try await loadAlbum(id: soundtrack.id)
-        let detailed = try await album.with([.tracks])
-        let songs = Array(detailed.tracks ?? []).compactMap(Self.playableSong(from:))
-        guard isCurrent(generation), !songs.isEmpty else { return }
-        playbackPlan = MusicKitPlaybackPlan(
-          items: songs.map {
-            MusicKitPlaybackPlan.Item(id: $0.id.rawValue, title: $0.title)
-          },
-          startID: soundtrack.startSongID,
-          startTitle: soundtrack.startSongTitle
-        )
-      case .playlist:
-        let playlist = try await loadPlaylist(id: soundtrack.id)
-        let detailed = try await playlist.with([.entries, .tracks])
-        let entries = Array(detailed.entries ?? []).filter(Self.isPlayableEntry(_:))
-        let tracks = Array(detailed.tracks ?? []).compactMap(Self.playableSong(from:))
-        guard isCurrent(generation) else { return }
-        if let start = Self.matchingEntry(
-          entries,
-          startID: soundtrack.startSongID,
-          startTitle: soundtrack.startSongTitle
-        ) {
-          let items = Self.playbackPlanItems(entries: entries, songs: tracks)
-          let startIndex = entries.firstIndex(where: { $0.id == start.id }) ?? 0
-          playbackPlan = MusicKitPlaybackPlan(
-            items: items,
-            startID: items.indices.contains(startIndex) ? items[startIndex].id : nil,
-            startTitle: start.title
-          )
-        } else if !tracks.isEmpty {
-          playbackPlan = MusicKitPlaybackPlan(
-            items: tracks.map {
-              MusicKitPlaybackPlan.Item(id: $0.id.rawValue, title: $0.title)
-            },
-            startID: soundtrack.startSongID,
-            startTitle: soundtrack.startSongTitle
-          )
-        }
-      default:
-        break
-      }
-    } catch {
-      SoundtrackDebugLog.notice(
-        "container plan load failed kind=\(soundtrack.kind.rawValue) \(Self.describe(error))"
-      )
-    }
-  }
-
-  /// Replaces a failed container with its selected song only long enough to
-  /// start playback. The ordered plan is retained and its tail is inserted in
-  /// batches after the player has started.
-  private func enqueuePlanStart(
-    _ soundtrack: RoomSoundtrack,
-    on player: ApplicationMusicPlayer,
-    generation: Int
-  ) async -> Bool {
-    guard var plan = playbackPlan, let planned = plan.current else { return false }
-    var candidates = [planned.id]
-    if let startID = soundtrack.startSongID, !candidates.contains(startID) {
-      candidates.append(startID)
-    }
-    var song: Song?
-    for id in candidates {
-      guard isCurrent(generation) else { return false }
-      do {
-        let loaded = try await loadSong(id: id)
-        guard isCurrent(generation) else { return false }
-        if loaded.playParameters != nil {
-          song = loaded
-          break
-        }
-      } catch {
-        guard isCurrent(generation) else { return false }
-      }
-    }
-    guard let song, isCurrent(generation) else { return false }
-    loadedSong = song
-    loadedDuration = song.duration ?? 0
-    // The resolved song may carry the catalog ID while the plan came from a
-    // library entry. Aligning by exact title keeps the logical cursor stable.
-    plan.align(id: song.id.rawValue, title: song.title)
-    playbackPlan = plan
-    queueIsValidated = false
-    player.stop()
-    await waitForIdleQueue(player, generation: generation)
-    guard isCurrent(generation) else { return false }
-    let queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
-    assign(queue, to: player)
-    SoundtrackDebugLog.notice(
-      "container queued selected song fallback title=\(song.title) id=\(song.id.rawValue) planCount=\(plan.items.count)"
-    )
-    return true
-  }
-  private func appendPlaybackPlanTail(
-    on player: ApplicationMusicPlayer,
-    generation: Int
-  ) {
-    guard playbackPlan?.hasNext == true else { return }
-    let queueAssignment = queueAssignmentGeneration
-    Task { @MainActor [weak self] in
-      await self?.loadAndAppendPlaybackPlanTail(
-        on: player,
-        generation: generation,
-        queueAssignment: queueAssignment
-      )
-    }
-  }
-
-  private func loadAndAppendPlaybackPlanTail(
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    queueAssignment: Int
-  ) async {
-    guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else { return }
-    guard let plan = playbackPlan else { return }
-    let start = plan.currentIndex + 1
-    guard plan.items.indices.contains(start) else { return }
-    var batch: [Song] = []
-    for item in plan.items.dropFirst(start).prefix(24) {
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return
-      }
-      if Self.queueContains(item, queue: player.queue) { continue }
-      guard let song = try? await loadSong(id: item.id) else { continue }
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return
-      }
-      guard song.playParameters != nil else { continue }
-      batch.append(song)
-      if batch.count == 4 {
-        await append(
-          batch,
-          on: player,
-          generation: generation,
-          queueAssignment: queueAssignment
-        )
-        batch.removeAll(keepingCapacity: true)
-      }
-    }
-    if !batch.isEmpty {
-      await append(
-        batch,
-        on: player,
-        generation: generation,
-        queueAssignment: queueAssignment
-      )
-    }
-  }
-
-  private func waitForIdleQueue(
-    _ player: ApplicationMusicPlayer,
-    generation: Int
-  ) async {
-    for _ in 0..<20 {
-      guard isCurrent(generation) else { return }
-      if player.queue.currentEntry == nil, player.queue.entries.isEmpty { return }
-      try? await Task.sleep(for: .milliseconds(50))
-    }
-    SoundtrackDebugLog.notice(
-      "queue still occupied after stop entry=\(player.queue.currentEntry?.title ?? "nil") entries=\(player.queue.entries.count)"
-    )
-  }
-
-  // Wait for MusicKit to materialize the queue after playback begins. An
-  // empty queue before play is expected for container queues; only this
-  // post-play check can decide whether the assigned queue actually loaded.
-  private func waitForQueueMaterialization(
-    _ player: ApplicationMusicPlayer,
-    assignedQueue: ApplicationMusicPlayer.Queue?,
-    queueAssignment: Int,
-    generation: Int,
-    expectedID: String?,
-    expectedTitle: String?
-  ) async -> Bool {
-    for step in 0..<40 {
-      guard isCurrent(generation) else { return false }
-      guard isCurrentQueue(player, assignment: queueAssignment) else {
-        SoundtrackDebugLog.notice("queue materialization replaced assigned queue")
-        return false
-      }
-      if let assignedQueue, player.queue !== assignedQueue {
-        SoundtrackDebugLog.notice("queue materialization replaced assigned queue object")
-        return false
-      }
-      if Self.currentEntryMatchesExpected(
-        player.queue,
-        expectedID: expectedID,
-        expectedTitle: expectedTitle
-      ) {
-        return true
-      }
-      if step == 10 || step == 25 {
-        logQueue("waiting materialization step=\(step)", player, expectedTitle: expectedTitle)
-      }
-      try? await Task.sleep(for: .milliseconds(50))
-    }
+  private static func isStale(_ error: Error) -> Bool {
+    guard let error = error as? PlaybackQueueError else { return false }
+    if case .stale = error { return true }
     return false
   }
 
-  private func waitForEntryChange(
-    on player: ApplicationMusicPlayer,
-    from token: String?,
-    expectedID: String?,
-    expectedTitle: String?,
-    generation: Int,
-    assignedQueue: ApplicationMusicPlayer.Queue?,
-    queueAssignment: Int
-  ) async -> Bool {
-    for _ in 0..<40 {
-      guard isCurrent(generation) else { return false }
-      guard isCurrentQueue(player, assignment: queueAssignment) else { return false }
-      if let assignedQueue, player.queue !== assignedQueue { return false }
-      if let current = player.queue.currentEntry {
-        if Self.entryMatches(
-          current,
-          expectedID: expectedID,
-          expectedTitle: expectedTitle
-        ) {
-          return true
-        }
-        // A native skip has no expected item, so any changed current entry is
-        // enough there. Logical Next has a concrete target; a different entry
-        // must not advance the plan or hide a failed skip.
-        if expectedID == nil,
-          (expectedTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-          Self.entryToken(current) != token
-        {
-          return true
-        }
-      }
-      try? await Task.sleep(for: .milliseconds(50))
-    }
-    return false
-  }
-
-  private func hasMaterializedNext(
-    on player: ApplicationMusicPlayer,
-    assignment: Int
-  ) -> Bool {
-    guard isCurrentQueue(player, assignment: assignment) else { return false }
-    let entries = Array(player.queue.entries)
-    guard !entries.isEmpty else { return false }
-    guard let current = player.queue.currentEntry else {
-      return entries.count > 1
-    }
-    guard let index = entries.firstIndex(where: { $0.id == current.id }) else {
-      return entries.count > 1
-    }
-    return index + 1 < entries.count
-  }
-
-  private func advanceUsingPlaybackPlan(
-    on player: ApplicationMusicPlayer,
-    generation: Int
-  ) async -> Bool {
-    guard isCurrent(generation), var plan = playbackPlan else { return false }
-    var queueAssignment = queueAssignmentGeneration
-    guard isCurrentQueue(player, assignment: queueAssignment) else { return false }
-    syncPlaybackPlan(with: player.queue.currentEntry)
-    guard let refreshed = playbackPlan else { return false }
-    plan = refreshed
-    while let next = plan.next {
-      let nextIndex = plan.currentIndex + 1
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return false
-      }
-      let song: Song
-      do {
-        song = try await loadSong(id: next.id)
-      } catch {
-        guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-          return false
-        }
-        guard MusicKitPlaybackValidation.isConfirmedUnavailable(error) else {
-          SoundtrackDebugLog.notice(
-            "logical next resolution deferred title=\(next.title) \(Self.describe(error))"
-          )
-          return false
-        }
-        SoundtrackDebugLog.notice("logical next unavailable title=\(next.title) id=\(next.id)")
-        plan.remove(at: nextIndex)
-        playbackPlan = plan
-        continue
-      }
-      guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-        return false
-      }
-      guard song.playParameters != nil else {
-        SoundtrackDebugLog.notice("logical next has no play parameters title=\(next.title) id=\(next.id)")
-        plan.remove(at: nextIndex)
-        playbackPlan = plan
-        continue
-      }
-      let before = Self.entryToken(player.queue.currentEntry)
-      do {
-        if player.queue.currentEntry != nil {
-          try await Self.insertAfterCurrentShared(song)
-          guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-            return false
-          }
-          try await Self.skipToNextShared()
-          guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-            return false
-          }
-        } else {
-          guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-            return false
-          }
-          let queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
-          queueAssignment = assign(queue, to: player)
-          try await startPlayer(player, generation: generation, expectedTitle: song.title)
-          guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-            return false
-          }
-        }
-        let assignedQueue = activeQueue
-        let moved = await waitForEntryChange(
-          on: player,
-          from: before,
-          expectedID: song.id.rawValue,
-          expectedTitle: song.title,
-          generation: generation,
-          assignedQueue: assignedQueue,
-          queueAssignment: queueAssignment
-        )
-        guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-          return false
-        }
-        guard moved else {
-          return await recoverLogicalNext(
-            song,
-            plan: plan,
-            on: player,
-            generation: generation,
-            queueAssignment: queueAssignment
-          )
-        }
-        queueIsValidated = true
-        plan.align(id: song.id.rawValue, title: song.title)
-        playbackPlan = plan
-        loadedSong = song
-        loadedDuration = song.duration ?? 0
-        SoundtrackDebugLog.notice(
-          "logical next advanced title=\(song.title) id=\(song.id.rawValue)"
-        )
-        return true
-      } catch {
-        SoundtrackDebugLog.notice(
-          "logical next failed title=\(next.title) \(Self.describe(error))"
-        )
-        return await recoverLogicalNext(
-          song,
-          plan: plan,
-          on: player,
-          generation: generation,
-          queueAssignment: queueAssignment
-        )
-      }
-    }
-    return false
-  }
-
-  /// An insertion or native skip failure is not proof that the logical item
-  /// is unavailable. Retry the same item through a one-song queue, retaining
-  /// the plan until that item is observed as current.
-  private func recoverLogicalNext(
-    _ song: Song,
-    plan: MusicKitPlaybackPlan,
-    on player: ApplicationMusicPlayer,
-    generation: Int,
-    queueAssignment: Int
-  ) async -> Bool {
-    guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-      return false
-    }
-    queueIsValidated = false
-    player.stop()
-    await waitForIdleQueue(player, generation: generation)
-    guard isCurrent(generation), isCurrentQueue(player, assignment: queueAssignment) else {
-      return false
-    }
-    let queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
-    let fallbackAssignment = assign(queue, to: player)
-    do {
-      try await startPlayer(player, generation: generation, expectedTitle: song.title)
-      guard isCurrent(generation), isCurrentQueue(player, assignment: fallbackAssignment) else {
-        return false
-      }
-      let materialized = await waitForQueueMaterialization(
-        player,
-        assignedQueue: queue,
-        queueAssignment: fallbackAssignment,
-        generation: generation,
-        expectedID: song.id.rawValue,
-        expectedTitle: song.title
-      )
-      guard materialized,
-        isCurrent(generation),
-        isCurrentQueue(player, assignment: fallbackAssignment)
-      else {
-        return false
-      }
-      queueIsValidated = true
-      var advancedPlan = plan
-      advancedPlan.align(id: song.id.rawValue, title: song.title)
-      playbackPlan = advancedPlan
-      loadedSong = song
-      loadedDuration = song.duration ?? 0
-      appendPlaybackPlanTail(on: player, generation: generation)
-      SoundtrackDebugLog.notice(
-        "logical next recovered via song queue title=\(song.title) id=\(song.id.rawValue)"
-      )
-      return true
-    } catch {
-      SoundtrackDebugLog.notice(
-        "logical next song queue recovery failed title=\(song.title) \(Self.describe(error))"
-      )
-      return false
-    }
-  }
-
-  private static func currentEntryMatchesExpected(
-    _ queue: ApplicationMusicPlayer.Queue,
-    expectedID: String?,
-    expectedTitle: String?
-  ) -> Bool {
-    guard let current = queue.currentEntry else { return false }
-    return Self.entryMatches(current, expectedID: expectedID, expectedTitle: expectedTitle)
-  }
-
-  private static func entryMatches(
-    _ entry: ApplicationMusicPlayer.Queue.Entry,
-    expectedID: String?,
-    expectedTitle: String?
-  ) -> Bool {
-    MusicKitPlaybackValidation.currentEntryMatchesExpected(
-      currentID: entryItemID(entry) ?? entry.id,
-      currentTitle: entry.title,
-      expectedID: expectedID,
-      expectedTitle: expectedTitle
-    )
-  }
-
-  private static func entryToken(
-    _ entry: ApplicationMusicPlayer.Queue.Entry?
-  ) -> String? {
-    guard let entry else { return nil }
-    let id = entryItemID(entry) ?? entry.id
-    return "\(id)|\(entry.title)"
-  }
-
-  private func syncPlaybackPlan(
-    with entry: ApplicationMusicPlayer.Queue.Entry?
-  ) {
-    guard queueIsValidated, var plan = playbackPlan, let entry else { return }
-    plan.align(id: Self.entryItemID(entry), title: entry.title)
-    playbackPlan = plan
-  }
-
-  private static func queueContains(
-    _ item: MusicKitPlaybackPlan.Item,
-    queue: ApplicationMusicPlayer.Queue
-  ) -> Bool {
-    queue.entries.contains {
-      Self.entryMatches($0, expectedID: item.id, expectedTitle: item.title)
-    }
-  }
-
-  private func logQueue(
-    _ label: String,
-    _ player: ApplicationMusicPlayer,
-    expectedTitle: String?
-  ) {
-    let entry = player.queue.currentEntry
-    SoundtrackDebugLog.notice(
-      "queue \(label) entry=\(entry?.title ?? "nil") id=\(entry?.id ?? "nil") entries=\(player.queue.entries.count) expected=\(expectedTitle ?? "nil") status=\(String(describing: player.state.playbackStatus)) prepared=\(player.isPreparedToPlay) rate=\(player.state.playbackRate)"
-    )
-  }
-
-  private static func matchingEntry(
-    _ entries: [Playlist.Entry],
-    startID: String?,
-    startTitle: String?
-  ) -> Playlist.Entry? {
-    if entries.isEmpty { return nil }
-    if let startID {
-      if let match = entries.first(where: { $0.id.rawValue == startID }) {
-        return match
-      }
-      if let match = entries.first(where: { Self.entryItemID($0) == startID }) {
-        return match
-      }
-    }
-    if let startTitle {
-      let needle = startTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !needle.isEmpty, let match = entries.first(where: { $0.title == needle }) {
-        return match
-      }
-    }
-    return entries.first
-  }
-
-  private static func entryItemID(_ entry: Playlist.Entry) -> String? {
-    switch entry.item {
-    case .song(let song): song.id.rawValue
-    case .musicVideo(let video): video.id.rawValue
-    case .none: nil
-    @unknown default: nil
-    }
-  }
-
-  private static func playbackPlanItems(
-    entries: [Playlist.Entry],
-    songs: [Song]
-  ) -> [MusicKitPlaybackPlan.Item] {
-    var unusedSongIndexes = Set(songs.indices)
-    return entries.enumerated().map { index, entry in
-      let id: String
-      if let itemID = Self.entryItemID(entry) {
-        id = itemID
-        if let songIndex = songs.firstIndex(where: { $0.id.rawValue == itemID }) {
-          unusedSongIndexes.remove(songIndex)
-        }
-      } else if let songIndex = unusedSongIndexes.first(where: {
-        songs[$0].title == entry.title
-      }) {
-        id = songs[songIndex].id.rawValue
-        unusedSongIndexes.remove(songIndex)
-      } else if songs.indices.contains(index) {
-        id = songs[index].id.rawValue
-      } else {
-        id = entry.id.rawValue
-      }
-      return MusicKitPlaybackPlan.Item(id: id, title: entry.title)
-    }
-  }
-
-  private static func entryItemID(_ entry: ApplicationMusicPlayer.Queue.Entry) -> String? {
-    switch entry.item {
-    case .song(let song): song.id.rawValue
-    case .musicVideo(let video): video.id.rawValue
-    case .none: nil
-    @unknown default: nil
-    }
-  }
-
-  private static func describeEntryItem(_ entry: Playlist.Entry) -> String {
-    switch entry.item {
-    case .song(let song):
-      "song id=\(song.id.rawValue) playParams=\(song.playParameters != nil)"
-    case .musicVideo(let video):
-      "musicVideo id=\(video.id.rawValue)"
-    case .none:
-      "nil"
-    @unknown default:
-      "unknown"
-    }
-  }
-
-  private func startPlayer(
-    _ player: ApplicationMusicPlayer,
-    generation: Int,
-    expectedTitle: String
-  ) async throws {
-    do {
-      try await Self.prepareShared()
-    } catch {
-      SoundtrackDebugLog.notice("prepareToPlay \(Self.describe(error))")
-    }
-    try await Self.playShared()
-    guard isCurrent(generation) else {
-      SoundtrackDebugLog.notice("musickit stale after play gen=\(generation)")
-      return
-    }
-    if player.state.playbackStatus != .playing || player.state.playbackRate == 0 {
-      SoundtrackDebugLog.notice(
-        "musickit play returned \(String(describing: player.state.playbackStatus)) rate=\(player.state.playbackRate); setting rate=1 and retrying play()"
-      )
-      player.state.playbackRate = 1
-      try await Self.playShared()
-    }
-    guard isCurrent(generation) else {
-      SoundtrackDebugLog.notice("musickit stale after retry gen=\(generation)")
-      return
-    }
-    try? await Task.sleep(for: .milliseconds(400))
+  private func failPlay(_ message: String, generation: Int) {
     guard isCurrent(generation) else { return }
-    logPlaybackOutcome(player, expectedTitle: expectedTitle)
-    if didFailLastPlay {
-      throw PlaybackQueueError.notPlaying
-    }
+    activeQueueMode = .failed
+    queueIsValidated = false
+    activeQueueIdentity = nil
+    didFailLastPlay = true
+    SoundtrackDebugLog.error("PLAY FAILED: \(message)")
     onPlayerStateChange?()
   }
 
-  private static func songs(from tracks: MusicItemCollection<Track>?) -> [Song] {
-    guard let tracks else { return [] }
-    return tracks.compactMap(Self.playableSong(from:))
+  private func logQueue(_ label: String, expectedTitle: String?) {
+    let player = ApplicationMusicPlayer.shared
+    let queue = player.queue
+    SoundtrackDebugLog.notice(
+      "queue \(label) entry=\(queue.currentEntry?.title ?? "nil") id=\(queue.currentEntry?.id ?? "nil") entries=\(queue.entries.count) expected=\(expectedTitle ?? "nil") status=\(player.state.playbackStatus) prepared=\(player.isPreparedToPlay) rate=\(player.state.playbackRate)"
+    )
   }
 
-  private static func playableSong(from track: Track) -> Song? {
-    guard case .song(let song) = track, song.playParameters != nil else { return nil }
-    return song
-  }
-
-  private static func isPlayableEntry(_ entry: Playlist.Entry) -> Bool {
-    switch entry.item {
-    case .song(let song):
-      return song.playParameters != nil || entry.playParameters != nil
-    case .musicVideo:
-      return false
-    case .none:
-      return entry.playParameters != nil
-    @unknown default:
-      return false
-    }
-  }
+  // MARK: - MusicKit resolution
 
   private func loadSong(id: String) async throws -> Song {
     var failures: [String] = []
@@ -1451,7 +1066,10 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       do {
         switch source {
         case .catalog:
-          var request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
+          var request = MusicCatalogResourceRequest<Song>(
+            matching: \.id,
+            equalTo: MusicItemID(id)
+          )
           request.limit = 1
           if let song = try await request.response().items.first {
             SoundtrackDebugLog.notice("LOAD catalog song ok id=\(id)")
@@ -1486,7 +1104,10 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       do {
         switch source {
         case .catalog:
-          var request = MusicCatalogResourceRequest<Album>(matching: \.id, equalTo: MusicItemID(id))
+          var request = MusicCatalogResourceRequest<Album>(
+            matching: \.id,
+            equalTo: MusicItemID(id)
+          )
           request.limit = 1
           if let album = try await request.response().items.first {
             SoundtrackDebugLog.notice("LOAD catalog album ok id=\(id)")
@@ -1505,12 +1126,9 @@ public final class MusicAppPlayback: RoomMusicPlaying {
             if let catalog = try? await album.with([.tracks], preferredSource: .catalog),
               catalog.playParameters != nil
             {
-              SoundtrackDebugLog.notice(
-                "LOAD library album promoted to catalog id=\(catalog.id.rawValue)"
-              )
+              SoundtrackDebugLog.notice("LOAD library album promoted to catalog id=\(catalog.id.rawValue)")
               return catalog
             }
-            SoundtrackDebugLog.notice("LOAD library album ok id=\(id) playParams=false")
             return album
           }
           failures.append("library:empty")
@@ -1562,7 +1180,10 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   }
 
   private func loadStation(id: String) async throws -> Station {
-    var request = MusicCatalogResourceRequest<Station>(matching: \.id, equalTo: MusicItemID(id))
+    var request = MusicCatalogResourceRequest<Station>(
+      matching: \.id,
+      equalTo: MusicItemID(id)
+    )
     request.limit = 1
     if let station = try await request.response().items.first {
       SoundtrackDebugLog.notice("LOAD catalog station ok id=\(id)")
@@ -1572,51 +1193,14 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     throw MusicCatalogClientError.notFound
   }
 
-  private func logPlaybackOutcome(_ player: ApplicationMusicPlayer, expectedTitle: String) {
-    let status = String(describing: player.state.playbackStatus)
-    let entry = player.queue.currentEntry?.title ?? "nil"
-    let time = player.playbackTime
-    let rate = player.state.playbackRate
-    if player.state.playbackStatus == .playing, rate > 0 {
-      didFailLastPlay = false
-      SoundtrackDebugLog.notice(
-        "PLAY OK title=\(entry) expected=\(expectedTitle) time=\(time) rate=\(rate) entries=\(player.queue.entries.count)"
-      )
-      return
-    }
-    didFailLastPlay = true
-    SoundtrackDebugLog.error(
-      "PLAY FAILED status=\(status) entry=\(entry) expected=\(expectedTitle) time=\(time) rate=\(rate) entries=\(player.queue.entries.count) prepared=\(player.isPreparedToPlay)"
-    )
+  private static func playableSong(from track: Track) -> Song? {
+    guard case .song(let song) = track, song.playParameters != nil else { return nil }
+    return song
   }
 
-  private static func artworkURL(of entry: ApplicationMusicPlayer.Queue.Entry?) -> URL? {
-    guard let artwork = entry?.artwork else { return nil }
-    return artwork.url(width: 240, height: 240)
-  }
-
-  nonisolated private static func prepareShared() async throws {
-    try await ApplicationMusicPlayer.shared.prepareToPlay()
-  }
-
-  nonisolated private static func playShared() async throws {
-    try await ApplicationMusicPlayer.shared.play()
-  }
-
-  nonisolated private static func insertShared(_ songs: [Song]) async throws {
-    try await ApplicationMusicPlayer.shared.queue.insert(songs, position: .tail)
-  }
-
-  nonisolated private static func insertAfterCurrentShared(_ song: Song) async throws {
-    try await ApplicationMusicPlayer.shared.queue.insert(song, position: .afterCurrentEntry)
-  }
-
-  nonisolated private static func skipToNextShared() async throws {
-    try await ApplicationMusicPlayer.shared.skipToNextEntry()
-  }
-
-  nonisolated private static func skipToPreviousShared() async throws {
-    try await ApplicationMusicPlayer.shared.skipToPreviousEntry()
+  private static func playableSong(from entry: Playlist.Entry) -> Song? {
+    guard case .song(let song) = entry.item, song.playParameters != nil else { return nil }
+    return song
   }
 
   private static func describe(_ error: Error) -> String {

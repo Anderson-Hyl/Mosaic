@@ -296,6 +296,51 @@ struct RoomMusicSessionTests {
   }
 
   @Test
+  func stationAndEndedSessionDisableNext() async {
+    let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      trackTitle: "Apple Music 1",
+      trackArtist: "Apple Music",
+      canSkipNext: true
+    )
+    let session = RoomMusicSession(player: player)
+    session.observe(
+      RoomSoundtrack.fixture(
+        kind: .station,
+        id: "ra.1",
+        title: "Apple Music 1"
+      )
+    )
+    await Task.yield()
+    #expect(session.phase == .playing)
+    #expect(session.progress.canSkipNext == false)
+
+    player.isActuallyPlaying = false
+    player.onPlayerStateChange?()
+    #expect(session.phase == .ended)
+    #expect(session.progress.canSkipNext == false)
+  }
+
+  @Test
+  func pausedContainerKeepsAValidatedNext() async {
+    let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      trackTitle: "First",
+      trackArtist: "Artist",
+      canSkipNext: true
+    )
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist, id: "pl.1", title: "Mix"))
+    await Task.yield()
+    #expect(session.phase == .playing)
+    #expect(session.progress.canSkipNext)
+
+    session.togglePlayback()
+    #expect(session.phase == .paused)
+    #expect(session.progress.canSkipNext)
+  }
+
+  @Test
   func resumingAPauseKeepsTheLoadedQueue() async {
     let player = RecordingRoomMusicPlayer()
     let session = RoomMusicSession(player: player)
@@ -361,16 +406,34 @@ struct RoomMusicSessionTests {
   }
 
   @Test
-  func skipAndSeekForwardToThePlayer() {
+  func skipAndSeekForwardToThePlayer() async {
     let player = RecordingRoomMusicPlayer()
+    player.progress = SoundtrackPlaybackProgress(
+      canSkipPrevious: true,
+      canSkipNext: true
+    )
     let session = RoomMusicSession(player: player)
     session.observe(RoomSoundtrack.fixture(kind: .album))
+    await Task.yield()
     session.skipNext()
     session.skipPrevious()
     session.seek(to: 24)
     #expect(player.skipNextCount == 1)
     #expect(player.skipPreviousCount == 1)
     #expect(player.seekTimes == [24])
+  }
+
+  @Test
+  func skipActionsRequireThePlayerCapability() {
+    let player = RecordingRoomMusicPlayer()
+    let session = RoomMusicSession(player: player)
+    session.observe(RoomSoundtrack.fixture(kind: .playlist))
+
+    session.skipNext()
+    session.skipPrevious()
+
+    #expect(player.skipNextCount == 0)
+    #expect(player.skipPreviousCount == 0)
   }
 }
 

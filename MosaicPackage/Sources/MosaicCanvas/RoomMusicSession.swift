@@ -53,7 +53,6 @@ public protocol RoomMusicPlaying: AnyObject {
   func play(_ soundtrack: RoomSoundtrack) async
   func pause()
   func resume()
-  func setUpNext(_ songIDs: [String])
   func skipToNext()
   func skipToPrevious()
   func seek(to time: TimeInterval)
@@ -65,7 +64,6 @@ public protocol RoomMusicPlaying: AnyObject {
 
 extension RoomMusicPlaying {
   public func resume() {}
-  public func setUpNext(_ songIDs: [String]) {}
   public func skipToNext() {}
   public func skipToPrevious() {}
   public func seek(to time: TimeInterval) {}
@@ -229,35 +227,34 @@ public final class RoomMusicSession {
         let artist = soundtrack.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         next.trackArtist = artist.isEmpty ? soundtrack.kind.label : artist
       }
-      if next.elapsed > 3 {
-        next.canSkipPrevious = true
+      // The player reports capabilities from the real native queue. This
+      // session is the only domain mask: only a playing/paused album or
+      // playlist may expose its materialized predecessor/successor. A pause
+      // keeps those directions so resuming does not lose the loaded queue.
+      let canUseNativeNeighbors = (soundtrack.kind == .album || soundtrack.kind == .playlist)
+        && (phase == .playing || phase == .paused)
+      if !canUseNativeNeighbors {
+        next.canSkipPrevious = false
+        next.canSkipNext = false
       }
+    } else {
+      next.canSkipPrevious = false
+      next.canSkipNext = false
     }
     return next
   }
 
-  /// The rows the picker had below the one that was played, so Next can follow
-  /// the list instead of dying on a one-entry queue.
-  public func setUpNext(_ songIDs: [String]) {
-    player.setUpNext(songIDs)
-  }
-
   public func skipNext() {
-    guard soundtrack != nil, !isLocked else { return }
+    guard soundtrack != nil, !isLocked, progress.canSkipNext else { return }
     SoundtrackDebugLog.notice("skip next title=\(soundtrack?.title ?? "")")
     player.skipToNext()
     onPlaybackStateChange?()
   }
 
   public func skipPrevious() {
-    guard soundtrack != nil, !isLocked else { return }
-    if player.progress.elapsed > 3 {
-      SoundtrackDebugLog.notice("skip previous seek start title=\(soundtrack?.title ?? "")")
-      player.seek(to: 0)
-    } else {
-      SoundtrackDebugLog.notice("skip previous title=\(soundtrack?.title ?? "")")
-      player.skipToPrevious()
-    }
+    guard soundtrack != nil, !isLocked, progress.canSkipPrevious else { return }
+    SoundtrackDebugLog.notice("skip previous title=\(soundtrack?.title ?? "")")
+    player.skipToPrevious()
     onPlaybackStateChange?()
   }
 

@@ -44,7 +44,7 @@ Reproduce from the chrome soundtrack pill after a Debug rebuild.
 | Mix empty or all “playlists” | Mix **is** playlists (`personalMix` / Replay / name contains “Mix” or “Replay”). Playlists segment was removed because of that | `loadMixes()` tries recommendations, then library playlists with `onlyMixes` |
 | Row has no artwork | Feed used `{w}x{h}` template but catalog include missing; or fetch failed | `RecentlyAddedFeed` fills `{w}` `{h}` `{c}` `{f}`; library artwork is enough without catalog include |
 | Clicking a cover plays / paints the floor | Intended. A pick binds Mosaic and starts playback | Cover hover-play is the same bind. Done only dismisses. |
-| Mix / `pl.pm-` playlist binds but chrome says Couldn't play | `Queue(for: [playlist])` and playlist-track `Song` values can throw `MPMusicPlayerControllerErrorDomain` 6. A newly assigned container queue may also report `currentEntry=nil` / `entries=0` until playback starts. | Assign the primary `Queue(playlist:startingAt: entry)` (or `Queue(album:startingAt: track)`), call `prepareToPlay()` / `play()`, then wait for post-play materialization. Match the **current** `Queue.Entry.item` Song ID first and exact title second; a matching tail entry is not a started queue, and a stale entry after `stop()` is not a match. If initialization or playback fails, keep a runtime-only ordered container plan, play the selected Song, and insert its remaining playable tail in batches. A one-entry fallback is not success while the logical plan still has a next item. Check `/tmp/mosaic-soundtrack.log` for `queue after play/materialize`, `after plan fallback`, and `queue before skip next`. |
+| Mix / `pl.pm-` playlist binds but chrome says Couldn't play | `Queue(for: [playlist])` and playlist-track `Song` values can throw `MPMusicPlayerControllerErrorDomain` 6. A newly assigned container queue may also report `currentEntry=nil` / `entries=0` until playback starts. | Try the complete native `Queue(playlist:startingAt: entry)` (or `Queue(album:startingAt: track)`) at most twice. Each attempt calls `prepareToPlay()` / `play()` and waits for post-play materialization. Match the **current** `Queue.Entry.item` Song ID first and exact title second; a matching non-current entry is not a started queue, and a stale entry after `stop()` is not a match. After two failed native attempts, assign exactly one selected/first playable `Song` queue. Do not synthesize additional queue entries. Check `/tmp/mosaic-soundtrack.log` for `queue after play/materialize` and `queue before skip next`. |
 | Bind works, list id is `l.…` / `i.…` | No `include=catalog` on that page | `loadLibraryPage` adds `include=catalog`; id prefers catalog, then `playParams.catalogId`. Resolve falls back to a `music.apple.com/library/…` URL. |
 
 Do **not** switch album/song play back to AppleScript `play` / `search`
@@ -149,22 +149,19 @@ assign the new queue. Container queues are validated only after
 stale entry left by `stop()` cannot validate the replacement. Match the
 materialized `Queue.Entry.item` Song ID first, with exact title as the
 bounded library/catalog fallback. The match must be the queue's
-`currentEntry`; seeing the selected song somewhere in `entries` (the tail)
-does not prove that playback started at that song.
+`currentEntry`; seeing the selected song in a non-current entry does not
+prove that playback started at that song.
 
 Albums use `Queue(album:startingAt: track)`; mixes use
-`Queue(playlist:startingAt: entry)`. If the initializer or playback
-fails, keep a runtime-only ordered plan, start the selected Song, and
-insert the remaining playable tail in batches. The plan supplies Next while
-MusicKit catches up and is never persisted or folded into the soundtrack
-binding. A one-song queue must not be reported as a successful terminal
-fallback while the plan still has a logical tail. If a logical Next insert,
-native skip, or current-entry wait fails, retain that same plan item and retry
-it through a one-song queue; remove an item only after resolution confirms it
-is unavailable. Then
-`play()`, and if the player comes back `paused` at `rate == 0`, set
-`playbackRate = 1` and `play()` once more. Chrome `isPlaying` is the
-real player state, not “the room has a binding”.
+`Queue(playlist:startingAt: entry)`. Give each native container at most two
+complete attempts. If both fail, resolve the selected/first playable `Song`,
+assign one single-song queue, and run the same post-play current validation.
+Do not synthesize additional queue entries. Next and Previous are enabled
+only when the active native container has a real materialized successor or
+predecessor; song, fallback, station, nil, loading, ended, failed, stopped,
+or stale identity states disable both. Then `play()`, and if the player comes
+back `paused` at `rate == 0`, set `playbackRate = 1` and `play()` once more.
+Chrome `isPlaying` is the real player state, not “the room has a binding”.
 
 Lifting a pause never goes back through `play`. `RoomMusicSession`
 remembers which binding the player's queue holds, and a resume on that
@@ -173,18 +170,17 @@ that keeps the playhead. A different binding, a failed load, or a
 finished queue loads again. Lock/unlock takes the same path.
 
 Switching songs stops the previous play and drops stale `play()` work
-with a generation token. Queue mutations also capture a queue-assignment
-token and re-check it after every await. Saving the same binding again calls
-`replay()`.
+with a generation token. Queue starts capture a queue-assignment identity and
+re-check it after every await. Saving the same binding again calls `replay()`.
 
 A picker row pick binds immediately. Done dismisses. Hover-play on a
 cover is the same bind. Room switch does not call `observe` with a new
 value.
 
 Load vs play failures are written to `/tmp/mosaic-soundtrack.log`
-(`LOAD FAILED` / `PLAY FAILED` / `PLAY OK`). A dead Next is read there
-too: `queue before skip next` / `after skip next` print `entries=`, and
-`entries=1` means the fallback collapsed the mix to one song.
+(`LOAD FAILED` / `PLAY FAILED` / `PLAY OK` after current materialization). A dead Next is read there
+too: `queue before skip next` / `after skip next` print `entries=` for the
+native queue that was actually assigned.
 
 ---
 
