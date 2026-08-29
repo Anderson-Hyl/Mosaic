@@ -1,0 +1,36 @@
+#!/bin/zsh -f
+#
+# Cuts the TourKit slide art from the real canvas and copies it into the app's
+# asset catalog.
+#
+#   ./Scripts/tour-images
+#
+# Recording counts as a test issue, so the swift test exit code is ignored on
+# purpose; a missing PNG below is the real failure.
+set -eu
+root=${0:A:h:h}
+cd $root
+
+snapshots=MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__/TourImageTests
+slides=(ground:WhatsNewGround waiting:WhatsNewWaiting beside:WhatsNewBeside glance:WhatsNewGlance)
+
+# The snapshots go first so a run that never records cannot pass off the
+# previous cut as this one.
+rm -rf $snapshots
+
+print "== cutting =="
+MOSAIC_TOUR_IMAGES=1 SNAPSHOT_TESTING_RECORD=all \
+  swift test --package-path MosaicPackage --filter TourImageTests || true
+
+print
+print "== copying =="
+for slide in $slides; do
+  src="$snapshots/${slide%%:*}.${slide##*:}.png"
+  dest="Mosaic/Assets.xcassets/${slide##*:}.imageset/${slide##*:}.png"
+  if [[ ! -f $src ]]; then
+    print -u2 "tour-images: $src was not recorded"
+    exit 1
+  fi
+  cp "$src" "$dest"
+  print "$dest"
+done

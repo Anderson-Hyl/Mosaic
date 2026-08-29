@@ -235,394 +235,6 @@ final class SoundtrackPosterView: NSView {
 }
 
 @MainActor
-final class SoundtrackCoverCard: NSView, SoundtrackArtworkHost {
-  private let artworkPoster = SoundtrackPosterView(frame: .zero)
-  private let titleField = NSTextField(labelWithString: "")
-  private let artistField = NSTextField(labelWithString: "")
-  private let skeletonTitleBar = NSView(frame: .zero)
-  private let skeletonArtistBar = NSView(frame: .zero)
-  private var isPressed = false
-  private var isHovered = false
-  private var isSkeleton = false
-
-  var pickID: String?
-  var artworkURL: URL?
-  var onSelect: (() -> Void)?
-  var onPlay: (() -> Void)? {
-    didSet { artworkPoster.onPlay = onPlay }
-  }
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
-    setAccessibilityIdentifier(MosaicSheetViewController.pickAccessibilityIdentifier)
-
-    artworkPoster.cornerRadius = MosaicTheme.standard.cornerRadiusSmall
-    artworkPoster.translatesAutoresizingMaskIntoConstraints = false
-
-    titleField.lineBreakMode = .byTruncatingTail
-    titleField.font = .systemFont(ofSize: 12, weight: .medium)
-    titleField.translatesAutoresizingMaskIntoConstraints = false
-
-    artistField.lineBreakMode = .byTruncatingTail
-    artistField.font = .systemFont(ofSize: 11, weight: .regular)
-    artistField.translatesAutoresizingMaskIntoConstraints = false
-
-    for bar in [skeletonTitleBar, skeletonArtistBar] {
-      bar.wantsLayer = true
-      bar.isHidden = true
-      bar.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(bar)
-    }
-
-    addSubview(artworkPoster)
-    addSubview(titleField)
-    addSubview(artistField)
-    NSLayoutConstraint.activate([
-      artworkPoster.leadingAnchor.constraint(equalTo: leadingAnchor),
-      artworkPoster.trailingAnchor.constraint(equalTo: trailingAnchor),
-      artworkPoster.topAnchor.constraint(equalTo: topAnchor),
-      artworkPoster.heightAnchor.constraint(equalTo: artworkPoster.widthAnchor),
-
-      titleField.leadingAnchor.constraint(equalTo: leadingAnchor),
-      titleField.trailingAnchor.constraint(equalTo: trailingAnchor),
-      titleField.topAnchor.constraint(equalTo: artworkPoster.bottomAnchor, constant: 6),
-
-      artistField.leadingAnchor.constraint(equalTo: leadingAnchor),
-      artistField.trailingAnchor.constraint(equalTo: trailingAnchor),
-      artistField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 1),
-      artistField.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
-
-      skeletonTitleBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-      skeletonTitleBar.topAnchor.constraint(equalTo: artworkPoster.bottomAnchor, constant: 8),
-      skeletonTitleBar.heightAnchor.constraint(equalToConstant: 7),
-      skeletonTitleBar.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.72),
-
-      skeletonArtistBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-      skeletonArtistBar.topAnchor.constraint(equalTo: skeletonTitleBar.bottomAnchor, constant: 5),
-      skeletonArtistBar.heightAnchor.constraint(equalToConstant: 6),
-      skeletonArtistBar.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5),
-    ])
-
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero,
-        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
-        owner: self,
-        userInfo: nil
-      )
-    )
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  func apply(pick: SoundtrackPick, theme: MosaicTheme, selected: Bool) {
-    isSkeleton = false
-    pickID = pick.id
-    titleField.stringValue = pick.title
-    titleField.textColor = theme.colors.text
-    titleField.isHidden = false
-    artistField.stringValue = pick.artistName
-    artistField.textColor = theme.colors.grayText
-    artistField.isHidden = pick.artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    skeletonTitleBar.isHidden = true
-    skeletonArtistBar.isHidden = true
-    setAccessibilityElement(true)
-    setAccessibilityLabel(pick.displayName)
-    artworkPoster.setSkeleton(false, fill: .clear)
-    artworkPoster.setArtwork(nil, placeholderTint: theme.colors.grayText)
-    artworkPoster.setSelected(selected, accent: theme.colors.accent)
-  }
-
-  func applySkeleton(theme: MosaicTheme) {
-    isSkeleton = true
-    pickID = nil
-    artworkURL = nil
-    titleField.isHidden = true
-    artistField.isHidden = true
-    skeletonTitleBar.isHidden = false
-    skeletonArtistBar.isHidden = false
-    setAccessibilityElement(false)
-    let fill = theme.colors.controlTrack
-    artworkPoster.setSkeleton(true, fill: fill)
-    artworkPoster.setSelected(false, accent: theme.colors.accent)
-    withEffectiveAppearance {
-      skeletonTitleBar.layer?.backgroundColor = fill.cgColor
-      skeletonTitleBar.layer?.cornerRadius = 3
-      skeletonArtistBar.layer?.backgroundColor = fill.cgColor
-      skeletonArtistBar.layer?.cornerRadius = 3
-    }
-  }
-
-  func setArtwork(_ image: NSImage?) {
-    artworkPoster.setArtwork(image)
-  }
-
-  func setSelected(_ selected: Bool, accent: NSColor) {
-    artworkPoster.setSelected(selected, accent: accent)
-  }
-
-  var posterForTesting: SoundtrackPosterView { artworkPoster }
-
-  func syncHoverFromMouse() {
-    guard !isSkeleton else { return }
-    guard let window else {
-      if isHovered {
-        isHovered = false
-        isPressed = false
-        MosaicHoverLift.apply(to: self, lifted: false)
-      }
-      artworkPoster.syncHoverFromMouse()
-      return
-    }
-    let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-    let hovered = bounds.contains(local)
-    if hovered != isHovered {
-      isHovered = hovered
-      if !hovered { isPressed = false }
-      MosaicHoverLift.apply(to: self, lifted: hovered && !isPressed)
-    }
-    artworkPoster.syncHoverFromMouse()
-  }
-
-  override func resetCursorRects() {
-    addCursorRect(bounds, cursor: .pointingHand)
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    guard !isSkeleton else { return }
-    isHovered = true
-    MosaicHoverLift.apply(to: self, lifted: !isPressed)
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    isHovered = false
-    isPressed = false
-    MosaicHoverLift.apply(to: self, lifted: false)
-  }
-
-  override func mouseDown(with event: NSEvent) {
-    guard !isSkeleton else { return }
-    isPressed = true
-    MosaicHoverLift.apply(to: self, lifted: false)
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    guard !isSkeleton else { return }
-    let wasPressed = isPressed
-    isPressed = false
-    MosaicHoverLift.apply(to: self, lifted: isHovered)
-    guard wasPressed else { return }
-    let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
-      onSelect?()
-    }
-  }
-
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    if isSkeleton { return nil }
-    guard frame.contains(point) else { return nil }
-    let inCard = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-    if let playHit = artworkPoster.hitTest(inCard) {
-      return playHit
-    }
-    return self
-  }
-}
-
-@MainActor
-final class SoundtrackCoverGridView: NSView {
-  static let minColumns = 3
-  static let gutter: CGFloat = 10
-  static let captionGap: CGFloat = 6
-  static let captionHeight: CGFloat = 36
-  static let targetCover: CGFloat = 148
-
-  private(set) var cards: [SoundtrackCoverCard] = []
-  private(set) var isShowingSkeletons = false
-  var selectedID: String? {
-    didSet { refreshSelection() }
-  }
-  var theme: MosaicTheme = .standard {
-    didSet { refreshSelection() }
-  }
-  var onSelect: ((Int) -> Void)?
-  var onPlay: ((Int) -> Void)?
-  var onReveal: ((Int) -> Void)?
-
-  private var heightConstraint: NSLayoutConstraint?
-
-  override var isFlipped: Bool { true }
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    translatesAutoresizingMaskIntoConstraints = false
-    let height = heightAnchor.constraint(equalToConstant: 1)
-    height.priority = .required
-    heightConstraint = height
-    height.isActive = true
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  deinit {
-    NotificationCenter.default.removeObserver(self)
-  }
-
-  func apply(picks: [SoundtrackPick]) {
-    isShowingSkeletons = false
-    resizeCards(to: picks.count)
-    for (index, pick) in picks.enumerated() {
-      let card = cards[index]
-      card.apply(pick: pick, theme: theme, selected: pick.id == selectedID)
-      card.onSelect = { [weak self] in self?.onSelect?(index) }
-      card.onPlay = pick.kind == .song ? nil : { [weak self] in self?.onPlay?(index) }
-    }
-    refreshContentHeight(forWidth: bounds.width)
-    needsLayout = true
-  }
-
-  func showSkeletons(count: Int) {
-    isShowingSkeletons = true
-    selectedID = nil
-    resizeCards(to: max(count, SoundtrackCoverGridView.minColumns))
-    for card in cards {
-      card.onSelect = nil
-      card.onPlay = nil
-      card.applySkeleton(theme: theme)
-    }
-    refreshContentHeight(forWidth: bounds.width)
-    needsLayout = true
-  }
-
-  private func resizeCards(to count: Int) {
-    while cards.count > count {
-      cards.removeLast().removeFromSuperview()
-    }
-    while cards.count < count {
-      let card = SoundtrackCoverCard(frame: .zero)
-      addSubview(card)
-      cards.append(card)
-    }
-  }
-
-  func visibleHosts(matching url: URL) -> [SoundtrackArtworkHost] {
-    cards.filter { $0.artworkURL == url }
-  }
-
-  func visibleIndices(in rect: NSRect) -> [Int] {
-    cards.enumerated().compactMap { index, card in
-      card.frame.intersects(rect) ? index : nil
-    }
-  }
-
-  func revealVisibleCards() {
-    let visible = visibleRect
-    guard visible.width > 0, visible.height > 0 else { return }
-    for index in visibleIndices(in: visible) {
-      onReveal?(index)
-    }
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    NotificationCenter.default.removeObserver(
-      self,
-      name: NSView.boundsDidChangeNotification,
-      object: nil
-    )
-    guard window != nil, let clip = enclosingScrollView?.contentView else { return }
-    clip.postsBoundsChangedNotifications = true
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(clipViewBoundsChanged),
-      name: NSView.boundsDidChangeNotification,
-      object: clip
-    )
-    revealVisibleCards()
-  }
-
-  override func updateConstraints() {
-    refreshContentHeight(forWidth: bounds.width)
-    super.updateConstraints()
-  }
-
-  override func layout() {
-    super.layout()
-    let width = bounds.width
-    guard width > 0 else { return }
-    let columns = Self.columns(forWidth: width)
-    let gutter = Self.gutter
-    refreshContentHeight(forWidth: width)
-    let cover = Self.coverSide(forWidth: width)
-    let cellHeight = cover + Self.captionGap + Self.captionHeight
-    for (index, card) in cards.enumerated() {
-      let column = index % columns
-      let row = index / columns
-      let x = CGFloat(column) * (cover + gutter)
-      let y = CGFloat(row) * (cellHeight + gutter)
-      card.frame = NSRect(x: x, y: y, width: cover, height: cellHeight)
-    }
-    revealVisibleCards()
-    for card in cards {
-      card.syncHoverFromMouse()
-    }
-  }
-
-  func contentHeight(forWidth width: CGFloat) -> CGFloat {
-    guard !cards.isEmpty, width > 0 else { return 0 }
-    let columns = Self.columns(forWidth: width)
-    let cover = Self.coverSide(forWidth: width)
-    let cellHeight = cover + Self.captionGap + Self.captionHeight
-    let rows = (cards.count + columns - 1) / columns
-    return CGFloat(rows) * cellHeight + CGFloat(max(rows - 1, 0)) * Self.gutter
-  }
-
-  static func columns(forWidth width: CGFloat) -> Int {
-    guard width > 0 else { return minColumns }
-    let count = Int(floor((width + gutter) / (targetCover + gutter)))
-    return max(minColumns, count)
-  }
-
-  static func coverSide(forWidth width: CGFloat) -> CGFloat {
-    guard width > 0 else { return 0 }
-    let columns = columns(forWidth: width)
-    return floor((width - gutter * CGFloat(columns - 1)) / CGFloat(columns))
-  }
-
-  private func refreshContentHeight(forWidth width: CGFloat) {
-    guard width > 0 else { return }
-    let height = max(contentHeight(forWidth: width), 1)
-    if abs((heightConstraint?.constant ?? 0) - height) > 0.5 {
-      heightConstraint?.constant = height
-    }
-  }
-
-  @objc private func clipViewBoundsChanged(_ notification: Notification) {
-    revealVisibleCards()
-    for card in cards {
-      card.syncHoverFromMouse()
-    }
-  }
-
-  private func refreshSelection() {
-    let accent = theme.colors.accent
-    for card in cards {
-      card.setSelected(card.pickID == selectedID, accent: accent)
-    }
-  }
-}
-
-@MainActor
 final class SoundtrackAlbumPageView: NSView {
   static let artSize: CGFloat = 80
   static let headerHeight: CGFloat = 96
@@ -639,6 +251,8 @@ final class SoundtrackAlbumPageView: NSView {
   private var heightConstraint: NSLayoutConstraint?
   private var theme = MosaicTheme.standard
   private(set) var tracks: [SoundtrackTrack] = []
+  /// -1 is the record itself — the row that plays it from the top.
+  private(set) var selectedTrack = -1
   override var isFlipped: Bool { true }
 
   override init(frame frameRect: NSRect) {
@@ -781,12 +395,48 @@ final class SoundtrackAlbumPageView: NSView {
       rows[index].apply(track: track, theme: theme)
       rows[index].onSelect = { [weak self] in self?.onSelectTrack?(index) }
     }
+    selectedTrack = -1
+    refreshSelection()
     needsLayout = true
     refreshHeight(forWidth: bounds.width)
   }
 
   func setArtwork(_ image: NSImage?) {
     artwork.setArtwork(image)
+  }
+
+  @discardableResult
+  func moveSelection(by step: Int) -> Bool {
+    let next = selectedTrack + step
+    guard next >= -1, next < tracks.count else { return false }
+    selectedTrack = next
+    refreshSelection()
+    scrollSelectionIntoView()
+    return true
+  }
+
+  /// Plays what the cursor is on: the record from the top, or one track.
+  func activateSelection() {
+    if selectedTrack < 0 {
+      onPlayContainer?()
+    } else {
+      onSelectTrack?(selectedTrack)
+    }
+  }
+
+  private func refreshSelection() {
+    playButton.style = selectedTrack < 0 ? .primary : .secondary
+    for (index, row) in rows.enumerated() {
+      row.setSelected(index == selectedTrack)
+    }
+  }
+
+  private func scrollSelectionIntoView() {
+    guard selectedTrack >= 0, rows.indices.contains(selectedTrack) else {
+      scrollToVisible(NSRect(x: 0, y: 0, width: bounds.width, height: Self.headerHeight))
+      return
+    }
+    scrollToVisible(rows[selectedTrack].frame.insetBy(dx: 0, dy: -8))
   }
 
   override func layout() {
@@ -843,6 +493,7 @@ final class SoundtrackAlbumPageView: NSView {
 
   var trackRowsForTesting: [SoundtrackTrackRow] { rows }
   var playButtonForTesting: MosaicButton { playButton }
+  var selectedTrackForTesting: Int { selectedTrack }
 }
 
 @MainActor
@@ -856,6 +507,7 @@ final class SoundtrackTrackRow: NSView {
   private let durationField = NSTextField(labelWithString: "")
   private var isHovered = false
   private var isPressed = false
+  private var isSelected = false
   private var theme = MosaicTheme.standard
   private var trackNumber = 0
 
@@ -941,25 +593,35 @@ final class SoundtrackTrackRow: NSView {
     refresh()
   }
 
+  func setSelected(_ selected: Bool) {
+    guard selected != isSelected else { return }
+    isSelected = selected
+    refresh()
+  }
+
   private func refresh() {
+    let cued = isHovered || isSelected
     withEffectiveAppearance {
-      layer?.backgroundColor =
-        isHovered
-        ? theme.colors.controlTrack.cgColor
-        : nil
+      let fill: NSColor? =
+        isSelected
+        ? theme.colors.accentMuted
+        : (isHovered ? theme.colors.controlTrack : nil)
+      layer?.backgroundColor = fill?.cgColor
       layer?.cornerRadius = theme.cornerRadiusNested
     }
     let secondary = theme.colors.grayText
     numberField.stringValue = "\(trackNumber)"
     numberField.textColor = secondary
-    numberField.isHidden = isHovered
-    numberField.alphaValue = isHovered ? 0 : 1
-    playIcon.isHidden = !isHovered
-    playIcon.alphaValue = isHovered ? 1 : 0
+    numberField.isHidden = cued
+    numberField.alphaValue = cued ? 0 : 1
+    playIcon.isHidden = !cued
+    playIcon.alphaValue = cued ? 1 : 0
     playIcon.contentTintColor = theme.colors.text
     durationField.textColor = secondary
     titleField.textColor = theme.colors.text
   }
+
+  var isSelectedForTesting: Bool { isSelected }
 
   var showsHoverPlayForTesting: Bool { !playIcon.isHidden }
   var showsTrackNumberForTesting: Bool { !numberField.isHidden }

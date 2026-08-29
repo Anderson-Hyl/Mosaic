@@ -5,12 +5,14 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     case song
     case album
     case playlist
+    case station
 
     public var label: String {
       switch self {
       case .song: "Song"
       case .album: "Album"
       case .playlist: "Playlist"
+      case .station: "Station"
       }
     }
   }
@@ -23,6 +25,21 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
   public var artworkURL: URL?
   public var startSongID: String?
   public var startSongTitle: String?
+  /// Station.isLive is part of the binding intent, not a player heuristic.
+  /// Older app-settings rows do not contain this key and decode as false.
+  public var isLive: Bool
+
+  private enum CodingKeys: String, CodingKey {
+    case kind
+    case id
+    case title
+    case artistName
+    case url
+    case artworkURL
+    case startSongID
+    case startSongTitle
+    case isLive
+  }
 
   public init(
     kind: Kind = .song,
@@ -32,7 +49,8 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     url: URL,
     artworkURL: URL? = nil,
     startSongID: String? = nil,
-    startSongTitle: String? = nil
+    startSongTitle: String? = nil,
+    isLive: Bool = false
   ) {
     self.kind = kind
     self.id = id
@@ -42,6 +60,37 @@ public struct RoomSoundtrack: Equatable, Hashable, Sendable, Codable {
     self.artworkURL = artworkURL
     self.startSongID = Self.nonEmpty(startSongID)
     self.startSongTitle = Self.nonEmpty(startSongTitle)
+    self.isLive = isLive
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.kind = try container.decode(Kind.self, forKey: .kind)
+    self.id = try container.decode(String.self, forKey: .id)
+    self.title = try container.decode(String.self, forKey: .title)
+    self.artistName = try container.decode(String.self, forKey: .artistName)
+    self.url = try container.decode(URL.self, forKey: .url)
+    self.artworkURL = try container.decodeIfPresent(URL.self, forKey: .artworkURL)
+    self.startSongID = Self.nonEmpty(
+      try container.decodeIfPresent(String.self, forKey: .startSongID)
+    )
+    self.startSongTitle = Self.nonEmpty(
+      try container.decodeIfPresent(String.self, forKey: .startSongTitle)
+    )
+    self.isLive = try container.decodeIfPresent(Bool.self, forKey: .isLive) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(kind, forKey: .kind)
+    try container.encode(id, forKey: .id)
+    try container.encode(title, forKey: .title)
+    try container.encode(artistName, forKey: .artistName)
+    try container.encode(url, forKey: .url)
+    try container.encodeIfPresent(artworkURL, forKey: .artworkURL)
+    try container.encodeIfPresent(startSongID, forKey: .startSongID)
+    try container.encodeIfPresent(startSongTitle, forKey: .startSongTitle)
+    try container.encode(isLive, forKey: .isLive)
   }
 
   public var displayName: String {

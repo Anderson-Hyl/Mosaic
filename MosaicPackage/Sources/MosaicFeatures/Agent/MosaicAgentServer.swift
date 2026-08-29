@@ -659,7 +659,7 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_set_soundtrack",
       description: """
-        Bind an Apple Music catalog song, album, or playlist as Mosaic's \
+        Bind an Apple Music catalog song, album, playlist, or station as Mosaic's \
         soundtrack, or pass an empty catalog_id to clear it. Plays while \
         you work. An album or playlist plays in order. Optional start_song_id \
         drops the needle on that track. Discover ids with mosaic_list_soundtracks.
@@ -701,7 +701,7 @@ public final class MosaicAgentServer {
           let startID =
             arguments["start_song_id"]?.stringValue?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-          if !startID.isEmpty, kind != .song {
+          if !startID.isEmpty, kind == .album || kind == .playlist {
             let tracks = try? await catalog.tracks(
               SoundtrackPick(id: catalogID, kind: kind, title: resolved.title, artistName: resolved.artistName)
             )

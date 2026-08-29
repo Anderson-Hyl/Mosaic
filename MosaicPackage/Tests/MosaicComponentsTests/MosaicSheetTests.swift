@@ -310,6 +310,37 @@ struct AppleMusicMarkTests {
     mark.apply(artwork: nil, isBound: true, isPlaying: false)
     #expect(mark.showsPlayingIndicator == false)
   }
+
+  @Test func repeatedRepaintsDoNotRestartTheEqualizer() {
+    _ = NSApplication.shared
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 60, height: 60),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 60, height: 60))
+    let mark = AppleMusicMarkView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    host.addSubview(mark)
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+
+    mark.apply(artwork: nil, isBound: true, isPlaying: true)
+    mark.layoutSubtreeIfNeeded()
+    let started = mark.barAnimationStartsForTesting
+    #expect(started == 1)
+
+    for _ in 0..<8 {
+      mark.apply(artwork: nil, isBound: true, isPlaying: true)
+    }
+    #expect(mark.barAnimationStartsForTesting == started)
+
+    mark.apply(artwork: nil, isBound: true, isPlaying: false)
+    mark.apply(artwork: nil, isBound: true, isPlaying: true)
+    #expect(mark.barAnimationStartsForTesting == started + 1)
+  }
 }
 
 func colorsMatch(_ lhs: NSColor, _ rhs: NSColor, epsilon: CGFloat = 0.02) -> Bool {

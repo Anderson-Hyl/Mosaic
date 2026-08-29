@@ -57,7 +57,7 @@ public final class MosaicRootViewController: NSViewController {
   private let musicSession = RoomMusicSession(player: MusicAppPlayback())
   private let posterLoader = SoundtrackPosterLoader()
   private var transportArtwork: NSImage?
-  private var transportArtworkID: String?
+  private var transportArtworkURL: URL?
   /// The in-process MCP surface; agents connect through the stdio shim.
   private var agentServer: MosaicAgentServer?
   /// ⌘1–⌘9 camera shortcuts. A monitor rather than `performKeyEquivalent`,
@@ -1027,6 +1027,9 @@ public final class MosaicRootViewController: NSViewController {
             self.musicSession.replay()
             self.applySoundtrackTransport(soundtrack)
           }
+        },
+        onUpNext: { [weak self] ids in
+          self?.musicSession.setUpNext(ids)
         },
         onDismiss: { [weak self] in
           self?.store.send(.soundtrackPickerDismissed)
@@ -2149,21 +2152,24 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
-    let idChanged = soundtrack?.id != transportArtworkID
-    if idChanged {
-      transportArtworkID = soundtrack?.id
+    let progress = musicSession.progress
+    // The container's own cover only stands in until the queue names a track:
+    // a mix walks past the row that was picked, and the chrome walks with it.
+    let artworkURL = progress.trackArtworkURL ?? soundtrack?.artworkURL
+    let artworkChanged = artworkURL != transportArtworkURL
+    if artworkChanged {
+      transportArtworkURL = artworkURL
       transportArtwork = nil
     }
     canvasController?.applySoundtrackTransport(
       soundtrack: soundtrack,
       artwork: transportArtwork,
       phase: musicSession.phase,
-      progress: musicSession.progress
+      progress: progress
     )
-    guard idChanged else { return }
-    posterLoader.applyThumb(soundtrack) { [weak self] image in
-      guard let self else { return }
-      guard self.store.soundtrack == soundtrack else { return }
+    guard artworkChanged else { return }
+    posterLoader.applyThumb(url: artworkURL) { [weak self] image in
+      guard let self, self.transportArtworkURL == artworkURL else { return }
       self.transportArtwork = image
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,

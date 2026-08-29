@@ -15,6 +15,7 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
   public var duration: TimeInterval
   public var trackTitle: String?
   public var trackArtist: String?
+  public var trackArtworkURL: URL?
   public var canSkipPrevious: Bool
   public var canSkipNext: Bool
 
@@ -23,6 +24,7 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
     duration: 0,
     trackTitle: nil,
     trackArtist: nil,
+    trackArtworkURL: nil,
     canSkipPrevious: false,
     canSkipNext: false
   )
@@ -32,6 +34,7 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
     duration: TimeInterval = 0,
     trackTitle: String? = nil,
     trackArtist: String? = nil,
+    trackArtworkURL: URL? = nil,
     canSkipPrevious: Bool = false,
     canSkipNext: Bool = false
   ) {
@@ -39,6 +42,7 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
     self.duration = duration
     self.trackTitle = trackTitle
     self.trackArtist = trackArtist
+    self.trackArtworkURL = trackArtworkURL
     self.canSkipPrevious = canSkipPrevious
     self.canSkipNext = canSkipNext
   }
@@ -48,6 +52,8 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
 public protocol RoomMusicPlaying: AnyObject {
   func play(_ soundtrack: RoomSoundtrack) async
   func pause()
+  func resume()
+  func setUpNext(_ songIDs: [String])
   func skipToNext()
   func skipToPrevious()
   func seek(to time: TimeInterval)
@@ -58,6 +64,8 @@ public protocol RoomMusicPlaying: AnyObject {
 }
 
 extension RoomMusicPlaying {
+  public func resume() {}
+  public func setUpNext(_ songIDs: [String]) {}
   public func skipToNext() {}
   public func skipToPrevious() {}
   public func seek(to time: TimeInterval) {}
@@ -84,6 +92,9 @@ public final class RoomMusicSession {
   private let player: any RoomMusicPlaying
   private var playTask: Task<Void, Never>?
   private var isUserPaused = false
+  /// The binding whose queue the player still holds, so a pause can be lifted
+  /// with `resume()` instead of a reload that would restart the track at 0:00.
+  private var loadedSoundtrackID: String?
 
   public var onPlaybackStateChange: (() -> Void)?
 
@@ -117,6 +128,7 @@ public final class RoomMusicSession {
     )
     soundtrack = next
     isUserPaused = false
+    loadedSoundtrackID = nil
     if next == nil {
       phase = .idle
       cancelPlayback()
@@ -141,6 +153,7 @@ public final class RoomMusicSession {
     )
     guard soundtrack != nil, !isLocked else { return }
     isUserPaused = false
+    loadedSoundtrackID = nil
     startPlayback()
   }
 
@@ -156,7 +169,7 @@ public final class RoomMusicSession {
       }
       onPlaybackStateChange?()
     } else if !isUserPaused, soundtrack != nil {
-      startPlayback()
+      resumePlayback()
     }
   }
 
@@ -189,8 +202,21 @@ public final class RoomMusicSession {
     } else {
       SoundtrackDebugLog.notice("toggle resume \(soundtrack?.title ?? "")")
       isUserPaused = false
-      startPlayback()
+      resumePlayback()
     }
+  }
+
+  /// Lifts a pause on the queue the player already holds. Anything else — a
+  /// different binding, a failed or finished track — has to load again.
+  private func resumePlayback() {
+    guard let soundtrack, phase == .paused, loadedSoundtrackID == soundtrack.id else {
+      startPlayback()
+      return
+    }
+    SoundtrackDebugLog.notice("resume in place \(soundtrack.title)")
+    phase = .loading
+    player.resume()
+    onPlaybackStateChange?()
   }
 
   public var progress: SoundtrackPlaybackProgress {
@@ -203,32 +229,34 @@ public final class RoomMusicSession {
         let artist = soundtrack.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         next.trackArtist = artist.isEmpty ? soundtrack.kind.label : artist
       }
-      if soundtrack.kind != .song {
-        next.canSkipPrevious = true
-        next.canSkipNext = true
-      } else if next.elapsed > 3 {
-        next.canSkipPrevious = true
+      let canUseNativeNeighbors = soundtrack.kind != .station
+        && (phase == .playing || phase == .paused)
+      if !canUseNativeNeighbors {
+        next.canSkipPrevious = false
+        next.canSkipNext = false
       }
+    } else {
+      next.canSkipPrevious = false
+      next.canSkipNext = false
     }
     return next
   }
 
+  public func setUpNext(_ songIDs: [String]) {
+    player.setUpNext(songIDs)
+  }
+
   public func skipNext() {
-    guard soundtrack != nil, !isLocked else { return }
+    guard soundtrack != nil, !isLocked, progress.canSkipNext else { return }
     SoundtrackDebugLog.notice("skip next title=\(soundtrack?.title ?? "")")
     player.skipToNext()
     onPlaybackStateChange?()
   }
 
   public func skipPrevious() {
-    guard soundtrack != nil, !isLocked else { return }
-    if player.progress.elapsed > 3 {
-      SoundtrackDebugLog.notice("skip previous seek start title=\(soundtrack?.title ?? "")")
-      player.seek(to: 0)
-    } else {
-      SoundtrackDebugLog.notice("skip previous title=\(soundtrack?.title ?? "")")
-      player.skipToPrevious()
-    }
+    guard soundtrack != nil, !isLocked, progress.canSkipPrevious else { return }
+    SoundtrackDebugLog.notice("skip previous title=\(soundtrack?.title ?? "")")
+    player.skipToPrevious()
     onPlaybackStateChange?()
   }
 
@@ -271,8 +299,10 @@ public final class RoomMusicSession {
   private func finishPlayAttempt() {
     if player.isActuallyPlaying {
       phase = .playing
+      loadedSoundtrackID = soundtrack?.id
     } else {
       phase = .failed
+      loadedSoundtrackID = nil
     }
     SoundtrackDebugLog.notice(
       "play attempt finished phase=\(phase) failed=\(player.didFailLastPlay)"
@@ -286,22 +316,22 @@ public final class RoomMusicSession {
     case .loading:
       if player.didFailLastPlay {
         phase = .failed
-        onPlaybackStateChange?()
       } else if player.isActuallyPlaying {
         phase = .playing
-        onPlaybackStateChange?()
+        loadedSoundtrackID = soundtrack?.id
       }
     case .playing:
       if player.didFailLastPlay {
         phase = .failed
-        onPlaybackStateChange?()
       } else if !player.isActuallyPlaying {
         phase = .ended
-        onPlaybackStateChange?()
+        loadedSoundtrackID = nil
       }
     default:
       break
     }
+    // The card lives on the ticks where only the entry or playhead moved.
+    onPlaybackStateChange?()
   }
 
   private func cancelPlayback() {

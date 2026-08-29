@@ -73,4 +73,22 @@ struct RoomSoundtrackTests {
     #expect(RoomSoundtrack(raw: started.rawValue) == started)
     #expect(RoomSoundtrack(raw: album.rawValue)?.startSongID == nil)
   }
+
+  @Test
+  func liveStationRoundTripsAndLegacyBindingsDefaultToNonLive() {
+    let station = RoomSoundtrack(
+      kind: .station,
+      id: "ra.123",
+      title: "Apple Music 1",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/us/station/ra.123")!,
+      isLive: true
+    )
+    #expect(RoomSoundtrack(raw: station.rawValue)?.isLive == true)
+
+    let legacy = """
+      {"kind":"station","id":"ra.123","title":"Apple Music 1","artistName":"Apple Music","url":"https://music.apple.com/us/station/ra.123"}
+      """
+    #expect(RoomSoundtrack(raw: legacy)?.isLive == false)
+  }
 }
