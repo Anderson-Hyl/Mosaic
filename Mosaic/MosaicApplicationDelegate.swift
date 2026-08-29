@@ -1,12 +1,14 @@
 import AppKit
+import MosaicComponents
 import MosaicControl
 import MosaicCore
-import TourKit
 
 @MainActor
 final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   private var windowController: MosaicWindowController?
-  private let whatsNew = TourKitWindowController()
+  private let whatsNew = MosaicTourWindowController()
+  private var whatsNewObserver: NSObjectProtocol?
+  private var hasShownMainWindow = false
   #if DEBUG
     private var control: ControlServer?
   #endif
@@ -14,9 +16,9 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let windowController = MosaicWindowController()
     self.windowController = windowController
-    windowController.showWindow(nil)
-    NSApp.activate()
-    presentWhatsNewIfNeeded()
+    if !presentWhatsNewOnLaunch() {
+      showMainWindow()
+    }
     #if DEBUG
       synthesizeRightClickIfRequested()
       // The chord surfaces need a direct line to the root controller: they
@@ -122,20 +124,60 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     presentWhatsNew(marking: WhatsNew.currentVersion)
   }
 
-  private func presentWhatsNewIfNeeded() {
-    guard !WhatsNew.skipsAutomaticPresentation else { return }
-    let version = WhatsNew.currentVersion
-    guard WhatsNewRecord.shouldPresent(currentVersion: version) else { return }
-    presentWhatsNew(marking: version)
+  private func showMainWindow() {
+    guard !hasShownMainWindow, let windowController else { return }
+    hasShownMainWindow = true
+    windowController.showWindow(nil)
+    NSApp.activate()
   }
 
-  private func presentWhatsNew(marking version: String) {
+  /// True when the tour took the screen: the canvas waits behind it until the
+  /// reader is done, so a first launch opens on the tour and nothing else.
+  private func presentWhatsNewOnLaunch() -> Bool {
+    guard !WhatsNew.skipsAutomaticPresentation else { return false }
+    let version = WhatsNew.currentVersion
+    guard WhatsNewRecord.shouldPresent(currentVersion: version) else { return false }
+    let window = presentWhatsNew(marking: version) { [weak self] in
+      MainActor.assumeIsolated { self?.showMainWindow() }
+    }
+    // Synchronous on purpose: a queued block lands a runloop turn later, and
+    // by then AppKit has already seen the tour close as the last window.
+    whatsNewObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification,
+      object: window,
+      queue: nil
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.finishLaunchTour() }
+    }
+    return true
+  }
+
+  private func finishLaunchTour() {
+    if let whatsNewObserver {
+      NotificationCenter.default.removeObserver(whatsNewObserver)
+      self.whatsNewObserver = nil
+    }
+    showMainWindow()
+  }
+
+  @discardableResult
+  private func presentWhatsNew(
+    marking version: String,
+    onDismiss: (() -> Void)? = nil
+  ) -> NSWindow {
     whatsNew.present(
       pages: WhatsNew.pages,
+      theme: MosaicTheme(tint: MosaicBrand.tint),
       continueButtonTitle: "Continue",
       finishButtonTitle: "Done",
-      onFinish: { WhatsNewRecord.markPresented(currentVersion: version) },
-      onClose: { WhatsNewRecord.markPresented(currentVersion: version) }
+      onFinish: {
+        WhatsNewRecord.markPresented(currentVersion: version)
+        onDismiss?()
+      },
+      onClose: {
+        WhatsNewRecord.markPresented(currentVersion: version)
+        onDismiss?()
+      }
     )
   }
 }

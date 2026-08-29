@@ -38,6 +38,107 @@ public enum SoundtrackBrowse: String, Equatable, Sendable, CaseIterable {
   }
 }
 
+/// The picker navigates by content source rather than by media kind. A source
+/// owns its shelves and loading policy; songs, albums, playlists, and stations
+/// remain item kinds that can be bound to the app soundtrack.
+public enum SoundtrackDestination: String, CaseIterable, Equatable, Hashable, Sendable {
+  case forYou
+  case discover
+  case radio
+  case library
+
+  public var title: String {
+    switch self {
+    case .forYou: "For You"
+    case .discover: "Discover"
+    case .radio: "Radio"
+    case .library: "Library"
+    }
+  }
+
+  public var feeds: [SoundtrackFeed] {
+    switch self {
+    case .forYou:
+      [.mosaicRecent, .recentlyPlayed, .recommendations, .heavyRotation]
+    case .discover:
+      [.chartPlaylists, .chartAlbums, .chartSongs]
+    case .radio:
+      [.personalStation, .recentStations, .liveStations]
+    case .library:
+      [.recentlyAdded, .libraryPlaylists, .libraryAlbums, .librarySongs]
+    }
+  }
+}
+
+/// A single independently pageable shelf in the picker. This is deliberately
+/// separate from `RoomSoundtrack.Kind`: one feed can contain more than one
+/// media kind, while one item kind can appear in several destinations.
+public enum SoundtrackFeed: Hashable, Sendable {
+  case mosaicRecent
+  case recentlyPlayed
+  case recommendations
+  case heavyRotation
+  case chartAlbums
+  case chartSongs
+  case chartPlaylists
+  case personalStation
+  case recentStations
+  case liveStations
+  case stationGenre(String)
+  case recentlyAdded
+  case libraryAlbums
+  case librarySongs
+  case libraryPlaylists
+
+  public var title: String {
+    switch self {
+    case .mosaicRecent: "Resume in Mosaic"
+    case .recentlyPlayed: "Recently Played"
+    case .recommendations: "Made for You"
+    case .heavyRotation: "Heavy Rotation"
+    case .chartAlbums: "Top Albums"
+    case .chartSongs: "Top Songs"
+    case .chartPlaylists: "Top Playlists"
+    case .personalStation: "Personal Station"
+    case .recentStations: "Recently Played Stations"
+    case .liveStations: "Live Radio"
+    case .stationGenre(let genre): genre
+    case .recentlyAdded: "Recently Added"
+    case .libraryAlbums: "Albums"
+    case .librarySongs: "Songs"
+    case .libraryPlaylists: "Playlists"
+    }
+  }
+
+  public var destination: SoundtrackDestination {
+    switch self {
+    case .mosaicRecent, .recentlyPlayed, .recommendations, .heavyRotation:
+      .forYou
+    case .chartAlbums, .chartSongs, .chartPlaylists:
+      .discover
+    case .personalStation, .recentStations, .liveStations, .stationGenre:
+      .radio
+    case .recentlyAdded, .libraryAlbums, .librarySongs, .libraryPlaylists:
+      .library
+    }
+  }
+
+  public var isLocal: Bool {
+    if case .mosaicRecent = self { return true }
+    return false
+  }
+}
+
+/// State of the one cursor owned by a scoped shelf. `failed` deliberately
+/// retains its cursor so a retry never starts the feed over or loses a page.
+public enum NextPageState: Equatable, Sendable {
+  case unloaded
+  case idle(cursor: String)
+  case loading(cursor: String?)
+  case failed(cursor: String?, message: String)
+  case end
+}
+
 public struct CatalogSongHit: Equatable, Sendable, Identifiable {
   public var id: String
   public var title: String
@@ -93,6 +194,7 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
   public var artistName: String
   public var artworkURL: URL?
   public var addedAt: Date?
+  public var isLive: Bool
 
   public init(
     id: String,
@@ -100,7 +202,8 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
     title: String,
     artistName: String,
     artworkURL: URL? = nil,
-    addedAt: Date? = nil
+    addedAt: Date? = nil,
+    isLive: Bool = false
   ) {
     self.id = id
     self.kind = kind
@@ -108,6 +211,7 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
     self.artistName = artistName
     self.artworkURL = artworkURL
     self.addedAt = addedAt
+    self.isLive = isLive
   }
 
   public var displayName: String {
@@ -117,6 +221,10 @@ public struct SoundtrackPick: Equatable, Sendable, Identifiable {
   public var kindLabel: String { kind.label }
 
   public func fallbackSoundtrack() -> RoomSoundtrack? {
+    // A station URL can look playable even when the catalog lookup failed.
+    // Unlike library song/album/playlist links, it is not sufficient evidence
+    // that MusicKit can load the station or that it is live.
+    guard kind != .station else { return nil }
     guard !title.isEmpty, let url = MusicCatalogIdentity.playableURL(kind: kind, id: id) else {
       return nil
     }
@@ -171,17 +279,52 @@ public struct SoundtrackBrowsePage: Equatable, Sendable {
 
 struct SoundtrackBrowseSession: Equatable, Sendable {
   private(set) var pages: [SoundtrackBrowse: SoundtrackBrowsePage] = [:]
+  private(set) var feedPages: [SoundtrackFeed: SoundtrackBrowsePage] = [:]
+  private(set) var feedFailures: [SoundtrackFeed: String] = [:]
+  private(set) var feedLoading: Set<SoundtrackFeed> = []
 
   func items(for section: SoundtrackBrowse) -> [SoundtrackPick] {
     pages[section]?.items ?? []
+  }
+
+  func items(for feed: SoundtrackFeed) -> [SoundtrackPick] {
+    feedPages[feed]?.items ?? []
   }
 
   func hasLoaded(_ section: SoundtrackBrowse) -> Bool {
     pages[section] != nil
   }
 
+  func hasLoaded(_ feed: SoundtrackFeed) -> Bool {
+    feedPages[feed] != nil
+  }
+
+  func isLoading(_ feed: SoundtrackFeed) -> Bool {
+    feedLoading.contains(feed)
+  }
+
   func next(for section: SoundtrackBrowse) -> String? {
     pages[section]?.next
+  }
+
+  func next(for feed: SoundtrackFeed) -> String? {
+    feedPages[feed]?.next
+  }
+
+  func error(for feed: SoundtrackFeed) -> String? {
+    feedFailures[feed]
+  }
+
+  func state(for feed: SoundtrackFeed) -> NextPageState {
+    if feedLoading.contains(feed) {
+      return .loading(cursor: feedPages[feed]?.next)
+    }
+    if let message = feedFailures[feed] {
+      return .failed(cursor: feedPages[feed]?.next, message: message)
+    }
+    guard let page = feedPages[feed] else { return .unloaded }
+    if let next = page.next { return .idle(cursor: next) }
+    return .end
   }
 
   mutating func apply(_ page: SoundtrackBrowsePage, to section: SoundtrackBrowse) {
@@ -197,8 +340,48 @@ struct SoundtrackBrowseSession: Equatable, Sendable {
     }
   }
 
+  mutating func apply(_ page: SoundtrackBrowsePage, to feed: SoundtrackFeed) {
+    feedFailures[feed] = nil
+    feedLoading.remove(feed)
+    if var existing = feedPages[feed] {
+      var seen = Set(existing.items.map(Self.identity))
+      for item in page.items where seen.insert(Self.identity(item)).inserted {
+        existing.items.append(item)
+      }
+      existing.next = page.items.isEmpty ? nil : page.next
+      feedPages[feed] = existing
+    } else {
+      var seen = Set<String>()
+      let items = page.items.filter { seen.insert(Self.identity($0)).inserted }
+      feedPages[feed] = SoundtrackBrowsePage(
+        items: items,
+        next: items.isEmpty ? nil : page.next
+      )
+    }
+  }
+
+  mutating func beginLoading(_ feed: SoundtrackFeed) {
+    feedLoading.insert(feed)
+    feedFailures[feed] = nil
+  }
+
+  mutating func fail(_ feed: SoundtrackFeed, message: String) {
+    feedLoading.remove(feed)
+    feedFailures[feed] = message
+  }
+
+  mutating func finish(_ feed: SoundtrackFeed) {
+    feedLoading.remove(feed)
+    feedFailures[feed] = nil
+    feedPages[feed]?.next = nil
+  }
+
   mutating func finish(_ section: SoundtrackBrowse) {
     pages[section]?.next = nil
+  }
+
+  private static func identity(_ item: SoundtrackPick) -> String {
+    "\(item.kind.rawValue)\u{1F}\(item.id)"
   }
 }
 
@@ -206,7 +389,9 @@ public enum MusicCatalogIdentity {
   public static func id(from url: URL) -> String? {
     let last = url.lastPathComponent
     guard !last.isEmpty else { return nil }
-    if last.allSatisfy(\.isNumber) || isLibraryID(last) || last.hasPrefix("pl.") {
+    if last.allSatisfy(\.isNumber) || isLibraryID(last) || last.hasPrefix("pl.")
+      || last.hasPrefix("ra.")
+    {
       return last
     }
     return nil
@@ -229,6 +414,7 @@ public enum MusicCatalogIdentity {
     case .song: path = "library/songs"
     case .album: path = "library/albums"
     case .playlist: path = "library/playlist"
+    case .station: return nil
     }
     return URL(string: "https://music.apple.com/\(path)/\(id)")
   }
@@ -242,6 +428,9 @@ public enum MusicCatalogIdentity {
     case .playlist:
       guard id.hasPrefix("pl.") else { return nil }
       return URL(string: "https://music.apple.com/playlist/\(id)")
+    case .station:
+      guard !id.isEmpty else { return nil }
+      return URL(string: "https://music.apple.com/station/\(id)")
     }
   }
 }
@@ -260,6 +449,9 @@ public struct MusicCatalogClient: Sendable {
   public var resolve: @Sendable (CatalogSongHit) async throws -> CatalogSongHit
   public var recentlyAdded: @Sendable () async throws -> [SoundtrackPick]
   public var browse: @Sendable (SoundtrackBrowse, String?) async throws -> SoundtrackBrowsePage
+  /// Loads one independently pageable shelf. The legacy `browse` closure is
+  /// retained for callers that still use the pre-source picker API.
+  public var browseFeed: @Sendable (SoundtrackFeed, String?) async throws -> SoundtrackBrowsePage
   public var resolvePick: @Sendable (SoundtrackPick) async throws -> RoomSoundtrack
   public var tracks: @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack]
 
@@ -270,17 +462,44 @@ public struct MusicCatalogClient: Sendable {
     search: @escaping @Sendable (String) async throws -> [SoundtrackPick],
     resolve: @escaping @Sendable (CatalogSongHit) async throws -> CatalogSongHit,
     recentlyAdded: @escaping @Sendable () async throws -> [SoundtrackPick],
-    browse: @escaping @Sendable (SoundtrackBrowse, String?) async throws -> SoundtrackBrowsePage,
+    browse: @escaping @Sendable (SoundtrackBrowse, String?) async throws -> SoundtrackBrowsePage = { _, _ in SoundtrackBrowsePage() },
     resolvePick: @escaping @Sendable (SoundtrackPick) async throws -> RoomSoundtrack,
-    tracks: @escaping @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack] = { _ in [] }
+    tracks: @escaping @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack] = { _ in [] },
+    browseFeed: (@Sendable (SoundtrackFeed, String?) async throws -> SoundtrackBrowsePage)? = nil
   ) {
     self.requestAuthorization = requestAuthorization
     self.search = search
     self.resolve = resolve
     self.recentlyAdded = recentlyAdded
     self.browse = browse
+    let legacyBrowse = browse
+    self.browseFeed = browseFeed ?? { feed, cursor in
+      guard let section = Self.legacySection(for: feed) else { return SoundtrackBrowsePage() }
+      return try await legacyBrowse(section, cursor)
+    }
     self.resolvePick = resolvePick
     self.tracks = tracks
+  }
+
+  public init(
+    requestAuthorization: @escaping @Sendable () async -> MusicCatalogStatus,
+    search: @escaping @Sendable (String) async throws -> [SoundtrackPick],
+    resolve: @escaping @Sendable (CatalogSongHit) async throws -> CatalogSongHit,
+    recentlyAdded: @escaping @Sendable () async throws -> [SoundtrackPick],
+    browseFeed: @escaping @Sendable (SoundtrackFeed, String?) async throws -> SoundtrackBrowsePage,
+    resolvePick: @escaping @Sendable (SoundtrackPick) async throws -> RoomSoundtrack,
+    tracks: @escaping @Sendable (SoundtrackPick) async throws -> [SoundtrackTrack] = { _ in [] }
+  ) {
+    self.init(
+      requestAuthorization: requestAuthorization,
+      search: search,
+      resolve: resolve,
+      recentlyAdded: recentlyAdded,
+      browse: { _, _ in SoundtrackBrowsePage() },
+      resolvePick: resolvePick,
+      tracks: tracks,
+      browseFeed: browseFeed
+    )
   }
 
   public static let unavailable = MusicCatalogClient(
@@ -320,13 +539,14 @@ public struct MusicCatalogClient: Sendable {
       search: { term in
         var request = MusicCatalogSearchRequest(
           term: term,
-          types: [Album.self, Playlist.self, Song.self]
+          types: [Album.self, Playlist.self, Song.self, Station.self]
         )
         request.limit = 25
         let response = try await request.response()
         return response.albums.map(Self.pick(from:))
           + response.playlists.map(Self.pick(from:))
           + response.songs.map { Self.hit(from: $0).pick }
+          + response.stations.map(Self.pick(from:))
       },
       resolve: { hit in
         try await Self.resolveCatalogSong(id: hit.id) ?? hit
@@ -347,8 +567,23 @@ public struct MusicCatalogClient: Sendable {
       },
       tracks: { pick in
         try await Self.loadTracks(pick)
+      },
+      browseFeed: { feed, cursor in
+        try await Self.loadFeed(feed, cursor: cursor)
       }
     )
+  }
+
+  private static func legacySection(for feed: SoundtrackFeed) -> SoundtrackBrowse? {
+    switch feed {
+    case .libraryAlbums: .albums
+    case .librarySongs: .songs
+    case .recommendations, .heavyRotation: .mix
+    case .mosaicRecent, .recentlyPlayed, .chartAlbums, .chartSongs, .chartPlaylists,
+        .personalStation, .recentStations, .liveStations, .stationGenre, .recentlyAdded,
+        .libraryPlaylists:
+      nil
+    }
   }
 
   private static func hit(from song: Song) -> CatalogSongHit {
@@ -383,6 +618,17 @@ public struct MusicCatalogClient: Sendable {
     )
   }
 
+  private static func pick(from station: Station) -> SoundtrackPick {
+    SoundtrackPick(
+      id: station.id.rawValue,
+      kind: .station,
+      title: station.name,
+      artistName: station.stationProviderName ?? "",
+      artworkURL: station.artwork?.url(width: 1400, height: 1400),
+      isLive: station.isLive
+    )
+  }
+
   private static func isPrivacyAcknowledgement(_ error: Error) -> Bool {
     if let subscriptionError = error as? MusicSubscription.Error,
       subscriptionError == .privacyAcknowledgementRequired
@@ -414,6 +660,154 @@ public struct MusicCatalogClient: Sendable {
     }
   }
 
+  private static func loadFeed(
+    _ feed: SoundtrackFeed,
+    cursor: String?
+  ) async throws -> SoundtrackBrowsePage {
+    switch feed {
+    case .mosaicRecent:
+      return SoundtrackBrowsePage()
+    case .recentlyPlayed:
+      return try await loadLibraryPage(
+        path: cursor ?? "/v1/me/recent/played?types=albums,library-albums,playlists,library-playlists,stations",
+        kinds: [.album, .playlist, .station],
+        limit: browsePageSize
+      )
+    case .recommendations:
+      return try await loadRecommendationPage(cursor: cursor)
+    case .heavyRotation:
+      return try await loadLibraryPage(
+        path: cursor ?? "/v1/me/history/heavy-rotation",
+        kinds: [.album, .song, .playlist],
+        limit: browsePageSize
+      )
+    case .chartAlbums:
+      return try await loadChartPage(type: Album.self, cursor: cursor) { response in
+        response.albumCharts.first?.items.map(Self.pick(from:)) ?? []
+      }
+    case .chartSongs:
+      return try await loadChartPage(type: Song.self, cursor: cursor) { response in
+        response.songCharts.first?.items.map { Self.hit(from: $0).pick } ?? []
+      }
+    case .chartPlaylists:
+      return try await loadChartPage(type: Playlist.self, cursor: cursor) { response in
+        response.playlistCharts.first?.items.map(Self.pick(from:)) ?? []
+      }
+    case .personalStation:
+      guard cursor == nil else { return SoundtrackBrowsePage() }
+      return try await loadPersonalStationPage()
+    case .recentStations:
+      return try await loadLibraryPage(
+        path: cursor ?? "/v1/me/recent/radio-stations",
+        kinds: [.station],
+        limit: browsePageSize
+      )
+    case .liveStations:
+      return try await loadLiveStationsPage(cursor: cursor)
+    case .stationGenre:
+      return SoundtrackBrowsePage()
+    case .recentlyAdded:
+      return try await loadLibraryPage(
+        path: cursor ?? "/v1/me/library/recently-added",
+        kinds: [.album, .playlist],
+        limit: browsePageSize
+      )
+    case .libraryAlbums:
+      return try await loadBrowse(.albums, cursor: cursor)
+    case .librarySongs:
+      return try await loadBrowse(.songs, cursor: cursor)
+    case .libraryPlaylists:
+      return try await loadLibraryPage(
+        path: cursor ?? "/v1/me/library/playlists",
+        kinds: [.playlist],
+        limit: browsePageSize,
+        excludingMixes: false
+      )
+    }
+  }
+
+  private static func loadRecommendationPage(cursor: String?) async throws -> SoundtrackBrowsePage {
+    guard cursor == nil else { return SoundtrackBrowsePage() }
+    let response = try await MusicPersonalRecommendationsRequest().response()
+    var seen = Set<String>()
+    var picks: [SoundtrackPick] = []
+    for recommendation in response.recommendations {
+      for item in recommendation.items {
+        let pick: SoundtrackPick
+        switch item {
+        case .album(let album): pick = Self.pick(from: album)
+        case .playlist(let playlist): pick = Self.pick(from: playlist)
+        case .station(let station): pick = Self.pick(from: station)
+        @unknown default: continue
+        }
+        let identity = "\(pick.kind.rawValue)\u{1F}\(pick.id)"
+        guard seen.insert(identity).inserted else { continue }
+        picks.append(pick)
+        if picks.count >= browsePageSize { return SoundtrackBrowsePage(items: picks) }
+      }
+    }
+    return SoundtrackBrowsePage(items: picks)
+  }
+
+  private static func loadChartPage<T: MusicCatalogChartRequestable>(
+    type: T.Type,
+    cursor: String?,
+    map: (MusicCatalogChartsResponse) -> [SoundtrackPick]
+  ) async throws -> SoundtrackBrowsePage {
+    guard cursor == nil else { return SoundtrackBrowsePage() }
+    var request = MusicCatalogChartsRequest(
+      kinds: [.mostPlayed],
+      types: [type]
+    )
+    request.limit = browsePageSize
+    let response = try await request.response()
+    return SoundtrackBrowsePage(items: Array(map(response).prefix(browsePageSize)))
+  }
+
+  private static func loadPersonalStationPage() async throws -> SoundtrackBrowsePage {
+    let storefront = try await MusicDataRequest.currentCountryCode
+    guard let url = personalStationURL(storefront: storefront) else {
+      throw MusicCatalogClientError.notFound
+    }
+    let feed = try await fetchFeed(url: url)
+    return SoundtrackBrowsePage(items: feed.picks(kinds: [.station]))
+  }
+
+  /// Builds the documented personal-station endpoint. Keeping this separate
+  /// from the request makes the path easy to regression-test without making a
+  /// MusicKit network request.
+  public static func personalStationURL(storefront: String) -> URL? {
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = "api.music.apple.com"
+    components.path = "/v1/catalog/\(storefront)/stations"
+    components.queryItems = [URLQueryItem(name: "filter[identity]", value: "personal")]
+    return components.url
+  }
+
+  public static func personalStationURL(for storefront: String) -> URL? {
+    personalStationURL(storefront: storefront)
+  }
+
+  private static func loadLiveStationsPage(cursor: String?) async throws -> SoundtrackBrowsePage {
+    let path: String
+    if let cursor {
+      path = cursor
+    } else {
+      let storefront = try await MusicDataRequest.currentCountryCode
+      path = "/v1/catalog/\(storefront)/stations?filter[featured]=apple-music-live-radio"
+    }
+    // The featured live-radio endpoint returns its complete, small set and
+    // explicitly does not accept a `limit` parameter.
+    guard let url = musicURL(path: path, limit: nil, includeCatalog: false, sort: nil)
+    else { throw MusicCatalogClientError.notFound }
+    let feed = try await fetchFeed(url: url)
+    return SoundtrackBrowsePage(
+      items: feed.picks(kinds: [.station]),
+      next: feed.next
+    )
+  }
+
   private static func collectLibrary(
     path: String,
     kinds: Set<RoomSoundtrack.Kind>,
@@ -430,7 +824,9 @@ public struct MusicCatalogClient: Sendable {
         kinds: kinds,
         limit: pageSize
       )
-      for item in page.items where seen.insert(item.id).inserted {
+      for item in page.items
+      where seen.insert("\(item.kind.rawValue)\u{1F}\(item.id)").inserted
+      {
         collected.append(item)
         if collected.count >= maxItems { return collected }
       }
@@ -584,16 +980,23 @@ public struct MusicCatalogClient: Sendable {
   }
 
   private static func resolvePick(_ pick: SoundtrackPick) async throws -> RoomSoundtrack {
-    let resolved: RoomSoundtrack?
     switch pick.kind {
     case .song:
-      resolved = await songSoundtrack(id: pick.id)
+      if let resolved = await songSoundtrack(id: pick.id) {
+        return preferringArtwork(resolved, pick.artworkURL)
+      }
     case .album:
-      resolved = try? await resolveAlbum(id: pick.id)
+      if let resolved = try? await resolveAlbum(id: pick.id) {
+        return preferringArtwork(resolved, pick.artworkURL)
+      }
     case .playlist:
-      resolved = try? await resolvePlaylist(id: pick.id)
-    }
-    if let resolved {
+      if let resolved = try? await resolvePlaylist(id: pick.id) {
+        return preferringArtwork(resolved, pick.artworkURL)
+      }
+    case .station:
+      // Station lookup is authoritative. Do not turn a lookup failure into a
+      // synthetic URL that lets the picker dismiss before playback fails.
+      let resolved = try await resolveStation(id: pick.id)
       return preferringArtwork(resolved, pick.artworkURL)
     }
     if let fallback = pick.fallbackSoundtrack() {
@@ -683,6 +1086,17 @@ public struct MusicCatalogClient: Sendable {
     throw MusicCatalogClientError.noPlayableItem
   }
 
+  private static func resolveStation(id: String) async throws -> RoomSoundtrack {
+    var catalog = MusicCatalogResourceRequest<Station>(matching: \.id, equalTo: MusicItemID(id))
+    catalog.limit = 1
+    if let station = try await catalog.response().items.first,
+      let soundtrack = stationSoundtrack(station)
+    {
+      return soundtrack
+    }
+    throw MusicCatalogClientError.noPlayableItem
+  }
+
   private static func loadTracks(_ pick: SoundtrackPick) async throws -> [SoundtrackTrack] {
     switch pick.kind {
     case .song:
@@ -691,6 +1105,8 @@ public struct MusicCatalogClient: Sendable {
       return try await songs(fromAlbum: pick.id)
     case .playlist:
       return try await songs(fromPlaylist: pick.id)
+    case .station:
+      return []
     }
   }
 
@@ -809,13 +1225,26 @@ public struct MusicCatalogClient: Sendable {
     )
   }
 
+  private static func stationSoundtrack(_ station: Station) -> RoomSoundtrack? {
+    soundtrack(
+      kind: .station,
+      id: station.id.rawValue,
+      title: station.name,
+      artistName: station.stationProviderName ?? "",
+      url: station.url,
+      artworkURL: station.artwork?.url(width: 1400, height: 1400),
+      isLive: station.isLive
+    )
+  }
+
   private static func soundtrack(
     kind: RoomSoundtrack.Kind,
     id: String,
     title: String,
     artistName: String,
     url: URL?,
-    artworkURL: URL?
+    artworkURL: URL?,
+    isLive: Bool = false
   ) -> RoomSoundtrack? {
     guard let url else { return nil }
     return RoomSoundtrack(
@@ -824,7 +1253,8 @@ public struct MusicCatalogClient: Sendable {
       title: title,
       artistName: artistName,
       url: url,
-      artworkURL: artworkURL
+      artworkURL: artworkURL,
+      isLive: isLive
     )
   }
 
@@ -894,10 +1324,12 @@ struct RecentlyAddedFeed: Decodable {
   struct Attributes: Decodable {
     var name: String?
     var artistName: String?
+    var stationProviderName: String?
     var dateAdded: String?
     var artwork: Artwork?
     var playlistType: String?
     var playParams: PlayParams?
+    var isLive: Bool?
   }
 
   struct PlayParams: Decodable {
@@ -956,11 +1388,16 @@ struct RecentlyAddedFeed: Decodable {
         id: catalog?.id ?? item.attributes?.playParams?.catalogId ?? item.id,
         kind: kind,
         title: title,
-        artistName: item.attributes?.artistName ?? catalog?.attributes?.artistName ?? "",
+        artistName: item.attributes?.artistName
+          ?? item.attributes?.stationProviderName
+          ?? catalog?.attributes?.artistName
+          ?? catalog?.attributes?.stationProviderName
+          ?? "",
         artworkURL: Self.artworkURL(
           from: item.attributes?.artwork?.url ?? catalog?.attributes?.artwork?.url
         ),
-        addedAt: Self.date(from: item.attributes?.dateAdded)
+        addedAt: Self.date(from: item.attributes?.dateAdded),
+        isLive: item.attributes?.isLive ?? catalog?.attributes?.isLive ?? false
       )
     }
   }
@@ -970,6 +1407,7 @@ struct RecentlyAddedFeed: Decodable {
     if value.contains("album") { return .album }
     if value.contains("playlist") { return .playlist }
     if value.contains("song") { return .song }
+    if value.contains("station") { return .station }
     return nil
   }
 

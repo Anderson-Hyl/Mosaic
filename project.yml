@@ -25,9 +25,6 @@ settings:
 packages:
   MosaicPackage:
     path: MosaicPackage
-  TourKit:
-    url: https://github.com/rampatra/TourKit
-    from: 1.0.0
 targets:
   Mosaic:
     type: application
@@ -100,8 +97,6 @@ targets:
         product: MosaicControl
       - package: MosaicPackage
         product: MosaicCore
-      - package: TourKit
-        product: TourKit
 schemes:
   Mosaic:
     build:
