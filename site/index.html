@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -41,16 +41,53 @@
         <p class="zh-lead">终端、agent、笔记、网页、别的应用的窗口，全部活在同一块无限画布上。你摆放它们，agent 通过 MCP 与你改动同一块画布。</p>
         <p class="en-sub">Terminals, agents, notes, web pages and other apps' windows live on one infinite canvas — and agents edit that same canvas through MCP.</p>
         <div class="cta-row">
-          <a class="btn btn-lg" href="#download">下载 DMG</a>
+          <a class="btn btn-lg" href="https://github.com/Anderson-Hyl/mosaic-web/releases">下载 DMG</a>
           <span class="cta-note">macOS 15+ · Apple Silicon<br>签名并公证 Signed &amp; notarized</span>
         </div>
       </div>
-      <div class="hero-stage">
-        <img class="shot" src="assets/canvas-strands.png" width="720" height="420" alt="Mosaic 画布上三块 tile：agent、测试和笔记，各占一块地面。">
-        <img class="pill" src="assets/attention-pill.png" width="168" height="28" alt="2 waiting">
+      <div class="hero-stage" role="group" aria-label="Mosaic 画布与其中的 Terminal、Git tile">
+        <figure class="hero-shot hero-shot-terminal">
+          <img src="assets/tile-terminal.png" width="960" height="560" decoding="async" alt="Grok terminal tile：agent 通过 MCP 创建了 Git tile。">
+        </figure>
+        <figure class="hero-shot hero-shot-git">
+          <img src="assets/tile-git.png" width="1040" height="680" decoding="async" alt="Git tile：RoomStore.swift 的本地改动。">
+        </figure>
+        <figure class="hero-shot hero-shot-canvas">
+          <img src="assets/canvas-strands.png" width="960" height="560" fetchpriority="high" alt="Mosaic 画布：Grok 终端、Git diff 和笔记在同一个工作区里。">
+        </figure>
       </div>
     </div>
   </header>
+
+  <section class="section shots" aria-labelledby="shots-title">
+    <div class="wrap">
+      <div class="shots-copy">
+        <div class="eyebrow canvas">视距 · Three distances</div>
+        <h2 id="shots-title">需要多少上下文，就靠近多少</h2>
+        <p class="h2-en">Overview, workspace, or one tile. You never leave the canvas.</p>
+      </div>
+      <div class="shot-stage">
+        <figure class="shot-cell shot-cell-overview">
+          <figcaption><span>Overview</span><span>· 总览</span></figcaption>
+          <div class="shot-frame">
+            <img src="assets/canvas-overview.png" width="960" height="560" loading="lazy" decoding="async" alt="总览：Grok 在等你，Git 和笔记只显示身份。">
+          </div>
+        </figure>
+        <figure class="shot-cell shot-cell-workspace">
+          <figcaption><span>Workspace</span><span>· 工作区</span></figcaption>
+          <div class="shot-frame">
+            <img src="assets/workspace-maximized.png" width="960" height="560" loading="lazy" decoding="async" alt="工作区最大化：同一组 tile 铺满窗口。">
+          </div>
+        </figure>
+        <figure class="shot-cell shot-cell-tile">
+          <figcaption><span>Tile</span><span>· 瓦片</span></figcaption>
+          <div class="shot-frame">
+            <img src="assets/tile-maximized.png" width="960" height="560" loading="lazy" decoding="async" alt="Git tile 最大化，diff 铺满窗口。">
+          </div>
+        </figure>
+      </div>
+    </div>
+  </section>
 
   <section class="section" id="canvas">
     <div class="wrap">
@@ -75,7 +112,6 @@
           <p>最小的单位。⌘ 加数字给常用 tile 一个相机快捷键；双击最大化，Esc 回到画布。</p>
         </article>
       </div>
-      <img class="lobby-shot" src="assets/lobby.png" width="560" height="280" alt="门厅：拖放开始，或点 Terminal、Agent、Note、Web。">
     </div>
   </section>
 
@@ -184,8 +220,7 @@
     <h2>把工作面搬进一个窗口</h2>
     <p class="h2-en">Move every surface into one window.</p>
     <div class="cta-row">
-      <a class="btn btn-lg btn-xl" href="#download">下载 DMG</a>
-      <a class="btn btn-lg btn-ghost" href="https://github.com/Anderson-Hyl/Mosaic">在 GitHub 上查看</a>
+      <a class="btn btn-lg btn-xl" href="https://github.com/Anderson-Hyl/mosaic-web/releases">下载 DMG</a>
     </div>
     <p class="muted" style="margin-top:20px">macOS 15 或更高 · Apple Silicon · 已签名并公证<br>Requires macOS 15+. Signed and notarized; no account, no sync.</p>
   </section>
@@ -193,10 +228,6 @@
   <footer class="foot">
     <div class="foot-inner">
       <span>Mosaic · 一块画布，装下所有工作面</span>
-      <span class="foot-links">
-        <a href="https://github.com/Anderson-Hyl/Mosaic">GitHub</a>
-        <a href="#canvas">文档 Docs</a>
-      </span>
     </div>
   </footer>
 </body>
