@@ -18,7 +18,6 @@ public final class MosaicRootViewController: NSViewController {
   private var tileRenameEditor: TileRenameViewController?
   private var workspaceDeleteConfirm: WorkspaceDeleteViewController?
   private var roomEditor: RoomEditorViewController?
-  private var prReviewEditor: PRReviewEditorViewController?
   private var roomSettingsEditor: RoomSettingsViewController?
   private var soundtrackPicker: SoundtrackPickerViewController?
   private var windowPicker: WindowPickerViewController?
@@ -743,9 +742,6 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onGoHome = { [weak self] in
       self?.goHomeFromChrome()
     }
-    canvas.onPRReview = { [weak self] in
-      self?.store.send(.prReviewTapped)
-    }
     canvas.onOpenRecentRoom = { [weak self] roomID in
       self?.store.send(
         .workspaceSelected(roomID: roomID, workspaceID: nil, source: .sidebar)
@@ -816,7 +812,6 @@ public final class MosaicRootViewController: NSViewController {
     _ = store.workspaceEditorError
     _ = store.worktreeSheetError
     _ = store.roomEditorError
-    _ = store.prReviewEditorError
 
     if let target = store.workspaceEditor, workspaceEditor == nil {
       let editor = WorkspaceEditorViewController(
@@ -1137,29 +1132,6 @@ public final class MosaicRootViewController: NSViewController {
       newItemSheet = nil
     }
 
-    if store.isPRReviewEditorPresented, prReviewEditor == nil {
-      let editor = PRReviewEditorViewController(
-        theme: MosaicTheme(tint: store.tint),
-        defaultDirectory: store.activeWorkspaceDirectory ?? store.roomDirectory,
-        onSubmit: { [weak self] draft in
-          self?.store.send(.prReviewSubmitted(draft))
-        },
-        onCancel: { [weak self] in
-          self?.store.send(.prReviewCancelled)
-        }
-      )
-      install(sheet: editor)
-      prReviewEditor = editor
-    } else if store.isPRReviewEditorPresented, let editor = prReviewEditor {
-      if let message = store.prReviewEditorError {
-        editor.presentError(message)
-        store.send(.prReviewErrorConsumed)
-      }
-    } else if !store.isPRReviewEditorPresented, let editor = prReviewEditor {
-      dismiss(sheet: editor)
-      prReviewEditor = nil
-    }
-
     ensureSheetsAreHosted()
   }
 
@@ -1277,7 +1249,6 @@ public final class MosaicRootViewController: NSViewController {
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,
-      prReviewEditor,
       wallpaperSheet,
       newItemSheet,
       tileDeleteSheet,
@@ -1400,10 +1371,6 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicToggleMaximize(_ sender: Any?) {
     toggleMaximizeFromKeyboard()
-  }
-
-  @objc public func mosaicOpenPRReview(_ sender: Any?) {
-    store.send(.prReviewTapped)
   }
 
   @objc public func mosaicNew(_ sender: Any?) {

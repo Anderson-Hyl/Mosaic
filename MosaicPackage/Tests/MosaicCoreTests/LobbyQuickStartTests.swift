@@ -8,14 +8,13 @@ struct LobbyQuickStartTests {
   private let rain = UUID(uuidString: "00000000-0000-0000-0000-0000000000A3")!
 
   @Test
-  func actionsUseTheCreateMenuAndRecipeIDs() {
+  func actionsUseTheCreateMenuIDs() {
     #expect(LobbyQuickStart.actions.map(\.id) == [
       CanvasNodeKind.terminal.rawValue,
       LobbyQuickStart.agentActionID,
       CanvasNodeKind.note.rawValue,
       CanvasNodeKind.web.rawValue,
       LobbyQuickStart.worktreeActionID,
-      LobbyQuickStart.prReviewActionID,
     ])
     #expect(LobbyQuickStart.worktreeActionID == "mosaic.worktree")
     #expect(LobbyQuickStart.headline == "Drop something to start")

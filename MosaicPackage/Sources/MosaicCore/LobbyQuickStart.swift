@@ -40,7 +40,6 @@ public struct LobbyQuickStartRoom: Equatable, Identifiable, Sendable {
 public enum LobbyQuickStart {
   public static let agentActionID = "mosaic.agent"
   public static let worktreeActionID = "mosaic.worktree"
-  public static let prReviewActionID = "mosaic.pr-review"
   public static let recentLimit = 4
 
   public static let headline = "Drop something to start"
@@ -72,11 +71,6 @@ public enum LobbyQuickStart {
       id: worktreeActionID,
       title: "Worktree…",
       systemImage: "plus.rectangle.on.folder"
-    ),
-    LobbyQuickStartAction(
-      id: prReviewActionID,
-      title: "PR Review…",
-      systemImage: "text.badge.checkmark"
     ),
   ]
 

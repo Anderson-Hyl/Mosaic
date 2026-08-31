@@ -43,19 +43,18 @@ struct JumpPaletteCatalogTests {
     )
 
     #expect(items.map(\.section) == [
-      .loadedTile, .loadedTile, .waitingElsewhere, .room, .action, .action,
+      .loadedTile, .loadedTile, .waitingElsewhere, .room, .action,
     ])
     #expect(items[0].title == "Agent · rebase", "waiting tiles on this room come first")
     #expect(items[1].title == "Scratch")
     #expect(items[2].title == "Agent · terminal — Mosaic")
     #expect(items[3].title == "Mosaic")
     #expect(items[3].systemImage == "square.grid.2x2")
-    #expect(items[4].destination == .action(.prReview))
-    #expect(items[5].destination == .action(.worktree))
+    #expect(items[4].destination == .action(.worktree))
   }
 
   @Test
-  func queryFiltersByTitleAndRecipeLabel() {
+  func queryFiltersByTitleAndActionLabel() {
     let items = JumpPaletteCatalog.items(
       loadedTiles: [
         JumpPaletteSourceTile(id: agent, title: "Agent · rebase", kind: .agent),
@@ -67,8 +66,8 @@ struct JumpPaletteCatalogTests {
     let agents = JumpPaletteCatalog.filter(items, query: "ag")
     #expect(agents.map(\.title) == ["Agent · rebase"])
 
-    let recipes = JumpPaletteCatalog.filter(items, query: "review")
-    #expect(recipes.map(\.destination) == [.action(.prReview)])
+    let actions = JumpPaletteCatalog.filter(items, query: "worktree")
+    #expect(actions.map(\.destination) == [.action(.worktree)])
 
     let rooms = JumpPaletteCatalog.filter(items, query: "mosaic")
     #expect(rooms.map(\.destination) == [.room(otherRoom)])

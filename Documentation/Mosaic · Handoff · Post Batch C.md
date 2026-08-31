@@ -1,5 +1,9 @@
 # Handoff · Post Batch C (review polish, PR practice, camera)
 
+> **`prReview` / `Scripts/pr-review` were removed 2026-08-31.** Do not restore
+> them. Camera settle policy below still stands. Tombstone:
+> [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).
+
 > **Session 2026-08-12.** Batch C shipped, then owner review found sidebar /
 > sticky / ghost-workspace bugs and camera jank on dense rooms. Workflow
 > recipes are **designed** (not implemented); a MCP script stands in for

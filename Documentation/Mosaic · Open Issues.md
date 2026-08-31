@@ -5,7 +5,7 @@ Items are **open product or engineering gaps**, not rejected ideas.
 Settled non-goals (e.g. click-through into window-stream tiles, click-as-MCP)
 stay out of this list unless someone reopens them.
 
-Last updated: 2026-08-15 (URL drop beats preview images; Worktree… tile; sidebar workspace accent).
+Last updated: 2026-08-31 (`prReview` recipe removed).
 
 ---
 
@@ -106,14 +106,13 @@ Full plan + results: [`Mosaic · Handoff · Batch C.md`](./Mosaic%20%C2%B7%20Han
 
 ## Workflow recipes
 
-Design: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).  
-Handoff: [`Mosaic · Handoff · Git Inspect & PR Review.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Git%20Inspect%20%26%20PR%20Review.md).
+Removed 2026-08-31. Tombstone: [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md). Git inspect remains in [`Mosaic · Handoff · Git Inspect & PR Review.md`](./Mosaic%20%C2%B7%20Handoff%20%C2%B7%20Git%20Inspect%20%26%20PR%20Review.md).
 
 | ID | Issue | Notes |
 | -- | ----- | ----- |
-| R1 | Recipe engine + `prReview` one-click workstation | **Fixed 2026-08-12:** File ▸ Open PR Review… (⇧⌘R); `mosaic_run_workflow` recipe `prReview`; pure plan + install on room load. `Scripts/pr-review` remains a manual MCP playbook stand-in. |
-| R2 | Tile interop / findings | After R1: agent → sticky/note via slot-aware tools; no click-as-MCP. |
-| R3 | Further recipes / user-authored plans | Open; same template as `prReview`. |
+| R1 | Recipe engine + `prReview` one-click workstation | **Removed 2026-08-31.** Menu, lobby, ⌘K, `mosaic_run_workflow`, and `Scripts/pr-review` are gone. Do not rebuild. Worktree… is the checkout bootstrap. |
+| R2 | Tile interop / findings | **Removed** with R1. No slot-aware findings. |
+| R3 | Further recipes / user-authored plans | **Removed.** Do not grow a recipe engine. |
 
 ---
 
@@ -131,6 +130,4 @@ Residual work is M2/M3 quality, not dual-architecture cleanup.
 
 ## Suggested next reviews
 
-1. R2 findings tools (`mosaic_add_finding` / compile review) once PR rooms are used in anger.
-2. Optional worktree auto-checkout inside `prReview` (C2 create is ready; recipe still wants an existing directory).
-3. Persistence / room switch edge cases; reconcile stale inventory docs (X2).
+1. Persistence / room switch edge cases; reconcile stale inventory docs (X2).

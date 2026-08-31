@@ -102,12 +102,12 @@ struct JumpPaletteFeatureTests {
   }
 
   @Test
-  func pickRecipeOpensThePRReviewSheet() async throws {
+  func pickActionOpensTheWorktreeSheet() async throws {
     let store = try await readyStore()
     await store.send(.jumpPalette(.opened))
-    await store.send(.jumpPalette(.pick(.action(.prReview))))
-    await store.receive(\.prReviewTapped)
-    #expect(store.state.isPRReviewEditorPresented)
+    await store.send(.jumpPalette(.pick(.action(.worktree))))
+    await store.receive(\.worktreeRequested)
+    #expect(store.state.worktreeSheet != nil)
     #expect(store.state.isJumpPalettePresented == false)
     await store.finish()
   }

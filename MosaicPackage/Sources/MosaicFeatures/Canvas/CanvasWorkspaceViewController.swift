@@ -166,7 +166,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onGoHome = onGoHome }
   }
 
-  public var onPRReview: (() -> Void)?
   public var onOpenRecentRoom: ((UUID) -> Void)?
 
   public var lobbyRecentRooms: [LobbyQuickStartRoom] = [] {
@@ -879,10 +878,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   func handleQuickStartAction(_ id: String) {
     let point = cameraViewport?.center ?? store.viewport.center
-    if id == LobbyQuickStart.prReviewActionID {
-      onPRReview?()
-      return
-    }
     if id == LobbyQuickStart.agentActionID {
       presentQuickStartAgentMenu()
       return

@@ -1,19 +1,16 @@
 import Foundation
 
 public enum JumpPaletteActionID: String, Equatable, Sendable, CaseIterable {
-  case prReview
   case worktree
 
   public var title: String {
     switch self {
-    case .prReview: "Open PR Review…"
     case .worktree: "New Worktree…"
     }
   }
 
   public var systemImage: String {
     switch self {
-    case .prReview: "text.badge.checkmark"
     case .worktree: "plus.rectangle.on.folder"
     }
   }
@@ -205,7 +202,7 @@ public enum JumpPaletteCatalog: Sendable {
         id: "action:\(action.rawValue)",
         section: .action,
         title: action.title,
-        subtitle: "recipe",
+        subtitle: "action",
         systemImage: action.systemImage,
         destination: .action(action)
       )

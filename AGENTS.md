@@ -25,11 +25,11 @@ or click-through into other processes, also read:
 6. `Documentation/Mosaic · Window Stream Investigation.md`
 7. `Demos/WindowStreamDemo/README.md` (standalone spike; not part of the app target)
 
-When working on **workflow recipes** (one-click workstations such as PR review,
-slot layouts, or later tile-to-tile findings), also read:
-
-8. `Documentation/Mosaic · Workflow Recipes.md`
-9. `Documentation/Mosaic · Handoff · Post Batch C.md` (practice script, camera policy)
+**Workflow recipes are removed.** Do not reintroduce `prReview`,
+`mosaic_run_workflow`, Open PR Review…, slot layouts, or findings tools.
+Worktree… bootstraps a checkout; drop a URL for a PR page. The tombstone is
+`Documentation/Mosaic · Workflow Recipes.md`. Camera settle policy for dense
+rooms still lives in `Documentation/Mosaic · Handoff · Post Batch C.md`.
 
 When working on **drag alignment guides**, a digital-rain / toy tile, or
 locking Mosaic with Touch ID, also read:
