@@ -96,6 +96,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// feature — it drives the sidebar highlight and the terminal default
   /// directory, neither of which `CanvasFeature` knows about.
   public var onRegionSelected: ((UUID?) -> Void)?
+  /// Workspace membership is a room-level fact. The canvas reports a completed
+  /// drop, but the app feature owns the single canonical mutation route.
+  public var onWorkspaceMembershipChanged:
+    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate]) -> Void)?
+  /// Production drop route. It carries the compatibility projection changed
+  /// by a `.fill` promotion so AppFeature can commit the whole gesture once.
+  public var onWorkspaceDropCommitted:
+    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate], [CanvasWorkspaceRegion]) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
   /// Same for a tile's rename sheet — the gear menu only names the tile.
@@ -347,7 +355,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.onPagesDropped?(addresses, point)
       },
       textPasted: { [weak self] text, point in
-        self?.store.send(.createTile(kind: .note, at: point, content: text))
+        let workspaceID = self?.workspaceID(containing: point)
+        self?.store.send(
+          .createTile(
+            kind: .note,
+            at: point,
+            content: text,
+            workspaceID: workspaceID
+          )
+        )
       },
       maximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleMaximized(id))
@@ -382,8 +398,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       overviewPickRequested: { [weak self] id in
         self?.onOverviewPick?(id)
+      },
+      workspaceDropCommitted: { [weak self] nodeIDs, workspaceID, frameUpdates, workspaces in
+        self?.onWorkspaceDropCommitted?(nodeIDs, workspaceID, frameUpdates, workspaces)
       }
     )
+    // `workspaceMembershipChanged` is intentionally left as the canvas-only
+    // compatibility callback. AppFeature receives the richer production route
+    // above, which also includes any fill-layout projection.
     workspace.canvasView.callbacks.pathFocused = { [weak self] id, path in
       self?.onPathFocused?(id, path)
     }
@@ -984,7 +1006,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if id.hasPrefix(Self.agentPrefix),
       let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
     {
-      store.send(.createTile(kind: .agent, at: worldPoint, agent: tool))
+      store.send(
+        .createTile(
+          kind: .agent,
+          at: worldPoint,
+          agent: tool,
+          workspaceID: workspaceID(containing: worldPoint)
+        )
+      )
       return
     }
     guard let kind = CanvasNodeKind(rawValue: id) else { return }
@@ -992,7 +1021,22 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onBindSurfaceRequested?(kind, worldPoint)
       return
     }
-    store.send(.createTile(kind: kind, at: worldPoint))
+    store.send(
+      .createTile(
+        kind: kind,
+        at: worldPoint,
+        workspaceID: workspaceID(containing: worldPoint)
+      )
+    )
+  }
+
+  /// Converts the retired region hit-test into an explicit id at the UI
+  /// boundary. The feature/persistence layers never infer membership from the
+  /// resulting tile frame.
+  private func workspaceID(containing point: CanvasPoint) -> UUID? {
+    store.workspaces.region(
+      containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
+    )?.id
   }
 
   /// Tile kinds and New workspace — the create half of the right-click menu.
@@ -1688,12 +1732,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     panel.canCreateDirectories = false
     panel.prompt = "Choose"
     panel.message =
-      store.workspaces.region(containing: node.frame) == nil
+      node.workspaceID == nil
       ? "This folder becomes the room directory. New tiles inherit it."
       : "This folder becomes the workspace directory. Tiles in this area inherit it."
     let current =
       GitTileConfiguration.parse(content: node.content).rootPath
-      ?? store.workspaces.region(containing: node.frame)?.directoryPath
+      ?? node.workspaceID.flatMap { id in
+        store.workspaces.first(where: { $0.id == id })?.directoryPath
+      }
       ?? filesSessions.defaultDirectory
     if let current, !current.isEmpty {
       panel.directoryURL = URL(fileURLWithPath: current)
@@ -1927,7 +1973,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func makeGitConfigurationContent(node: CanvasNode) -> NSView {
     let container = NSView()
     let configuration = GitTileConfiguration.parse(content: node.content)
-    let workspace = store.workspaces.region(containing: node.frame)?.directoryPath
+    let workspace = node.workspaceID.flatMap { id in
+      store.workspaces.first(where: { $0.id == id })?.directoryPath
+    }
     let room = filesSessions.defaultDirectory
     let source = GitDirectorySource.resolve(
       isPinned: configuration.isPinned,
@@ -1956,7 +2004,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if configuration.isPinned {
       let follow = MosaicButton(
         title: GitPlacementAction.followContainer(
-          store.workspaces.region(containing: node.frame) == nil ? .room : .workspace
+          node.workspaceID == nil ? .room : .workspace
         ).title,
         style: .secondary
       )

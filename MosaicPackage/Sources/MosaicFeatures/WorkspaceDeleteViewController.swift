@@ -5,8 +5,8 @@ import MosaicCore
 /// Delete-workspace confirmation, Telegram-style rather than a system alert.
 ///
 /// The choice Campus offers rides on a checkbox: delete the tiles inside too,
-/// or keep them — membership is geometric, so kept tiles simply become free
-/// once the rectangle is gone.
+/// or keep them — kept tiles are explicitly released when the workspace is
+/// removed, regardless of where their compatibility frames happen to be.
 @MainActor
 public final class WorkspaceDeleteViewController: MosaicSheetViewController {
   private let detailLabel = NSTextField(wrappingLabelWithString: "")

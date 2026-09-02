@@ -281,7 +281,12 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
     layout: .halves
   )
   let slots = WorkspaceLayout.halves.slots(in: regionFrame)
-  let occupant = CanvasNode(kind: .note, title: "One", frame: try #require(slots.first))
+  let occupant = CanvasNode(
+    kind: .note,
+    title: "One",
+    frame: try #require(slots.first),
+    workspaceID: region.id
+  )
   let store = TestStore(
     initialState: CanvasFeature.State(
       nodes: [occupant],
@@ -296,7 +301,11 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
 
   // Click near the left (occupied) slot: the free right slot wins.
   await store.send(
-    .createTile(kind: .note, at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY))
+    .createTile(
+      kind: .note,
+      at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY),
+      workspaceID: region.id
+    )
   )
 
   let created = try #require(store.state.nodes.last)

@@ -378,7 +378,8 @@ struct RoomOutlineTests {
           id: tileID,
           kind: .git,
           title: "Git",
-          frame: CanvasRect(x: -300, y: -200, width: 320, height: 280)
+          frame: CanvasRect(x: -300, y: -200, width: 320, height: 280),
+          workspaceID: workspaceID
         )
       ]
     )

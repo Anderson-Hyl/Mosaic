@@ -934,13 +934,13 @@ struct AgentToolTests {
     )
   }
 
-  /// Resizing a region on the canvas carries its tiles; the tool has to do the
-  /// same, or an agent shrinking a workspace would strand what was inside it.
+  /// Resizing the legacy presentation does not reclassify or relocate tiles:
+  /// explicit membership remains the durable fact, independent of geometry.
   @Test
   func updateWorkspaceCarriesItsTilesWhenTheRegionResizes() async throws {
     let harness = try await makeHarness()
     let region = try #require(harness.store.canvas.workspaces.first)
-    let inside = harness.store.canvas.nodes.filter { region.contains($0.frame) }
+    let inside = harness.store.canvas.nodes.filter { $0.workspaceID == region.id }
     try #require(!inside.isEmpty)
 
     _ = try await harness.call(
@@ -953,12 +953,12 @@ struct AgentToolTests {
     )
 
     let shrunk = try #require(harness.store.canvas.workspaces.first { $0.id == region.id })
+    #expect(shrunk.frame.width == region.frame.width / 2)
+    #expect(shrunk.frame.height == region.frame.height / 2)
     for node in inside {
       let moved = try #require(harness.store.canvas.nodes[id: node.id])
-      #expect(
-        shrunk.contains(moved.frame),
-        "a tile that was inside stays inside"
-      )
+      #expect(moved.workspaceID == region.id)
+      #expect(moved.frame == node.frame, "resizing a workspace does not move its tiles")
     }
   }
 
@@ -966,7 +966,7 @@ struct AgentToolTests {
   func deleteWorkspaceReportsWhatHappenedToTheTiles() async throws {
     let harness = try await makeHarness()
     let region = try #require(harness.store.canvas.workspaces.first)
-    let contained = harness.store.canvas.nodes.filter { region.contains($0.frame) }.count
+    let contained = harness.store.canvas.nodes.filter { $0.workspaceID == region.id }.count
     try #require(contained > 0)
 
     let payload = try await harness.call(

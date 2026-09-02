@@ -157,7 +157,8 @@ struct OpenSpaceTests {
     )
     let contained = CanvasNode(
       title: "in B",
-      frame: CanvasRect(x: 140, y: 160, width: 200, height: 120)
+      frame: CanvasRect(x: 140, y: 160, width: 200, height: 120),
+      workspaceID: regionB.id
     )
     let free = CanvasNode(
       title: "free",

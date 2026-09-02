@@ -90,9 +90,9 @@ extension DependencyValues {
         """
         CREATE TABLE "tiles" (
           "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
-          -- Tiles belong to the room's single canvas. Membership of a workspace
-          -- is a geometric relationship, so it is optional and may change as a
-          -- tile is dragged in or out of a region.
+          -- Tiles belong to the room's single canvas. A nullable workspace id
+          -- is the explicit membership relationship; tile geometry is only
+          -- placement and must not be used to derive this value.
           "roomID" TEXT NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
           "workspaceID" TEXT REFERENCES "workspaces"("id") ON DELETE SET NULL,
           "kindRaw" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'placeholder',
@@ -274,9 +274,82 @@ extension DependencyValues {
       .execute(db)
     }
 
+    migrator.registerMigration("Add workspace hub anchors and shortcuts v10") { db in
+      try migrateWorkspaceHubV10(db: db)
+    }
+
     try migrator.migrate(database)
     defaultDatabase = database
   }
+}
+
+/// The v10 operation is kept as a small internal unit so migration tests can
+/// run it against an isolated, real v9 schema without opting into DEBUG's
+/// erase-on-schema-change behavior.
+internal func migrateWorkspaceHubV10(db: Database) throws {
+  try #sql(
+    """
+    ALTER TABLE "workspaces" ADD COLUMN "anchorX" REAL
+    """
+  )
+  .execute(db)
+  try #sql(
+    """
+    ALTER TABLE "workspaces" ADD COLUMN "anchorY" REAL
+    """
+  )
+  .execute(db)
+  try #sql(
+    """
+    ALTER TABLE "workspaces" ADD COLUMN "shortcutDigit" INTEGER
+    """
+  )
+  .execute(db)
+
+  // A positive legacy region has an unambiguous hub position: its center.
+  // Zero-sized rows were intentionally used for workspaces created while
+  // another room was open, so leave those anchors nil for first-open
+  // placement to handle atomically.
+  try #sql(
+    """
+    UPDATE "workspaces"
+    SET
+      "anchorX" = "originX" + "width" / 2.0,
+      "anchorY" = "originY" + "height" / 2.0
+    WHERE "width" > 0 AND "height" > 0
+    """
+  )
+  .execute(db)
+
+  // SQLite's foreign key only checks that a workspace id exists. A tile must
+  // also point at a workspace in the same room, so clean both dangling and
+  // cross-room values during the migration.
+  try #sql(
+    """
+    UPDATE "tiles"
+    SET "workspaceID" = NULL
+    WHERE "workspaceID" IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM "workspaces"
+        WHERE "workspaces"."id" = "tiles"."workspaceID"
+          AND "workspaces"."roomID" = "tiles"."roomID"
+      )
+    """
+  )
+  .execute(db)
+
+  // The column is new in v10, but keep the invariant explicit for a database
+  // assembled by a fixture or an older pre-release.
+  try #sql(
+    """
+    UPDATE "workspaces"
+    SET "shortcutDigit" = NULL
+    WHERE "shortcutDigit" IS NOT NULL
+      AND ("shortcutDigit" < 0 OR "shortcutDigit" > 9)
+    """
+  )
+  .execute(db)
 }
 
 private func mosaicDatabasePath() throws -> String {

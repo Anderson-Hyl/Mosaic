@@ -177,13 +177,15 @@ private func demoNodes(startingAt index: Int) -> IdentifiedArrayOf<CanvasNode> {
           This note sits inside the Project workspace.
 
           Drag it out and it becomes free; drag a tile in and it snaps to a slot.
-          """
+          """,
+        workspaceID: UUID(1)
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: UUID(index + 1)),
         kind: .terminal,
         title: "Repo shell",
-        frame: slots[1]
+        frame: slots[1],
+        workspaceID: UUID(1)
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: UUID(index + 2)),
@@ -216,6 +218,7 @@ private func seededOutline(includingLobby: Bool = false) -> [RoomOutline] {
         roomID: UUID(0),
         name: "Project",
         directoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
+        anchor: CanvasPoint(x: 370, y: -10),
         tileCount: 2
       )
     ],
@@ -242,6 +245,7 @@ private func seededRegions() -> [CanvasWorkspaceRegion] {
       id: UUID(1),
       name: "Project",
       directoryPath: seededDirectory,
+      anchor: CanvasPoint(x: 370, y: -10),
       frame: CanvasRect(x: 40, y: -200, width: 660, height: 380),
       layout: .halves
     )

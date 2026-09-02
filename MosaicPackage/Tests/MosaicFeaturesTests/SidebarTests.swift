@@ -225,7 +225,8 @@ struct SidebarTests {
         id: insideID,
         kind: .note,
         title: "Inside",
-        frame: CanvasRect(x: 40, y: 40, width: 120, height: 80)
+        frame: CanvasRect(x: 40, y: 40, width: 120, height: 80),
+        workspaceID: region.id
       ),
     ]
 
@@ -1035,7 +1036,15 @@ struct SidebarTests {
     )
     store.exhaustivity = .off
     await store.send(.canvas(.regionsChanged([region])))
-    await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 0, y: 0))))
+    await store.send(
+      .canvas(
+        .createTile(
+          kind: .note,
+          at: CanvasPoint(x: 0, y: 0),
+          workspaceID: activeID
+        )
+      )
+    )
 
     let live = store.state.outlineWithLiveCounts
       .first { $0.id == store.state.roomID }?

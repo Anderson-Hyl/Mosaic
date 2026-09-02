@@ -318,7 +318,7 @@ public final class SidebarViewController: NSViewController {
   ) -> UUID? {
     let candidate = focusedNodeID ?? (selection.count == 1 ? selection.first : nil)
     guard let candidate, let node = nodes[id: candidate] else { return nil }
-    guard workspaces.region(containing: node.frame) == nil else { return nil }
+    guard node.workspaceID == nil else { return nil }
     return node.id.rawValue
   }
 

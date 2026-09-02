@@ -283,10 +283,10 @@ struct AgentCommandTests {
   }
 
   @Test
-  func updateWorkspaceRenamesRelaysOutLayoutAndMovesTheRegion() async throws {
+  func updateWorkspaceRenamesAndRecolorsWithoutLegacyGeometry() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
-    let moved = CanvasRect(x: 1_000, y: 1_000, width: 800, height: 600)
+    let originalFrame = region.frame
 
     await store.send(
       .agent(
@@ -294,17 +294,10 @@ struct AgentCommandTests {
           id: region.id,
           name: "Reference",
           summary: "Docs and notes",
-          layout: .quadrants,
-          accent: .orange,
-          frame: moved
+          accent: .orange
         )
       )
     )
-    // Geometry first, so the layout lays its slots out in the final frame and
-    // no later whole-array update reverts the targeted edits.
-    await store.receive(\.canvas.regionsChanged)
-    await store.receive(\.canvas.nodesMoved)
-    await store.receive(\.canvas.regionLayoutChanged)
     await store.receive(\.canvas.regionAccentChanged)
     await store.receive(\.workspaceRenameSubmitted)
     await store.receive(\.outlineLoaded)
@@ -313,9 +306,8 @@ struct AgentCommandTests {
     let updated = try #require(store.state.canvas.workspaces.first { $0.id == region.id })
     #expect(updated.name == "Reference")
     #expect(updated.summary == "Docs and notes")
-    #expect(updated.layout == .quadrants)
     #expect(updated.accent == .orange)
-    #expect(updated.frame == moved)
+    #expect(updated.frame == originalFrame, "workspace updates do not mutate legacy geometry")
     // The sidebar reads the outline, not the canvas.
     let outline = try await RoomStore.loadOutline()
     #expect(

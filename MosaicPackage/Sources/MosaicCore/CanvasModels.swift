@@ -183,6 +183,10 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// Plain text body. Deliberately not an archived attributed string: tile
   /// content has to stay legible to the data-layer agent surface.
   public var content: String
+  /// The explicit workspace this tile belongs to. Nil means that the tile is
+  /// free in its room. Geometry is deliberately not consulted to infer this
+  /// value; frames and membership are independent pieces of state.
+  public var workspaceID: UUID?
   /// The ⌘-digit camera shortcut assigned to this tile (1–9), or nil. Unique
   /// within a room: pressing ⌘N jumps the camera to this tile, or maximizes
   /// it when a fullscreen presentation is already up.
@@ -197,6 +201,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     title: String,
     frame: CanvasRect,
     content: String = "",
+    workspaceID: UUID? = nil,
     shortcutDigit: Int? = nil,
     stickyColor: StickyColor? = nil
   ) {
@@ -205,6 +210,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.title = title
     self.frame = frame
     self.content = content
+    self.workspaceID = workspaceID
     self.shortcutDigit = shortcutDigit
     self.stickyColor = stickyColor
   }
@@ -225,32 +231,86 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   }
 }
 
-/// A workspace as the canvas sees it: a rectangle drawn on the room's single
-/// canvas, bound to a project folder.
-///
-/// Membership is geometric — a tile whose centre falls inside the region belongs
-/// to it and inherits its directory. Tiles outside every region are free.
-public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
+/// The durable workspace domain value. Its active fields deliberately do not
+/// include the retired region rectangle, layout, or wallpaper. The canvas
+/// module may project this value into `CanvasWorkspaceRegion` while that UI is
+/// still present, but persistence and membership use this value's identity and
+/// anchor only.
+public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
+  public static let shortcutDigits: ClosedRange<Int> = 0...9
+
   public var id: UUID
   public var name: String
   /// One-line description, shown alongside the name where there is room —
   /// the fullscreen header, not the canvas title strip.
   public var summary: String
   public var directoryPath: String?
-  public var frame: CanvasRect
-  /// How tiles inside this region are arranged.
-  public var layout: WorkspaceLayout
-  /// Title-strip fill color.
+  /// Durable hub position. Nil is used only before first placement.
+  public var anchor: CanvasPoint?
   public var accent: WorkspaceAccent
-  /// Solid plate fill. Images come later; this is not the room canvas floor.
+  /// Workspace-local camera shortcut (0–9), independent from tile shortcuts.
+  public var shortcutDigit: Int?
+
+  public init(
+    id: UUID,
+    name: String,
+    summary: String = "",
+    directory: String? = nil,
+    anchor: CanvasPoint? = nil,
+    accent: WorkspaceAccent = .standard,
+    shortcut: Int? = nil
+  ) {
+    self.id = id
+    self.name = name
+    self.summary = summary
+    self.directoryPath = directory
+    self.anchor = anchor
+    self.accent = accent
+    self.shortcutDigit = shortcut
+  }
+
+  /// Data-oriented spelling for the workspace directory.
+  public var directory: String? {
+    get { directoryPath }
+    set { directoryPath = newValue }
+  }
+
+  /// Data-oriented spelling for the workspace shortcut.
+  public var shortcut: Int? {
+    get { shortcutDigit }
+    set { shortcutDigit = newValue }
+  }
+
+  public static func isValidShortcut(_ digit: Int?) -> Bool {
+    guard let digit else { return true }
+    return shortcutDigits.contains(digit)
+  }
+}
+
+/// Presentation-only adapter for the retired region canvas. It deliberately
+/// keeps the old rectangle/layout/wallpaper API out of `CanvasWorkspace`; the
+/// adapter is never persisted and its `contains` helper is only for existing
+/// drop/layout/hit-testing code during the staged UI migration.
+public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
+  public var id: UUID
+  public var name: String
+  public var summary: String
+  public var directoryPath: String?
+  public var anchor: CanvasPoint?
+  public var frame: CanvasRect
+  public var layout: WorkspaceLayout
+  public var accent: WorkspaceAccent
   public var wallpaper: WorkspaceWallpaper
+  public var shortcutDigit: Int?
 
   public init(
     id: UUID,
     name: String,
     summary: String = "",
     directoryPath: String? = nil,
-    frame: CanvasRect,
+    anchor: CanvasPoint? = nil,
+    shortcutDigit: Int? = nil,
+    frame: CanvasRect = .zero,
     layout: WorkspaceLayout = .freeform,
     accent: WorkspaceAccent = .standard,
     wallpaper: WorkspaceWallpaper = .none
@@ -259,10 +319,44 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
     self.name = name
     self.summary = summary
     self.directoryPath = directoryPath
+    self.anchor = anchor
+    self.shortcutDigit = shortcutDigit
     self.frame = frame
     self.layout = layout
     self.accent = accent
     self.wallpaper = wallpaper
+  }
+
+  public init(
+    workspace: CanvasWorkspace,
+    frame: CanvasRect = .zero,
+    layout: WorkspaceLayout = .freeform,
+    wallpaper: WorkspaceWallpaper = .none
+  ) {
+    self.init(
+      id: workspace.id,
+      name: workspace.name,
+      summary: workspace.summary,
+      directoryPath: workspace.directoryPath,
+      anchor: workspace.anchor,
+      shortcutDigit: workspace.shortcutDigit,
+      frame: frame,
+      layout: layout,
+      accent: workspace.accent,
+      wallpaper: wallpaper
+    )
+  }
+
+  public var workspace: CanvasWorkspace {
+    CanvasWorkspace(
+      id: id,
+      name: name,
+      summary: summary,
+      directory: directoryPath,
+      anchor: anchor,
+      accent: accent,
+      shortcut: shortcutDigit
+    )
   }
 
   public func contains(_ tileFrame: CanvasRect) -> Bool {

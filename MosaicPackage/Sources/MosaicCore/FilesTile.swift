@@ -62,6 +62,29 @@ public struct FilesTileConfiguration: Equatable, Sendable, Codable {
 }
 
 public enum TileDirectory {
+  /// Resolves a tile's inherited directory from explicit membership. The
+  /// workspace collection is already scoped to one room, so an unknown or
+  /// dangling id safely falls back to the room directory.
+  public static func inherited(
+    node: CanvasNode,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    inherited(workspaceID: node.workspaceID, workspaces: workspaces, room: room)
+  }
+
+  /// Resolves an explicit workspace id without ever consulting tile geometry.
+  public static func inherited(
+    workspaceID: UUID?,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    let workspaceDirectory = workspaceID.flatMap { id in
+      workspaces.first(where: { $0.id == id })?.directoryPath
+    }
+    return inherited(workspace: workspaceDirectory, room: room)
+  }
+
   public static func inherited(workspace: String?, room: String?) -> String? {
     if let workspace = Self.nonEmpty(workspace) { return workspace }
     if let room = Self.nonEmpty(room) { return room }

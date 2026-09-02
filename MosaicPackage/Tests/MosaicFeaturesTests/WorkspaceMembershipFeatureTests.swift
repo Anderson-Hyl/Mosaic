@@ -1,0 +1,132 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import IdentifiedCollections
+import MosaicCanvas
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct WorkspaceMembershipFeatureTests {
+  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+    _ = try await RoomStore.seedDemoRoom()
+    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    store.exhaustivity = .off
+    await store.send(.viewAppeared)
+    await store.receive(\.roomLoaded)
+    await store.receive(\.outlineLoaded)
+    return store
+  }
+
+  @Test
+  func membershipBatchCombinesFrameChangeIntoOneUndoAndRoundTrip() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let nodeID = try #require(
+      store.state.canvas.nodes.first(where: { $0.workspaceID == nil })?.id
+    )
+    let nodesBefore = store.state.canvas.nodes
+    let workspacesBefore = store.state.canvas.workspaces
+    let oldFrame = try #require(store.state.canvas.nodes[id: nodeID]?.frame)
+    let newFrame = oldFrame.offset(by: CanvasPoint(x: 2_000, y: -2_000))
+
+    await store.send(
+      .setWorkspaceMembership(
+        nodeIDs: [nodeID],
+        workspaceID: workspaceID,
+        frameUpdates: [CanvasNodeFrameUpdate(id: nodeID, frame: newFrame)]
+      )
+    )
+
+    #expect(store.state.undoStack == [
+      CanvasMemento(nodes: nodesBefore, workspaces: workspacesBefore)
+    ])
+    #expect(store.state.redoStack.isEmpty)
+    #expect(store.state.canvas.nodes[id: nodeID]?.workspaceID == workspaceID)
+    #expect(store.state.canvas.nodes[id: nodeID]?.frame == newFrame)
+    await store.finish()
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    let persisted = try #require(reloaded.nodes.first { $0.id == nodeID })
+    #expect(persisted.workspaceID == workspaceID)
+    #expect(persisted.frame == newFrame)
+
+    let changedNodes = store.state.canvas.nodes
+    let changedWorkspaces = store.state.canvas.workspaces
+    await store.send(.undoRequested)
+    #expect(store.state.undoStack.isEmpty)
+    #expect(store.state.redoStack == [
+      CanvasMemento(nodes: changedNodes, workspaces: changedWorkspaces)
+    ])
+    #expect(store.state.canvas.nodes == nodesBefore)
+    #expect(store.state.canvas.workspaces == workspacesBefore)
+    await store.finish()
+
+    await store.send(.redoRequested)
+    #expect(store.state.undoStack == [
+      CanvasMemento(nodes: nodesBefore, workspaces: workspacesBefore)
+    ])
+    #expect(store.state.canvas.nodes == changedNodes)
+    #expect(store.state.canvas.workspaces == changedWorkspaces)
+    await store.finish()
+  }
+
+  @Test
+  func invalidEmptyAndNoOpBatchesHaveNoStateOrHistorySideEffects() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let nodeID = try #require(store.state.canvas.nodes.first?.id)
+    let before = store.state
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [], workspaceID: workspaceID))
+    #expect(store.state == before)
+
+    await store.send(
+      .setWorkspaceMembership(
+        nodeIDs: [CanvasNodeID(rawValue: UUID(0xfeed))],
+        workspaceID: workspaceID
+      )
+    )
+    #expect(store.state == before)
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: UUID()))
+    #expect(store.state == before)
+
+    let currentMembership = store.state.canvas.nodes[id: nodeID]?.workspaceID
+    await store.send(
+      .setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: currentMembership)
+    )
+    #expect(store.state == before)
+    await store.finish()
+  }
+
+  @Test
+  func movingASelectedTileDoesNotChangeItsExplicitMembership() async throws {
+    let store = try await readyStore()
+    let member = try #require(store.state.canvas.nodes.first { $0.workspaceID != nil })
+    let workspaceID = member.workspaceID
+    let movedFrame = member.frame.offset(by: CanvasPoint(x: 1_000, y: 500))
+
+    await store.send(
+      .canvas(.nodesMoved([CanvasNodeFrameUpdate(id: member.id, frame: movedFrame)]))
+    )
+    #expect(store.state.canvas.nodes[id: member.id]?.workspaceID == workspaceID)
+    #expect(store.state.canvas.nodes[id: member.id]?.frame == movedFrame)
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [member.id], workspaceID: nil))
+    #expect(store.state.canvas.nodes[id: member.id]?.workspaceID == nil)
+    #expect(store.state.canvas.nodes[id: member.id]?.frame == movedFrame)
+    await store.finish()
+  }
+}

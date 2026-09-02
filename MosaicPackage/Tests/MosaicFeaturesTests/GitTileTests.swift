@@ -166,17 +166,17 @@ struct GitTilePlacementTests {
   @Test
   func bindingAWorkspaceTileSetsThatAreaFolder() async throws {
     let store = try await readyStore()
-    let region = CanvasWorkspaceRegion(
-      id: UUID(),
-      name: "API",
-      directoryPath: "/tmp/notes",
-      frame: CanvasRect(x: 0, y: 0, width: 800, height: 600)
-    )
+    var region = try #require(store.state.canvas.workspaces.first)
+    region.directoryPath = "/tmp/notes"
     await store.send(.canvas(.regionsChanged([region])))
-    await store.send(.canvas(.createTile(kind: .git, at: CanvasPoint(x: 200, y: 200))))
+    await store.send(
+      .canvas(
+        .createTile(kind: .git, at: CanvasPoint(x: 200, y: 200), workspaceID: region.id)
+      )
+    )
     let nodeID = try #require(store.state.canvas.selection.first)
     let tile = try #require(store.state.canvas.nodes[id: nodeID])
-    #expect(region.contains(tile.frame))
+    #expect(tile.workspaceID == region.id)
 
     await store.send(
       .gitBindContainerSubmitted(nodeID: nodeID, directoryPath: "/tmp/api-checkout")

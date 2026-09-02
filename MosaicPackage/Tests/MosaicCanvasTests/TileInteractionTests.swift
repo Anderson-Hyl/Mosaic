@@ -254,7 +254,8 @@ struct TileInteractionTests {
     #expect(focused != b.id, "extending a selection must not activate the tile")
   }
 
-  /// Dropping a group into a laid-out region gives each tile its own slot.
+  /// Dropping a group into a laid-out region gives each tile its own slot and
+  /// emits one canonical membership callback carrying those frame updates.
   /// Every tile measures against the same set of free slots, so without
   /// bookkeeping they all pick the same one and stack invisibly.
   @Test func droppingSeveralTilesIntoAGridGivesEachItsOwnSlot() {
@@ -280,7 +281,12 @@ struct TileInteractionTests {
     defer { window.orderOut(nil) }
 
     var moved: [CanvasNodeFrameUpdate] = []
-    canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
+    var membership: (ids: [CanvasNodeID], workspaceID: UUID?, frames: [CanvasNodeFrameUpdate])?
+    canvas.callbacks = CanvasSceneCallbacks()
+    canvas.callbacks.workspaceMembershipChanged = { ids, workspaceID, frames in
+      membership = (ids, workspaceID, frames)
+      moved = frames
+    }
 
     // Both selected, then dragged in as a group.
     canvas.apply(
@@ -300,6 +306,8 @@ struct TileInteractionTests {
 
     let slots = WorkspaceLayout.quadrants.slots(in: regionFrame)
     let frames = moved.map(\.frame)
+    #expect(membership?.ids.count == 2)
+    #expect(membership?.workspaceID == region.id)
     #expect(frames.count == 2, "both tiles should report a new frame")
     #expect(Set(frames).count == 2, "two tiles landed on the same slot: \(frames)")
     for frame in frames {

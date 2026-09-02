@@ -165,7 +165,6 @@ public final class InfiniteCanvasNSView: NSView {
   private var regionDragStartWorldPoint: CanvasPoint?
   private var regionIsResizing = false
   /// Tiles a region move carries with it, and where each started.
-  private var regionDragTileFrames: [CanvasNodeID: CanvasRect] = [:]
   /// Bigger than a tile's: a region is bigger, and its corner is easier to miss.
   private let regionResizeHandleSize: Double = 20
   private let minimumRegionSize = CanvasSize(width: 240, height: 180)
@@ -461,14 +460,15 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onPathFocused = { [weak self] id, path in
       self?.callbacks.pathFocused(id, path)
     }
-    // A terminal opens in the folder of whichever region it sits inside; a free
-    // tile gets no folder and falls back to the store's default.
+    // A terminal inherits the explicit workspace folder; a free tile falls
+    // back to the room's default.
     factory.workingDirectoryForNode = { [weak self] id in
       guard let self,
         let node = self.snapshot.nodes.first(where: { $0.id == id })
       else { return nil }
       return TileDirectory.inherited(
-        workspace: self.snapshot.workspaces.region(containing: node.frame)?.directoryPath,
+        node: node,
+        workspaces: self.snapshot.workspaces.map(\.workspace),
         room: self.filesSessions.defaultDirectory
       )
     }
@@ -480,7 +480,9 @@ public final class InfiniteCanvasNSView: NSView {
       guard let self,
         let node = self.snapshot.nodes.first(where: { $0.id == id })
       else { return GitPlacementContext() }
-      let region = self.snapshot.workspaces.region(containing: node.frame)
+      let region = node.workspaceID.flatMap { id in
+        self.snapshot.workspaces.first(where: { $0.id == id })
+      }
       let gitWorkspaces = self.snapshot.workspaces.compactMap { workspace -> GitWorkspaceCandidate? in
         guard let path = workspace.directoryPath, GitInspect.isRepository(at: path) else {
           return nil
@@ -786,8 +788,8 @@ public final class InfiniteCanvasNSView: NSView {
       rebuildSpatialIndex()
     }
     if regionsChanged {
-      // Membership is geometric, so moving a region can change which folder a
-      // terminal would open in.
+      // Workspace directory lookup follows explicit node membership; a region
+      // frame edit only changes its compatibility projection.
       configureFactory()
     }
 
@@ -1339,14 +1341,9 @@ public final class InfiniteCanvasNSView: NSView {
     regionDragStartFrame = current.frame
     regionDragStartWorldPoint = worldPoint
     regionIsResizing = resizing
-    // Both gestures carry what the region holds: a move translates the tiles,
-    // a resize scales them with it. Membership is geometric, so changing the
-    // rectangle out from under its tiles would silently strand or release them.
-    regionDragTileFrames = Dictionary(
-      uniqueKeysWithValues: snapshot.nodes
-        .filter { current.contains($0.frame) }
-        .map { ($0.id, $0.frame) }
-    )
+    // A region gesture edits only the workspace's presentation anchor/size.
+    // Explicit member tiles are independent canvas items: moving or resizing
+    // this legacy rectangle must never translate, scale, or reclassify them.
     isInteracting = true
   }
 
@@ -1365,25 +1362,13 @@ public final class InfiniteCanvasNSView: NSView {
         )
       )
       snapshot.workspaces[index].frame = resized
-      // The tiles inside scale with the rectangle — the workspace keeps
-      // wrapping what it held, instead of shrinking out from under it and
-      // stranding tiles outside. Same rule the agent surface applies when it
-      // resizes a region, so a drag and a tool land in the same place.
-      for (nodeID, startFrame) in regionDragTileFrames {
-        guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
-        snapshot.nodes[nodeIndex].frame = startFrame.mapped(
-          from: start,
-          to: resized,
-          minimumSize: snapshot.nodes[nodeIndex].kind.minimumSize
-        )
-      }
       clearAlignmentGuides()
       rebuildSpatialIndex()
     } else {
       let unconstrained = start.offset(by: delta)
       let match = alignmentMatch(
         moving: unconstrained,
-        excludingNodeIDs: Set(regionDragTileFrames.keys),
+        excludingNodeIDs: [],
         excludingRegionIDs: [regionDragID]
       )
       let extra = CanvasPoint(
@@ -1392,10 +1377,6 @@ public final class InfiniteCanvasNSView: NSView {
       )
       let snappedDelta = CanvasPoint(x: delta.x + extra.x, y: delta.y + extra.y)
       snapshot.workspaces[index].frame = start.offset(by: snappedDelta)
-      for (nodeID, startFrame) in regionDragTileFrames {
-        guard let nodeIndex = snapshot.nodes.firstIndex(where: { $0.id == nodeID }) else { continue }
-        snapshot.nodes[nodeIndex].frame = startFrame.offset(by: snappedDelta)
-      }
       showAlignmentGuides(match.guides)
       rebuildSpatialIndex()
     }
@@ -1406,33 +1387,22 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func finishRegionDrag() {
     guard let regionDragID else { return }
-    // Only the tiles whose frame actually changed — a click on the strip or the
-    // corner that never dragged must not report a move (or push an undo step).
-    var movedNodeIDs = Set(
-      regionDragTileFrames
-        .filter { id, startFrame in
-          snapshot.nodes.first(where: { $0.id == id })?.frame != startFrame
-        }
-        .keys
-    )
-    // A resize moves every slot, so a laid-out region re-flows what it still holds.
-    if regionIsResizing, let region = snapshot.workspaces.first(where: { $0.id == regionDragID }) {
-      movedNodeIDs.formUnion(reflow(region))
-    }
-
-    callbacks.regionsChanged(snapshot.workspaces)
-    let updates = snapshot.nodes
-      .filter { movedNodeIDs.contains($0.id) }
-      .map { CanvasNodeFrameUpdate(id: $0.id, frame: $0.frame) }
-    if !updates.isEmpty {
-      callbacks.nodesMoved(updates)
+    let startFrame = regionDragStartFrame
+    let currentFrame = snapshot.workspaces.first(where: { $0.id == regionDragID })?.frame
+    // A click on the title strip/corner is selection only. A real region drag
+    // commits its anchor and compatibility size once; member tiles remain
+    // untouched and do not receive a second history/persistence event.
+    if startFrame != currentFrame {
+      if let index = snapshot.workspaces.firstIndex(where: { $0.id == regionDragID }) {
+        snapshot.workspaces[index].anchor = snapshot.workspaces[index].frame.center
+      }
+      callbacks.regionsChanged(snapshot.workspaces)
     }
 
     self.regionDragID = nil
     regionDragStartFrame = nil
     regionDragStartWorldPoint = nil
     regionIsResizing = false
-    regionDragTileFrames = [:]
     isInteracting = false
     clearAlignmentGuides()
     redrawRegions()
@@ -1442,8 +1412,8 @@ public final class InfiniteCanvasNSView: NSView {
 
   /// Re-flows a laid-out region's tiles into its current slots.
   ///
-  /// A tile that fell outside the region — shrinking it can do that — is left
-  /// alone and simply becomes free, which is what geometric membership means.
+  /// A tile that fell outside the compatibility frame remains a member; only
+  /// the canonical membership action may make it free.
   ///
   /// - Returns: the tiles that actually moved.
   @discardableResult
@@ -1455,7 +1425,7 @@ public final class InfiniteCanvasNSView: NSView {
     var moved: Set<CanvasNodeID> = []
     var slotIndex = 0
     for index in snapshot.nodes.indices
-    where region.contains(snapshot.nodes[index].frame)
+    where snapshot.nodes[index].workspaceID == region.id
       && snapshot.nodes[index].kind.occupiesLayoutSlot
     {
       guard slotIndex < slots.count else { break }
@@ -1579,7 +1549,7 @@ public final class InfiniteCanvasNSView: NSView {
       let projection = regionProjection(for: region)
     else { return nil }
     var tiles: [(node: CanvasNode, frame: CGRect)] = []
-    for node in snapshot.nodes where region.contains(node.frame) {
+    for node in snapshot.nodes where node.workspaceID == region.id {
       tiles.append((node, projection.viewRect(for: node.frame)))
     }
     return MaximizePresentation(region: region, projection: projection, tiles: tiles)
@@ -1701,11 +1671,12 @@ public final class InfiniteCanvasNSView: NSView {
         self?.callbacks.emptyCanvasContextMenu(region.frame.center, event)
       }
     } else if let node = snapshot.maximizedNode {
-      // A fullscreen tile carries the workspace it belongs to in the header —
-      // membership is geometric, as everywhere else. A free tile shows its own
+      // A fullscreen tile carries its explicit workspace in the header. A free tile shows its own
       // title. Only the way out is offered: layout and settings act on a
       // region, and there is none to act on here.
-      let home = snapshot.workspaces.region(containing: node.frame)
+      let home = node.workspaceID.flatMap { id in
+        snapshot.workspaces.first(where: { $0.id == id })
+      }
       maximizeHeader.apply(
         name: home?.name ?? node.title,
         summary: home?.summary,
@@ -1981,12 +1952,13 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   /// On release, a tile that landed in a laid-out region takes a slot.
-  private func snapDroppedTilesIntoLayout() {
-    guard !dragNodeIDs.isEmpty else { return }
+  @discardableResult
+  private func snapDroppedTilesIntoLayout() -> Bool {
+    guard !dragNodeIDs.isEmpty else { return false }
     // Draw order rather than `dragNodeIDs`, which is a Set: dropping several
     // tiles at once has to be deterministic.
     let dropping = snapshot.nodes.map(\.id).filter { dragNodeIDs.contains($0) }
-    promoteFillLayoutsForDrop(dropping)
+    let layoutChanged = promoteFillLayoutsForDrop(dropping)
     // Slots taken earlier in *this* drop. Without them every tile in the group
     // measures against the same free set and they all pick the same slot.
     var claimed: [UUID: [CanvasRect]] = [:]
@@ -2002,7 +1974,9 @@ public final class InfiniteCanvasNSView: NSView {
       // ones this drop has handed out so far.
       let settled = snapshot.nodes
         .filter {
-          !dragNodeIDs.contains($0.id) && region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+          !dragNodeIDs.contains($0.id)
+            && $0.workspaceID == region.id
+            && $0.kind.occupiesLayoutSlot
         }
         .map(\.frame)
       guard
@@ -2016,9 +1990,11 @@ public final class InfiniteCanvasNSView: NSView {
       claimed[region.id, default: []].append(slot)
     }
     rebuildSpatialIndex()
+    return layoutChanged
   }
 
-  private func promoteFillLayoutsForDrop(_ dropping: [CanvasNodeID]) {
+  @discardableResult
+  private func promoteFillLayoutsForDrop(_ dropping: [CanvasNodeID]) -> Bool {
     var layoutChanged = false
     let regionIDs = Set(
       dropping.compactMap { id -> UUID? in
@@ -2035,11 +2011,13 @@ public final class InfiniteCanvasNSView: NSView {
       let region = snapshot.workspaces[index]
       guard region.layout == .fill else { continue }
       let settled = snapshot.nodes.filter {
-        !dragNodeIDs.contains($0.id) && region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+        !dragNodeIDs.contains($0.id)
+          && $0.workspaceID == region.id
+          && $0.kind.occupiesLayoutSlot
       }.count
       let arriving = dropping.filter { id in
         guard let node = snapshot.nodes.first(where: { $0.id == id }) else { return false }
-        return node.kind.occupiesLayoutSlot && region.contains(node.frame)
+        return node.kind.occupiesLayoutSlot && snapshot.workspaces.region(containing: node.frame)?.id == region.id
       }.count
       let next = region.layout.adopting(occupied: settled, incoming: arriving)
       guard next != region.layout else { continue }
@@ -2047,9 +2025,9 @@ public final class InfiniteCanvasNSView: NSView {
       _ = reflow(snapshot.workspaces[index])
       layoutChanged = true
     }
-    if layoutChanged {
-      callbacks.regionsChanged(snapshot.workspaces)
-    }
+    // Do not publish a second callback here. The caller folds this projection
+    // into the same mouse-up commit as membership and tile frames.
+    return layoutChanged
   }
 
   public override func mouseUp(with event: NSEvent) {
@@ -2115,17 +2093,35 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     if !dragStartFrames.isEmpty {
-      snapDroppedTilesIntoLayout()
-      dropTargetRegionID = nil
-      redrawRegions()
-      syncHostViews()
+      let layoutChanged = snapDroppedTilesIntoLayout()
+      let membershipTarget = dropTargetRegionID
+      let membershipIDs = dragNodeIDs
+        .filter { id in
+          snapshot.nodes.first(where: { $0.id == id })?.workspaceID != membershipTarget
+        }
       let updates = snapshot.nodes.compactMap { node -> CanvasNodeFrameUpdate? in
         guard dragStartFrames[node.id] != nil else { return nil }
         return CanvasNodeFrameUpdate(id: node.id, frame: node.frame)
       }
-      if !updates.isEmpty {
-        callbacks.nodesMoved(updates)
+      let frameChanged = updates.contains { update in
+        dragStartFrames[update.id] != update.frame
       }
+      if !membershipIDs.isEmpty || frameChanged || layoutChanged {
+        // One semantic batch for the whole drop. The feature layer validates
+        // the target and records one undo/persistence unit, including the
+        // resulting frames and fill promotion for every tile in the gesture.
+        let ids = Array(dragNodeIDs)
+        callbacks.workspaceDropCommitted(
+          ids, membershipTarget, updates, snapshot.workspaces
+        )
+        // Keep the old narrow callback alive for canvas-only clients. The
+        // production controller installs only workspaceDropCommitted, so this
+        // compatibility notification cannot create a second app edit.
+        callbacks.workspaceMembershipChanged(ids, membershipTarget, updates)
+      }
+      dropTargetRegionID = nil
+      redrawRegions()
+      syncHostViews()
       scheduleViewportSettle()
       return
     }
@@ -2757,12 +2753,14 @@ public final class InfiniteCanvasNSView: NSView {
     withEffectiveAppearance {
       let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
 
-      // Tile membership is geometric, so each header's count is derived here
-      // rather than stored anywhere.
+      // Tile membership is explicit, so each header's count is derived from
+      // the node workspace id rather than from the compatibility frame.
       var tileCounts: [UUID: Int] = [:]
       for node in snapshot.nodes {
-        if let holder = snapshot.workspaces.region(containing: node.frame) {
-          tileCounts[holder.id, default: 0] += 1
+        if let workspaceID = node.workspaceID,
+          snapshot.workspaces.contains(where: { $0.id == workspaceID })
+        {
+          tileCounts[workspaceID, default: 0] += 1
         }
       }
 

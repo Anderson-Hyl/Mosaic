@@ -174,7 +174,15 @@ public final class MosaicAgentServer {
                     .object([
                       "id": .string(workspace.id.uuidString),
                       "name": .string(workspace.name),
+                      "summary": .string(workspace.summary),
                       "directory": workspace.directoryPath.map(JSONValue.string) ?? .null,
+                      "anchor": workspace.anchor.map { anchor in
+                        .object([
+                          "x": .number(anchor.x),
+                          "y": .number(anchor.y),
+                        ])
+                      } ?? .null,
+                      "shortcut_digit": workspace.shortcutDigit.map { .number(Double($0)) } ?? .null,
                       "tile_count": .number(Double(workspace.tileCount)),
                       "placed_on_canvas": .bool(placed.contains(workspace.id)),
                     ])
@@ -210,10 +218,10 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_read_canvas",
       description: """
-        Read the loaded room's canvas: workspace regions with their frames \
-        and layouts, every tile with its geometry, content, camera shortcut \
-        and the workspace containing it (tiles outside every region are \
-        free), and `presentation` — what the user is looking at right now \
+        Read the loaded room's canvas: workspaces with their active anchors \
+        and presentation projection, every tile with its geometry, content, \
+        camera shortcut, and explicit workspace_id (null means free in the \
+        room), and `presentation` — what the user is looking at right now \
         (`focus_path` is the file they last pointed at in Files or Git). A \
         windowStream tile also reports the window it is showing. A web tile \
         reports its stored homepage, not the page currently on screen.
@@ -264,6 +272,10 @@ public final class MosaicAgentServer {
                 "name": .string(region.name),
                 "summary": .string(region.summary),
                 "directory": region.directoryPath.map(JSONValue.string) ?? .null,
+                "anchor": region.anchor.map { anchor in
+                  .object(["x": .number(anchor.x), "y": .number(anchor.y)])
+                } ?? .null,
+                "shortcut_digit": region.shortcutDigit.map { .number(Double($0)) } ?? .null,
                 "frame": frameJSON(region.frame),
                 "layout": .string(region.layout.rawValue),
                 "accent": .string(region.accent.rawValue),
@@ -277,8 +289,7 @@ public final class MosaicAgentServer {
                 "kind": .string(node.kind.rawValue),
                 "title": .string(node.title),
                 "frame": frameJSON(node.frame),
-                "workspace_id": state.canvas.workspaces.region(containing: node.frame)
-                  .map { .string($0.id.uuidString) } ?? .null,
+                "workspace_id": node.workspaceID.map { .string($0.uuidString) } ?? .null,
                 "content": .string(node.content),
                 "shortcut_digit": node.shortcutDigit.map { .number(Double($0)) } ?? .null,
               ]
@@ -740,12 +751,18 @@ public final class MosaicAgentServer {
           "name": stringProperty("Workspace name."),
           "directory": stringProperty("Optional project folder for the workspace."),
           "room_id": stringProperty("Optional room id; defaults to the loaded room."),
+          "shortcut_digit": integerProperty(
+            "Optional workspace shortcut (0–9), unique within the room.",
+            minimum: 0,
+            maximum: 9
+          ),
         ],
         required: ["name"]
       )
     ) { @MainActor [store] arguments in
       let name = try requireNonEmpty(arguments["name"], field: "name")
       let directory = arguments["directory"]?.stringValue
+      let shortcutDigit = try parseOptionalWorkspaceShortcut(arguments["shortcut_digit"])
       let roomID: UUID
       if let raw = arguments["room_id"]?.stringValue {
         guard let parsed = UUID(uuidString: raw) else {
@@ -767,7 +784,15 @@ public final class MosaicAgentServer {
       // timeout for a placement that will never appear.
       let isLoadedRoom = store.state.roomID == roomID
       store.send(
-        .agent(.createWorkspace(id: id, roomID: roomID, name: name, directoryPath: directory))
+        .agent(
+          .createWorkspace(
+            id: id,
+            roomID: roomID,
+            name: name,
+            directoryPath: directory,
+            shortcutDigit: shortcutDigit
+          )
+        )
       )
       if isLoadedRoom {
         try await waitFor("workspace \(id.uuidString) to appear on the canvas") {
@@ -781,8 +806,9 @@ public final class MosaicAgentServer {
         }
       }
       return .object([
-        "workspace_id": .string(id.uuidString),
-        "room_id": .string(roomID.uuidString),
+          "workspace_id": .string(id.uuidString),
+          "room_id": .string(roomID.uuidString),
+          "shortcut_digit": shortcutDigit.map { .number(Double($0)) } ?? .null,
         "placed_on_canvas": .bool(isLoadedRoom),
       ])
     }
@@ -793,27 +819,25 @@ public final class MosaicAgentServer {
       name: "mosaic_update_workspace",
       description: """
         Change a workspace on the loaded canvas: rename it, retitle its \
-        summary, arrange it (a layout re-flows the tiles inside it into \
-        slots), recolor its title band, or move and resize the region (its \
-        tiles scale with it). Omitted fields are left alone.
+        summary, recolor its title band, or assign its room-local shortcut. \
+        Workspace position and tile membership are separate canvas facts; this \
+        data operation never mutates the legacy presentation rectangle. \
+        Omitted fields are left alone.
         """,
       inputSchema: objectSchema(
         properties: [
           "workspace_id": stringProperty("Id of a workspace placed on the loaded canvas."),
           "name": stringProperty("New name."),
           "summary": stringProperty("New one-line description, shown beside the name."),
-          "layout": enumProperty(
-            "How tiles inside are arranged.",
-            values: WorkspaceLayout.allCases.map(\.rawValue)
-          ),
           "accent": enumProperty(
             "Title-band color.",
             values: WorkspaceAccent.allCases.map(\.rawValue)
           ),
-          "x": numberProperty("New left edge in world coordinates."),
-          "y": numberProperty("New top edge in world coordinates."),
-          "width": numberProperty("New width."),
-          "height": numberProperty("New height."),
+          "shortcut_digit": integerProperty(
+            "Workspace shortcut (0–9), unique within the room.",
+            minimum: 0,
+            maximum: 9
+          ),
         ],
         required: ["workspace_id"]
       )
@@ -824,39 +848,43 @@ public final class MosaicAgentServer {
           "Workspace \(id.uuidString) is not placed on the loaded canvas. Call mosaic_overview."
         )
       }
-      let layout = try arguments["layout"].map {
-        try parseCase(WorkspaceLayout.self, $0, field: "layout")
-      }
       let accent = try arguments["accent"].map {
         try parseCase(WorkspaceAccent.self, $0, field: "accent")
       }
-      let frame = rectOverride(arguments, base: region.frame)
       let name = arguments["name"]?.stringValue
       let summary = arguments["summary"]?.stringValue
-      guard name != nil || summary != nil || layout != nil || accent != nil || frame != nil else {
+      let shortcutDigit = try parseOptionalWorkspaceShortcut(arguments["shortcut_digit"])
+      let shortcutRequested = arguments["shortcut_digit"] != nil
+      guard name != nil || summary != nil || accent != nil || shortcutRequested
+      else {
         throw MCPToolFailure("Nothing to change: pass at least one field.")
       }
 
-      store.send(
-        .agent(
-          .updateWorkspace(
-            id: id,
-            name: name,
-            summary: summary,
-            layout: layout,
-            accent: accent,
-            frame: frame
+      if shortcutRequested, shortcutDigit == nil {
+        store.send(.setWorkspaceShortcut(workspaceID: id, digit: nil))
+      }
+      if name != nil || summary != nil || accent != nil
+      {
+        store.send(
+          .agent(
+            .updateWorkspace(
+              id: id,
+              name: name,
+              summary: summary,
+              accent: accent,
+              shortcutDigit: shortcutDigit
+            )
           )
         )
-      )
+      }
       let updated = store.state.canvas.workspaces.first { $0.id == id } ?? region
       return .object([
         "workspace_id": .string(id.uuidString),
         "name": .string(updated.name),
         "summary": .string(updated.summary),
-        "layout": .string(updated.layout.rawValue),
         "accent": .string(updated.accent.rawValue),
-        "frame": frameJSON(updated.frame),
+        "anchor": updated.anchor.map { .object(["x": .number($0.x), "y": .number($0.y)]) } ?? .null,
+        "shortcut_digit": updated.shortcutDigit.map { .number(Double($0)) } ?? .null,
       ])
     }
   }
@@ -866,14 +894,14 @@ public final class MosaicAgentServer {
       name: "mosaic_delete_workspace",
       description: """
         Delete a workspace from the loaded room. Its tiles survive as free \
-        tiles unless delete_tiles is true, which removes everything inside \
-        the region. The user gets the usual undo card, and ⌘Z takes it back.
+        tiles unless delete_tiles is true, which removes its explicit member \
+        tiles. The user gets the usual undo card, and ⌘Z takes it back.
         """,
       inputSchema: objectSchema(
         properties: [
           "workspace_id": stringProperty("Id of a workspace placed on the loaded canvas."),
           "delete_tiles": booleanProperty(
-            "Also delete the tiles inside the region. Defaults to false."
+            "Also delete the workspace's explicit member tiles. Defaults to false."
           ),
         ],
         required: ["workspace_id"]
@@ -886,9 +914,9 @@ public final class MosaicAgentServer {
         )
       }
       let deleteTiles = arguments["delete_tiles"]?.boolValue ?? false
-      // Counted before the command, while the region is still there to contain
-      // them — membership is geometric.
-      let containedNodes = store.state.canvas.nodes.filter { region.contains($0.frame) }
+      // Counted before the command from explicit membership. A tile can be
+      // outside the compatibility frame and still belong to this workspace.
+      let containedNodes = store.state.canvas.nodes.filter { $0.workspaceID == id }
       let contained = containedNodes.count
       if deleteTiles {
         // Close the runtimes the agent is about to delete. UI-side close paths
@@ -943,10 +971,12 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_create_tile",
       description: """
-        Create a tile on the loaded room's canvas. With workspace_id it is \
-        placed inside that workspace (snapping to its layout); without it the \
+        Create a tile on the loaded room's canvas. With workspace_id it gets \
+        explicit membership in that workspace (the presentation may snap it \
+        to a legacy layout); without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
-        shell in the folder of whatever contains it. Notes, stickies, and \
+        shell in its explicit workspace folder, or the room folder for a free \
+        tile. Notes, stickies, and \
         text labels take `content`; a web tile takes `url`; a windowStream tile takes \
         `window_id` from mosaic_list_windows. Omit those and the tile arrives \
         empty — bind a window later with mosaic_bind_window, or set a page \
@@ -974,7 +1004,7 @@ public final class MosaicAgentServer {
             values: AgentTool.allCases.map(\.rawValue)
           ),
           "workspace_id": stringProperty(
-            "Optional workspace to place the tile in; must be placed on the canvas."
+            "Optional explicit workspace membership; must be in the loaded room."
           ),
         ],
         required: ["kind"]
@@ -1153,9 +1183,9 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_move_tile",
       description: """
-        Move, resize or raise a tile. Geometry decides membership: a tile whose \
-        centre lands inside a workspace region belongs to it and inherits its \
-        folder. Omitted geometry is left alone.
+        Move, resize or raise a tile. Geometry never changes membership: a tile \
+        keeps its explicit workspace id while it moves. Use a workspace-aware \
+        create or membership command to change it. Omitted geometry is left alone.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -1185,8 +1215,7 @@ public final class MosaicAgentServer {
       return .object([
         "tile_id": .string(id.rawValue.uuidString),
         "frame": frameJSON(moved.frame),
-        "workspace_id": store.state.canvas.workspaces.region(containing: moved.frame)
-          .map { .string($0.id.uuidString) } ?? .null,
+        "workspace_id": moved.workspaceID.map { .string($0.uuidString) } ?? .null,
       ])
     }
   }
@@ -2108,15 +2137,11 @@ private func workingDirectory(
   for node: CanvasNode,
   store: StoreOf<AppFeature>
 ) -> String? {
-  if let region = store.state.canvas.workspaces.region(containing: node.frame),
-    let path = region.directoryPath, !path.isEmpty
-  {
-    return path
-  }
-  if let room = store.state.roomDirectory, !room.isEmpty {
-    return room
-  }
-  return nil
+  TileDirectory.inherited(
+    node: node,
+    workspaces: store.state.canvas.workspaces.map(\.workspace),
+    room: store.state.roomDirectory
+  )
 }
 
 private func terminalRuntimeFailure(_ error: TerminalSessionStore.RuntimeError) -> MCPToolFailure {
@@ -2168,6 +2193,20 @@ private func parseStrictInteger(
     )
   }
   return parsed
+}
+
+private func parseOptionalWorkspaceShortcut(_ value: JSONValue?) throws -> Int? {
+  guard let value, value != .null else { return nil }
+  guard let number = value.numberValue,
+    let digit = Int(exactly: number),
+    CanvasWorkspace.shortcutDigits.contains(digit)
+  else {
+    throw MCPToolFailure(
+      "shortcut_digit must be an integer (CanvasWorkspace.shortcutDigits.lowerBound)–"
+        + "(CanvasWorkspace.shortcutDigits.upperBound), or null to clear it."
+    )
+  }
+  return digit
 }
 
 // MARK: - Waiting

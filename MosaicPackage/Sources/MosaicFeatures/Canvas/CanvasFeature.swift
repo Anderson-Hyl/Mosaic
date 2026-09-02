@@ -84,7 +84,7 @@ public struct CanvasFeature {
     }
   }
 
-  public enum Action {
+    public enum Action {
     case viewportSettled(CanvasViewport)
     /// Live camera motion that must not be treated as a settled save point —
     /// high-frequency interpolation frames from the agent surface.
@@ -118,7 +118,8 @@ public struct CanvasFeature {
       kind: CanvasNodeKind,
       at: CanvasPoint? = nil,
       agent: AgentTool? = nil,
-      content: String = ""
+      content: String = "",
+      workspaceID: UUID? = nil
     )
     /// Duplicate a tile to the right or below, keeping kind/title/content.
     case cloneTile(CanvasNodeID, edge: TileCloneEdge)
@@ -209,8 +210,10 @@ public struct CanvasFeature {
       region.layout != .freeform
     else { return frame }
     let occupied =
-      nodes.filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }.map(\.frame)
-      + alsoOccupied.filter { region.contains($0) }
+      nodes.filter {
+        $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
+      }.map(\.frame)
+      + alsoOccupied
     return region.layout.slot(forDropAt: frame, in: region.frame, occupied: occupied) ?? frame
   }
 
@@ -218,7 +221,7 @@ public struct CanvasFeature {
     in region: CanvasWorkspaceRegion,
     nodes: some Sequence<CanvasNode>
   ) -> [CanvasNode] {
-    nodes.filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }
+    nodes.filter { $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot }
   }
 
   static func reflowSlotTiles(
@@ -227,7 +230,7 @@ public struct CanvasFeature {
   ) {
     let slots = region.layout.slots(in: region.frame)
     var slotIndex = 0
-    for node in nodes where region.contains(node.frame) && node.kind.occupiesLayoutSlot {
+    for node in nodes where node.workspaceID == region.id && node.kind.occupiesLayoutSlot {
       guard slotIndex < slots.count else { break }
       nodes[id: node.id]?.frame = slots[slotIndex]
       slotIndex += 1
@@ -367,9 +370,7 @@ public struct CanvasFeature {
   /// there is nothing to do — the subject already sits clear, or the spiral
   /// found no clear ground within its reach.
   ///
-  /// A tile block lands outside every workspace: membership is geometric, so
-  /// settling into a region would quietly re-home the tiles instead of
-  /// decluttering them.
+  /// A tile block is decluttered without changing its explicit membership.
   static func openSpaceRelocation(
     nodes: IdentifiedArrayOf<CanvasNode>,
     workspaces: [CanvasWorkspaceRegion],
@@ -448,7 +449,7 @@ public struct CanvasFeature {
         region.frame.width > 0, region.frame.height > 0
       else { return nil }
       regionID = id
-      movingIDs = Set(nodes.filter { region.contains($0.frame) }.map(\.id))
+      movingIDs = Set(nodes.filter { $0.workspaceID == id }.map(\.id))
       subject = region.frame
     }
     let occupied =
@@ -739,7 +740,12 @@ public struct CanvasFeature {
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point, agent, content):
+      case let .createTile(kind, point, agent, content, workspaceID):
+        if let workspaceID,
+          !state.workspaces.contains(where: { $0.id == workspaceID })
+        {
+          return .none
+        }
         let id = CanvasNodeID(rawValue: uuid())
         let center = point ?? state.viewport.center
         if kind.occupiesLayoutSlot {
@@ -773,6 +779,7 @@ public struct CanvasFeature {
           title: title,
           frame: frame,
           content: body,
+          workspaceID: workspaceID,
           stickyColor: kind == .sticky ? .standard : nil
         )
         state.nodes.append(node)
@@ -842,7 +849,11 @@ public struct CanvasFeature {
               frame: frame,
               // A dropped folder (or a worktree checkout) browses itself
               // wherever the room points, so the tile pins the absolute path.
-              content: Self.droppedContent(for: file)
+              content: Self.droppedContent(for: file),
+              // This is the one UI drop adapter for a newly-created tile. The
+              // resulting id is explicit immediately; later frame movement
+              // cannot reclassify it.
+              workspaceID: state.workspaces.region(containing: frame)?.id
             )
           )
         }
@@ -925,6 +936,7 @@ public struct CanvasFeature {
           let index = state.workspaces.firstIndex(where: { $0.id == regionID })
         {
           state.workspaces[index].frame = frame
+          state.workspaces[index].anchor = frame.center
         }
         if case .nodes = target {
           state.selection = Set(relocation.nodeUpdates.map(\.id))

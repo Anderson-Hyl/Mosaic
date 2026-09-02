@@ -118,14 +118,15 @@ struct RegionInteractionTests {
     #expect(moved?.frame.size == regionFrame.size, "moving must not resize")
   }
 
-  /// Membership is geometric, so sliding the rectangle out from under its tiles
-  /// would silently release every one of them.
+  /// Moving a workspace carries its explicit members, even when their frames
+  /// are outside the legacy presentation rectangle.
   @Test func movingARegionCarriesTheTilesInsideIt() {
     let target = region()
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let free = CanvasNode(
       kind: .note,
@@ -184,8 +185,10 @@ struct RegionInteractionTests {
     let frame = CanvasRect(x: -200, y: -200, width: 400, height: 400)
     let target = region(layout: .quadrants, frame: frame)
     let slots = WorkspaceLayout.quadrants.slots(in: frame)
-    let first = CanvasNode(kind: .note, title: "One", frame: try #require(slots.first))
-    let second = CanvasNode(kind: .note, title: "Two", frame: slots[1])
+    let first = CanvasNode(
+      kind: .note, title: "One", frame: try #require(slots.first), workspaceID: target.id
+    )
+    let second = CanvasNode(kind: .note, title: "Two", frame: slots[1], workspaceID: target.id)
     let (window, canvas) = makeCanvas(nodes: [first, second], workspaces: [target])
     defer { window.orderOut(nil) }
 
@@ -211,7 +214,8 @@ struct RegionInteractionTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 200, height: 150)
+      frame: CanvasRect(x: -100, y: -50, width: 200, height: 150),
+      workspaceID: target.id
     )
     let free = CanvasNode(
       kind: .note,
@@ -244,7 +248,8 @@ struct RegionInteractionTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: 20, y: 40, width: 160, height: 100)
+      frame: CanvasRect(x: 20, y: 40, width: 160, height: 100),
+      workspaceID: target.id
     )
     let (window, canvas) = makeCanvas(nodes: [inside], workspaces: [target])
     defer { window.orderOut(nil) }
@@ -276,7 +281,8 @@ struct RegionInteractionTests {
     let overlapping = CanvasNode(
       kind: .note,
       title: "Overlapping",
-      frame: CanvasRect(x: -180, y: -160, width: 120, height: 80)
+      frame: CanvasRect(x: -180, y: -160, width: 120, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = makeCanvas(nodes: [overlapping], workspaces: [target])
     defer { window.orderOut(nil) }

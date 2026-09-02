@@ -79,6 +79,27 @@ public struct CanvasSceneCallbacks: Sendable {
   public var viewportSettled: @MainActor @Sendable (CanvasViewport) -> Void
   public var selectionChanged: @MainActor @Sendable (Set<CanvasNodeID>) -> Void
   public var nodesMoved: @MainActor @Sendable ([CanvasNodeFrameUpdate]) -> Void
+  /// A tile drop's one canonical membership update, emitted once on mouse-up.
+  /// The completed drop may carry its frame updates too, so one gesture cannot
+  /// create separate membership and geometry history/persistence cycles.
+  public var workspaceMembershipChanged:
+    @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate]
+    ) -> Void = { _, _, _ in }
+  /// A completed drop whose layout promotion changed the compatibility
+  /// presentation. This is the single production callback for a drop: the
+  /// app applies membership, frames, and the presentation projection in one
+  /// canonical edit. `workspaceMembershipChanged` remains as a narrow source
+  /// compatibility callback for canvas-only clients during the transition.
+  public var workspaceDropCommitted:
+    @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate],
+      _ workspaces: [CanvasWorkspaceRegion]
+    ) -> Void = { _, _, _, _ in }
   /// Right-click (or equivalent) on empty canvas / background. `worldPoint` is click location.
   public var emptyCanvasContextMenu:
     @MainActor @Sendable (_ worldPoint: CanvasPoint, _ event: NSEvent) -> Void
@@ -179,7 +200,13 @@ public struct CanvasSceneCallbacks: Sendable {
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {},
     overviewPickRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
-    pathFocused: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in }
+    pathFocused: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
+    workspaceDropCommitted: @escaping @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate],
+      _ workspaces: [CanvasWorkspaceRegion]
+    ) -> Void = { _, _, _, _ in }
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
     self.nodesReordered = nodesReordered
@@ -203,6 +230,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.exitMaximizedRequested = exitMaximizedRequested
     self.overviewPickRequested = overviewPickRequested
     self.pathFocused = pathFocused
+    self.workspaceDropCommitted = workspaceDropCommitted
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved

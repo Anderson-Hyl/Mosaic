@@ -40,7 +40,9 @@ struct AgentTileRenderTests {
   }
 
   private func hostViews(in canvas: InfiniteCanvasNSView) -> [NSView] {
-    canvas.subviews.filter { String(describing: type(of: $0)).contains("CanvasNodeHostView") }
+    canvas.subviews
+      .flatMap { [$0] + $0.subviews }
+      .filter { String(describing: type(of: $0)).contains("CanvasNodeHostView") }
   }
 
   @Test func anAgentTileCreatedOnAPopulatedCanvasIsDrawn() async {
@@ -101,7 +103,7 @@ struct AgentTileRenderTests {
         || view.subviews.contains(where: containsTerminal)
     }
     #expect(
-      canvas.subviews.contains(where: containsTerminal),
+      hostViews(in: canvas).contains(where: containsTerminal),
       "an agent tile must render as a terminal"
     )
 

@@ -135,6 +135,12 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var originY: Double = 0
   public var width: Double = 0
   public var height: Double = 0
+  /// Durable workspace hub position. Legacy region geometry remains below as
+  /// migration evidence and a compatibility projection for the current UI.
+  public var anchorX: Double?
+  public var anchorY: Double?
+  /// Workspace-local camera shortcut (0–9), independent from tile shortcuts.
+  public var shortcutDigit: Int?
   public var backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue
   public var createdAt: Date
   public var updatedAt: Date
@@ -151,6 +157,9 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     originY: Double = 0,
     width: Double = 0,
     height: Double = 0,
+    anchorX: Double? = nil,
+    anchorY: Double? = nil,
+    shortcutDigit: Int? = nil,
     backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue,
     createdAt: Date,
     updatedAt: Date
@@ -166,6 +175,9 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     self.originY = originY
     self.width = width
     self.height = height
+    self.anchorX = anchorX
+    self.anchorY = anchorY
+    self.shortcutDigit = shortcutDigit
     self.backgroundStyleRaw = backgroundStyleRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
@@ -188,6 +200,42 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     set { backgroundStyleRaw = newValue.rawValue }
   }
 
+  public var anchor: CanvasPoint? {
+    get {
+      guard let anchorX, let anchorY else { return nil }
+      return CanvasPoint(x: anchorX, y: anchorY)
+    }
+    set {
+      anchorX = newValue?.x
+      anchorY = newValue?.y
+    }
+  }
+
+  /// The compatibility view consumed by the legacy region renderer.
+  public var canvasWorkspace: CanvasWorkspace {
+    CanvasWorkspace(
+      id: id,
+      name: name,
+      summary: summary,
+      directory: directoryPath,
+      anchor: anchor,
+      accent: accent,
+      shortcut: shortcutDigit
+    )
+  }
+
+  /// Private-to-the-canvas projection of the legacy region columns. New
+  /// persistence code should use `canvasWorkspace`; this adapter exists only
+  /// while the old region renderer remains in the package.
+  public var canvasRegion: CanvasWorkspaceRegion {
+    CanvasWorkspaceRegion(
+      workspace: canvasWorkspace,
+      frame: frame,
+      layout: layout,
+      wallpaper: wallpaper
+    )
+  }
+
   public var frame: CanvasRect {
     get { CanvasRect(x: originX, y: originY, width: width, height: height) }
     set {
@@ -204,8 +252,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public let id: UUID
   /// The canvas this tile lives on.
   public var roomID: Room.ID
-  /// Region the tile currently sits inside, derived from geometry. Nil for a
-  /// free tile that is not inside any workspace region.
+  /// Explicit workspace membership. Nil means a free tile in the room; this is
+  /// never recomputed from the tile's frame.
   public var workspaceID: Workspace.ID?
   public var kindRaw: String = CanvasNodeKind.placeholder.rawValue
   public var title: String = ""
@@ -286,6 +334,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       title: title,
       frame: frame,
       content: content,
+      workspaceID: workspaceID,
       shortcutDigit: shortcutDigit,
       stickyColor: stickyColor
     )
@@ -294,7 +343,6 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public static func from(
     node: CanvasNode,
     roomID: Room.ID,
-    workspaceID: Workspace.ID?,
     zIndex: Int,
     createdAt: Date,
     updatedAt: Date
@@ -302,7 +350,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     Tile(
       id: node.id.rawValue,
       roomID: roomID,
-      workspaceID: workspaceID,
+      workspaceID: node.workspaceID.map(Workspace.ID.init),
       kindRaw: node.kind.rawValue,
       title: node.title,
       content: node.content,

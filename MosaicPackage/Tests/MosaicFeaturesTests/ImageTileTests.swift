@@ -116,7 +116,8 @@ struct ImageTileTests {
         kind: .image,
         title: "wide",
         frame: slot ?? .zero,
-        content: image.path
+        content: image.path,
+        workspaceID: region.id
       )
       $0.nodes = [node]
       $0.selection = [node.id]

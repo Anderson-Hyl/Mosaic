@@ -54,6 +54,17 @@ public struct RoomSnapshot: Equatable, Sendable {
   }
 }
 
+/// Validation failures for the atomic canvas write. The write is rejected
+/// before any room, workspace, or tile row is changed.
+public enum CanvasPersistenceError: Error, Equatable, Sendable {
+  case missingRoom(UUID)
+  case workspaceNotInRoom(workspaceID: UUID, roomID: UUID, actualRoomID: UUID?)
+  case missingWorkspace(UUID)
+  case invalidWorkspaceShortcut(Int)
+  case duplicateWorkspaceShortcut(Int)
+  case invalidTileMembership(nodeID: CanvasNodeID, workspaceID: UUID)
+}
+
 /// Coarse-grained persistence for the active room / workspace canvas.
 public enum RoomStore {
   /// Loads the last-opened room, or the lobby on a first launch.
@@ -94,31 +105,99 @@ public enum RoomStore {
 
     let clamped = viewport.clamped()
     try await database.write { db in
-      if var room = try Room.find(roomID).fetchOne(db) {
-        room.viewport = clamped
-        room.backgroundStyle = backgroundStyle
-        room.updatedAt = now
-        try Room.upsert { room }.execute(db)
-      } else {
-        reportIssue("Missing room \(roomID) while persisting canvas.")
-        return
+      guard let existingRoom = try Room.find(roomID).fetchOne(db) else {
+        throw CanvasPersistenceError.missingRoom(roomID)
       }
 
-      // Region geometry is authored on the canvas, so persist it back. A
-      // region with no row is *re-created* — that is what makes undoing a
-      // workspace deletion durable, not just visual.
+      // Validate the complete graph before touching the room row. SQLite's
+      // foreign key checks existence only; the room check here is what keeps
+      // a tile from pointing at a workspace in a different room.
+      var workspaceByID: [UUID: Workspace] = [:]
+      var claimedWorkspaceShortcuts = Set<Int>()
+      let suppliedWorkspaceIDs = Set(workspaces.map(\.id))
       for region in workspaces {
+        guard CanvasWorkspace.isValidShortcut(region.shortcutDigit) else {
+          throw CanvasPersistenceError.invalidWorkspaceShortcut(region.shortcutDigit!)
+        }
+        if let shortcut = region.shortcutDigit,
+          !claimedWorkspaceShortcuts.insert(shortcut).inserted
+        {
+          throw CanvasPersistenceError.duplicateWorkspaceShortcut(shortcut)
+        }
+        if let shortcut = region.shortcutDigit,
+          let duplicate = try Workspace.where { columns in
+            columns.roomID.eq(roomID)
+              && columns.shortcutDigit.eq(shortcut)
+              && columns.id.neq(region.id)
+          }.fetchOne(db),
+          !suppliedWorkspaceIDs.contains(duplicate.id)
+        {
+          throw CanvasPersistenceError.duplicateWorkspaceShortcut(shortcut)
+        }
+
+        if let stored = try Workspace.find(region.id).fetchOne(db) {
+          guard stored.roomID == roomID else {
+            throw CanvasPersistenceError.workspaceNotInRoom(
+              workspaceID: region.id,
+              roomID: roomID,
+              actualRoomID: stored.roomID
+            )
+          }
+          workspaceByID[region.id] = stored
+        }
+      }
+      for node in nodes {
+        guard let workspaceID = node.workspaceID else { continue }
+        // A legacy caller may omit the workspace projection while still
+        // passing a node that carries its explicit id. It is safe to resolve
+        // that id from the database; this does not infer membership from a
+        // frame. Full snapshots include the workspace in `workspaces`.
+        guard suppliedWorkspaceIDs.contains(workspaceID) || workspaces.isEmpty else {
+          let stored = try Workspace.find(workspaceID).fetchOne(db)
+          throw CanvasPersistenceError.workspaceNotInRoom(
+            workspaceID: workspaceID,
+            roomID: roomID,
+            actualRoomID: stored?.roomID
+          )
+        }
+        // A full canvas snapshot may contain a workspace row that was just
+        // created (or restored by undo) and has not reached SQLite yet. The
+        // supplied workspace projection is already scoped to `roomID`, so it
+        // is a valid same-room target; only resolve from SQLite when the
+        // projection did not supply the id.
+        if workspaceByID[workspaceID] == nil, !suppliedWorkspaceIDs.contains(workspaceID) {
+          guard let stored = try Workspace.find(workspaceID).fetchOne(db) else {
+            throw CanvasPersistenceError.missingWorkspace(workspaceID)
+          }
+          guard stored.roomID == roomID else {
+            throw CanvasPersistenceError.workspaceNotInRoom(
+              workspaceID: workspaceID,
+              roomID: roomID,
+              actualRoomID: stored.roomID
+            )
+          }
+          workspaceByID[workspaceID] = stored
+        }
+      }
+
+      var room = existingRoom
+      room.viewport = clamped
+      room.backgroundStyle = backgroundStyle
+      room.updatedAt = now
+      try Room.upsert { room }.execute(db)
+
+      // Only active workspace facts are written here. Legacy region geometry,
+      // layout, and wallpaper columns are migration evidence; they must not
+      // become a second source of truth after the v10 cutover.
+      for region in workspaces {
+        let anchor = region.anchor
         if var workspace = try Workspace.find(region.id).fetchOne(db) {
           workspace.name = region.name
           workspace.summary = region.summary
           workspace.directoryPath = region.directoryPath
-          workspace.layout = region.layout
           workspace.accent = region.accent
-          workspace.wallpaper = region.wallpaper
-          workspace.originX = region.frame.origin.x
-          workspace.originY = region.frame.origin.y
-          workspace.width = region.frame.size.width
-          workspace.height = region.frame.size.height
+          workspace.anchor = anchor
+          workspace.shortcutDigit = region.shortcutDigit
           workspace.updatedAt = now
           try Workspace.upsert { workspace }.execute(db)
         } else {
@@ -129,13 +208,10 @@ public enum RoomStore {
               name: region.name,
               summary: region.summary,
               directoryPath: region.directoryPath,
-              layoutRaw: region.layout.rawValue,
               accentRaw: region.accent.rawValue,
-              originX: region.frame.origin.x,
-              originY: region.frame.origin.y,
-              width: region.frame.size.width,
-              height: region.frame.size.height,
-              backgroundStyleRaw: region.wallpaper.rawValue,
+              anchorX: anchor?.x,
+              anchorY: anchor?.y,
+              shortcutDigit: region.shortcutDigit,
               createdAt: now,
               updatedAt: now
             )
@@ -152,14 +228,14 @@ public enum RoomStore {
       let nodeIDs = Set(nodes.map(\.id.rawValue))
 
       for (index, node) in nodes.enumerated() {
-        // Membership follows the tile's position, so it is recomputed on save.
-        let owner = workspaces.region(containing: node.frame)?.id
+        // Membership is an explicit model field. Moving a tile's frame never
+        // changes it, and a tile outside its legacy region stays a member.
         if var tile = existingByID[node.id.rawValue] {
           tile.kind = node.kind
           tile.title = node.title
           tile.content = node.content
           tile.frame = node.frame
-          tile.workspaceID = owner
+          tile.workspaceID = node.workspaceID.map(Workspace.ID.init)
           tile.zIndex = index
           tile.shortcutDigit = node.shortcutDigit
           tile.stickyColor = node.stickyColor
@@ -169,7 +245,6 @@ public enum RoomStore {
           let tile = Tile.from(
             node: node,
             roomID: roomID,
-            workspaceID: owner,
             zIndex: index,
             createdAt: now,
             updatedAt: now
@@ -257,8 +332,13 @@ public enum RoomStore {
     // with no active workspace — free tiles still make a valid canvas. Do
     // *not* invent a bare workspace: a room of free tiles is intentional.
     // An empty *database* (no rooms) still seeds a lobby elsewhere.
-    let workspace =
-      try room.activeWorkspaceID.flatMap { try Workspace.find($0).fetchOne(db) }
+      let workspace =
+      try room.activeWorkspaceID.flatMap { id in
+        guard let found = try Workspace.find(id).fetchOne(db), found.roomID == room.id else {
+          return nil
+        }
+        return found
+      }
       ?? Workspace
         .where { $0.roomID.eq(room.id) }
         .order(by: \.createdAt)
@@ -305,6 +385,22 @@ public enum RoomStore {
       .order(by: \.zIndex)
       .fetchAll(db)
     let regions = try workspaceRegions(roomID: room.id, db: db)
+    let validWorkspaceIDs = Set(
+      try Workspace
+        .where { $0.roomID.eq(room.id) }
+        .fetchAll(db)
+        .map(\.id)
+    )
+    let nodes = tiles.map { tile -> CanvasNode in
+      var node = tile.canvasNode
+      // v10 removes invalid relationships in migration. Keep the read path
+      // defensive as well: a malformed import can never leak a dangling or
+      // cross-room id into the runtime model.
+      if let workspaceID = node.workspaceID, !validWorkspaceIDs.contains(workspaceID) {
+        node.workspaceID = nil
+      }
+      return node
+    }
     return RoomSnapshot(
       roomID: room.id,
       workspaceID: workspace?.id,
@@ -313,35 +409,35 @@ public enum RoomStore {
       workspaceDirectory: workspace?.directoryPath,
       roomDirectory: room.directoryPath,
       workspaces: regions,
-      nodes: tiles.map(\.canvasNode),
+      nodes: nodes,
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle,
       isLobby: room.isLobby
     )
   }
 
-  /// Assigns a drawable frame to every zero-geometry workspace in the room.
+  /// Assigns a durable hub anchor to every unplaced workspace in the room.
   ///
   /// Agent/MCP can create a workspace in a room that is not loaded; those rows
-  /// stay in the outline with width/height 0 until this runs (on open).
+  /// stay with a nil anchor until this runs (on open). The write is part of the
+  /// room snapshot transaction, so the next open observes the same position.
   static func placeUnplacedWorkspaces(roomID: UUID, db: Database) throws {
     @Dependency(\.date.now) var now
     let workspaces = try Workspace
       .where { $0.roomID.eq(roomID) }
       .order(by: \.createdAt)
       .fetchAll(db)
+      .sorted {
+        if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+        return $0.id.uuidString < $1.id.uuidString
+      }
     var occupied: [CanvasRect] = workspaces.compactMap { workspace in
-      guard workspace.width > 0, workspace.height > 0 else { return nil }
-      return CanvasRect(
-        x: workspace.originX,
-        y: workspace.originY,
-        width: workspace.width,
-        height: workspace.height
-      )
+      guard workspace.anchor != nil else { return nil }
+      return compatibilityFrame(for: workspace)
     }
     let template = defaultRoomWorkspaceFrame
     var cascade = 0
-    for var workspace in workspaces where workspace.width <= 0 || workspace.height <= 0 {
+    for var workspace in workspaces where workspace.anchor == nil {
       var frame = template.offset(
         by: CanvasPoint(x: Double(cascade) * 48, y: Double(cascade) * 48)
       )
@@ -352,10 +448,8 @@ public enum RoomStore {
         )
         if cascade > 48 { break }
       }
-      workspace.originX = frame.origin.x
-      workspace.originY = frame.origin.y
-      workspace.width = frame.width
-      workspace.height = frame.height
+      workspace.anchorX = frame.center.x
+      workspace.anchorY = frame.center.y
       workspace.updatedAt = now
       try Workspace.upsert { workspace }.execute(db)
       occupied.append(frame)
@@ -377,6 +471,28 @@ public enum RoomStore {
       return
     }
     _ = try seedLobby(db: db, uuid: uuid, now: now)
+  }
+
+  /// Projects the active workspace anchor into the rectangle consumed by the
+  /// current canvas renderer. The anchor is authoritative: legacy origin
+  /// columns are intentionally ignored once an anchor exists. The old width
+  /// and height remain useful as presentation sizing until the renderer is
+  /// replaced by the S3 hub item.
+  static func compatibilityFrame(for workspace: Workspace) -> CanvasRect {
+    let size = workspace.width > 0 && workspace.height > 0
+      ? CanvasSize(width: workspace.width, height: workspace.height)
+      : defaultRoomWorkspaceFrame.size
+    guard let anchor = workspace.anchor else {
+      return workspace.width > 0 && workspace.height > 0
+        ? workspace.frame
+        : .zero
+    }
+    return CanvasRect(
+      x: anchor.x - size.width / 2,
+      y: anchor.y - size.height / 2,
+      width: size.width,
+      height: size.height
+    )
   }
 
   private static func seedLobby(
@@ -431,31 +547,36 @@ public enum RoomStore {
       createdAt: now,
       updatedAt: now
     )
-    // Seeded as a *placed* region with a layout, so a fresh install shows what
-    // a workspace actually is rather than an empty row in the sidebar.
+    // Seeded with an active anchor and the initial legacy presentation
+    // projection. Subsequent canvas saves never infer membership or anchors
+    // from this rectangle; it only keeps the demo's first presentation intact.
     let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let demoFrame = CanvasRect(x: 40, y: -200, width: 660, height: 380)
     let workspace = Workspace(
       id: workspaceID,
       roomID: roomID,
       name: "Project",
       directoryPath: home,
       layoutRaw: WorkspaceLayout.halves.rawValue,
-      originX: 40,
-      originY: -200,
-      width: 660,
-      height: 380,
+      originX: demoFrame.origin.x,
+      originY: demoFrame.origin.y,
+      width: demoFrame.width,
+      height: demoFrame.height,
+      anchorX: 370,
+      anchorY: -10,
       createdAt: now,
       updatedAt: now
     )
 
-    let demoNodes = demoCanvasNodes(uuid: uuid)
+    let demoNodes = demoCanvasNodes(uuid: uuid, workspaceID: workspaceID)
     let seededRegion = CanvasWorkspaceRegion(
       id: workspace.id,
       name: workspace.name,
       summary: workspace.summary,
       directoryPath: workspace.directoryPath,
-      frame: workspace.frame,
-      layout: workspace.layout,
+      anchor: workspace.anchor,
+      frame: demoFrame,
+      layout: .halves,
       accent: workspace.accent,
       wallpaper: workspace.wallpaper
     )
@@ -463,8 +584,6 @@ public enum RoomStore {
       Tile.from(
         node: node,
         roomID: roomID,
-        // Membership is geometric here too, so the seed is self-consistent.
-        workspaceID: [seededRegion].region(containing: node.frame)?.id,
         zIndex: index,
         createdAt: now,
         updatedAt: now
@@ -570,28 +689,28 @@ public enum RoomStore {
     }
   }
 
-  /// Workspaces of a room, as canvas regions.
-  ///
-  /// A workspace with no geometry yet (width or height of zero) is not drawn —
-  /// it exists in the tree but has never been placed on the canvas.
+  /// Workspaces of a room, as compatibility canvas projections. Membership is
+  /// read from each tile's explicit workspace id, never from these frames.
   static func workspaceRegions(roomID: UUID, db: Database) throws -> [CanvasWorkspaceRegion] {
     try Workspace
       .where { $0.roomID.eq(roomID) }
       .order(by: \.createdAt)
       .fetchAll(db)
-      .filter { $0.width > 0 && $0.height > 0 }
-      .map { workspace in
-        CanvasWorkspaceRegion(
+      .sorted {
+        if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+        return $0.id.uuidString < $1.id.uuidString
+      }
+      .compactMap { workspace in
+        guard let anchor = workspace.anchor else { return nil }
+        let frame = compatibilityFrame(for: workspace)
+        return CanvasWorkspaceRegion(
           id: workspace.id,
           name: workspace.name,
           summary: workspace.summary,
           directoryPath: workspace.directoryPath,
-          frame: CanvasRect(
-            x: workspace.originX,
-            y: workspace.originY,
-            width: workspace.width,
-            height: workspace.height
-          ),
+          anchor: anchor,
+          shortcutDigit: workspace.shortcutDigit,
+          frame: frame,
           layout: workspace.layout,
           accent: workspace.accent,
           wallpaper: workspace.wallpaper
@@ -601,7 +720,10 @@ public enum RoomStore {
 
   /// Seed layout: two tiles snapped into the region's halves, two free tiles
   /// outside it, so both kinds of membership are visible on first launch.
-  private static func demoCanvasNodes(uuid: UUIDGenerator) -> [CanvasNode] {
+  private static func demoCanvasNodes(
+    uuid: UUIDGenerator,
+    workspaceID: UUID? = nil
+  ) -> [CanvasNode] {
     let region = CanvasRect(x: 40, y: -200, width: 660, height: 380)
     let slots = WorkspaceLayout.halves.slots(in: region)
 
@@ -615,13 +737,15 @@ public enum RoomStore {
           This note sits inside the Project workspace.
 
           Drag it out and it becomes free; drag a tile in and it snaps to a slot.
-          """
+          """,
+        workspaceID: workspaceID
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),
         kind: .terminal,
         title: "Repo shell",
-        frame: slots.count > 1 ? slots[1] : CanvasRect(x: 380, y: -160, width: 300, height: 300)
+        frame: slots.count > 1 ? slots[1] : CanvasRect(x: 380, y: -160, width: 300, height: 300),
+        workspaceID: workspaceID
       ),
       CanvasNode(
         id: CanvasNodeID(rawValue: uuid()),

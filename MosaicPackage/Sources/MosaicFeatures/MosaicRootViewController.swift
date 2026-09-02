@@ -606,6 +606,16 @@ public final class MosaicRootViewController: NSViewController {
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
     }
+    canvas.onWorkspaceDropCommitted = { [weak self] nodeIDs, workspaceID, frameUpdates, workspaces in
+      self?.store.send(
+        .setWorkspaceMembership(
+          nodeIDs: nodeIDs,
+          workspaceID: workspaceID,
+          frameUpdates: frameUpdates,
+          workspaceUpdates: workspaces
+        )
+      )
+    }
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
     // region is already under the cursor. A click on open canvas releases it.
@@ -882,15 +892,13 @@ public final class MosaicRootViewController: NSViewController {
         onConfirm: { [weak self] deleteTiles in
           guard let self else { return }
           if deleteTiles,
-            let region = self.store.canvas.workspaces.first(where: {
-              $0.id == target.workspaceID
-            })
+            self.store.canvas.workspaces.contains(where: { $0.id == target.workspaceID })
           {
             // Shells and captures die with their tiles — done here because the
             // session stores live at this level, above the canvas.
             let doomed = Set(
               self.store.canvas.nodes
-                .filter { region.contains($0.frame) }
+                .filter { $0.workspaceID == target.workspaceID }
                 .map(\.id)
             )
             self.terminalSessions.closeSessions(for: doomed)
@@ -932,7 +940,11 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .window(source.binding),
               at: target.placement,
-              workspaceID: nil,
+              workspaceID: target.placement.flatMap { point in
+                self.store.canvas.workspaces.region(
+                  containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
+                )?.id
+              },
               title: ""
             )
           )
@@ -968,7 +980,11 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .web(address),
               at: target.placement,
-              workspaceID: nil,
+              workspaceID: target.placement.flatMap { point in
+                self.store.canvas.workspaces.region(
+                  containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
+                )?.id
+              },
               title: ""
             )
           )
@@ -1516,7 +1532,8 @@ public final class MosaicRootViewController: NSViewController {
       if node.agentConfiguration?.sessionID != nil { continue }
       guard node.kind == .agent, let tool = node.agentTool else { continue }
       let directory = TileDirectory.inherited(
-        workspace: store.canvas.workspaces.region(containing: node.frame)?.directoryPath,
+        node: node,
+        workspaces: store.canvas.workspaces.map(\.workspace),
         room: store.roomDirectory
       )
       let found: UUID?
