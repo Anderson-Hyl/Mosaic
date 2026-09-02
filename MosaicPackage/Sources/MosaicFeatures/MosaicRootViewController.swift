@@ -173,6 +173,7 @@ public final class MosaicRootViewController: NSViewController {
     attentionObserver = terminalSessions.attention.observeAll { [weak self] in
       self?.refreshAttentionPill()
     }
+    terminalSessions.attention.onBecameWaiting = { NSSound.beep() }
     terminalSessions.boundAgentSessionIDs = { [weak self] in
       guard let self else { return [] }
       return Set(self.store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))

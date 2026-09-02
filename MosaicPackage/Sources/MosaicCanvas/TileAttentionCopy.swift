@@ -29,7 +29,15 @@ public enum TileAttentionCopy {
     titles.joined(separator: "\n")
   }
 
-  /// Minute-granularity once past a minute, as the spec's tag updates.
+  static func showsAge(_ record: TileAttentionStore.Record) -> Bool {
+    switch record.status {
+    case .waiting, .succeeded:
+      return record.note == nil
+    default:
+      return false
+    }
+  }
+
   static func age(since start: Date, now: Date) -> String {
     let seconds = max(0, Int(now.timeIntervalSince(start)))
     if seconds < 60 { return "\(max(seconds, 1))s" }
@@ -37,5 +45,18 @@ public enum TileAttentionCopy {
     if minutes < 60 { return "\(minutes) min" }
     let hours = minutes / 60
     return "\(hours)h"
+  }
+
+  static func nextUpdateDelay(since start: Date, now: Date) -> TimeInterval {
+    let elapsed = max(0, now.timeIntervalSince(start))
+    let next: TimeInterval
+    if elapsed < 60 {
+      next = floor(elapsed) + 1
+    } else if elapsed < 3_600 {
+      next = (floor(elapsed / 60) + 1) * 60
+    } else {
+      next = (floor(elapsed / 3_600) + 1) * 3_600
+    }
+    return max(0.05, next - elapsed)
   }
 }

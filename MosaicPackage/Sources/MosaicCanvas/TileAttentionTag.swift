@@ -11,7 +11,9 @@ final class TileAttentionTag: NSView {
   private let label = NSTextField(labelWithString: "")
   private var theme = MosaicTheme.standard
   private var status: TileAttentionStatus = .quiet
-  private var minuteTimer: Timer?
+  private var displayedRecord: TileAttentionStore.Record?
+  private var ageTimer: Timer?
+  private var scheduledDelay: TimeInterval?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -41,7 +43,14 @@ final class TileAttentionTag: NSView {
 
   var labelTextForTesting: String { label.stringValue }
 
+  var ageTimerIntervalForTesting: TimeInterval? { ageTimer == nil ? nil : scheduledDelay }
+
   func apply(record: TileAttentionStore.Record?, now: Date, theme: MosaicTheme) {
+    let identityChanged =
+      displayedRecord?.status != record?.status
+      || displayedRecord?.updatedAt != record?.updatedAt
+      || displayedRecord?.note != record?.note
+    displayedRecord = record
     self.theme = theme
     status = record?.status ?? .quiet
     let text = record.flatMap { TileAttentionCopy.tag(for: $0, now: now) }
@@ -49,7 +58,9 @@ final class TileAttentionTag: NSView {
     setAccessibilityLabel(text)
     isHidden = text == nil
     paint()
-    refreshTimer(record: record)
+    if identityChanged || ageTimer == nil {
+      restartAgeTimer(now: now)
+    }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -81,23 +92,36 @@ final class TileAttentionTag: NSView {
     }
   }
 
-  private func refreshTimer(record: TileAttentionStore.Record?) {
-    minuteTimer?.invalidate()
-    minuteTimer = nil
-    guard let record, record.status == .waiting || record.status == .succeeded else { return }
-    let snapshot = record
-    minuteTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+  private func restartAgeTimer(now: Date) {
+    ageTimer?.invalidate()
+    ageTimer = nil
+    scheduledDelay = nil
+    guard let record = displayedRecord, TileAttentionCopy.showsAge(record) else { return }
+    let delay = TileAttentionCopy.nextUpdateDelay(since: record.updatedAt, now: now)
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
       Task { @MainActor in
-        guard let self else { return }
-        let text = TileAttentionCopy.tag(for: snapshot, now: Date())
-        self.label.stringValue = text ?? ""
+        self?.tickAge()
       }
     }
+    timer.tolerance = delay < 2 ? 0.02 : 0.2
+    RunLoop.main.add(timer, forMode: .common)
+    ageTimer = timer
+    scheduledDelay = delay
+  }
+
+  private func tickAge() {
+    ageTimer = nil
+    guard let record = displayedRecord, TileAttentionCopy.showsAge(record) else { return }
+    let now = Date()
+    let text = TileAttentionCopy.tag(for: record, now: now)
+    label.stringValue = text ?? ""
+    setAccessibilityLabel(text)
+    restartAgeTimer(now: now)
   }
 
   deinit {
     MainActor.assumeIsolated {
-      minuteTimer?.invalidate()
+      ageTimer?.invalidate()
     }
   }
 }

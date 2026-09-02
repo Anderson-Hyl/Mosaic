@@ -141,7 +141,9 @@ public final class CanvasWorkspaceNSView: NSView {
   private var nodeCount = 0
   private var workspaceCount = 0
   private var recentRooms: [LobbyQuickStartRoom] = []
+  private let atmosphereView = LobbyAtmosphereView(frame: .zero)
   private let quickStartView = LobbyQuickStartView(frame: .zero)
+  private var atmosphereConstraints: [NSLayoutConstraint] = []
   private var quickStartConstraints: [NSLayoutConstraint] = []
   private var transportSoundtrack: RoomSoundtrack?
   private var transportArtwork: NSImage?
@@ -523,6 +525,7 @@ public final class CanvasWorkspaceNSView: NSView {
     sidebarButton.apply(theme: theme)
     lobbyButton.apply(theme: theme)
     jumpPaletteButton.apply(theme: theme)
+    atmosphereView.apply(theme: theme)
     quickStartView.apply(theme: theme)
     refreshLobbyButton()
   }
@@ -641,7 +644,9 @@ public final class CanvasWorkspaceNSView: NSView {
     )
     if show {
       attachQuickStart()
+      atmosphereView.apply(theme: theme)
       quickStartView.apply(rooms: recentRooms, theme: theme)
+      atmosphereView.isHidden = false
       quickStartView.isHidden = false
     } else {
       detachQuickStart()
@@ -649,9 +654,21 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func attachQuickStart() {
+    if atmosphereView.superview !== self {
+      atmosphereView.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(atmosphereView, positioned: .above, relativeTo: canvasView)
+      NSLayoutConstraint.deactivate(atmosphereConstraints)
+      atmosphereConstraints = [
+        atmosphereView.leadingAnchor.constraint(equalTo: leadingAnchor),
+        atmosphereView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        atmosphereView.topAnchor.constraint(equalTo: topAnchor),
+        atmosphereView.bottomAnchor.constraint(equalTo: bottomAnchor),
+      ]
+      NSLayoutConstraint.activate(atmosphereConstraints)
+    }
     guard quickStartView.superview !== self else { return }
     quickStartView.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(quickStartView, positioned: .above, relativeTo: canvasView)
+    addSubview(quickStartView, positioned: .above, relativeTo: atmosphereView)
     NSLayoutConstraint.deactivate(quickStartConstraints)
     quickStartConstraints = [
       quickStartView.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -669,10 +686,16 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func detachQuickStart() {
-    guard quickStartView.superview != nil else { return }
-    NSLayoutConstraint.deactivate(quickStartConstraints)
-    quickStartConstraints = []
-    quickStartView.removeFromSuperview()
+    if quickStartView.superview != nil {
+      NSLayoutConstraint.deactivate(quickStartConstraints)
+      quickStartConstraints = []
+      quickStartView.removeFromSuperview()
+    }
+    if atmosphereView.superview != nil {
+      NSLayoutConstraint.deactivate(atmosphereConstraints)
+      atmosphereConstraints = []
+      atmosphereView.removeFromSuperview()
+    }
   }
 }
 

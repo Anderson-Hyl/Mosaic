@@ -19,6 +19,15 @@ struct LobbyQuickStartTests {
     #expect(LobbyQuickStart.worktreeActionID == "mosaic.worktree")
     #expect(LobbyQuickStart.headline == "Drop something to start")
     #expect(LobbyQuickStart.subtitle == "Folder → workspace · URL → web tile · Paste → note")
+    #expect(
+      LobbyQuickStart.hints.map { "\($0.label) → \($0.result)" }.joined(separator: " · ")
+        == LobbyQuickStart.subtitle
+    )
+    #expect(LobbyQuickStart.hints.map(\.systemImage) == ["folder", "globe", "note.text"])
+    #expect(
+      LobbyQuickStart.shortcuts.map { "\($0.keys) \($0.meaning)" }
+        == ["⌘N create", "⌘K jump anywhere"]
+    )
   }
 
   @Test

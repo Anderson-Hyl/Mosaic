@@ -10,12 +10,19 @@ public final class LobbyQuickStartView: NSView {
   var onOpenRoom: ((UUID) -> Void)?
 
   private let stack = NSStackView()
+  private let mark = LobbyBrandMarkView(frame: .zero)
   private let headline = NSTextField(labelWithString: LobbyQuickStart.headline)
-  private let subtitle = NSTextField(labelWithString: LobbyQuickStart.subtitle)
+  private let hintRow = NSStackView()
   private let actionRow = NSStackView()
+  private let shortcutRow = NSStackView()
   private let recentHeading = NSTextField(labelWithString: LobbyQuickStart.recentHeading)
   private let recentRow = NSStackView()
   private var actionButtons: [String: MosaicButton] = [:]
+  private var hintViews: [LobbyHintView] = []
+  private var hintSeparators: [NSTextField] = []
+  private var shortcutKeycaps: [LobbyKeycapView] = []
+  private var shortcutMeanings: [NSTextField] = []
+  private var shortcutSeparators: [NSTextField] = []
   private var roomCards: [UUID: LobbyRecentRoomCard] = [:]
   private var theme = MosaicTheme.standard
   private var rooms: [LobbyQuickStartRoom] = []
@@ -58,22 +65,54 @@ public final class LobbyQuickStartView: NSView {
 
   func apply(theme: MosaicTheme) {
     self.theme = theme
-    headline.font = theme.fontDisplay
+    mark.apply(theme: theme)
+    headline.font = theme.fontLock
     headline.textColor = theme.colors.text
-    subtitle.font = theme.fontRegular
-    subtitle.textColor = theme.colors.grayText
-    recentHeading.font = theme.fontCaption
-    recentHeading.textColor = theme.colors.tertiaryText
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    headline.attributedStringValue = NSAttributedString(
+      string: LobbyQuickStart.headline,
+      attributes: [
+        .font: theme.fontLock,
+        .foregroundColor: theme.colors.text,
+        .kern: Metrics.headlineKern,
+        .paragraphStyle: paragraph,
+      ]
+    )
+    for view in hintViews {
+      view.apply(theme: theme)
+    }
+    for separator in hintSeparators {
+      separator.font = theme.fontRegular
+      separator.textColor = theme.colors.controlSurface
+    }
     recentHeading.attributedStringValue = NSAttributedString(
       string: LobbyQuickStart.recentHeading.uppercased(),
       attributes: [
         .font: NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold),
         .foregroundColor: theme.colors.tertiaryText,
-        .kern: 0.6,
+        .kern: Metrics.recentHeadingKern,
       ]
     )
     for button in actionButtons.values {
       button.theme = theme
+    }
+    withEffectiveAppearance {
+      for button in actionButtons.values {
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = theme.colors.sheetHairline.cgColor
+      }
+    }
+    for keycap in shortcutKeycaps {
+      keycap.apply(theme: theme)
+    }
+    for meaning in shortcutMeanings {
+      meaning.font = theme.fontCaption
+      meaning.textColor = theme.colors.tertiaryText
+    }
+    for separator in shortcutSeparators {
+      separator.font = theme.fontCaption
+      separator.textColor = theme.colors.controlSurface
     }
     let stamp = now()
     for (id, card) in roomCards {
@@ -92,6 +131,10 @@ public final class LobbyQuickStartView: NSView {
 
   var showsRecentForTesting: Bool { !recentHeading.isHidden }
 
+  var showsShortcutsForTesting: Bool { !shortcutRow.isHidden }
+
+  var headlinePointSizeForTesting: CGFloat { headline.font?.pointSize ?? 0 }
+
   func activateActionForTesting(_ id: String) {
     onAction?(id)
   }
@@ -107,17 +150,34 @@ public final class LobbyQuickStartView: NSView {
     setAccessibilityIdentifier(Self.accessibilityIdentifier)
     setAccessibilityLabel("Lobby quick start")
 
-    headline.font = theme.fontDisplay
+    mark.setContentHuggingPriority(.required, for: .vertical)
+    mark.setContentHuggingPriority(.required, for: .horizontal)
+
     headline.alignment = .center
     headline.setContentHuggingPriority(.required, for: .vertical)
 
-    subtitle.font = theme.fontRegular
-    subtitle.alignment = .center
-    subtitle.setContentHuggingPriority(.required, for: .vertical)
+    hintRow.orientation = .horizontal
+    hintRow.alignment = .centerY
+    hintRow.spacing = Metrics.hintSpacing
+    hintRow.setContentHuggingPriority(.required, for: .vertical)
+    hintRow.setAccessibilityElement(true)
+    hintRow.setAccessibilityRole(.staticText)
+    hintRow.setAccessibilityLabel(LobbyQuickStart.subtitle)
+    for (index, hint) in LobbyQuickStart.hints.enumerated() {
+      if index > 0 {
+        let separator = NSTextField(labelWithString: "·")
+        separator.setContentHuggingPriority(.required, for: .horizontal)
+        hintSeparators.append(separator)
+        hintRow.addArrangedSubview(separator)
+      }
+      let view = LobbyHintView(hint: hint)
+      hintViews.append(view)
+      hintRow.addArrangedSubview(view)
+    }
 
     actionRow.orientation = .horizontal
     actionRow.alignment = .centerY
-    actionRow.spacing = 8
+    actionRow.spacing = theme.spacingS
     actionRow.setContentHuggingPriority(.required, for: .vertical)
     for action in LobbyQuickStart.actions {
       let button = MosaicButton(
@@ -133,24 +193,58 @@ public final class LobbyQuickStartView: NSView {
       actionRow.addArrangedSubview(button)
     }
 
+    shortcutRow.orientation = .horizontal
+    shortcutRow.alignment = .centerY
+    shortcutRow.spacing = theme.spacingS
+    shortcutRow.setContentHuggingPriority(.required, for: .vertical)
+    shortcutRow.setAccessibilityElement(true)
+    shortcutRow.setAccessibilityRole(.staticText)
+    shortcutRow.setAccessibilityLabel(
+      LobbyQuickStart.shortcuts.map { "\($0.keys) \($0.meaning)" }.joined(separator: " · ")
+    )
+    for (index, shortcut) in LobbyQuickStart.shortcuts.enumerated() {
+      if index > 0 {
+        let separator = NSTextField(labelWithString: "·")
+        separator.setContentHuggingPriority(.required, for: .horizontal)
+        shortcutSeparators.append(separator)
+        shortcutRow.addArrangedSubview(separator)
+      }
+      let pair = NSStackView()
+      pair.orientation = .horizontal
+      pair.alignment = .centerY
+      pair.spacing = theme.spacingS
+      let keycap = LobbyKeycapView(keys: shortcut.keys)
+      shortcutKeycaps.append(keycap)
+      let meaning = NSTextField(labelWithString: shortcut.meaning)
+      meaning.setContentHuggingPriority(.required, for: .horizontal)
+      shortcutMeanings.append(meaning)
+      pair.addArrangedSubview(keycap)
+      pair.addArrangedSubview(meaning)
+      shortcutRow.addArrangedSubview(pair)
+    }
+
     recentHeading.setContentHuggingPriority(.required, for: .vertical)
 
     recentRow.orientation = .horizontal
     recentRow.alignment = .top
-    recentRow.spacing = 10
+    recentRow.spacing = Metrics.recentSpacing
     recentRow.setContentHuggingPriority(.required, for: .vertical)
 
     stack.orientation = .vertical
     stack.alignment = .centerX
-    stack.spacing = 10
+    stack.spacing = 0
     stack.translatesAutoresizingMaskIntoConstraints = false
+    stack.addArrangedSubview(mark)
+    stack.setCustomSpacing(Metrics.afterMark, after: mark)
     stack.addArrangedSubview(headline)
-    stack.addArrangedSubview(subtitle)
-    stack.setCustomSpacing(18, after: subtitle)
+    stack.setCustomSpacing(Metrics.afterHeadline, after: headline)
+    stack.addArrangedSubview(hintRow)
+    stack.setCustomSpacing(Metrics.afterHints, after: hintRow)
     stack.addArrangedSubview(actionRow)
-    stack.setCustomSpacing(28, after: actionRow)
+    stack.setCustomSpacing(Metrics.afterActions, after: actionRow)
+    stack.addArrangedSubview(shortcutRow)
     stack.addArrangedSubview(recentHeading)
-    stack.setCustomSpacing(8, after: recentHeading)
+    stack.setCustomSpacing(Metrics.afterRecentHeading, after: recentHeading)
     stack.addArrangedSubview(recentRow)
     addSubview(stack)
 
@@ -175,6 +269,7 @@ public final class LobbyQuickStartView: NSView {
     let empty = rooms.isEmpty
     recentHeading.isHidden = empty
     recentRow.isHidden = empty
+    stack.setCustomSpacing(empty ? 0 : Metrics.afterShortcuts, after: shortcutRow)
     guard !empty else { return }
 
     let stamp = now()
@@ -188,13 +283,260 @@ public final class LobbyQuickStartView: NSView {
       recentRow.addArrangedSubview(card)
     }
   }
+
+  private enum Metrics {
+    static let afterMark: CGFloat = 22
+    static let afterHeadline: CGFloat = 14
+    static let afterHints: CGFloat = 26
+    static let afterActions: CGFloat = 16
+    static let afterShortcuts: CGFloat = 56
+    static let afterRecentHeading: CGFloat = 10
+    static let hintSpacing: CGFloat = 14
+    static let recentSpacing: CGFloat = 10
+    static let headlineKern: CGFloat = -0.4
+    static let recentHeadingKern: CGFloat = 0.8
+  }
+}
+
+@MainActor
+final class LobbyAtmosphereView: NSView {
+  private let glow = CAGradientLayer()
+  private let vignette = CAGradientLayer()
+  private var theme = MosaicTheme.standard
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    glow.type = .radial
+    vignette.type = .radial
+    layer?.addSublayer(glow)
+    layer?.addSublayer(vignette)
+    setAccessibilityElement(false)
+    setAccessibilityHidden(true)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let glowSize = CGSize(
+      width: min(720, bounds.width),
+      height: min(420, bounds.height)
+    )
+    let center = CGPoint(x: bounds.midX, y: bounds.height * 0.56)
+    glow.frame = CGRect(
+      x: center.x - glowSize.width / 2,
+      y: center.y - glowSize.height / 2,
+      width: glowSize.width,
+      height: glowSize.height
+    )
+    glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+    glow.endPoint = CGPoint(x: 1, y: 1)
+    vignette.frame = bounds
+    vignette.startPoint = CGPoint(x: 0.5, y: 0.5)
+    vignette.endPoint = CGPoint(x: 1, y: 1)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    paint()
+  }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    paint()
+  }
+
+  private func paint() {
+    withEffectiveAppearance {
+      let wash = theme.colors.accent.withAlphaComponent(theme.alphaHover)
+      glow.colors = [wash.cgColor, NSColor.clear.cgColor]
+      glow.locations = [0, 1]
+      let edge = theme.colors.canvasBackground.withAlphaComponent(
+        MosaicPalette.isDark() ? 0.55 : 0.12
+      )
+      vignette.colors = [NSColor.clear.cgColor, edge.cgColor]
+      vignette.locations = [0.4, 1]
+    }
+  }
+}
+
+@MainActor
+private final class LobbyBrandMarkView: NSImageView {
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    imageScaling = .scaleProportionallyUpOrDown
+    imageAlignment = .alignCenter
+    translatesAutoresizingMaskIntoConstraints = false
+    setAccessibilityElement(false)
+    NSLayoutConstraint.activate([
+      widthAnchor.constraint(equalToConstant: Metrics.side),
+      heightAnchor.constraint(equalToConstant: Metrics.side),
+    ])
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var intrinsicContentSize: NSSize {
+    NSSize(width: Metrics.side, height: Metrics.side)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+
+  func apply(theme _: MosaicTheme) {
+    refresh()
+  }
+
+  private func refresh() {
+    image = Self.appIcon
+  }
+
+  private static var appIcon: NSImage? {
+    NSImage(named: "AppIconPreview")
+      ?? NSImage(named: NSImage.applicationIconName)
+      ?? NSApp.applicationIconImage
+  }
+
+  private enum Metrics {
+    static let side: CGFloat = 64
+  }
+}
+
+@MainActor
+private final class LobbyHintView: NSView {
+  private let iconView = NSImageView(frame: .zero)
+  private let label = NSTextField(labelWithString: "")
+  private let hint: LobbyQuickStartHint
+  private var theme = MosaicTheme.standard
+
+  init(hint: LobbyQuickStartHint) {
+    self.hint = hint
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+    setAccessibilityElement(false)
+
+    iconView.imageScaling = .scaleProportionallyDown
+    iconView.image = NSImage(systemSymbolName: hint.systemImage, accessibilityDescription: nil)
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+
+    label.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(iconView)
+    addSubview(label)
+
+    NSLayoutConstraint.activate([
+      iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      iconView.widthAnchor.constraint(equalToConstant: 12),
+      iconView.heightAnchor.constraint(equalToConstant: 12),
+      label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+      label.trailingAnchor.constraint(equalTo: trailingAnchor),
+      label.topAnchor.constraint(equalTo: topAnchor),
+      label.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    iconView.symbolConfiguration = .init(pointSize: theme.fontSizeBody, weight: .regular)
+    iconView.contentTintColor = theme.colors.tertiaryText
+    let text = NSMutableAttributedString()
+    text.append(
+      NSAttributedString(
+        string: hint.label,
+        attributes: [
+          .font: theme.fontRegular,
+          .foregroundColor: theme.colors.grayText,
+        ]
+      )
+    )
+    text.append(
+      NSAttributedString(
+        string: " → ",
+        attributes: [
+          .font: theme.fontRegular,
+          .foregroundColor: theme.colors.tertiaryText,
+        ]
+      )
+    )
+    text.append(
+      NSAttributedString(
+        string: hint.result,
+        attributes: [
+          .font: theme.fontRegular,
+          .foregroundColor: theme.colors.grayText,
+        ]
+      )
+    )
+    label.attributedStringValue = text
+  }
+}
+
+@MainActor
+private final class LobbyKeycapView: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private var theme = MosaicTheme.standard
+
+  init(keys: String) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    translatesAutoresizingMaskIntoConstraints = false
+    label.stringValue = keys
+    label.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(label)
+    NSLayoutConstraint.activate([
+      label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+      label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
+      label.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+      label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+    ])
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+
+  func apply(theme: MosaicTheme) {
+    self.theme = theme
+    label.font = theme.fontMono
+    label.textColor = theme.colors.grayText
+    withEffectiveAppearance {
+      layer?.cornerRadius = theme.cornerRadiusNested
+      layer?.backgroundColor = theme.colors.background.cgColor
+      layer?.borderWidth = 1
+      layer?.borderColor = theme.colors.sheetHairline.cgColor
+    }
+  }
 }
 
 @MainActor
 private final class LobbyRecentRoomCard: NSView {
   var onActivate: (() -> Void)?
 
-  private let band = NSView(frame: .zero)
+  private let tintDot = NSView(frame: .zero)
   private let nameLabel = NSTextField(labelWithString: "")
   private let metaLabel = NSTextField(labelWithString: "")
   private var theme = MosaicTheme.standard
@@ -206,12 +548,13 @@ private final class LobbyRecentRoomCard: NSView {
     wantsLayer = true
     translatesAutoresizingMaskIntoConstraints = false
 
-    band.wantsLayer = true
-    band.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(band)
+    tintDot.wantsLayer = true
+    tintDot.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(tintDot)
 
     nameLabel.lineBreakMode = .byTruncatingTail
-    nameLabel.maximumNumberOfLines = 2
+    nameLabel.maximumNumberOfLines = 1
+    nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     nameLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(nameLabel)
 
@@ -220,21 +563,27 @@ private final class LobbyRecentRoomCard: NSView {
     addSubview(metaLabel)
 
     NSLayoutConstraint.activate([
-      widthAnchor.constraint(equalToConstant: 168),
-      heightAnchor.constraint(equalToConstant: 88),
+      widthAnchor.constraint(equalToConstant: Metrics.width),
 
-      band.leadingAnchor.constraint(equalTo: leadingAnchor),
-      band.trailingAnchor.constraint(equalTo: trailingAnchor),
-      band.topAnchor.constraint(equalTo: topAnchor),
-      band.heightAnchor.constraint(equalToConstant: 6),
+      tintDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.horizontalPadding),
+      tintDot.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.verticalPadding + 2),
+      tintDot.widthAnchor.constraint(equalToConstant: Metrics.dot),
+      tintDot.heightAnchor.constraint(equalToConstant: Metrics.dot),
 
-      nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-      nameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-      nameLabel.topAnchor.constraint(equalTo: band.bottomAnchor, constant: 10),
+      nameLabel.leadingAnchor.constraint(equalTo: tintDot.trailingAnchor, constant: 8),
+      nameLabel.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -Metrics.horizontalPadding
+      ),
+      nameLabel.centerYAnchor.constraint(equalTo: tintDot.centerYAnchor),
 
       metaLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
       metaLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-      metaLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
+      metaLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 5),
+      metaLabel.bottomAnchor.constraint(
+        equalTo: bottomAnchor,
+        constant: -Metrics.verticalPadding
+      ),
     ])
 
     addTrackingArea(
@@ -300,18 +649,18 @@ private final class LobbyRecentRoomCard: NSView {
     let meta = metaLabel.stringValue
     setAccessibilityValue(meta.isEmpty ? nil : meta)
     withEffectiveAppearance {
-      let bandColor: NSColor
-      if let tint = room.tint?.rgba {
-        bandColor = NSColor(
-          srgbRed: CGFloat(tint.red),
-          green: CGFloat(tint.green),
-          blue: CGFloat(tint.blue),
+      let tint: NSColor
+      if let rgba = room.tint?.rgba {
+        tint = NSColor(
+          srgbRed: CGFloat(rgba.red),
+          green: CGFloat(rgba.green),
+          blue: CGFloat(rgba.blue),
           alpha: 1
         )
       } else {
-        bandColor = theme.colors.accent
+        tint = theme.colors.accent
       }
-      band.layer?.backgroundColor = bandColor.cgColor
+      tintDot.layer?.backgroundColor = tint.cgColor
     }
     paint()
   }
@@ -323,19 +672,28 @@ private final class LobbyRecentRoomCard: NSView {
     metaLabel.textColor = theme.colors.tertiaryText
     withEffectiveAppearance {
       guard let layer else { return }
-      theme.paintFloatingChrome(
-        on: layer,
-        plate: theme.colors.controlSurface,
-        cornerRadius: theme.cornerRadiusMedium,
-        shadow: theme.shadowSmall
-      )
+      layer.cornerRadius = theme.cornerRadiusMedium
+      layer.borderWidth = 1
+      layer.shadowOpacity = 0
+      tintDot.layer?.cornerRadius = Metrics.dotRadius
       if isPressed {
-        layer.backgroundColor = theme.colors.pressedFill.cgColor
+        layer.backgroundColor = theme.colors.controlSurface.cgColor
+        layer.borderColor = theme.colors.accent.withAlphaComponent(theme.alphaStroke).cgColor
       } else if isHovered {
-        layer.backgroundColor = theme.colors.hoverFill.cgColor
+        layer.backgroundColor = theme.colors.panelBackground.cgColor
+        layer.borderColor = theme.colors.accent.withAlphaComponent(theme.alphaStroke).cgColor
+      } else {
+        layer.backgroundColor = theme.colors.background.cgColor
+        layer.borderColor = theme.colors.sheetHairline.cgColor
       }
-      band.layer?.cornerRadius = 0
-      layer.masksToBounds = true
     }
+  }
+
+  private enum Metrics {
+    static let width: CGFloat = 186
+    static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 12
+    static let dot: CGFloat = 8
+    static let dotRadius: CGFloat = 3
   }
 }
