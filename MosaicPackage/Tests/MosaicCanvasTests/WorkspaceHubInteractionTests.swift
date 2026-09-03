@@ -1,0 +1,649 @@
+import AppKit
+import MosaicCore
+import Testing
+
+@testable import MosaicCanvas
+
+@MainActor
+@Suite(.serialized)
+struct WorkspaceHubInteractionTests {
+  private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000601")!
+  private let firstID = CanvasNodeID(
+    rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000602")!
+  )
+  private let secondID = CanvasNodeID(
+    rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000603")!
+  )
+
+  private func workspace(
+    anchor: CanvasPoint = .zero,
+    folded: Bool = false
+  ) -> CanvasWorkspace {
+    CanvasWorkspace(
+      id: workspaceID,
+      name: "Project",
+      anchor: anchor,
+      accent: .orange,
+      isFolded: folded
+    )
+  }
+
+  private func nodes(kind: CanvasNodeKind = .note) -> [CanvasNode] {
+    [
+      CanvasNode(
+        id: firstID,
+        kind: kind,
+        title: "First",
+        frame: CanvasRect(x: 260, y: -70, width: 160, height: 100),
+        workspaceID: workspaceID
+      ),
+      CanvasNode(
+        id: secondID,
+        kind: .note,
+        title: "Second",
+        frame: CanvasRect(x: -420, y: 90, width: 160, height: 100),
+        workspaceID: workspaceID
+      ),
+    ]
+  }
+
+  private func installedController(
+    workspace: CanvasWorkspace? = nil,
+    nodes: [CanvasNode]? = nil,
+    presentation: WorkspaceHubRuntimePresentation = .empty,
+    viewport: CanvasViewport = .default,
+    size: CanvasSize = CanvasSize(width: 800, height: 600)
+  ) -> (NSWindow, WorkspaceHarnessController) {
+    _ = NSApplication.shared
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+    host.wantsLayer = true
+    let window = NSWindow(
+      contentRect: host.frame,
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.presentation = presentation
+    controller.apply(
+      workspaces: [workspace ?? self.workspace()],
+      nodes: nodes ?? self.nodes()
+    )
+    controller.project(viewport: viewport, viewSize: size)
+    host.layoutSubtreeIfNeeded()
+    return (window, controller)
+  }
+
+  private func mouse(
+    _ type: NSEvent.EventType,
+    atWindowPoint point: CGPoint,
+    window: NSWindow
+  ) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type,
+      location: point,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )!
+  }
+
+  private func key(tabBackwards: Bool = false, escape: Bool = false) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: tabBackwards ? .shift : [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: 0,
+      context: nil,
+      characters: escape ? "\u{1b}" : "\t",
+      charactersIgnoringModifiers: escape ? "\u{1b}" : "\t",
+      isARepeat: false,
+      keyCode: escape ? 53 : 48
+    )!
+  }
+
+  private func descendant(
+    in view: NSView,
+    identifierPrefix: String
+  ) -> NSView? {
+    if view.accessibilityIdentifier().hasPrefix(identifierPrefix) { return view }
+    for child in view.subviews {
+      if let found = descendant(in: child, identifierPrefix: identifierPrefix) { return found }
+    }
+    return nil
+  }
+
+  @Test
+  func presentationModesScaleCollapseAndClampWithoutChangingLogicalState() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let expanded = try #require(controller.visibleHubViews.first)
+    #expect(expanded.mode == .expanded)
+    #expect(expanded.frame.size == CGSize(width: 240, height: 112))
+    #expect(window.makeFirstResponder(expanded))
+
+    controller.project(
+      viewport: CanvasViewport(center: .zero, zoom: 2),
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    #expect(expanded.frame.size == CGSize(width: 480, height: 224))
+    #expect(window.firstResponder === expanded)
+
+    controller.project(
+      viewport: CanvasViewport(center: .zero, zoom: 0.25),
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    #expect(expanded.mode == .thumbnail)
+    #expect(controller.presentation.expandedWorkspaceID == workspaceID)
+    #expect(window.firstResponder !== expanded)
+    #expect(!controller.claimNavigationFocus())
+
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    #expect(expanded.mode == .expanded)
+    #expect(controller.claimNavigationFocus())
+    #expect(window.firstResponder === expanded)
+
+    let far = workspace(anchor: CanvasPoint(x: 10_000, y: -10_000))
+    controller.apply(workspaces: [far], nodes: nodes())
+    controller.presentation = WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID)
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    let proxy = try #require(controller.visibleHubViews.first)
+    #expect(proxy.isClampedProxy)
+    #expect(proxy.frame.minX >= 12)
+    #expect(proxy.frame.maxX <= 788)
+    #expect(proxy.frame.minY >= 12)
+    #expect(proxy.frame.maxY <= 588)
+    #expect(controller.workspaceValues.first?.anchor == far.anchor)
+  }
+
+  @Test
+  func overlayHitsOnlyRealChromeAndClampedProxyFocusesOnce() throws {
+    let (window, controller) = installedController()
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(
+      controller.hubOverlay.hitTest(CGPoint(x: hub.frame.midX, y: hub.frame.midY)) != nil
+    )
+    #expect(controller.hubOverlay.hitTest(CGPoint(x: 4, y: 4)) == nil)
+
+    var selected: [UUID] = []
+    controller.onWorkspaceSelected = { selected.append($0) }
+    let local = CGPoint(x: 20, y: hub.bounds.midY)
+    let windowPoint = hub.convert(local, to: nil)
+    hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: windowPoint, window: window))
+    hub.mouseUp(with: mouse(.leftMouseUp, atWindowPoint: windowPoint, window: window))
+    #expect(selected == [workspaceID])
+  }
+
+  @Test
+  func hubDragKeepsFramesLocalAndCommitsExactlyOnceOrCancelsCleanly() throws {
+    let (window, controller) = installedController()
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let originalNodes = controller.nodes
+    let originalAnchor = try #require(controller.workspaceValues.first?.anchor)
+    var selected: [UUID] = []
+    var commits: [(UUID, CanvasPoint)] = []
+    controller.onWorkspaceSelected = { selected.append($0) }
+    controller.onWorkspaceAnchorCommitted = { commits.append(($0, $1)) }
+
+    let start = hub.convert(CGPoint(x: 30, y: hub.bounds.midY), to: nil)
+    hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: start, window: window))
+    for offset in [CGPoint(x: 10, y: 4), CGPoint(x: 35, y: 20), CGPoint(x: 80, y: 45)] {
+      hub.mouseDragged(
+        with: mouse(
+          .leftMouseDragged,
+          atWindowPoint: CGPoint(x: start.x + offset.x, y: start.y - offset.y),
+          window: window
+        )
+      )
+      #expect(commits.isEmpty)
+      #expect(controller.nodes == originalNodes)
+    }
+    hub.mouseUp(
+      with: mouse(
+        .leftMouseUp,
+        atWindowPoint: CGPoint(x: start.x + 80, y: start.y - 45),
+        window: window
+      )
+    )
+    #expect(selected.isEmpty)
+    #expect(commits.count == 1)
+    #expect(commits.first?.0 == workspaceID)
+    #expect(commits.first?.1 == CanvasPoint(x: 80, y: 45))
+    #expect(controller.nodes == originalNodes)
+
+    // Reapply the durable source, then exercise Esc cancellation after the
+    // drag threshold. No second feature callback is emitted.
+    controller.apply(workspaces: [workspace(anchor: originalAnchor)], nodes: originalNodes)
+    let restoredHub = try #require(controller.visibleHubViews.first)
+    let cancelStart = restoredHub.convert(CGPoint(x: 30, y: restoredHub.bounds.midY), to: nil)
+    restoredHub.mouseDown(
+      with: mouse(.leftMouseDown, atWindowPoint: cancelStart, window: window)
+    )
+    restoredHub.mouseDragged(
+      with: mouse(
+        .leftMouseDragged,
+        atWindowPoint: CGPoint(x: cancelStart.x + 60, y: cancelStart.y - 20),
+        window: window
+      )
+    )
+    restoredHub.keyDown(with: key(escape: true))
+    #expect(commits.count == 1)
+    #expect(controller.workspaceValues.first?.anchor == originalAnchor)
+  }
+
+  @Test
+  func portsAndScopedTabUseCanonicalOrderAndKeepHubFocus() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let canonical = try #require(controller.worldScene.expandedLayouts[workspaceID]?.memberIDs)
+    #expect(hub.memberOrder == canonical)
+    #expect(hub.memberControlFrames.count == canonical.count)
+    #expect(hub.memberControlFrames.values.allSatisfy { $0.width >= 24 && $0.height >= 24 })
+    #expect(window.makeFirstResponder(hub))
+
+    var navigated: [CanvasNodeID] = []
+    controller.onMemberNavigationRequested = { _, id in navigated.append(id) }
+    hub.keyDown(with: key())
+    hub.keyDown(with: key())
+    hub.keyDown(with: key())
+    hub.keyDown(with: key(tabBackwards: true))
+    #expect(navigated == [canonical[0], canonical[1], canonical[0], canonical[1]])
+    #expect(window.firstResponder === hub)
+
+    var exited = 0
+    controller.onWorkspaceFocusExitRequested = { exited += 1 }
+    hub.keyDown(with: key(escape: true))
+    #expect(exited == 1)
+    #expect(controller.navigationCursor == nil)
+  }
+
+  @Test
+  func firstTabFromAFocusedMemberAdvancesFromThatMember() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let canonical = try #require(controller.worldScene.expandedLayouts[workspaceID]?.memberIDs)
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600),
+      selection: [canonical[0]],
+      focusedNodeID: canonical[0]
+    )
+    #expect(controller.navigationCursor == nil)
+    #expect(window.makeFirstResponder(hub))
+
+    var navigated: [CanvasNodeID] = []
+    controller.onMemberNavigationRequested = { _, id in navigated.append(id) }
+    hub.keyDown(with: key())
+    #expect(navigated == [canonical[1]])
+    #expect(controller.navigationCursor == canonical[1])
+    hub.keyDown(with: key(tabBackwards: true))
+    #expect(navigated == [canonical[1], canonical[0]])
+  }
+
+  @Test
+  func freshWorkspaceFocusResetsTraversalCursorAndPreview() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let canonical = try #require(controller.worldScene.expandedLayouts[workspaceID]?.memberIDs)
+    #expect(window.makeFirstResponder(hub))
+    hub.keyDown(with: key())
+    #expect(controller.navigationCursor == canonical[0])
+    controller.prepareForWorkspaceFocus()
+    #expect(controller.navigationCursor == nil)
+    #expect(!controller.isPreviewVisible)
+    #expect(window.firstResponder === hub)
+  }
+
+  @Test
+  func passivePreviewTextIsBoundedIdentityOrExcerptWithoutASession() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceRendererMode = .harness
+    let note = CanvasNode(
+      id: firstID,
+      kind: .note,
+      title: "Notes",
+      frame: CanvasRect(x: 260, y: -70, width: 160, height: 100),
+      content: "alpha\n\n  beta  \ngamma\ndelta",
+      workspaceID: workspaceID
+    )
+    let web = CanvasNode(
+      id: secondID,
+      kind: .web,
+      title: "Docs",
+      frame: CanvasRect(x: -420, y: 90, width: 160, height: 100),
+      content: "https://example.com/docs",
+      workspaceID: workspaceID,
+      shortcutDigit: 4
+    )
+    let shell = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000605")!),
+      kind: .terminal,
+      title: "Shell",
+      frame: CanvasRect(x: -80, y: 300, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    var project = workspace()
+    project.directoryPath = "/tmp/project"
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: [project],
+        nodes: [note, web, shell],
+        viewport: .default
+      ),
+      forceViewport: true
+    )
+    let provider = try #require(canvas.workspaceHarnessController.previewTextProvider)
+    #expect(provider(note.id) == "alpha\nbeta\ngamma")
+    #expect(provider(web.id) == "Docs\nWeb · ⌘4\nhttps://example.com/docs")
+    #expect(provider(shell.id) == "Shell\nTerminal\n/tmp/project")
+    #expect(canvas.terminalSessions.hasSession(for: shell.id) == false)
+  }
+
+  @Test
+  func hoverPreviewIsDelayedPassiveBoundedAndDismissedOnExit() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let port = try #require(
+      descendant(in: controller.hubOverlay, identifierPrefix: "workspace-hub-port-")
+    )
+    var requested: [CanvasNodeID] = []
+    controller.previewTextProvider = { id in
+      requested.append(id)
+      return "one\ntwo\nthree\nfour"
+    }
+
+    port.mouseEntered(with: mouse(.leftMouseDown, atWindowPoint: .zero, window: window))
+    #expect(!controller.isPreviewVisible)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+    #expect(controller.isPreviewVisible)
+    #expect(requested.count == 1)
+    let preview = try #require(
+      descendant(in: controller.hubOverlay, identifierPrefix: "workspace-member-preview")
+    )
+    #expect(preview.accessibilityRole() == .group)
+    #expect(preview.accessibilityLabel() == "one\ntwo\nthree")
+
+    port.mouseExited(with: mouse(.leftMouseUp, atWindowPoint: .zero, window: window))
+    #expect(!controller.isPreviewVisible)
+  }
+
+  @Test
+  func foldButtonAndFoldedChipsExposeAccessibleValidatedActions() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID,
+      revealedMemberIDs: [firstID]
+    )
+    let (window, controller) = installedController(
+      workspace: workspace(folded: true),
+      presentation: presentation
+    )
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode == .foldedExpanded)
+
+    let fold = try #require(
+      descendant(in: hub, identifierPrefix: "workspace-hub-fold-") as? NSButton
+    )
+    #expect(fold.accessibilityRole() == .button)
+    var folded: UUID?
+    controller.onFoldToggleRequested = { folded = $0 }
+    fold.performClick(nil)
+    #expect(folded == workspaceID)
+
+    let revealedChip = try #require(
+      descendant(
+        in: hub,
+        identifierPrefix: "workspace-hub-chip-\(workspaceID.uuidString)-\(firstID.rawValue.uuidString)"
+      ) as? NSButton
+    )
+    let hiddenChip = try #require(
+      descendant(
+        in: hub,
+        identifierPrefix: "workspace-hub-chip-\(workspaceID.uuidString)-\(secondID.rawValue.uuidString)"
+      ) as? NSButton
+    )
+    #expect(revealedChip.accessibilityRole() == .button)
+    #expect(hiddenChip.accessibilityRole() == .button)
+    var hiddenAgain: CanvasNodeID?
+    var navigated: CanvasNodeID?
+    controller.onMemberRevealToggleRequested = { _, id in hiddenAgain = id }
+    controller.onMemberNavigationRequested = { _, id in navigated = id }
+    revealedChip.performClick(nil)
+    hiddenChip.performClick(nil)
+    #expect(hiddenAgain == firstID)
+    #expect(navigated == secondID)
+  }
+
+  @Test
+  func foldedMembersLoseHostsAndHitsButKeepTheirLiveSession() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: window.contentView?.bounds ?? .zero)
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    defer {
+      canvas.terminalSessions.closeSession(for: firstID)
+      window.orderOut(nil)
+    }
+    canvas.workspaceRendererMode = .harness
+    let terminal = CanvasNode(
+      id: firstID,
+      kind: .terminal,
+      title: "Shell",
+      frame: CanvasRect(x: -80, y: -50, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    let live = canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil)
+    let folded = workspace(folded: true)
+    let region = CanvasWorkspaceRegion(
+      workspace: folded,
+      frame: CanvasRect(x: -300, y: -200, width: 600, height: 400)
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [terminal],
+        viewport: .default
+      ),
+      forceViewport: true
+    )
+    #expect(!canvas.isNodePresented(firstID))
+    #expect(canvas.attachedHostCount == 0)
+    #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
+
+    var focused: CanvasNodeID??
+    canvas.callbacks.focusChanged = { focused = $0 }
+    let point = canvas.viewPoint(forWorld: terminal.frame.center)
+    let windowPoint = canvas.convert(point, to: nil)
+    canvas.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: windowPoint, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, atWindowPoint: windowPoint, window: window))
+    #expect(focused == nil)
+
+    canvas.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
+      revealedMemberIDs: [firstID]
+    )
+    #expect(canvas.isNodePresented(firstID))
+    #expect(canvas.attachedHostCount == 1)
+    #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
+
+    canvas.workspaceHubPresentation = .empty
+    #expect(canvas.attachedHostCount == 0)
+    #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
+
+    canvas.workspaceRendererMode = .legacyRegions
+    #expect(canvas.isNodePresented(firstID))
+    #expect(canvas.attachedHostCount == 1)
+    #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
+  }
+
+  @Test
+  func canvasEscapeRespectsEditingBeforeExitingWorkspaceFocus() {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: window.contentView?.bounds ?? .zero)
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    canvas.workspaceRendererMode = .harness
+    canvas.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: [workspace()],
+        nodes: nodes(),
+        viewport: .default,
+        selection: [firstID],
+        focusedNodeID: firstID
+      ),
+      forceViewport: true
+    )
+
+    var focusChanges: [CanvasNodeID?] = []
+    var exits = 0
+    canvas.callbacks.focusChanged = { focusChanges.append($0) }
+    canvas.callbacks.workspaceHubFocusExitRequested = { exits += 1 }
+    canvas.keyDown(with: key(escape: true))
+    #expect(focusChanges == [nil])
+    #expect(exits == 0)
+
+    canvas.keyDown(with: key(escape: true))
+    #expect(exits == 1)
+  }
+
+  @Test
+  func overviewGroupsWorkspaceAndLeavesOnlyFreeTileHost() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    canvas.workspaceRendererMode = .harness
+    let member = nodes()[0]
+    let free = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000604")!),
+      kind: .note,
+      title: "Free",
+      frame: CanvasRect(x: -70, y: 160, width: 140, height: 90)
+    )
+    let region = CanvasWorkspaceRegion(
+      workspace: workspace(),
+      frame: CanvasRect(x: -1_000, y: -1_000, width: 2_000, height: 2_000)
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [member, free],
+        viewport: .default,
+        isOverviewing: true
+      ),
+      forceViewport: true
+    )
+    #expect(!canvas.isNodePresented(member.id))
+    #expect(canvas.isNodePresented(free.id))
+    #expect(canvas.attachedHostCount == 1)
+    #expect(canvas.workspaceHarnessController.visibleHubViews.count == 1)
+    #expect(canvas.workspaceHarnessController.visibleHubViews.first?.mode == .overview)
+    #expect(canvas.workspaceHarnessController.footprintLayer.commandCount == 1)
+
+    var picked: UUID?
+    canvas.callbacks.overviewWorkspacePickRequested = { picked = $0 }
+    let card = try #require(canvas.workspaceHarnessController.visibleHubViews.first)
+    let point = card.convert(CGPoint(x: 40, y: 40), to: nil)
+    card.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: point, window: window))
+    #expect(picked == workspaceID)
+  }
+
+  @Test
+  func offscreenSignpostIsAccessibleAndUsesMemberNavigation() throws {
+    let offscreen = CanvasNode(
+      id: firstID,
+      kind: .note,
+      title: "Far member",
+      frame: CanvasRect(x: 900, y: -50, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(
+      nodes: [offscreen],
+      presentation: presentation,
+      size: CanvasSize(width: 400, height: 300)
+    )
+    defer { window.orderOut(nil) }
+    #expect(controller.visibleSignpostCount == 1)
+    let signpost = try #require(
+      descendant(in: controller.hubOverlay, identifierPrefix: "workspace-signpost-") as? NSButton
+    )
+    #expect(signpost.accessibilityRole() == .button)
+    var navigation: CanvasNodeID?
+    controller.onMemberNavigationRequested = { _, id in navigation = id }
+    signpost.performClick(nil)
+    #expect(navigation == firstID)
+
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 400, height: 300),
+      isOverviewing: true
+    )
+    #expect(controller.visibleSignpostCount == 0)
+  }
+}

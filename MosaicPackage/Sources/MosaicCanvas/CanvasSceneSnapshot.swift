@@ -197,6 +197,19 @@ public struct CanvasSceneCallbacks: Sendable {
   /// http(s) pages dragged in with no droppable file — bind each as a web tile.
   public var pagesDropped: @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void
   public var textPasted: @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in }
+  /// Harness-only workspace chrome callbacks. They carry semantic identities
+  /// or the one completed anchor edit; feature state remains the sole owner of
+  /// focus, fold, reveal, and persistence decisions.
+  public var workspaceHubSelected: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceHubAnchorCommitted:
+    @MainActor @Sendable (UUID, CanvasPoint) -> Void = { _, _ in }
+  public var workspaceHubFocusExitRequested: @MainActor @Sendable () -> Void = {}
+  public var workspaceFoldToggleRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceMemberNavigationRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
+  public var workspaceMemberRevealToggleRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
+  public var overviewWorkspacePickRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

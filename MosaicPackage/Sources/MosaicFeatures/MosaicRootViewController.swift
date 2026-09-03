@@ -125,6 +125,18 @@ public final class MosaicRootViewController: NSViewController {
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
+      self.canvasController?.applyWorkspaceHubPresentation(
+        WorkspaceHubRuntimePresentation(
+          activeWorkspaceID: self.store.activeWorkspaceID,
+          expandedWorkspaceID: self.store.expandedWorkspaceID,
+          revealedMemberIDs: self.store.revealedWorkspaceMemberIDs
+        )
+      )
+      if let request = self.store.workspaceCameraRequest,
+        self.canvasController?.consumeWorkspaceCameraRequest(request) == true
+      {
+        self.store.send(.workspaceCameraRequestConsumed(revision: request.revision))
+      }
       self.canvasController?.roomName = self.store.roomName
       self.canvasController?.isLobby = self.store.isLobby
       self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?
@@ -198,6 +210,8 @@ public final class MosaicRootViewController: NSViewController {
       if self.handleOverviewEvent(event) { return nil }
       if self.handleFocusSwitchEvent(event) { return nil }
       guard event.type == .keyDown else { return event }
+      if self.handleWorkspaceShortcut(event) { return nil }
+      if self.handleWorkspaceFoldShortcut(event) { return nil }
       if self.handleCameraShortcut(event) { return nil }
       if self.handleCanvasKeyboardChrome(event) { return nil }
       return event
@@ -259,6 +273,56 @@ public final class MosaicRootViewController: NSViewController {
       CanvasNode.shortcutDigits.contains(digit)
     else { return nil }
     return digit
+  }
+
+  /// Exact ⌘⇧0…9 workspace chord. Keeping it beside the tile parser makes the
+  /// two namespaces visibly disjoint and preserves ⌘0 Fit.
+  static func workspaceShortcutDigit(from event: NSEvent) -> Int? {
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+      let characters = event.charactersIgnoringModifiers,
+      characters.count == 1,
+      let digit = Int(characters),
+      CanvasWorkspace.shortcutDigits.contains(digit)
+    else { return nil }
+    return digit
+  }
+
+  static func isWorkspaceFoldShortcut(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift]
+    else { return false }
+    return event.charactersIgnoringModifiers?.lowercased() == "h"
+  }
+
+  private func handleWorkspaceShortcut(_ event: NSEvent) -> Bool {
+    guard let digit = Self.workspaceShortcutDigit(from: event),
+      canvasKeyboardShortcutsAreAvailable(),
+      store.usesWorkspaceHarness,
+      let roomID = store.roomID
+    else { return false }
+    let matches = store.canvas.workspaceDomains.filter { $0.shortcutDigit == digit }
+    guard matches.count == 1 else { return false }
+    store.send(
+      .workspaceSelected(
+        roomID: roomID,
+        workspaceID: matches[0].id,
+        source: .sidebar
+      )
+    )
+    return true
+  }
+
+  private func handleWorkspaceFoldShortcut(_ event: NSEvent) -> Bool {
+    guard Self.isWorkspaceFoldShortcut(event),
+      canvasKeyboardShortcutsAreAvailable(),
+      store.usesWorkspaceHarness,
+      store.overview == nil,
+      let workspaceID = store.activeWorkspaceID,
+      store.canvas.workspaceDomains.contains(where: { $0.id == workspaceID })
+    else { return false }
+    store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    return true
   }
 
   /// Consumes ⌘-digit when it names a tile in the loaded room and the canvas
@@ -602,6 +666,13 @@ public final class MosaicRootViewController: NSViewController {
       filesSessions: filesSessions,
       noiseSessions: noiseSessions
     )
+    canvas.loadViewIfNeeded()
+    store.send(
+      .workspaceHarnessModeChanged(canvas.workspaceRendererMode == .harness)
+    )
+    canvas.onWorkspaceRendererModeChanged = { [weak self] mode in
+      self?.store.send(.workspaceHarnessModeChanged(mode == .harness))
+    }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
@@ -638,6 +709,36 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onOverviewPick = { [weak self] id in
       self?.pickOverviewTile(id)
+    }
+    canvas.onOverviewWorkspacePick = { [weak self] id in
+      self?.store.send(.overview(.pickWorkspace(id)))
+    }
+    canvas.onWorkspaceHubSelected = { [weak self] workspaceID in
+      guard let self, let roomID = self.store.roomID else { return }
+      self.store.send(
+        .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+      )
+    }
+    canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor in
+      self?.store.send(
+        .workspaceHubMoveCommitted(workspaceID: workspaceID, anchor: anchor)
+      )
+    }
+    canvas.onWorkspaceHubFocusExitRequested = { [weak self] in
+      self?.store.send(.workspaceFocusExited)
+    }
+    canvas.onWorkspaceFoldToggleRequested = { [weak self] workspaceID in
+      self?.store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    }
+    canvas.onWorkspaceMemberNavigationRequested = { [weak self] workspaceID, nodeID in
+      self?.store.send(
+        .workspaceMemberNavigationRequested(workspaceID: workspaceID, nodeID: nodeID)
+      )
+    }
+    canvas.onWorkspaceMemberRevealToggleRequested = { [weak self] workspaceID, nodeID in
+      self?.store.send(
+        .workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID)
+      )
     }
     canvas.onRenameWorkspace = { [weak self] workspaceID in
       self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
@@ -1681,7 +1782,16 @@ public final class MosaicRootViewController: NSViewController {
   private var canSwitchFocus: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     guard let roomID = store.roomID else { return false }
-    return store.focusMRU.ids(in: roomID).count >= 2
+    var ids = store.focusMRU.ids(in: roomID).filter { store.canvas.nodes[id: $0] != nil }
+    if store.usesWorkspaceHarness {
+      let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes),
+        revealedIDs: store.revealedWorkspaceMemberIDs
+      )
+      ids.removeAll { hidden.contains($0) }
+    }
+    return ids.count >= 2
   }
 
   /// keyDown / keyUp / flagsChanged for ⌥Tab. keyDown of the chord itself
@@ -1810,6 +1920,17 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleOverview: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     if store.overview != nil { return true }
+    if store.usesWorkspaceHarness {
+      let scene = WorkspaceHarnessGeometry.resolve(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes)
+      )
+      return !WorkspaceHubProjection.overviewLayout(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes),
+        expandedLayouts: scene.expandedLayouts
+      ).bounds.isEmpty
+    }
     return CanvasFeature.roomFrame(
       nodes: store.canvas.nodes,
       workspaces: store.canvas.workspaces
@@ -1903,6 +2024,8 @@ public final class MosaicRootViewController: NSViewController {
   private func applyJumpPaletteCatalog(to palette: JumpPaletteViewController) {
     let items = JumpPaletteAssembly.items(
       nodes: store.canvas.nodes,
+      workspaces: store.canvas.workspaceDomains,
+      includeWorkspaceHubs: store.usesWorkspaceHarness,
       loadedRoomID: store.roomID,
       outline: store.outline,
       attention: terminalSessions.attention,

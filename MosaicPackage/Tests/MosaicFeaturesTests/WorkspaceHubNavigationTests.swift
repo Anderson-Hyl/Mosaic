@@ -1,0 +1,290 @@
+import ComposableArchitecture
+import Dependencies
+import DependenciesTestSupport
+import Foundation
+import IdentifiedCollections
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@Suite(
+  .dependencies {
+    $0.uuid = .incrementing
+    $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+    try $0.bootstrapDatabase()
+  }
+)
+@MainActor
+struct WorkspaceHubNavigationTests {
+  private let roomID = UUID(uuidString: "00000000-0000-4000-8000-000000000501")!
+  private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000502")!
+  private let nodeID = CanvasNodeID(
+    rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000503")!
+  )
+
+  private func readyStore(
+    anchor: CanvasPoint? = CanvasPoint(x: 20, y: 30),
+    isFolded: Bool = false
+  ) async throws -> TestStoreOf<AppFeature> {
+    if let anchor {
+      _ = try await RoomStore.createRoom(
+        id: roomID,
+        workspaceID: workspaceID,
+        name: "Room",
+        workspaceName: "Project",
+        directoryPath: "/tmp/project",
+        frame: CanvasRect(x: -300, y: -200, width: 600, height: 400),
+        workspaceAnchor: anchor
+      )
+    } else {
+      _ = try await RoomStore.createRoom(
+        id: roomID,
+        name: "Room",
+        directoryPath: "/tmp/project",
+        includeStarterWorkspace: false
+      )
+      _ = try await RoomStore.createWorkspace(
+        id: workspaceID,
+        roomID: roomID,
+        name: "Project",
+        directoryPath: "/tmp/project",
+        frame: .zero,
+        anchor: nil
+      )
+    }
+    var snapshot = try await RoomStore.activateWorkspace(
+      roomID: roomID,
+      workspaceID: workspaceID
+    )
+    var workspace = try #require(snapshot.workspaces.first { $0.id == workspaceID })
+    workspace.isFolded = isFolded
+    let node = CanvasNode(
+      id: nodeID,
+      kind: .note,
+      title: "Member",
+      frame: CanvasRect(x: 300, y: 100, width: 120, height: 80),
+      workspaceID: workspaceID
+    )
+    try await RoomStore.persistCanvas(
+      roomID: roomID,
+      viewport: CanvasViewport(center: CanvasPoint(x: -800, y: 900), zoom: 2),
+      backgroundStyle: snapshot.backgroundStyle,
+      workspaces: [workspace],
+      workspacePresentations: snapshot.workspacePresentations,
+      nodes: [node]
+    )
+    snapshot = try await RoomStore.activateWorkspace(
+      roomID: roomID,
+      workspaceID: workspaceID
+    )
+    let outline = try await RoomStore.loadOutline()
+    var state = AppFeature.State(
+      phase: .ready,
+      canvas: CanvasFeature.State(
+        nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
+        workspaceDomains: snapshot.workspaces,
+        workspacePresentations: snapshot.workspacePresentations,
+        viewport: snapshot.viewport,
+        viewSize: CanvasSize(width: 1_000, height: 700)
+      ),
+      roomID: snapshot.roomID,
+      roomName: snapshot.roomName,
+      activeWorkspaceID: snapshot.workspaceID,
+      activeWorkspaceDirectory: snapshot.workspaceDirectory,
+      roomDirectory: snapshot.roomDirectory,
+      outline: outline,
+      usesWorkspaceHarness: true
+    )
+    // Normal room activation intentionally performs the one-time nil-anchor
+    // placement. Restore the malformed read-path fixture here so this test
+    // exercises the reducer's defensive rejection without bypassing the real
+    // persistence bootstrap used by the rest of the suite.
+    if anchor == nil {
+      state.canvas.workspaceDomains[0].anchor = nil
+      state.canvas.workspacePresentations[0].workspace.anchor = nil
+    }
+    let store = TestStore(initialState: state) { AppFeature() }
+    store.exhaustivity = .off
+    return store
+  }
+
+  @Test
+  func canonicalFocusUsesExpandedBoundsForEverySourceAndRefitsOnRepeat() async throws {
+    let store = try await readyStore()
+    let originalViewport = store.state.canvas.viewport
+    let expected = try #require(
+      WorkspaceHarnessGeometry.resolve(
+        workspaces: store.state.canvas.workspaceDomains,
+        nodes: Array(store.state.canvas.nodes)
+      ).workspaceBounds[workspaceID]
+    )
+
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    #expect(store.state.activeWorkspaceID == workspaceID)
+    #expect(store.state.expandedWorkspaceID == workspaceID)
+    #expect(store.state.activeWorkspaceDirectory == "/tmp/project")
+    #expect(store.state.canvas.viewport == originalViewport)
+    #expect(
+      store.state.workspaceCameraRequest
+        == WorkspaceCameraRequest(revision: 1, target: .fitWorkspace(expected))
+    )
+
+    await store.send(.workspaceCameraRequestConsumed(revision: 0))
+    #expect(store.state.workspaceCameraRequest?.revision == 1)
+    await store.send(.workspaceCameraRequestConsumed(revision: 1))
+    #expect(store.state.workspaceCameraRequest == nil)
+
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .sidebar)
+    )
+    #expect(
+      store.state.workspaceCameraRequest
+        == WorkspaceCameraRequest(revision: 2, target: .fitWorkspace(expected))
+    )
+    await store.finish()
+  }
+
+  @Test
+  func canonicalFocusRejectsAnUnanchoredWorkspaceWithoutSideEffects() async throws {
+    let store = try await readyStore(anchor: nil)
+    let before = store.state
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .sidebar)
+    )
+    #expect(store.state == before)
+    await store.finish()
+  }
+
+  @Test
+  func harnessDisableClearsOnlyRoomScopedPresentation() async throws {
+    let store = try await readyStore(isFolded: true)
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: nodeID))
+    let nodes = store.state.canvas.nodes
+    let workspaces = store.state.canvas.workspaceDomains
+    let active = store.state.activeWorkspaceID
+
+    await store.send(.workspaceHarnessModeChanged(false))
+    #expect(!store.state.usesWorkspaceHarness)
+    #expect(store.state.expandedWorkspaceID == nil)
+    #expect(store.state.revealedWorkspaceMemberIDs.isEmpty)
+    #expect(store.state.workspaceCameraRequest == nil)
+    #expect(store.state.canvas.nodes == nodes)
+    #expect(store.state.canvas.workspaceDomains == workspaces)
+    #expect(store.state.activeWorkspaceID == active)
+    await store.finish()
+  }
+
+  @Test
+  func focusExitPreservesIdentityCameraFoldAndReveal() async throws {
+    let store = try await readyStore(isFolded: true)
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: nodeID))
+    let request = store.state.workspaceCameraRequest
+    let viewport = store.state.canvas.viewport
+
+    await store.send(.workspaceFocusExited)
+    #expect(store.state.expandedWorkspaceID == nil)
+    #expect(store.state.activeWorkspaceID == workspaceID)
+    #expect(store.state.revealedWorkspaceMemberIDs == [nodeID])
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    #expect(store.state.workspaceCameraRequest == request)
+    #expect(store.state.canvas.viewport == viewport)
+    await store.finish()
+  }
+
+  @Test
+  func hubMoveIsOneAnchorOnlyHistoryStepAndFoldSurvivesUndoRedo() async throws {
+    let store = try await readyStore()
+    let originalWorkspace = try #require(store.state.canvas.workspaces.first)
+    let originalNodes = store.state.canvas.nodes
+    let movedAnchor = CanvasPoint(x: 700, y: -250)
+
+    await store.send(
+      .workspaceHubMoveCommitted(workspaceID: workspaceID, anchor: movedAnchor)
+    )
+    #expect(store.state.canvas.workspaces.first?.anchor == movedAnchor)
+    #expect(store.state.canvas.workspaces.first?.frame == originalWorkspace.frame)
+    #expect(store.state.canvas.nodes == originalNodes)
+    #expect(store.state.undoStack.count == 1)
+    #expect(
+      store.state.outline.first { $0.id == roomID }?.workspaces.first?.anchor == movedAnchor
+    )
+
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    #expect(store.state.undoStack.count == 1, "fold is durable but not an undo step")
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.workspaces.first?.anchor == originalWorkspace.anchor)
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    await store.send(.redoRequested)
+    #expect(store.state.canvas.workspaces.first?.anchor == movedAnchor)
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    await store.finish()
+  }
+
+  @Test
+  func foldAndChipRevealCleanOnlyNewlyHiddenPresentation() async throws {
+    let store = try await readyStore()
+    await store.send(.canvas(.focusNode(nodeID)))
+    await store.send(.canvas(.toggleMaximized(nodeID)))
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    #expect(store.state.canvas.focusedNodeID == nil)
+    #expect(store.state.canvas.maximizedNodeID == nil)
+    #expect(!store.state.canvas.selection.contains(nodeID))
+    #expect(store.state.canvas.nodes[id: nodeID] != nil)
+
+    await store.send(.workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID))
+    #expect(store.state.revealedWorkspaceMemberIDs == [nodeID])
+    await store.send(
+      .workspaceMemberNavigationRequested(workspaceID: workspaceID, nodeID: nodeID)
+    )
+    #expect(store.state.canvas.focusedNodeID == nodeID)
+    #expect(store.state.revealedWorkspaceMemberIDs == [nodeID])
+    #expect(
+      store.state.workspaceCameraRequest?.target
+        == .revealMember(
+          try #require(store.state.canvas.nodes[id: nodeID]?.frame),
+          insetPoints: WorkspaceHubProjection.comfortableInsetPoints
+        )
+    )
+    await store.send(.workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID))
+    #expect(store.state.canvas.focusedNodeID == nil)
+    #expect(store.state.revealedWorkspaceMemberIDs.isEmpty)
+
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    #expect(store.state.canvas.workspaceDomains.first?.isFolded == false)
+    #expect(store.state.revealedWorkspaceMemberIDs.isEmpty)
+    await store.finish()
+  }
+
+  @Test
+  func ordinaryRoomLoadResetsS4PresentationButKeepsRestoredActiveIdentity() async throws {
+    let store = try await readyStore(isFolded: true)
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: nodeID))
+    let snapshot = try await RoomStore.activateWorkspace(
+      roomID: roomID,
+      workspaceID: workspaceID
+    )
+
+    await store.send(.roomLoaded(snapshot))
+    #expect(store.state.activeWorkspaceID == workspaceID)
+    #expect(store.state.expandedWorkspaceID == nil)
+    #expect(store.state.revealedWorkspaceMemberIDs.isEmpty)
+    #expect(store.state.workspaceCameraRequest == nil)
+    await store.finish()
+  }
+}

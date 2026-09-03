@@ -39,11 +39,20 @@ extension DependencyValues {
       )
     #endif
 
-    var migrator = DatabaseMigrator()
+    var migrator = makeMosaicMigrator()
     #if DEBUG
       migrator.eraseDatabaseOnSchemaChange = true
     #endif
 
+    try migrator.migrate(database)
+    defaultDatabase = database
+  }
+}
+
+/// The full migration chain, exposed as a factory so tests can run the
+/// normal app-bootstrap path against a fixed database file more than once.
+internal func makeMosaicMigrator() -> DatabaseMigrator {
+  var migrator = DatabaseMigrator()
     // Hierarchy: Room → Workspace → Tile
     migrator.registerMigration("Create room → workspace → tile hierarchy v1") { db in
       try #sql(
@@ -274,13 +283,15 @@ extension DependencyValues {
       .execute(db)
     }
 
-    migrator.registerMigration("Add workspace hub anchors and shortcuts v10") { db in
-      try migrateWorkspaceHubV10(db: db)
-    }
-
-    try migrator.migrate(database)
-    defaultDatabase = database
+  migrator.registerMigration("Add workspace hub anchors and shortcuts v10") { db in
+    try migrateWorkspaceHubV10(db: db)
   }
+
+  migrator.registerMigration("Add workspace fold preference v11") { db in
+    try migrateWorkspaceFoldV11(db: db)
+  }
+
+  return migrator
 }
 
 /// The v10 operation is kept as a small internal unit so migration tests can
@@ -347,6 +358,18 @@ internal func migrateWorkspaceHubV10(db: Database) throws {
     SET "shortcutDigit" = NULL
     WHERE "shortcutDigit" IS NOT NULL
       AND ("shortcutDigit" < 0 OR "shortcutDigit" > 9)
+    """
+  )
+  .execute(db)
+}
+
+/// The v11 operation is kept as a small internal unit so migration tests can
+/// run it against an isolated, real v10 schema. It is strictly additive:
+/// existing workspaces default to unfolded.
+internal func migrateWorkspaceFoldV11(db: Database) throws {
+  try #sql(
+    """
+    ALTER TABLE "workspaces" ADD COLUMN "isFolded" INTEGER NOT NULL DEFAULT 0
     """
   )
   .execute(db)

@@ -102,52 +102,224 @@ public final class WorkspaceHarnessLayer: CALayer {
   }
 }
 
-/// A collapsed workspace hub. The view is deliberately pass-through: hub
-/// navigation and drag/connect interactions are later stages, and S3 must not
-/// create a hit target that competes with tiles or the canvas floor.
+public struct WorkspaceFootprintCommand {
+  public var rect: CGRect
+  public var color: CGColor
+
+  public init(rect: CGRect, color: CGColor) {
+    self.rect = rect
+    self.color = color
+  }
+}
+
+/// Overview's passive member silhouettes share one draw pass. They are never
+/// controls and never instantiate tile content.
+public final class WorkspaceFootprintLayer: CALayer {
+  private var commands: [WorkspaceFootprintCommand] = []
+  private var drawingScale: CGFloat = 2
+
+  public override init() {
+    super.init()
+    name = "mosaic.workspaceHarness.footprints"
+    needsDisplayOnBoundsChange = true
+  }
+
+  public override init(layer: Any) {
+    if let other = layer as? WorkspaceFootprintLayer {
+      commands = other.commands
+      drawingScale = other.drawingScale
+    }
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  public required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  public var commandCount: Int { commands.count }
+
+  public func setCommands(_ commands: [WorkspaceFootprintCommand], scale: CGFloat) {
+    self.commands = commands
+    drawingScale = max(1, scale)
+    contentsScale = drawingScale
+    setNeedsDisplay()
+  }
+
+  public func clearCommands() {
+    guard !commands.isEmpty else { return }
+    commands.removeAll(keepingCapacity: true)
+    setNeedsDisplay()
+  }
+
+  public override func draw(in context: CGContext) {
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.setAllowsAntialiasing(true)
+    context.setShouldAntialias(true)
+    for command in commands {
+      context.setFillColor(command.color)
+      context.fill(command.rect)
+    }
+  }
+}
+
+public enum WorkspaceHubViewMode: Equatable, Sendable {
+  case collapsed
+  case expanded
+  case foldedCollapsed
+  case foldedExpanded
+  case thumbnail
+  case foldedThumbnail
+  case overview
+
+  var isExpanded: Bool { self == .expanded || self == .foldedExpanded }
+  var isFolded: Bool {
+    self == .foldedCollapsed || self == .foldedExpanded || self == .foldedThumbnail
+  }
+  var isCompact: Bool { !isExpanded && self != .overview }
+}
+
+public struct WorkspaceHubPortPresentation: Equatable, Sendable {
+  public var nodeID: CanvasNodeID
+  public var title: String
+  public var center: CGPoint
+  public var isWaiting: Bool
+  public var isRevealed: Bool
+
+  public init(
+    nodeID: CanvasNodeID,
+    title: String = "Workspace member",
+    center: CGPoint,
+    isWaiting: Bool,
+    isRevealed: Bool
+  ) {
+    self.nodeID = nodeID
+    self.title = title
+    self.center = center
+    self.isWaiting = isWaiting
+    self.isRevealed = isRevealed
+  }
+}
+
+@MainActor
+private final class WorkspaceMemberControl: NSButton {
+  var nodeID: CanvasNodeID?
+  var onPress: ((CanvasNodeID) -> Void)?
+  var onHover: ((CanvasNodeID?) -> Void)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    target = self
+    action = #selector(pressed)
+    isBordered = false
+    bezelStyle = .inline
+    title = "●"
+    font = .systemFont(ofSize: MosaicTheme.standard.fontSizeCaption, weight: .semibold)
+    focusRingType = .exterior
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: bounds,
+        options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    if let nodeID { onHover?(nodeID) }
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    onHover?(nil)
+  }
+
+  @objc private func pressed() {
+    guard let nodeID else { return }
+    onHover?(nil)
+    onPress?(nodeID)
+  }
+}
+
+/// One real hub/card surface. Its frame is the complete hit target; buttons
+/// inside it own only their 24-point controls, and the overlay remains
+/// transparent everywhere else.
 @MainActor
 public final class WorkspaceHubView: NSView {
   public private(set) var hubID: UUID?
   public private(set) var waitingMemberCount = 0
   public private(set) var memberCount = 0
+  public private(set) var mode = WorkspaceHubViewMode.collapsed
+  public private(set) var memberOrder: [CanvasNodeID] = []
+  public private(set) var isClampedProxy = false
 
-  private let pillLayer = CAShapeLayer()
+  public var onSelect: ((UUID) -> Void)?
+  public var onOverviewSelect: ((UUID) -> Void)?
+  public var onFold: ((UUID) -> Void)?
+  public var onNavigate: ((UUID, CanvasNodeID) -> Void)?
+  public var onRevealToggle: ((UUID, CanvasNodeID) -> Void)?
+  public var onHoverMember: ((UUID, CanvasNodeID?) -> Void)?
+  public var onTraverse: ((UUID, Bool) -> Void)?
+  public var onFocusExit: (() -> Void)?
+  public var onDragBegan: ((UUID) -> Void)?
+  public var onDragChanged: ((UUID, CGPoint) -> Void)?
+  public var onDragEnded: ((UUID) -> Void)?
+  public var onDragCancelled: ((UUID) -> Void)?
+
+  private let plateLayer = CAShapeLayer()
   private let waitingRingLayer = CAShapeLayer()
   private let titleLabel = NSTextField(labelWithString: "")
   private let countLabel = NSTextField(labelWithString: "")
+  private let foldButton = NSButton(title: "", target: nil, action: nil)
+  private var memberControls: [CanvasNodeID: WorkspaceMemberControl] = [:]
+  private var ports: [WorkspaceHubPortPresentation] = []
   private var preferredWidth: CGFloat = 96
   private var theme = MosaicTheme.standard
+  private var accent = MosaicRGBA(red: 0.2, green: 0.45, blue: 0.8, alpha: 1)
+  private var downPoint: CGPoint?
+  private var dragStarted = false
+  private let dragSlop: CGFloat = 3
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = false
-    pillLayer.fillColor = nil
-    pillLayer.strokeColor = nil
-    // Keep the backing shape behind the AppKit text subviews. AppKit inserts
-    // subview layers in its own ordering pass, so equal z positions can let a
-    // custom sibling layer cover the labels on a layer-backed view.
-    pillLayer.zPosition = -1
+    plateLayer.zPosition = -1
     waitingRingLayer.fillColor = nil
-    waitingRingLayer.strokeColor = nil
-    layer?.addSublayer(pillLayer)
+    layer?.addSublayer(plateLayer)
     layer?.addSublayer(waitingRingLayer)
-    pillLayer.name = "mosaic.workspaceHub.pill"
+    // Keep the S3 diagnostic name: snapshot/UI tests and instrumentation use
+    // it to inspect the one backing shape irrespective of presentation mode.
+    plateLayer.name = "mosaic.workspaceHub.pill"
     waitingRingLayer.name = "mosaic.workspaceHub.waitingRing"
 
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    countLabel.translatesAutoresizingMaskIntoConstraints = false
-    // The pill measures its labels explicitly. Clipping (rather than AppKit's
-    // ellipsis) keeps the member count textual and legible at the small,
-    // screen-space hub size.
-    titleLabel.lineBreakMode = .byClipping
-    countLabel.lineBreakMode = .byClipping
-    titleLabel.cell?.truncatesLastVisibleLine = false
-    countLabel.cell?.truncatesLastVisibleLine = false
-    titleLabel.maximumNumberOfLines = 1
-    countLabel.maximumNumberOfLines = 1
-    addSubview(titleLabel)
-    addSubview(countLabel)
+    for label in [titleLabel, countLabel] {
+      label.lineBreakMode = .byTruncatingTail
+      label.maximumNumberOfLines = 1
+      addSubview(label)
+    }
+    foldButton.target = self
+    foldButton.action = #selector(foldPressed)
+    foldButton.isBordered = false
+    foldButton.bezelStyle = .inline
+    foldButton.focusRingType = .exterior
+    foldButton.setAccessibilityElement(true)
+    foldButton.setAccessibilityRole(.button)
+    addSubview(foldButton)
+    focusRingType = .exterior
   }
 
   @available(*, unavailable)
@@ -156,22 +328,53 @@ public final class WorkspaceHubView: NSView {
   }
 
   public override var isFlipped: Bool { true }
+  public override var acceptsFirstResponder: Bool { mode.isExpanded }
+  public override var focusRingMaskBounds: NSRect { bounds }
+  public override func drawFocusRingMask() {
+    NSBezierPath(
+      roundedRect: bounds,
+      xRadius: theme.cornerRadiusLarge,
+      yRadius: theme.cornerRadiusLarge
+    ).fill()
+  }
 
-  /// No hub action is installed in S3. Let the canvas below receive every
-  /// pointer event so a collapsed hub cannot steal a tile drag or pan.
-  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  public override func becomeFirstResponder() -> Bool {
+    let accepted = mode.isExpanded && super.becomeFirstResponder()
+    if accepted { needsDisplay = true }
+    return accepted
+  }
 
-  public override func mouseDown(with event: NSEvent) {
-    nextResponder?.mouseDown(with: event)
+  public override func resignFirstResponder() -> Bool {
+    let resigned = super.resignFirstResponder()
+    if resigned { needsDisplay = true }
+    return resigned
+  }
+
+  public override func accessibilityPerformPress() -> Bool {
+    guard let hubID else { return false }
+    if mode == .overview {
+      onOverviewSelect?(hubID)
+    } else {
+      onSelect?(hubID)
+    }
+    return true
   }
 
   public override var intrinsicContentSize: NSSize {
     NSSize(width: preferredWidth, height: theme.controlHeight)
   }
 
-  /// The same label measurement used by the view's layout, exposed to the
-  /// geometry controller so hub culling can use the real screen-space pill
-  /// width before deciding which views to materialize.
+  public func memberControlFrame(in target: NSView, nodeID: CanvasNodeID) -> CGRect? {
+    guard !isHidden, let control = memberControls[nodeID], !control.isHidden else { return nil }
+    return target.convert(control.bounds, from: control)
+  }
+
+  public var memberControlFrames: [CanvasNodeID: CGRect] {
+    memberControls.reduce(into: [:]) { result, pair in
+      if !pair.value.isHidden { result[pair.key] = pair.value.frame }
+    }
+  }
+
   public static func measuredWidth(
     for hub: Hub,
     waitingMemberCount: Int,
@@ -185,73 +388,201 @@ public final class WorkspaceHubView: NSView {
       ? "\(hub.memberCount) \(tileWord) · waiting \(waitingMemberCount)"
       : "\(hub.memberCount) \(tileWord)"
     let countWidth = ceil((count as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
-    return min(
-      360,
-      max(84, ceil(titleWidth + countWidth + theme.spacingL * 2 + theme.spacingM))
-    )
+    return min(360, max(84, ceil(titleWidth + countWidth + theme.spacingL * 2 + theme.spacingM)))
   }
 
   public func update(
     hub: Hub,
+    mode: WorkspaceHubViewMode = .collapsed,
     waitingMemberCount: Int,
+    ports: [WorkspaceHubPortPresentation] = [],
+    clampedProxy: Bool = false,
     theme: MosaicTheme = .standard
   ) {
     hubID = hub.id
     memberCount = hub.memberCount
     self.waitingMemberCount = waitingMemberCount
+    self.mode = mode
+    self.ports = ports
+    memberOrder = ports.map(\.nodeID)
+    isClampedProxy = clampedProxy
     self.theme = theme
+    accent = hub.accent.rgba
     titleLabel.stringValue = hub.name.isEmpty ? "Untitled Workspace" : hub.name
-    titleLabel.font = theme.fontCaption
     titleLabel.font = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
-    titleLabel.textColor = MosaicPalette.ink(on: hub.accent.rgba)
-
+    countLabel.font = theme.fontCaption
     let tileWord = hub.memberCount == 1 ? "tile" : "tiles"
-    countLabel.stringValue = waitingMemberCount > 0
+    let countText = waitingMemberCount > 0
       ? "\(hub.memberCount) \(tileWord) · waiting \(waitingMemberCount)"
       : "\(hub.memberCount) \(tileWord)"
-    countLabel.font = theme.fontCaption
-    countLabel.textColor = MosaicPalette.ink(on: hub.accent.rgba)
-
+    if mode == .overview, let subtitle = hub.subtitle, !subtitle.isEmpty {
+      countLabel.stringValue = "\(subtitle) · \(countText)"
+    } else {
+      countLabel.stringValue = countText
+    }
+    let ink = mode.isExpanded || mode == .overview
+      ? theme.colors.text
+      : MosaicPalette.ink(on: hub.accent.rgba)
+    titleLabel.textColor = ink
+    countLabel.textColor = ink
     preferredWidth = Self.measuredWidth(
       for: hub,
       waitingMemberCount: waitingMemberCount,
       theme: theme
     )
+
+    let folded = mode.isFolded
+    foldButton.title = folded ? "▸" : "▾"
+    foldButton.font = NSFont.systemFont(ofSize: theme.fontSizeBody, weight: .semibold)
+    foldButton.contentTintColor = ink
+    foldButton.isHidden = mode == .overview
+    foldButton.setAccessibilityIdentifier("workspace-hub-fold-\(hub.id.uuidString)")
+    foldButton.setAccessibilityLabel(folded ? "Unfold \(titleLabel.stringValue)" : "Fold \(titleLabel.stringValue)")
+    foldButton.setAccessibilityHelp("Shows or hides the workspace's tile surfaces")
+
+    setAccessibilityIdentifier(
+      mode == .overview
+        ? "workspace-overview-card-\(hub.id.uuidString)"
+        : "workspace-hub-\(hub.id.uuidString)"
+    )
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(titleLabel.stringValue)
+    setAccessibilityHelp(
+      mode == .overview ? "Focus this workspace" : "Focus and expand this workspace"
+    )
+    setAccessibilityValue(
+      "\(countLabel.stringValue), \(folded ? "folded" : "unfolded")"
+    )
+    syncMemberControls()
+    applyShape()
     needsLayout = true
     needsDisplay = true
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    layer?.backgroundColor = nil
-    CATransaction.commit()
-    applyShape(accent: hub.accent.rgba)
   }
 
   public func clear() {
+    downPoint = nil
+    dragStarted = false
     hubID = nil
     waitingMemberCount = 0
     memberCount = 0
+    ports = []
+    memberOrder = []
+    memberControls.values.forEach { $0.isHidden = true }
     isHidden = true
+  }
+
+  public override func mouseDown(with event: NSEvent) {
+    if mode == .overview {
+      if let hubID { onOverviewSelect?(hubID) }
+      return
+    }
+    guard !isClampedProxy else {
+      if let hubID { onSelect?(hubID) }
+      return
+    }
+    downPoint = superview?.convert(event.locationInWindow, from: nil)
+    dragStarted = false
+  }
+
+  public override func mouseDragged(with event: NSEvent) {
+    guard let hubID, let downPoint,
+      let current = superview?.convert(event.locationInWindow, from: nil)
+    else { return }
+    let delta = CGPoint(x: current.x - downPoint.x, y: current.y - downPoint.y)
+    if !dragStarted, hypot(delta.x, delta.y) > dragSlop {
+      dragStarted = true
+      onDragBegan?(hubID)
+    }
+    if dragStarted { onDragChanged?(hubID, delta) }
+  }
+
+  public override func mouseUp(with event: NSEvent) {
+    guard let hubID, downPoint != nil else { return }
+    defer {
+      downPoint = nil
+      dragStarted = false
+    }
+    if dragStarted {
+      onDragEnded?(hubID)
+    } else {
+      onSelect?(hubID)
+    }
+  }
+
+  public override func keyDown(with event: NSEvent) {
+    let flags = event.modifierFlags.intersection([.shift, .command, .option, .control])
+    if event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" {
+      guard flags.isEmpty || flags == .shift, let hubID else {
+        super.keyDown(with: event)
+        return
+      }
+      onTraverse?(hubID, flags == .shift)
+      return
+    }
+    if event.keyCode == 53 {
+      if dragStarted {
+        cancelDragIfNeeded()
+      } else {
+        onFocusExit?()
+      }
+      return
+    }
+    super.keyDown(with: event)
   }
 
   public override func layout() {
     super.layout()
     let inset = theme.spacingM
-    let gap = theme.spacingS
+    let control = max(24, theme.controlHeight - theme.spacingXS)
+    let headerHeight = min(bounds.height, theme.controlHeight + theme.spacingS)
+    foldButton.frame = CGRect(
+      x: max(inset, bounds.width - inset - control),
+      y: max(0, (headerHeight - control) / 2),
+      width: control,
+      height: control
+    )
     let countWidth = min(
-      max(0, bounds.width - inset * 2 - gap),
+      max(0, bounds.width / 2),
       max(theme.spacingL * 2, textWidth(of: countLabel))
     )
-    let titleWidth = max(0, bounds.width - inset * 2 - gap - countWidth)
-    titleLabel.frame = CGRect(x: inset, y: 0, width: titleWidth, height: bounds.height)
-    countLabel.frame = CGRect(
-      x: titleLabel.frame.maxX + gap,
-      y: 0,
-      width: countWidth,
-      height: bounds.height
-    )
-    pillLayer.frame = bounds
+    let trailing = foldButton.isHidden ? inset : bounds.width - foldButton.frame.minX + theme.spacingS
+    let labelWidth = max(0, bounds.width - inset - trailing)
+    if mode.isCompact {
+      let compactCount = min(countWidth, labelWidth * 0.48)
+      titleLabel.frame = CGRect(
+        x: inset, y: 0,
+        width: max(0, labelWidth - compactCount - theme.spacingS),
+        height: bounds.height
+      )
+      countLabel.frame = CGRect(
+        x: titleLabel.frame.maxX + theme.spacingS,
+        y: 0,
+        width: compactCount,
+        height: bounds.height
+      )
+    } else {
+      titleLabel.frame = CGRect(x: inset, y: 0, width: labelWidth, height: headerHeight)
+      countLabel.frame = CGRect(
+        x: inset,
+        y: max(0, headerHeight - theme.fontSizeCaption - theme.spacingXS),
+        width: labelWidth,
+        height: theme.fontSizeCaption + theme.spacingXS
+      )
+    }
+
+    for port in ports {
+      guard let controlView = memberControls[port.nodeID] else { continue }
+      controlView.frame = CGRect(
+        x: port.center.x - 12,
+        y: port.center.y - 12,
+        width: 24,
+        height: 24
+      )
+    }
+    plateLayer.frame = bounds
     waitingRingLayer.frame = bounds
-    pillLayer.path = CGPath(
+    plateLayer.path = CGPath(
       roundedRect: bounds,
       cornerWidth: theme.cornerRadiusLarge,
       cornerHeight: theme.cornerRadiusLarge,
@@ -266,33 +597,139 @@ public final class WorkspaceHubView: NSView {
     )
   }
 
-  private func applyShape(accent: MosaicRGBA) {
+  public override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard mode == .overview else { return }
+    for port in ports {
+      let color = port.isWaiting ? theme.colors.waiting : theme.colors.tertiaryText
+      color.setFill()
+      NSBezierPath(
+        ovalIn: CGRect(x: port.center.x - 3, y: port.center.y - 3, width: 6, height: 6)
+      ).fill()
+    }
+  }
+
+  private func syncMemberControls() {
+    let needsControls = mode.isExpanded || mode.isFolded
+    let live = needsControls ? Set(ports.map(\.nodeID)) : []
+    for (id, control) in memberControls where !live.contains(id) {
+      control.isHidden = true
+    }
+    guard needsControls else { return }
+    for port in ports {
+      let control = memberControls[port.nodeID] ?? makeMemberControl(port.nodeID)
+      control.isHidden = false
+      control.contentTintColor = port.isWaiting ? theme.colors.waiting : MosaicPalette.ink(on: accent)
+      let kind = mode.isFolded ? "chip" : "port"
+      control.setAccessibilityIdentifier(
+        "workspace-hub-\(kind)-\(hubID?.uuidString ?? "unknown")-\(port.nodeID.rawValue.uuidString)"
+      )
+      control.setAccessibilityLabel(port.title.isEmpty ? "Workspace member" : port.title)
+      control.setAccessibilityHelp(
+        mode.isFolded && port.isRevealed
+          ? "Hide this revealed workspace member"
+          : "Reveal and navigate to this workspace member"
+      )
+      control.setAccessibilityValue(port.isWaiting ? "waiting" : (port.isRevealed ? "revealed" : "quiet"))
+    }
+  }
+
+  private func makeMemberControl(_ id: CanvasNodeID) -> WorkspaceMemberControl {
+    let control = WorkspaceMemberControl(frame: .zero)
+    control.nodeID = id
+    control.onPress = { [weak self] nodeID in
+      guard let self, let hubID = self.hubID else { return }
+      if self.mode.isFolded && self.ports.first(where: { $0.nodeID == nodeID })?.isRevealed == true {
+        self.onRevealToggle?(hubID, nodeID)
+      } else {
+        self.onNavigate?(hubID, nodeID)
+      }
+    }
+    control.onHover = { [weak self] nodeID in
+      guard let self, let hubID = self.hubID else { return }
+      self.onHoverMember?(hubID, nodeID)
+    }
+    memberControls[id] = control
+    addSubview(control)
+    return control
+  }
+
+  @objc private func foldPressed() {
+    guard let hubID else { return }
+    onFold?(hubID)
+  }
+
+  private func cancelDragIfNeeded() {
+    guard let hubID, downPoint != nil || dragStarted else { return }
+    onDragCancelled?(hubID)
+    downPoint = nil
+    dragStarted = false
+  }
+
+  private func applyShape() {
     let accentColor = NSColor(
       srgbRed: accent.red,
       green: accent.green,
       blue: accent.blue,
       alpha: 1
     )
-    // The ink colour is chosen against the absolute workspace accent. Keep
-    // that accent opaque here; applying alphaSelected would composite the
-    // label against the canvas and defeat MosaicPalette.ink's contrast rule.
-    pillLayer.fillColor = accentColor.cgColor
-    pillLayer.strokeColor = accentColor.withAlphaComponent(theme.alphaStroke).cgColor
-    pillLayer.lineWidth = 1
-    if waitingMemberCount > 0 {
-      waitingRingLayer.strokeColor = theme.colors.waiting.cgColor
-      waitingRingLayer.lineWidth = 2.5
-    } else {
-      waitingRingLayer.strokeColor = nil
-      waitingRingLayer.lineWidth = 0
-    }
+    plateLayer.fillColor = mode.isExpanded || mode == .overview
+      ? theme.colors.elevatedBackground.withAlphaComponent(0.96).cgColor
+      : accentColor.cgColor
+    plateLayer.strokeColor = mode.isExpanded || mode == .overview
+      ? accentColor.cgColor
+      : accentColor.withAlphaComponent(theme.alphaStroke).cgColor
+    plateLayer.lineWidth = mode.isExpanded || mode == .overview ? 2 : 1
+    waitingRingLayer.strokeColor = waitingMemberCount > 0 ? theme.colors.waiting.cgColor : nil
+    waitingRingLayer.lineWidth = waitingMemberCount > 0 ? 2.5 : 0
   }
 
   private func textWidth(of label: NSTextField) -> CGFloat {
     let font = label.font ?? theme.fontCaption
-    return ceil(
-      (label.stringValue as NSString).size(withAttributes: [.font: font]).width
-    )
+    return ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
+  }
+}
+
+@MainActor
+private final class WorkspaceMemberPreviewView: NSView {
+  private let label = NSTextField(labelWithString: "")
+  private var theme = MosaicTheme.standard
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    setAccessibilityIdentifier("workspace-member-preview")
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    label.maximumNumberOfLines = 3
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func update(text: String, theme: MosaicTheme) {
+    self.theme = theme
+    label.stringValue = text
+    label.font = theme.fontCaption
+    label.textColor = theme.colors.text
+    layer?.backgroundColor = theme.colors.elevatedBackground.cgColor
+    layer?.cornerRadius = theme.cornerRadiusMedium
+    layer?.borderWidth = 1
+    layer?.borderColor = theme.colors.subtleBorder.cgColor
+    setAccessibilityLabel(text)
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    label.frame = bounds.insetBy(dx: theme.spacingM, dy: theme.spacingS)
   }
 }
 
@@ -328,6 +765,7 @@ public final class WorkspaceHarnessController {
   }
 
   public let harnessLayer = WorkspaceHarnessLayer()
+  public let footprintLayer = WorkspaceFootprintLayer()
   public let hubOverlay = WorkspaceHubOverlayView(frame: .zero)
   public var wireLayer: WorkspaceHarnessLayer { harnessLayer }
 
@@ -338,6 +776,7 @@ public final class WorkspaceHarnessController {
   public var isEnabled = true {
     didSet {
       guard isEnabled != oldValue else { return }
+      if !isEnabled { resetTransientPresentation() }
       if isEnabled, geometryFingerprint == nil {
         resolveCurrentGeometry()
       }
@@ -350,6 +789,18 @@ public final class WorkspaceHarnessController {
   public private(set) var metrics = Metrics()
   public private(set) var workspaceValues: [CanvasWorkspace] = []
   public private(set) var nodes: [CanvasNode] = []
+
+  public var presentation: WorkspaceHubRuntimePresentation = .empty {
+    didSet {
+      guard presentation != oldValue else { return }
+      dismissPreview()
+      if presentation.expandedWorkspaceID != oldValue.expandedWorkspaceID {
+        navigationCursor = nil
+        if let id = hubDrag?.workspaceID { cancelHubDrag(id) }
+      }
+      projectCurrentFrame()
+    }
+  }
 
   public var scene: Scene { worldScene }
   public var worldGeometry: Scene { worldScene }
@@ -381,13 +832,29 @@ public final class WorkspaceHarnessController {
   }
 
   deinit {
-    guard let attention = oldAttention, let oldAttentionObserver else { return }
     MainActor.assumeIsolated {
-      attention.unobserveAll(oldAttentionObserver)
+      previewTimer?.invalidate()
+      if let attention = oldAttention, let oldAttentionObserver {
+        attention.unobserveAll(oldAttentionObserver)
+      }
     }
   }
 
   public var onAttentionChanged: (() -> Void)?
+  public var onWorkspaceSelected: ((UUID) -> Void)?
+  public var onWorkspaceAnchorCommitted: ((UUID, CanvasPoint) -> Void)?
+  public var onWorkspaceFocusExitRequested: (() -> Void)?
+  public var onFoldToggleRequested: ((UUID) -> Void)?
+  public var onMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
+  public var onMemberRevealToggleRequested: ((UUID, CanvasNodeID) -> Void)?
+  public var onOverviewWorkspacePickRequested: ((UUID) -> Void)?
+  /// Produces passive text only. The canvas adapter may read an already-live
+  /// terminal, but this callback must never materialize content or a session.
+  public var previewTextProvider: ((CanvasNodeID) -> String?)?
+
+  public private(set) var navigationCursor: CanvasNodeID?
+  public private(set) var visibleSignpostCount = 0
+  public private(set) var isPreviewVisible = false
 
   private weak var oldAttention: TileAttentionStore?
   private var oldAttentionObserver: UUID?
@@ -400,14 +867,30 @@ public final class WorkspaceHarnessController {
   private var currentPresenting = false
   private var geometryFingerprint: GeometryFingerprint?
   private var hubViews: [UUID: WorkspaceHubView] = [:]
+  private var signpostViews: [ConnectionID: WorkspaceMemberControl] = [:]
+  private let previewView = WorkspaceMemberPreviewView(frame: .zero)
+  private var previewTimer: Timer?
+  private var previewIdentity: ConnectionID?
+  private struct HubDrag {
+    var workspaceID: UUID
+    var sourceAnchor: CanvasPoint
+    var latestAnchor: CanvasPoint
+  }
+  private var hubDrag: HubDrag?
+  private struct ProjectedHub {
+    var hub: Hub
+    var mode: WorkspaceHubViewMode
+    var frame: CGRect
+    var ports: [WorkspaceHubPortPresentation]
+    var isClampedProxy: Bool
+  }
 
   public init(theme: MosaicTheme = .standard) {
     self.theme = theme
     superInitOverlay()
   }
 
-  /// Installs one wire layer and one pass-through hub overlay. Calling this
-  /// repeatedly is harmless and never creates duplicate harness layers.
+  /// Calling this repeatedly is harmless and never creates duplicate harness layers.
   public func install(in view: NSView) {
     if !view.wantsLayer { view.wantsLayer = true }
     installedIn = view
@@ -417,18 +900,31 @@ public final class WorkspaceHarnessController {
     }
     harnessLayer.zPosition = -0.5
     harnessLayer.frame = view.bounds
+    if footprintLayer.superlayer !== view.layer {
+      footprintLayer.removeFromSuperlayer()
+      view.layer?.addSublayer(footprintLayer)
+    }
+    footprintLayer.zPosition = -0.45
+    footprintLayer.frame = view.bounds
     if hubOverlay.superview !== view {
       hubOverlay.removeFromSuperview()
       view.addSubview(hubOverlay)
     }
     hubOverlay.frame = view.bounds
     hubOverlay.autoresizingMask = [.width, .height]
+    if previewView.superview !== hubOverlay {
+      previewView.removeFromSuperview()
+      hubOverlay.addSubview(previewView)
+    }
+    previewView.isHidden = true
     hubOverlay.isHidden = true
   }
 
   public func uninstall() {
     hubOverlay.removeFromSuperview()
     harnessLayer.removeFromSuperlayer()
+    footprintLayer.removeFromSuperlayer()
+    resetTransientPresentation()
     installedIn = nil
   }
 
@@ -458,6 +954,13 @@ public final class WorkspaceHarnessController {
     diff: SceneDiff? = nil,
     forceGeometry: Bool = false
   ) {
+    let priorFold = workspaceValues.reduce(into: [UUID: Bool]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1.isFolded }
+    }
+    let nextFold = workspaces.reduce(into: [UUID: Bool]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1.isFolded }
+    }
+    if priorFold != nextFold { dismissPreview() }
     let fingerprint = GeometryFingerprint(workspaces: workspaces, nodes: nodes)
     // SceneDiff is intentionally broad because legacy host/region animation
     // needs every model insertion/removal/move. Harness geometry has a
@@ -496,10 +999,12 @@ public final class WorkspaceHarnessController {
       nodes: nodes
     )
     let previous = Dictionary(uniqueKeysWithValues: worldScene.wires.map { ($0.id, $0.edge) })
+    let previousFront = worldScene.expandedLayouts.mapValues(\.frontEdge)
     worldScene = WorkspaceHarnessGeometry.resolve(
       workspaces: workspaceValues,
       nodes: nodes,
-      previousPortEdges: previous
+      previousPortEdges: previous,
+      previousFrontEdges: previousFront
     )
     geometryFingerprint = fingerprint
     metrics.worldRecomputeCount += 1
@@ -510,6 +1015,13 @@ public final class WorkspaceHarnessController {
     diff: SceneDiff? = nil,
     forceGeometry: Bool = false
   ) {
+    if currentOverviewing != snapshot.isOverviewing {
+      if let id = hubDrag?.workspaceID { cancelHubDrag(id) }
+      navigationCursor = nil
+      dismissPreview()
+    } else if currentFocusedNodeID != snapshot.focusedNodeID {
+      dismissPreview()
+    }
     currentViewport = snapshot.viewport
     currentSelection = snapshot.selection
     currentFocusedNodeID = snapshot.focusedNodeID
@@ -532,6 +1044,18 @@ public final class WorkspaceHarnessController {
     isOverviewing: Bool = false,
     isPresenting: Bool = false
   ) {
+    let cameraOrModeChanged = currentViewport != viewport
+      || currentViewSize != viewSize
+      || currentOverviewing != isOverviewing
+      || currentPresenting != isPresenting
+    if cameraOrModeChanged {
+      dismissPreview()
+    }
+    if currentOverviewing != isOverviewing || currentPresenting != isPresenting,
+      let id = hubDrag?.workspaceID
+    {
+      cancelHubDrag(id)
+    }
     currentViewport = viewport
     currentViewSize = viewSize
     currentSelection = selection
@@ -547,6 +1071,10 @@ public final class WorkspaceHarnessController {
   }
 
   public func setPresenting(_ presenting: Bool) {
+    if currentPresenting != presenting {
+      dismissPreview()
+      if let id = hubDrag?.workspaceID { cancelHubDrag(id) }
+    }
     currentPresenting = presenting
     projectCurrentFrame()
   }
@@ -555,138 +1083,695 @@ public final class WorkspaceHarnessController {
     hubViews.values.filter { !$0.isHidden }
   }
 
+  /// Claims keyboard ownership only for a materialized, logically expanded
+  /// hub. Thumbnail presentation deliberately cannot own traversal focus.
+  @discardableResult
+  public func claimNavigationFocus() -> Bool {
+    guard let id = presentation.expandedWorkspaceID,
+      let layout = worldScene.expandedLayouts[id],
+      !WorkspaceHubProjection.isThumbnail(
+        expandedFrame: layout.frame,
+        viewport: currentViewport
+      ),
+      let view = hubViews[id],
+      !view.isHidden,
+      let window = view.window
+    else { return false }
+    return window.makeFirstResponder(view)
+  }
+
+  /// A fresh canonical workspace focus/refit restarts traversal even when the
+  /// same logical workspace was already expanded.
+  public func prepareForWorkspaceFocus() {
+    navigationCursor = nil
+    dismissPreview()
+  }
+
   private func projectCurrentFrame() {
     guard isEnabled, !currentViewSize.isEmpty else {
-      visibility = Visibility()
-      harnessLayer.isHidden = true
-      harnessLayer.clearCommands()
-      hubOverlay.isHidden = true
-      clearHubViews()
-      metrics.visibleHubCount = 0
-      metrics.visibleWireCount = 0
-      metrics.visiblePortCount = 0
+      clearProjectedPresentation()
       return
     }
     guard !currentPresenting else {
-      visibility = Visibility()
-      harnessLayer.isHidden = true
-      harnessLayer.clearCommands()
-      hubOverlay.isHidden = true
-      clearHubViews()
       metrics.projectionPassCount += 1
-      metrics.visibleHubCount = 0
-      metrics.visibleWireCount = 0
-      metrics.visiblePortCount = 0
+      clearProjectedPresentation()
       return
     }
 
     let waiting = Set(attention?.allWaitingIDs() ?? [])
-    visibility = WorkspaceHarnessGeometry.visible(
-      in: worldScene,
-      nodes: nodes,
-      viewport: currentViewport,
-      viewSize: currentViewSize,
-      selection: currentSelection,
-      focusedNodeID: currentFocusedNodeID,
-      waitingNodeIDs: waiting,
-      isOverviewing: currentOverviewing,
-      cullMargin: 64,
-      hubWidths: measuredHubWidths(waiting: waiting)
-    )
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
+    let screenBounds = CanvasRect(x: 0, y: 0, width: currentViewSize.width, height: currentViewSize.height)
+    let visibleWorld = currentViewport.visibleWorldRect(viewSize: currentViewSize)
+    let cullWorld = visibleWorld.expanded(by: 64)
+    let workspaceByID = workspaceValues.reduce(into: [UUID: CanvasWorkspace]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1 }
+    }
+    let nodeByID = nodes.reduce(into: [CanvasNodeID: CanvasNode]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1 }
+    }
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+      workspaces: workspaceValues,
+      nodes: nodes,
+      revealedIDs: presentation.revealedMemberIDs
+    )
+
+    var projectedHubs: [ProjectedHub] = []
+    var visibleHubs: [Hub] = []
+    var visibleWires: [Wire] = []
+    var visiblePortIDs = Set<ConnectionID>()
+    var tiers: [CanvasNodeID: NodeRenderTier] = [:]
     var commands: [WorkspaceHarnessWireCommand] = []
-    commands.reserveCapacity(visibility.wires.count)
-    let workspaceByID = Dictionary(uniqueKeysWithValues: workspaceValues.map { ($0.id, $0) })
-    for wire in visibility.wires {
-      guard let workspace = workspaceByID[wire.workspaceID] else { continue }
-      let waitingWire = waiting.contains(wire.nodeID)
-      let color: CGColor
-      if waitingWire {
-        color = theme.colors.waiting.cgColor
-      } else {
-        let accent = workspace.accent.rgba
-        color = NSColor(
+    var footprintCommands: [WorkspaceFootprintCommand] = []
+
+    if currentOverviewing {
+      let overview = WorkspaceHubProjection.overviewLayout(
+        workspaces: workspaceValues,
+        nodes: nodes,
+        expandedLayouts: worldScene.expandedLayouts
+      )
+      for card in overview.cards {
+        guard let hub = worldScene.hubs.first(where: { $0.id == card.workspaceID }) else {
+          continue
+        }
+        let frame = transform.viewRect(for: card.frame)
+        guard frame.intersects(CGRect(screenBounds).insetBy(dx: -64, dy: -64)) else { continue }
+        let ports = overviewPortPresentations(
+          card: card,
+          frame: frame,
+          waiting: waiting
+        )
+        projectedHubs.append(
+          ProjectedHub(
+            hub: hub,
+            mode: .overview,
+            frame: frame,
+            ports: ports,
+            isClampedProxy: false
+          )
+        )
+        visibleHubs.append(hub)
+        let accent = workspaceByID[hub.id]?.accent.rgba ?? hub.accent.rgba
+        let color = NSColor(
           srgbRed: accent.red,
           green: accent.green,
           blue: accent.blue,
-          alpha: theme.alphaStroke
+          alpha: theme.alphaSubtle
         ).cgColor
+        footprintCommands.append(contentsOf: card.footprintFrames.map {
+          WorkspaceFootprintCommand(rect: transform.viewRect(for: $0), color: color)
+        })
       }
-      commands.append(
-        WorkspaceHarnessWireCommand(
-          curve: transform.curve(for: wire.curve),
-          color: color,
-          lineWidth: waitingWire ? 3 : 1.5,
-          isWaiting: waitingWire
+    } else {
+      for hub in worldScene.hubs {
+        guard let workspace = workspaceByID[hub.id],
+          let layout = worldScene.expandedLayouts[hub.id]
+        else { continue }
+        let logicallyExpanded = presentation.expandedWorkspaceID == hub.id
+        let thumbnail = logicallyExpanded
+          && WorkspaceHubProjection.isThumbnail(
+            expandedFrame: layout.frame,
+            viewport: currentViewport
+          )
+        let mode: WorkspaceHubViewMode
+        if logicallyExpanded && !thumbnail {
+          mode = workspace.isFolded ? .foldedExpanded : .expanded
+        } else if thumbnail {
+          mode = workspace.isFolded ? .foldedThumbnail : .thumbnail
+        } else {
+          mode = workspace.isFolded ? .foldedCollapsed : .collapsed
+        }
+
+        let waitingCount = hub.memberIDs.filter { waiting.contains($0) }.count
+        let measured = WorkspaceHubView.measuredWidth(
+          for: hub,
+          waitingMemberCount: waitingCount,
+          theme: theme
         )
-      )
+        var frame: CGRect
+        if mode.isExpanded {
+          frame = transform.viewRect(for: layout.frame)
+        } else {
+          var width = measured
+          if mode.isFolded {
+            width = max(width, CGFloat(layout.ports.count * 24) + theme.spacingL * 2)
+          }
+          let point = transform.viewPoint(for: hub.anchor)
+          frame = CGRect(
+            x: point.x - width / 2,
+            y: point.y - theme.controlHeight / 2,
+            width: width,
+            height: theme.controlHeight
+          )
+        }
+
+        let activeCompact = presentation.activeWorkspaceID == hub.id && !mode.isExpanded
+        var clamped = false
+        if activeCompact {
+          let projected = WorkspaceHubProjection.clampScreenPill(
+            CanvasRect(frame),
+            into: screenBounds,
+            inset: Double(theme.spacingM)
+          )
+          let clampedFrame = CGRect(projected)
+          clamped = !rectsNearlyEqual(frame, clampedFrame)
+          frame = clampedFrame
+        }
+        guard activeCompact || frame.intersects(CGRect(screenBounds).insetBy(dx: -64, dy: -64))
+        else { continue }
+
+        let ports = hubPortPresentations(
+          layout: layout,
+          mode: mode,
+          frame: frame,
+          transform: transform,
+          waiting: waiting
+        )
+        projectedHubs.append(
+          ProjectedHub(
+            hub: hub,
+            mode: mode,
+            frame: frame,
+            ports: ports,
+            isClampedProxy: clamped
+          )
+        )
+        visibleHubs.append(hub)
+        if mode.isExpanded {
+          visiblePortIDs.formUnion(layout.ports.map(\.connectionID))
+        }
+      }
+
+      for collapsedWire in worldScene.wires {
+        guard let workspace = workspaceByID[collapsedWire.workspaceID],
+          let node = nodeByID[collapsedWire.nodeID]
+        else { continue }
+        let isWaiting = waiting.contains(node.id)
+        let tier = NodeRenderTierResolver.tier(
+          for: node,
+          viewport: currentViewport,
+          isSelected: currentSelection.contains(node.id),
+          isFocused: currentFocusedNodeID == node.id
+        )
+        tiers[node.id] = tier
+        guard !hidden.contains(node.id), isWaiting || tier != .thumbnail else { continue }
+        let useExpanded = presentation.expandedWorkspaceID == workspace.id
+          && !WorkspaceHubProjection.isThumbnail(
+            expandedFrame: worldScene.expandedLayouts[workspace.id]?.frame ?? .zero,
+            viewport: currentViewport
+          )
+        let wire = useExpanded
+          ? worldScene.expandedWires[collapsedWire.id] ?? collapsedWire
+          : collapsedWire
+        guard wire.bounds.intersects(cullWorld) else { continue }
+        visibleWires.append(wire)
+        // Passive member-end decorations retain the S3 visible-wire identity.
+        // Interactive 24-point hub controls are still created only by an
+        // expanded hub (or folded chips), above.
+        visiblePortIDs.insert(wire.id)
+        let rgba = workspace.accent.rgba
+        commands.append(
+          WorkspaceHarnessWireCommand(
+            curve: transform.curve(for: wire.curve),
+            color: isWaiting
+              ? theme.colors.waiting.cgColor
+              : NSColor(
+                srgbRed: rgba.red,
+                green: rgba.green,
+                blue: rgba.blue,
+                alpha: theme.alphaStroke
+              ).cgColor,
+            lineWidth: isWaiting ? 3 : 1.5,
+            isWaiting: isWaiting
+          )
+        )
+      }
     }
+
+    visibility = Visibility(
+      hubs: visibleHubs,
+      wires: visibleWires,
+      portIDs: visiblePortIDs,
+      tiers: tiers,
+      viewportWorldRect: visibleWorld
+    )
     harnessLayer.frame = installedIn?.bounds ?? harnessLayer.frame
-    harnessLayer.isHidden = false
+    footprintLayer.frame = installedIn?.bounds ?? footprintLayer.frame
+    harnessLayer.isHidden = commands.isEmpty
+    footprintLayer.isHidden = footprintCommands.isEmpty
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     harnessLayer.setCommands(
       commands,
       scale: installedIn?.window?.backingScaleFactor ?? 2
     )
+    footprintLayer.setCommands(
+      footprintCommands,
+      scale: installedIn?.window?.backingScaleFactor ?? 2
+    )
     CATransaction.commit()
-    layoutHubViews(transform: transform, waiting: waiting)
+    layoutHubViews(projectedHubs, waiting: waiting)
+    layoutSignposts(
+      transform: transform,
+      screenBounds: screenBounds,
+      workspaceByID: workspaceByID,
+      nodeByID: nodeByID,
+      waiting: waiting,
+      hidden: hidden
+    )
     metrics.projectionPassCount += 1
-    metrics.visibleHubCount = visibility.hubs.count
-    metrics.visibleWireCount = visibility.wires.count
-    metrics.visiblePortCount = visibility.portIDs.count
+    metrics.visibleHubCount = visibleHubs.count
+    metrics.visibleWireCount = visibleWires.count
+    metrics.visiblePortCount = visiblePortIDs.count
   }
 
-  private func layoutHubViews(transform: CanvasTransform, waiting: Set<CanvasNodeID>) {
+  private func layoutHubViews(_ projected: [ProjectedHub], waiting: Set<CanvasNodeID>) {
     hubOverlay.isHidden = false
-    let visibleIDs = Set(visibility.hubs.map(\.id))
+    let visibleIDs = Set(projected.map(\.hub.id))
     for (id, view) in hubViews where !visibleIDs.contains(id) {
+      if hubDrag?.workspaceID == id { cancelHubDrag(id) }
       view.isHidden = true
+      releaseNavigationFocus(from: view)
     }
     let backing = installedIn?.window?.backingScaleFactor ?? 2
-    for hub in visibility.hubs {
-      let view = hubViews[hub.id] ?? makeHubView(id: hub.id)
-      let waitingCount = hub.memberIDs.filter { waiting.contains($0) }.count
-      view.update(hub: hub, waitingMemberCount: waitingCount, theme: theme)
+    for item in projected {
+      let view = hubViews[item.hub.id] ?? makeHubView(id: item.hub.id)
+      let waitingCount = item.hub.memberIDs.filter { waiting.contains($0) }.count
+      view.update(
+        hub: item.hub,
+        mode: item.mode,
+        waitingMemberCount: waitingCount,
+        ports: item.ports,
+        clampedProxy: item.isClampedProxy,
+        theme: theme
+      )
       view.isHidden = false
-      view.frame = CGRect(
-        x: transform.viewPoint(for: hub.anchor).x - view.intrinsicContentSize.width / 2,
-        y: transform.viewPoint(for: hub.anchor).y - theme.controlHeight / 2,
-        width: view.intrinsicContentSize.width,
-        height: theme.controlHeight
-      ).alignedToBackingScale(backing)
-      // `update` marks the pill for layout before its frame is assigned. A
-      // zero-sized first pass would otherwise leave both labels at their
-      // fallback 4-point width in a newly created hub view.
+      view.frame = item.frame.alignedToBackingScale(backing)
       view.layoutSubtreeIfNeeded()
+      if !item.mode.isExpanded { releaseNavigationFocus(from: view) }
+    }
+    if !isPreviewVisible { hubOverlay.addSubview(previewView) }
+  }
+
+  private func releaseNavigationFocus(from view: WorkspaceHubView) {
+    guard let window = view.window, window.firstResponder === view else { return }
+    if !window.makeFirstResponder(installedIn) {
+      window.makeFirstResponder(nil)
     }
   }
 
-  private func measuredHubWidths(waiting: Set<CanvasNodeID>) -> [UUID: Double] {
-    Dictionary(uniqueKeysWithValues: worldScene.hubs.map { hub in
-      let waitingCount = hub.memberIDs.filter { waiting.contains($0) }.count
-      return (
-        hub.id,
-        Double(
-          WorkspaceHubView.measuredWidth(
-            for: hub,
-            waitingMemberCount: waitingCount,
-            theme: theme
-          )
+  private func hubPortPresentations(
+    layout: ExpandedWorkspaceLayout,
+    mode: WorkspaceHubViewMode,
+    frame: CGRect,
+    transform: CanvasTransform,
+    waiting: Set<CanvasNodeID>
+  ) -> [WorkspaceHubPortPresentation] {
+    guard mode.isExpanded || mode.isFolded else { return [] }
+    let compact = !mode.isExpanded
+    let count = layout.ports.count
+    return layout.ports.enumerated().map { index, port in
+      let center: CGPoint
+      if compact {
+        let pitch = min(24, max(8, (frame.width - theme.spacingL * 2) / CGFloat(max(1, count))))
+        center = CGPoint(
+          x: frame.width / 2 + (CGFloat(index) - (CGFloat(count) - 1) / 2) * pitch,
+          y: frame.height / 2
+        )
+      } else {
+        let absolute = transform.viewPoint(for: port.point)
+        center = CGPoint(
+          x: min(max(12, absolute.x - frame.minX), max(12, frame.width - 12)),
+          y: min(max(12, absolute.y - frame.minY), max(12, frame.height - 12))
+        )
+      }
+      return WorkspaceHubPortPresentation(
+        nodeID: port.nodeID,
+        center: center,
+        isWaiting: waiting.contains(port.nodeID),
+        isRevealed: presentation.revealedMemberIDs.contains(port.nodeID)
+      )
+    }
+  }
+
+  private func overviewPortPresentations(
+    card: WorkspaceHubProjection.OverviewHubCard,
+    frame: CGRect,
+    waiting: Set<CanvasNodeID>
+  ) -> [WorkspaceHubPortPresentation] {
+    let count = card.memberIDs.count
+    let pitch = min(18, max(6, (frame.width - theme.spacingL * 2) / CGFloat(max(1, count))))
+    return card.memberIDs.enumerated().map { index, id in
+      WorkspaceHubPortPresentation(
+        nodeID: id,
+        center: CGPoint(
+          x: frame.width / 2 + (CGFloat(index) - (CGFloat(count) - 1) / 2) * pitch,
+          y: max(theme.spacingM, frame.height - theme.spacingM)
+        ),
+        isWaiting: waiting.contains(id),
+        isRevealed: false
+      )
+    }
+  }
+
+  private func layoutSignposts(
+    transform: CanvasTransform,
+    screenBounds: CanvasRect,
+    workspaceByID: [UUID: CanvasWorkspace],
+    nodeByID: [CanvasNodeID: CanvasNode],
+    waiting: Set<CanvasNodeID>,
+    hidden: Set<CanvasNodeID>
+  ) {
+    guard !currentOverviewing else {
+      signpostViews.values.forEach { $0.isHidden = true }
+      visibleSignpostCount = 0
+      return
+    }
+    let visibleWorld = currentViewport.visibleWorldRect(viewSize: currentViewSize)
+    var candidates: [WorkspaceHubProjection.SignpostCandidate] = []
+    for collapsed in worldScene.wires {
+      guard let workspace = workspaceByID[collapsed.workspaceID],
+        let node = nodeByID[collapsed.nodeID],
+        !node.frame.intersects(visibleWorld)
+      else { continue }
+      let isWaiting = waiting.contains(node.id)
+      let isOrdinary = presentation.expandedWorkspaceID == workspace.id
+        && !hidden.contains(node.id)
+      guard isWaiting || isOrdinary else { continue }
+
+      let expanded = presentation.expandedWorkspaceID == workspace.id
+        && !WorkspaceHubProjection.isThumbnail(
+          expandedFrame: worldScene.expandedLayouts[workspace.id]?.frame ?? .zero,
+          viewport: currentViewport
+        )
+      let wire = expanded ? worldScene.expandedWires[collapsed.id] ?? collapsed : collapsed
+      guard let exit = WorkspaceHubProjection.viewportExit(
+        for: transform.curve(for: wire.curve),
+        viewportRect: screenBounds
+      ) else { continue }
+      var center = exit.point
+      switch exit.edge {
+      case .left: center.x = 16
+      case .right: center.x = screenBounds.maxX - 16
+      case .top: center.y = 12
+      case .bottom: center.y = screenBounds.maxY - 12
+      }
+      candidates.append(
+        WorkspaceHubProjection.SignpostCandidate(
+          workspaceID: workspace.id,
+          nodeID: node.id,
+          rect: CanvasRect(x: center.x - 16, y: center.y - 12, width: 32, height: 24),
+          crossing: exit.point,
+          edge: exit.edge,
+          isWaiting: isWaiting,
+          waitingTimestamp: attention?.record(for: node.id)?.updatedAt,
+          isActiveExpanded: presentation.expandedWorkspaceID == workspace.id
         )
       )
-    })
+    }
+
+    let resolved = WorkspaceHubProjection.resolveSignposts(candidates)
+    let live = Set(resolved.map { ConnectionID(workspaceID: $0.workspaceID, nodeID: $0.nodeID) })
+    for (id, view) in signpostViews where !live.contains(id) { view.isHidden = true }
+    for candidate in resolved {
+      let id = ConnectionID(workspaceID: candidate.workspaceID, nodeID: candidate.nodeID)
+      let control = signpostViews[id] ?? makeSignpostView(id)
+      control.nodeID = candidate.nodeID
+      control.title = "↗"
+      control.font = NSFont.systemFont(ofSize: theme.fontSizeBody, weight: .semibold)
+      control.contentTintColor = candidate.isWaiting
+        ? theme.colors.waiting
+        : theme.colors.accent
+      control.frame = CGRect(candidate.rect)
+      control.isHidden = false
+      control.setAccessibilityIdentifier(
+        "workspace-signpost-\(candidate.workspaceID.uuidString)-\(candidate.nodeID.rawValue.uuidString)"
+      )
+      let member = nodeByID[candidate.nodeID]
+      let title = member?.title ?? ""
+      control.setAccessibilityLabel(title.isEmpty ? "Offscreen workspace member" : title)
+      control.setAccessibilityHelp("Reveal and navigate to this offscreen workspace member")
+      var value = candidate.isWaiting ? "waiting" : "offscreen"
+      if let digit = member?.shortcutDigit { value += ", ⌘\(digit)" }
+      control.setAccessibilityValue(value)
+    }
+    visibleSignpostCount = resolved.count
+    if isPreviewVisible { hubOverlay.addSubview(previewView) }
+  }
+
+  private func makeSignpostView(_ id: ConnectionID) -> WorkspaceMemberControl {
+    let control = WorkspaceMemberControl(frame: .zero)
+    control.nodeID = id.nodeID
+    control.onPress = { [weak self] nodeID in
+      self?.navigate(id.workspaceID, to: nodeID)
+    }
+    control.onHover = { [weak self] nodeID in
+      self?.hover(id.workspaceID, nodeID: nodeID)
+    }
+    signpostViews[id] = control
+    hubOverlay.addSubview(control)
+    return control
+  }
+
+  private func selectWorkspace(_ id: UUID) {
+    dismissPreview()
+    navigationCursor = nil
+    onWorkspaceSelected?(id)
+  }
+
+  private func selectOverviewWorkspace(_ id: UUID) {
+    dismissPreview()
+    onOverviewWorkspacePickRequested?(id)
+  }
+
+  private func requestFold(_ id: UUID) {
+    dismissPreview()
+    navigationCursor = nil
+    onFoldToggleRequested?(id)
+  }
+
+  private func navigate(_ workspaceID: UUID, to nodeID: CanvasNodeID) {
+    guard worldScene.expandedLayouts[workspaceID]?.memberIDs.contains(nodeID) == true else {
+      return
+    }
+    dismissPreview()
+    navigationCursor = nodeID
+    onMemberNavigationRequested?(workspaceID, nodeID)
+    if let view = hubViews[workspaceID], view.mode.isExpanded {
+      _ = view.window?.makeFirstResponder(view)
+    }
+  }
+
+  private func toggleReveal(_ workspaceID: UUID, nodeID: CanvasNodeID) {
+    guard worldScene.expandedLayouts[workspaceID]?.memberIDs.contains(nodeID) == true else {
+      return
+    }
+    dismissPreview()
+    navigationCursor = nodeID
+    onMemberRevealToggleRequested?(workspaceID, nodeID)
+  }
+
+  private func traverse(_ workspaceID: UUID, backwards: Bool) {
+    guard presentation.expandedWorkspaceID == workspaceID,
+      let order = worldScene.expandedLayouts[workspaceID]?.memberIDs,
+      !order.isEmpty,
+      let view = hubViews[workspaceID],
+      view.mode.isExpanded
+    else { return }
+    let target: CanvasNodeID
+    let seed = navigationCursor ?? currentFocusedNodeID
+    if let seed, let index = order.firstIndex(of: seed) {
+      let delta = backwards ? -1 : 1
+      target = order[(index + delta + order.count) % order.count]
+    } else {
+      target = backwards ? order[order.count - 1] : order[0]
+    }
+    navigate(workspaceID, to: target)
+  }
+
+  private func focusExit() {
+    dismissPreview()
+    navigationCursor = nil
+    onWorkspaceFocusExitRequested?()
+  }
+
+  private func beginHubDrag(_ workspaceID: UUID) {
+    guard hubDrag == nil,
+      let workspace = uniqueWorkspace(workspaceID),
+      let anchor = workspace.anchor,
+      anchor.x.isFinite,
+      anchor.y.isFinite
+    else { return }
+    dismissPreview()
+    hubDrag = HubDrag(
+      workspaceID: workspaceID,
+      sourceAnchor: anchor,
+      latestAnchor: anchor
+    )
+  }
+
+  private func updateHubDrag(_ workspaceID: UUID, delta: CGPoint) {
+    guard var drag = hubDrag, drag.workspaceID == workspaceID else { return }
+    let zoom = max(currentViewport.zoom, Double.leastNonzeroMagnitude)
+    let anchor = CanvasPoint(
+      x: drag.sourceAnchor.x + Double(delta.x) / zoom,
+      y: drag.sourceAnchor.y + Double(delta.y) / zoom
+    )
+    guard anchor.x.isFinite, anchor.y.isFinite else { return }
+    drag.latestAnchor = anchor
+    hubDrag = drag
+    setLocalAnchor(anchor, workspaceID: workspaceID)
+  }
+
+  private func finishHubDrag(_ workspaceID: UUID) {
+    guard let drag = hubDrag, drag.workspaceID == workspaceID else { return }
+    hubDrag = nil
+    guard drag.latestAnchor.x.isFinite,
+      drag.latestAnchor.y.isFinite,
+      drag.latestAnchor != drag.sourceAnchor
+    else { return }
+    onWorkspaceAnchorCommitted?(workspaceID, drag.latestAnchor)
+  }
+
+  private func cancelHubDrag(_ workspaceID: UUID) {
+    guard let drag = hubDrag, drag.workspaceID == workspaceID else { return }
+    hubDrag = nil
+    setLocalAnchor(drag.sourceAnchor, workspaceID: workspaceID)
+  }
+
+  private func setLocalAnchor(_ anchor: CanvasPoint, workspaceID: UUID) {
+    guard let index = workspaceValues.firstIndex(where: { $0.id == workspaceID }) else { return }
+    workspaceValues[index].anchor = anchor
+    resolveCurrentGeometry()
+    projectCurrentFrame()
+  }
+
+  private func uniqueWorkspace(_ id: UUID) -> CanvasWorkspace? {
+    let matches = workspaceValues.filter { $0.id == id }
+    guard matches.count == 1 else { return nil }
+    return matches[0]
+  }
+
+  private func hover(_ workspaceID: UUID, nodeID: CanvasNodeID?) {
+    guard let nodeID else {
+      dismissPreview()
+      return
+    }
+    schedulePreview(workspaceID: workspaceID, nodeID: nodeID)
+  }
+
+  private func schedulePreview(workspaceID: UUID, nodeID: CanvasNodeID) {
+    dismissPreview()
+    let identity = ConnectionID(workspaceID: workspaceID, nodeID: nodeID)
+    previewIdentity = identity
+    let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.previewIdentity == identity else { return }
+        self.showPreview(identity)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    previewTimer = timer
+  }
+
+  private func showPreview(_ identity: ConnectionID) {
+    guard let node = nodes.first(where: { $0.id == identity.nodeID }) else {
+      dismissPreview()
+      return
+    }
+    let raw = previewTextProvider?(node.id)
+      ?? [node.title, node.kind.rawValue.capitalized, node.content].joined(separator: "\n")
+    let lines = raw.split(whereSeparator: { $0.isNewline })
+      .map(String.init)
+      .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+      .prefix(3)
+    let boundedBytes = Array(lines.joined(separator: "\n").utf8.prefix(2_048))
+    let text = String(decoding: boundedBytes, as: UTF8.self)
+    guard !text.isEmpty else {
+      dismissPreview()
+      return
+    }
+    previewView.update(text: text, theme: theme)
+    let anchor = previewAnchorFrame(identity) ?? .zero
+    let size = CGSize(width: 240, height: min(84, max(44, CGFloat(lines.count) * 18 + 16)))
+    var frame = CGRect(
+      x: anchor.midX - size.width / 2,
+      y: anchor.maxY + theme.spacingS,
+      width: size.width,
+      height: size.height
+    )
+    frame.origin.x = min(max(theme.spacingM, frame.minX), max(theme.spacingM, CGFloat(currentViewSize.width) - theme.spacingM - frame.width))
+    if frame.maxY > CGFloat(currentViewSize.height) - theme.spacingM {
+      frame.origin.y = max(theme.spacingM, anchor.minY - theme.spacingS - frame.height)
+    }
+    previewView.frame = frame
+    previewView.isHidden = false
+    hubOverlay.addSubview(previewView)
+    isPreviewVisible = true
+  }
+
+  private func previewAnchorFrame(_ id: ConnectionID) -> CGRect? {
+    if let signpost = signpostViews[id], !signpost.isHidden { return signpost.frame }
+    return hubViews[id.workspaceID]?.memberControlFrame(in: hubOverlay, nodeID: id.nodeID)
+  }
+
+  private func dismissPreview() {
+    previewTimer?.invalidate()
+    previewTimer = nil
+    previewIdentity = nil
+    previewView.isHidden = true
+    isPreviewVisible = false
+  }
+
+  private func resetTransientPresentation() {
+    if let id = hubDrag?.workspaceID { cancelHubDrag(id) }
+    navigationCursor = nil
+    dismissPreview()
+  }
+
+  private func rectsNearlyEqual(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+    abs(lhs.minX - rhs.minX) < 0.01
+      && abs(lhs.minY - rhs.minY) < 0.01
+      && abs(lhs.width - rhs.width) < 0.01
+      && abs(lhs.height - rhs.height) < 0.01
   }
 
   private func makeHubView(id: UUID) -> WorkspaceHubView {
     let view = WorkspaceHubView(frame: .zero)
+    view.onSelect = { [weak self] id in self?.selectWorkspace(id) }
+    view.onOverviewSelect = { [weak self] id in self?.selectOverviewWorkspace(id) }
+    view.onFold = { [weak self] id in self?.requestFold(id) }
+    view.onNavigate = { [weak self] id, nodeID in self?.navigate(id, to: nodeID) }
+    view.onRevealToggle = { [weak self] id, nodeID in self?.toggleReveal(id, nodeID: nodeID) }
+    view.onHoverMember = { [weak self] id, nodeID in self?.hover(id, nodeID: nodeID) }
+    view.onTraverse = { [weak self] id, backwards in self?.traverse(id, backwards: backwards) }
+    view.onFocusExit = { [weak self] in self?.focusExit() }
+    view.onDragBegan = { [weak self] id in self?.beginHubDrag(id) }
+    view.onDragChanged = { [weak self] id, delta in self?.updateHubDrag(id, delta: delta) }
+    view.onDragEnded = { [weak self] id in self?.finishHubDrag(id) }
+    view.onDragCancelled = { [weak self] id in self?.cancelHubDrag(id) }
     hubViews[id] = view
     hubOverlay.addSubview(view)
     return view
   }
 
   private func clearHubViews() {
-    for view in hubViews.values { view.isHidden = true }
+    for view in hubViews.values { view.clear() }
+    for view in signpostViews.values { view.isHidden = true }
+    visibleSignpostCount = 0
+    dismissPreview()
+  }
+
+  private func clearProjectedPresentation() {
+    visibility = Visibility()
+    harnessLayer.isHidden = true
+    footprintLayer.isHidden = true
+    harnessLayer.clearCommands()
+    footprintLayer.clearCommands()
+    hubOverlay.isHidden = true
+    clearHubViews()
+    metrics.visibleHubCount = 0
+    metrics.visibleWireCount = 0
+    metrics.visiblePortCount = 0
   }
 
   private func restyleHubs() {
@@ -713,7 +1798,14 @@ public final class WorkspaceHubOverlayView: NSView {
 
   public override var isFlipped: Bool { true }
 
-  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden else { return nil }
+    for subview in subviews.reversed() where !subview.isHidden && subview.alphaValue > 0 {
+      guard subview.frame.contains(point) else { continue }
+      if let hit = subview.hitTest(point) { return hit }
+    }
+    return nil
+  }
 }
 
 private struct GeometryFingerprint: Equatable {
@@ -774,6 +1866,10 @@ private extension CanvasTransform {
 }
 
 private extension CGRect {
+  init(_ rect: CanvasRect) {
+    self.init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+  }
+
   func alignedToBackingScale(_ scale: CGFloat) -> CGRect {
     let scale = max(1, scale)
     return CGRect(
@@ -781,6 +1877,17 @@ private extension CGRect {
       y: (origin.y * scale).rounded() / scale,
       width: max(1 / scale, (width * scale).rounded() / scale),
       height: max(1 / scale, (height * scale).rounded() / scale)
+    )
+  }
+}
+
+private extension CanvasRect {
+  init(_ rect: CGRect) {
+    self.init(
+      x: Double(rect.minX),
+      y: Double(rect.minY),
+      width: Double(rect.width),
+      height: Double(rect.height)
     )
   }
 }

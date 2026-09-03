@@ -133,6 +133,30 @@ struct JumpPaletteFeatureTests {
     #expect(store.state.isJumpPalettePresented == false)
     await store.finish()
   }
+
+  @Test
+  func workspacePickUsesCanonicalHarnessFocus() async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceHarnessModeChanged(true))
+    let roomID = try #require(store.state.roomID)
+    let workspaceID = try #require(store.state.canvas.workspaceDomains.first?.id)
+    let expected = try #require(
+      WorkspaceHarnessGeometry.resolve(
+        workspaces: store.state.canvas.workspaceDomains,
+        nodes: Array(store.state.canvas.nodes)
+      ).workspaceBounds[workspaceID]
+    )
+
+    await store.send(.jumpPalette(.opened))
+    await store.send(.jumpPalette(.pick(.workspace(workspaceID))))
+    await store.receive(\.workspaceSelected)
+    #expect(store.state.roomID == roomID)
+    #expect(store.state.activeWorkspaceID == workspaceID)
+    #expect(store.state.expandedWorkspaceID == workspaceID)
+    #expect(store.state.workspaceCameraRequest?.target == .fitWorkspace(expected))
+    #expect(!store.state.isJumpPalettePresented)
+    await store.finish()
+  }
 }
 
 @MainActor

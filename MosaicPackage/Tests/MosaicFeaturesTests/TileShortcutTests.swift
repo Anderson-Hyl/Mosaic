@@ -286,6 +286,43 @@ struct TileShortcutTests {
   }
 
   @Test
+  func workspaceChordsRequireExactCommandShiftAndRemainDisjoint() {
+    _ = NSApplication.shared
+    for digit in CanvasWorkspace.shortcutDigits {
+      #expect(
+        MosaicRootViewController.workspaceShortcutDigit(
+          from: keyEvent(characters: String(digit), modifiers: [.command, .shift])
+        ) == digit
+      )
+    }
+    #expect(
+      MosaicRootViewController.workspaceShortcutDigit(
+        from: keyEvent(characters: "0", modifiers: .command)
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [.command, .shift])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.workspaceShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [.command, .shift, .option])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.isWorkspaceFoldShortcut(
+        keyEvent(characters: "h", modifiers: [.command, .shift])
+      )
+    )
+    #expect(
+      !MosaicRootViewController.isWorkspaceFoldShortcut(
+        keyEvent(characters: "h", modifiers: .command)
+      )
+    )
+  }
+
+  @Test
   func canvasChromeChordsParseZoomAndMaximize() {
     _ = NSApplication.shared
     #expect(

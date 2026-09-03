@@ -198,6 +198,60 @@ struct OverviewTests {
     #expect(reloaded.viewport == origin, "picking from maximize must not persist the overview camera")
     await store.finish()
   }
+
+  @Test
+  func harnessOverviewPreservesPresentationAndWorkspacePickUsesCanonicalFocus() async throws {
+    let store = try await readyStore()
+    let viewSize = CanvasSize(width: 520, height: 360)
+    await store.send(.canvas(.viewSizeChanged(viewSize)))
+    await store.send(.workspaceHarnessModeChanged(true))
+    let roomID = try #require(store.state.roomID)
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let memberID = try #require(store.state.canvas.nodes.first?.id)
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    await store.send(
+      .workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: memberID)
+    )
+    let expanded = store.state.expandedWorkspaceID
+    let revealed = store.state.revealedWorkspaceMemberIDs
+    let origin = store.state.canvas.viewport
+    let geometry = WorkspaceHarnessGeometry.resolve(
+      workspaces: store.state.canvas.workspaceDomains,
+      nodes: Array(store.state.canvas.nodes)
+    )
+    let overviewBounds = WorkspaceHubProjection.overviewLayout(
+      workspaces: store.state.canvas.workspaceDomains,
+      nodes: Array(store.state.canvas.nodes),
+      expandedLayouts: geometry.expandedLayouts
+    ).bounds
+    let focusBounds = try #require(geometry.workspaceBounds[workspaceID])
+
+    await store.send(.overview(.enter(viewport: origin)))
+    #expect(store.state.expandedWorkspaceID == expanded)
+    #expect(store.state.revealedWorkspaceMemberIDs == revealed)
+    #expect(
+      store.state.canvas.viewport
+        == CanvasFeature.overviewViewport(
+          fitting: overviewBounds,
+          in: viewSize,
+          fallback: origin.zoom
+        )
+    )
+    let overviewViewport = store.state.canvas.viewport
+
+    await store.send(.overview(.pickWorkspace(workspaceID)))
+    #expect(store.state.overview == nil)
+    #expect(!store.state.canvas.isOverviewing)
+    #expect(store.state.canvas.viewport == overviewViewport, "workspace pick does not restore first")
+    #expect(store.state.activeWorkspaceID == workspaceID)
+    #expect(store.state.expandedWorkspaceID == workspaceID)
+    #expect(store.state.revealedWorkspaceMemberIDs == revealed)
+    #expect(store.state.workspaceCameraRequest?.target == .fitWorkspace(focusBounds))
+    await store.finish()
+  }
 }
 
 @MainActor

@@ -147,7 +147,7 @@ public final class JumpPaletteViewController: NSViewController {
     panel.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(panel)
 
-    searchField.placeholder = "Jump to a tile, room, or action…"
+    searchField.placeholder = "Jump to a tile, workspace, room, or action…"
     searchField.leadingSystemImage = "magnifyingglass"
     searchField.translatesAutoresizingMaskIntoConstraints = false
     searchField.setAccessibilityIdentifier(Self.searchAccessibilityIdentifier)
@@ -336,6 +336,8 @@ public final class JumpPaletteViewController: NSViewController {
     switch item.destination {
     case let .tile(id):
       onPick(.tile(id, fullscreen: fullscreen))
+    case let .workspace(id):
+      onPick(.workspace(id))
     case let .elsewhere(roomID, tileID):
       onPick(.elsewhere(roomID: roomID, tileID: tileID, fullscreen: fullscreen))
     case let .room(id):
@@ -472,8 +474,8 @@ private final class JumpPaletteRowView: NSView {
   }
 
   private func refreshShortcut() {
-    if let digit = item.shortcutDigit {
-      shortcut.stringValue = "⌘\(digit)"
+    if let chord = item.shortcut {
+      shortcut.stringValue = chord.label
       shortcut.isHidden = false
     } else {
       shortcut.stringValue = ""

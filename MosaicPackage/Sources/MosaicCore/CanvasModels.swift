@@ -250,6 +250,8 @@ public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
   public var accent: WorkspaceAccent
   /// Workspace-local camera shortcut (0–9), independent from tile shortcuts.
   public var shortcutDigit: Int?
+  /// Durable workspace preference: fold member tiles into hub presentation.
+  public var isFolded: Bool
 
   public init(
     id: UUID,
@@ -258,7 +260,8 @@ public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
     directory: String? = nil,
     anchor: CanvasPoint? = nil,
     accent: WorkspaceAccent = .standard,
-    shortcut: Int? = nil
+    shortcut: Int? = nil,
+    isFolded: Bool = false
   ) {
     self.id = id
     self.name = name
@@ -267,6 +270,7 @@ public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
     self.anchor = anchor
     self.accent = accent
     self.shortcutDigit = shortcut
+    self.isFolded = isFolded
   }
 
   /// Data-oriented spelling for the workspace directory.
@@ -322,7 +326,8 @@ public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
     layout: WorkspaceLayout = .freeform,
     accent: WorkspaceAccent = .standard,
     wallpaper: WorkspaceWallpaper = .none,
-    shortcutDigit: Int? = nil
+    shortcutDigit: Int? = nil,
+    isFolded: Bool = false
   ) {
     self.workspace = CanvasWorkspace(
       id: id,
@@ -331,7 +336,8 @@ public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
       directory: directoryPath,
       anchor: anchor,
       accent: accent,
-      shortcut: shortcutDigit
+      shortcut: shortcutDigit,
+      isFolded: isFolded
     )
     self.frame = frame
     self.layout = layout
@@ -362,6 +368,10 @@ public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
   public var shortcutDigit: Int? {
     get { workspace.shortcutDigit }
     set { workspace.shortcutDigit = newValue }
+  }
+  public var isFolded: Bool {
+    get { workspace.isFolded }
+    set { workspace.isFolded = newValue }
   }
 }
 

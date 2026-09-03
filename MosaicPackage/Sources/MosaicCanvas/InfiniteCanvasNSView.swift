@@ -15,20 +15,31 @@ public final class InfiniteCanvasNSView: NSView {
     didSet { configureFactory() }
   }
 
-  /// Presentation-only rollout switch. Legacy workspace plates remain the
-  /// default; DEBUG launch arguments can opt into the read-only hub harness,
-  /// while tests may set the mode directly after construction.
   public var workspaceRendererMode: WorkspaceRendererMode = InfiniteCanvasNSView.defaultWorkspaceRendererMode {
     didSet {
       guard workspaceRendererMode != oldValue else { return }
       updateWorkspaceRendererMode()
+      onWorkspaceRendererModeChanged?(workspaceRendererMode)
     }
   }
+
+  public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)?
 
   private let workspaceHarness = WorkspaceHarnessController()
 
   public var workspaceHarnessController: WorkspaceHarnessController {
     workspaceHarness
+  }
+
+  public var workspaceHubPresentation: WorkspaceHubRuntimePresentation = .empty {
+    didSet {
+      guard workspaceHubPresentation != oldValue else { return }
+      workspaceHarness.presentation = workspaceHubPresentation
+      refreshSuppressedWorkspaceMembers()
+      releaseNewlySuppressedNodePresentation()
+      syncWorkspaceHarnessProjection()
+      syncHostViews()
+    }
   }
 
   /// The session store backing terminal tiles, if the factory provides one.
@@ -94,6 +105,7 @@ public final class InfiniteCanvasNSView: NSView {
   private var spatialIndex = SpatialGrid.Index()
 
   private var hostViews: [CanvasNodeID: CanvasNodeHostView] = [:]
+  private var suppressedNodeIDs: Set<CanvasNodeID> = []
   /// Hosts fading out after a model delete — kept until the animation ends so
   /// they are not reaped mid-flight by a later cull pass.
   private var departingHostViews: [CanvasNodeID: CanvasNodeHostView] = [:]
@@ -284,6 +296,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// The tile whose resize handle contains `worldPoint`, topmost first.
   private func hitTestResizeHandle(at worldPoint: CanvasPoint) -> CanvasNode? {
     snapshot.nodes.last { node in
+      guard isNodePresented(node.id) else { return false }
       let handle = CanvasRect(
         x: node.frame.maxX - resizeHandleSize,
         y: node.frame.maxY - resizeHandleSize,
@@ -362,6 +375,33 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.theme = theme
     workspaceHarness.onAttentionChanged = { [weak self] in
       self?.syncWorkspaceHarnessPorts()
+    }
+    workspaceHarness.onWorkspaceSelected = { [weak self] id in
+      self?.callbacks.workspaceHubSelected(id)
+    }
+    workspaceHarness.onWorkspaceAnchorCommitted = { [weak self] id, anchor in
+      self?.callbacks.workspaceHubAnchorCommitted(id, anchor)
+    }
+    workspaceHarness.onWorkspaceFocusExitRequested = { [weak self] in
+      self?.callbacks.workspaceHubFocusExitRequested()
+    }
+    workspaceHarness.onFoldToggleRequested = { [weak self] id in
+      self?.callbacks.workspaceFoldToggleRequested(id)
+    }
+    workspaceHarness.onMemberNavigationRequested = { [weak self] id, nodeID in
+      self?.callbacks.workspaceMemberNavigationRequested(id, nodeID)
+    }
+    workspaceHarness.onMemberRevealToggleRequested = { [weak self] id, nodeID in
+      self?.callbacks.workspaceMemberRevealToggleRequested(id, nodeID)
+    }
+    workspaceHarness.onOverviewWorkspacePickRequested = { [weak self] id in
+      self?.callbacks.overviewWorkspacePickRequested(id)
+    }
+    workspaceHarness.previewTextProvider = { [weak self] id in
+      guard let self, let node = self.snapshot.nodes.first(where: { $0.id == id }) else {
+        return nil
+      }
+      return self.passivePreviewText(for: node)
     }
     workspaceHarness.install(in: self)
     workspaceHarness.isEnabled = workspaceRendererMode == .harness
@@ -582,6 +622,8 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func updateWorkspaceRendererMode() {
     workspaceHarness.isEnabled = workspaceRendererMode == .harness
+    refreshSuppressedWorkspaceMembers()
+    releaseNewlySuppressedNodePresentation()
     workspaceHarness.theme = theme
     if workspaceRendererMode == .harness {
       workspaceHarness.install(in: self)
@@ -591,6 +633,7 @@ public final class InfiniteCanvasNSView: NSView {
     if workspaceRendererMode != .harness {
       clearWorkspacePorts()
     }
+    syncHostViews()
   }
 
   private func syncWorkspaceHarnessProjection() {
@@ -654,6 +697,101 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  private func refreshSuppressedWorkspaceMembers() {
+    guard workspaceRendererMode == .harness else {
+      suppressedNodeIDs = []
+      return
+    }
+    if snapshot.isOverviewing {
+      let workspaceIDs = Set(snapshot.workspaces.map(\.id))
+      suppressedNodeIDs = Set(snapshot.nodes.compactMap { node in
+        guard let workspaceID = node.workspaceID, workspaceIDs.contains(workspaceID) else {
+          return nil
+        }
+        return node.id
+      })
+      return
+    }
+    suppressedNodeIDs = WorkspaceHubProjection.hiddenMemberIDs(
+      workspaces: snapshot.workspaces.map(\.workspace),
+      nodes: snapshot.nodes,
+      revealedIDs: workspaceHubPresentation.revealedMemberIDs
+    )
+  }
+
+  /// Shared presentation gate used by host materialization and every node hit
+  /// walk. Spatial/occupancy data deliberately remains complete.
+  public func isNodePresented(_ id: CanvasNodeID) -> Bool {
+    !suppressedNodeIDs.contains(id)
+  }
+
+  func passivePreviewText(for node: CanvasNode) -> String {
+    func nonEmptyLines(_ text: String) -> [String] {
+      text.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+    }
+    if node.kind.carriesProcess, terminalSessions.hasSession(for: node.id),
+      let screen = try? terminalSessions.readScreen(for: node.id, maxBytes: 2_048)
+    {
+      let recent = nonEmptyLines(screen.text).suffix(3)
+      if !recent.isEmpty { return recent.joined(separator: "\n") }
+    }
+    if node.kind.hasEditableBody {
+      let excerpt = nonEmptyLines(node.content).prefix(3)
+      if !excerpt.isEmpty { return excerpt.joined(separator: "\n") }
+    }
+    let workspaceDirectory = snapshot.workspaces
+      .first { $0.id == node.workspaceID }?
+      .workspace.directoryPath
+    let location: String?
+    switch node.kind {
+    case .code:
+      location = node.content.isEmpty ? nil : node.content
+    case .web:
+      location = WebAddress(content: node.content)?.url.absoluteString
+    case .files:
+      location = FilesTileConfiguration.parse(content: node.content).rootPath ?? workspaceDirectory
+    case .git:
+      location = GitTileConfiguration.parse(content: node.content).rootPath ?? workspaceDirectory
+    case .terminal, .agent:
+      location = workspaceDirectory
+    default:
+      location = nil
+    }
+    let title = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+    var identity = node.kind.rawValue.capitalized
+    if let digit = node.shortcutDigit { identity += " · ⌘\(digit)" }
+    var lines = [title, identity]
+    if let location, !location.isEmpty { lines.append(location) }
+    return lines.joined(separator: "\n")
+  }
+
+  private func releaseNewlySuppressedNodePresentation() {
+    guard workspaceRendererMode == .harness, !snapshot.isOverviewing else { return }
+    let hidden = suppressedNodeIDs
+    guard !hidden.isEmpty else { return }
+    if let focused = snapshot.focusedNodeID, hidden.contains(focused) {
+      endEditing()
+    }
+    if let responder = window?.firstResponder as? NSView,
+      hidden.contains(where: { id in
+        hostViews[id].map { responder.isDescendant(of: $0) } ?? false
+      })
+    {
+      window?.makeFirstResponder(self)
+    }
+    let selection = snapshot.selection.subtracting(hidden)
+    if selection != snapshot.selection {
+      snapshot.selection = selection
+      callbacks.selectionChanged(selection)
+    }
+    if let maximized = snapshot.maximizedNodeID, hidden.contains(maximized) {
+      snapshot.maximizedNodeID = nil
+      callbacks.exitMaximizedRequested()
+    }
+  }
+
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     // Layer colours are resolved snapshots; rebuild them for the new appearance.
@@ -688,6 +826,7 @@ public final class InfiniteCanvasNSView: NSView {
     regionLayer.frame = bounds
     guideLayer.frame = bounds
     workspaceHarness.harnessLayer.frame = bounds
+    workspaceHarness.footprintLayer.frame = bounds
     workspaceHarness.hubOverlay.frame = bounds
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
@@ -905,6 +1044,8 @@ public final class InfiniteCanvasNSView: NSView {
     if nodesChanged {
       rebuildSpatialIndex()
     }
+    refreshSuppressedWorkspaceMembers()
+    releaseNewlySuppressedNodePresentation()
     if regionsChanged {
       // Workspace directory lookup follows explicit node membership; a region
       // frame edit only changes its compatibility projection.
@@ -1145,8 +1286,6 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
-    // No tile wanted the click, so legacy regions get a look. Harness hubs are
-    // pass-through presentation and deliberately expose no hit target.
     if workspaceRendererMode == .legacyRegions,
       let region = hitTestRegionButton(regionCloseButtonRect, at: worldPoint)
     {
@@ -1677,7 +1816,7 @@ public final class InfiniteCanvasNSView: NSView {
 
     // A maximized tile wins over a maximized region: it is the inner level —
     // maximizing a tile from inside a fullscreen workspace covers it.
-    if let node = snapshot.maximizedNode {
+    if let node = snapshot.maximizedNode, isNodePresented(node.id) {
       let content = CGRect(
         x: 0,
         y: maximizeHeaderHeight,
@@ -1691,7 +1830,7 @@ public final class InfiniteCanvasNSView: NSView {
       let projection = regionProjection(for: region)
     else { return nil }
     var tiles: [(node: CanvasNode, frame: CGRect)] = []
-    for node in snapshot.nodes where node.workspaceID == region.id {
+    for node in snapshot.nodes where node.workspaceID == region.id && isNodePresented(node.id) {
       tiles.append((node, projection.viewRect(for: node.frame)))
     }
     return MaximizePresentation(region: region, projection: projection, tiles: tiles)
@@ -2378,11 +2517,15 @@ public final class InfiniteCanvasNSView: NSView {
     if event.keyCode == 53 {  // esc
       if onEscapeChrome?() == true { return }
       // Innermost out: first the editing session, then the presentation. A
-      // second press with nothing focused is what leaves fullscreen.
+      // second press with nothing focused leaves fullscreen or harness focus.
       if snapshot.focusedNodeID != nil {
         endEditing()
       } else if maximizePresentation() != nil {
         callbacks.exitMaximizedRequested()
+      } else if workspaceRendererMode == .harness,
+        workspaceHubPresentation.expandedWorkspaceID != nil
+      {
+        callbacks.workspaceHubFocusExitRequested()
       }
       return
     }
@@ -2428,10 +2571,9 @@ public final class InfiniteCanvasNSView: NSView {
     let resizeCursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
 
     // Regions first, so the tile rects added below win where they overlap —
-    // a later cursor rect takes precedence, and tiles are drawn on top. The
-    // harness has no hub hit/cursor affordance.
+    // a later cursor rect takes precedence, and tiles are drawn on top.
     guard workspaceRendererMode == .legacyRegions else {
-      for node in snapshot.nodes {
+      for node in snapshot.nodes where isNodePresented(node.id) {
         let handle = CanvasRect(
           x: node.frame.maxX - resizeHandleSize,
           y: node.frame.maxY - resizeHandleSize,
@@ -2471,7 +2613,7 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     // Diagonal resize cursor over each tile's bottom-right handle.
-    for node in snapshot.nodes {
+    for node in snapshot.nodes where isNodePresented(node.id) {
       let handle = CanvasRect(
         x: node.frame.maxX - resizeHandleSize,
         y: node.frame.maxY - resizeHandleSize,
@@ -2522,6 +2664,7 @@ public final class InfiniteCanvasNSView: NSView {
     let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
       .expanded(by: 64)
     let visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
+      .filter(isNodePresented)
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })
 
     CATransaction.begin()
@@ -2640,6 +2783,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func updateSelection(_ selection: Set<CanvasNodeID>) {
+    let selection = selection.filter(isNodePresented)
     guard selection != snapshot.selection else { return }
     snapshot.selection = selection
     syncHostViews()
@@ -2680,7 +2824,7 @@ public final class InfiniteCanvasNSView: NSView {
       .expanded(by: 1)
     let candidates = spatialIndex.nodeIDs(intersecting: query, grid: spatialGrid)
     return snapshot.nodes.last {
-      candidates.contains($0.id) && $0.frame.contains(worldPoint)
+      isNodePresented($0.id) && candidates.contains($0.id) && $0.frame.contains(worldPoint)
     }
   }
 
@@ -2711,11 +2855,12 @@ public final class InfiniteCanvasNSView: NSView {
     // already does.
     let visibleIDs: Set<CanvasNodeID>
     if let presentation {
-      visibleIDs = Set(presentation.tiles.map(\.node.id))
+      visibleIDs = Set(presentation.tiles.map(\.node.id)).filter(isNodePresented)
     } else {
       let visible = transform.viewport.visibleWorldRect(viewSize: transform.viewSize)
         .expanded(by: 64)
       visibleIDs = spatialIndex.nodeIDs(intersecting: visible, grid: spatialGrid)
+        .filter(isNodePresented)
     }
 
     let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0) })

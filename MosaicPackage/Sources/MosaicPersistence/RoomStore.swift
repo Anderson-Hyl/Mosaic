@@ -211,6 +211,7 @@ public enum RoomStore {
           workspace.accent = workspaceValue.accent
           workspace.anchor = anchor
           workspace.shortcutDigit = workspaceValue.shortcutDigit
+          workspace.isFolded = workspaceValue.isFolded
           workspace.updatedAt = now
           try Workspace.upsert { workspace }.execute(db)
         } else {
@@ -225,6 +226,7 @@ public enum RoomStore {
               anchorX: anchor?.x,
               anchorY: anchor?.y,
               shortcutDigit: workspaceValue.shortcutDigit,
+              isFolded: workspaceValue.isFolded,
               createdAt: now,
               updatedAt: now
             )
@@ -934,7 +936,8 @@ public enum RoomStore {
             directory: workspace.directoryPath,
             anchor: anchor,
             accent: workspace.accent,
-            shortcut: workspace.shortcutDigit
+            shortcut: workspace.shortcutDigit,
+            isFolded: workspace.isFolded
           ),
           frame: frame,
           layout: workspace.layout,

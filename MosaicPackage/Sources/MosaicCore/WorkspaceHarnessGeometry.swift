@@ -166,6 +166,8 @@ public struct Hub: Equatable, Hashable, Sendable {
 
   public var id: UUID
   public var name: String
+  /// Safe, bounded identity metadata used only by the Overview card.
+  public var subtitle: String?
   public var accent: WorkspaceAccent
   public var anchor: CanvasPoint
   public var memberIDs: [CanvasNodeID]
@@ -176,6 +178,7 @@ public struct Hub: Equatable, Hashable, Sendable {
   public init(
     id: UUID,
     name: String,
+    subtitle: String? = nil,
     accent: WorkspaceAccent = .standard,
     anchor: CanvasPoint,
     memberIDs: [CanvasNodeID] = [],
@@ -183,6 +186,7 @@ public struct Hub: Equatable, Hashable, Sendable {
   ) {
     self.id = id
     self.name = name
+    self.subtitle = subtitle
     self.accent = accent
     self.anchor = anchor
     self.memberIDs = memberIDs
@@ -253,13 +257,86 @@ public struct Wire: Equatable, Hashable, Sendable {
   public var to: CanvasPoint { tilePoint }
 }
 
+/// One expanded-hub port in canonical traversal order. The order of the
+/// enclosing array is the single exported order consumed by wires, controls,
+/// Tab traversal, folded chips, attention lights, and Overview card lights.
+public struct WorkspacePort: Equatable, Hashable, Sendable {
+  public var connectionID: ConnectionID
+  public var nodeID: CanvasNodeID
+  /// The hub-side edge this port occupies.
+  public var edge: PortEdge
+  /// The expanded hub frame point this port sits at.
+  public var point: CanvasPoint
+  /// The member-side edge, kept for hysteresis and wire curvature.
+  public var tileEdge: PortEdge
+  public var orderIndex: Int
+
+  public init(
+    connectionID: ConnectionID,
+    nodeID: CanvasNodeID,
+    edge: PortEdge,
+    point: CanvasPoint,
+    tileEdge: PortEdge,
+    orderIndex: Int
+  ) {
+    self.connectionID = connectionID
+    self.nodeID = nodeID
+    self.edge = edge
+    self.point = point
+    self.tileEdge = tileEdge
+    self.orderIndex = orderIndex
+  }
+}
+
+/// The stable expanded layout of one workspace hub. World units only.
+public struct ExpandedWorkspaceLayout: Equatable, Hashable, Sendable {
+  public static let minimumSize = CanvasSize(width: 240, height: 112)
+  public static let portPitch: Double = 28
+
+  public var workspaceID: UUID
+  /// Expanded hub frame, centered on the durable anchor and grown so every
+  /// explicit member has a distinct port on its assigned edge.
+  public var frame: CanvasRect
+  /// The occupied edge with the most members (tie rules applied at resolve).
+  public var frontEdge: PortEdge
+  /// Canonical port order: front, clockwise, opposite, counter-clockwise.
+  public var ports: [WorkspacePort]
+
+  public init(
+    workspaceID: UUID,
+    frame: CanvasRect,
+    frontEdge: PortEdge,
+    ports: [WorkspacePort]
+  ) {
+    self.workspaceID = workspaceID
+    self.frame = frame
+    self.frontEdge = frontEdge
+    self.ports = ports
+  }
+
+  public var memberIDs: [CanvasNodeID] { ports.map(\.nodeID) }
+
+  public var portByConnectionID: [ConnectionID: WorkspacePort] {
+    Dictionary(uniqueKeysWithValues: ports.map { ($0.connectionID, $0) })
+  }
+}
+
 /// The complete cached world-space harness geometry for one canvas scene.
 public struct Scene: Equatable, Sendable {
   public var hubs: [Hub]
   public var wires: [Wire]
   public var portEdges: [ConnectionID: PortEdge]
-  /// Hub/member unions used by future focus-fit work and by diagnostics.
+  /// Canonical workspace-focus bounds: the stable expanded hub frame unioned
+  /// with every explicit member frame, including folded/hidden members. This
+  /// is the only value allowed into fit math.
   public var workspaceBounds: [UUID: CanvasRect]
+  /// Expanded per-workspace layouts and their wires. Collapsed wires converge
+  /// on the pill connection point; expanded wires start at distinct ports.
+  public var expandedLayouts: [UUID: ExpandedWorkspaceLayout]
+  public var expandedWires: [ConnectionID: Wire]
+  /// The pre-S4 collapsed fallback union (pill frame ∪ member frames). Kept
+  /// for culling and diagnostics only; callers must never use it for fit.
+  public var collapsedFallbackBounds: [UUID: CanvasRect]
   /// Source frames retained so visibility can resolve render tiers without
   /// asking AppKit for the current host views.
   public var nodeFrames: [CanvasNodeID: CanvasRect]
@@ -269,12 +346,18 @@ public struct Scene: Equatable, Sendable {
     wires: [Wire] = [],
     portEdges: [ConnectionID: PortEdge] = [:],
     workspaceBounds: [UUID: CanvasRect] = [:],
+    expandedLayouts: [UUID: ExpandedWorkspaceLayout] = [:],
+    expandedWires: [ConnectionID: Wire] = [:],
+    collapsedFallbackBounds: [UUID: CanvasRect] = [:],
     nodeFrames: [CanvasNodeID: CanvasRect] = [:]
   ) {
     self.hubs = hubs
     self.wires = wires
     self.portEdges = portEdges
     self.workspaceBounds = workspaceBounds
+    self.expandedLayouts = expandedLayouts
+    self.expandedWires = expandedWires
+    self.collapsedFallbackBounds = collapsedFallbackBounds
     self.nodeFrames = nodeFrames
   }
 
@@ -328,32 +411,39 @@ public enum WorkspaceHarnessGeometry {
   public static func resolve(
     workspaces: [CanvasWorkspacePresentation],
     nodes: [CanvasNode],
-    previousPortEdges: [ConnectionID: PortEdge] = [:]
+    previousPortEdges: [ConnectionID: PortEdge] = [:],
+    previousFrontEdges: [UUID: PortEdge] = [:]
   ) -> Scene {
     resolve(
       workspaces: workspaces.map(\.workspace),
       nodes: nodes,
-      previousPortEdges: previousPortEdges
+      previousPortEdges: previousPortEdges,
+      previousFrontEdges: previousFrontEdges
     )
   }
 
   public static func resolve(
     workspaces: [CanvasWorkspace],
     nodes: [CanvasNode],
-    previousPortEdges: [ConnectionID: PortEdge] = [:]
+    previousPortEdges: [ConnectionID: PortEdge] = [:],
+    previousFrontEdges: [UUID: PortEdge] = [:]
   ) -> Scene {
     var hubs: [Hub] = []
     var wires: [Wire] = []
+    var expandedWires: [ConnectionID: Wire] = [:]
     var portEdges: [ConnectionID: PortEdge] = [:]
     var workspaceBounds: [UUID: CanvasRect] = [:]
+    var expandedLayouts: [UUID: ExpandedWorkspaceLayout] = [:]
+    var collapsedFallbackBounds: [UUID: CanvasRect] = [:]
     var nodeFrames: [CanvasNodeID: CanvasRect] = [:]
     hubs.reserveCapacity(workspaces.count)
 
-    for workspace in workspaces {
+    var seenWorkspaceIDs = Set<UUID>()
+    for workspace in workspaces.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
       guard let anchor = workspace.anchor else { continue }
-      guard anchor.x.isFinite, anchor.y.isFinite else { continue }
-      // Membership order follows the scene's draw order, making geometry and
-      // snapshots stable even when UUIDs are random.
+      guard anchor.x.isFinite, anchor.y.isFinite,
+        seenWorkspaceIDs.insert(workspace.id).inserted
+      else { continue }
       var seenMemberIDs = Set<CanvasNodeID>()
       let members = nodes.filter { node in
         guard node.workspaceID == workspace.id,
@@ -366,37 +456,62 @@ public enum WorkspaceHarnessGeometry {
       let hub = Hub(
         id: workspace.id,
         name: workspace.name,
+        subtitle: {
+          let value = workspace.directoryPath ?? workspace.summary
+          return value.isEmpty ? nil : String(value.prefix(120))
+        }(),
         accent: workspace.accent,
         anchor: anchor,
         memberIDs: members.map(\.id)
       )
       hubs.append(hub)
 
-      var union = hub.frame
+      let layout = makeExpandedLayout(
+        workspaceID: workspace.id,
+        anchor: anchor,
+        members: members,
+        previousPortEdges: previousPortEdges,
+        previousFrontEdge: previousFrontEdges[workspace.id]
+      )
+      expandedLayouts[workspace.id] = layout
+      portEdges = portEdges.merging(
+        Dictionary(uniqueKeysWithValues: layout.ports.map { ($0.connectionID, $0.tileEdge) })
+      ) { _, new in new }
+
+      var collapsedUnion = hub.frame
+      var focusUnion = layout.frame
       for node in members {
         nodeFrames[node.id] = node.frame
         let connection = ConnectionID(workspaceID: workspace.id, nodeID: node.id)
-        let edge = chooseEdge(
-          for: node.frame,
-          anchor: anchor,
-          previous: previousPortEdges[connection]
+        guard let port = layout.portByConnectionID[connection] else { continue }
+        let tilePoint = port.tileEdge.midpoint(in: node.frame)
+        let collapsedCurve = makeCurve(from: anchor, to: tilePoint, edge: port.tileEdge)
+        wires.append(
+          Wire(
+            id: connection,
+            workspaceID: workspace.id,
+            nodeID: node.id,
+            edge: port.tileEdge,
+            hubPoint: anchor,
+            tilePoint: tilePoint,
+            curve: collapsedCurve
+          )
         )
-        let tilePoint = edge.midpoint(in: node.frame)
-        let curve = makeCurve(from: anchor, to: tilePoint, edge: edge)
-        let wire = Wire(
+        let expandedCurve = makeExpandedCurve(from: port, to: tilePoint)
+        expandedWires[connection] = Wire(
           id: connection,
           workspaceID: workspace.id,
           nodeID: node.id,
-          edge: edge,
-          hubPoint: anchor,
+          edge: port.tileEdge,
+          hubPoint: port.point,
           tilePoint: tilePoint,
-          curve: curve
+          curve: expandedCurve
         )
-        wires.append(wire)
-        portEdges[connection] = edge
-        union = union.union(node.frame)
+        collapsedUnion = collapsedUnion.union(node.frame)
+        focusUnion = focusUnion.union(node.frame)
       }
-      workspaceBounds[workspace.id] = union
+      collapsedFallbackBounds[workspace.id] = collapsedUnion
+      workspaceBounds[workspace.id] = focusUnion
     }
 
     return Scene(
@@ -404,8 +519,215 @@ public enum WorkspaceHarnessGeometry {
       wires: wires,
       portEdges: portEdges,
       workspaceBounds: workspaceBounds,
+      expandedLayouts: expandedLayouts,
+      expandedWires: expandedWires,
+      collapsedFallbackBounds: collapsedFallbackBounds,
       nodeFrames: nodeFrames
     )
+  }
+
+  /// Computes the expanded hub layout for one workspace: per-member hub edge
+  /// from the dominant center-to-center axis (an exact axis tie chooses the
+  /// horizontal side), front edge by member count with prior-front retention
+  /// on ties, an anchor-centered frame grown to the 28-unit port pitch, and
+  /// the canonical traversal order (front, clockwise, opposite,
+  /// counter-clockwise). All remaining ties break on the node UUID string.
+  static func makeExpandedLayout(
+    workspaceID: UUID,
+    anchor: CanvasPoint,
+    members: [CanvasNode],
+    previousPortEdges: [ConnectionID: PortEdge],
+    previousFrontEdge: PortEdge?
+  ) -> ExpandedWorkspaceLayout {
+    let hubEdges: [ConnectionID: PortEdge] = Dictionary(
+      uniqueKeysWithValues: members.map { node in
+        let connection = ConnectionID(workspaceID: workspaceID, nodeID: node.id)
+        return (connection, dominantHubEdge(for: node.frame, anchor: anchor))
+      }
+    )
+    let tileEdges: [ConnectionID: PortEdge] = Dictionary(
+      uniqueKeysWithValues: members.map { node in
+        let connection = ConnectionID(workspaceID: workspaceID, nodeID: node.id)
+        return (
+          connection,
+          chooseEdge(
+            for: node.frame,
+            anchor: anchor,
+            previous: previousPortEdges[connection]
+          )
+        )
+      }
+    )
+    var counts: [PortEdge: Int] = [:]
+    for edge in hubEdges.values { counts[edge, default: 0] += 1 }
+
+    let front = frontEdge(counts: counts, previous: previousFrontEdge)
+    let frame = expandedFrame(anchor: anchor, counts: counts)
+    let traversal = traversalOrder(from: front)
+
+    var ports: [WorkspacePort] = []
+    ports.reserveCapacity(members.count)
+    var cursors: [PortEdge: Int] = [:]
+    for edge in traversal {
+      guard counts[edge] != nil else { continue }
+      let edgeMembers = members
+        .filter { hubEdges[ConnectionID(workspaceID: workspaceID, nodeID: $0.id)] == edge }
+        .sorted { lhs, rhs in
+          let lhsEdgeCoordinate: Double = edge.isHorizontal ? lhs.frame.midX : lhs.frame.midY
+          let rhsEdgeCoordinate: Double = edge.isHorizontal ? rhs.frame.midX : rhs.frame.midY
+          if lhsEdgeCoordinate != rhsEdgeCoordinate { return lhsEdgeCoordinate < rhsEdgeCoordinate }
+          return lhs.id.rawValue.uuidString < rhs.id.rawValue.uuidString
+        }
+      let count = edgeMembers.count
+      for member in edgeMembers {
+        let index = cursors[edge, default: 0]
+        cursors[edge] = index + 1
+        let connection = ConnectionID(workspaceID: workspaceID, nodeID: member.id)
+        guard let tileEdge = tileEdges[connection] else { continue }
+        let point = portPoint(
+          on: edge,
+          frame: frame,
+          index: index,
+          count: count
+        )
+        ports.append(
+          WorkspacePort(
+            connectionID: connection,
+            nodeID: member.id,
+            edge: edge,
+            point: point,
+            tileEdge: tileEdge,
+            orderIndex: ports.count
+          )
+        )
+      }
+    }
+
+    return ExpandedWorkspaceLayout(
+      workspaceID: workspaceID,
+      frame: frame,
+      frontEdge: front,
+      ports: ports
+    )
+  }
+
+  /// Member's hub-side edge from the dominant center-to-center axis. An exact
+  /// axis tie chooses the horizontal side.
+  static func dominantHubEdge(for frame: CanvasRect, anchor: CanvasPoint) -> PortEdge {
+    let dx = frame.midX - anchor.x
+    let dy = frame.midY - anchor.y
+    if abs(dx) >= abs(dy) {
+      return dx >= 0 ? .right : .left
+    }
+    return dy >= 0 ? .bottom : .top
+  }
+
+  /// The occupied edge with the most members. A tie retains the previous
+  /// front; otherwise fixed priority right, bottom, left, top applies.
+  static func frontEdge(
+    counts: [PortEdge: Int],
+    previous: PortEdge?
+  ) -> PortEdge {
+    guard let maximum = counts.values.max(), maximum > 0 else { return .right }
+    let winners = counts.compactMap { edge, count -> PortEdge? in
+      count == maximum ? edge : nil
+    }
+    if let previous, winners.contains(previous) {
+      return previous
+    }
+    return winners.min { frontPriority($0) < frontPriority($1) } ?? .right
+  }
+
+  private static func frontPriority(_ edge: PortEdge) -> Int {
+    switch edge {
+    case .right: 0
+    case .bottom: 1
+    case .left: 2
+    case .top: 3
+    }
+  }
+
+  /// Front, clockwise adjacent, opposite, counter-clockwise adjacent.
+  static func traversalOrder(from front: PortEdge) -> [PortEdge] {
+    switch front {
+    case .right: [.right, .bottom, .left, .top]
+    case .bottom: [.bottom, .left, .top, .right]
+    case .left: [.left, .top, .right, .bottom]
+    case .top: [.top, .right, .bottom, .left]
+    }
+  }
+
+  /// Anchor-centered expanded frame, grown so every occupied edge can carry
+  /// its members at the 28-world-unit port pitch.
+  static func expandedFrame(
+    anchor: CanvasPoint,
+    counts: [PortEdge: Int]
+  ) -> CanvasRect {
+    let horizontal = max(counts[.top, default: 0], counts[.bottom, default: 0])
+    let vertical = max(counts[.left, default: 0], counts[.right, default: 0])
+    let width = max(
+      ExpandedWorkspaceLayout.minimumSize.width,
+      Double(horizontal) * ExpandedWorkspaceLayout.portPitch
+    )
+    let height = max(
+      ExpandedWorkspaceLayout.minimumSize.height,
+      Double(vertical) * ExpandedWorkspaceLayout.portPitch
+    )
+    return CanvasRect(
+      x: anchor.x - width / 2,
+      y: anchor.y - height / 2,
+      width: width,
+      height: height
+    )
+  }
+
+  /// Distinct port point on the hub edge: ports are pitched at 28 world units
+  /// and centered along the edge.
+  static func portPoint(
+    on edge: PortEdge,
+    frame: CanvasRect,
+    index: Int,
+    count: Int
+  ) -> CanvasPoint {
+    let offset = (Double(index) - (Double(count) - 1) / 2)
+      * ExpandedWorkspaceLayout.portPitch
+    switch edge {
+    case .top:
+      return CanvasPoint(x: frame.midX + offset, y: frame.minY)
+    case .bottom:
+      return CanvasPoint(x: frame.midX + offset, y: frame.maxY)
+    case .left:
+      return CanvasPoint(x: frame.minX, y: frame.midY + offset)
+    case .right:
+      return CanvasPoint(x: frame.maxX, y: frame.midY + offset)
+    }
+  }
+
+  /// Expanded curve: leave the hub through the port's own edge, then approach
+  /// the tile through its chosen edge. Same handle law as the collapsed curve.
+  private static func makeExpandedCurve(
+    from port: WorkspacePort,
+    to end: CanvasPoint
+  ) -> CubicBezier {
+    let dx = end.x - port.point.x
+    let dy = end.y - port.point.y
+    let distance = (dx * dx + dy * dy).squareRoot()
+    let handle = min(180, max(28, distance * 0.35))
+    let direction = distance > 0.001
+      ? CanvasPoint(x: dx / distance, y: dy / distance)
+      : port.edge.outwardVector
+    let outward = port.edge.outwardVector
+    var exit = CanvasPoint(x: direction.x + outward.x, y: direction.y + outward.y)
+    let exitLength = (exit.x * exit.x + exit.y * exit.y).squareRoot()
+    if exitLength > 0.001 {
+      exit = CanvasPoint(x: exit.x / exitLength, y: exit.y / exitLength)
+    } else {
+      exit = outward
+    }
+    let control1 = port.point.offset(by: CanvasPoint(x: exit.x * handle, y: exit.y * handle))
+    let inward = port.tileEdge.inwardVector
+    let control2 = end.offset(by: CanvasPoint(x: -inward.x * handle, y: -inward.y * handle))
+    return CubicBezier(start: port.point, control1: control1, control2: control2, end: end)
   }
 
   public static func visible(

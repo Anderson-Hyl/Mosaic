@@ -89,8 +89,20 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)? {
+    didSet {
+      workspaceView?.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
+    }
+  }
   /// A glance card was clicked in room overview.
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
+  public var onOverviewWorkspacePick: ((UUID) -> Void)?
+  public var onWorkspaceHubSelected: ((UUID) -> Void)?
+  public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint) -> Void)?
+  public var onWorkspaceHubFocusExitRequested: (() -> Void)?
+  public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
+  public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
+  public var onWorkspaceMemberRevealToggleRequested: ((UUID, CanvasNodeID) -> Void)?
   /// A region was clicked — nil for a click on open canvas, which releases
   /// the active workspace. Which workspace is "active" belongs to the app
   /// feature — it drives the sidebar highlight and the terminal default
@@ -408,6 +420,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       }
     )
+    workspace.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
     // `workspaceMembershipChanged` is intentionally left as the canvas-only
     // compatibility callback. AppFeature receives the richer production route
     // above, which also includes any fill-layout projection.
@@ -422,6 +435,27 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.gitBindContainer = { [weak self] id in
       self?.presentGitDirectoryPicker(for: id)
+    }
+    workspace.canvasView.callbacks.workspaceHubSelected = { [weak self] id in
+      self?.onWorkspaceHubSelected?(id)
+    }
+    workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor in
+      self?.onWorkspaceHubAnchorCommitted?(id, anchor)
+    }
+    workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
+      self?.onWorkspaceHubFocusExitRequested?()
+    }
+    workspace.canvasView.callbacks.workspaceFoldToggleRequested = { [weak self] id in
+      self?.onWorkspaceFoldToggleRequested?(id)
+    }
+    workspace.canvasView.callbacks.workspaceMemberNavigationRequested = { [weak self] id, nodeID in
+      self?.onWorkspaceMemberNavigationRequested?(id, nodeID)
+    }
+    workspace.canvasView.callbacks.workspaceMemberRevealToggleRequested = { [weak self] id, nodeID in
+      self?.onWorkspaceMemberRevealToggleRequested?(id, nodeID)
+    }
+    workspace.canvasView.callbacks.overviewWorkspacePickRequested = { [weak self] id in
+      self?.onOverviewWorkspacePick?(id)
     }
     workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
       self?.store.send(.backgroundStyleChanged(style))
@@ -628,6 +662,61 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Live camera, including mid-animation frames. Nil when the canvas is not mounted.
   public var cameraViewport: CanvasViewport? {
     workspaceView?.canvasView.cameraViewport
+  }
+
+  /// The mounted canvas owns the rollout default and DEBUG launch parsing.
+  public var workspaceRendererMode: WorkspaceRendererMode {
+    loadViewIfNeeded()
+    return workspaceView?.canvasView.workspaceRendererMode ?? .legacyRegions
+  }
+
+  public func applyWorkspaceHubPresentation(
+    _ presentation: WorkspaceHubRuntimePresentation
+  ) {
+    workspaceView?.canvasView.workspaceHubPresentation = presentation
+  }
+
+  /// Consumes feature-owned camera intent using live AppKit camera context.
+  /// False means the view has no dimensions yet and the request must remain
+  /// pending. A target already on screen is consumed without a settle/write.
+  @discardableResult
+  public func consumeWorkspaceCameraRequest(_ request: WorkspaceCameraRequest) -> Bool {
+    guard let canvas = workspaceView?.canvasView else { return false }
+    let viewSize = CanvasSize(width: canvas.bounds.width, height: canvas.bounds.height)
+    guard !viewSize.isEmpty else { return false }
+    let start = canvas.cameraViewport
+    let target: CanvasViewport?
+    switch request.target {
+    case let .fitWorkspace(bounds):
+      target = CanvasViewport(
+        center: bounds.center,
+        zoom: CanvasFeature.fitZoom(
+          for: bounds,
+          in: viewSize,
+          fallback: start.zoom
+        )
+      ).clamped()
+    case let .revealMember(frame, insetPoints):
+      target = WorkspaceHubProjection.revealViewport(
+        for: frame,
+        viewport: start,
+        viewSize: viewSize,
+        insetPoints: insetPoints
+      )
+    }
+
+    canvas.workspaceHarnessController.prepareForWorkspaceFocus()
+    guard let target, target != start else {
+      _ = canvas.workspaceHarnessController.claimNavigationFocus()
+      return true
+    }
+    let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ? 0
+      : CanvasFeature.keyboardZoomDuration
+    canvas.moveCamera(to: target, duration: duration) { [weak canvas] in
+      _ = canvas?.workspaceHarnessController.claimNavigationFocus()
+    }
+    return true
   }
 
   /// Animated camera move (keyboard zoom, scripted focus). Settles into the

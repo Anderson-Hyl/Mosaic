@@ -41,6 +41,22 @@ public struct TileFocusMRU: Equatable, Sendable {
     return stack[0]
   }
 
+  /// Swaps the two newest eligible entries in place. Ineligible entries stay
+  /// in the stack at their exact positions, so a presentation-only filter
+  /// (such as folded hidden members) never prunes or reshuffles stored MRU.
+  @discardableResult
+  public mutating func bounce(
+    in roomID: UUID,
+    eligible: Set<CanvasNodeID>
+  ) -> CanvasNodeID? {
+    var stack = stacks[roomID] ?? []
+    let indices = stack.indices.filter { eligible.contains(stack[$0]) }
+    guard indices.count >= 2 else { return nil }
+    stack.swapAt(indices[0], indices[1])
+    stacks[roomID] = stack
+    return stack[indices[0]]
+  }
+
   public mutating func remove(_ id: CanvasNodeID) {
     for key in stacks.keys {
       stacks[key]?.removeAll { $0 == id }

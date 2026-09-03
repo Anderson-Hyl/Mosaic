@@ -18,6 +18,7 @@ public enum JumpPaletteActionID: String, Equatable, Sendable, CaseIterable {
 
 public enum JumpPaletteDestination: Equatable, Sendable {
   case tile(CanvasNodeID)
+  case workspace(UUID)
   case elsewhere(roomID: UUID, tileID: CanvasNodeID)
   case room(UUID)
   case action(JumpPaletteActionID)
@@ -25,12 +26,25 @@ public enum JumpPaletteDestination: Equatable, Sendable {
 
 public enum JumpPaletteSection: Int, Equatable, Sendable, Comparable {
   case loadedTile
+  case workspace
   case waitingElsewhere
   case room
   case action
 
   public static func < (lhs: Self, rhs: Self) -> Bool {
     lhs.rawValue < rhs.rawValue
+  }
+}
+
+public enum JumpPaletteShortcut: Equatable, Sendable {
+  case commandDigit(Int)
+  case commandShiftDigit(Int)
+
+  public var label: String {
+    switch self {
+    case let .commandDigit(digit): "⌘\(digit)"
+    case let .commandShiftDigit(digit): "⌘⇧\(digit)"
+    }
   }
 }
 
@@ -42,6 +56,7 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
   public var systemImage: String
   public var status: TileAttentionStatus?
   public var shortcutDigit: Int?
+  public var shortcut: JumpPaletteShortcut?
   public var destination: JumpPaletteDestination
 
   public init(
@@ -52,6 +67,7 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
     systemImage: String,
     status: TileAttentionStatus? = nil,
     shortcutDigit: Int? = nil,
+    shortcut: JumpPaletteShortcut? = nil,
     destination: JumpPaletteDestination
   ) {
     self.id = id
@@ -61,7 +77,27 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
     self.systemImage = systemImage
     self.status = status
     self.shortcutDigit = shortcutDigit
+    self.shortcut = shortcut ?? shortcutDigit.map(JumpPaletteShortcut.commandDigit)
     self.destination = destination
+  }
+}
+
+public struct JumpPaletteSourceWorkspace: Equatable, Sendable {
+  public var id: UUID
+  public var name: String
+  public var subtitle: String?
+  public var shortcutDigit: Int?
+
+  public init(
+    id: UUID,
+    name: String,
+    subtitle: String? = nil,
+    shortcutDigit: Int? = nil
+  ) {
+    self.id = id
+    self.name = name
+    self.subtitle = subtitle
+    self.shortcutDigit = shortcutDigit
   }
 }
 
@@ -118,14 +154,39 @@ public struct JumpPaletteSourceRoom: Equatable, Sendable {
 public enum JumpPaletteCatalog: Sendable {
   public static func items(
     loadedTiles: [JumpPaletteSourceTile],
+    loadedWorkspaces: [JumpPaletteSourceWorkspace] = [],
     elsewhereWaiting: [JumpPaletteSourceTile] = [],
     rooms: [JumpPaletteSourceRoom] = [],
     includeActions: Bool = true
   ) -> [JumpPaletteItem] {
     loaded(loadedTiles)
+      + workspaces(loadedWorkspaces)
       + elsewhere(elsewhereWaiting)
       + roomItems(rooms)
       + (includeActions ? actions() : [])
+  }
+
+  private static func workspaces(
+    _ workspaces: [JumpPaletteSourceWorkspace]
+  ) -> [JumpPaletteItem] {
+    workspaces
+      .sorted {
+        let comparison = $0.name.localizedStandardCompare($1.name)
+        if comparison != .orderedSame { return comparison == .orderedAscending }
+        return $0.id.uuidString < $1.id.uuidString
+      }
+      .map { workspace in
+        JumpPaletteItem(
+          id: "workspace:\(workspace.id.uuidString)",
+          section: .workspace,
+          title: workspace.name.isEmpty ? "Untitled Workspace" : workspace.name,
+          subtitle: workspace.subtitle,
+          systemImage: "folder",
+          shortcutDigit: workspace.shortcutDigit,
+          shortcut: workspace.shortcutDigit.map(JumpPaletteShortcut.commandShiftDigit),
+          destination: .workspace(workspace.id)
+        )
+      }
   }
 
   public static func filter(_ items: [JumpPaletteItem], query: String) -> [JumpPaletteItem] {

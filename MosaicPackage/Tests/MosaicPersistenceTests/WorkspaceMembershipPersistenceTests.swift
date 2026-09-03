@@ -370,6 +370,9 @@ struct WorkspaceMembershipPersistenceTests {
     migrator.registerMigration("v10 fixture") { db in
       try migrateWorkspaceHubV10(db: db)
     }
+    migrator.registerMigration("v11 fixture") { db in
+      try migrateWorkspaceFoldV11(db: db)
+    }
     try migrator.migrate(database)
 
     try database.read { db in

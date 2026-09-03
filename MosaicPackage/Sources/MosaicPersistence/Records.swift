@@ -141,6 +141,8 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
   public var anchorY: Double?
   /// Workspace-local camera shortcut (0–9), independent from tile shortcuts.
   public var shortcutDigit: Int?
+  /// Durable workspace preference: fold member tiles into hub presentation.
+  public var isFolded: Bool = false
   public var backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue
   public var createdAt: Date
   public var updatedAt: Date
@@ -160,6 +162,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     anchorX: Double? = nil,
     anchorY: Double? = nil,
     shortcutDigit: Int? = nil,
+    isFolded: Bool = false,
     backgroundStyleRaw: String = WorkspaceWallpaper.none.rawValue,
     createdAt: Date,
     updatedAt: Date
@@ -178,6 +181,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     self.anchorX = anchorX
     self.anchorY = anchorY
     self.shortcutDigit = shortcutDigit
+    self.isFolded = isFolded
     self.backgroundStyleRaw = backgroundStyleRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
@@ -220,7 +224,8 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
       directory: directoryPath,
       anchor: anchor,
       accent: accent,
-      shortcut: shortcutDigit
+      shortcut: shortcutDigit,
+      isFolded: isFolded
     )
   }
 

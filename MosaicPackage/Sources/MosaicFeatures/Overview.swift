@@ -9,6 +9,7 @@ extension AppFeature {
     case enter(viewport: CanvasViewport)
     case exitRestore
     case pick(CanvasNodeID)
+    case pickWorkspace(UUID)
     case toggle(viewport: CanvasViewport)
   }
 }
