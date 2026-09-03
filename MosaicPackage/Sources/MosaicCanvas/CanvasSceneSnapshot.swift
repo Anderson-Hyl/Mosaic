@@ -202,7 +202,7 @@ public struct CanvasSceneCallbacks: Sendable {
   /// focus, fold, reveal, and persistence decisions.
   public var workspaceHubSelected: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceHubAnchorCommitted:
-    @MainActor @Sendable (UUID, CanvasPoint) -> Void = { _, _ in }
+    @MainActor @Sendable (UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void = { _, _, _ in }
   public var workspaceHubFocusExitRequested: @MainActor @Sendable () -> Void = {}
   public var workspaceFoldToggleRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceMemberNavigationRequested:
@@ -212,6 +212,13 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceMemberMenuRequested:
     @MainActor @Sendable (UUID, CanvasNodeID, NSEvent) -> Void = { _, _, _ in }
   public var overviewWorkspacePickRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var wireCreateTileRequested:
+    @MainActor @Sendable (
+      _ kind: CanvasNodeKind,
+      _ agent: AgentTool?,
+      _ point: CanvasPoint,
+      _ workspaceID: UUID
+    ) -> Void = { _, _, _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

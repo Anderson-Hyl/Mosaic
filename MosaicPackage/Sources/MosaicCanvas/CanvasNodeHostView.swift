@@ -10,8 +10,6 @@ final class CanvasNodeHostView: NSView {
   private let scaleView = FlippedView(frame: .zero)
   private let glanceView = GlanceNodeView(frame: .zero)
   private let haloChrome = CALayer()
-  /// One reusable, presentation-only workspace port. It is updated outside
-  /// `update(node:tier:)` and never participates in hit testing.
   private let workspacePortLayer = CAShapeLayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
@@ -225,8 +223,6 @@ final class CanvasNodeHostView: NSView {
     isSettingCameraFrame = false
   }
 
-  /// Projects the one shared workspace relation port owned by this tile. The
-  /// port is decoration only: no target/action or gesture is attached.
   func updateWorkspacePort(
     _ edge: PortEdge?,
     accent: WorkspaceAccent = .standard,
@@ -236,6 +232,15 @@ final class CanvasNodeHostView: NSView {
     workspacePortAccent = accent
     workspacePortWaiting = waiting
     applyWorkspacePort()
+  }
+
+  var workspacePortEdgeForHitTest: PortEdge? { workspacePortEdge }
+
+  func workspacePortCenterInCanvas(_ canvas: NSView) -> CGPoint? {
+    guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else { return nil }
+    let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+    let local = edge.midpoint(in: rect)
+    return canvas.convert(CGPoint(x: local.x, y: local.y), from: self)
   }
 
   /// Content follows the host's size the moment it changes, not at the next

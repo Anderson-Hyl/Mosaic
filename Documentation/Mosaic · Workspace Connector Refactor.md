@@ -3,7 +3,7 @@
 | 字段 | 值 |
 | --- | --- |
 | 日期 | 2026-09-02 · 更新 2026-09-03 |
-| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；S1+S2 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；S3 只读 harness renderer 已提交（b8c38c1）；S4 hub navigation / fold / overview 已提交（2c056a3，含 schema v11 `isFolded`）；下一阶段 S5a |
+| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；S1+S2 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；S3 只读 harness renderer 已提交（b8c38c1）；S4 hub navigation / fold / overview 已提交（2c056a3，含 schema v11 `isFolded`）；S5a 菜单式 connect / disconnect 已提交（280af10）；S5b 指针拉线首轮实现已落地但独立评审 FAIL，交接见 `Documentation/Mosaic · Handoff · Workspace S5b.md`；S6 尚未开始 |
 | 主要输入 | Design/Redesign/Workspace Redesign.html；Design/Redesign/Workspace Hub 形态.html（2026-09-03 形态与交互讨论稿）；代码核对；本机 Mosaic / Mosaic Debug 库的只读统计 |
 | 术语 | Workspace 是持久概念，名字不变；画布节点叫 hub，线叫 wire，端点叫 port，整束在代码内部叫 harness |
 | 文件名 | 保留 Workspace Connector Refactor.md 不改，.agent/current/plan.md 按此路径引用本文 |
@@ -1212,6 +1212,8 @@ Apple Developer Documentation（通过 Xcode Documentation Search 核对）：
 
 - S3 只读 harness renderer 已提交：`b8c38c1`。
 - S4 hub navigation / fold / overview 已提交：`2c056a3`。`isFolded` 与 schema v11（`migrateWorkspaceFoldV11`）属于 S4，不以 HTML mock 的 “v10 isFolded” 为准。
-- 下一阶段为 S5a（菜单式 connect / disconnect / replug 与端口成员菜单）。
+- S5a 菜单式 connect / disconnect / replug 已提交：`280af10`。
+- S5b 指针拉线：首轮实现经 grok-46-45-review，Stage 3 独立评审 **FAIL**（origin→blank 误提交、hub-card 静止无法 arm、tile-port hit 未穿透 host、空口视觉、Esc 连带收起等）。完整 findings 与 REPAIR_BRIEF 见 `Documentation/Mosaic · Handoff · Workspace S5b.md`。S6 仍未开始；S5b blank-drop 暂用已有 `createTile(..., snapToWorkspaceLayout: false)`。
+- 下一阶段：按 S5b handoff 的 REPAIR_BRIEF 修指针语义与测试，再重新评审；然后 S6。
 
 2026-09-02 · 决策门确认：10 项全部按推荐值确认，状态改为 Decided。下一步是重新生成 .agent 计划，再进入 S1+S2。

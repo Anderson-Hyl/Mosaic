@@ -315,6 +315,42 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
 
 @MainActor
 @Test
+func createTileWithoutLayoutSnapHonorsPointInsideLaidOutRegion() async throws {
+  let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
+  let region = CanvasWorkspacePresentation(
+    id: UUID(),
+    name: "API",
+    frame: regionFrame,
+    layout: .halves
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(workspaces: [region])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+
+  let point = CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY)
+  await store.send(
+    .createTile(
+      kind: .note,
+      at: point,
+      workspaceID: region.id,
+      snapToWorkspaceLayout: false
+    )
+  )
+
+  let created = try #require(store.state.nodes.last)
+  #expect(created.workspaceID == region.id)
+  #expect(created.frame.center.x == point.x)
+  #expect(created.frame.center.y == point.y)
+  #expect(created.frame != WorkspaceLayout.halves.slots(in: regionFrame).first)
+}
+
+@MainActor
+@Test
 func deleteSelectionRemovesSelectedNodes() async {
   let keep = CanvasNode(
     id: CanvasNodeID(rawValue: UUID()),

@@ -164,6 +164,8 @@ public final class InfiniteCanvasNSView: NSView {
 
   /// Region under the tiles being dragged, highlighted as a drop target.
   private var dropTargetRegionID: UUID?
+  private var wireDragActive = false
+  private static let wireAgentPrefix = "mosaic.agent."
 
   private var resizeNodeID: CanvasNodeID?
   private var resizeStartFrame: CanvasRect?
@@ -379,8 +381,8 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.onWorkspaceSelected = { [weak self] id in
       self?.callbacks.workspaceHubSelected(id)
     }
-    workspaceHarness.onWorkspaceAnchorCommitted = { [weak self] id, anchor in
-      self?.callbacks.workspaceHubAnchorCommitted(id, anchor)
+    workspaceHarness.onWorkspaceAnchorCommitted = { [weak self] id, anchor, memberFrames in
+      self?.callbacks.workspaceHubAnchorCommitted(id, anchor, memberFrames)
     }
     workspaceHarness.onWorkspaceFocusExitRequested = { [weak self] in
       self?.callbacks.workspaceHubFocusExitRequested()
@@ -399,6 +401,28 @@ public final class InfiniteCanvasNSView: NSView {
     }
     workspaceHarness.onOverviewWorkspacePickRequested = { [weak self] id in
       self?.callbacks.overviewWorkspacePickRequested(id)
+    }
+    workspaceHarness.onWorkspaceMembershipAssigned = { [weak self] ids, workspaceID, frames in
+      guard let self else { return }
+      self.callbacks.workspaceDropCommitted(
+        ids, workspaceID, frames, self.snapshot.workspaces
+      )
+      self.callbacks.workspaceMembershipChanged(ids, workspaceID, frames)
+    }
+    workspaceHarness.onWireCreateAtBlank = { [weak self] workspaceID, point, event in
+      self?.presentWireCreateMenu(workspaceID: workspaceID, at: point, event: event)
+    }
+    workspaceHarness.onTransientMemberFramesChanged = { [weak self] updates in
+      guard let self else { return }
+      let byID = Dictionary(uniqueKeysWithValues: updates.map { ($0.id, $0.frame) })
+      self.snapshot.nodes = self.snapshot.nodes.map { node in
+        guard let frame = byID[node.id] else { return node }
+        var updated = node
+        updated.frame = frame
+        return updated
+      }
+      self.rebuildSpatialIndex()
+      self.syncHostViews()
     }
     workspaceHarness.previewTextProvider = { [weak self] id in
       guard let self, let node = self.snapshot.nodes.first(where: { $0.id == id }) else {
@@ -698,6 +722,90 @@ public final class InfiniteCanvasNSView: NSView {
     for host in Array(hostViews.values) + Array(departingHostViews.values) {
       host.updateWorkspacePort(nil)
     }
+  }
+
+  private func hitTestWorkspaceTilePort(at viewPoint: CGPoint) -> (nodeID: CanvasNodeID, edge: PortEdge)? {
+    var best: (CanvasNodeID, PortEdge, CGFloat)?
+    for (id, host) in hostViews {
+      guard let edge = host.workspacePortEdgeForHitTest,
+        let center = host.workspacePortCenterInCanvas(self)
+      else { continue }
+      let distance = hypot(viewPoint.x - center.x, viewPoint.y - center.y)
+      guard distance <= 12 else { continue }
+      if best == nil || distance < best!.2 {
+        best = (id, edge, distance)
+      }
+    }
+    guard let best else { return nil }
+    return (best.0, best.1)
+  }
+
+  private func presentWireCreateMenu(
+    workspaceID: UUID,
+    at point: CanvasPoint,
+    event: NSEvent?
+  ) {
+    let entries: [MosaicContextMenuEntry] = [
+      .item(MosaicContextMenuItem(
+        id: CanvasNodeKind.terminal.rawValue,
+        title: "Shell",
+        systemImage: "terminal"
+      )),
+      .item(MosaicContextMenuItem(
+        id: "wire.agent",
+        title: "Agent",
+        systemImage: "cpu",
+        submenu: AgentTool.allCases.map {
+          .item(MosaicContextMenuItem(
+            id: "\(Self.wireAgentPrefix)\($0.rawValue)",
+            title: $0.title,
+            systemImage: $0.systemImage
+          ))
+        }
+      )),
+      .item(MosaicContextMenuItem(
+        id: CanvasNodeKind.files.rawValue,
+        title: "Files",
+        systemImage: "folder"
+      )),
+      .item(MosaicContextMenuItem(
+        id: CanvasNodeKind.git.rawValue,
+        title: "Git",
+        systemImage: "point.topleft.down.to.point.bottomright.curvepath"
+      )),
+    ]
+    let anchorEvent = event ?? NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: convert(transform.viewPoint(for: point), to: nil),
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window?.windowNumber ?? 0,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    )
+    guard let anchorEvent else { return }
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      highlightsFirstItem: true,
+      theme: theme,
+      relativeTo: self,
+      event: anchorEvent,
+      onSelect: { [weak self] id in
+        guard let self else { return }
+        if id.hasPrefix(Self.wireAgentPrefix),
+          let tool = AgentTool(rawValue: String(id.dropFirst(Self.wireAgentPrefix.count)))
+        {
+          self.callbacks.wireCreateTileRequested(.agent, tool, point, workspaceID)
+          return
+        }
+        guard let kind = CanvasNodeKind(rawValue: id) else { return }
+        self.callbacks.wireCreateTileRequested(kind, nil, point, workspaceID)
+      },
+      onDismiss: nil
+    )
   }
 
   private func refreshSuppressedWorkspaceMembers() {
@@ -1276,6 +1384,51 @@ public final class InfiniteCanvasNSView: NSView {
     if spaceKeyDown {
       beginPan(at: viewPoint)
       return
+    }
+
+    if workspaceRendererMode == .harness,
+      maximizePresentation() == nil,
+      !snapshot.isOverviewing
+    {
+      if let segment = workspaceHarness.wireSegmentHitTest(
+        atViewPoint: viewPoint,
+        transform: transform
+      ),
+        let node = snapshot.nodes.first(where: { $0.id == segment.nodeID })
+      {
+        if event.clickCount >= 2 {
+          if let frame = workspaceHarness.nextFrontColumnFrame(
+            for: segment.workspaceID,
+            nodeID: node.id,
+            size: node.frame.size
+          ) {
+            snapshot.nodes = snapshot.nodes.map { candidate in
+              guard candidate.id == node.id else { return candidate }
+              var updated = candidate
+              updated.frame = frame
+              return updated
+            }
+            rebuildSpatialIndex()
+            syncHostViews()
+            callbacks.nodesMoved([CanvasNodeFrameUpdate(id: node.id, frame: frame)])
+          }
+          return
+        }
+        armTileGesture(node, at: worldPoint, viewPoint: viewPoint, event: event, limitedTo: [node.id])
+        return
+      }
+      if let port = hitTestWorkspaceTilePort(at: viewPoint),
+        let workspaceID = snapshot.nodes.first(where: { $0.id == port.nodeID })?.workspaceID
+      {
+        workspaceHarness.beginTilePortWire(
+          nodeID: port.nodeID,
+          workspaceID: workspaceID,
+          atWorld: worldPoint
+        )
+        wireDragActive = true
+        mouseDownViewPoint = viewPoint
+        return
+      }
     }
 
     // Resize wins over move: the handle sits inside the tile's own bounds.
@@ -2037,6 +2190,16 @@ public final class InfiniteCanvasNSView: NSView {
     // viewport's. Everything downstream is world-space either way.
     let projection = activeProjection()
 
+    if wireDragActive, workspaceHarness.isWiring {
+      let world = transform.worldPoint(for: viewPoint)
+      workspaceHarness.updateWirePointer(
+        atWorld: world,
+        viewPoint: viewPoint,
+        transform: transform
+      )
+      return
+    }
+
     if marqueeStartWorldPoint != nil {
       updateMarquee(to: transform.worldPoint(for: viewPoint))
       return
@@ -2110,6 +2273,12 @@ public final class InfiniteCanvasNSView: NSView {
       )
       if let projection {
         delta = clampedFullscreenDelta(delta, projection: projection)
+      }
+      if workspaceRendererMode == .harness {
+        workspaceHarness.updateHubCardArming(
+          atViewPoint: viewPoint,
+          draggingNodeIDs: Array(dragNodeIDs)
+        )
       }
       var unconstrained: [CanvasRect] = []
       unconstrained.reserveCapacity(dragStartFrames.count)
@@ -2317,6 +2486,30 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func mouseUp(with event: NSEvent) {
+    if wireDragActive {
+      let viewPoint = convert(event.locationInWindow, from: nil)
+      let moved: CGFloat
+      if let mouseDownViewPoint {
+        moved = hypot(viewPoint.x - mouseDownViewPoint.x, viewPoint.y - mouseDownViewPoint.y)
+      } else {
+        moved = dragActivationSlop + 1
+      }
+      if moved <= dragActivationSlop {
+        _ = workspaceHarness.cancelWireSession()
+      } else {
+        let world = transform.worldPoint(for: viewPoint)
+        _ = workspaceHarness.finishWire(
+          atWorld: world,
+          viewPoint: viewPoint,
+          transform: transform,
+          event: event
+        )
+      }
+      wireDragActive = false
+      mouseDownViewPoint = nil
+      return
+    }
+
     if marqueeStartWorldPoint != nil {
       finishMarquee()
       return
@@ -2383,6 +2576,34 @@ public final class InfiniteCanvasNSView: NSView {
         uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) }
       )
       if workspaceRendererMode == .harness {
+        if let armedID = workspaceHarness.consumeArmedHubCard(),
+          dragNodeIDs.count == 1,
+          let nodeID = dragNodeIDs.first,
+          let node = snapshot.nodes.first(where: { $0.id == nodeID }),
+          let dock = workspaceHarness.nextFrontColumnFrame(
+            for: armedID,
+            nodeID: node.id,
+            size: node.frame.size
+          )
+        {
+          let frameUpdate = CanvasNodeFrameUpdate(id: node.id, frame: dock)
+          snapshot.nodes = snapshot.nodes.map { candidate in
+            guard candidate.id == node.id else { return candidate }
+            var updated = candidate
+            updated.frame = dock
+            return updated
+          }
+          rebuildSpatialIndex()
+          callbacks.workspaceDropCommitted(
+            [node.id], armedID, [frameUpdate], snapshot.workspaces
+          )
+          callbacks.workspaceMembershipChanged([node.id], armedID, [frameUpdate])
+          dropTargetRegionID = nil
+          syncHostViews()
+          scheduleViewportSettle()
+          return
+        }
+        workspaceHarness.disarmHubCard()
         let updates = snapshot.nodes.compactMap { node -> CanvasNodeFrameUpdate? in
           guard dragStartFrames[node.id] != nil, dragStartFrames[node.id] != node.frame else {
             return nil
@@ -2536,6 +2757,17 @@ public final class InfiniteCanvasNSView: NSView {
     }
     if event.keyCode == 53 {  // esc
       if onEscapeChrome?() == true { return }
+      if workspaceHarness.cancelWireSession() {
+        wireDragActive = false
+        return
+      }
+      if workspaceHarness.cancelActiveHubDrag() {
+        return
+      }
+      if workspaceHarness.armedHubCardID != nil {
+        workspaceHarness.disarmHubCard()
+        return
+      }
       // Innermost out: first the editing session, then the presentation. A
       // second press with nothing focused leaves fullscreen or harness focus.
       if snapshot.focusedNodeID != nil {

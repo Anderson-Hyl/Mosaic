@@ -693,7 +693,11 @@ public struct AppFeature {
     /// tiles only, or an explicit deselect of the region highlight).
     case workspaceSelected(roomID: UUID, workspaceID: UUID?, source: WorkspaceSelectionSource)
     /// One finite mouse-up from a controller-local hub drag.
-    case workspaceHubMoveCommitted(workspaceID: UUID, anchor: CanvasPoint)
+    case workspaceHubMoveCommitted(
+      workspaceID: UUID,
+      anchor: CanvasPoint,
+      memberFrameUpdates: [CanvasNodeFrameUpdate] = []
+    )
     /// Durable, non-undoable fold preference. Nil means the active workspace.
     case workspaceFoldToggleRequested(workspaceID: UUID? = nil)
     /// Idempotent reveal used by direct navigation into a folded workspace.
@@ -1157,7 +1161,7 @@ public struct AppFeature {
         state.pendingWorkspaceFocus = nil
         return .none
 
-      case let .workspaceHubMoveCommitted(workspaceID, anchor):
+      case let .workspaceHubMoveCommitted(workspaceID, anchor, memberFrameUpdates):
         guard state.usesWorkspaceHarness,
           state.roomID != nil,
           anchor.x.isFinite,
@@ -1168,10 +1172,32 @@ public struct AppFeature {
         }
         guard matches.count == 1,
           let index = matches.first,
-          state.canvas.workspaces[index].anchor != nil,
-          state.canvas.workspaces[index].anchor != anchor
+          state.canvas.workspaces[index].anchor != nil
         else { return .none }
+        let updateIDs = Set(memberFrameUpdates.map(\.id))
+        guard updateIDs.count == memberFrameUpdates.count else { return .none }
+        for update in memberFrameUpdates {
+          guard let node = state.canvas.nodes[id: update.id],
+            node.workspaceID == workspaceID,
+            update.frame.width == node.frame.width,
+            update.frame.height == node.frame.height,
+            update.frame.minX.isFinite,
+            update.frame.minY.isFinite
+          else { return .none }
+        }
+        let members = state.canvas.nodes.filter { $0.workspaceID == workspaceID }
+        if !memberFrameUpdates.isEmpty {
+          guard updateIDs == Set(members.map(\.id)) else { return .none }
+        }
+        let anchorChanged = state.canvas.workspaces[index].anchor != anchor
+        let framesChanged = memberFrameUpdates.contains {
+          state.canvas.nodes[id: $0.id]?.frame != $0.frame
+        }
+        guard anchorChanged || framesChanged else { return .none }
         state.canvas.workspaces[index].anchor = anchor
+        for update in memberFrameUpdates {
+          state.canvas.nodes[id: update.id]?.frame = update.frame
+        }
         if let roomID = state.roomID,
           let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }),
           let workspaceIndex = state.outline[roomIndex].workspaces.firstIndex(where: {

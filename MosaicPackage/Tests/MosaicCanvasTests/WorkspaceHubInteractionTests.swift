@@ -196,9 +196,9 @@ struct WorkspaceHubInteractionTests {
     let originalNodes = controller.nodes
     let originalAnchor = try #require(controller.workspaceValues.first?.anchor)
     var selected: [UUID] = []
-    var commits: [(UUID, CanvasPoint)] = []
+    var commits: [(UUID, CanvasPoint, [CanvasNodeFrameUpdate])] = []
     controller.onWorkspaceSelected = { selected.append($0) }
-    controller.onWorkspaceAnchorCommitted = { commits.append(($0, $1)) }
+    controller.onWorkspaceAnchorCommitted = { commits.append(($0, $1, $2)) }
 
     let start = hub.convert(CGPoint(x: 30, y: hub.bounds.midY), to: nil)
     hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: start, window: window))
@@ -224,6 +224,7 @@ struct WorkspaceHubInteractionTests {
     #expect(commits.count == 1)
     #expect(commits.first?.0 == workspaceID)
     #expect(commits.first?.1 == CanvasPoint(x: 80, y: 45))
+    #expect(commits.first?.2.isEmpty == true)
     #expect(controller.nodes == originalNodes)
 
     // Reapply the durable source, then exercise Esc cancellation after the
@@ -713,5 +714,124 @@ struct WorkspaceHubInteractionTests {
       isOverviewing: true
     )
     #expect(controller.visibleSignpostCount == 0)
+  }
+
+  @Test
+  func vacantPortIsHitOnlyWhenExpandedAndWirePreviewCancelsOnEsc() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.vacantPortFrameInSuperview != nil)
+
+    var membershipCalls = 0
+    controller.onWorkspaceMembershipAssigned = { _, _, _ in membershipCalls += 1 }
+    controller.wireChrome.hapticHandler = {}
+    let vacant = try #require(hub.vacantPortFrameInSuperview)
+    let world = controller.worldScene.expandedLayouts[workspaceID]!.vacantPort.point
+    controller.beginVacantPortWire(workspaceID: workspaceID, atWorld: world)
+    #expect(controller.isWiring)
+    #expect(controller.wireChrome.previewLayer.isHidden == false || controller.wireChrome.previewLayer.path != nil)
+
+    let transform = CanvasTransform(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    controller.updateWirePointer(
+      atWorld: CanvasPoint(x: world.x + 120, y: world.y + 40),
+      viewPoint: transform.viewPoint(for: CanvasPoint(x: world.x + 120, y: world.y + 40)),
+      transform: transform
+    )
+    #expect(controller.cancelWireSession())
+    #expect(!controller.isWiring)
+    #expect(membershipCalls == 0)
+    #expect(controller.wireChrome.previewLayer.path == nil || controller.wireChrome.previewLayer.isHidden)
+    _ = vacant
+  }
+
+  @Test
+  func hubCardArmRequiresLingerAndDisarmsOnLeave() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let inside = hub.convert(CGPoint(x: hub.bounds.midX, y: hub.bounds.midY), to: nil)
+    let hostPoint = window.contentView!.convert(inside, from: nil)
+
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    controller.updateHubCardArming(
+      atViewPoint: hostPoint,
+      draggingNodeIDs: [firstID],
+      now: t0
+    )
+    #expect(controller.armedHubCardID == nil)
+
+    controller.updateHubCardArming(
+      atViewPoint: hostPoint,
+      draggingNodeIDs: [firstID],
+      now: t0.addingTimeInterval(0.26)
+    )
+    #expect(controller.armedHubCardID == workspaceID)
+
+    controller.updateHubCardArming(
+      atViewPoint: CGPoint(x: 10, y: 10),
+      draggingNodeIDs: [firstID],
+      now: t0.addingTimeInterval(0.5)
+    )
+    #expect(controller.armedHubCardID == nil)
+
+    controller.updateHubCardArming(
+      atViewPoint: hostPoint,
+      draggingNodeIDs: [firstID, secondID],
+      now: t0.addingTimeInterval(1)
+    )
+    #expect(controller.armedHubCardID == nil)
+  }
+
+  @Test
+  func reduceMotionSkipsWireSnapHaptic() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    var haptics = 0
+    controller.wireChrome.hapticHandler = { haptics += 1 }
+    let free = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000699")!),
+      kind: .note,
+      title: "Free",
+      frame: CanvasRect(x: 420, y: -40, width: 120, height: 80),
+      workspaceID: nil
+    )
+    controller.apply(workspaces: [workspace()], nodes: nodes() + [free])
+    controller.presentation = presentation
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+
+    let world = controller.worldScene.expandedLayouts[workspaceID]!.vacantPort.point
+    controller.beginVacantPortWire(workspaceID: workspaceID, atWorld: world)
+    let transform = CanvasTransform(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    controller.updateWirePointer(
+      atWorld: free.frame.center,
+      viewPoint: transform.viewPoint(for: free.frame.center),
+      transform: transform
+    )
+    #expect(controller.wireSession?.didSnap == true)
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      #expect(haptics == 0)
+    } else {
+      #expect(haptics == 1)
+    }
+    _ = controller.cancelWireSession()
   }
 }

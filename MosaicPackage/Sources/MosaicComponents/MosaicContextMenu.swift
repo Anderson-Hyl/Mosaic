@@ -100,6 +100,7 @@ public enum MosaicContextMenu {
     entries: [MosaicContextMenuEntry],
     showsSearch: Bool = false,
     searchPlaceholder: String = "Filter…",
+    highlightsFirstItem: Bool = false,
     theme: MosaicTheme = .standard,
     relativeTo view: NSView,
     event: NSEvent,
@@ -118,6 +119,7 @@ public enum MosaicContextMenu {
       entries: entries,
       showsSearch: showsSearch,
       searchPlaceholder: searchPlaceholder,
+      highlightsFirstItem: highlightsFirstItem,
       theme: theme,
       hostWindow: hostWindow,
       onSelect: { id in
@@ -217,6 +219,7 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
   private let rootEntries: [MosaicContextMenuEntry]
   private let showsSearch: Bool
   private let searchPlaceholder: String
+  private let highlightsFirstItem: Bool
   /// Ignore dismiss for the opening click cycle.
   private var acceptsDismissEvents = false
   /// Pending hover work, so a pointer crossing rows does not open or close
@@ -233,6 +236,7 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     entries: [MosaicContextMenuEntry],
     showsSearch: Bool,
     searchPlaceholder: String,
+    highlightsFirstItem: Bool = false,
     theme: MosaicTheme,
     hostWindow: NSWindow,
     onSelect: @escaping (String) -> Void,
@@ -245,9 +249,13 @@ private final class MosaicContextMenuController: NSObject, NSWindowDelegate {
     self.rootEntries = entries
     self.showsSearch = showsSearch
     self.searchPlaceholder = searchPlaceholder
+    self.highlightsFirstItem = highlightsFirstItem
     super.init()
 
     levels = [makeLevel(entries: entries, isRoot: true, parentItemID: nil)]
+    if highlightsFirstItem {
+      levels[0].view.moveHighlight(delta: 1)
+    }
   }
 
   /// Builds a panel and its content view for one level of the chain.

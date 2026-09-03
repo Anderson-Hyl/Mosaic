@@ -107,6 +107,104 @@ struct WorkspaceHarnessGeometryTests {
   }
 
   @Test
+  func vacantPortIsLastOnFrontEdgeAndOmittedFromMemberIDs() throws {
+    let a = node(1, frame: CanvasRect(x: 200, y: -80, width: 40, height: 40))
+    let b = node(2, frame: CanvasRect(x: 200, y: 40, width: 40, height: 40))
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace()],
+      nodes: [a, b]
+    )
+    let layout = try #require(scene.expandedLayouts[workspaceID])
+    #expect(layout.frontEdge == .right)
+    #expect(layout.memberIDs == [a.id, b.id])
+    #expect(layout.ports.map(\.nodeID) == [a.id, b.id])
+    #expect(layout.vacantPort.edge == .right)
+    #expect(layout.vacantPort.point.y > layout.ports.map(\.point.y).max()!)
+    #expect(layout.frame.height >= ExpandedWorkspaceLayout.minimumSize.height)
+
+    let empty = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [])
+    let emptyLayout = try #require(empty.expandedLayouts[workspaceID])
+    #expect(emptyLayout.ports.isEmpty)
+    #expect(emptyLayout.memberIDs.isEmpty)
+    #expect(emptyLayout.vacantPort.edge == .right)
+    #expect(emptyLayout.vacantPort.point == CanvasPoint(x: emptyLayout.frame.maxX, y: emptyLayout.frame.midY))
+  }
+
+  @Test
+  func nextFrontColumnFrameIsDeterministicAndCollisionFree() throws {
+    let member = node(1, frame: CanvasRect(x: 136, y: -40, width: 120, height: 80))
+    let scene = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [member])
+    let layout = try #require(scene.expandedLayouts[workspaceID])
+    let size = CanvasSize(width: 120, height: 80)
+    let first = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+      layout: layout,
+      anchor: .zero,
+      members: [member],
+      size: size,
+      gap: 16
+    )
+    #expect(first.minX == layout.frame.maxX + ExpandedWorkspaceLayout.frontColumnGutter)
+    #expect(first.minY == member.frame.maxY + 16)
+    #expect(!first.intersects(member.frame))
+
+    let again = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+      layout: layout,
+      anchor: .zero,
+      members: [member],
+      size: size,
+      gap: 16
+    )
+    #expect(again == first)
+
+    let blocked = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+      layout: layout,
+      anchor: .zero,
+      members: [
+        member,
+        node(2, frame: first, workspaceID: workspaceID),
+      ],
+      size: size,
+      gap: 16
+    )
+    #expect(!blocked.intersects(first))
+    #expect(!blocked.intersects(member.frame))
+    #expect(blocked.minX == first.minX)
+    #expect(blocked.minY > first.maxY)
+  }
+
+  @Test
+  func bezierDistanceFindsClosestPointOnCurve() {
+    let curve = CubicBezier(
+      start: CanvasPoint(x: 0, y: 0),
+      control1: CanvasPoint(x: 0, y: 0),
+      control2: CanvasPoint(x: 100, y: 0),
+      end: CanvasPoint(x: 100, y: 0)
+    )
+    let hit = curve.closestPoint(to: CanvasPoint(x: 50, y: 8))
+    #expect(abs(hit.point.x - 50) < 1)
+    #expect(abs(hit.point.y) < 0.01)
+    #expect(abs(hit.distance - 8) < 0.1)
+    #expect(curve.distance(to: CanvasPoint(x: 50, y: 8)) == hit.distance)
+  }
+
+  @Test
+  func tilePortEdgeRetainsHysteresisWhileCandidateDrags() {
+    let rect = CanvasRect(x: 100, y: 100, width: 40, height: 40)
+    let first = WorkspaceHarnessGeometry.tilePortEdge(
+      for: rect,
+      anchor: .zero,
+      previous: nil
+    )
+    #expect(first == .left || first == .top)
+    let retained = WorkspaceHarnessGeometry.tilePortEdge(
+      for: rect,
+      anchor: .zero,
+      previous: first
+    )
+    #expect(retained == first)
+  }
+
+  @Test
   func hubCullingUsesMeasuredPillWidthAtMinimumAndMaximumZoom() {
     let size = CanvasSize(width: 800, height: 600)
 

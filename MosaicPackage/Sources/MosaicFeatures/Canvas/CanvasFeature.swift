@@ -142,7 +142,8 @@ public struct CanvasFeature {
       at: CanvasPoint? = nil,
       agent: AgentTool? = nil,
       content: String = "",
-      workspaceID: UUID? = nil
+      workspaceID: UUID? = nil,
+      snapToWorkspaceLayout: Bool = true
     )
     /// Duplicate a tile to the right or below, keeping kind/title/content.
     case cloneTile(CanvasNodeID, edge: TileCloneEdge)
@@ -763,7 +764,7 @@ public struct CanvasFeature {
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point, agent, content, workspaceID):
+      case let .createTile(kind, point, agent, content, workspaceID, snapToWorkspaceLayout):
         if let workspaceID,
           !state.workspaces.contains(where: { $0.id == workspaceID })
         {
@@ -771,7 +772,8 @@ public struct CanvasFeature {
         }
         let id = CanvasNodeID(rawValue: uuid())
         let center = point ?? state.viewport.center
-        if kind.occupiesLayoutSlot {
+        let shouldSnap = snapToWorkspaceLayout && kind.occupiesLayoutSlot
+        if shouldSnap {
           var workspaces = state.workspaces
           var nodes = state.nodes
           Self.promoteFillIfNeeded(
@@ -787,7 +789,7 @@ public struct CanvasFeature {
           center: center,
           nodes: state.nodes,
           workspaces: state.workspaces,
-          occupiesSlot: kind.occupiesLayoutSlot
+          occupiesSlot: shouldSnap
         )
         let body = agent?.rawValue ?? content
         let title: String

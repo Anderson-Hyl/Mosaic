@@ -727,9 +727,13 @@ public final class MosaicRootViewController: NSViewController {
         .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
       )
     }
-    canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor in
+    canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor, memberFrames in
       self?.store.send(
-        .workspaceHubMoveCommitted(workspaceID: workspaceID, anchor: anchor)
+        .workspaceHubMoveCommitted(
+          workspaceID: workspaceID,
+          anchor: anchor,
+          memberFrameUpdates: memberFrames
+        )
       )
     }
     canvas.onWorkspaceHubFocusExitRequested = { [weak self] in

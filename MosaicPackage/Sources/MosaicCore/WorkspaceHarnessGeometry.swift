@@ -115,6 +115,57 @@ public struct CubicBezier: Equatable, Hashable, Sendable {
     )
   }
 
+  public func closestPoint(
+    to point: CanvasPoint,
+    samples: Int = 48
+  ) -> (point: CanvasPoint, t: Double, distance: Double) {
+    let count = max(8, samples)
+    var bestT = 0.0
+    var bestPoint = start
+    var bestDistance = point.distance(to: start)
+    for i in 0...count {
+      let t = Double(i) / Double(count)
+      let candidate = self.point(at: t)
+      let distance = point.distance(to: candidate)
+      if distance < bestDistance {
+        bestDistance = distance
+        bestPoint = candidate
+        bestT = t
+      }
+    }
+    let step = 1.0 / Double(count)
+    var low = max(0, bestT - step)
+    var high = min(1, bestT + step)
+    for _ in 0..<8 {
+      let mid1 = low + (high - low) / 3
+      let mid2 = high - (high - low) / 3
+      let p1 = self.point(at: mid1)
+      let p2 = self.point(at: mid2)
+      let d1 = point.distance(to: p1)
+      let d2 = point.distance(to: p2)
+      if d1 < d2 {
+        high = mid2
+        if d1 < bestDistance {
+          bestDistance = d1
+          bestPoint = p1
+          bestT = mid1
+        }
+      } else {
+        low = mid1
+        if d2 < bestDistance {
+          bestDistance = d2
+          bestPoint = p2
+          bestT = mid2
+        }
+      }
+    }
+    return (bestPoint, bestT, bestDistance)
+  }
+
+  public func distance(to point: CanvasPoint, samples: Int = 48) -> Double {
+    closestPoint(to: point, samples: samples).distance
+  }
+
   /// Exact axis-aligned bounds, including extrema between endpoints.
   public var bounds: CanvasRect {
     var points = [start, end]
@@ -288,10 +339,22 @@ public struct WorkspacePort: Equatable, Hashable, Sendable {
   }
 }
 
+/// The durable empty connect seat on an expanded hub's front edge.
+public struct VacantWorkspacePort: Equatable, Hashable, Sendable {
+  public var edge: PortEdge
+  public var point: CanvasPoint
+
+  public init(edge: PortEdge, point: CanvasPoint) {
+    self.edge = edge
+    self.point = point
+  }
+}
+
 /// The stable expanded layout of one workspace hub. World units only.
 public struct ExpandedWorkspaceLayout: Equatable, Hashable, Sendable {
   public static let minimumSize = CanvasSize(width: 240, height: 112)
   public static let portPitch: Double = 28
+  public static let frontColumnGutter: Double = 16
 
   public var workspaceID: UUID
   /// Expanded hub frame, centered on the durable anchor and grown so every
@@ -301,17 +364,20 @@ public struct ExpandedWorkspaceLayout: Equatable, Hashable, Sendable {
   public var frontEdge: PortEdge
   /// Canonical port order: front, clockwise, opposite, counter-clockwise.
   public var ports: [WorkspacePort]
+  public var vacantPort: VacantWorkspacePort
 
   public init(
     workspaceID: UUID,
     frame: CanvasRect,
     frontEdge: PortEdge,
-    ports: [WorkspacePort]
+    ports: [WorkspacePort],
+    vacantPort: VacantWorkspacePort
   ) {
     self.workspaceID = workspaceID
     self.frame = frame
     self.frontEdge = frontEdge
     self.ports = ports
+    self.vacantPort = vacantPort
   }
 
   public var memberIDs: [CanvasNodeID] { ports.map(\.nodeID) }
@@ -562,14 +628,19 @@ public enum WorkspaceHarnessGeometry {
     for edge in hubEdges.values { counts[edge, default: 0] += 1 }
 
     let front = frontEdge(counts: counts, previous: previousFrontEdge)
-    let frame = expandedFrame(anchor: anchor, counts: counts)
+    var frameCounts = counts
+    frameCounts[front, default: 0] += 1
+    let frame = expandedFrame(anchor: anchor, counts: frameCounts)
     let traversal = traversalOrder(from: front)
 
     var ports: [WorkspacePort] = []
     ports.reserveCapacity(members.count)
     var cursors: [PortEdge: Int] = [:]
+    var vacantPort = VacantWorkspacePort(
+      edge: front,
+      point: portPoint(on: front, frame: frame, index: 0, count: 1)
+    )
     for edge in traversal {
-      guard counts[edge] != nil else { continue }
       let edgeMembers = members
         .filter { hubEdges[ConnectionID(workspaceID: workspaceID, nodeID: $0.id)] == edge }
         .sorted { lhs, rhs in
@@ -578,7 +649,9 @@ public enum WorkspaceHarnessGeometry {
           if lhsEdgeCoordinate != rhsEdgeCoordinate { return lhsEdgeCoordinate < rhsEdgeCoordinate }
           return lhs.id.rawValue.uuidString < rhs.id.rawValue.uuidString
         }
-      let count = edgeMembers.count
+      let includesVacant = edge == front
+      let count = edgeMembers.count + (includesVacant ? 1 : 0)
+      guard count > 0 else { continue }
       for member in edgeMembers {
         let index = cursors[edge, default: 0]
         cursors[edge] = index + 1
@@ -601,14 +674,97 @@ public enum WorkspaceHarnessGeometry {
           )
         )
       }
+      if includesVacant {
+        let vacantIndex = edgeMembers.count
+        vacantPort = VacantWorkspacePort(
+          edge: front,
+          point: portPoint(on: front, frame: frame, index: vacantIndex, count: count)
+        )
+      }
     }
 
     return ExpandedWorkspaceLayout(
       workspaceID: workspaceID,
       frame: frame,
       frontEdge: front,
-      ports: ports
+      ports: ports,
+      vacantPort: vacantPort
     )
+  }
+
+  public static func tilePortEdge(
+    for rect: CanvasRect,
+    anchor: CanvasPoint,
+    previous: PortEdge?
+  ) -> PortEdge {
+    chooseEdge(for: rect, anchor: anchor, previous: previous)
+  }
+
+  public static func nextFrontColumnFrame(
+    layout: ExpandedWorkspaceLayout,
+    anchor: CanvasPoint,
+    members: [CanvasNode],
+    size: CanvasSize,
+    gap: Double = 16
+  ) -> CanvasRect {
+    let edge = layout.frontEdge
+    let gutter = ExpandedWorkspaceLayout.frontColumnGutter
+    let occupied = members.map(\.frame).filter { !$0.isEmpty }
+    let pitch = max(gap, size.height > 0 && !edge.isHorizontal ? size.height + gap : size.width + gap)
+
+    let seedOrigin: CanvasPoint
+    switch edge {
+    case .right:
+      let y = nextFrontColumnSeed(
+        along: occupied.map(\.maxY),
+        fallback: (members.isEmpty ? anchor.y : layout.vacantPort.point.y) - size.height / 2,
+        gap: gap
+      )
+      seedOrigin = CanvasPoint(x: layout.frame.maxX + gutter, y: y)
+    case .left:
+      let y = nextFrontColumnSeed(
+        along: occupied.map(\.maxY),
+        fallback: (members.isEmpty ? anchor.y : layout.vacantPort.point.y) - size.height / 2,
+        gap: gap
+      )
+      seedOrigin = CanvasPoint(x: layout.frame.minX - gutter - size.width, y: y)
+    case .bottom:
+      let x = nextFrontColumnSeed(
+        along: occupied.map(\.maxX),
+        fallback: (members.isEmpty ? anchor.x : layout.vacantPort.point.x) - size.width / 2,
+        gap: gap
+      )
+      seedOrigin = CanvasPoint(x: x, y: layout.frame.maxY + gutter)
+    case .top:
+      let x = nextFrontColumnSeed(
+        along: occupied.map(\.maxX),
+        fallback: (members.isEmpty ? anchor.x : layout.vacantPort.point.x) - size.width / 2,
+        gap: gap
+      )
+      seedOrigin = CanvasPoint(x: x, y: layout.frame.minY - gutter - size.height)
+    }
+
+    var candidate = CanvasRect(origin: seedOrigin, size: size)
+    let tangent = edge.isHorizontal
+      ? CanvasPoint(x: 1, y: 0)
+      : CanvasPoint(x: 0, y: 1)
+    var steps = 0
+    while occupied.contains(where: { $0.intersects(candidate) }), steps < 64 {
+      candidate = candidate.offset(
+        by: CanvasPoint(x: tangent.x * pitch, y: tangent.y * pitch)
+      )
+      steps += 1
+    }
+    return candidate
+  }
+
+  private static func nextFrontColumnSeed(
+    along ends: [Double],
+    fallback: Double,
+    gap: Double
+  ) -> Double {
+    guard let last = ends.max() else { return fallback }
+    return last + gap
   }
 
   /// Member's hub-side edge from the dominant center-to-center axis. An exact

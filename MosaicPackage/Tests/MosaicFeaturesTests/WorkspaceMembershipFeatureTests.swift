@@ -236,4 +236,28 @@ struct WorkspaceMembershipFeatureTests {
     #expect(store.state.canvas.focusedNodeID != free.id)
     await store.finish()
   }
+
+  @Test
+  func hubCardDockIsOneMembershipWithFrameUpdates() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    let dock = CanvasRect(x: 400, y: 120, width: free.frame.width, height: free.frame.height)
+    let beforeCount = store.state.undoStack.count
+
+    await store.send(
+      .setWorkspaceMembership(
+        nodeIDs: [free.id],
+        workspaceID: workspaceID,
+        frameUpdates: [CanvasNodeFrameUpdate(id: free.id, frame: dock)]
+      )
+    )
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceID)
+    #expect(store.state.canvas.nodes[id: free.id]?.frame == dock)
+    #expect(store.state.undoStack.count == beforeCount + 1)
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == nil)
+    await store.finish()
+  }
 }

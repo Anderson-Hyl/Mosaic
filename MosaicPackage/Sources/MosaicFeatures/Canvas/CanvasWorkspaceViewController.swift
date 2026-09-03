@@ -98,7 +98,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
   public var onOverviewWorkspacePick: ((UUID) -> Void)?
   public var onWorkspaceHubSelected: ((UUID) -> Void)?
-  public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint) -> Void)?
+  public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
   public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
   public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
@@ -440,8 +440,19 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.workspaceHubSelected = { [weak self] id in
       self?.onWorkspaceHubSelected?(id)
     }
-    workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor in
-      self?.onWorkspaceHubAnchorCommitted?(id, anchor)
+    workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor, frames in
+      self?.onWorkspaceHubAnchorCommitted?(id, anchor, frames)
+    }
+    workspace.canvasView.callbacks.wireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.store.send(
+        .createTile(
+          kind: kind,
+          at: point,
+          agent: agent,
+          workspaceID: workspaceID,
+          snapToWorkspaceLayout: false
+        )
+      )
     }
     workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
       self?.onWorkspaceHubFocusExitRequested?()

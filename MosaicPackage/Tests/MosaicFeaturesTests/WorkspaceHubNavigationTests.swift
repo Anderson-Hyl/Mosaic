@@ -3,6 +3,7 @@ import Dependencies
 import DependenciesTestSupport
 import Foundation
 import IdentifiedCollections
+import MosaicCanvas
 import MosaicCore
 import MosaicPersistence
 import Testing
@@ -229,6 +230,37 @@ struct WorkspaceHubNavigationTests {
     await store.send(.redoRequested)
     #expect(store.state.canvas.workspaces.first?.anchor == movedAnchor)
     #expect(store.state.canvas.workspaceDomains.first?.isFolded == true)
+    await store.finish()
+  }
+
+  @Test
+  func optionDragHubMoveIsOneHistoryStepPreservingRelativeMemberFrames() async throws {
+    let store = try await readyStore()
+    let originalAnchor = try #require(store.state.canvas.workspaces.first?.anchor)
+    let originalNode = try #require(store.state.canvas.nodes[id: nodeID])
+    let delta = CanvasPoint(x: 40, y: -25)
+    let movedAnchor = CanvasPoint(x: originalAnchor.x + delta.x, y: originalAnchor.y + delta.y)
+    let movedFrame = originalNode.frame.offset(by: delta)
+
+    await store.send(
+      .workspaceHubMoveCommitted(
+        workspaceID: workspaceID,
+        anchor: movedAnchor,
+        memberFrameUpdates: [CanvasNodeFrameUpdate(id: nodeID, frame: movedFrame)]
+      )
+    )
+    #expect(store.state.canvas.workspaces.first?.anchor == movedAnchor)
+    #expect(store.state.canvas.nodes[id: nodeID]?.frame == movedFrame)
+    #expect(store.state.canvas.nodes[id: nodeID]?.frame.size == originalNode.frame.size)
+    #expect(
+      store.state.canvas.nodes[id: nodeID]!.frame.origin.x - movedAnchor.x
+        == originalNode.frame.origin.x - originalAnchor.x
+    )
+    #expect(store.state.undoStack.count == 1)
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.workspaces.first?.anchor == originalAnchor)
+    #expect(store.state.canvas.nodes[id: nodeID]?.frame == originalNode.frame)
     await store.finish()
   }
 
