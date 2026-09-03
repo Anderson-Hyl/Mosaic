@@ -1,0 +1,152 @@
+import AppKit
+import MosaicCore
+import Testing
+
+@testable import MosaicCanvas
+
+/// Opt-in visual review for the two deterministic harness room shapes. The
+/// renderer remains structurally tested without a display; these PNGs are
+/// intentionally generated only when `MOSAIC_DUMP_WORKSPACE_HARNESS` is set.
+@MainActor
+@Suite(.serialized)
+struct WorkspaceHarnessSnapshotDump {
+  @Test
+  func dumpHarnessRooms() throws {
+    guard let directory = ProcessInfo.processInfo.environment["MOSAIC_DUMP_WORKSPACE_HARNESS"] else {
+      return
+    }
+    try FileManager.default.createDirectory(
+      at: URL(fileURLWithPath: directory, isDirectory: true),
+      withIntermediateDirectories: true
+    )
+
+    for (appearanceName, appearance) in [
+      ("dark", NSAppearance(named: .darkAqua)!),
+      ("light", NSAppearance(named: .aqua)!),
+    ] {
+      _ = NSApplication.shared
+      NSApp.appearance = appearance
+      for room in roomDefinitions {
+        let size = NSSize(width: 1_400, height: 900)
+        let window = NSWindow(
+          contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
+          styleMask: [.titled, .resizable],
+          backing: .buffered,
+          defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+
+        let workspace = CanvasWorkspaceNSView(frame: NSRect(origin: .zero, size: size))
+        workspace.canvasView.workspaceRendererMode = .harness
+        window.contentView = workspace
+        window.makeKeyAndOrderFront(nil)
+
+        let snapshot = CanvasSceneSnapshot(
+          workspaces: room.workspaces,
+          nodes: room.nodes,
+          viewport: CanvasViewport(center: .zero, zoom: 0.72),
+          backgroundStyle: .grid
+        )
+        workspace.apply(snapshot: snapshot, forceViewport: true)
+        // Keep one explicit waiter in the visual gate so the amber ring,
+        // thicker wire, and textual waiting count are reviewed alongside the
+        // ordinary relations. Attention is runtime-only and never persisted.
+        if let waitingNode = room.nodes.first {
+          workspace.canvasView.terminalSessions.attention.bell(for: waitingNode.id)
+        }
+        window.layoutIfNeeded()
+        workspace.layoutSubtreeIfNeeded()
+
+        guard let representation = workspace.bitmapImageRepForCachingDisplay(in: workspace.bounds) else {
+          window.orderOut(nil)
+          continue
+        }
+        workspace.cacheDisplay(in: workspace.bounds, to: representation)
+        guard let png = representation.representation(using: .png, properties: [:]) else {
+          window.orderOut(nil)
+          continue
+        }
+        let path = "\(directory)/harness-\(room.name)-\(appearanceName).png"
+        try png.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+        window.orderOut(nil)
+      }
+    }
+  }
+
+  private struct RoomDefinition {
+    var name: String
+    var workspaces: [CanvasWorkspaceRegion]
+    var nodes: [CanvasNode]
+  }
+
+  private var roomDefinitions: [RoomDefinition] {
+    [makeRoom(name: "3x12", workspaceCount: 3, tilesPerWorkspace: 4),
+     makeRoom(name: "4x20", workspaceCount: 4, tilesPerWorkspace: 5)]
+  }
+
+  private func makeRoom(
+    name: String,
+    workspaceCount: Int,
+    tilesPerWorkspace: Int
+  ) -> RoomDefinition {
+    let anchors: [CanvasPoint] = workspaceCount == 3
+      ? [CanvasPoint(x: -560, y: 0), CanvasPoint(x: 0, y: 0), CanvasPoint(x: 560, y: 0)]
+      : [
+        CanvasPoint(x: -420, y: -280),
+        CanvasPoint(x: 420, y: -280),
+        CanvasPoint(x: -420, y: 280),
+        CanvasPoint(x: 420, y: 280),
+      ]
+    let offsets: [CanvasPoint] = tilesPerWorkspace == 4
+      ? [
+        CanvasPoint(x: -250, y: -130),
+        CanvasPoint(x: 50, y: -130),
+        CanvasPoint(x: -250, y: 90),
+        CanvasPoint(x: 50, y: 90),
+      ]
+      : [
+        CanvasPoint(x: -300, y: -160),
+        CanvasPoint(x: -60, y: -160),
+        CanvasPoint(x: 180, y: -160),
+        CanvasPoint(x: -180, y: 80),
+        CanvasPoint(x: 60, y: 80),
+      ]
+    let workspaceIDs = (0..<workspaceCount).map { index in
+      UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", 31_000 + index + workspaceCount))!
+    }
+    let workspaces = workspaceIDs.enumerated().map { index, id in
+      CanvasWorkspaceRegion(
+        id: id,
+        name: "Workspace \(index + 1)",
+        anchor: anchors[index],
+        accent: WorkspaceAccent.allCases[index % WorkspaceAccent.allCases.count]
+      )
+    }
+    var nodes: [CanvasNode] = []
+    for workspaceIndex in 0..<workspaceCount {
+      for tileIndex in 0..<tilesPerWorkspace {
+        let anchor = anchors[workspaceIndex]
+        let offset = offsets[tileIndex]
+        let tileID = UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", workspaceIndex * 100 + tileIndex + workspaceCount * 10_000 + 1))!
+        nodes.append(
+          CanvasNode(
+            id: CanvasNodeID(rawValue: tileID),
+            kind: .note,
+            title: "W\(workspaceIndex + 1) · T\(tileIndex + 1)",
+            frame: CanvasRect(
+              x: anchor.x + offset.x,
+              y: anchor.y + offset.y,
+              width: tilesPerWorkspace == 4 ? 180 : 170,
+              height: tilesPerWorkspace == 4 ? 140 : 120
+            ),
+            content: "Workspace harness preview",
+            workspaceID: workspaces[workspaceIndex].id
+          )
+        )
+      }
+    }
+    return RoomDefinition(name: name, workspaces: workspaces, nodes: nodes)
+  }
+}

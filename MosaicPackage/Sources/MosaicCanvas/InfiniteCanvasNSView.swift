@@ -15,6 +15,22 @@ public final class InfiniteCanvasNSView: NSView {
     didSet { configureFactory() }
   }
 
+  /// Presentation-only rollout switch. Legacy workspace plates remain the
+  /// default; DEBUG launch arguments can opt into the read-only hub harness,
+  /// while tests may set the mode directly after construction.
+  public var workspaceRendererMode: WorkspaceRendererMode = InfiniteCanvasNSView.defaultWorkspaceRendererMode {
+    didSet {
+      guard workspaceRendererMode != oldValue else { return }
+      updateWorkspaceRendererMode()
+    }
+  }
+
+  private let workspaceHarness = WorkspaceHarnessController()
+
+  public var workspaceHarnessController: WorkspaceHarnessController {
+    workspaceHarness
+  }
+
   /// The session store backing terminal tiles, if the factory provides one.
   public var terminalSessions: TerminalSessionStore {
     (contentFactory as? DefaultCanvasNodeContentFactory)?.terminalSessions
@@ -288,6 +304,20 @@ public final class InfiniteCanvasNSView: NSView {
   /// Parent for tile hosts (keeps z-order above the region CALayer stack).
   private let cameraHostContainer = CameraHostContainerView(frame: .zero)
 
+  private static var defaultWorkspaceRendererMode: WorkspaceRendererMode {
+#if DEBUG
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let flag = arguments.firstIndex(of: "-MosaicDebugWorkspaceRenderer") else {
+      return .legacyRegions
+    }
+    let next = arguments.index(after: flag)
+    guard next < arguments.endIndex else { return .legacyRegions }
+    return arguments[next].lowercased() == "harness" ? .harness : .legacyRegions
+#else
+    return .legacyRegions
+#endif
+  }
+
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     commonInit()
@@ -328,6 +358,13 @@ public final class InfiniteCanvasNSView: NSView {
     cameraHostContainer.autoresizingMask = [.width, .height]
     cameraHostContainer.frame = bounds
     addSubview(cameraHostContainer)
+
+    workspaceHarness.theme = theme
+    workspaceHarness.onAttentionChanged = { [weak self] in
+      self?.syncWorkspaceHarnessPorts()
+    }
+    workspaceHarness.install(in: self)
+    workspaceHarness.isEnabled = workspaceRendererMode == .harness
 
     maximizeHeader.isHidden = true
     addSubview(maximizeHeader)
@@ -418,6 +455,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func applyThemeColors() {
+    workspaceHarness.theme = theme
     withEffectiveAppearance {
       layer?.backgroundColor = theme.colors.canvasBackground.cgColor
       marqueeLayer.fillColor = theme.colors.accentMuted.cgColor
@@ -427,6 +465,10 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func configureFactory() {
+    workspaceHarness.attention = (contentFactory as? DefaultCanvasNodeContentFactory)?.terminalSessions.attention
+    workspaceHarness.onAttentionChanged = { [weak self] in
+      self?.syncWorkspaceHarnessPorts()
+    }
     guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
     factory.theme = theme
     factory.selection = snapshot.selection
@@ -538,6 +580,80 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  private func updateWorkspaceRendererMode() {
+    workspaceHarness.isEnabled = workspaceRendererMode == .harness
+    workspaceHarness.theme = theme
+    if workspaceRendererMode == .harness {
+      workspaceHarness.install(in: self)
+    }
+    redrawRegions()
+    syncWorkspaceHarnessProjection()
+    if workspaceRendererMode != .harness {
+      clearWorkspacePorts()
+    }
+  }
+
+  private func syncWorkspaceHarnessProjection() {
+    guard workspaceRendererMode == .harness else {
+      clearWorkspacePorts()
+      return
+    }
+    transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+    // During a local drag the canvas snapshot owns the transient frame until
+    // mouse-up persistence. Compare that source fingerprint before projecting
+    // so a wire follows the tile without making camera work rebuild content.
+    workspaceHarness.refreshGeometryIfNeeded(
+      workspaces: snapshot.workspaces.map(\.workspace),
+      nodes: snapshot.nodes
+    )
+    workspaceHarness.project(
+      viewport: transform.viewport,
+      viewSize: transform.viewSize,
+      selection: snapshot.selection,
+      focusedNodeID: snapshot.focusedNodeID,
+      isOverviewing: snapshot.isOverviewing,
+      isPresenting: maximizePresentation() != nil
+    )
+    syncWorkspaceHarnessPorts()
+  }
+
+  private func syncWorkspaceHarnessPorts() {
+    guard workspaceRendererMode == .harness, maximizePresentation() == nil else {
+      clearWorkspacePorts()
+      return
+    }
+    let waiting = Set(workspaceHarness.attention?.allWaitingIDs() ?? [])
+    let workspaceByID = Dictionary(uniqueKeysWithValues: snapshot.workspaces.map { ($0.id, $0) })
+    let visiblePorts = workspaceHarness.visibility.portIDs
+    for (id, host) in hostViews {
+      guard let node = snapshot.nodes.first(where: { $0.id == id }),
+        let workspaceID = node.workspaceID,
+        let workspace = workspaceByID[workspaceID]
+      else {
+        host.updateWorkspacePort(nil)
+        continue
+      }
+      let connection = ConnectionID(workspaceID: workspaceID, nodeID: id)
+      guard visiblePorts.contains(connection),
+        let edge = workspaceHarness.worldScene.portEdges[connection]
+      else {
+        host.updateWorkspacePort(nil)
+        continue
+      }
+      host.updateWorkspacePort(
+        edge,
+        accent: workspace.accent,
+        waiting: waiting.contains(id)
+      )
+    }
+  }
+
+  private func clearWorkspacePorts() {
+    for host in Array(hostViews.values) + Array(departingHostViews.values) {
+      host.updateWorkspacePort(nil)
+    }
+  }
+
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     // Layer colours are resolved snapshots; rebuild them for the new appearance.
@@ -571,6 +687,8 @@ public final class InfiniteCanvasNSView: NSView {
     backgroundLayer.frame = bounds
     regionLayer.frame = bounds
     guideLayer.frame = bounds
+    workspaceHarness.harnessLayer.frame = bounds
+    workspaceHarness.hubOverlay.frame = bounds
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
       callbacks.viewSizeChanged(transform.viewSize)
@@ -798,6 +916,14 @@ public final class InfiniteCanvasNSView: NSView {
       transform.viewport = snapshot.viewport
     }
 
+    // Harness geometry consumes the clean workspace membership/anchor model;
+    // the compatibility regions above remain solely for the legacy renderer.
+    workspaceHarness.apply(
+      workspaces: incomingRegions.map(\.workspace),
+      nodes: incomingNodes,
+      diff: sceneDiff
+    )
+
     // Snapshot-driven motion is for MCP/demo model changes only. Never animate
     // interactive geometry, forced viewport/room swaps, fullscreen enter/exit,
     // reduced-motion, or pure camera frames.
@@ -829,6 +955,8 @@ public final class InfiniteCanvasNSView: NSView {
       redrawRegions()
       needsDisplay = true
     }
+
+    syncWorkspaceHarnessProjection()
 
     onSceneUpdated?(currentSnapshot)
   }
@@ -1017,24 +1145,28 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
-    // No tile wanted the click, so the regions get a look. The buttons sit
-    // inside the title strip, so they have to win before the strip's own
-    // move gesture claims the same pixels. Corner resizes, the rest of the
-    // strip moves, and the body still pans — the same split tiles use.
-    if let region = hitTestRegionButton(regionCloseButtonRect, at: worldPoint) {
+    // No tile wanted the click, so legacy regions get a look. Harness hubs are
+    // pass-through presentation and deliberately expose no hit target.
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionButton(regionCloseButtonRect, at: worldPoint)
+    {
       // Closing destroys the workspace, so it only *asks* — the app layer
       // confirms and decides what happens to the tiles inside.
       callbacks.regionCloseRequested(region.id)
       return
     }
-    if let region = hitTestRegionButton(regionMaximizeButtonRect, at: worldPoint) {
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionButton(regionMaximizeButtonRect, at: worldPoint)
+    {
       // Filling the window with a workspace also makes it the active one,
       // just as clicking its title strip does.
       callbacks.regionSelected(region.id)
       callbacks.regionMaximizeToggleRequested(region.id)
       return
     }
-    if let region = hitTestRegionButton(regionSettingsButtonRect, at: worldPoint) {
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionButton(regionSettingsButtonRect, at: worldPoint)
+    {
       // The gear IS the region's right-click: the same menu, anchored at the
       // cursor. The world point is the region's centre so that creating a
       // tile from it lands inside the workspace, not under the title strip.
@@ -1042,16 +1174,22 @@ public final class InfiniteCanvasNSView: NSView {
       callbacks.emptyCanvasContextMenu(region.frame.center, event)
       return
     }
-    if let region = hitTestRegionButton(regionLayoutButtonRect, at: worldPoint) {
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionButton(regionLayoutButtonRect, at: worldPoint)
+    {
       callbacks.regionSelected(region.id)
       callbacks.regionLayoutMenuRequested(region.id, event)
       return
     }
-    if let region = hitTestRegionResizeHandle(at: worldPoint) {
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionResizeHandle(at: worldPoint)
+    {
       beginRegionDrag(region, at: worldPoint, resizing: true)
       return
     }
-    if let region = hitTestRegionTitleBar(at: worldPoint) {
+    if workspaceRendererMode == .legacyRegions,
+      let region = hitTestRegionTitleBar(at: worldPoint)
+    {
       beginRegionDrag(region, at: worldPoint, resizing: false)
       return
     }
@@ -1066,8 +1204,12 @@ public final class InfiniteCanvasNSView: NSView {
     // any click inside its rectangle makes it the active one, and a click on
     // open canvas releases the focus. The gesture itself still pans either
     // way — activation is a mousedown effect, the drag stays free.
-    let bodyRegion = hitTestRegionBody(at: worldPoint)
-    callbacks.regionSelected(bodyRegion?.id)
+    let bodyRegion = workspaceRendererMode == .legacyRegions
+      ? hitTestRegionBody(at: worldPoint)
+      : nil
+    if workspaceRendererMode == .legacyRegions {
+      callbacks.regionSelected(bodyRegion?.id)
+    }
     beginPan(at: viewPoint)
   }
 
@@ -2286,7 +2428,23 @@ public final class InfiniteCanvasNSView: NSView {
     let resizeCursor = NSCursor.frameResize(position: .bottomRight, directions: .all)
 
     // Regions first, so the tile rects added below win where they overlap —
-    // a later cursor rect takes precedence, and tiles are drawn on top.
+    // a later cursor rect takes precedence, and tiles are drawn on top. The
+    // harness has no hub hit/cursor affordance.
+    guard workspaceRendererMode == .legacyRegions else {
+      for node in snapshot.nodes {
+        let handle = CanvasRect(
+          x: node.frame.maxX - resizeHandleSize,
+          y: node.frame.maxY - resizeHandleSize,
+          width: resizeHandleSize,
+          height: resizeHandleSize
+        )
+        let rect = transform.viewRect(for: handle)
+        if rect.intersects(bounds) {
+          addCursorRect(rect, cursor: resizeCursor)
+        }
+      }
+      return
+    }
     for region in snapshot.workspaces {
       let title = transform.viewRect(for: regionTitleBarRect(of: region))
       if title.intersects(bounds) {
@@ -2414,6 +2572,7 @@ public final class InfiniteCanvasNSView: NSView {
       hostViews[id] = host
     }
     pruneOrphanedHosts()
+    syncWorkspaceHarnessProjection()
   }
 
   private func alignedRect(_ rect: CGRect, scale: CGFloat) -> CGRect {
@@ -2567,6 +2726,10 @@ public final class InfiniteCanvasNSView: NSView {
     // whose node still exists is never animated.
     for (id, host) in hostViews where !visibleIDs.contains(id) || removedModelIDs.contains(id) {
       hostViews.removeValue(forKey: id)
+      // A deleted host may remain visible during its fade. Clear the
+      // presentation-only workspace relation before it enters the departing
+      // collection, so the departing view cannot retain a stale port.
+      host.updateWorkspacePort(nil)
       if animate, removedModelIDs.contains(id), duration > 0, !host.prefersImmediateRemoval {
         beginDepartingHost(host, id: id, duration: duration)
       } else {
@@ -2680,6 +2843,7 @@ public final class InfiniteCanvasNSView: NSView {
 
     // Tiles moved, so the resize handles did too.
     window?.invalidateCursorRects(for: self)
+    syncWorkspaceHarnessProjection()
   }
 
   private func purgeStaleDepartingHosts(keeping ids: Set<CanvasNodeID>) {
@@ -2738,8 +2902,9 @@ public final class InfiniteCanvasNSView: NSView {
     // Fullscreen leaves nothing of the canvas on screen; the plates come back
     // with the next redraw after the presentation ends.
     let presenting = maximizePresentation() != nil
-    regionLayer.isHidden = presenting
-    guard !presenting, bounds.width > 0, bounds.height > 0 else {
+    let harnessActive = workspaceRendererMode == .harness && !presenting
+    regionLayer.isHidden = presenting || harnessActive
+    guard !presenting, !harnessActive, bounds.width > 0, bounds.height > 0 else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       regionLayer.sublayers = nil

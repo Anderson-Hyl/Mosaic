@@ -85,6 +85,12 @@ public enum RoomStore {
 
     return try await database.write { db in
       try ensureLobby(db: db, uuid: uuid, now: now)
+#if DEBUG
+      if workspaceHarnessSeedsEnabled {
+        let seeded = try seedWorkspaceHarnessRooms(db: db, uuid: uuid, now: now)
+        if let first = seeded.first { return first }
+      }
+#endif
       if let existing = try fetchActiveRoom(db: db, now: now) {
         return existing
       }
@@ -535,6 +541,215 @@ public enum RoomStore {
       try seedDemoRoom(db: db, uuid: uuid, now: now)
     }
   }
+
+#if DEBUG
+  /// Creates the deterministic DEBUG-only harness fixtures and returns the
+  /// 3×12 room first, so a launch seed opens it while the 4×20 room remains in
+  /// the sidebar. Ordinary rooms and their rows are never touched.
+  public static func seedWorkspaceHarnessRooms() async throws -> [RoomSnapshot] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.uuid) var uuid
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      try ensureLobby(db: db, uuid: uuid, now: now)
+      return try seedWorkspaceHarnessRooms(db: db, uuid: uuid, now: now)
+    }
+  }
+
+  private static var workspaceHarnessSeedsEnabled: Bool {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let flag = arguments.firstIndex(of: "-MosaicDebugWorkspaceSeeds") else {
+      return false
+    }
+    let next = arguments.index(after: flag)
+    guard next < arguments.endIndex else { return false }
+    return arguments[next].caseInsensitiveCompare("YES") == .orderedSame
+  }
+
+  private static let workspaceHarness3RoomID = UUID(
+    uuidString: "F0000000-0000-4000-8000-000000000031"
+  )!
+  private static let workspaceHarness4RoomID = UUID(
+    uuidString: "F0000000-0000-4000-8000-000000000032"
+  )!
+
+  private static func harnessUUID(_ value: Int) -> UUID {
+    UUID(uuidString: String(format: "F0000000-0000-4000-8000-%012d", value))!
+  }
+
+  private static func seedWorkspaceHarnessRooms(
+    db: Database,
+    uuid: UUIDGenerator,
+    now: Date
+  ) throws -> [RoomSnapshot] {
+    // `uuid` is intentionally accepted for parity with the other seed
+    // boundaries. Fixed fixture ids are used below so repeated calls replace
+    // only these two rooms and produce byte-for-byte canvas geometry.
+    _ = uuid
+    let definitions: [(roomID: UUID, name: String, workspaceCount: Int, tilesPerWorkspace: Int)] = [
+      (workspaceHarness3RoomID, "DEBUG · Harness 3×12", 3, 4),
+      (workspaceHarness4RoomID, "DEBUG · Harness 4×20", 4, 5),
+    ]
+    var snapshots: [RoomSnapshot] = []
+    for definition in definitions {
+      try removeWorkspaceHarnessFixture(
+        roomID: definition.roomID,
+        db: db
+      )
+
+      let workspaceIDs = (0..<definition.workspaceCount).map { index in
+        harnessUUID((definition.roomID == workspaceHarness3RoomID ? 31 : 32) * 100 + index + 1)
+      }
+      let room = Room(
+        id: definition.roomID,
+        name: definition.name,
+        activeWorkspaceID: workspaceIDs.first,
+        viewportCenterX: 0,
+        viewportCenterY: 0,
+        viewportZoom: 0.82,
+        backgroundStyleRaw: CanvasBackgroundStyle.grid.rawValue,
+        createdAt: now,
+        updatedAt: now
+      )
+      try Room.insert { room }.execute(db)
+
+      let anchors = harnessAnchors(count: definition.workspaceCount)
+      var workspaces: [Workspace] = []
+      for (index, workspaceID) in workspaceIDs.enumerated() {
+        let workspace = Workspace(
+          id: workspaceID,
+          roomID: definition.roomID,
+          name: "Workspace \(index + 1)",
+          summary: "Read-only workspace harness",
+          accentRaw: WorkspaceAccent.allCases[index % WorkspaceAccent.allCases.count].rawValue,
+          anchorX: anchors[index].x,
+          anchorY: anchors[index].y,
+          createdAt: now,
+          updatedAt: now
+        )
+        try Workspace.insert { workspace }.execute(db)
+        workspaces.append(workspace)
+      }
+
+      var nodes: [CanvasNode] = []
+      for (workspaceIndex, workspace) in workspaces.enumerated() {
+        let tileFrames = harnessTileFrames(
+          anchor: workspace.anchor ?? .zero,
+          count: definition.tilesPerWorkspace
+        )
+        for tileIndex in 0..<definition.tilesPerWorkspace {
+          let kind: CanvasNodeKind = definition.tilesPerWorkspace == 4
+            ? [.terminal, .agent, .git, .files][tileIndex]
+            : [.terminal, .agent, .git, .files, .note][tileIndex]
+          let node = CanvasNode(
+            id: CanvasNodeID(rawValue: harnessUUID(
+              (definition.roomID == workspaceHarness3RoomID ? 31_000_000 : 32_000_000)
+                + workspaceIndex * 100
+                + tileIndex
+                + 1
+            )),
+            kind: kind,
+            // Keep the fixture's identity readable at the 4×20 snapshot's
+            // preview tier; the kind is already visible in the tile body.
+            title: "W\(workspaceIndex + 1) · T\(tileIndex + 1)",
+            frame: tileFrames[tileIndex],
+            content: kind == .note ? "Harness seed tile" : "",
+            workspaceID: workspace.id
+          )
+          let tile = Tile.from(
+            node: node,
+            roomID: definition.roomID,
+            zIndex: nodes.count,
+            createdAt: now,
+            updatedAt: now
+          )
+          try Tile.insert { tile }.execute(db)
+          nodes.append(node)
+        }
+      }
+
+      var activeRoom = room
+      // Keep the 3×12 fixture as the launch target. The 4×20 room is a
+      // sidebar comparison room and must not become the persisted last-opened
+      // room merely because it is inserted second.
+      if definition.roomID == workspaceHarness3RoomID {
+        try markOpened(room: &activeRoom, now: now, db: db)
+      }
+      guard let activeWorkspace = workspaces.first else { continue }
+      snapshots.append(
+        try roomSnapshot(
+          room: activeRoom,
+          workspace: activeWorkspace,
+          db: db
+        )
+      )
+    }
+    return snapshots
+  }
+
+  private static func removeWorkspaceHarnessFixture(
+    roomID: UUID,
+    db: Database
+  ) throws {
+    let tiles = try Tile.where { $0.roomID.eq(roomID) }.fetchAll(db)
+    for tile in tiles {
+      try Tile.find(tile.id).delete().execute(db)
+    }
+    let workspaces = try Workspace.where { $0.roomID.eq(roomID) }.fetchAll(db)
+    for workspace in workspaces {
+      try Workspace.find(workspace.id).delete().execute(db)
+    }
+    if try Room.find(roomID).fetchOne(db) != nil {
+      try Room.find(roomID).delete().execute(db)
+    }
+  }
+
+  private static func harnessAnchors(count: Int) -> [CanvasPoint] {
+    switch count {
+    case 3:
+      return [
+        CanvasPoint(x: -560, y: 0),
+        CanvasPoint(x: 0, y: 0),
+        CanvasPoint(x: 560, y: 0),
+      ]
+    default:
+      return [
+        CanvasPoint(x: -420, y: -280),
+        CanvasPoint(x: 420, y: -280),
+        CanvasPoint(x: -420, y: 280),
+        CanvasPoint(x: 420, y: 280),
+      ]
+    }
+  }
+
+  private static func harnessTileFrames(
+    anchor: CanvasPoint,
+    count: Int
+  ) -> [CanvasRect] {
+    let offsets: [CanvasPoint] = count == 4
+      ? [
+        CanvasPoint(x: -250, y: -130),
+        CanvasPoint(x: 50, y: -130),
+        CanvasPoint(x: -250, y: 90),
+        CanvasPoint(x: 50, y: 90),
+      ]
+      : [
+        CanvasPoint(x: -300, y: -160),
+        CanvasPoint(x: -60, y: -160),
+        CanvasPoint(x: 180, y: -160),
+        CanvasPoint(x: -180, y: 80),
+        CanvasPoint(x: 60, y: 80),
+      ]
+    return offsets.map { offset in
+      CanvasRect(
+        x: anchor.x + offset.x,
+        y: anchor.y + offset.y,
+        width: count == 4 ? 180 : 170,
+        height: count == 4 ? 140 : 120
+      )
+    }
+  }
+#endif
 
   private static func seedDemoRoom(
     db: Database,

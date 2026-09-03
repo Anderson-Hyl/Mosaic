@@ -10,6 +10,9 @@ final class CanvasNodeHostView: NSView {
   private let scaleView = FlippedView(frame: .zero)
   private let glanceView = GlanceNodeView(frame: .zero)
   private let haloChrome = CALayer()
+  /// One reusable, presentation-only workspace port. It is updated outside
+  /// `update(node:tier:)` and never participates in hit testing.
+  private let workspacePortLayer = CAShapeLayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
@@ -21,6 +24,9 @@ final class CanvasNodeHostView: NSView {
   private var appliedNode: CanvasNode?
   private var appliedIsSelected = false
   private var appliedInWindow = false
+  private var workspacePortEdge: PortEdge?
+  private var workspacePortAccent: WorkspaceAccent = .standard
+  private var workspacePortWaiting = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -53,6 +59,11 @@ final class CanvasNodeHostView: NSView {
     haloChrome.masksToBounds = false
     haloChrome.isHidden = true
     layer?.insertSublayer(haloChrome, at: 0)
+    workspacePortLayer.name = "mosaic.workspacePort"
+    workspacePortLayer.fillColor = nil
+    workspacePortLayer.strokeColor = nil
+    workspacePortLayer.masksToBounds = false
+    layer?.addSublayer(workspacePortLayer)
     addTrackingArea(
       NSTrackingArea(
         rect: .zero,
@@ -193,6 +204,7 @@ final class CanvasNodeHostView: NSView {
     }
     layoutGlance()
     applyFocusHalo()
+    applyWorkspacePort()
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -213,6 +225,19 @@ final class CanvasNodeHostView: NSView {
     isSettingCameraFrame = false
   }
 
+  /// Projects the one shared workspace relation port owned by this tile. The
+  /// port is decoration only: no target/action or gesture is attached.
+  func updateWorkspacePort(
+    _ edge: PortEdge?,
+    accent: WorkspaceAccent = .standard,
+    waiting: Bool = false
+  ) {
+    workspacePortEdge = edge
+    workspacePortAccent = accent
+    workspacePortWaiting = waiting
+    applyWorkspacePort()
+  }
+
   /// Content follows the host's size the moment it changes, not at the next
   /// layout pass. The canvas sets `update(node:…)` and `frame` in that order,
   /// so on the way into fullscreen the update would otherwise size the content
@@ -227,6 +252,7 @@ final class CanvasNodeHostView: NSView {
     }
     layoutGlance()
     applyFocusHalo()
+    applyWorkspacePort()
   }
 
   private var hasSettledContentGeometry: Bool {
@@ -312,6 +338,48 @@ final class CanvasNodeHostView: NSView {
       }
     }
     CATransaction.commit()
+  }
+
+  private func applyWorkspacePort() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else {
+      workspacePortLayer.isHidden = true
+      workspacePortLayer.path = nil
+      return
+    }
+    workspacePortLayer.isHidden = false
+    workspacePortLayer.frame = bounds
+    let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+    let midpoint = edge.midpoint(in: rect)
+    let radius: CGFloat = workspacePortWaiting ? 4.5 : 3.25
+    workspacePortLayer.path = CGPath(
+      ellipseIn: CGRect(
+        x: midpoint.x - radius,
+        y: midpoint.y - radius,
+        width: radius * 2,
+        height: radius * 2
+      ),
+      transform: nil
+    )
+    workspacePortLayer.contentsScale = window?.backingScaleFactor ?? 2
+    let accent = workspacePortAccent.rgba
+    let accentColor = NSColor(
+      srgbRed: accent.red,
+      green: accent.green,
+      blue: accent.blue,
+      alpha: 1
+    )
+    if workspacePortWaiting {
+      workspacePortLayer.fillColor = nil
+      workspacePortLayer.strokeColor = theme.colors.waiting.cgColor
+      workspacePortLayer.lineWidth = 2.5
+    } else {
+      workspacePortLayer.fillColor = accentColor.withAlphaComponent(0.94).cgColor
+      workspacePortLayer.strokeColor = nil
+      workspacePortLayer.lineWidth = 0
+    }
   }
 
   override func rightMouseDown(with event: NSEvent) {

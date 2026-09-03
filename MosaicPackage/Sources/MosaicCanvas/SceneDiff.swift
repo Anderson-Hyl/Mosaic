@@ -75,6 +75,13 @@ public struct SceneDiff: Equatable, Sendable {
       || !movedWorkspaceIDs.isEmpty
   }
 
+  /// Every model change that can move a harness endpoint or alter the set of
+  /// relationships. Viewport, selection, focus, attention and presentation
+  /// changes deliberately do not invalidate the cached world curves.
+  public var invalidatesWorkspaceHarnessGeometry: Bool {
+    hasNodeChanges || hasWorkspaceGeometryChanges
+  }
+
   /// Diff model geometry only. Title/content/accent/layout changes that leave
   /// frames and anchors alone do not count as moves (hosts still update in
   /// place).

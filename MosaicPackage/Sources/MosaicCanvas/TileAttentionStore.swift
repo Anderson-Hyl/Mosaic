@@ -105,6 +105,8 @@ public final class TileAttentionStore {
     globalObservers[token] = nil
   }
 
+  var globalObserverCountForTesting: Int { globalObservers.count }
+
   /// BEL (or any explicit "this tile wants you"). Does not refresh
   /// `updatedAt` if already waiting, so "oldest waiting" stays stable.
   public func bell(for id: CanvasNodeID) {

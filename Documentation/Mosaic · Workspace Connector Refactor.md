@@ -2,9 +2,9 @@
 
 | 字段 | 值 |
 | --- | --- |
-| 日期 | 2026-09-02 |
-| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已全部按推荐值确认；待重新生成 .agent 计划后进入 S1+S2 |
-| 主要输入 | Design/Redesign/Workspace Redesign.html；代码核对（分支与 main 相同）；本机 Mosaic / Mosaic Debug 库的只读统计 |
+| 日期 | 2026-09-02 · 更新 2026-09-03 |
+| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；worktree 上 S1+S2 的 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移），harness geometry / controller 与 seed room 测试进行中 |
+| 主要输入 | Design/Redesign/Workspace Redesign.html；Design/Redesign/Workspace Hub 形态.html（2026-09-03 形态与交互讨论稿）；代码核对；本机 Mosaic / Mosaic Debug 库的只读统计 |
 | 术语 | Workspace 是持久概念，名字不变；画布节点叫 hub，线叫 wire，端点叫 port，整束在代码内部叫 harness |
 | 文件名 | 保留 Workspace Connector Refactor.md 不改，.agent/current/plan.md 按此路径引用本文 |
 | 范围 | Workspace 语义、数据、画布交互、线束渲染、上下文解析、MCP 与迁移 |
@@ -180,6 +180,7 @@ TileAttentionStore 已经是 app 级 runtime store，状态不进 SQLite、不�
 - anchor：hub 的世界坐标
 - accent
 - shortcutDigit：1–9；使用 Cmd-Shift 修饰键，与 tile 的 Cmd-digit 分属两个输入空间
+- isFolded：折叠态，持久；成员隐藏但占位
 
 以下字段不属于 hub v1：
 
@@ -200,6 +201,7 @@ CanvasNode 增加 workspaceID: UUID?，initializer 给 nil 默认值，以降低
 - workspaceID 变化不修改 frame。
 - Room 迁移时，Workspace 与成员 tile 作为一个原子操作跨 Room；普通 hub 拖动绝不带动 tile。
 - 保存前验证 Workspace 与 tile 的 roomID 一致。
+- 不加 hidden 字段：隐藏 = 成员 ∧ 所属 Workspace.isFolded ∧ 不在 runtime 的 revealed 集合。断开、换接、删除 Workspace 都自然让 tile 重新可见。
 
 ### CanvasWorkspacePresentation
 
@@ -209,6 +211,7 @@ CanvasNode 增加 workspaceID: UUID?，initializer 给 nil 默认值，以降低
 - memberIDs 从 CanvasNode.workspaceID 派生。
 - waiting/running 等来自 TileAttentionStore。
 - Git branch/dirty 只在展开或可见时异步查询并缓存，复用现有 GitInspect 能力。
+- 端口顺序（按正面投影位置）、每个端口的灯态（运行、空闲、waiting、已退出、目录未跟上）与 revealedMemberIDs 都是 runtime 展示数据。
 
 Git 信息不进 Workspace 表，也不进入 undo。
 
@@ -225,6 +228,8 @@ Git 信息不进 Workspace 表，也不进入 undo。
 - anchorX REAL
 - anchorY REAL
 - shortcutDigit INTEGER
+
+v10 已随 worktree 的 membership cutover 落地。折叠态另起一条 v11：workspaces.isFolded INTEGER NOT NULL DEFAULT 0，随 S4 的折叠 PR 一起进入，不改写已提交的 v10。
 
 不建议直接把 originX/originY 改名或偷偷复用，原因是旧字段表示矩形左上角，而 anchor 表示 hub 中心；混用会令迁移、调试和回退语义不清。shortcutDigit 在每个 Room 的 Workspace 集合内唯一，取值范围为 1–9；它与 tile.shortcutDigit 不冲突，因为实际 chord 分别是 Cmd-Shift-digit 与 Cmd-digit。
 
@@ -285,11 +290,37 @@ S1 与 S2 合成一个 PR：两者都是模型与持久化改动，没有 UI。�
 
 - 新建或尚未启动的 Terminal/Agent：首次启动直接使用 Workspace directory。
 - 已运行的 session：连接立即改变持久上下文与将来的重启目录，但不改变当前进程 cwd。
-- 连接后若当前 cwd 与 Workspace directory 不同，用现有 toast 提示“Shell keeps its directory · Restart here”，点击才重启；否则设计稿那句“connect → cwd becomes …”在用户眼里就是坏的。
+- 连接后若当前 cwd 与 Workspace directory 不同，用现有 toast 提示“Shell started in <启动目录> · Restart here”，点击才重启；否则设计稿那句“connect → cwd becomes …”在用户眼里就是坏的。
 - hub 或 tile 菜单同时提供显式的“在 Workspace 目录启动新 shell”或“发送 cd…”动作，并清楚说明副作用。
 - 不在 v1 自动重启 session，也不偷偷发送命令。
 
 这是产品文案与设计稿需要同步修正的地方。
+
+### 连接时的三类 tile
+
+连接改变的是继承，不是覆盖，也改不了正在运行的进程。tile 按当前状态分三类：
+
+| tile 当前状态 | 连接到目录不同的 hub | 断开或换接 | 标记与出口 |
+| --- | --- | --- | --- |
+| Files / Git，rootPath 为空 | 立刻切到 Workspace 目录 | 把原来继承到的目录 pin 进 rootPath，复用 RoomOutline.swift:737 跨 Room 移动的规则 | 无 |
+| Files / Git，rootPath 已设 | 保持覆盖 | 保持 | 端点空心；菜单 Use workspace folder 清掉覆盖 |
+| Terminal 未启动或已退出 | 下次启动即在 Workspace 目录 | 下次启动回到 Room 目录 | 无 |
+| Terminal 运行中，启动目录 ≠ Workspace 目录 | 进程不动；持久上下文与下次启动目录改变 | 同上，不发 cd | 端点空心；toast “Shell started in <启动目录> · Restart here”；菜单 Send cd… 并写明副作用 |
+| Agent 未启动，workingDirectory 为空 | 下次启动在 Workspace 目录 | 同 Terminal | 无 |
+| Agent，workingDirectory 已设 | 保持 | 保持 | 端点空心；菜单 Use workspace folder |
+| Agent 运行中，目录 ≠ Workspace 目录 | 进程不动 | 不动 | 端点空心；toast “Agent keeps <启动目录> · Start a new agent here” |
+
+### Agent 的重启是新会话
+
+claude 的会话记录按项目目录存放，AgentSessionLocator.transcriptExists 查找时带着 workingDirectory。所以“在新目录重启”对 agent 意味着新会话，不是搬家。agent 的 toast 不写 Restart here，写 Start a new agent here：走同一个 hub 的 quick add 新建一张 agent tile，旧的留着直到用户自己关。终端可以 Restart here，shell 重启丢历史是用户能预期的。
+
+### 判定只看启动目录
+
+Mosaic 不追踪 shell 的实时 cwd，没有 OSC 7，也没有 proc_pidinfo。v1 比较的是 session 的启动目录与 Workspace 目录，空心标记直到重启才消失；文案写 started in，不写 is in。实时 cwd 以后可用 proc_pidinfo 的 PROC_PIDVNODEPATHINFO 补上，不进 v1。
+
+### Cmd-G 的目录来源
+
+设计稿说“取自 Shell 的 cwd”，实际能取到的是各 tile 解析出的目录。sheet 的默认值取多数，少数几张按上表处理，端点空心。
 
 ---
 
@@ -299,11 +330,12 @@ S1 与 S2 合成一个 PR：两者都是模型与持久化改动，没有 UI。�
 
 | 状态 | 视觉 | 行为 |
 | --- | --- | --- |
-| collapsed | 名称、颜色、成员数的小型 hub；线束降噪 | 单击展开并聚焦 |
+| collapsed | 名称、颜色、成员数与一排灯的胶囊；线汇到胶囊右端并降噪 | 单击展开并聚焦；点灯跳到该成员 |
 | expanded | 完整信息、quick add、端口；成员线增强 | 可拖 hub，可开始接线 |
 | focused | hub 与成员清晰，其他 tile 降低对比 | 相机 fit hub ∪ member frames |
 | connecting | 一根预览线跟随指针，可连接 tile 高亮 | mouse-up 提交；Esc 取消 |
 | waiting aggregate | amber count；对应成员线 amber | 不改变持久状态 |
+| folded | 卡片或胶囊上一排成员芯片，成员隐藏但占位，线不画 | 点芯片露出一张；折叠按钮、右键或快捷键展开 |
 
 展开建议是每 Room 至多一个 runtime workspaceID。点击 hub 同时更新持久的 activeWorkspaceID 与 runtime expandedWorkspaceID；Esc 只收起，不回滚用户已经导航到的相机位置。重开 Room 时 expandedWorkspaceID 为 nil。
 
@@ -321,8 +353,12 @@ activeWorkspaceID 的含义应收窄为“sidebar/导航中的当前 Workspace�
   - Move to Workspace…
   - Disconnect from Workspace
 - 小端口的视觉尺寸可以遵循设计稿，但 hit target 必须使用独立的屏幕空间命中范围，不能要求用户精确点击 6 px 圆点。
+- 拉线落在目标 tile 的任何位置都算命中，边缘亮出目标端点；进入 24 px 内自动吸附，Force Touch 触控板上给一次 haptic。
+- 从列尾空口拉到空白处松手：在落点新建一张 tile 并连接，弹 Shell / Agent / Files / Git 四项小菜单，回车选第一个；走 S6 的 createTile(workspaceID:)。一个手势同时决定接到哪个 hub 和放在哪里，quick add 按钮只是它的快捷版。
+- 断开时把原先继承到的目录 pin 进 Files / Git 的 rootPath，复用 RoomOutline.swift:737 跨 Room 移动的规则，视图不跳。
+- 线段本身可抓：拖线段，另一端的 tile 跟着走，只改 frame；双击线段，tile 收回正面列尾的空位。线的命中范围是可见段的 8 px，只在 hub 展开时生效。这用手动方式解决了异议 6 的“成员太远 fit 过度缩小”，不引入自动布局。
 
-普通 tile drag 永远只改变 frame。即使 tile 穿过 hub 或旧 Workspace 的历史区域，也不加入、不离开。
+普通 tile drag 永远只改变 frame。即使 tile 穿过 hub 或旧 Workspace 的历史区域，也不加入、不离开。唯一的显式例外是 hub 卡片本身：把 tile 拖到卡片上，指针停留 250 ms 后卡片亮起并显示“接到 <name>”，松手即连接并归位到正面列尾；Esc 取消，一次 undo 还原。从卡片旁边经过不触发。多张 tile 仍用 Cmd-G。
 
 ### Hub 拖动
 
@@ -330,6 +366,7 @@ activeWorkspaceID 的含义应收窄为“sidebar/导航中的当前 Workspace�
 - wire 路径实时更新。
 - 不移动、不缩放成员 tile。
 - mouse-up 时提交一次持久 action；拖动中保留在 AppKit 本地 transient state，避免每个 mouseDragged 事件进入 reducer 与 SQLite。
+- ⌥ 拖：hub 与全部成员一起平移，相对位置不变，复用 Move Workspace to Room 保持相对位置的逻辑；拖动中只平移 harness 容器，mouse-up 一次提交。旧 Region 拖框带走 tile 的习惯用这个修饰键显式找回。
 
 ### 快捷跳转
 
@@ -338,6 +375,8 @@ activeWorkspaceID 的含义应收窄为“sidebar/导航中的当前 Workspace�
 - tile 的 Cmd-digit 规则完全不变，二者不共享唯一性。
 - Cmd-K 新增 Workspace 目的地。JumpPaletteDestination 今天没有这一类，这是新功能，归入 S4，与 hub 点击和 Cmd-Shift-digit 走同一条 focus 路径。
 - hub badge 必须画出 Shift 修饰键，不能简写成会与 tile 混淆的 Cmd-digit。
+- 进入 Workspace 后，Tab / Shift-Tab 沿端口顺序在成员间移动焦点，Return 进入 tile 内容，Esc 收起；镜头只在目标出画时平移。端口顺序就是 Tab 顺序，这是梳状形态独有的资产。
+- 端口本身可点：点端口等于按该成员的 Cmd-digit；hover 端口弹出 preview 档的小窗，看 agent 最后几行不移镜头；右键端口是成员菜单：Restart here、Send cd…、Disconnect、Move to…。
 
 ### 创建与可发现性
 
@@ -347,7 +386,7 @@ activeWorkspaceID 的含义应收窄为“sidebar/导航中的当前 Workspace�
    - 从现有 Lobby graduate 的 Enclose Workspace 路径改出来，创建改为 hub 加成员；
    - 打开轻量 sheet；
    - 默认绑定所选 tile；
-   - hub 放在选集附近的 free point；
+   - hub 放在选集包围盒的左侧、与顶部对齐；左侧没有空间依次试上、右、下。不用质心，质心几乎总是压在 tile 上；
    - 不移动所选 tile。
 2. 空白处右键或 New Item 中选择 New Workspace…：
    - 创建空 hub；
@@ -361,7 +400,7 @@ activeWorkspaceID 的含义应收窄为“sidebar/导航中的当前 Workspace�
    - 现有流程创建 2+1 布局的 Workspace；
    - 改为创建 hub，并 quick add Files、Git 和一个 Agent 或 Terminal，放在 hub 周围。
 
-hub 上的 Shell、Agent、Files quick add 必须通过统一 createTile(workspaceID:) 路径创建。新 tile 放在 hub 周围的可用位置，但归属来自 workspaceID，不来自落点。
+hub 上的 Shell、Agent、Files quick add 必须通过统一 createTile(workspaceID:) 路径创建。新 tile 落在 hub 正面列的下一个空位，但归属来自 workspaceID，不来自落点。Worktree… 与拖入文件夹生成的 tile 同样落在正面成列。第五条入口是从列尾空口拉线到空白处，见“连接与断开”。
 
 Cmd-G 是提案，不是既有约定。已核对：⌘G 与 ⌘⇧1…9 在 MosaicApplication 菜单和 MosaicRootViewController 的事件 monitor 里均未绑定，可以直接使用。
 
@@ -378,6 +417,35 @@ Workspace focus 与 Overview 不同：
 
 - Workspace focus 是一次导航，Esc 收起高亮但不恢复旧 viewport。
 - Overview 仍遵循现有快照与 Esc 恢复规则。
+- 指路牌：成员在画外时，线在视口边缘停下，挂一枚 screen-space 的牌（名字、Cmd-digit，waiting 时整枚琥珀），点一下镜头过去。只给展开的 Workspace 和 waiting 的线挂牌，其余线到边缘淡出。⌥` 的 inbox 仍是 Room 级，指路牌是 Workspace 级，两者不重复。
+- 胶囊永不出画：当前 Workspace 的 collapsed 胶囊 clamp 在视口内，锚点出画时贴到最近的边跟着走，镜头回来它回到锚点；只对 active Workspace 做。
+
+### 折叠与俯瞰
+
+两者基于同一个能力：hub 可以把成员收进来。折叠是持久的、按 Workspace 的；俯瞰是临时的、全 Room 的。收进来的 tile 会话照跑、注意力照报，只是不占视线。
+
+折叠：
+
+- 触发：卡片上的折叠按钮、hub 右键菜单、当前 Workspace 时按 Cmd-Shift-H（键位待与菜单核对）。再按一次展开。
+- 隐藏 = 成员 ∧ Workspace.isFolded ∧ 不在 runtime 的 revealed 集合。不给 tile 加 flag，断开、换接、删除 Workspace 都自然让 tile 重新可见。持久化只加一列 workspaces.isFolded（v11）。
+- 隐藏的 tile 仍占位：open-space 找空位时算作已占，展开时不会叠在别人身上。
+- 隐藏的 tile 不进框选、不进命中，但进 Cmd-K、Cmd-digit 与 ⌥` inbox：跳过去就露出它。MCP 的 list/read 回 hidden。
+- 折叠卡片上留一排成员芯片（名字、Cmd-digit、灯）。点芯片只露出那一张并跳过去，再点收回；⌥` 跳到折叠中的 waiting 成员走同一条路，不把整组打开。露出是 runtime 状态，重开 Room 回到全折叠。
+
+俯瞰（⌥O）：
+
+- 成员收进各自的 hub，画面只剩 glance 尺寸的 hub 卡片（名字、路径、成员数、一排灯）和自由 tile 的 glance 身份卡。
+- 成员留一层很淡的脚印保住空间记忆；“只显示 hub”作为旋钮。已折叠的 hub 没有脚印。
+- 点 hub 卡片 = 退出俯瞰并 fit 到那个 Workspace，与 Cmd-Shift-digit 同一条路径；Esc 照旧恢复原视口。⌥O 轻点锁定、按住即松开退出的现有行为不变（MosaicRootViewController.handleOverviewEvent）。
+- 俯瞰的收起是临时的，不写 isFolded。
+
+| | 折叠 | 俯瞰收起 |
+| --- | --- | --- |
+| 范围 | 一个 Workspace | 整个 Room |
+| 持久 | 是，workspaces.isFolded | 否，随 overview 结束 |
+| 触发 | 折叠按钮、右键、Cmd-Shift-H | ⌥O |
+| 成员画法 | 隐藏且占位，芯片可露出一张 | 淡脚印，点卡片进入 |
+| 注意力 | 灯、脉冲、指路牌照常 | 灯照常，inbox 照常 |
 
 ### 删除与跨 Room
 
@@ -385,6 +453,28 @@ Workspace focus 与 Overview 不同：
 - Delete Workspace and Tiles 明确确认后删除显式成员及对应 runtime session。
 - Move Workspace to Room 携带 hub 和所有成员，因为跨 Room wire 不合法；保持成员之间的相对位置，整体落到目标 Room 的 free space。
 - 只拖 hub 绝不能触发 Move Workspace to Room 的群组移动语义。
+
+### 手势语法
+
+所有动作都是“从哪里拖到哪里”。同一个起点在不同落点上做不同的事，没有第二套手势要学。
+
+| 起点 | 落点或动作 | 结果 |
+| --- | --- | --- |
+| 列尾空口 | 拖到 tile | 连接 |
+| 列尾空口 | 拖到空白 | 在那里新建并连接（Shell / Agent / Files / Git） |
+| tile 端点 | 拖到空白 | 断开，原目录 pin 住 |
+| tile 端点 | 拖到另一个 hub 的空口 | 换接，“Move from A to B” |
+| tile | 拖到 hub 卡片 | 连接并归位到正面列尾 |
+| tile | 拖到其他任何地方 | 只移动，归属不变 |
+| 线段 | 拖 | 另一端的 tile 跟着走 |
+| 线段 | 双击 | tile 收回正面列尾空位 |
+| hub | 拖 | 只动 hub |
+| hub | ⌥ 拖 | 整组一起走 |
+| hub | 折叠按钮 / 右键 / Cmd-Shift-H | 整组收进 hub，再按展开 |
+| 折叠卡片上的芯片 | 点 | 只露出那一张并跳过去 |
+| 端口 | 点 / hover / 右键 | 跳转 / 预览 / 成员菜单 |
+| 键盘 | Cmd-Shift-digit · Tab · Shift-Tab · Return · Esc | 进入 · 下一个 · 上一个 · 进内容 · 收起 |
+| ⌥O | 轻点锁定 / 按住即松开退出 | 俯瞰：成员收进 hub，只剩卡片 |
 
 ---
 
@@ -414,18 +504,42 @@ Workspace focus 与 Overview 不同：
 
 若 3 hub 图好看而 50 tile 图不可读，线束方案仍未完成，只是这个判断挪到 S10。
 
+### 画布形态
+
+形态不是布局开关，而是三个默认值：hub 落在哪、端口怎么排、线怎么走。tile 的位置永远是用户的，open = highlight，不 reflow。2026-09-03 的讨论稿（Design/Redesign/Workspace Hub 形态.html）比较了放射、单侧梳、母线、集束、只标记五种形态，结论：
+
+- 默认是单侧梳：hub 是成员列的列首，端口沿朝向成员的那条边排成列表，线是横向的短 S 曲线，画在 tile 下面。成员紧贴时线只在缝隙里露出一小段，噪音与离散度成正比。
+- 放射不禁止，只在用户自己把 tile 摆成一圈时出现；它是退化形态，不是默认形态。母线与集束不做：前者把要维护的几何请了回来，后者需要本文已否决的路由。
+- 静止态就是“只标记”：collapsed 胶囊 + tile 端点，线汇到胶囊右端并降到低对比；展开时端口列表与线满亮；拖散时线随离散变长，背面端口只在有成员真在那边时出现。
+- 出生位置：quick add、Worktree…、拖入文件夹与拉线新建的 tile 都落在 hub 正面列的下一个空位。Cmd-G 的 hub 落点在选集包围盒左侧、顶部对齐。
+- 收起即汇拢：收起时线汇到胶囊右端，展开就是扇开。
+- v1 不做手动端口排序：端口顺序随 tile 位置变化，交换时动画。
+- 不做五种形态的风格开关。它们的差别在三个默认值，做成开关意味着五套创建落点、端口命中、路由与测试矩阵，还要定义不同风格 hub 的混排。v1 之后最多开三个呈现旋钮，见下文。
+
+同一 Room 里多个 worktree hub 像多张工作台上下排开，互不交错，这正是 v1 的成功标准场景。
+
 ### Wire 路由
 
 v1 推荐确定性的 cubic Bézier，不做障碍物自动绕行：
 
 - 线画在 tile 下、canvas floor 上。
-- tile 端点取面向 hub 的最近边。
-- hub 端口按成员的极角或边方向稳定排序。
-- 边切换加入小范围 hysteresis，避免拖 hub 时端点在左右边之间抖动。
+- 端口沿正面一条边排成列表，按成员在该边上的投影位置排序，同一条边上的线永不交叉；列尾固定一个空口作为拉线起点。背面、顶、底边的端口只在有成员真在那边时出现。
+- tile 端点落在标题栏靠近 hub 的那个角。
+- 正面由成员多数决定，默认右侧（sidebar 在左，阅读从左到右）；若成员多在下方，正面就是底边，端口横排，同一个模型。
+- 翻面加迟滞：hub 越过成员包围盒中线约四分之一 tile 宽才翻，避免拖 hub 时端点在左右边之间抖动。
 - 不进行昂贵且跳动的 obstacle routing。
 - path 只缓存计算结果，不持久化。
 
 线路穿过无关 tile 时会被 tile 遮住，这是有意的层级，而不是把线画到内容之上。
+
+### 面板与灯
+
+端口列是这组 tile 的面板，不只是接线的地方。
+
+- 每个端口是一盏灯，沿用 TileAttentionDot 的语义：运行实心，空闲半透明，waiting 琥珀加一圈晕，已退出灰环，目录未跟上空心。晕是一层洗色，不是雷达脉冲。
+- 端口旁标 Cmd-digit；点端口跳到该成员，hover 弹出 preview 档小窗，右键是成员菜单。
+- collapsed 胶囊里保留同一排灯；俯瞰卡片也用这排灯。
+- 空心端点只表示目录未跟上，琥珀留给 waiting，两者不混用。
 
 ### Hub 的缩放层级
 
@@ -434,6 +548,33 @@ hub 的 anchor 始终是世界坐标，但“28 px pill”在设计稿中仍有�
 - collapsed hub 是屏幕空间恒定的 pill，Overview 的 glance card 已经是屏幕空间身份的先例；远景互相覆盖时按 waiting、focus、其余的顺序让位。
 - expanded 卡片跟随 canvas zoom；低于 thumbnail 阈值时自动收起为 collapsed。
 - 阈值复用 NodeRenderTierResolver，不在模型里硬编码视觉像素。
+
+### 动效
+
+动效只负责解释动作，不做主角。每一个都由用户动作或状态变化触发一次，没有常驻动画。
+
+| 动效 | 触发 | 时长 | Reduce Motion | 落点 |
+| --- | --- | --- | --- | --- |
+| 扇开 | 点胶囊、Cmd-Shift-digit、Cmd-K | 220 ms，端口错开 30 ms | 直接展开 | WorkspaceHubView + harness layer |
+| 吸附 | 拉线进入 tile 24 px | 120 ms，一次 haptic | 直接吸附，无 haptic | WorkspaceHarnessController |
+| 回缩 | 断开松手 | 200 ms | 直接消失 | harness layer |
+| 出生 | quick add、拉线到空白 | 260 ms | 直接出现 | createTile(workspaceID:) 完成后 |
+| 脉冲 | waiting 开始 | 600 ms，一次 | 直接点亮 | TileAttentionStore → CAShapeLayer strokeStart/strokeEnd |
+| 拎起 | 拖 hub、⌥ 拖 hub | 线滞后不超过 60 ms | 无滞后 | mouseDragged 的 transient state |
+
+不做的事：常驻呼吸、电流流动（异议 5）、声音、指路牌叠加。
+
+### 呈现旋钮（v1 之后）
+
+梳状几何只保留一份，只在呈现层开三个开关，它们已经覆盖放射、梳、只标记之间合理的区间：
+
+| 旋钮 | 取值 | 成本 |
+| --- | --- | --- |
+| 线的显示 | 常显 · 只在展开时 · 从不（只留端点） | 呈现层一个枚举，几何不变 |
+| 正面方向 | 自动 · 左 · 右 · 上 · 下 | 覆盖多数决的一行判断；持久化时为可空列 |
+| 线的形状 | 曲线 · 直线 | path builder 一个分支 |
+
+母线与集束不进旋钮，它们各需一套路由。动效不做逐项开关，只跟随系统 Reduce Motion，最多一个总开关。
 
 ### Token 与无障碍
 
@@ -610,7 +751,7 @@ mosaic_present(workspace_id:) 的“把区域投影到全屏”与新设计直�
 
 ### 2. 插上正在运行的 Terminal 不能自动改 cwd
 
-结论：不注入 cd，不重启。连接改变后续 session 的继承；当前 session 用 toast 给出“Shell keeps its directory · Restart here”的显式出口，菜单再提供新 shell 与 cd 动作。
+结论：不注入 cd，不重启。连接改变后续 session 的继承；当前 session 用 toast 给出“Shell started in <启动目录> · Restart here”的显式出口，菜单再提供新 shell 与 cd 动作。
 
 ### 3. Workspace badge 不能省略 Shift
 
@@ -643,6 +784,12 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 设计稿的“接头”若写成 connector，会与图形工具里“两个图形之间的线”撞车；adapter 则暗示接口转换，而这个节点只是上下文的源头。
 
 结论：概念仍叫 Workspace；画布节点 hub、线 wire、端点 port、整束 harness。本文其余部分已按此改写。
+
+### 9. 默认形态是单侧梳，不是放射
+
+设计稿 5a 的线按朝向从 hub 四边出，默认会长成放射：hub 占住主角 tile 想待的中心，端口没有顺序，也没有固定的“下一个空口”，蜘蛛感来自方向而不是数量。
+
+结论：默认单侧梳，放射只作为用户自己摆出来的退化形态；详见“画布形态”。
 
 ---
 
@@ -693,6 +840,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - workspaces.anchorX/anchorY/shortcutDigit 追加迁移。
 - 旧 region center → anchor；未放置 Workspace 延迟放置。
 - create/update/delete store API 改为 hub 语义。
+- isFolded 不在 v10；随 S4 作为 v11 追加。
 
 验收：
 
@@ -711,6 +859,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - WorkspaceHubView 与 CanvasNodeHostView port decoration；线束交互放在新的 WorkspaceHarnessController，三个新类型从第一天起独立于 InfiniteCanvasNSView。
 - SceneDiff 的 Workspace moved 判定改为 anchor。
 - DEBUG seed room 变体与快照测试。
+- 形态：正面端口列表、S 曲线、端点在标题栏近角、收起时线汇到胶囊；快照覆盖静止、展开、拖散三态。
 - 先不允许连接/断开；内部开关可切 old region 与 new harness。
 
 验收：
@@ -730,6 +879,9 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - Esc 收起；unrelated tile 可退出 focus。
 - hub drag 使用 transient state，mouse-up 一次提交。
 - sidebar focus 改到同一路径。
+- 端口可点、可 hover 预览；Tab / Shift-Tab 沿端口顺序走焦点。
+- 指路牌与胶囊 clamp。
+- 折叠、展开与露出一张（v11 的 isFolded 随本阶段进入）；Overview 把成员收进 hub 卡片，成员画淡脚印。
 
 验收：
 
@@ -738,6 +890,8 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - focus 的 union frame 只包含 hub 与显式成员。
 - 空 Workspace 仍可聚焦。
 - pointer、sidebar 与快捷键聚焦得到相同 harness bounds。
+- 折叠后成员隐藏但仍占位；断开或删除 Workspace 后 tile 立即可见；重开 Room 露出集合清空。
+- Tab 顺序与端口顺序一致；俯瞰下每个 hub 一张卡片，自由 tile 照旧。
 
 ### S5a · 菜单式 connect、disconnect 与 replug（在 S6 之前）
 
@@ -745,6 +899,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 
 - batch membership action、同 Room 校验与 undo memento。
 - tile/sidebar/context menu 的 Connect to Workspace…、Move to Workspace…、Disconnect 入口，键盘和 VoiceOver 可达。
+- 端口右键的成员菜单：Restart here、Send cd…、Disconnect、Move to…。
 
 验收：
 
@@ -758,12 +913,15 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 
 - port hit-test、drag preview、candidate highlight、边切换 hysteresis。
 - 手势提交复用 S5a 的同一个 action。
+- 拉线到空白处新建并连接（菜单走 S6 的 createTile）；拖 tile 到 hub 卡片连接并归位；线段拖拽与双击收回；⌥ 拖 hub 整组平移；吸附与 haptic。
 
 验收：
 
 - 取消手势不产生持久变化。
 - 视觉小端口有合适的屏幕空间 hit target。
 - 拉线与菜单产生相同的 state、undo 与 persistence。
+- 拖 tile 从 hub 旁经过不改 workspaceID；只有停在卡片上 250 ms 后松手才连接。
+- 线段拖拽只改另一端 tile 的 frame；⌥ 拖后成员相对位置 bit-for-bit 不变。
 
 ### S6 · 创建与上下文（在 S5a 之后、S5b 之前）
 
@@ -774,8 +932,10 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - folder drop → hub，属新功能。
 - quick add Shell/Agent/Files；Worktree… 改为 hub 加三张 quick add tile。
 - createWorkspace 进 undo。
-- 连接运行中 Terminal 后的“Shell keeps its directory · Restart here” toast。
+- 连接运行中 Terminal 后的“Shell started in <启动目录> · Restart here” toast。
 - 所有内容 view 与 agent runtime 使用统一 directory resolver。
+- 连接运行中 Agent 后的“Agent keeps <启动目录> · Start a new agent here” toast；目录不同的端点画空心；断开时 pin 目录。
+- 出生位置：quick add、Worktree…、拖入文件夹与拉线新建都落在正面列；Cmd-G 的 hub 落点在包围盒左侧顶对齐。
 
 验收：
 
@@ -784,6 +944,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - 已运行 PTY 不被重启、不收到隐式 cd。
 - 新 session 从 Workspace directory 启动。
 - Cmd-G 之后 Cmd-Z 撤销创建。
+- 断开后 Files / Git 的 rootPath 被 pin 成原目录，视图不跳。
 
 ### S7 · Attention、摘要与下游表面
 
@@ -793,6 +954,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - 展开时延迟加载 branch/dirty。
 - sidebar counts、Jump Palette subtitle、room outline 使用显式成员。
 - update/delete/move-to-room 采用成员 ID。
+- 端口灯态五种：运行、空闲、waiting、已退出、目录未跟上（空心）；waiting 开始时沿线一次脉冲；指路牌 waiting 变琥珀。
 
 验收：
 
@@ -809,6 +971,7 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - 增 mosaic_set_tile_workspace。
 - 增加或对齐 mosaic_set_workspace_shortcut。
 - mosaic_present(workspace_id:) 进入兼容行为和 deprecation。
+- read/list 输出 isFolded 与每张 tile 的 hidden；update_workspace 可写 isFolded。
 
 验收：
 
@@ -853,6 +1016,8 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 - Reduce Motion、Differentiate Without Color、Increase Contrast、Reduce Transparency。
 - VoiceOver、键盘、菜单与指针完整走查。
 - 删除内部 renderer 开关；决定 legacy 列后续清理 issue。
+- 每个动效的 Reduce Motion 退化；haptic 只在 Force Touch 上启用。
+- 呈现旋钮（线的显示、正面方向、线的形状）留到 v1 之后。
 
 验收：
 
@@ -868,10 +1033,10 @@ hub 最终稿明确“open = highlight, not reflow”。当前 Workspace fullscr
 
 | 层 | 新增或改写的测试 |
 | --- | --- |
-| MosaicCore | membership invariant、directory resolver、端点选择与 hysteresis、wire path bounds、harness union frame |
+| MosaicCore | membership invariant、directory resolver、端口按投影排序无交叉、翻面迟滞、wire path bounds、harness union frame、hidden 推导、open-space 视隐藏 tile 为占位 |
 | MosaicPersistence | v10 migration、workspaceID round-trip、invalid/cross-room repair、delete → nil、unplaced anchor |
-| MosaicFeatures | connect/disconnect/replug、undo/redo、create、delete、move-to-room、focus/open、live PTY 语义 |
-| MosaicCanvas | hub hit-test、drag cancel、port target、seed room snapshot（S3 3 hub / 12 与 4/20，S10 8/50）、LOD、attention style、reduced motion |
+| MosaicFeatures | connect/disconnect/replug、undo/redo、create、delete、move-to-room、focus/open、live PTY 语义、fold/reveal/overview 收起、拖到 hub 卡片的 arming、线段拖拽只改 frame、⌥ 拖相对位置不变、Tab 顺序 = 端口顺序 |
+| MosaicCanvas | hub hit-test、drag cancel、port target、seed room snapshot（S3 3 hub / 12 与 4/20，S10 8/50；静止、展开、拖散三态）、LOD、attention style、端口灯态、脉冲一次性、指路牌交点、胶囊 clamp、reduced motion |
 | MCP | read/create/move/set membership/delete/focus/present compatibility、批量原子性 |
 | Integration | sidebar count = canvas = overview；quick add cwd；Room reload；Overview 与 hub focus 不互相污染 |
 | Performance | 1,000 node culling、20/50 wire pan/zoom、Git metadata 不阻塞主线程绘制 |
@@ -910,7 +1075,7 @@ ViewportCullingTests、SpatialGridTests、TileAttentionTests 与 TileDirectoryTe
 | MosaicCore | CanvasModels.swift、FilesTile.swift 的 TileDirectory、JumpPalette.swift、GitPlacement.swift；新增 WorkspaceHarnessGeometry |
 | MosaicPersistence | Records.swift、Schema.swift、RoomStore.swift、RoomOutline.swift |
 | MosaicFeatures | CanvasFeature.swift、AppFeature.swift、CanvasWorkspaceViewController.swift、MosaicRootViewController.swift、SidebarViewController.swift、WorkspaceEditorViewController.swift、Agent/MosaicAgentServer.swift |
-| MosaicCanvas | CanvasSceneSnapshot.swift、SceneDiff.swift、InfiniteCanvasNSView.swift、CanvasNodeHostView.swift、GitNodeView.swift、CanvasFileDrop.swift；新增 WorkspaceHarnessLayer / WorkspaceHubView / WorkspaceHarnessController |
+| MosaicCanvas | CanvasSceneSnapshot.swift、SceneDiff.swift、InfiniteCanvasNSView.swift、CanvasNodeHostView.swift、GitNodeView.swift、CanvasFileDrop.swift、GlanceNodeView.swift（俯瞰 hub 卡片）；新增 WorkspaceHarnessLayer / WorkspaceHubView / WorkspaceHarnessController |
 | MosaicControl | UIDriver.swift 的 regionMaximizeViewPoint 与 tour 脚本 |
 | MosaicComponents | 只扩充必要的语义 role；复用 MosaicTheme/MosaicPalette |
 | Tests | Core、Persistence、Features、Canvas、MCP 与 Control 中所有 Region 假设 |
@@ -934,6 +1099,14 @@ hub/wire 代码从 S3 第一天起就放在 WorkspaceHarnessController、Workspa
 9. ⌘-拖改为框选 marquee，Cmd-G 从选集建 hub：是。
 10. v1 成功标准改为“一个 Room 里的多 worktree hub 真被用起来”，密度从 3 hub / 12 tile 起步，8/50 留到 S10：是。
 
+2026-09-03 追加确认 5 项：
+
+11. 默认形态为单侧梳：hub 是成员列的列首，端口沿正面一条边排成列表，线是横向 S 曲线；放射只在用户自己把 tile 摆成一圈时出现：是。
+12. 不做五种形态的风格开关；线的显示、正面方向、线的形状三个呈现旋钮留到 v1 之后：是。
+13. 拖 tile 到 hub 卡片上松手 = 连接并归位，作为“tile 拖动只改 frame”的唯一显式例外：是。
+14. 线段可拖拽、双击收回；⌥ 拖 hub 整组平移：是。
+15. 折叠持久（isFolded，v11）、露出一张为 runtime、⌥O 俯瞰把成员收进 hub 卡片：是。折叠快捷键暂定 Cmd-Shift-H，待与菜单核对。
+
 第 4 项已确认，因此“open 不 reflow”与旧 fullscreen/layout 不再需要共存方案；开发中不得临时拼接两套相反语义。
 
 ---
@@ -952,6 +1125,8 @@ hub/wire 代码从 S3 第一天起就放在 WorkspaceHarnessController、Workspa
 - 3 hub / 12 tile 与 4/20 场景在 S3 验证；8/50 场景的噪音和 1,000 node 场景的性能在 S10 验证。
 - 多 worktree hub 的场景在日常 Room 里被真实使用过。
 - 所有迁移、undo、MCP 与关键 UI 测试通过。
+- 手势语法表里的动作全部可用，且每个动作只有一种含义。
+- 折叠、露出一张与俯瞰收起可用；隐藏的 tile 会话不中断、注意力照报。
 
 不属于 v1：
 
@@ -961,6 +1136,9 @@ hub/wire 代码从 S3 第一天起就放在 WorkspaceHarnessController、Workspa
 - 自动改变运行中 shell cwd。
 - 持久化 expanded、hover、wire path 或 attention。
 - 清理 legacy schema 列。
+- 呈现旋钮：线的显示、正面方向、线的形状。
+- 手动端口排序。
+- 实时 cwd 探测（proc_pidinfo）；v1 只比较启动目录。
 
 ---
 
@@ -980,6 +1158,7 @@ hub/wire 代码从 S3 第一天起就放在 WorkspaceHarnessController、Workspa
 - Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md（runtime overlay 先例）
 - Documentation/Mosaic · Attention Layer & Lobby.md
 - Design/Redesign/Workspace Redesign.html
+- Design/Redesign/Workspace Hub 形态.html（2026-09-03 形态与交互讨论稿；线上稿 https://claude.ai/code/artifact/c6f26dbe-6b0b-487c-a7c3-f74fce771139）
 - Design/Redesign/Mosaic 设计检视.dc.html
 - Design/Mosaic Design Audit.dc.html
 - Design/Redesign/Mosaic Tile 检视（离线版）.html
@@ -1016,5 +1195,17 @@ Apple Developer Documentation（通过 Xcode Documentation Search 核对）：
 - 执行顺序改为 S1+S2 → S3（含 S0）→ S4 → S5a → S6 → S5b → S7 → S8 → S9 → S10；S5 拆为菜单式与指针式两半。
 - createWorkspace 进 undo；⌘-拖改为框选；Cmd-G 与 Cmd-Shift-digit 已核对未占用。
 - 决策门增至 10 项；影响文件与测试矩阵补全；S9 附旧块行范围表。
+
+2026-09-03 · 形态与交互讨论合并（讨论稿：Design/Redesign/Workspace Hub 形态.html）：
+
+- 新增“画布形态”：默认单侧梳，放射为退化形态，母线与集束不做；静止即只标记；出生位置与 Cmd-G 落点定死；不做风格开关，三个呈现旋钮后置。
+- Wire 路由改为正面一条边的列表、按投影排序无交叉、列尾空口、端点在标题栏近角；翻面迟滞。
+- 新增“面板与灯”、“动效”、“呈现旋钮（v1 之后）”。
+- 交互设计：hub 状态表加 folded；连接与断开加拉线到空白新建、吸附、断开 pin 目录、线段拖拽与双击、拖到 hub 卡片的唯一例外；Hub 拖动加 ⌥ 整组；快捷跳转加 Tab 沿端口、端口点击 / hover / 右键；创建入口改为正面成列与包围盒左侧；聚焦与相机加指路牌与胶囊 clamp；新增“折叠与俯瞰”与“手势语法”。
+- 上下文与目录语义：新增三类 tile 矩阵、agent 重启即新会话、判定只看启动目录、Cmd-G 目录来源；toast 文案改为 Shell started in <启动目录> · Restart here。
+- 领域模型：CanvasWorkspace 加 isFolded；hidden 由成员关系推导，不加字段；presentation 加端口顺序、灯态与 revealedMemberIDs。Schema：isFolded 作为 v11。
+- 阶段：S3 加形态三态快照；S4 加端口交互、Tab、指路牌、clamp、折叠 / 露出 / 俯瞰；S5a 加端口成员菜单；S5b 加拉线到空白、拖到卡片、线段拖拽、⌥ 拖；S6 加出生位置、agent toast、pin；S7 加灯态与脉冲；S8 加 hidden / isFolded；S10 加 Reduce Motion 与 haptic 条件。
+- 决策门增至 15 项；异议加第 9 条；测试矩阵、影响文件与 v1 完成定义同步。
+- worktree 状态：S1+S2 的 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；WorkspaceHarnessGeometry / WorkspaceHarnessController 与 seed room 测试为未提交的进行中文件。本次只改文档与设计稿，不动它们。
 
 2026-09-02 · 决策门确认：10 项全部按推荐值确认，状态改为 Decided。下一步是重新生成 .agent 计划，再进入 S1+S2。
