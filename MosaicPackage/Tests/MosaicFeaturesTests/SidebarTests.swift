@@ -506,6 +506,31 @@ struct SidebarTests {
   }
 
   @Test
+  func freeTileContextMenuOffersWorkspaceConnect() {
+    let workspace = UUID(46)
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.tile(roomID: UUID(43), tileID: UUID(44)),
+      workspaceMembership: nil,
+      workspaceDestinations: [(workspace, "Project")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.connectPrefix + workspace.uuidString))
+    #expect(!ids.contains(WorkspaceMembershipMenu.disconnectID))
+  }
+
+  @Test
+  func memberTileContextMenuOffersMoveAndDisconnect() {
+    let current = UUID(47)
+    let other = UUID(48)
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.tile(roomID: UUID(43), tileID: UUID(44)),
+      workspaceMembership: current,
+      workspaceDestinations: [(current, "A"), (other, "B")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.movePrefix + other.uuidString))
+    #expect(ids.contains(WorkspaceMembershipMenu.disconnectID))
+  }
+
+  @Test
   func sidebarPinPersistsInAppSettings() throws {
     #expect(try AppSettingsStore.loadSidebarPinned() == false)
     try AppSettingsStore.setSidebarPinned(true)

@@ -47,6 +47,33 @@ struct LobbyGraduateFeatureTests {
   }
 
   @Test
+  func graduateMenuOffersWorkspaceConnectForFreeTiles() {
+    let workspace = UUID(91)
+    let entries = CanvasWorkspaceViewController.graduateMenuEntries(
+      destinations: [],
+      selectedMemberships: [nil],
+      workspaceDestinations: [(workspace, "Project")]
+    )
+    let ids = entries.compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.connectPrefix + workspace.uuidString))
+    #expect(!ids.contains(WorkspaceMembershipMenu.disconnectID))
+  }
+
+  @Test
+  func graduateMenuOffersMoveAndDisconnectForMembers() {
+    let current = UUID(92)
+    let other = UUID(93)
+    let ids = CanvasWorkspaceViewController.graduateMenuEntries(
+      destinations: [],
+      selectedMemberships: [current],
+      workspaceDestinations: [(current, "A"), (other, "B")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.movePrefix + other.uuidString))
+    #expect(!ids.contains(WorkspaceMembershipMenu.movePrefix + current.uuidString))
+    #expect(ids.contains(WorkspaceMembershipMenu.disconnectID))
+  }
+
+  @Test
   func splittingTilesLeavesThisCanvasAndKeepsTheSameIds() async throws {
     let store = try await readyStore()
     let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })

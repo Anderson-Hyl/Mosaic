@@ -3,7 +3,7 @@
 | 字段 | 值 |
 | --- | --- |
 | 日期 | 2026-09-02 · 更新 2026-09-03 |
-| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；worktree 上 S1+S2 的 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移），harness geometry / controller 与 seed room 测试进行中 |
+| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；S1+S2 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；S3 只读 harness renderer 已提交（b8c38c1）；S4 hub navigation / fold / overview 已提交（2c056a3，含 schema v11 `isFolded`）；下一阶段 S5a |
 | 主要输入 | Design/Redesign/Workspace Redesign.html；Design/Redesign/Workspace Hub 形态.html（2026-09-03 形态与交互讨论稿）；代码核对；本机 Mosaic / Mosaic Debug 库的只读统计 |
 | 术语 | Workspace 是持久概念，名字不变；画布节点叫 hub，线叫 wire，端点叫 port，整束在代码内部叫 harness |
 | 文件名 | 保留 Workspace Connector Refactor.md 不改，.agent/current/plan.md 按此路径引用本文 |
@@ -1207,5 +1207,11 @@ Apple Developer Documentation（通过 Xcode Documentation Search 核对）：
 - 阶段：S3 加形态三态快照；S4 加端口交互、Tab、指路牌、clamp、折叠 / 露出 / 俯瞰；S5a 加端口成员菜单；S5b 加拉线到空白、拖到卡片、线段拖拽、⌥ 拖；S6 加出生位置、agent toast、pin；S7 加灯态与脉冲；S8 加 hidden / isFolded；S10 加 Reduce Motion 与 haptic 条件。
 - 决策门增至 15 项；异议加第 9 条；测试矩阵、影响文件与 v1 完成定义同步。
 - worktree 状态：S1+S2 的 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；WorkspaceHarnessGeometry / WorkspaceHarnessController 与 seed room 测试为未提交的进行中文件。本次只改文档与设计稿，不动它们。
+
+2026-09-03 · S3 / S4 落地记录：
+
+- S3 只读 harness renderer 已提交：`b8c38c1`。
+- S4 hub navigation / fold / overview 已提交：`2c056a3`。`isFolded` 与 schema v11（`migrateWorkspaceFoldV11`）属于 S4，不以 HTML mock 的 “v10 isFolded” 为准。
+- 下一阶段为 S5a（菜单式 connect / disconnect / replug 与端口成员菜单）。
 
 2026-09-02 · 决策门确认：10 项全部按推荐值确认，状态改为 Decided。下一步是重新生成 .agent 计划，再进入 S1+S2。

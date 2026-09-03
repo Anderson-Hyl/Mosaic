@@ -1306,6 +1306,14 @@ public struct AppFeature {
           workspaceUpdates: workspaceUpdates,
           state: &state
         ) else { return .none }
+        if state.usesWorkspaceHarness {
+          let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+            workspaces: state.canvas.workspaceDomains,
+            nodes: Array(state.canvas.nodes),
+            revealedIDs: state.revealedWorkspaceMemberIDs
+          )
+          Self.endPresentation(of: hidden.intersection(Set(nodeIDs)), state: &state)
+        }
         return persistCanvasEffect(state: state)
 
       case let .setWorkspaceShortcut(workspaceID, digit):

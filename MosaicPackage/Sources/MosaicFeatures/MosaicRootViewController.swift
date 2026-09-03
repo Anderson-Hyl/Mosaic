@@ -687,6 +687,14 @@ public final class MosaicRootViewController: NSViewController {
         )
       )
     }
+    canvas.onWorkspaceMembershipAssigned = { [weak self] nodeIDs, workspaceID in
+      self?.store.send(
+        .setWorkspaceMembership(
+          nodeIDs: nodeIDs,
+          workspaceID: workspaceID
+        )
+      )
+    }
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
     // region is already under the cursor. A click on open canvas releases it.

@@ -29,6 +29,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
   /// Destructive rows carry the danger color, matching `MosaicButton`'s
   /// `.destructive`: quiet until read, but unmistakably a removal.
   public var isDestructive: Bool
+  public var accessibilityHelp: String?
   /// Non-empty means this row opens a nested menu instead of firing.
   public var submenu: [MosaicContextMenuEntry]
 
@@ -41,6 +42,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     accessory: Accessory = .none,
     isChecked: Bool = false,
     isDestructive: Bool = false,
+    accessibilityHelp: String? = nil,
     submenu: [MosaicContextMenuEntry] = []
   ) {
     self.id = id
@@ -52,6 +54,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     self.accessory = submenu.isEmpty ? accessory : (accessory == .none ? .chevron : accessory)
     self.isChecked = isChecked
     self.isDestructive = isDestructive
+    self.accessibilityHelp = accessibilityHelp
     self.submenu = submenu
   }
 }
@@ -1160,6 +1163,12 @@ private final class MosaicContextMenuRowView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = MenuMetrics.rowCornerRadius
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityIdentifier(item.id)
+    setAccessibilityLabel(item.title)
+    setAccessibilityEnabled(item.isEnabled)
+    setAccessibilityHelp(item.accessibilityHelp)
 
     if let swatch = item.swatch {
       // A color row shows the color itself, not a glyph. Absolute — the

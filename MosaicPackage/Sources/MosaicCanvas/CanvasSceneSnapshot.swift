@@ -209,6 +209,8 @@ public struct CanvasSceneCallbacks: Sendable {
     @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
   public var workspaceMemberRevealToggleRequested:
     @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
+  public var workspaceMemberMenuRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID, NSEvent) -> Void = { _, _, _ in }
   public var overviewWorkspacePickRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
 
   public init(

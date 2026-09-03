@@ -90,6 +90,51 @@ struct MoveToRoomTests {
   }
 
   @Test
+  func tileSettingsOfferWorkspaceMembershipNearMoveToRoom() throws {
+    let room = UUID(94)
+    let workspace = UUID(95)
+    let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .terminal,
+      currentDigit: nil,
+      usedDigits: [],
+      destinations: [(room, "Daily")],
+      workspaceMembership: nil,
+      workspaceDestinations: [(workspace, "Project")]
+    )
+    let ids = entries.compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.connectPrefix + workspace.uuidString))
+    #expect(ids.contains(CanvasWorkspaceViewController.moveToRoomPrefix + room.uuidString))
+    let connectIndex = try #require(
+      ids.firstIndex(of: WorkspaceMembershipMenu.connectPrefix + workspace.uuidString)
+    )
+    let moveRoomIndex = try #require(
+      ids.firstIndex(of: CanvasWorkspaceViewController.moveToRoomPrefix + room.uuidString)
+    )
+    #expect(connectIndex < moveRoomIndex)
+  }
+
+  @Test
+  func windowStreamDisconnectRemainsDistinctFromWorkspaceDisconnect() throws {
+    let workspace = UUID(96)
+    let entries = CanvasWorkspaceViewController.tileSettingsEntries(
+      kind: .windowStream,
+      currentDigit: nil,
+      usedDigits: [],
+      windowStream: WindowStreamMenuState(isBound: true, canFocusSource: true),
+      workspaceMembership: workspace,
+      workspaceDestinations: [(workspace, "Project")]
+    )
+    let ids = entries.compactMap(\.item?.id)
+    #expect(ids.contains(CanvasWorkspaceViewController.unbindWindowItemID))
+    #expect(ids.contains(WorkspaceMembershipMenu.disconnectID))
+    #expect(CanvasWorkspaceViewController.unbindWindowItemID != WorkspaceMembershipMenu.disconnectID)
+    let membership = try #require(
+      entries.compactMap(\.item).first { $0.id == WorkspaceMembershipMenu.disconnectID }
+    )
+    #expect(membership.title == "Disconnect from Workspace")
+  }
+
+  @Test
   func tileSettingsHideMoveWhenThereIsNowhereToGo() {
     let ids = CanvasWorkspaceViewController.tileSettingsEntries(
       kind: .terminal,

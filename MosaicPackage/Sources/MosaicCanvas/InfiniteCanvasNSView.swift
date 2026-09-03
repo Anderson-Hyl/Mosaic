@@ -394,6 +394,9 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.onMemberRevealToggleRequested = { [weak self] id, nodeID in
       self?.callbacks.workspaceMemberRevealToggleRequested(id, nodeID)
     }
+    workspaceHarness.onMemberMenuRequested = { [weak self] id, nodeID, event in
+      self?.callbacks.workspaceMemberMenuRequested(id, nodeID, event)
+    }
     workspaceHarness.onOverviewWorkspacePickRequested = { [weak self] id in
       self?.callbacks.overviewWorkspacePickRequested(id)
     }
@@ -2131,7 +2134,9 @@ public final class InfiniteCanvasNSView: NSView {
         return updated
       }
       rebuildSpatialIndex()
-      updateDropTarget()
+      if workspaceRendererMode == .legacyRegions {
+        updateDropTarget()
+      }
       showAlignmentGuides(guides)
       syncHostViews()
       return
@@ -2377,6 +2382,21 @@ public final class InfiniteCanvasNSView: NSView {
       let framesBeforeDrop = Dictionary(
         uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) }
       )
+      if workspaceRendererMode == .harness {
+        let updates = snapshot.nodes.compactMap { node -> CanvasNodeFrameUpdate? in
+          guard dragStartFrames[node.id] != nil, dragStartFrames[node.id] != node.frame else {
+            return nil
+          }
+          return CanvasNodeFrameUpdate(id: node.id, frame: node.frame)
+        }
+        if !updates.isEmpty {
+          callbacks.nodesMoved(updates)
+        }
+        dropTargetRegionID = nil
+        syncHostViews()
+        scheduleViewportSettle()
+        return
+      }
       let layoutChanged = snapDroppedTilesIntoLayout()
       let membershipTarget = dropTargetRegionID
       let membershipIDs = dragNodeIDs

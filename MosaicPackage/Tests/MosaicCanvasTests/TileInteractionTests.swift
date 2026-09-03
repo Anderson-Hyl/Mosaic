@@ -381,4 +381,52 @@ struct TileInteractionTests {
     #expect(committedFrames.contains { $0.id == existing.id })
     #expect(committedFrames.contains { $0.id == incoming.id })
   }
+
+  @Test
+  func harnessTileDragEmitsNodesMovedWithoutMembership() {
+    let regionFrame = CanvasRect(x: -200, y: -120, width: 400, height: 240)
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Project",
+      frame: regionFrame,
+      layout: .halves
+    )
+    let member = CanvasNode(
+      kind: .note,
+      title: "Member",
+      frame: CanvasRect(x: -350, y: -60, width: 80, height: 60),
+      workspaceID: region.id
+    )
+    let (window, canvas) = makeCanvas(nodes: [member], workspaces: [region])
+    defer { window.orderOut(nil) }
+    canvas.workspaceRendererMode = .harness
+
+    var dropCommits = 0
+    var membershipCommits = 0
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks()
+    canvas.callbacks.workspaceDropCommitted = { _, _, _, _ in dropCommits += 1 }
+    canvas.callbacks.workspaceMembershipChanged = { _, _, _ in membershipCommits += 1 }
+    canvas.callbacks.nodesMoved = { moved = $0 }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [member],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [member.id]
+      ),
+      forceViewport: true
+    )
+    let start = viewPoint(member.frame.center)
+    let end = viewPoint(CanvasPoint(x: regionFrame.midX, y: regionFrame.midY))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: start, in: canvas, window: window))
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, at: end, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: end, in: canvas, window: window))
+
+    #expect(dropCommits == 0)
+    #expect(membershipCommits == 0)
+    #expect(moved.contains { $0.id == member.id })
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == member.id }?.workspaceID == region.id)
+  }
 }

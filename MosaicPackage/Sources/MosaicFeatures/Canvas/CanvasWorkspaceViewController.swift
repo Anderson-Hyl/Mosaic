@@ -116,6 +116,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// by a `.fill` promotion so AppFeature can commit the whole gesture once.
   public var onWorkspaceDropCommitted:
     (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate], [CanvasWorkspacePresentation]) -> Void)?
+  public var onWorkspaceMembershipAssigned: (([CanvasNodeID], UUID?) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
   /// Same for a tile's rename sheet — the gear menu only names the tile.
@@ -453,6 +454,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.workspaceMemberRevealToggleRequested = { [weak self] id, nodeID in
       self?.onWorkspaceMemberRevealToggleRequested?(id, nodeID)
+    }
+    workspace.canvasView.callbacks.workspaceMemberMenuRequested = { [weak self] id, nodeID, event in
+      self?.presentPortMemberMenu(workspaceID: id, nodeID: nodeID, event: event)
     }
     workspace.canvasView.callbacks.overviewWorkspacePickRequested = { [weak self] id in
       self?.onOverviewWorkspacePick?(id)
@@ -979,7 +983,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       store.send(.selectionChanged([hit.id]))
       store.send(.focusNode(hit.id))
     }
-    let entries = Self.graduateMenuEntries(destinations: moveDestinations)
+    let selectedIDs = Array(store.selection)
+    let selectedMemberships = selectedIDs.map { store.nodes[id: $0]?.workspaceID }
+    let entries = Self.graduateMenuEntries(
+      destinations: moveDestinations,
+      selectedMemberships: selectedMemberships,
+      workspaceDestinations: workspaceMenuDestinations
+    )
     MosaicContextMenu.present(
       entries: entries,
       showsSearch: false,
@@ -990,6 +1000,79 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.handleCreateMenuSelection(id, at: worldPoint)
       }
     )
+  }
+
+  private var workspaceMenuDestinations: [(id: UUID, name: String)] {
+    store.workspaceDomains.map { ($0.id, $0.name) }
+  }
+
+  private func presentPortMemberMenu(
+    workspaceID: UUID,
+    nodeID: CanvasNodeID,
+    event: NSEvent
+  ) {
+    guard let canvasView = workspaceView?.canvasView,
+      let node = store.nodes[id: nodeID],
+      node.workspaceID == workspaceID
+    else { return }
+    let workspaceDirectory = store.workspaceDomains.first(where: { $0.id == workspaceID })?
+      .directoryPath
+    let entries = WorkspaceMembershipMenu.portEntries(
+      workspaces: workspaceMenuDestinations,
+      currentWorkspaceID: workspaceID,
+      kind: node.kind,
+      workspaceDirectory: workspaceDirectory,
+      isTerminalRunning: terminalSessions.isRunning(nodeID)
+    )
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] selected in
+        self?.handlePortMemberMenuSelection(
+          selected,
+          workspaceID: workspaceID,
+          nodeID: nodeID
+        )
+      }
+    )
+  }
+
+  private func handlePortMemberMenuSelection(
+    _ selected: String,
+    workspaceID: UUID,
+    nodeID: CanvasNodeID
+  ) {
+    if selected == WorkspaceMembershipMenu.restartHereID {
+      guard let node = store.nodes[id: nodeID], node.kind == .terminal else { return }
+      let directory = TileDirectory.inherited(
+        workspace: store.workspaceDomains.first(where: { $0.id == workspaceID })?.directoryPath,
+        room: nil
+      )
+      guard let directory else { return }
+      _ = terminalSessions.restart(for: nodeID, workingDirectory: directory)
+      return
+    }
+    if selected == WorkspaceMembershipMenu.sendCdID {
+      guard let node = store.nodes[id: nodeID],
+        node.kind == .terminal,
+        terminalSessions.isRunning(nodeID)
+      else { return }
+      let directory = TileDirectory.inherited(
+        workspace: store.workspaceDomains.first(where: { $0.id == workspaceID })?.directoryPath,
+        room: nil
+      )
+      guard let directory,
+        let command = WorkspaceMembershipMenu.cdCommand(for: directory)
+      else { return }
+      _ = try? terminalSessions.sendInput(for: nodeID, text: command, submit: true)
+      return
+    }
+    if let membership = WorkspaceMembershipMenu.membershipTarget(from: selected) {
+      onWorkspaceMembershipAssigned?([nodeID], membership)
+    }
   }
 
   func handleQuickStartAction(_ id: String) {
@@ -1041,6 +1124,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     if id == Self.encloseWorkspaceItemID {
       onEncloseWorkspace?()
+      return
+    }
+    if contextRegionID == nil,
+      let membership = WorkspaceMembershipMenu.membershipTarget(from: id)
+    {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onWorkspaceMembershipAssigned?(tileIDs, membership)
       return
     }
     if let destination = Self.moveDestination(from: id), contextRegionID == nil {
@@ -1512,7 +1603,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
     isPresentingMaximize: Bool = false,
-    destinations: [(id: UUID, name: String)] = []
+    destinations: [(id: UUID, name: String)] = [],
+    workspaceMembership: UUID? = nil,
+    workspaceDestinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
@@ -1547,6 +1640,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
           title: "Move to open space",
           systemImage: "arrow.up.and.down.and.arrow.left.and.right"
         )
+      )
+    )
+    entries.append(
+      contentsOf: WorkspaceMembershipMenu.entries(
+        selectedMemberships: [workspaceMembership],
+        workspaces: workspaceDestinations
       )
     )
     if let move = Self.moveToRoomMenu(destinations: destinations) {
@@ -1749,7 +1848,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         windowStream: windowStream,
         web: web,
         isPresentingMaximize: store.isPresentingMaximize,
-        destinations: moveDestinations
+        destinations: moveDestinations,
+        workspaceMembership: node.workspaceID,
+        workspaceDestinations: workspaceMenuDestinations
       ),
       showsSearch: false,
       theme: theme,
@@ -1803,6 +1904,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.store.send(.setTileShortcut(id, digit: nil))
           return
         default:
+          if let membership = WorkspaceMembershipMenu.membershipTarget(from: selected) {
+            self.onWorkspaceMembershipAssigned?([id], membership)
+            return
+          }
           if let destination = Self.moveDestination(from: selected) {
             self.onMoveTilesToRoom?([id], destination)
             return
@@ -2197,7 +2302,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let encloseWorkspaceItemID = LobbyGraduate.encloseWorkspaceItemID
 
   static func graduateMenuEntries(
-    destinations: [(id: UUID, name: String)]
+    destinations: [(id: UUID, name: String)],
+    selectedMemberships: [UUID?] = [],
+    workspaceDestinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(
@@ -2215,6 +2322,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       ),
     ]
+    entries.append(
+      contentsOf: WorkspaceMembershipMenu.entries(
+        selectedMemberships: selectedMemberships,
+        workspaces: workspaceDestinations
+      )
+    )
     if let move = moveToRoomMenu(destinations: destinations) {
       entries.append(move)
     }

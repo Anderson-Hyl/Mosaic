@@ -278,6 +278,74 @@ struct WorkspaceHubInteractionTests {
   }
 
   @Test
+  func portRightClickRequestsMemberMenuWithoutNavigating() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    let control = try #require(
+      descendant(
+        in: hub,
+        identifierPrefix: "workspace-hub-port-\(workspaceID.uuidString)-\(firstID.rawValue.uuidString)"
+      ) as? NSButton
+    )
+
+    var navigated: [CanvasNodeID] = []
+    var menus: [(UUID, CanvasNodeID)] = []
+    controller.onMemberNavigationRequested = { _, id in navigated.append(id) }
+    controller.onMemberMenuRequested = { workspace, node, _ in
+      menus.append((workspace, node))
+    }
+
+    let windowPoint = control.convert(
+      CGPoint(x: control.bounds.midX, y: control.bounds.midY),
+      to: nil
+    )
+    control.rightMouseDown(
+      with: mouse(.rightMouseDown, atWindowPoint: windowPoint, window: window)
+    )
+    #expect(menus.count == 1)
+    #expect(menus.first?.0 == workspaceID)
+    #expect(menus.first?.1 == firstID)
+    #expect(navigated.isEmpty)
+    #expect(control.accessibilityPerformShowMenu())
+    #expect(menus.count == 2)
+    #expect(navigated.isEmpty)
+  }
+
+  @Test
+  func overviewPortsDoNotPresentMemberMenu() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceRendererMode = .harness
+    let window = NSWindow(
+      contentRect: canvas.frame,
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: [workspace()],
+        nodes: nodes(),
+        viewport: .default,
+        isOverviewing: true
+      ),
+      forceViewport: true
+    )
+    let hub = try #require(canvas.workspaceHarnessController.visibleHubViews.first)
+    #expect(hub.mode == .overview)
+    #expect(hub.memberControlFrames.isEmpty)
+  }
+
+  @Test
   func firstTabFromAFocusedMemberAdvancesFromThatMember() throws {
     let presentation = WorkspaceHubRuntimePresentation(
       activeWorkspaceID: workspaceID,

@@ -157,4 +157,83 @@ struct WorkspaceMembershipFeatureTests {
     #expect(store.state == afterValid, "reassigning the same shortcut is a no-op")
     await store.finish()
   }
+
+  @Test
+  func menuConnectDisconnectAndReplugEachRegisterOneMembershipOnlyUndo() async throws {
+    let store = try await readyStore()
+    let roomID = try #require(store.state.roomID)
+    let workspaceA = try #require(store.state.canvas.workspaces.first?.id)
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    let frameBefore = try #require(store.state.canvas.nodes[id: free.id]?.frame)
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: workspaceA))
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceA)
+    #expect(store.state.canvas.nodes[id: free.id]?.frame == frameBefore)
+    #expect(store.state.undoStack.count == 1)
+
+    let workspaceB = UUID(0xb0b)
+    await store.send(
+      .agent(.createWorkspace(id: workspaceB, roomID: roomID, name: "Other", directoryPath: nil))
+    )
+    await store.receive(\.outlineLoaded)
+    await store.receive(\.canvas.regionsLoaded)
+    await store.receive(\.canvas.focusRegion)
+    #expect(store.state.canvas.workspaces.contains { $0.id == workspaceB })
+
+    let undoBeforeReplug = store.state.undoStack.count
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: workspaceB))
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceB)
+    #expect(store.state.canvas.nodes[id: free.id]?.frame == frameBefore)
+    #expect(store.state.undoStack.count == undoBeforeReplug + 1)
+
+    let undoBeforeDisconnect = store.state.undoStack.count
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: nil))
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == nil)
+    #expect(store.state.canvas.nodes[id: free.id]?.frame == frameBefore)
+    #expect(store.state.undoStack.count == undoBeforeDisconnect + 1)
+
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceB)
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceA)
+    await store.finish()
+  }
+
+  @Test
+  func batchConnectRejectsWholeBatchWhenAnyMemberIsInvalid() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    let before = store.state
+    await store.send(
+      .setWorkspaceMembership(
+        nodeIDs: [free.id, CanvasNodeID(rawValue: UUID(0xdead))],
+        workspaceID: workspaceID
+      )
+    )
+    #expect(store.state == before)
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == nil)
+    await store.finish()
+  }
+
+  @Test
+  func connectingOntoAFoldedWorkspaceEndsPresentationForHiddenMembers() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    await store.send(.workspaceHarnessModeChanged(true))
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    #expect(store.state.canvas.workspaceDomains.first { $0.id == workspaceID }?.isFolded == true)
+
+    await store.send(.canvas(.selectionChanged([free.id])))
+    await store.send(.canvas(.focusNode(free.id)))
+    #expect(store.state.canvas.selection.contains(free.id))
+    #expect(store.state.canvas.focusedNodeID == free.id)
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: workspaceID))
+    #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == workspaceID)
+    #expect(!store.state.canvas.selection.contains(free.id))
+    #expect(store.state.canvas.focusedNodeID != free.id)
+    await store.finish()
+  }
 }

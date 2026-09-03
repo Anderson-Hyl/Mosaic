@@ -207,6 +207,7 @@ private final class WorkspaceMemberControl: NSButton {
   var nodeID: CanvasNodeID?
   var onPress: ((CanvasNodeID) -> Void)?
   var onHover: ((CanvasNodeID?) -> Void)?
+  var onShowMenu: ((CanvasNodeID, NSEvent) -> Void)?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -247,10 +248,46 @@ private final class WorkspaceMemberControl: NSButton {
     onHover?(nil)
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    presentMemberMenu(with: event)
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    presentMemberMenu(with: event)
+    return nil
+  }
+
+  override func accessibilityPerformShowMenu() -> Bool {
+    guard let nodeID, let window else { return false }
+    let location = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
+    guard
+      let event = NSEvent.mouseEvent(
+        with: .rightMouseDown,
+        location: location,
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 1,
+        pressure: 1
+      )
+    else { return false }
+    onHover?(nil)
+    onShowMenu?(nodeID, event)
+    return true
+  }
+
   @objc private func pressed() {
     guard let nodeID else { return }
     onHover?(nil)
     onPress?(nodeID)
+  }
+
+  private func presentMemberMenu(with event: NSEvent) {
+    guard let nodeID else { return }
+    onHover?(nil)
+    onShowMenu?(nodeID, event)
   }
 }
 
@@ -271,6 +308,7 @@ public final class WorkspaceHubView: NSView {
   public var onFold: ((UUID) -> Void)?
   public var onNavigate: ((UUID, CanvasNodeID) -> Void)?
   public var onRevealToggle: ((UUID, CanvasNodeID) -> Void)?
+  public var onMemberMenu: ((UUID, CanvasNodeID, NSEvent) -> Void)?
   public var onHoverMember: ((UUID, CanvasNodeID?) -> Void)?
   public var onTraverse: ((UUID, Bool) -> Void)?
   public var onFocusExit: (() -> Void)?
@@ -645,6 +683,10 @@ public final class WorkspaceHubView: NSView {
         self.onNavigate?(hubID, nodeID)
       }
     }
+    control.onShowMenu = { [weak self] nodeID, event in
+      guard let self, let hubID = self.hubID, self.mode != .overview else { return }
+      self.onMemberMenu?(hubID, nodeID, event)
+    }
     control.onHover = { [weak self] nodeID in
       guard let self, let hubID = self.hubID else { return }
       self.onHoverMember?(hubID, nodeID)
@@ -847,6 +889,7 @@ public final class WorkspaceHarnessController {
   public var onFoldToggleRequested: ((UUID) -> Void)?
   public var onMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
   public var onMemberRevealToggleRequested: ((UUID, CanvasNodeID) -> Void)?
+  public var onMemberMenuRequested: ((UUID, CanvasNodeID, NSEvent) -> Void)?
   public var onOverviewWorkspacePickRequested: ((UUID) -> Void)?
   /// Produces passive text only. The canvas adapter may read an already-live
   /// terminal, but this callback must never materialize content or a session.
@@ -1524,6 +1567,9 @@ public final class WorkspaceHarnessController {
     control.onPress = { [weak self] nodeID in
       self?.navigate(id.workspaceID, to: nodeID)
     }
+    control.onShowMenu = { [weak self] nodeID, event in
+      self?.onMemberMenuRequested?(id.workspaceID, nodeID, event)
+    }
     control.onHover = { [weak self] nodeID in
       self?.hover(id.workspaceID, nodeID: nodeID)
     }
@@ -1742,6 +1788,9 @@ public final class WorkspaceHarnessController {
     view.onFold = { [weak self] id in self?.requestFold(id) }
     view.onNavigate = { [weak self] id, nodeID in self?.navigate(id, to: nodeID) }
     view.onRevealToggle = { [weak self] id, nodeID in self?.toggleReveal(id, nodeID: nodeID) }
+    view.onMemberMenu = { [weak self] id, nodeID, event in
+      self?.onMemberMenuRequested?(id, nodeID, event)
+    }
     view.onHoverMember = { [weak self] id, nodeID in self?.hover(id, nodeID: nodeID) }
     view.onTraverse = { [weak self] id, backwards in self?.traverse(id, backwards: backwards) }
     view.onFocusExit = { [weak self] in self?.focusExit() }

@@ -384,9 +384,11 @@ public final class SidebarViewController: NSViewController {
   }
 
   private func presentContextMenu(for id: String?, event: NSEvent) {
-    let tileKind = id.flatMap(SidebarID.tile(from:)).flatMap {
-      store.canvas.nodes[id: CanvasNodeID(rawValue: $0.tileID)]?.kind
+    let tileRef = id.flatMap(SidebarID.tile(from:))
+    let tileNode = tileRef.flatMap {
+      store.canvas.nodes[id: CanvasNodeID(rawValue: $0.tileID)]
     }
+    let tileKind = tileNode?.kind
     let roomID = id.flatMap(SidebarID.roomID(from:))
     let isRoomRow = id.flatMap(SidebarID.pureRoomID(from:)) != nil
     let roomTint = id.flatMap(SidebarID.pureRoomID(from:)).flatMap { id in
@@ -396,12 +398,15 @@ public final class SidebarViewController: NSViewController {
     let isLobby = id.flatMap(SidebarID.pureRoomID(from:)).flatMap { id in
       store.outline.first(where: { $0.id == id })?.isLobby
     } ?? false
+    let workspaceDestinations = store.canvas.workspaceDomains.map { ($0.id, $0.name) }
     let entries = Self.contextMenuEntries(
       for: id,
       tileKind: tileKind,
       destinations: destinations,
       roomTint: roomTint,
-      isLobby: isLobby
+      isLobby: isLobby,
+      workspaceMembership: tileNode?.workspaceID,
+      workspaceDestinations: workspaceDestinations
     )
 
     outlineView.contextAnchoredItemID = id
@@ -444,7 +449,16 @@ public final class SidebarViewController: NSViewController {
             self.requestDeleteTile(CanvasNodeID(rawValue: tile.tileID))
           }
         default:
-          if let accent = Self.pinTint(from: selected), let roomID, isRoomRow {
+          if let membership = WorkspaceMembershipMenu.membershipTarget(from: selected),
+            let tile = id.flatMap(SidebarID.tile(from:))
+          {
+            self.store.send(
+              .setWorkspaceMembership(
+                nodeIDs: [CanvasNodeID(rawValue: tile.tileID)],
+                workspaceID: membership
+              )
+            )
+          } else if let accent = Self.pinTint(from: selected), let roomID, isRoomRow {
             self.store.send(.roomPinChanged(roomID: roomID, tint: accent))
           } else if let destination = CanvasWorkspaceViewController.moveDestination(from: selected) {
             if let workspace = id.flatMap(SidebarID.workspace(from:)) {
@@ -496,7 +510,9 @@ public final class SidebarViewController: NSViewController {
     tileKind: CanvasNodeKind? = nil,
     destinations: [(id: UUID, name: String)] = [],
     roomTint: WorkspaceAccent? = nil,
-    isLobby: Bool = false
+    isLobby: Bool = false,
+    workspaceMembership: UUID? = nil,
+    workspaceDestinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(MosaicContextMenuItem(id: "new-room", title: "New Room", systemImage: "plus.square"))
@@ -569,6 +585,12 @@ public final class SidebarViewController: NSViewController {
           )
         )
       }
+      entries.append(
+        contentsOf: WorkspaceMembershipMenu.entries(
+          selectedMemberships: [workspaceMembership],
+          workspaces: workspaceDestinations
+        )
+      )
       if let move = CanvasWorkspaceViewController.moveToRoomMenu(destinations: destinations) {
         entries.append(move)
       }
