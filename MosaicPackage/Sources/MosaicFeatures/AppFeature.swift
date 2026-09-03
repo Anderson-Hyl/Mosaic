@@ -40,18 +40,43 @@ public struct WorkspaceDeleteTarget: Equatable, Sendable {
 /// focus are deliberately absent — undo moves things back, not the camera.
 public struct CanvasMemento: Equatable, Sendable {
   public var nodes: IdentifiedArrayOf<CanvasNode>
-  public var workspaces: [CanvasWorkspaceRegion]
+  /// Durable workspace identity captured for undo. The compatibility
+  /// presentation below is retained only so the current rectangle canvas can
+  /// restore its size/layout without making those fields workspace truth.
+  public var workspaceDomains: [CanvasWorkspace]
+  public var workspaces: [CanvasWorkspacePresentation]
   /// When set, restoring this snapshot also reverses or reapplies a split
   /// into a new room. Tile ids stay, so PTYs do not restart.
   public var split: CanvasSplit?
 
   public init(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     split: CanvasSplit? = nil
   ) {
     self.nodes = nodes
+    self.workspaceDomains = workspaces.map(\.workspace)
     self.workspaces = workspaces
+    self.split = split
+  }
+
+  public init(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaceDomains: [CanvasWorkspace],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
+    split: CanvasSplit? = nil
+  ) {
+    self.nodes = nodes
+    self.workspaceDomains = workspaceDomains
+    self.workspaces = workspaceDomains.map { workspace in
+      let presentation = workspacePresentations.first { $0.id == workspace.id }
+      return CanvasWorkspacePresentation(
+        workspace: workspace,
+        frame: presentation?.frame ?? .zero,
+        layout: presentation?.layout ?? .freeform,
+        wallpaper: presentation?.wallpaper ?? .none
+      )
+    }
     self.split = split
   }
 }
@@ -590,7 +615,7 @@ public struct AppFeature {
       nodeIDs: [CanvasNodeID],
       workspaceID: UUID?,
       frameUpdates: [CanvasNodeFrameUpdate] = [],
-      workspaceUpdates: [CanvasWorkspaceRegion]? = nil
+      workspaceUpdates: [CanvasWorkspacePresentation]? = nil
     )
     /// Assigns a workspace-local ⌘⇧-digit shortcut, independent from tile
     /// shortcuts. Nil clears it.
@@ -861,7 +886,7 @@ public struct AppFeature {
     nodeIDs: [CanvasNodeID],
     workspaceID: UUID?,
     frameUpdates: [CanvasNodeFrameUpdate] = [],
-    workspaceUpdates: [CanvasWorkspaceRegion]? = nil,
+    workspaceUpdates: [CanvasWorkspacePresentation]? = nil,
     state: inout State
   ) -> Bool {
     // A batch is validated in full before the first node is touched. The
@@ -1151,7 +1176,8 @@ public struct AppFeature {
         state.roomDirectory = snapshot.roomDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
+          workspaceDomains: snapshot.workspaces,
+          workspacePresentations: snapshot.workspacePresentations,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
@@ -1881,7 +1907,7 @@ public struct AppFeature {
               content: address.contentValue,
               // A page drop is a creation-time UI adapter. Store the chosen
               // workspace id now; later geometry changes never reclassify it.
-              workspaceID: state.canvas.workspaces.region(containing: frame)?.id
+              workspaceID: state.canvas.workspaces.last { $0.frame.contains(frame.center) }?.id
             )
           )
         }
@@ -2403,7 +2429,8 @@ public struct AppFeature {
         state.pendingUndoCapture = nil
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
+          workspaceDomains: snapshot.workspaces,
+          workspacePresentations: snapshot.workspacePresentations,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
@@ -2547,7 +2574,7 @@ public struct AppFeature {
     let occupied =
       state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
     let cluster = WorktreeCluster.plan(near: at, avoiding: occupied)
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: uuid(),
       name: name,
       directoryPath: path,
@@ -3073,7 +3100,8 @@ public struct AppFeature {
 
     let viewport = state.overview?.originViewport ?? state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
-    let workspaces = state.canvas.workspaces
+    let workspaces = state.canvas.workspaceDomains
+    let workspacePresentations = state.canvas.workspacePresentations
     let nodes = Array(state.canvas.nodes)
 
     let effect: Effect<Action> = .run { _ in
@@ -3083,6 +3111,7 @@ public struct AppFeature {
           viewport: viewport,
           backgroundStyle: backgroundStyle,
           workspaces: workspaces,
+          workspacePresentations: workspacePresentations,
           nodes: nodes
         )
       }

@@ -211,7 +211,7 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     }
   }
 
-  /// The compatibility view consumed by the legacy region renderer.
+  /// The clean workspace value consumed by persistence and feature state.
   public var canvasWorkspace: CanvasWorkspace {
     CanvasWorkspace(
       id: id,
@@ -224,13 +224,14 @@ public nonisolated struct Workspace: Hashable, Identifiable, Sendable {
     )
   }
 
-  /// Private-to-the-canvas projection of the legacy region columns. New
-  /// persistence code should use `canvasWorkspace`; this adapter exists only
-  /// while the old region renderer remains in the package.
-  public var canvasRegion: CanvasWorkspaceRegion {
-    CanvasWorkspaceRegion(
+  /// Compatibility presentation projection of the legacy region columns.
+  /// This DTO carries no membership behavior and is not used for persistence.
+  public var canvasPresentation: CanvasWorkspacePresentation {
+    CanvasWorkspacePresentation(
       workspace: canvasWorkspace,
-      frame: frame,
+      // The active anchor is authoritative. Legacy origin columns remain only
+      // as migration evidence and may be stale after a cross-room move.
+      frame: RoomStore.compatibilityFrame(for: self),
       layout: layout,
       wallpaper: wallpaper
     )

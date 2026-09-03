@@ -233,9 +233,9 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
 
 /// The durable workspace domain value. Its active fields deliberately do not
 /// include the retired region rectangle, layout, or wallpaper. The canvas
-/// module may project this value into `CanvasWorkspaceRegion` while that UI is
-/// still present, but persistence and membership use this value's identity and
-/// anchor only.
+/// presentation module may project this value into its legacy rectangle while
+/// that UI is still present, but persistence and membership use this value's
+/// identity and anchor only.
 public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
   public static let shortcutDigits: ClosedRange<Int> = 0...9
 
@@ -287,45 +287,16 @@ public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
   }
 }
 
-/// Presentation-only adapter for the retired region canvas. It deliberately
-/// keeps the old rectangle/layout/wallpaper API out of `CanvasWorkspace`; the
-/// adapter is never persisted and its `contains` helper is only for existing
-/// drop/layout/hit-testing code during the staged UI migration.
-public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
-  public var id: UUID
-  public var name: String
-  public var summary: String
-  public var directoryPath: String?
-  public var anchor: CanvasPoint?
+/// Compatibility presentation state for the retired rectangle canvas. This is
+/// deliberately separate from `CanvasWorkspace`: the legacy size, layout, and
+/// wallpaper are display state, not workspace identity or membership facts.
+/// It has no containment or hit-testing behavior; those operations stay at the
+/// MosaicCanvas boundary.
+public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
+  public var workspace: CanvasWorkspace
   public var frame: CanvasRect
   public var layout: WorkspaceLayout
-  public var accent: WorkspaceAccent
   public var wallpaper: WorkspaceWallpaper
-  public var shortcutDigit: Int?
-
-  public init(
-    id: UUID,
-    name: String,
-    summary: String = "",
-    directoryPath: String? = nil,
-    anchor: CanvasPoint? = nil,
-    shortcutDigit: Int? = nil,
-    frame: CanvasRect = .zero,
-    layout: WorkspaceLayout = .freeform,
-    accent: WorkspaceAccent = .standard,
-    wallpaper: WorkspaceWallpaper = .none
-  ) {
-    self.id = id
-    self.name = name
-    self.summary = summary
-    self.directoryPath = directoryPath
-    self.anchor = anchor
-    self.shortcutDigit = shortcutDigit
-    self.frame = frame
-    self.layout = layout
-    self.accent = accent
-    self.wallpaper = wallpaper
-  }
 
   public init(
     workspace: CanvasWorkspace,
@@ -333,22 +304,27 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
     layout: WorkspaceLayout = .freeform,
     wallpaper: WorkspaceWallpaper = .none
   ) {
-    self.init(
-      id: workspace.id,
-      name: workspace.name,
-      summary: workspace.summary,
-      directoryPath: workspace.directoryPath,
-      anchor: workspace.anchor,
-      shortcutDigit: workspace.shortcutDigit,
-      frame: frame,
-      layout: layout,
-      accent: workspace.accent,
-      wallpaper: wallpaper
-    )
+    self.workspace = workspace
+    self.frame = frame
+    self.layout = layout
+    self.wallpaper = wallpaper
   }
 
-  public var workspace: CanvasWorkspace {
-    CanvasWorkspace(
+  /// Transitional initializer for callers that still assemble the clean
+  /// workspace and its presentation values together.
+  public init(
+    id: UUID,
+    name: String,
+    summary: String = "",
+    directoryPath: String? = nil,
+    anchor: CanvasPoint? = nil,
+    frame: CanvasRect = .zero,
+    layout: WorkspaceLayout = .freeform,
+    accent: WorkspaceAccent = .standard,
+    wallpaper: WorkspaceWallpaper = .none,
+    shortcutDigit: Int? = nil
+  ) {
+    self.workspace = CanvasWorkspace(
       id: id,
       name: name,
       summary: summary,
@@ -357,17 +333,35 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
       accent: accent,
       shortcut: shortcutDigit
     )
+    self.frame = frame
+    self.layout = layout
+    self.wallpaper = wallpaper
   }
 
-  public func contains(_ tileFrame: CanvasRect) -> Bool {
-    frame.contains(tileFrame.center)
+  public var id: UUID { workspace.id }
+  public var name: String {
+    get { workspace.name }
+    set { workspace.name = newValue }
   }
-}
-
-extension Array where Element == CanvasWorkspaceRegion {
-  /// Topmost region containing the tile, or nil when the tile is free.
-  public func region(containing tileFrame: CanvasRect) -> CanvasWorkspaceRegion? {
-    last { $0.contains(tileFrame) }
+  public var summary: String {
+    get { workspace.summary }
+    set { workspace.summary = newValue }
+  }
+  public var directoryPath: String? {
+    get { workspace.directoryPath }
+    set { workspace.directoryPath = newValue }
+  }
+  public var anchor: CanvasPoint? {
+    get { workspace.anchor }
+    set { workspace.anchor = newValue }
+  }
+  public var accent: WorkspaceAccent {
+    get { workspace.accent }
+    set { workspace.accent = newValue }
+  }
+  public var shortcutDigit: Int? {
+    get { workspace.shortcutDigit }
+    set { workspace.shortcutDigit = newValue }
   }
 }
 

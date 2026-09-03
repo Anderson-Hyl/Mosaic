@@ -39,6 +39,38 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.isOverviewing = isOverviewing
   }
 
+  /// Feature-facing initializer. Durable workspace values and compatibility
+  /// presentation DTOs cross into the canvas here; only this presentation
+  /// boundary constructs the legacy region adapter.
+  public init(
+    workspaceDomains: [CanvasWorkspace],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
+    nodes: [CanvasNode] = [],
+    viewport: CanvasViewport = .default,
+    selection: Set<CanvasNodeID> = [],
+    focusedNodeID: CanvasNodeID? = nil,
+    maximizedNodeID: CanvasNodeID? = nil,
+    maximizedRegionID: UUID? = nil,
+    backgroundStyle: CanvasBackgroundStyle = .grid,
+    isOverviewing: Bool = false
+  ) {
+    self.workspaces = workspaceDomains.map { workspace in
+      let presentation = workspacePresentations.first { $0.id == workspace.id }
+      return CanvasWorkspaceRegion(
+        presentation: presentation
+          ?? CanvasWorkspacePresentation(workspace: workspace)
+      )
+    }
+    self.nodes = nodes
+    self.viewport = viewport
+    self.selection = selection
+    self.focusedNodeID = focusedNodeID
+    self.maximizedNodeID = maximizedNodeID
+    self.maximizedRegionID = maximizedRegionID
+    self.backgroundStyle = backgroundStyle
+    self.isOverviewing = isOverviewing
+  }
+
   public func node(id: CanvasNodeID) -> CanvasNode? {
     nodes.first { $0.id == id }
   }

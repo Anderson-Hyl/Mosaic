@@ -239,9 +239,9 @@ private func seededOutline(includingLobby: Bool = false) -> [RoomOutline] {
 private let seededDirectory = FileManager.default.homeDirectoryForCurrentUser.path
 
 /// The one region the seed places on the canvas.
-private func seededRegions() -> [CanvasWorkspaceRegion] {
+private func seededRegions() -> [CanvasWorkspacePresentation] {
   [
-    CanvasWorkspaceRegion(
+    CanvasWorkspacePresentation(
       id: UUID(1),
       name: "Project",
       directoryPath: seededDirectory,

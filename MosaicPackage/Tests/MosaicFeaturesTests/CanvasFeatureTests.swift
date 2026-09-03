@@ -175,7 +175,7 @@ func createTileAtWorldPointCentersOnPoint() async {
 @MainActor
 @Test
 func focusRegionWithFitCentersAndZoomsToTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
@@ -213,7 +213,7 @@ func fitZoomIsCappedForTinyRegions() {
 @MainActor
 @Test
 func focusRegionWithoutFitOnlyMovesTheCenter() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
@@ -236,7 +236,7 @@ func focusRegionWithoutFitOnlyMovesTheCenter() async {
 @MainActor
 @Test
 func regionAccentChangedRecolorsTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -253,7 +253,7 @@ func regionAccentChangedRecolorsTheRegion() async {
 @MainActor
 @Test
 func regionWallpaperChangedPaintsTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -274,7 +274,7 @@ func regionWallpaperChangedPaintsTheRegion() async {
 @Test
 func createTileInsideALaidOutRegionSnapsToASlot() async throws {
   let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: regionFrame,
@@ -508,7 +508,7 @@ func zoomSubjectPrefersSelectionThenActiveWorkspace() {
     title: "A",
     frame: CanvasRect(x: 10, y: 20, width: 100, height: 80)
   )
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "Desk",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)

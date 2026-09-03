@@ -941,9 +941,9 @@ public final class MosaicRootViewController: NSViewController {
               surface: .window(source.binding),
               at: target.placement,
               workspaceID: target.placement.flatMap { point in
-                self.store.canvas.workspaces.region(
-                  containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
-                )?.id
+                self.store.canvas.workspaces.last {
+                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
+                }?.id
               },
               title: ""
             )
@@ -981,9 +981,9 @@ public final class MosaicRootViewController: NSViewController {
               surface: .web(address),
               at: target.placement,
               workspaceID: target.placement.flatMap { point in
-                self.store.canvas.workspaces.region(
-                  containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
-                )?.id
+                self.store.canvas.workspaces.last {
+                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
+                }?.id
               },
               title: ""
             )

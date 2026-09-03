@@ -9,8 +9,17 @@ public struct CanvasFeature {
   @ObservableState
   public struct State: Equatable {
     public var nodes: IdentifiedArrayOf<CanvasNode>
-    /// Workspace regions drawn on this room's single canvas.
-    public var workspaces: [CanvasWorkspaceRegion]
+    /// Durable workspace identity used by feature state and persistence.
+    public var workspaceDomains: [CanvasWorkspace]
+    /// Compatibility presentation state consumed by the rectangle canvas.
+    /// Geometry here never participates in membership or directory decisions.
+    public var workspaces: [CanvasWorkspacePresentation] {
+      didSet { workspaceDomains = workspaces.map(\.workspace) }
+    }
+    public var workspacePresentations: [CanvasWorkspacePresentation] {
+      get { workspaces }
+      set { workspaces = newValue }
+    }
     public var viewport: CanvasViewport
     public var selection: Set<CanvasNodeID>
     public var focusedNodeID: CanvasNodeID?
@@ -33,7 +42,9 @@ public struct CanvasFeature {
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
-      workspaces: [CanvasWorkspaceRegion] = [],
+      workspaces: [CanvasWorkspacePresentation] = [],
+      workspaceDomains: [CanvasWorkspace]? = nil,
+      workspacePresentations: [CanvasWorkspacePresentation]? = nil,
       viewport: CanvasViewport = .default,
       selection: Set<CanvasNodeID> = [],
       focusedNodeID: CanvasNodeID? = nil,
@@ -44,7 +55,18 @@ public struct CanvasFeature {
       isOverviewing: Bool = false
     ) {
       self.nodes = nodes
-      self.workspaces = workspaces
+      let presentations = workspacePresentations ?? workspaces
+      let domains = workspaceDomains ?? presentations.map(\.workspace)
+      self.workspaceDomains = domains
+      self.workspaces = domains.map { workspace in
+        let presentation = presentations.first { $0.id == workspace.id }
+        return CanvasWorkspacePresentation(
+          workspace: workspace,
+          frame: presentation?.frame ?? .zero,
+          layout: presentation?.layout ?? .freeform,
+          wallpaper: presentation?.wallpaper ?? .none
+        )
+      }
       self.viewport = viewport
       self.selection = selection
       self.focusedNodeID = focusedNodeID
@@ -57,7 +79,8 @@ public struct CanvasFeature {
 
     public var sceneSnapshot: CanvasSceneSnapshot {
       CanvasSceneSnapshot(
-        workspaces: workspaces,
+        workspaceDomains: workspaceDomains,
+        workspacePresentations: workspaces,
         nodes: Array(nodes),
         viewport: viewport,
         selection: selection,
@@ -95,15 +118,15 @@ public struct CanvasFeature {
     /// Centers the viewport on a workspace region. With `fit`, also zooms so
     /// the whole region fills the view — the sidebar's and the settings
     /// menu's "go to this workspace" gesture.
-    case focusRegion(CanvasWorkspaceRegion, fit: Bool)
+    case focusRegion(CanvasWorkspacePresentation, fit: Bool)
     /// The canvas view was resized; keeps `viewSize` current for `fit`.
     case viewSizeChanged(CanvasSize)
     /// Regions were placed, moved or resized on the canvas — a user edit.
-    case regionsChanged([CanvasWorkspaceRegion])
+    case regionsChanged([CanvasWorkspacePresentation])
     /// Regions arrived from the store (creation, refresh). Same state change
     /// as `regionsChanged`, but *not* an edit: it must never enter the undo
     /// history, or undoing a workspace creation would half-work.
-    case regionsLoaded([CanvasWorkspaceRegion])
+    case regionsLoaded([CanvasWorkspacePresentation])
     /// Tiles were reordered, which is also their draw order.
     case nodesReordered([CanvasNodeID])
     /// A region's layout was picked from the context menu.
@@ -197,7 +220,7 @@ public struct CanvasFeature {
     size: CanvasSize,
     center: CanvasPoint,
     nodes: some Sequence<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     alsoOccupied: [CanvasRect] = [],
     occupiesSlot: Bool = true
   ) -> CanvasRect {
@@ -206,7 +229,7 @@ public struct CanvasFeature {
       size: size
     )
     guard occupiesSlot,
-      let region = workspaces.region(containing: frame),
+      let region = workspaces.last(where: { $0.frame.contains(frame.center) }),
       region.layout != .freeform
     else { return frame }
     let occupied =
@@ -218,14 +241,14 @@ public struct CanvasFeature {
   }
 
   static func slotTiles(
-    in region: CanvasWorkspaceRegion,
+    in region: CanvasWorkspacePresentation,
     nodes: some Sequence<CanvasNode>
   ) -> [CanvasNode] {
     nodes.filter { $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot }
   }
 
   static func reflowSlotTiles(
-    in region: CanvasWorkspaceRegion,
+    in region: CanvasWorkspacePresentation,
     nodes: inout IdentifiedArrayOf<CanvasNode>
   ) {
     let slots = region.layout.slots(in: region.frame)
@@ -238,13 +261,13 @@ public struct CanvasFeature {
   }
 
   static func promoteFillIfNeeded(
-    workspaces: inout [CanvasWorkspaceRegion],
+    workspaces: inout [CanvasWorkspacePresentation],
     nodes: inout IdentifiedArrayOf<CanvasNode>,
     addingAt center: CanvasPoint,
     incoming: Int = 1
   ) {
     let probe = CanvasRect(x: center.x, y: center.y, width: 1, height: 1)
-    guard let index = workspaces.firstIndex(where: { $0.contains(probe) }) else { return }
+    guard let index = workspaces.firstIndex(where: { $0.frame.contains(probe.center) }) else { return }
     let occupied = slotTiles(in: workspaces[index], nodes: nodes).count
     let next = workspaces[index].layout.adopting(occupied: occupied, incoming: incoming)
     guard next != workspaces[index].layout else { return }
@@ -373,7 +396,7 @@ public struct CanvasFeature {
   /// A tile block is decluttered without changing its explicit membership.
   static func openSpaceRelocation(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     target: OpenSpaceTarget
   ) -> OpenSpaceRelocation? {
     guard
@@ -409,7 +432,7 @@ public struct CanvasFeature {
   /// would route around — including, for a tile block, every workspace.
   static func isAlreadyInOpenSpace(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     target: OpenSpaceTarget
   ) -> Bool {
     guard
@@ -432,7 +455,7 @@ public struct CanvasFeature {
 
   private static func openSpaceOccupancy(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     target: OpenSpaceTarget
   ) -> OpenSpaceOccupancy? {
     let movingIDs: Set<CanvasNodeID>
@@ -493,7 +516,7 @@ public struct CanvasFeature {
   /// Union of every workspace plate and tile. Nil when the room is empty.
   static func roomFrame(
     nodes: some Sequence<CanvasNode>,
-    workspaces: some Sequence<CanvasWorkspaceRegion>
+    workspaces: some Sequence<CanvasWorkspacePresentation>
   ) -> CanvasRect? {
     var union: CanvasRect?
     for region in workspaces where !region.frame.isEmpty {
@@ -575,7 +598,7 @@ public struct CanvasFeature {
   static func zoomSubject(
     nodes: IdentifiedArrayOf<CanvasNode>,
     selection: Set<CanvasNodeID>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     activeWorkspaceID: UUID?
   ) -> CanvasRect? {
     if let selection = selectionFrame(nodes: nodes, selection: selection) {
@@ -853,7 +876,7 @@ public struct CanvasFeature {
               // This is the one UI drop adapter for a newly-created tile. The
               // resulting id is explicit immediately; later frame movement
               // cannot reclassify it.
-              workspaceID: state.workspaces.region(containing: frame)?.id
+              workspaceID: state.workspaces.last { $0.frame.contains(frame.center) }?.id
             )
           )
         }

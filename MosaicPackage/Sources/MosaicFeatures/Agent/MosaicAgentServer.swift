@@ -276,8 +276,6 @@ public final class MosaicAgentServer {
                   .object(["x": .number(anchor.x), "y": .number(anchor.y)])
                 } ?? .null,
                 "shortcut_digit": region.shortcutDigit.map { .number(Double($0)) } ?? .null,
-                "frame": frameJSON(region.frame),
-                "layout": .string(region.layout.rawValue),
                 "accent": .string(region.accent.rawValue),
               ])
             }

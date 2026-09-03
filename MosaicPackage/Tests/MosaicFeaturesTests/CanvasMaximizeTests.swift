@@ -10,8 +10,8 @@ import Testing
 /// invariant the canvas relies on to restore for free.
 @MainActor
 struct CanvasMaximizeTests {
-  private func placedRegion(name: String = "API") -> CanvasWorkspaceRegion {
-    CanvasWorkspaceRegion(
+  private func placedRegion(name: String = "API") -> CanvasWorkspacePresentation {
+    CanvasWorkspacePresentation(
       id: UUID(),
       name: name,
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)

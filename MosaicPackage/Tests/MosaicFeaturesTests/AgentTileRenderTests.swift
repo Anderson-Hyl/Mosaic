@@ -57,7 +57,7 @@ struct AgentTileRenderTests {
           )
         ],
         workspaces: [
-          CanvasWorkspaceRegion(
+          CanvasWorkspacePresentation(
             id: UUID(1),
             name: "Project",
             directoryPath: NSTemporaryDirectory(),

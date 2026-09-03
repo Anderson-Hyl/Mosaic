@@ -314,4 +314,71 @@ struct TileInteractionTests {
       #expect(slots.contains(frame), "\(frame) is not one of the region's slots")
     }
   }
+
+  /// A `.fill` workspace promotes when its second slot tile arrives. The
+  /// promotion, reflow, and membership handoff are one mouse-up semantic
+  /// commit: no independent region callback may create a second undo/save.
+  @Test func droppingIntoFillPromotesWithOneCombinedCommit() {
+    let regionFrame = CanvasRect(x: 0, y: -200, width: 400, height: 400)
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Fill",
+      frame: regionFrame,
+      layout: .fill
+    )
+    let existing = CanvasNode(
+      kind: .note,
+      title: "Existing",
+      frame: regionFrame,
+      workspaceID: region.id
+    )
+    let incoming = CanvasNode(
+      kind: .note,
+      title: "Incoming",
+      frame: CanvasRect(x: -350, y: -60, width: 80, height: 60)
+    )
+    let (window, canvas) = makeCanvas(
+      nodes: [existing, incoming], workspaces: [region]
+    )
+    defer { window.orderOut(nil) }
+
+    var combinedCommits = 0
+    var compatibilityCommits = 0
+    var regionCallbacks = 0
+    var committedLayout: WorkspaceLayout?
+    var committedFrames: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      regionsChanged: { _ in regionCallbacks += 1 }
+    )
+    canvas.callbacks.workspaceDropCommitted = { _, _, frames, workspaces in
+      combinedCommits += 1
+      committedFrames = frames
+      committedLayout = workspaces.first?.layout
+    }
+    canvas.callbacks.workspaceMembershipChanged = { _, _, _ in
+      compatibilityCommits += 1
+    }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [existing, incoming],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [incoming.id]
+      ),
+      forceViewport: true
+    )
+    let start = viewPoint(incoming.frame.center)
+    let end = viewPoint(CanvasPoint(x: regionFrame.midX, y: regionFrame.midY))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: start, in: canvas, window: window))
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, at: end, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: end, in: canvas, window: window))
+
+    #expect(combinedCommits == 1)
+    #expect(compatibilityCommits == 1)
+    #expect(regionCallbacks == 0, "fill promotion must not publish a second region edit")
+    #expect(committedLayout == .halves)
+    #expect(committedFrames.contains { $0.id == existing.id })
+    #expect(committedFrames.contains { $0.id == incoming.id })
+  }
 }

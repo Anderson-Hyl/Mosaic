@@ -129,4 +129,32 @@ struct WorkspaceMembershipFeatureTests {
     #expect(store.state.canvas.nodes[id: member.id]?.frame == movedFrame)
     await store.finish()
   }
+
+  @Test
+  func workspaceShortcutUsesOneUndoablePersistenceRouteAndRejectsInvalidChanges() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
+    let before = store.state
+
+    await store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: 0))
+    #expect(store.state.canvas.workspaces.first?.shortcutDigit == 0)
+    #expect(store.state.undoStack == [
+      CanvasMemento(nodes: before.canvas.nodes, workspaces: before.canvas.workspaces)
+    ])
+    await store.finish()
+
+    let persisted = try await RoomStore.loadOutline()
+    let persistedShortcut = persisted
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == workspaceID }?
+      .shortcutDigit
+    #expect(persistedShortcut == 0)
+
+    let afterValid = store.state
+    await store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: 10))
+    #expect(store.state == afterValid)
+    await store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: 0))
+    #expect(store.state == afterValid, "reassigning the same shortcut is a no-op")
+    await store.finish()
+  }
 }

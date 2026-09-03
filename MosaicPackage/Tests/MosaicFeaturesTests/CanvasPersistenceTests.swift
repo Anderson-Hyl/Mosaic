@@ -44,7 +44,7 @@ struct CanvasPersistenceTests {
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(
-      reloaded.workspaces.first { $0.id == workspaceID }?.layout == .halves,
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.layout == .halves,
       "legacy layout is a compatibility projection, not the workspace identity record"
     )
   }
@@ -108,7 +108,7 @@ struct CanvasPersistenceTests {
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(
-      reloaded.workspaces.first { $0.id == workspaceID }?.wallpaper != .navy,
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.wallpaper != .navy,
       "legacy wallpaper is a compatibility projection, not persisted hub identity"
     )
     #expect(reloaded.backgroundStyle == .grid)
@@ -158,7 +158,7 @@ struct CanvasPersistenceTests {
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(
-      reloaded.workspaces.first { $0.id == workspaceID }?.frame != region.frame,
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.frame != region.frame,
       "legacy frame movement cannot become the workspace's durable anchor"
     )
     #expect(

@@ -320,11 +320,11 @@ extension RoomStore {
 
   /// Just the regions of a room, for refreshing the canvas after a workspace is
   /// created or renamed without reloading every tile.
-  public static func loadRegions(roomID: UUID) async throws -> [CanvasWorkspaceRegion] {
+  public static func loadRegions(roomID: UUID) async throws -> [CanvasWorkspacePresentation] {
     @Dependency(\.defaultDatabase) var database
     return try await database.write { db in
       try placeUnplacedWorkspaces(roomID: roomID, db: db)
-      return try workspaceRegions(roomID: roomID, db: db)
+      return try workspacePresentations(roomID: roomID, db: db)
     }
   }
 
@@ -384,12 +384,13 @@ extension RoomStore {
         throw CanvasPersistenceError.invalidWorkspaceShortcut(digit!)
       }
       if let digit {
-        let duplicate = try Workspace.where { columns in
-          columns.roomID.eq(workspace.roomID)
-            && columns.shortcutDigit.eq(digit)
-            && columns.id.neq(workspaceID)
-        }.fetchOne(db)
-        if duplicate != nil {
+        let duplicate = try Workspace
+          .where { columns in columns.roomID.eq(workspace.roomID) }
+          .fetchAll(db)
+          .contains { candidate in
+            candidate.id != workspaceID && candidate.shortcutDigit == digit
+          }
+        if duplicate {
           throw CanvasPersistenceError.duplicateWorkspaceShortcut(digit)
         }
       }

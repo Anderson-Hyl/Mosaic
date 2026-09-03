@@ -88,7 +88,7 @@ struct TextTileTests {
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
     let before = store.state.canvas.nodes.filter {
-      region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+      $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
     }.map(\.frame)
 
     await store.send(
@@ -98,13 +98,13 @@ struct TextTileTests {
     )
     let nodeID = try #require(store.state.canvas.selection.first)
     let text = try #require(store.state.canvas.nodes[id: nodeID])
-    #expect(region.contains(text.frame))
+    #expect(text.workspaceID == region.id)
     #expect(
       WorkspaceLayout.halves.slots(in: region.frame).contains(text.frame) == false,
       "a label keeps its own size inside a laid-out workspace"
     )
     let after = store.state.canvas.nodes.filter {
-      region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+      $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
     }.map(\.frame)
     #expect(after == before)
     await store.finish()

@@ -2093,24 +2093,30 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     if !dragStartFrames.isEmpty {
+      let framesBeforeDrop = Dictionary(
+        uniqueKeysWithValues: snapshot.nodes.map { ($0.id, $0.frame) }
+      )
       let layoutChanged = snapDroppedTilesIntoLayout()
       let membershipTarget = dropTargetRegionID
       let membershipIDs = dragNodeIDs
         .filter { id in
           snapshot.nodes.first(where: { $0.id == id })?.workspaceID != membershipTarget
-        }
+      }
       let updates = snapshot.nodes.compactMap { node -> CanvasNodeFrameUpdate? in
-        guard dragStartFrames[node.id] != nil else { return nil }
+        guard let frameBefore = framesBeforeDrop[node.id] else { return nil }
+        let changed = dragStartFrames[node.id] != nil
+          ? dragStartFrames[node.id] != node.frame
+          : frameBefore != node.frame
+        guard changed else {
+          return nil
+        }
         return CanvasNodeFrameUpdate(id: node.id, frame: node.frame)
       }
-      let frameChanged = updates.contains { update in
-        dragStartFrames[update.id] != update.frame
-      }
-      if !membershipIDs.isEmpty || frameChanged || layoutChanged {
+      if !membershipIDs.isEmpty || layoutChanged {
         // One semantic batch for the whole drop. The feature layer validates
         // the target and records one undo/persistence unit, including the
         // resulting frames and fill promotion for every tile in the gesture.
-        let ids = Array(dragNodeIDs)
+        let ids = snapshot.nodes.map(\.id).filter { dragNodeIDs.contains($0) }
         callbacks.workspaceDropCommitted(
           ids, membershipTarget, updates, snapshot.workspaces
         )
@@ -2118,6 +2124,11 @@ public final class InfiniteCanvasNSView: NSView {
         // production controller installs only workspaceDropCommitted, so this
         // compatibility notification cannot create a second app edit.
         callbacks.workspaceMembershipChanged(ids, membershipTarget, updates)
+      } else if !updates.isEmpty {
+        // A move within the same explicit membership (or a free-tile move)
+        // remains an ordinary geometry edit; pointer movement alone must not
+        // become a membership transaction.
+        callbacks.nodesMoved(updates)
       }
       dropTargetRegionID = nil
       redrawRegions()

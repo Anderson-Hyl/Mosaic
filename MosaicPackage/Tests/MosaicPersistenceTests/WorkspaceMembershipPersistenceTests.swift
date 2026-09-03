@@ -82,6 +82,136 @@ struct WorkspaceMembershipPersistenceTests {
     #expect(stored == firstAnchor)
   }
 
+  /// A migrated workspace keeps its active anchor while its old origin
+  /// remains stale presentation data. Two cross-room moves must derive both
+  /// compatibility frames and member deltas from that anchor, and a reload
+  /// must not reintroduce the stale origin.
+  @Test
+  func migratedWorkspaceMovesTwiceFromAnchorAndReloadsStably() async throws {
+    let source = try #require(
+      (try await RoomStore.createRoom(name: "Source", includeStarterWorkspace: false)).first
+    )
+    let middle = try #require(
+      (try await RoomStore.createRoom(name: "Middle", includeStarterWorkspace: false)).first
+    )
+    let destination = try #require(
+      (try await RoomStore.createRoom(name: "Destination", includeStarterWorkspace: false)).first
+    )
+    let size = CanvasSize(width: 300, height: 200)
+    let anchor = CanvasPoint(x: 160, y: 120)
+    let workspaceID = try #require(
+      (try await RoomStore.createWorkspace(
+        roomID: source.id,
+        name: "Migrated",
+        frame: CanvasRect(x: 10, y: 20, width: size.width, height: size.height),
+        anchor: anchor
+      )).first { $0.id == source.id }?.workspaces.first?.id
+    )
+    let nodeID = CanvasNodeID(rawValue: UUID(306))
+    let originalNode = CanvasNode(
+      id: nodeID,
+      kind: .note,
+      title: "Member",
+      frame: CanvasRect(x: 50, y: 70, width: 100, height: 80),
+      workspaceID: workspaceID
+    )
+    let sourceSnapshot = try await RoomStore.activateWorkspace(roomID: source.id, workspaceID: nil)
+    try await RoomStore.persistCanvas(
+      roomID: source.id,
+      viewport: .default,
+      backgroundStyle: .grid,
+      workspaces: sourceSnapshot.workspaces,
+      workspacePresentations: sourceSnapshot.workspacePresentations,
+      nodes: [originalNode]
+    )
+
+    // Simulate the v9 row surviving with a stale origin after the v10 anchor
+    // migration. Active anchor and legacy size are the only move inputs.
+    @Dependency(\.defaultDatabase) var database
+    try await database.write { db in
+      guard var workspace = try Workspace.find(workspaceID).fetchOne(db) else { return }
+      workspace.originX = 9_000
+      workspace.originY = -9_000
+      try Workspace.upsert { workspace }.execute(db)
+    }
+
+    _ = try await RoomStore.moveWorkspace(
+      workspaceID: workspaceID,
+      toRoom: middle.id
+    )
+    let first = try await RoomStore.activateWorkspace(
+      roomID: middle.id,
+      workspaceID: workspaceID
+    )
+    let firstWorkspace = try #require(first.workspaces.first { $0.id == workspaceID })
+    let firstPresentation = try #require(first.workspacePresentations.first { $0.id == workspaceID })
+    let firstNode = try #require(first.nodes.first { $0.id == nodeID })
+    #expect(firstPresentation.frame.center == firstWorkspace.anchor)
+    #expect(firstNode.workspaceID == workspaceID)
+    #expect(firstNode.frame == originalNode.frame.offset(by: CanvasPoint(
+      x: firstPresentation.frame.origin.x - (anchor.x - size.width / 2),
+      y: firstPresentation.frame.origin.y - (anchor.y - size.height / 2)
+    )))
+
+    _ = try await RoomStore.moveWorkspace(
+      workspaceID: workspaceID,
+      toRoom: destination.id
+    )
+    let second = try await RoomStore.activateWorkspace(
+      roomID: destination.id,
+      workspaceID: workspaceID
+    )
+    let secondWorkspace = try #require(second.workspaces.first { $0.id == workspaceID })
+    let secondPresentation = try #require(second.workspacePresentations.first { $0.id == workspaceID })
+    let secondNode = try #require(second.nodes.first { $0.id == nodeID })
+    #expect(secondPresentation.frame.center == secondWorkspace.anchor)
+    #expect(secondNode.workspaceID == workspaceID)
+    #expect(secondNode.frame == firstNode.frame)
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    #expect(reloaded.roomID == destination.id)
+    #expect(reloaded.workspacePresentations.first { $0.id == workspaceID }?.frame == secondPresentation.frame)
+    #expect(reloaded.nodes.first { $0.id == nodeID }?.frame == secondNode.frame)
+  }
+
+  @Test
+  func workspaceShortcutsAreRoomUniqueAndInvalidWritesHaveNoEffect() async throws {
+    let room = try #require(
+      (try await RoomStore.createRoom(name: "Shortcut room", includeStarterWorkspace: false))
+        .first { $0.name == "Shortcut room" }
+    )
+    let first = try #require(
+      (try await RoomStore.createWorkspace(
+        roomID: room.id, name: "First", shortcutDigit: 0
+      )).first { $0.id == room.id }?.workspaces.first { $0.name == "First" }
+    )
+    let second = try #require(
+      (try await RoomStore.createWorkspace(roomID: room.id, name: "Second")).first {
+        $0.id == room.id
+      }?.workspaces.first { $0.name == "Second" }
+    )
+
+    let before = try await RoomStore.loadOutline()
+    await #expect(
+      throws: CanvasPersistenceError.duplicateWorkspaceShortcut(0)
+    ) {
+      try await RoomStore.setWorkspaceShortcut(workspaceID: second.id, digit: 0)
+    }
+    await #expect(
+      throws: CanvasPersistenceError.invalidWorkspaceShortcut(10)
+    ) {
+      try await RoomStore.setWorkspaceShortcut(workspaceID: second.id, digit: 10)
+    }
+    let afterInvalid = try await RoomStore.loadOutline()
+    #expect(afterInvalid == before)
+
+    _ = try await RoomStore.setWorkspaceShortcut(workspaceID: second.id, digit: 9)
+    let afterValid = try await RoomStore.loadOutline()
+    let roomOutline = try #require(afterValid.first { $0.id == room.id })
+    #expect(roomOutline.workspaces.first { $0.id == first.id }?.shortcutDigit == 0)
+    #expect(roomOutline.workspaces.first { $0.id == second.id }?.shortcutDigit == 9)
+  }
+
   @Test
   func persistKeepsExplicitMemberOutsideLegacyProjectionAndAllTileFields() async throws {
     let room = try #require(
@@ -109,12 +239,13 @@ struct WorkspaceMembershipPersistenceTests {
       shortcutDigit: 9,
       stickyColor: .yellow
     )
-    let regions = try await RoomStore.loadRegions(roomID: room.id)
+    let snapshot = try await RoomStore.activateWorkspace(roomID: room.id, workspaceID: nil)
     try await RoomStore.persistCanvas(
       roomID: room.id,
       viewport: .default,
       backgroundStyle: .dots,
-      workspaces: regions,
+      workspaces: snapshot.workspaces,
+      workspacePresentations: snapshot.workspacePresentations,
       nodes: [node]
     )
 
@@ -154,7 +285,7 @@ struct WorkspaceMembershipPersistenceTests {
       nodes: [node]
     )
 
-    let foreignRegion = CanvasWorkspaceRegion(
+    let foreignWorkspace = CanvasWorkspace(
       id: foreignWorkspaceID,
       name: "Foreign",
       anchor: .zero
@@ -172,7 +303,7 @@ struct WorkspaceMembershipPersistenceTests {
         roomID: first.id,
         viewport: .default,
         backgroundStyle: .grid,
-        workspaces: [foreignRegion],
+        workspaces: [foreignWorkspace],
         nodes: [invalid]
       )
     }

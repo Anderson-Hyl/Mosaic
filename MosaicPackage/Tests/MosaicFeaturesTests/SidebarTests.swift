@@ -209,7 +209,7 @@ struct SidebarTests {
   func freeTileHighlightIgnoresTilesInsideAWorkspace() {
     let freeID = CanvasNodeID(rawValue: UUID(60))
     let insideID = CanvasNodeID(rawValue: UUID(61))
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(62),
       name: "Area",
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -1029,7 +1029,7 @@ struct SidebarTests {
       .workspaces.first?.tileCount ?? 0
 
     // Place a region over the origin, then drop a tile into it.
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: activeID,
       name: "Region",
       frame: CanvasRect(x: -400, y: -400, width: 800, height: 800)

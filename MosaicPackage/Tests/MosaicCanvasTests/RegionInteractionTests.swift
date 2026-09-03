@@ -118,9 +118,9 @@ struct RegionInteractionTests {
     #expect(moved?.frame.size == regionFrame.size, "moving must not resize")
   }
 
-  /// Moving a workspace carries its explicit members, even when their frames
-  /// are outside the legacy presentation rectangle.
-  @Test func movingARegionCarriesTheTilesInsideIt() {
+  /// Moving a workspace changes only its compatibility presentation. Explicit
+  /// members keep their independent canvas frames and ids.
+  @Test func movingARegionDoesNotCarryItsTiles() {
     let target = region()
     let inside = CanvasNode(
       kind: .note,
@@ -142,9 +142,9 @@ struct RegionInteractionTests {
     let start = viewPoint(titleStripPoint)
     drag(from: start, to: NSPoint(x: start.x + 70, y: start.y + 40), in: canvas, window: window)
 
-    #expect(moved.count == 1, "only the tile inside the region should travel")
-    #expect(moved.first?.id == inside.id)
-    #expect(moved.first?.frame == inside.frame.offset(by: CanvasPoint(x: 70, y: 40)))
+    #expect(moved.isEmpty, "a region move must not move member tiles")
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.frame == inside.frame)
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.workspaceID == target.id)
   }
 
   @Test func draggingTheCornerResizesTheRegion() {
@@ -180,8 +180,8 @@ struct RegionInteractionTests {
     #expect((resized?.frame.height ?? 0) >= 180)
   }
 
-  /// Resizing moves every slot, so a laid-out region has to re-flow what it holds.
-  @Test func resizingALaidOutRegionReflowsItsTiles() throws {
+  /// Resizing the legacy presentation does not re-flow member tiles.
+  @Test func resizingALaidOutRegionLeavesItsTilesUnchanged() throws {
     let frame = CanvasRect(x: -200, y: -200, width: 400, height: 400)
     let target = region(layout: .quadrants, frame: frame)
     let slots = WorkspaceLayout.quadrants.slots(in: frame)
@@ -198,18 +198,13 @@ struct RegionInteractionTests {
     let start = viewPoint(cornerPoint(of: frame))
     drag(from: start, to: NSPoint(x: start.x + 100, y: start.y + 100), in: canvas, window: window)
 
-    let grown = CanvasRect(origin: frame.origin, size: CanvasSize(width: 500, height: 500))
-    let newSlots = WorkspaceLayout.quadrants.slots(in: grown)
-    #expect(moved.count == 2, "both tiles should be re-flowed")
-    for update in moved {
-      #expect(newSlots.contains(update.frame), "\(update.frame) is not a slot of the grown region")
-    }
+    #expect(moved.isEmpty, "resizing a workspace must not move member tiles")
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == first.id }?.frame == first.frame)
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == second.id }?.frame == second.frame)
   }
 
-  /// Freeform regions have no slots to re-flow into, so resizing scales the
-  /// tiles with the rectangle — the workspace keeps wrapping what it held,
-  /// instead of shrinking out from under its tiles and stranding them outside.
-  @Test func resizingAFreeformRegionScalesItsTiles() {
+  /// Freeform presentation resizing leaves member tile geometry independent.
+  @Test func resizingAFreeformRegionLeavesItsTilesUnchanged() {
     let target = region()
     let inside = CanvasNode(
       kind: .note,
@@ -228,22 +223,17 @@ struct RegionInteractionTests {
     var moved: [CanvasNodeFrameUpdate] = []
     canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
 
-    // regionFrame is 400×300 at (-200, -150); +200/+150 scales it by 1.5.
     let start = viewPoint(cornerPoint(of: regionFrame))
     drag(from: start, to: NSPoint(x: start.x + 200, y: start.y + 150), in: canvas, window: window)
 
-    #expect(moved.count == 1, "only the tile inside the region scales")
-    #expect(moved.first?.id == inside.id)
-    #expect(
-      moved.first?.frame
-        == CanvasRect(x: -50, y: 0, width: 300, height: 225),
-      "the tile scales relative to the region's fixed origin"
-    )
+    #expect(moved.isEmpty, "a workspace resize must not scale member tiles")
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.frame == inside.frame)
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.workspaceID == target.id)
   }
 
-  /// Shrinking is the case that used to strand tiles: the tile must scale down
-  /// and stay geometrically inside the smaller rectangle.
-  @Test func shrinkingAFreeformRegionKeepsItsTilesInside() throws {
+  /// Shrinking the compatibility rectangle does not change explicit member
+  /// geometry or membership, even when a member is now outside its bounds.
+  @Test func shrinkingAFreeformRegionLeavesItsMembersIndependent() throws {
     let target = region()
     let inside = CanvasNode(
       kind: .note,
@@ -265,12 +255,10 @@ struct RegionInteractionTests {
     drag(from: start, to: NSPoint(x: start.x - 100, y: start.y - 60), in: canvas, window: window)
 
     let resized = try #require(regions.first { $0.id == target.id })
-    let update = try #require(moved.first { $0.id == inside.id })
-    #expect(update.frame.width < inside.frame.width)
-    #expect(
-      resized.frame.contains(update.frame.center),
-      "the scaled tile's centre must stay inside — membership is geometric"
-    )
+    #expect(moved.isEmpty)
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.frame == inside.frame)
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == inside.id }?.workspaceID == target.id)
+    #expect(resized.frame != regionFrame)
   }
 
   /// Regions are drawn under the tiles, and gestures follow the same order: a

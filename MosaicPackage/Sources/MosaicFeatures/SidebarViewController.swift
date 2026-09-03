@@ -312,7 +312,7 @@ public final class SidebarViewController: NSViewController {
   /// Which free tile, if any, should light up in the sidebar.
   static func freeTileHighlightID(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     focusedNodeID: CanvasNodeID?,
     selection: Set<CanvasNodeID>
   ) -> UUID? {

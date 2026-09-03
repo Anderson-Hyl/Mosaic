@@ -49,11 +49,7 @@ struct LobbyGraduateFeatureTests {
   @Test
   func splittingTilesLeavesThisCanvasAndKeepsTheSameIds() async throws {
     let store = try await readyStore()
-    let free = try #require(
-      store.state.canvas.nodes.first { node in
-        store.state.canvas.workspaces.region(containing: node.frame) == nil
-      }
-    )
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
     await store.send(.graduateSplitTapped(tileIDs: [free.id])) {
       $0.pendingGraduateTileIDs = [free.id]
       $0.isRoomEditorPresented = true
@@ -85,9 +81,7 @@ struct LobbyGraduateFeatureTests {
   @Test
   func enclosingSelectionClaimsTheTiles() async throws {
     let store = try await readyStore()
-    let free = store.state.canvas.nodes.filter { node in
-      store.state.canvas.workspaces.region(containing: node.frame) == nil
-    }
+    let free = store.state.canvas.nodes.filter { $0.workspaceID == nil }
     #expect(free.count >= 2)
     let ids = Set(free.prefix(2).map(\.id))
     await store.send(.canvas(.selectionChanged(ids)))
@@ -95,11 +89,18 @@ struct LobbyGraduateFeatureTests {
     await store.send(.encloseSelectionAsWorkspace)
     await store.receive(\.outlineLoaded)
     await store.receive(\.canvas.regionsLoaded)
+    await store.receive(\.setWorkspaceMembership)
     #expect(store.state.canvas.workspaces.count == before + 1)
-    let region = try #require(store.state.canvas.workspaces.last)
+    let workspaceID = try #require(store.state.canvas.workspaces.last?.id)
     for node in free.prefix(2) {
-      #expect(region.contains(node.frame))
+      #expect(store.state.canvas.nodes[id: node.id]?.workspaceID == workspaceID)
     }
     await store.finish()
+    let reloaded = try await RoomStore.activateWorkspace(
+      roomID: try #require(store.state.roomID), workspaceID: workspaceID
+    )
+    for node in free.prefix(2) {
+      #expect(reloaded.nodes.first { $0.id == node.id }?.workspaceID == workspaceID)
+    }
   }
 }

@@ -8,8 +8,8 @@ import Testing
 
 @testable import MosaicFeatures
 
-/// One room, one canvas. A workspace is a compatibility region drawn on it;
-/// tile membership is an explicit id on the tile.
+/// One room, one canvas. A workspace is a compatibility presentation drawn on
+/// it; tile membership is an explicit id on the tile.
 @Suite(
   .dependencies {
     $0.uuid = .incrementing
@@ -30,8 +30,8 @@ struct WorkspaceRegionTests {
   }
 
   @Test
-  func membershipFollowsGeometry() {
-    let region = CanvasWorkspaceRegion(
+  func presentationGeometryIsNotMembership() {
+    let region = CanvasWorkspacePresentation(
       id: UUID(1),
       name: "API",
       directoryPath: "/tmp/api",
@@ -42,29 +42,29 @@ struct WorkspaceRegionTests {
     // Straddling the edge: the centre decides.
     let straddling = CanvasRect(x: 370, y: 100, width: 80, height: 60)
 
-    #expect([region].region(containing: inside)?.id == region.id)
-    #expect([region].region(containing: outside) == nil, "a tile outside every region is free")
+    #expect(region.frame.contains(inside.center))
+    #expect(region.frame.contains(outside.center) == false, "outside the presentation rectangle")
     #expect(
-      [region].region(containing: straddling) == nil,
-      "the tile's centre is what counts, not any overlap"
+      region.frame.contains(straddling.center) == false,
+      "the presentation hit test uses the tile centre"
     )
   }
 
   /// Overlapping regions: the last one wins, matching draw order.
   @Test
   func overlappingRegionsResolveToTheTopmost() {
-    let lower = CanvasWorkspaceRegion(
+    let lower = CanvasWorkspacePresentation(
       id: UUID(1),
       name: "Lower",
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 400)
     )
-    let upper = CanvasWorkspaceRegion(
+    let upper = CanvasWorkspacePresentation(
       id: UUID(2),
       name: "Upper",
       frame: CanvasRect(x: 100, y: 100, width: 200, height: 200)
     )
     let tile = CanvasRect(x: 150, y: 150, width: 40, height: 40)
-    #expect([lower, upper].region(containing: tile)?.id == upper.id)
+    #expect([lower, upper].last { $0.frame.contains(tile.center) }?.id == upper.id)
   }
 
   /// Placing or resizing a legacy region never claims tiles by containment.
@@ -76,7 +76,7 @@ struct WorkspaceRegionTests {
       store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
       .workspaces.first?.tileCount ?? 0
 
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: workspaceID,
       name: "Everything",
       directoryPath: "/tmp",
@@ -103,7 +103,7 @@ struct WorkspaceRegionTests {
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let noteID = try #require(store.state.canvas.nodes.first?.id)
 
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: workspaceID,
       name: "Region",
       directoryPath: "/tmp",
@@ -197,7 +197,7 @@ struct WorkspaceRegionTests {
       workspaceID: seeded.workspaceID
     )
     #expect(
-      reopened.workspaces.contains { $0.name == "Unplaced" && !$0.frame.isEmpty },
+      reopened.workspacePresentations.contains { $0.name == "Unplaced" && !$0.frame.isEmpty },
       "ghost workspaces gain a frame when the room loads"
     )
   }

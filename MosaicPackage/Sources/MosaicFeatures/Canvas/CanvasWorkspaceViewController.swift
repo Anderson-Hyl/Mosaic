@@ -103,7 +103,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Production drop route. It carries the compatibility projection changed
   /// by a `.fill` promotion so AppFeature can commit the whole gesture once.
   public var onWorkspaceDropCommitted:
-    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate], [CanvasWorkspaceRegion]) -> Void)?
+    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate], [CanvasWorkspacePresentation]) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
   /// Same for a tile's rename sheet — the gear menu only names the tile.
@@ -334,7 +334,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.store.send(.nodesReordered(order))
       },
       regionsChanged: { [weak self] regions in
-        self?.store.send(.regionsChanged(regions))
+        self?.store.send(.regionsChanged(regions.map(\.presentation)))
       },
       regionSelected: { [weak self] id in
         self?.onRegionSelected?(id)
@@ -400,7 +400,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.onOverviewPick?(id)
       },
       workspaceDropCommitted: { [weak self] nodeIDs, workspaceID, frameUpdates, workspaces in
-        self?.onWorkspaceDropCommitted?(nodeIDs, workspaceID, frameUpdates, workspaces)
+        self?.onWorkspaceDropCommitted?(
+          nodeIDs,
+          workspaceID,
+          frameUpdates,
+          workspaces.map(\.presentation)
+        )
       }
     )
     // `workspaceMembershipChanged` is intentionally left as the canvas-only
@@ -848,9 +853,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       return
     }
 
-    let region = store.workspaces.region(containing: CanvasRect(
-      x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
-    ))
+    let region = store.workspaces.last {
+      $0.frame.contains(CanvasPoint(x: worldPoint.x, y: worldPoint.y))
+    }
     contextRegionID = region?.id
     let entries = Self.createMenuEntries(
       region: region,
@@ -1034,9 +1039,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// boundary. The feature/persistence layers never infer membership from the
   /// resulting tile frame.
   private func workspaceID(containing point: CanvasPoint) -> UUID? {
-    store.workspaces.region(
-      containing: CanvasRect(x: point.x, y: point.y, width: 1, height: 1)
-    )?.id
+    store.workspaces.last {
+      $0.frame.contains(point)
+    }?.id
   }
 
   /// Tile kinds and New workspace — the create half of the right-click menu.
@@ -1258,7 +1263,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// The right-click create menu: tile kinds first, then the workspace actions
   /// that apply where the click landed.
   static func createMenuEntries(
-    region: CanvasWorkspaceRegion?,
+    region: CanvasWorkspacePresentation?,
     isPresentingMaximize: Bool,
     destinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {

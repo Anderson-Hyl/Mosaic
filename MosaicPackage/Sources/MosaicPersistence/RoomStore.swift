@@ -19,8 +19,12 @@ public struct RoomSnapshot: Equatable, Sendable {
   public var workspaceDirectory: String?
   /// Project folder of the room. Free tiles inherit this.
   public var roomDirectory: String?
-  /// Every workspace region drawn on this room's canvas.
-  public var workspaces: [CanvasWorkspaceRegion]
+  /// Every durable workspace in this room. This is the only workspace
+  /// collection consumed by persistence and feature state.
+  public var workspaces: [CanvasWorkspace]
+  /// Legacy rectangle/layout state for the current canvas renderer. It is a
+  /// compatibility DTO, not workspace identity or membership truth.
+  public var workspacePresentations: [CanvasWorkspacePresentation]
   /// Every tile on this room's canvas, regardless of which region it sits in.
   public var nodes: [CanvasNode]
   public var viewport: CanvasViewport
@@ -34,7 +38,8 @@ public struct RoomSnapshot: Equatable, Sendable {
     workspaceName: String = "",
     workspaceDirectory: String? = nil,
     roomDirectory: String? = nil,
-    workspaces: [CanvasWorkspaceRegion] = [],
+    workspaces: [CanvasWorkspace] = [],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
     nodes: [CanvasNode],
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle,
@@ -47,6 +52,7 @@ public struct RoomSnapshot: Equatable, Sendable {
     self.workspaceDirectory = workspaceDirectory
     self.roomDirectory = roomDirectory
     self.workspaces = workspaces
+    self.workspacePresentations = workspacePresentations
     self.nodes = nodes
     self.viewport = viewport
     self.backgroundStyle = backgroundStyle
@@ -97,7 +103,8 @@ public enum RoomStore {
     workspaceID: UUID? = nil,
     viewport: CanvasViewport,
     backgroundStyle: CanvasBackgroundStyle,
-    workspaces: [CanvasWorkspaceRegion] = [],
+    workspaces: [CanvasWorkspace] = [],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
     nodes: [CanvasNode]
   ) async throws {
     @Dependency(\.defaultDatabase) var database
@@ -115,35 +122,35 @@ public enum RoomStore {
       var workspaceByID: [UUID: Workspace] = [:]
       var claimedWorkspaceShortcuts = Set<Int>()
       let suppliedWorkspaceIDs = Set(workspaces.map(\.id))
-      for region in workspaces {
-        guard CanvasWorkspace.isValidShortcut(region.shortcutDigit) else {
-          throw CanvasPersistenceError.invalidWorkspaceShortcut(region.shortcutDigit!)
+      for workspaceValue in workspaces {
+        guard CanvasWorkspace.isValidShortcut(workspaceValue.shortcutDigit) else {
+          throw CanvasPersistenceError.invalidWorkspaceShortcut(workspaceValue.shortcutDigit!)
         }
-        if let shortcut = region.shortcutDigit,
+        if let shortcut = workspaceValue.shortcutDigit,
           !claimedWorkspaceShortcuts.insert(shortcut).inserted
         {
           throw CanvasPersistenceError.duplicateWorkspaceShortcut(shortcut)
         }
-        if let shortcut = region.shortcutDigit,
+        if let shortcut = workspaceValue.shortcutDigit,
           let duplicate = try Workspace.where { columns in
             columns.roomID.eq(roomID)
               && columns.shortcutDigit.eq(shortcut)
-              && columns.id.neq(region.id)
+              && columns.id.neq(workspaceValue.id)
           }.fetchOne(db),
           !suppliedWorkspaceIDs.contains(duplicate.id)
         {
           throw CanvasPersistenceError.duplicateWorkspaceShortcut(shortcut)
         }
 
-        if let stored = try Workspace.find(region.id).fetchOne(db) {
+        if let stored = try Workspace.find(workspaceValue.id).fetchOne(db) {
           guard stored.roomID == roomID else {
             throw CanvasPersistenceError.workspaceNotInRoom(
-              workspaceID: region.id,
+              workspaceID: workspaceValue.id,
               roomID: roomID,
               actualRoomID: stored.roomID
             )
           }
-          workspaceByID[region.id] = stored
+          workspaceByID[workspaceValue.id] = stored
         }
       }
       for node in nodes {
@@ -189,29 +196,29 @@ public enum RoomStore {
       // Only active workspace facts are written here. Legacy region geometry,
       // layout, and wallpaper columns are migration evidence; they must not
       // become a second source of truth after the v10 cutover.
-      for region in workspaces {
-        let anchor = region.anchor
-        if var workspace = try Workspace.find(region.id).fetchOne(db) {
-          workspace.name = region.name
-          workspace.summary = region.summary
-          workspace.directoryPath = region.directoryPath
-          workspace.accent = region.accent
+      for workspaceValue in workspaces {
+        let anchor = workspaceValue.anchor
+        if var workspace = try Workspace.find(workspaceValue.id).fetchOne(db) {
+          workspace.name = workspaceValue.name
+          workspace.summary = workspaceValue.summary
+          workspace.directoryPath = workspaceValue.directoryPath
+          workspace.accent = workspaceValue.accent
           workspace.anchor = anchor
-          workspace.shortcutDigit = region.shortcutDigit
+          workspace.shortcutDigit = workspaceValue.shortcutDigit
           workspace.updatedAt = now
           try Workspace.upsert { workspace }.execute(db)
         } else {
           try Workspace.insert {
             Workspace(
-              id: region.id,
+              id: workspaceValue.id,
               roomID: roomID,
-              name: region.name,
-              summary: region.summary,
-              directoryPath: region.directoryPath,
-              accentRaw: region.accent.rawValue,
+              name: workspaceValue.name,
+              summary: workspaceValue.summary,
+              directoryPath: workspaceValue.directoryPath,
+              accentRaw: workspaceValue.accent.rawValue,
               anchorX: anchor?.x,
               anchorY: anchor?.y,
-              shortcutDigit: region.shortcutDigit,
+              shortcutDigit: workspaceValue.shortcutDigit,
               createdAt: now,
               updatedAt: now
             )
@@ -384,13 +391,14 @@ public enum RoomStore {
       .where { $0.roomID.eq(room.id) }
       .order(by: \.zIndex)
       .fetchAll(db)
-    let regions = try workspaceRegions(roomID: room.id, db: db)
-    let validWorkspaceIDs = Set(
-      try Workspace
-        .where { $0.roomID.eq(room.id) }
-        .fetchAll(db)
-        .map(\.id)
-    )
+    let workspaceRecords = try Workspace
+      .where { $0.roomID.eq(room.id) }
+      .fetchAll(db)
+      .sorted {
+        if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+        return $0.id.uuidString < $1.id.uuidString
+      }
+    let validWorkspaceIDs = Set(workspaceRecords.map(\.id))
     let nodes = tiles.map { tile -> CanvasNode in
       var node = tile.canvasNode
       // v10 removes invalid relationships in migration. Keep the read path
@@ -408,7 +416,8 @@ public enum RoomStore {
       workspaceName: workspace?.name ?? "",
       workspaceDirectory: workspace?.directoryPath,
       roomDirectory: room.directoryPath,
-      workspaces: regions,
+      workspaces: workspaceRecords.map(\.canvasWorkspace),
+      workspacePresentations: workspaceRecords.map(\.canvasPresentation),
       nodes: nodes,
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle,
@@ -569,15 +578,10 @@ public enum RoomStore {
     )
 
     let demoNodes = demoCanvasNodes(uuid: uuid, workspaceID: workspaceID)
-    let seededRegion = CanvasWorkspaceRegion(
-      id: workspace.id,
-      name: workspace.name,
-      summary: workspace.summary,
-      directoryPath: workspace.directoryPath,
-      anchor: workspace.anchor,
+    let seededPresentation = CanvasWorkspacePresentation(
+      workspace: workspace.canvasWorkspace,
       frame: demoFrame,
       layout: .halves,
-      accent: workspace.accent,
       wallpaper: workspace.wallpaper
     )
     let tiles = demoNodes.enumerated().map { index, node in
@@ -605,7 +609,8 @@ public enum RoomStore {
       workspaceName: workspace.name,
       workspaceDirectory: workspace.directoryPath,
       roomDirectory: room.directoryPath,
-      workspaces: [seededRegion],
+      workspaces: [workspace.canvasWorkspace],
+      workspacePresentations: [seededPresentation],
       nodes: demoNodes,
       viewport: room.viewport,
       backgroundStyle: room.backgroundStyle,
@@ -689,9 +694,12 @@ public enum RoomStore {
     }
   }
 
-  /// Workspaces of a room, as compatibility canvas projections. Membership is
+  /// Workspaces of a room, as compatibility presentation DTOs. Membership is
   /// read from each tile's explicit workspace id, never from these frames.
-  static func workspaceRegions(roomID: UUID, db: Database) throws -> [CanvasWorkspaceRegion] {
+  static func workspacePresentations(
+    roomID: UUID,
+    db: Database
+  ) throws -> [CanvasWorkspacePresentation] {
     try Workspace
       .where { $0.roomID.eq(roomID) }
       .order(by: \.createdAt)
@@ -703,16 +711,18 @@ public enum RoomStore {
       .compactMap { workspace in
         guard let anchor = workspace.anchor else { return nil }
         let frame = compatibilityFrame(for: workspace)
-        return CanvasWorkspaceRegion(
-          id: workspace.id,
-          name: workspace.name,
-          summary: workspace.summary,
-          directoryPath: workspace.directoryPath,
-          anchor: anchor,
-          shortcutDigit: workspace.shortcutDigit,
+        return CanvasWorkspacePresentation(
+          workspace: CanvasWorkspace(
+            id: workspace.id,
+            name: workspace.name,
+            summary: workspace.summary,
+            directory: workspace.directoryPath,
+            anchor: anchor,
+            accent: workspace.accent,
+            shortcut: workspace.shortcutDigit
+          ),
           frame: frame,
           layout: workspace.layout,
-          accent: workspace.accent,
           wallpaper: workspace.wallpaper
         )
       }

@@ -127,7 +127,7 @@ struct GitTilePlacementTests {
   @Test
   func movingIntoAWorkspacePlacesTheTileAndClearsThePin() async throws {
     let store = try await readyStore()
-    let destination = CanvasWorkspaceRegion(
+    let destination = CanvasWorkspacePresentation(
       id: UUID(),
       name: "API",
       directoryPath: "/tmp/api",
@@ -141,7 +141,7 @@ struct GitTilePlacementTests {
 
     await store.send(.gitMoveIntoWorkspace(nodeID: nodeID, workspaceID: destination.id))
     let moved = try #require(store.state.canvas.nodes[id: nodeID])
-    #expect(destination.contains(moved.frame))
+    #expect(moved.workspaceID == destination.id)
     #expect(GitTileConfiguration.parse(content: moved.content).isPinned == false)
     await store.finish()
   }

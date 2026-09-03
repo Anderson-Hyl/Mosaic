@@ -36,11 +36,7 @@ struct MoveToRoomTests {
     let daily = try #require(outline.first { $0.name == "Daily" })
     await store.send(.outlineLoaded(outline))
 
-    let free = try #require(
-      store.state.canvas.nodes.first { node in
-        store.state.canvas.workspaces.region(containing: node.frame) == nil
-      }
-    )
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
 
     await store.send(
       .moveTilesToRoom(tileIDs: [free.id], destinationRoomID: daily.id)
@@ -106,7 +102,7 @@ struct MoveToRoomTests {
 
   @Test
   func workspaceMenuOffersMoveToTheOtherRoom() {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "Build",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)

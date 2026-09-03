@@ -78,7 +78,7 @@ struct OpenSpaceTests {
 
   @Test
   func aSmallTileEscapesALargeWorkspace() throws {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "Wide",
       frame: CanvasRect(x: 0, y: 0, width: 8_000, height: 6_000)
@@ -104,7 +104,7 @@ struct OpenSpaceTests {
     let landed = try #require(relocation.nodeUpdates.first?.frame)
     #expect(landed.size == inside.frame.size)
     #expect(
-      [region].region(containing: landed) == nil,
+      region.frame.contains(landed.center) == false,
       "a small tile in a large workspace must leave the region, not report already-clear"
     )
   }
@@ -123,7 +123,7 @@ struct OpenSpaceTests {
 
   @Test
   func aTileInsideAWorkspaceMovesOutOfIt() throws {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "Build",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)
@@ -138,19 +138,19 @@ struct OpenSpaceTests {
     )
     let landed = try #require(relocation.nodeUpdates.first?.frame)
     #expect(
-      [region].region(containing: landed) == nil,
+      region.frame.contains(landed.center) == false,
       "open space means outside every workspace — settling into one would re-home the tile"
     )
   }
 
   @Test
   func aWorkspaceCarriesItsTilesAndAvoidsFreeTiles() throws {
-    let regionA = CanvasWorkspaceRegion(
+    let regionA = CanvasWorkspacePresentation(
       id: UUID(),
       name: "A",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)
     )
-    let regionB = CanvasWorkspaceRegion(
+    let regionB = CanvasWorkspacePresentation(
       id: UUID(),
       name: "B",
       frame: CanvasRect(x: 100, y: 100, width: 600, height: 400)
@@ -220,12 +220,12 @@ struct OpenSpaceTests {
 
   @Test
   func theReducerMovesARegionWithItsTiles() async throws {
-    let regionA = CanvasWorkspaceRegion(
+    let regionA = CanvasWorkspacePresentation(
       id: UUID(),
       name: "A",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)
     )
-    let regionB = CanvasWorkspaceRegion(
+    let regionB = CanvasWorkspacePresentation(
       id: UUID(),
       name: "B",
       frame: CanvasRect(x: 100, y: 100, width: 600, height: 400)
@@ -297,7 +297,7 @@ struct OpenSpaceTests {
 
   @Test
   func theRegionMenuOffersTheMoveOnlyOutsideFullscreen() {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "Build",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400)

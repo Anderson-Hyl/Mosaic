@@ -88,7 +88,7 @@ struct WorkspaceDeleteTests {
     let region = try #require(
       store.state.canvas.workspaces.first { $0.id == workspaceID }
     )
-    let insideCount = store.state.canvas.nodes.filter { region.contains($0.frame) }.count
+    let insideCount = store.state.canvas.nodes.filter { $0.workspaceID == region.id }.count
     let outsideCount = store.state.canvas.nodes.count - insideCount
     #expect(insideCount > 0)
 

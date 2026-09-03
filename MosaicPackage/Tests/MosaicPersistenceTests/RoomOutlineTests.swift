@@ -181,9 +181,7 @@ struct RoomOutlineTests {
     let outline = try await RoomStore.createRoom(name: "Daily")
     let daily = try #require(outline.first { $0.name == "Daily" })
     let workspaceID = try #require(seeded.workspaceID)
-    let members = seeded.nodes.filter { node in
-      seeded.workspaces.region(containing: node.frame)?.id == workspaceID
-    }
+    let members = seeded.nodes.filter { $0.workspaceID == workspaceID }
 
     let moved = try await RoomStore.moveWorkspace(
       workspaceID: workspaceID,
@@ -216,9 +214,7 @@ struct RoomOutlineTests {
       includeStarterWorkspace: false
     )
     let inbox = try #require(outline.last)
-    let free = try #require(seeded.nodes.first { node in
-      seeded.workspaces.region(containing: node.frame) == nil
-    })
+    let free = try #require(seeded.nodes.first { $0.workspaceID == nil })
 
     let moved = try await RoomStore.moveTiles(
       tileIDs: [free.id.rawValue],
@@ -495,11 +491,7 @@ struct RoomOutlineTests {
   @Test
   func splittingTilesCreatesARoomAndKeepsTheSameIds() async throws {
     let seeded = try await RoomStore.seedDemoRoom()
-    let free = try #require(
-      seeded.nodes.first { node in
-        seeded.workspaces.region(containing: node.frame) == nil
-      }
-    )
+    let free = try #require(seeded.nodes.first { $0.workspaceID == nil })
     let result = try #require(
       try await RoomStore.splitTilesToNewRoom(
         tileIDs: [free.id.rawValue],
@@ -527,11 +519,7 @@ struct RoomOutlineTests {
   @Test
   func unsplittingMovesTilesBackAndDeletesTheEmptyRoom() async throws {
     let seeded = try await RoomStore.seedDemoRoom()
-    let free = try #require(
-      seeded.nodes.first { node in
-        seeded.workspaces.region(containing: node.frame) == nil
-      }
-    )
+    let free = try #require(seeded.nodes.first { $0.workspaceID == nil })
     let original = free.frame
     let split = try #require(
       try await RoomStore.splitTilesToNewRoom(

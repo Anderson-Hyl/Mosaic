@@ -14,9 +14,10 @@ struct LobbyGraduateTests {
     #expect(frame.maxX == union.maxX + LobbyGraduate.enclosePadding)
     #expect(frame.maxY == union.maxY + LobbyGraduate.enclosePadding)
 
-    let region = CanvasWorkspaceRegion(id: UUID(), name: "Cluster", frame: frame)
-    #expect(region.contains(a), "membership is the tile centre")
-    #expect(region.contains(b))
+    // The enclosure rectangle is a presentation result only. Membership is
+    // assigned by the feature-level canonical action, never inferred here.
+    #expect(frame.contains(a.center), "the enclosure contains each tile")
+    #expect(frame.contains(b.center))
   }
 
   @Test
