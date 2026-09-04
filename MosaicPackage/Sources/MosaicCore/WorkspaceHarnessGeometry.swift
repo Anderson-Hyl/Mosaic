@@ -598,7 +598,7 @@ public enum WorkspaceHarnessGeometry {
   /// on ties, an anchor-centered frame grown to the 28-unit port pitch, and
   /// the canonical traversal order (front, clockwise, opposite,
   /// counter-clockwise). All remaining ties break on the node UUID string.
-  static func makeExpandedLayout(
+  public static func makeExpandedLayout(
     workspaceID: UUID,
     anchor: CanvasPoint,
     members: [CanvasNode],
@@ -698,6 +698,29 @@ public enum WorkspaceHarnessGeometry {
     previous: PortEdge?
   ) -> PortEdge {
     chooseEdge(for: rect, anchor: anchor, previous: previous)
+  }
+
+  public static func nextFrontColumnFrame(
+    workspaceID: UUID,
+    anchor: CanvasPoint,
+    members: [CanvasNode],
+    size: CanvasSize,
+    gap: Double = 16
+  ) -> CanvasRect {
+    let layout = makeExpandedLayout(
+      workspaceID: workspaceID,
+      anchor: anchor,
+      members: members,
+      previousPortEdges: [:],
+      previousFrontEdge: nil
+    )
+    return nextFrontColumnFrame(
+      layout: layout,
+      anchor: anchor,
+      members: members,
+      size: size,
+      gap: gap
+    )
   }
 
   public static func nextFrontColumnFrame(

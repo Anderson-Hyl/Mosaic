@@ -185,19 +185,22 @@ public struct WorkspaceHubPortPresentation: Equatable, Sendable {
   public var center: CGPoint
   public var isWaiting: Bool
   public var isRevealed: Bool
+  public var isDirectoryLagging: Bool
 
   public init(
     nodeID: CanvasNodeID,
     title: String = "Workspace member",
     center: CGPoint,
     isWaiting: Bool,
-    isRevealed: Bool
+    isRevealed: Bool,
+    isDirectoryLagging: Bool = false
   ) {
     self.nodeID = nodeID
     self.title = title
     self.center = center
     self.isWaiting = isWaiting
     self.isRevealed = isRevealed
+    self.isDirectoryLagging = isDirectoryLagging
   }
 }
 
@@ -434,12 +437,17 @@ public final class WorkspaceHubView: NSView {
   public var onVacantPortEnded: ((UUID, CGPoint) -> Void)?
   public var onVacantPortCancelled: ((UUID) -> Void)?
   public var onCancelWire: (() -> Bool)?
+  public var onQuickAdd: ((UUID, CanvasNodeKind, AgentTool?) -> Void)?
 
   private let plateLayer = CAShapeLayer()
   private let waitingRingLayer = CAShapeLayer()
   private let titleLabel = NSTextField(labelWithString: "")
   private let countLabel = NSTextField(labelWithString: "")
+  private let pathLabel = NSTextField(labelWithString: "")
   private let foldButton = NSButton(title: "", target: nil, action: nil)
+  private let shellAddButton = NSButton(title: "+ Shell", target: nil, action: nil)
+  private let agentAddButton = NSButton(title: "+ Agent", target: nil, action: nil)
+  private let filesAddButton = NSButton(title: "+ Files", target: nil, action: nil)
   private var memberControls: [CanvasNodeID: WorkspaceMemberControl] = [:]
   private let vacantPortControl = WorkspaceVacantPortControl(frame: .zero)
   private var ports: [WorkspaceHubPortPresentation] = []
@@ -447,6 +455,7 @@ public final class WorkspaceHubView: NSView {
   private var preferredWidth: CGFloat = 96
   private var theme = MosaicTheme.standard
   private var accent = MosaicRGBA(red: 0.2, green: 0.45, blue: 0.8, alpha: 1)
+  private var directoryPath: String?
   private var downPoint: CGPoint?
   private var dragStarted = false
   private var optionDragFrozen = false
@@ -466,7 +475,7 @@ public final class WorkspaceHubView: NSView {
     plateLayer.name = "mosaic.workspaceHub.pill"
     waitingRingLayer.name = "mosaic.workspaceHub.waitingRing"
 
-    for label in [titleLabel, countLabel] {
+    for label in [titleLabel, countLabel, pathLabel] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
       addSubview(label)
@@ -479,6 +488,12 @@ public final class WorkspaceHubView: NSView {
     foldButton.setAccessibilityElement(true)
     foldButton.setAccessibilityRole(.button)
     addSubview(foldButton)
+    configureQuickAdd(shellAddButton, action: #selector(shellAddPressed))
+    configureQuickAdd(agentAddButton, action: #selector(agentAddPressed))
+    configureQuickAdd(filesAddButton, action: #selector(filesAddPressed))
+    for button in [shellAddButton, agentAddButton, filesAddButton] {
+      addSubview(button)
+    }
     vacantPortControl.isHidden = true
     vacantPortControl.onDragBegan = { [weak self] in
       guard let self, let hubID = self.hubID else { return }
@@ -591,6 +606,8 @@ public final class WorkspaceHubView: NSView {
     titleLabel.stringValue = hub.name.isEmpty ? "Untitled Workspace" : hub.name
     titleLabel.font = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
     countLabel.font = theme.fontCaption
+    pathLabel.font = theme.fontCaption
+    directoryPath = hub.subtitle
     let tileWord = hub.memberCount == 1 ? "tile" : "tiles"
     let countText = waitingMemberCount > 0
       ? "\(hub.memberCount) \(tileWord) · waiting \(waitingMemberCount)"
@@ -600,11 +617,13 @@ public final class WorkspaceHubView: NSView {
     } else {
       countLabel.stringValue = countText
     }
+    pathLabel.stringValue = mode.isExpanded ? (hub.subtitle ?? "") : ""
     let ink = mode.isExpanded || mode == .overview
       ? theme.colors.text
       : MosaicPalette.ink(on: hub.accent.rgba)
     titleLabel.textColor = ink
-    countLabel.textColor = ink
+    countLabel.textColor = mode.isExpanded ? theme.colors.tertiaryText : ink
+    pathLabel.textColor = theme.colors.tertiaryText
     preferredWidth = Self.measuredWidth(
       for: hub,
       waitingMemberCount: waitingMemberCount,
@@ -619,6 +638,22 @@ public final class WorkspaceHubView: NSView {
     foldButton.setAccessibilityIdentifier("workspace-hub-fold-\(hub.id.uuidString)")
     foldButton.setAccessibilityLabel(folded ? "Unfold \(titleLabel.stringValue)" : "Fold \(titleLabel.stringValue)")
     foldButton.setAccessibilityHelp("Shows or hides the workspace's tile surfaces")
+
+    let showQuickAdd = mode == .expanded && !isClampedProxy
+    for button in [shellAddButton, agentAddButton, filesAddButton] {
+      button.isHidden = !showQuickAdd
+      button.font = theme.fontCaption
+      button.contentTintColor = theme.colors.text
+      button.wantsLayer = true
+      button.layer?.cornerRadius = theme.cornerRadiusSmall
+      button.layer?.backgroundColor = theme.colors.controlTrack.cgColor
+      button.layer?.borderWidth = 1
+      button.layer?.borderColor = theme.colors.subtleBorder.cgColor
+    }
+    shellAddButton.setAccessibilityIdentifier("workspace-hub-quick-shell-\(hub.id.uuidString)")
+    agentAddButton.setAccessibilityIdentifier("workspace-hub-quick-agent-\(hub.id.uuidString)")
+    filesAddButton.setAccessibilityIdentifier("workspace-hub-quick-files-\(hub.id.uuidString)")
+    pathLabel.isHidden = !showQuickAdd || pathLabel.stringValue.isEmpty
 
     setAccessibilityIdentifier(
       mode == .overview
@@ -797,6 +832,28 @@ public final class WorkspaceHubView: NSView {
         height: 24
       )
     }
+    if mode == .expanded {
+      let pathTop = headerHeight + theme.spacingXS
+      pathLabel.frame = CGRect(
+        x: inset,
+        y: pathTop,
+        width: max(0, bounds.width - inset * 2),
+        height: theme.fontSizeCaption + theme.spacingXS
+      )
+      let buttonHeight: CGFloat = 14
+      let buttonTop = bounds.height - theme.spacingM - buttonHeight
+      var buttonX = inset
+      for button in [shellAddButton, agentAddButton, filesAddButton] where !button.isHidden {
+        let width = ceil(button.intrinsicContentSize.width) + theme.spacingM
+        button.frame = CGRect(x: buttonX, y: buttonTop, width: width, height: buttonHeight)
+        buttonX = button.frame.maxX + theme.spacingXS
+      }
+    } else {
+      pathLabel.frame = .zero
+      for button in [shellAddButton, agentAddButton, filesAddButton] {
+        button.frame = .zero
+      }
+    }
     plateLayer.frame = bounds
     waitingRingLayer.frame = bounds
     plateLayer.path = CGPath(
@@ -836,7 +893,16 @@ public final class WorkspaceHubView: NSView {
     for port in ports {
       let control = memberControls[port.nodeID] ?? makeMemberControl(port.nodeID)
       control.isHidden = false
-      control.contentTintColor = port.isWaiting ? theme.colors.waiting : MosaicPalette.ink(on: accent)
+      if port.isWaiting {
+        control.contentTintColor = theme.colors.waiting
+        control.title = "○"
+      } else if port.isDirectoryLagging {
+        control.contentTintColor = MosaicPalette.ink(on: accent)
+        control.title = "○"
+      } else {
+        control.contentTintColor = MosaicPalette.ink(on: accent)
+        control.title = "●"
+      }
       let kind = mode.isFolded ? "chip" : "port"
       control.setAccessibilityIdentifier(
         "workspace-hub-\(kind)-\(hubID?.uuidString ?? "unknown")-\(port.nodeID.rawValue.uuidString)"
@@ -847,8 +913,44 @@ public final class WorkspaceHubView: NSView {
           ? "Hide this revealed workspace member"
           : "Reveal and navigate to this workspace member"
       )
-      control.setAccessibilityValue(port.isWaiting ? "waiting" : (port.isRevealed ? "revealed" : "quiet"))
+      let value: String
+      if port.isWaiting {
+        value = "waiting"
+      } else if port.isDirectoryLagging {
+        value = "directory lagging"
+      } else if port.isRevealed {
+        value = "revealed"
+      } else {
+        value = "quiet"
+      }
+      control.setAccessibilityValue(value)
     }
+  }
+
+  private func configureQuickAdd(_ button: NSButton, action: Selector) {
+    button.target = self
+    button.action = action
+    button.isBordered = false
+    button.bezelStyle = .inline
+    button.focusRingType = .exterior
+    button.isHidden = true
+    button.setAccessibilityElement(true)
+    button.setAccessibilityRole(.button)
+  }
+
+  @objc private func shellAddPressed() {
+    guard let hubID else { return }
+    onQuickAdd?(hubID, .terminal, nil)
+  }
+
+  @objc private func agentAddPressed() {
+    guard let hubID else { return }
+    onQuickAdd?(hubID, .agent, nil)
+  }
+
+  @objc private func filesAddPressed() {
+    guard let hubID else { return }
+    onQuickAdd?(hubID, .files, nil)
   }
 
   private func syncVacantPort(name: String) {
@@ -1094,6 +1196,7 @@ public final class WorkspaceHarnessController {
   public var onWorkspaceMembershipAssigned:
     (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate]) -> Void)?
   public var onWireCreateAtBlank: ((UUID, CanvasPoint, NSEvent?) -> Void)?
+  public var onQuickAdd: ((UUID, CanvasNodeKind, AgentTool?) -> Void)?
   public var onTransientMemberFramesChanged: (([CanvasNodeFrameUpdate]) -> Void)?
   public var onWireSessionChanged: ((WorkspaceWireSession?) -> Void)?
   /// Produces passive text only. The canvas adapter may read an already-live
@@ -1679,7 +1782,8 @@ public final class WorkspaceHarnessController {
         nodeID: port.nodeID,
         center: center,
         isWaiting: waiting.contains(port.nodeID),
-        isRevealed: presentation.revealedMemberIDs.contains(port.nodeID)
+        isRevealed: presentation.revealedMemberIDs.contains(port.nodeID),
+        isDirectoryLagging: presentation.laggingMemberIDs.contains(port.nodeID)
       )
     }
   }
@@ -1699,7 +1803,8 @@ public final class WorkspaceHarnessController {
           y: max(theme.spacingM, frame.height - theme.spacingM)
         ),
         isWaiting: waiting.contains(id),
-        isRevealed: false
+        isRevealed: false,
+        isDirectoryLagging: presentation.laggingMemberIDs.contains(id)
       )
     }
   }
@@ -2505,6 +2610,9 @@ public final class WorkspaceHarnessController {
     view.onFold = { [weak self] id in self?.requestFold(id) }
     view.onNavigate = { [weak self] id, nodeID in self?.navigate(id, to: nodeID) }
     view.onRevealToggle = { [weak self] id, nodeID in self?.toggleReveal(id, nodeID: nodeID) }
+    view.onQuickAdd = { [weak self] id, kind, agent in
+      self?.onQuickAdd?(id, kind, agent)
+    }
     view.onMemberMenu = { [weak self] id, nodeID, event in
       self?.onMemberMenuRequested?(id, nodeID, event)
     }

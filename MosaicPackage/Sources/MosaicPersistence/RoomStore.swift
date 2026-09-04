@@ -111,7 +111,8 @@ public enum RoomStore {
     backgroundStyle: CanvasBackgroundStyle,
     workspaces: [CanvasWorkspace] = [],
     workspacePresentations: [CanvasWorkspacePresentation] = [],
-    nodes: [CanvasNode]
+    nodes: [CanvasNode],
+    pruneMissingWorkspaces: Bool = false
   ) async throws {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
@@ -270,6 +271,15 @@ public enum RoomStore {
 
       for tile in existingTiles where !nodeIDs.contains(tile.id) {
         try Tile.find(tile.id).delete().execute(db)
+      }
+
+      if pruneMissingWorkspaces {
+        let existingWorkspaces = try Workspace
+          .where { $0.roomID.eq(roomID) }
+          .fetchAll(db)
+        for workspace in existingWorkspaces where !suppliedWorkspaceIDs.contains(workspace.id) {
+          try Workspace.find(workspace.id).delete().execute(db)
+        }
       }
     }
   }

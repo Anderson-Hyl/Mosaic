@@ -110,23 +110,37 @@ struct LobbyGraduateFeatureTests {
     let store = try await readyStore()
     let free = store.state.canvas.nodes.filter { $0.workspaceID == nil }
     #expect(free.count >= 2)
-    let ids = Set(free.prefix(2).map(\.id))
+    let selected = Array(free.prefix(2))
+    let ids = Set(selected.map(\.id))
     await store.send(.canvas(.selectionChanged(ids)))
     let before = store.state.canvas.workspaces.count
     await store.send(.encloseSelectionAsWorkspace)
-    await store.receive(\.outlineLoaded)
-    await store.receive(\.canvas.regionsLoaded)
-    await store.receive(\.setWorkspaceMembership)
+    let editor = try #require(store.state.workspaceEditor)
+    #expect(editor.memberIDs == selected.map(\.id))
+    #expect(editor.allowsOpenAsNewRoom == false)
+    #expect(editor.hubAnchor != nil)
+    await store.send(
+      .workspaceEditorSubmitted(
+        WorkspaceDraft(name: "Connected", directoryPath: nil, opensAsNewRoom: false)
+      )
+    )
     #expect(store.state.canvas.workspaces.count == before + 1)
     let workspaceID = try #require(store.state.canvas.workspaces.last?.id)
-    for node in free.prefix(2) {
+    for node in selected {
       #expect(store.state.canvas.nodes[id: node.id]?.workspaceID == workspaceID)
     }
+    await store.send(.undoRequested)
+    #expect(store.state.canvas.workspaces.count == before)
+    for node in selected {
+      #expect(store.state.canvas.nodes[id: node.id]?.workspaceID == nil)
+    }
+    await store.send(.redoRequested)
+    #expect(store.state.canvas.workspaces.count == before + 1)
     await store.finish()
     let reloaded = try await RoomStore.activateWorkspace(
       roomID: try #require(store.state.roomID), workspaceID: workspaceID
     )
-    for node in free.prefix(2) {
+    for node in selected {
       #expect(reloaded.nodes.first { $0.id == node.id }?.workspaceID == workspaceID)
     }
   }

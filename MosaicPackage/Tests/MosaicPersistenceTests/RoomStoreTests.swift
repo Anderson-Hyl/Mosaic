@@ -146,6 +146,42 @@ struct RoomStoreTests {
   }
 
   @Test
+  func persistCanvasPrunesMissingWorkspacesOnlyWhenRequested() async throws {
+    let snapshot = try await RoomStore.seedDemoRoom()
+    let kept = try #require(snapshot.workspaces.first)
+    let extraID = UUID()
+    _ = try await RoomStore.createWorkspace(
+      id: extraID,
+      roomID: snapshot.roomID,
+      name: "Extra",
+      frame: CanvasRect(x: 10, y: 10, width: 240, height: 112)
+    )
+
+    try await RoomStore.persistCanvas(
+      roomID: snapshot.roomID,
+      viewport: snapshot.viewport,
+      backgroundStyle: snapshot.backgroundStyle,
+      workspaces: [kept],
+      nodes: snapshot.nodes.filter { $0.workspaceID != extraID },
+      pruneMissingWorkspaces: false
+    )
+    var outline = try await RoomStore.loadOutline()
+    #expect(outline.first { $0.id == snapshot.roomID }?.workspaces.contains { $0.id == extraID } == true)
+
+    try await RoomStore.persistCanvas(
+      roomID: snapshot.roomID,
+      viewport: snapshot.viewport,
+      backgroundStyle: snapshot.backgroundStyle,
+      workspaces: [kept],
+      nodes: snapshot.nodes.filter { $0.workspaceID != extraID },
+      pruneMissingWorkspaces: true
+    )
+    outline = try await RoomStore.loadOutline()
+    #expect(outline.first { $0.id == snapshot.roomID }?.workspaces.contains { $0.id == extraID } == false)
+    #expect(outline.first { $0.id == snapshot.roomID }?.workspaces.contains { $0.id == kept.id } == true)
+  }
+
+  @Test
   func appSoundtrackSurvivesCanvasSave() async throws {
     let snapshot = try await RoomStore.seedDemoRoom()
     let soundtrack = RoomSoundtrack(

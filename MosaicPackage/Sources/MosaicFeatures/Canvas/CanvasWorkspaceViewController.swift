@@ -89,6 +89,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  public var onFilesDropped: (([DroppedFile], CanvasPoint, Bool) -> Void)?
   public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)? {
     didSet {
       workspaceView?.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
@@ -362,19 +363,21 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.onCreateWorkspace?(frame)
       },
       filesDropped: { [weak self] files, point in
-        self?.store.send(.filesDropped(files, at: point))
+        if let onFilesDropped = self?.onFilesDropped {
+          onFilesDropped(files, point, NSEvent.modifierFlags.contains(.option))
+        } else {
+          self?.store.send(.filesDropped(files, at: point))
+        }
       },
       pagesDropped: { [weak self] addresses, point in
         self?.onPagesDropped?(addresses, point)
       },
       textPasted: { [weak self] text, point in
-        let workspaceID = self?.workspaceID(containing: point)
         self?.store.send(
           .createTile(
             kind: .note,
             at: point,
-            content: text,
-            workspaceID: workspaceID
+            content: text
           )
         )
       },
@@ -450,7 +453,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
           at: point,
           agent: agent,
           workspaceID: workspaceID,
-          snapToWorkspaceLayout: false
+          snapToWorkspaceLayout: false,
+          placeInFrontColumn: true
         )
       )
     }
@@ -1206,8 +1210,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         .createTile(
           kind: .agent,
           at: worldPoint,
-          agent: tool,
-          workspaceID: workspaceID(containing: worldPoint)
+          agent: tool
         )
       )
       return
@@ -1220,19 +1223,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     store.send(
       .createTile(
         kind: kind,
-        at: worldPoint,
-        workspaceID: workspaceID(containing: worldPoint)
+        at: worldPoint
       )
     )
-  }
-
-  /// Converts the retired region hit-test into an explicit id at the UI
-  /// boundary. The feature/persistence layers never infer membership from the
-  /// resulting tile frame.
-  private func workspaceID(containing point: CanvasPoint) -> UUID? {
-    store.workspaces.last {
-      $0.frame.contains(point)
-    }?.id
   }
 
   /// Tile kinds and New workspace — the create half of the right-click menu.
@@ -2328,7 +2321,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       .item(
         MosaicContextMenuItem(
           id: encloseWorkspaceItemID,
-          title: "Enclose Workspace",
+          title: "Connect as New Workspace…",
           systemImage: "rectangle.dashed"
         )
       ),

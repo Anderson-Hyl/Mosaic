@@ -7,15 +7,18 @@ public struct WorkspaceHubRuntimePresentation: Equatable, Sendable {
   public var activeWorkspaceID: UUID?
   public var expandedWorkspaceID: UUID?
   public var revealedMemberIDs: Set<CanvasNodeID>
+  public var laggingMemberIDs: Set<CanvasNodeID>
 
   public init(
     activeWorkspaceID: UUID? = nil,
     expandedWorkspaceID: UUID? = nil,
-    revealedMemberIDs: Set<CanvasNodeID> = []
+    revealedMemberIDs: Set<CanvasNodeID> = [],
+    laggingMemberIDs: Set<CanvasNodeID> = []
   ) {
     self.activeWorkspaceID = activeWorkspaceID
     self.expandedWorkspaceID = expandedWorkspaceID
     self.revealedMemberIDs = revealedMemberIDs
+    self.laggingMemberIDs = laggingMemberIDs
   }
 
   public static let empty = WorkspaceHubRuntimePresentation()

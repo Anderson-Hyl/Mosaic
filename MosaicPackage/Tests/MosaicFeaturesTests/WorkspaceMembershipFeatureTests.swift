@@ -260,4 +260,33 @@ struct WorkspaceMembershipFeatureTests {
     #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == nil)
     await store.finish()
   }
+
+  @Test
+  func disconnectPinsInheritedFilesDirectory() async throws {
+    let store = try await readyStore()
+    let workspace = try #require(store.state.canvas.workspaces.first)
+    let workspaceDirectory = try #require(workspace.directoryPath)
+    await store.send(
+      .canvas(
+        .createTile(
+          kind: .files,
+          at: CanvasPoint(x: 2_500, y: 2_500),
+          workspaceID: workspace.id,
+          snapToWorkspaceLayout: false
+        )
+      )
+    )
+    let createdID = try #require(store.state.canvas.selection.first)
+    #expect(
+      FilesTileConfiguration.parse(
+        content: try #require(store.state.canvas.nodes[id: createdID]?.content)
+      ).rootPath == nil
+    )
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [createdID], workspaceID: nil))
+    let content = try #require(store.state.canvas.nodes[id: createdID]?.content)
+    #expect(FilesTileConfiguration.parse(content: content).rootPath == workspaceDirectory)
+    #expect(store.state.canvas.nodes[id: createdID]?.workspaceID == nil)
+    await store.finish()
+  }
 }

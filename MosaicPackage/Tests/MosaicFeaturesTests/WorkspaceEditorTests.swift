@@ -76,7 +76,6 @@ struct WorkspaceEditorTests {
     ) {
       $0.workspaceEditor = nil
     }
-    await store.receive(\.outlineLoaded)
 
     let room = try #require(store.state.outline.first { $0.id == roomID })
     let created = try #require(room.workspaces.last)
@@ -85,6 +84,39 @@ struct WorkspaceEditorTests {
       created.directoryPath == "/tmp",
       "the directory is the point — terminals will start there"
     )
+    #expect(store.state.canvas.workspaces.contains { $0.id == created.id && $0.directoryPath == "/tmp" })
+    await store.finish()
+  }
+
+  @Test
+  func submittingForAnotherRoomUsesStoreCreateWithoutMutatingLoadedCanvas() async throws {
+    let store = try await readyStore()
+    let loadedRoomID = try #require(store.state.roomID)
+    let otherRoom = try #require(store.state.outline.first { $0.id != loadedRoomID })
+    let canvasBefore = store.state.canvas.workspaces
+    let loadedCountBefore =
+      store.state.outline.first { $0.id == loadedRoomID }?.workspaces.count
+
+    await store.send(.createWorkspaceTapped(roomID: otherRoom.id, frame: nil))
+    await store.send(
+      .workspaceEditorSubmitted(
+        WorkspaceDraft(name: "Other Room Hub", directoryPath: "/tmp/other", opensAsNewRoom: false)
+      )
+    ) {
+      $0.workspaceEditor = nil
+    }
+    await store.receive(\.outlineLoaded)
+
+    #expect(store.state.canvas.workspaces == canvasBefore)
+    #expect(
+      store.state.outline.first { $0.id == loadedRoomID }?.workspaces.count == loadedCountBefore
+    )
+    let created = try #require(
+      store.state.outline.first { $0.id == otherRoom.id }?.workspaces.last
+    )
+    #expect(created.name == "Other Room Hub")
+    #expect(created.directoryPath == "/tmp/other")
+    await store.finish()
   }
 
   /// The "Open as new room" toggle changes what gets created entirely.
@@ -137,8 +169,6 @@ struct WorkspaceEditorTests {
         )
       )
       await store.receive(\.workspaceEditorWorktreeReady)
-      await store.receive(\.outlineLoaded)
-      await store.receive(\.canvas.regionsLoaded)
 
       let expected = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
@@ -149,8 +179,10 @@ struct WorkspaceEditorTests {
       #expect(created.name == "feature-x")
       #expect(created.directoryPath == expected)
       #expect(FileManager.default.fileExists(atPath: expected))
+      #expect(store.state.canvas.workspaces.contains { $0.directoryPath == expected })
 
       _ = try? runGit(["-C", repo.path, "worktree", "remove", "--force", expected])
+      await store.finish()
     }
   }
 
@@ -288,11 +320,11 @@ struct WorkspaceEditorTests {
         WorkspaceDraft(name: "", directoryPath: nil, opensAsNewRoom: false)
       )
     )
-    await store.receive(\.outlineLoaded)
 
     #expect(
       store.state.outline.first { $0.id == roomID }?.workspaces.last?.name == "New Workspace"
     )
+    await store.finish()
   }
 
   /// Switching workspace has to carry the folder along, since that is what new
@@ -310,17 +342,19 @@ struct WorkspaceEditorTests {
         WorkspaceDraft(name: "API", directoryPath: "/tmp", opensAsNewRoom: false)
       )
     )
-    await store.receive(\.outlineLoaded)
+    await store.receive(\.canvas.focusRegion)
 
     let created = try #require(
       store.state.outline.first { $0.id == roomID }?.workspaces.last
     )
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
-
+    #expect(store.state.activeWorkspaceID == created.id)
     #expect(
       store.state.activeWorkspaceDirectory == "/tmp",
-      "focusing a workspace carries its folder, which is where new terminals open"
+      "creating a workspace carries its folder, which is where new terminals open"
     )
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
+    #expect(store.state.activeWorkspaceDirectory == "/tmp")
+    await store.finish()
   }
 
   /// The sheet defaults to the room project folder (settings), not a focused
@@ -337,11 +371,10 @@ struct WorkspaceEditorTests {
         WorkspaceDraft(name: "API", directoryPath: "/tmp", opensAsNewRoom: false)
       )
     )
-    await store.receive(\.outlineLoaded)
-    let created = try #require(
-      store.state.outline.first { $0.id == roomID }?.workspaces.last
+    await store.receive(\.canvas.focusRegion)
+    #expect(
+      store.state.outline.first { $0.id == roomID }?.workspaces.last?.directoryPath == "/tmp"
     )
-    await store.send(.workspaceSelected(roomID: roomID, workspaceID: created.id, source: .sidebar))
     #expect(store.state.activeWorkspaceDirectory == "/tmp")
     #expect(store.state.roomDirectory == roomDirectory)
 
@@ -351,6 +384,7 @@ struct WorkspaceEditorTests {
         defaultDirectory: roomDirectory
       )
     }
+    await store.finish()
   }
 
   // MARK: - Git helpers

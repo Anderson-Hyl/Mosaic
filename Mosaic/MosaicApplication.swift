@@ -67,6 +67,13 @@ enum MosaicApplication {
     )
     newItem.keyEquivalentModifierMask = [.command]
     fileMenu.addItem(newItem)
+    let connectWorkspace = NSMenuItem(
+      title: "Connect as New Workspace",
+      action: #selector(MosaicRootViewController.mosaicConnectAsNewWorkspace(_:)),
+      keyEquivalent: "g"
+    )
+    connectWorkspace.keyEquivalentModifierMask = [.command]
+    fileMenu.addItem(connectWorkspace)
     fileMenu.addItem(.separator())
     let closeTile = NSMenuItem(
       title: "Close Tile",

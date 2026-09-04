@@ -351,6 +351,46 @@ func createTileWithoutLayoutSnapHonorsPointInsideLaidOutRegion() async throws {
 
 @MainActor
 @Test
+func createTileInFrontColumnIgnoresPointerAndUsesNextFrontColumnFrame() async throws {
+  let anchor = CanvasPoint(x: 100, y: 100)
+  let region = CanvasWorkspacePresentation(
+    id: UUID(),
+    name: "Hub",
+    directoryPath: "/tmp/hub",
+    anchor: anchor,
+    frame: CanvasRect(x: 0, y: 0, width: 240, height: 112)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(workspaces: [region])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+
+  let expected = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+    workspaceID: region.id,
+    anchor: anchor,
+    members: [],
+    size: defaultSize(for: .terminal)
+  )
+  await store.send(
+    .createTile(
+      kind: .terminal,
+      at: CanvasPoint(x: 900, y: 900),
+      workspaceID: region.id,
+      snapToWorkspaceLayout: false,
+      placeInFrontColumn: true
+    )
+  )
+  let created = try #require(store.state.nodes.last)
+  #expect(created.workspaceID == region.id)
+  #expect(created.frame == expected)
+}
+
+@MainActor
+@Test
 func deleteSelectionRemovesSelectedNodes() async {
   let keep = CanvasNode(
     id: CanvasNodeID(rawValue: UUID()),

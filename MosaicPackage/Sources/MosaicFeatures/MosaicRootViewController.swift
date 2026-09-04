@@ -39,6 +39,7 @@ public final class MosaicRootViewController: NSViewController {
   /// Short status (e.g. "Copied") — no action button, auto-dismisses.
   private var statusToastView: MosaicToastView?
   private var statusToastDismissWork: DispatchWorkItem?
+  private var renderedContextNotice: WorkspaceContextNotice?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
@@ -129,9 +130,11 @@ public final class MosaicRootViewController: NSViewController {
         WorkspaceHubRuntimePresentation(
           activeWorkspaceID: self.store.activeWorkspaceID,
           expandedWorkspaceID: self.store.expandedWorkspaceID,
-          revealedMemberIDs: self.store.revealedWorkspaceMemberIDs
+          revealedMemberIDs: self.store.revealedWorkspaceMemberIDs,
+          laggingMemberIDs: self.directoryLaggingMemberIDs()
         )
       )
+      self.presentPendingContextNoticesIfNeeded()
       if let request = self.store.workspaceCameraRequest,
         self.canvasController?.consumeWorkspaceCameraRequest(request) == true
       {
@@ -376,8 +379,133 @@ public final class MosaicRootViewController: NSViewController {
       goHomeFromChrome()
     case .closeTile:
       closeTileFromKeyboard()
+    case .connectAsNewWorkspace:
+      connectSelectionAsNewWorkspace()
     }
     return true
+  }
+
+  private func connectSelectionAsNewWorkspace() {
+    guard store.phase == .ready,
+      store.roomID != nil,
+      !store.isAppLocked,
+      !store.isModalSheetPresented,
+      !store.canvas.selection.isEmpty
+    else { return }
+    store.send(.encloseSelectionAsWorkspace)
+  }
+
+  private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
+    let workspaces = store.canvas.workspaceDomains
+    var lagging = Set<CanvasNodeID>()
+    for node in store.canvas.nodes {
+      guard let workspaceID = node.workspaceID,
+        let workspace = workspaces.first(where: { $0.id == workspaceID }),
+        let workspaceDirectory = TileDirectory.inherited(
+          workspace: workspace.directoryPath,
+          room: nil
+        )
+      else { continue }
+      let launch: String?
+      if node.kind == .terminal || node.kind == .agent,
+        terminalSessions.isRunning(node.id)
+      {
+        launch = terminalSessions.workingDirectory(for: node.id)
+          ?? TileDirectory.resolvedLaunch(
+            node: node,
+            workspaces: workspaces,
+            room: store.roomDirectory
+          )
+      } else {
+        launch = TileDirectory.resolvedLaunch(
+          node: node,
+          workspaces: workspaces,
+          room: store.roomDirectory
+        )
+      }
+      if TileDirectory.isDirectoryLagging(launch: launch, workspace: workspaceDirectory) {
+        lagging.insert(node.id)
+      }
+    }
+    return lagging
+  }
+
+  private func presentPendingContextNoticesIfNeeded() {
+    if let probe = store.pendingContextNoticeProbe {
+      store.send(.contextNoticeProbeConsumed)
+      let notices = WorkspaceContextNotice.notices(
+        connectedNodeIDs: probe.nodeIDs,
+        workspaceID: probe.workspaceID,
+        nodes: Array(store.canvas.nodes),
+        workspaces: store.canvas.workspaceDomains,
+        sessionDirectory: { [weak self] id in self?.terminalSessions.workingDirectory(for: id) },
+        isRunning: { [weak self] id in self?.terminalSessions.isRunning(id) ?? false }
+      )
+      if let notice = notices.first {
+        store.send(.contextNoticePresented(notice))
+      }
+    }
+    guard let notice = store.contextNotice else {
+      renderedContextNotice = nil
+      return
+    }
+    guard notice != renderedContextNotice else { return }
+    renderedContextNotice = notice
+    showActionStatusToast(
+      message: "\(notice.message) · \(notice.actionTitle)",
+      actionTitle: notice.actionTitle,
+      theme: MosaicTheme(tint: store.tint)
+    ) { [weak self] in
+      guard let self else { return }
+      switch notice {
+      case let .shellRestart(_, nodeID):
+        let directory = self.store.canvas.nodes[id: nodeID].map {
+          TileDirectory.inherited(
+            node: $0,
+            workspaces: self.store.canvas.workspaceDomains,
+            room: self.store.roomDirectory
+          )
+        } ?? nil
+        _ = self.terminalSessions.restart(for: nodeID, workingDirectory: directory)
+        self.store.send(.contextNoticeConsumed)
+      case .agentNew:
+        self.store.send(.contextNoticeActionTapped)
+      }
+    }
+  }
+
+  private func showActionStatusToast(
+    message: String,
+    actionTitle: String,
+    theme: MosaicTheme,
+    action: @escaping () -> Void
+  ) {
+    statusToastDismissWork?.cancel()
+    if let existing = statusToastView {
+      existing.message = message
+      existing.onAction = action
+      existing.apply(theme: theme)
+    } else {
+      let card = MosaicToastView(message: message, actionTitle: actionTitle)
+      card.onAction = action
+      card.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+      ])
+      card.apply(theme: theme)
+      statusToastView = card
+    }
+    let work = DispatchWorkItem { [weak self] in
+      self?.statusToastView?.removeFromSuperview()
+      self?.statusToastView = nil
+      self?.statusToastDismissWork = nil
+      self?.renderedContextNotice = nil
+      self?.store.send(.contextNoticeConsumed)
+    }
+    statusToastDismissWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
   }
 
   /// ⇧⌘E: carry the selected tiles — or, with nothing selected, the active
@@ -424,6 +552,7 @@ public final class MosaicRootViewController: NSViewController {
     case jumpPalette
     case goHome
     case closeTile
+    case connectAsNewWorkspace
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⌘W (close tile),
@@ -473,6 +602,8 @@ public final class MosaicRootViewController: NSViewController {
       return .jumpPalette
     case "w", "W":
       return .closeTile
+    case "g", "G":
+      return .connectAsNewWorkspace
     default:
       return nil
     }
@@ -772,6 +903,11 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onEncloseWorkspace = { [weak self] in
       self?.store.send(.encloseSelectionAsWorkspace)
     }
+    canvas.onFilesDropped = { [weak self] files, point, optionHeld in
+      self?.store.send(
+        .canvasFilesDropped(files: files, at: point, optionHeld: optionHeld)
+      )
+    }
     canvas.onWallpaperRequested = { [weak self] workspaceID in
       self?.presentWallpaperSheet(workspaceID: workspaceID)
     }
@@ -941,6 +1077,7 @@ public final class MosaicRootViewController: NSViewController {
       let editor = WorkspaceEditorViewController(
         theme: MosaicTheme(tint: store.tint),
         defaultDirectory: target.defaultDirectory,
+        allowsOpenAsNewRoom: target.allowsOpenAsNewRoom,
         onSubmit: { [weak self] draft in
           self?.store.send(.workspaceEditorSubmitted(draft))
         },
@@ -1458,6 +1595,13 @@ public final class MosaicRootViewController: NSViewController {
         && !store.isAppLocked
         && !store.isModalSheetPresented
         && wallpaperSheet == nil
+    case #selector(mosaicConnectAsNewWorkspace(_:)):
+      return store.phase == .ready
+        && store.roomID != nil
+        && !store.isAppLocked
+        && !store.isModalSheetPresented
+        && !store.canvas.selection.isEmpty
+        && wallpaperSheet == nil
     case #selector(mosaicSwitchTile(_:)):
       return canSwitchFocus
     case #selector(mosaicToggleOverview(_:)):
@@ -1507,6 +1651,11 @@ public final class MosaicRootViewController: NSViewController {
   @objc public func mosaicNew(_ sender: Any?) {
     guard canvasKeyboardShortcutsAreAvailable() else { return }
     openNewItemSheet()
+  }
+
+  @objc public func mosaicConnectAsNewWorkspace(_ sender: Any?) {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    connectSelectionAsNewWorkspace()
   }
 
   private func openNewItemSheet() {

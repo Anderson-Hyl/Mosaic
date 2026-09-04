@@ -92,15 +92,18 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
 
   private let onSubmit: (WorkspaceDraft) -> Void
   private let onCancelled: () -> Void
+  private let allowsOpenAsNewRoom: Bool
 
   public init(
     theme: MosaicTheme,
     defaultDirectory: String? = nil,
+    allowsOpenAsNewRoom: Bool = true,
     onSubmit: @escaping (WorkspaceDraft) -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
+    self.allowsOpenAsNewRoom = allowsOpenAsNewRoom
     super.init(
       title: "New workspace",
       subtitle: "Tiles inside a workspace inherit its project folder.",
@@ -146,6 +149,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
     worktreeNameField.onCommit = { [weak self] _ in self?.submit() }
     applyKind(.folder)
     reloadBaseBranches()
+    roomOptionBox.isHidden = !allowsOpenAsNewRoom
   }
 
   public override func viewDidAppear() {
@@ -551,7 +555,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
         WorkspaceDraft(
           name: nameField.text.trimmingCharacters(in: .whitespacesAndNewlines),
           source: .folder(path: path.isEmpty ? nil : path),
-          opensAsNewRoom: roomToggle.isOn
+          opensAsNewRoom: allowsOpenAsNewRoom && roomToggle.isOn
         )
       )
     case .worktree:
@@ -579,7 +583,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
             baseBranch: selectedBaseBranch,
             worktreeName: worktreeName
           ),
-          opensAsNewRoom: roomToggle.isOn
+          opensAsNewRoom: allowsOpenAsNewRoom && roomToggle.isOn
         )
       )
     }

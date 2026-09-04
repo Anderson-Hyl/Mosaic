@@ -113,6 +113,54 @@ public enum TileDirectory {
     }
   }
 
+  public static func majority(
+    nodes: [CanvasNode],
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    var counts: [String: Int] = [:]
+    var order: [String] = []
+    for node in nodes {
+      guard let path = resolvedLaunch(node: node, workspaces: workspaces, room: room) else {
+        continue
+      }
+      if counts[path] == nil { order.append(path) }
+      counts[path, default: 0] += 1
+    }
+    guard let best = counts.values.max() else { return nil }
+    return order.first { counts[$0] == best }
+  }
+
+  public static func resolvedLaunch(
+    node: CanvasNode,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    switch node.kind {
+    case .files:
+      if let pin = nonEmpty(FilesTileConfiguration.parse(content: node.content).rootPath) {
+        return pin
+      }
+    case .git:
+      if let pin = nonEmpty(GitTileConfiguration.parse(content: node.content).rootPath) {
+        return pin
+      }
+    case .agent:
+      if let pin = nonEmpty(node.agentConfiguration?.workingDirectory) {
+        return pin
+      }
+    default:
+      break
+    }
+    return inherited(node: node, workspaces: workspaces, room: room)
+  }
+
+  public static func isDirectoryLagging(launch: String?, workspace: String?) -> Bool {
+    guard let workspace = nonEmpty(workspace) else { return false }
+    guard let launch = nonEmpty(launch) else { return false }
+    return launch != workspace
+  }
+
   private static func nonEmpty(_ path: String?) -> String? {
     guard let path else { return nil }
     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)

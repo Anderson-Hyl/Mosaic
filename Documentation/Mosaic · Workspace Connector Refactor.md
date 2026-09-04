@@ -3,7 +3,7 @@
 | 字段 | 值 |
 | --- | --- |
 | 日期 | 2026-09-02 · 更新 2026-09-03 |
-| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；S1+S2 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；S3 只读 harness renderer 已提交（b8c38c1）；S4 hub navigation / fold / overview 已提交（2c056a3，含 schema v11 `isFolded`）；S5a 菜单式 connect / disconnect 已提交（280af10）；S5b 指针拉线已提交（7c8eb5a 草稿 + 修复轮 PASS，交接见 `Documentation/Mosaic · Handoff · Workspace S5b.md`）；下一阶段 S6 |
+| 状态 | Decided · 2026-09-02 完成代码核对与评审合并，10 项决策门已按推荐值确认；2026-09-03 合并画布形态、手势语法、折叠与俯瞰，决策门增至 15 项；S1+S2 membership cutover 已提交（cfa688e、4769d82，含 v10 迁移）；S3 只读 harness renderer 已提交（b8c38c1）；S4 hub navigation / fold / overview 已提交（2c056a3，含 schema v11 `isFolded`）；S5a 菜单式 connect / disconnect 已提交（280af10）；S5b 指针拉线已提交（7c8eb5a 草稿 + d2ff707 修复 PASS）；S6 创建与上下文已提交（交接见 `Documentation/Mosaic · Handoff · Workspace S6.md`）；下一阶段 S7 |
 | 主要输入 | Design/Redesign/Workspace Redesign.html；Design/Redesign/Workspace Hub 形态.html（2026-09-03 形态与交互讨论稿）；代码核对；本机 Mosaic / Mosaic Debug 库的只读统计 |
 | 术语 | Workspace 是持久概念，名字不变；画布节点叫 hub，线叫 wire，端点叫 port，整束在代码内部叫 harness |
 | 文件名 | 保留 Workspace Connector Refactor.md 不改，.agent/current/plan.md 按此路径引用本文 |
@@ -1213,7 +1213,8 @@ Apple Developer Documentation（通过 Xcode Documentation Search 核对）：
 - S3 只读 harness renderer 已提交：`b8c38c1`。
 - S4 hub navigation / fold / overview 已提交：`2c056a3`。`isFolded` 与 schema v11（`migrateWorkspaceFoldV11`）属于 S4，不以 HTML mock 的 “v10 isFolded” 为准。
 - S5a 菜单式 connect / disconnect / replug 已提交：`280af10`。
-- S5b 指针拉线：草稿 `7c8eb5a`；第一轮修复经 grok-46-45-review，`grok-46-reviewer-xhigh` **PASS**（origin cancel、hub-card Timer arm、tile-port punch-through、空口虚线圆环、Esc 不收起、补测试）。交接见 `Documentation/Mosaic · Handoff · Workspace S5b.md`。Blank-drop 仍用 `createTile(..., snapToWorkspaceLayout: false)`；完整创建 / 上下文属 S6。
-- 下一阶段为 S6（创建与上下文：sheet、⌘-拖 marquee、Cmd-G、folder→hub、Worktree…、quick add、createWorkspace undo、toast、pin、出生位置）。
+- S5b 指针拉线：草稿 `7c8eb5a`；第一轮修复 `d2ff707`，`grok-46-reviewer-xhigh` **PASS**。交接见 `Documentation/Mosaic · Handoff · Workspace S5b.md`。
+- S6 创建与上下文：经 grok-46-45-review 落地；首轮 FAIL（跨 Room 创建、toast 重复、Agent 菜单锚点）后 repair **PASS**。含 Cmd-G、harness marquee、folder→hub、Worktree…、hub quick add、create undo、pin、toast、hollow lagging、正面列出生。交接见 `Documentation/Mosaic · Handoff · Workspace S6.md`。
+- 下一阶段为 S7（Attention、摘要与下游表面：waiting wire、灯态、sidebar/MCP 成员 ID 等）。
 
 2026-09-02 · 决策门确认：10 项全部按推荐值确认，状态改为 Decided。下一步是重新生成 .agent 计划，再进入 S1+S2。

@@ -25,6 +25,7 @@ final class CanvasNodeHostView: NSView {
   private var workspacePortEdge: PortEdge?
   private var workspacePortAccent: WorkspaceAccent = .standard
   private var workspacePortWaiting = false
+  private var workspacePortDirectoryLagging = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -234,11 +235,13 @@ final class CanvasNodeHostView: NSView {
   func updateWorkspacePort(
     _ edge: PortEdge?,
     accent: WorkspaceAccent = .standard,
-    waiting: Bool = false
+    waiting: Bool = false,
+    directoryLagging: Bool = false
   ) {
     workspacePortEdge = edge
     workspacePortAccent = accent
     workspacePortWaiting = waiting
+    workspacePortDirectoryLagging = directoryLagging
     applyWorkspacePort()
   }
 
@@ -388,6 +391,10 @@ final class CanvasNodeHostView: NSView {
       workspacePortLayer.fillColor = nil
       workspacePortLayer.strokeColor = theme.colors.waiting.cgColor
       workspacePortLayer.lineWidth = 2.5
+    } else if workspacePortDirectoryLagging {
+      workspacePortLayer.fillColor = nil
+      workspacePortLayer.strokeColor = accentColor.cgColor
+      workspacePortLayer.lineWidth = 1.5
     } else {
       workspacePortLayer.fillColor = accentColor.withAlphaComponent(0.94).cgColor
       workspacePortLayer.strokeColor = nil

@@ -143,7 +143,8 @@ public struct CanvasFeature {
       agent: AgentTool? = nil,
       content: String = "",
       workspaceID: UUID? = nil,
-      snapToWorkspaceLayout: Bool = true
+      snapToWorkspaceLayout: Bool = true,
+      placeInFrontColumn: Bool = false
     )
     /// Duplicate a tile to the right or below, keeping kind/title/content.
     case cloneTile(CanvasNodeID, edge: TileCloneEdge)
@@ -764,33 +765,53 @@ public struct CanvasFeature {
         state.backgroundStyle = style
         return .none
 
-      case let .createTile(kind, point, agent, content, workspaceID, snapToWorkspaceLayout):
+      case let .createTile(
+        kind, point, agent, content, workspaceID, snapToWorkspaceLayout, placeInFrontColumn
+      ):
         if let workspaceID,
           !state.workspaces.contains(where: { $0.id == workspaceID })
         {
           return .none
         }
         let id = CanvasNodeID(rawValue: uuid())
-        let center = point ?? state.viewport.center
-        let shouldSnap = snapToWorkspaceLayout && kind.occupiesLayoutSlot
-        if shouldSnap {
-          var workspaces = state.workspaces
-          var nodes = state.nodes
-          Self.promoteFillIfNeeded(
-            workspaces: &workspaces,
-            nodes: &nodes,
-            addingAt: center
+        let size = defaultSize(for: kind)
+        let frame: CanvasRect
+        if placeInFrontColumn,
+          let workspaceID,
+          let workspace = state.workspaceDomains.first(where: { $0.id == workspaceID }),
+          let anchor = workspace.anchor
+        {
+          let members = state.nodes.filter {
+            $0.workspaceID == workspaceID && !$0.frame.isEmpty
+          }
+          frame = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+            workspaceID: workspaceID,
+            anchor: anchor,
+            members: Array(members),
+            size: size
           )
-          state.workspaces = workspaces
-          state.nodes = nodes
+        } else {
+          let center = point ?? state.viewport.center
+          let shouldSnap = snapToWorkspaceLayout && kind.occupiesLayoutSlot
+          if shouldSnap {
+            var workspaces = state.workspaces
+            var nodes = state.nodes
+            Self.promoteFillIfNeeded(
+              workspaces: &workspaces,
+              nodes: &nodes,
+              addingAt: center
+            )
+            state.workspaces = workspaces
+            state.nodes = nodes
+          }
+          frame = Self.placementFrame(
+            size: size,
+            center: center,
+            nodes: state.nodes,
+            workspaces: state.workspaces,
+            occupiesSlot: shouldSnap
+          )
         }
-        let frame = Self.placementFrame(
-          size: defaultSize(for: kind),
-          center: center,
-          nodes: state.nodes,
-          workspaces: state.workspaces,
-          occupiesSlot: shouldSnap
-        )
         let body = agent?.rawValue ?? content
         let title: String
         if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
@@ -872,13 +893,8 @@ public struct CanvasFeature {
               kind: file.kind,
               title: file.title,
               frame: frame,
-              // A dropped folder (or a worktree checkout) browses itself
-              // wherever the room points, so the tile pins the absolute path.
               content: Self.droppedContent(for: file),
-              // This is the one UI drop adapter for a newly-created tile. The
-              // resulting id is explicit immediately; later frame movement
-              // cannot reclassify it.
-              workspaceID: state.workspaces.last { $0.frame.contains(frame.center) }?.id
+              workspaceID: nil
             )
           )
         }

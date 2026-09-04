@@ -412,6 +412,14 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.onWireCreateAtBlank = { [weak self] workspaceID, point, event in
       self?.presentWireCreateMenu(workspaceID: workspaceID, at: point, event: event)
     }
+    workspaceHarness.onQuickAdd = { [weak self] workspaceID, kind, agent in
+      guard let self else { return }
+      if kind == .agent, agent == nil {
+        self.presentHubAgentQuickAdd(workspaceID: workspaceID)
+        return
+      }
+      self.callbacks.wireCreateTileRequested(kind, agent, .zero, workspaceID)
+    }
     workspaceHarness.onTransientMemberFramesChanged = { [weak self] updates in
       guard let self else { return }
       let byID = Dictionary(uniqueKeysWithValues: updates.map { ($0.id, $0.frame) })
@@ -713,7 +721,8 @@ public final class InfiniteCanvasNSView: NSView {
       host.updateWorkspacePort(
         edge,
         accent: workspace.accent,
-        waiting: waiting.contains(id)
+        waiting: waiting.contains(id),
+        directoryLagging: workspaceHubPresentation.laggingMemberIDs.contains(id)
       )
     }
   }
@@ -738,6 +747,46 @@ public final class InfiniteCanvasNSView: NSView {
     }
     guard let best else { return nil }
     return (best.0, best.1)
+  }
+
+  private func presentHubAgentQuickAdd(workspaceID: UUID) {
+    let entries: [MosaicContextMenuEntry] = AgentTool.allCases.map {
+      .item(MosaicContextMenuItem(
+        id: "\(Self.wireAgentPrefix)\($0.rawValue)",
+        title: $0.title,
+        systemImage: $0.systemImage
+      ))
+    }
+    let locationInWindow =
+      window?.convertPoint(fromScreen: NSEvent.mouseLocation)
+      ?? convert(NSEvent.mouseLocation, from: nil)
+    guard let event = NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: locationInWindow,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window?.windowNumber ?? 0,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 1
+    ) else { return }
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      highlightsFirstItem: true,
+      theme: theme,
+      relativeTo: self,
+      event: event,
+      onSelect: { [weak self] id in
+        guard let self,
+          id.hasPrefix(Self.wireAgentPrefix),
+          let tool = AgentTool(rawValue: String(id.dropFirst(Self.wireAgentPrefix.count)))
+        else { return }
+        self.callbacks.wireCreateTileRequested(.agent, tool, .zero, workspaceID)
+      },
+      onDismiss: nil
+    )
   }
 
   private func presentWireCreateMenu(
@@ -1545,8 +1594,8 @@ public final class InfiniteCanvasNSView: NSView {
     marqueeLayer.isHidden = false
   }
 
-  /// Ends the ⌘-drag. A deliberate sketch asks for the creation sheet, sized
-  /// at least to the minimum a region can be; an accidental twitch dissolves.
+  /// Ends the ⌘-drag. Harness selects intersecting tiles; legacy sketches a
+  /// workspace draft sized at least to the minimum a region can be.
   private func finishMarquee() {
     defer {
       marqueeStartWorldPoint = nil
@@ -1556,9 +1605,20 @@ public final class InfiniteCanvasNSView: NSView {
       isInteracting = false
     }
     guard var rect = marqueeWorldRect else { return }
-    // Threshold in view points so the gesture feels the same at any zoom.
     let viewRect = transform.viewRect(for: rect)
     guard viewRect.width >= 8, viewRect.height >= 8 else { return }
+
+    if workspaceRendererMode == .harness {
+      let selected = Set(
+        snapshot.nodes.compactMap { node -> CanvasNodeID? in
+          guard isNodePresented(node.id), !node.frame.isEmpty, node.frame.intersects(rect)
+          else { return nil }
+          return node.id
+        }
+      )
+      updateSelection(selected)
+      return
+    }
 
     if rect.width < minimumRegionSize.width || rect.height < minimumRegionSize.height {
       let width = max(rect.width, minimumRegionSize.width)

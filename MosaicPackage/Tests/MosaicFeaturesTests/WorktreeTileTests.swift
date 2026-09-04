@@ -82,7 +82,6 @@ struct WorktreeTileTests {
       $0.worktreeSheet = nil
     }
     await store.receive(\.canvas.focusRegion)
-    await store.receive(\.outlineLoaded)
 
     let region = try #require(store.state.canvas.workspaces.first { $0.name == "feature-login" })
     #expect(region.directoryPath == path)
@@ -113,7 +112,6 @@ struct WorktreeTileTests {
       $0.worktreeSheet = nil
     }
     await store.receive(\.canvas.focusRegion)
-    await store.receive(\.outlineLoaded)
 
     let region = try #require(store.state.canvas.workspaces.first { $0.name == "feature-agent" })
     let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }
@@ -142,7 +140,6 @@ struct WorktreeTileTests {
       )
       await store.receive(\.worktreeReady)
       await store.receive(\.canvas.focusRegion)
-      await store.receive(\.outlineLoaded)
       let expected = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
         worktreeName: "feature-tile"
@@ -179,7 +176,6 @@ struct WorktreeTileTests {
       )
       await store.receive(\.worktreeReady)
       await store.receive(\.canvas.focusRegion)
-      await store.receive(\.outlineLoaded)
       let expected = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
         worktreeName: "feature-grok"
