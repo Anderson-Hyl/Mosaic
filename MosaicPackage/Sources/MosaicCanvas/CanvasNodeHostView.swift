@@ -82,6 +82,14 @@ final class CanvasNodeHostView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     if isDeparting { return nil }
+    if let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 {
+      let local = convert(point, from: superview)
+      let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+      let mid = edge.midpoint(in: rect)
+      if hypot(local.x - mid.x, local.y - mid.y) <= 12 {
+        return nil
+      }
+    }
     return super.hitTest(point)
   }
 

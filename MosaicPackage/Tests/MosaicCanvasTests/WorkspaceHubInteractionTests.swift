@@ -764,33 +764,26 @@ struct WorkspaceHubInteractionTests {
     let inside = hub.convert(CGPoint(x: hub.bounds.midX, y: hub.bounds.midY), to: nil)
     let hostPoint = window.contentView!.convert(inside, from: nil)
 
-    let t0 = Date(timeIntervalSince1970: 1_000)
     controller.updateHubCardArming(
       atViewPoint: hostPoint,
-      draggingNodeIDs: [firstID],
-      now: t0
+      draggingNodeIDs: [firstID]
     )
     #expect(controller.armedHubCardID == nil)
 
-    controller.updateHubCardArming(
-      atViewPoint: hostPoint,
-      draggingNodeIDs: [firstID],
-      now: t0.addingTimeInterval(0.26)
-    )
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
     #expect(controller.armedHubCardID == workspaceID)
 
     controller.updateHubCardArming(
       atViewPoint: CGPoint(x: 10, y: 10),
-      draggingNodeIDs: [firstID],
-      now: t0.addingTimeInterval(0.5)
+      draggingNodeIDs: [firstID]
     )
     #expect(controller.armedHubCardID == nil)
 
     controller.updateHubCardArming(
       atViewPoint: hostPoint,
-      draggingNodeIDs: [firstID, secondID],
-      now: t0.addingTimeInterval(1)
+      draggingNodeIDs: [firstID, secondID]
     )
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
     #expect(controller.armedHubCardID == nil)
   }
 
@@ -833,5 +826,281 @@ struct WorkspaceHubInteractionTests {
       #expect(haptics == 1)
     }
     _ = controller.cancelWireSession()
+  }
+
+  @Test
+  func vacantPortWireToFreeTileAssignsMembership() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let free = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000710")!),
+      kind: .note,
+      title: "Free",
+      frame: CanvasRect(x: 420, y: -40, width: 120, height: 80),
+      workspaceID: nil
+    )
+    let (window, controller) = installedController(
+      nodes: nodes() + [free],
+      presentation: presentation
+    )
+    defer { window.orderOut(nil) }
+    controller.wireChrome.hapticHandler = {}
+    var assigned: [(CanvasNodeID, UUID?)] = []
+    controller.onWorkspaceMembershipAssigned = { ids, workspaceID, _ in
+      assigned.append(contentsOf: ids.map { ($0, workspaceID) })
+    }
+    var creates = 0
+    controller.onWireCreateAtBlank = { _, _, _ in creates += 1 }
+
+    let world = controller.worldScene.expandedLayouts[workspaceID]!.vacantPort.point
+    controller.beginVacantPortWire(workspaceID: workspaceID, atWorld: world)
+    let transform = CanvasTransform(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let commit = controller.finishWire(
+      atWorld: free.frame.center,
+      viewPoint: transform.viewPoint(for: free.frame.center),
+      transform: transform,
+      event: nil
+    )
+    #expect(commit == .membership(nodeIDs: [free.id], workspaceID: workspaceID, frameUpdates: []))
+    #expect(assigned.count == 1)
+    #expect(assigned.first?.0 == free.id)
+    #expect(assigned.first?.1 == workspaceID)
+    #expect(creates == 0)
+  }
+
+  @Test
+  func tilePortBlankDisconnectsOnlyOffSourceAndOriginCancels() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    controller.wireChrome.hapticHandler = {}
+    var assigned: [(CanvasNodeID, UUID?)] = []
+    controller.onWorkspaceMembershipAssigned = { ids, workspaceID, _ in
+      assigned.append(contentsOf: ids.map { ($0, workspaceID) })
+    }
+    let transform = CanvasTransform(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let source = try #require(controller.nodes.first(where: { $0.id == firstID }))
+
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    let originCommit = controller.finishWire(
+      atWorld: source.frame.center,
+      viewPoint: transform.viewPoint(for: source.frame.center),
+      transform: transform,
+      event: nil
+    )
+    #expect(originCommit == .cancelled)
+    #expect(assigned.isEmpty)
+
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    let blankPoint = CanvasPoint(x: source.frame.center.x + 280, y: source.frame.center.y + 180)
+    let blankCommit = controller.finishWire(
+      atWorld: blankPoint,
+      viewPoint: transform.viewPoint(for: blankPoint),
+      transform: transform,
+      event: nil
+    )
+    #expect(blankCommit == .membership(nodeIDs: [firstID], workspaceID: nil, frameUpdates: []))
+    #expect(assigned.count == 1)
+    #expect(assigned.first?.0 == firstID)
+    #expect(assigned.first?.1 == nil)
+  }
+
+  @Test
+  func vacantPortOriginCancelDoesNotCreate() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    controller.wireChrome.hapticHandler = {}
+    var creates = 0
+    controller.onWireCreateAtBlank = { _, _, _ in creates += 1 }
+    var membershipCalls = 0
+    controller.onWorkspaceMembershipAssigned = { _, _, _ in membershipCalls += 1 }
+
+    let world = controller.worldScene.expandedLayouts[workspaceID]!.vacantPort.point
+    let hub = try #require(controller.visibleHubViews.first)
+    let transform = CanvasTransform(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    controller.beginVacantPortWire(workspaceID: workspaceID, atWorld: world)
+    let hubCenter = hub.convert(CGPoint(x: hub.bounds.midX, y: hub.bounds.midY), to: window.contentView)
+    let commit = controller.finishWire(
+      atWorld: transform.worldPoint(for: hubCenter),
+      viewPoint: hubCenter,
+      transform: transform,
+      event: nil
+    )
+    #expect(commit == .cancelled)
+    #expect(creates == 0)
+    #expect(membershipCalls == 0)
+  }
+
+  @Test
+  func escapeDuringVacantWireKeepsExpandedFocus() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let (window, controller) = installedController(presentation: presentation)
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(window.makeFirstResponder(hub))
+
+    var exited = 0
+    controller.onWorkspaceFocusExitRequested = { exited += 1 }
+    let world = controller.worldScene.expandedLayouts[workspaceID]!.vacantPort.point
+    controller.beginVacantPortWire(workspaceID: workspaceID, atWorld: world)
+    #expect(controller.isWiring)
+
+    hub.keyDown(with: key(escape: true))
+    #expect(!controller.isWiring)
+    #expect(exited == 0)
+    #expect(controller.presentation.expandedWorkspaceID == workspaceID)
+
+    hub.keyDown(with: key(escape: true))
+    #expect(exited == 1)
+  }
+
+  @Test
+  func beginTilePortWireNoOpsWhenCollapsedFoldedProxyOrOverview() throws {
+    let collapsed = WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID)
+    let (window, controller) = installedController(presentation: collapsed)
+    defer { window.orderOut(nil) }
+    let source = try #require(controller.nodes.first(where: { $0.id == firstID }))
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    #expect(!controller.isWiring)
+
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.apply(workspaces: [workspace(folded: true)], nodes: nodes())
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    #expect(!controller.isWiring)
+
+    let far = workspace(anchor: CanvasPoint(x: 10_000, y: -10_000))
+    controller.apply(workspaces: [far], nodes: nodes())
+    controller.presentation = WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID)
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    #expect(controller.visibleHubViews.first?.isClampedProxy == true)
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    #expect(!controller.isWiring)
+
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.apply(workspaces: [workspace()], nodes: nodes())
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600),
+      isOverviewing: true
+    )
+    controller.beginTilePortWire(
+      nodeID: firstID,
+      workspaceID: workspaceID,
+      atWorld: source.frame.center
+    )
+    #expect(!controller.isWiring)
+  }
+
+  @Test
+  func tilePortHitTestPunchesThroughLiveHost() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    window.contentView = canvas
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    canvas.workspaceRendererMode = .harness
+    canvas.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let member = CanvasNode(
+      id: firstID,
+      kind: .note,
+      title: "First",
+      frame: CanvasRect(x: 260, y: -70, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: [workspace()],
+        nodes: [member],
+        viewport: .default
+      ),
+      forceViewport: true
+    )
+    canvas.layoutSubtreeIfNeeded()
+
+    let host = try #require(canvas.recursiveHost(for: firstID))
+    let edge = try #require(host.workspacePortEdgeForHitTest)
+    let rect = CanvasRect(x: 0, y: 0, width: host.bounds.width, height: host.bounds.height)
+    let mid = edge.midpoint(in: rect)
+    let local = CGPoint(x: mid.x, y: mid.y)
+    let superviewPoint = host.convert(local, to: host.superview)
+    #expect(host.hitTest(superviewPoint) == nil)
+
+    let away = host.convert(
+      CGPoint(x: host.bounds.midX, y: host.bounds.midY),
+      to: host.superview
+    )
+    #expect(host.hitTest(away) != nil)
+  }
+}
+
+@MainActor
+private extension InfiniteCanvasNSView {
+  func recursiveHost(for id: CanvasNodeID) -> CanvasNodeHostView? {
+    func search(_ view: NSView) -> CanvasNodeHostView? {
+      if let host = view as? CanvasNodeHostView, host.nodeID == id { return host }
+      for child in view.subviews {
+        if let found = search(child) { return found }
+      }
+      return nil
+    }
+    return search(self)
   }
 }

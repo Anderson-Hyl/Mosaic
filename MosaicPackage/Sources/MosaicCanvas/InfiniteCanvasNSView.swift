@@ -1425,9 +1425,11 @@ public final class InfiniteCanvasNSView: NSView {
           workspaceID: workspaceID,
           atWorld: worldPoint
         )
-        wireDragActive = true
-        mouseDownViewPoint = viewPoint
-        return
+        if workspaceHarness.isWiring {
+          wireDragActive = true
+          mouseDownViewPoint = viewPoint
+          return
+        }
       }
     }
 

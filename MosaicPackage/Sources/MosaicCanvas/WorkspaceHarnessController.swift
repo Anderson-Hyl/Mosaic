@@ -209,12 +209,10 @@ private final class WorkspaceVacantPortControl: NSView {
   var onDragCancelled: (() -> Void)?
 
   private let ringLayer = CAShapeLayer()
-  private let plusLayer = CATextLayer()
+  private let plusLayer = CAShapeLayer()
   private var downWindowPoint: CGPoint?
   private var dragStarted = false
   private let dragSlop: CGFloat = 3
-  private var accent = MosaicRGBA(red: 0.2, green: 0.45, blue: 0.8, alpha: 1)
-  private var theme = MosaicTheme.standard
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -224,9 +222,9 @@ private final class WorkspaceVacantPortControl: NSView {
     ringLayer.lineDashPattern = [2, 1.5]
     ringLayer.lineWidth = 1
     layer?.addSublayer(ringLayer)
-    plusLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-    plusLayer.alignmentMode = .center
-    plusLayer.string = "+"
+    plusLayer.fillColor = nil
+    plusLayer.lineWidth = 1
+    plusLayer.lineCap = .round
     layer?.addSublayer(plusLayer)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -239,25 +237,39 @@ private final class WorkspaceVacantPortControl: NSView {
 
   override var isFlipped: Bool { true }
 
-  func update(accent: MosaicRGBA, theme: MosaicTheme, label: String) {
-    self.accent = accent
-    self.theme = theme
+  func update(accent: MosaicRGBA, theme _: MosaicTheme, label: String) {
     let color = NSColor(srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 1)
+    ringLayer.fillColor = nil
     ringLayer.strokeColor = color.cgColor
-    ringLayer.fillColor = theme.colors.elevatedBackground.cgColor
-    plusLayer.foregroundColor = color.cgColor
-    plusLayer.font = theme.fontSemibold
-    plusLayer.fontSize = theme.fontSizeCaption
+    plusLayer.strokeColor = color.cgColor
     setAccessibilityLabel(label)
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
-    let inset = bounds.insetBy(dx: 4, dy: 4)
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    ringLayer.contentsScale = scale
+    plusLayer.contentsScale = scale
     ringLayer.frame = bounds
-    ringLayer.path = CGPath(ellipseIn: inset, transform: nil)
     plusLayer.frame = bounds
+    let radius: CGFloat = 3.5
+    ringLayer.path = CGPath(
+      ellipseIn: CGRect(
+        x: bounds.midX - radius,
+        y: bounds.midY - radius,
+        width: radius * 2,
+        height: radius * 2
+      ),
+      transform: nil
+    )
+    let arm: CGFloat = 2.5
+    let plus = CGMutablePath()
+    plus.move(to: CGPoint(x: bounds.midX - arm, y: bounds.midY))
+    plus.addLine(to: CGPoint(x: bounds.midX + arm, y: bounds.midY))
+    plus.move(to: CGPoint(x: bounds.midX, y: bounds.midY - arm))
+    plus.addLine(to: CGPoint(x: bounds.midX, y: bounds.midY + arm))
+    plusLayer.path = plus
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -421,6 +433,7 @@ public final class WorkspaceHubView: NSView {
   public var onVacantPortChanged: ((UUID, CGPoint) -> Void)?
   public var onVacantPortEnded: ((UUID, CGPoint) -> Void)?
   public var onVacantPortCancelled: ((UUID) -> Void)?
+  public var onCancelWire: (() -> Bool)?
 
   private let plateLayer = CAShapeLayer()
   private let waitingRingLayer = CAShapeLayer()
@@ -716,6 +729,8 @@ public final class WorkspaceHubView: NSView {
     if event.keyCode == 53 {
       if dragStarted {
         cancelDragIfNeeded()
+      } else if onCancelWire?() == true {
+        return
       } else {
         vacantPortControl.cancelIfNeeded()
         onFocusExit?()
@@ -1115,7 +1130,7 @@ public final class WorkspaceHarnessController {
     var sourceMemberFrames: [CanvasNodeID: CanvasRect]
   }
   private var hubDrag: HubDrag?
-  private var hubCardArmDeadline: Date?
+  private var hubCardArmTimer: Timer?
   private var hubCardArmCandidate: UUID?
   private struct ProjectedHub {
     var hub: Hub
@@ -1896,7 +1911,10 @@ public final class WorkspaceHarnessController {
     workspaceID: UUID,
     atWorld point: CanvasPoint
   ) {
-    guard !currentOverviewing, !currentPresenting else { return }
+    guard !currentOverviewing, !currentPresenting,
+      hubViews[workspaceID]?.mode == .expanded,
+      hubViews[workspaceID]?.isClampedProxy != true
+    else { return }
     dismissPreview()
     disarmHubCard()
     wireSession = WorkspaceWireSession(
@@ -1947,10 +1965,10 @@ public final class WorkspaceHarnessController {
         if currentWorkspaceID == workspaceID { return .cancelled }
         onWorkspaceMembershipAssigned?([nodeID], workspaceID, [])
         return .membership(nodeIDs: [nodeID], workspaceID: workspaceID, frameUpdates: [])
-      case .blank, nil:
+      case .blank:
         onWireCreateAtBlank?(workspaceID, point, event)
         return .createAtBlank(workspaceID: workspaceID, point: point)
-      case .vacantPort:
+      case .vacantPort, nil:
         return .cancelled
       }
     case let .tilePort(nodeID, sourceWorkspaceID):
@@ -1959,10 +1977,10 @@ public final class WorkspaceHarnessController {
         if targetID == sourceWorkspaceID { return .cancelled }
         onWorkspaceMembershipAssigned?([nodeID], targetID, [])
         return .membership(nodeIDs: [nodeID], workspaceID: targetID, frameUpdates: [])
-      case .blank, nil:
+      case .blank:
         onWorkspaceMembershipAssigned?([nodeID], nil, [])
         return .membership(nodeIDs: [nodeID], workspaceID: nil, frameUpdates: [])
-      case .tile:
+      case .tile, nil:
         return .cancelled
       }
     }
@@ -2029,8 +2047,7 @@ public final class WorkspaceHarnessController {
 
   public func updateHubCardArming(
     atViewPoint point: CGPoint,
-    draggingNodeIDs: [CanvasNodeID],
-    now: Date = Date()
+    draggingNodeIDs: [CanvasNodeID]
   ) {
     guard draggingNodeIDs.count == 1,
       !currentOverviewing,
@@ -2040,7 +2057,7 @@ public final class WorkspaceHarnessController {
       disarmHubCard()
       return
     }
-    let hitID = hubViews.first(where: { id, view in
+    let hitID = hubViews.first(where: { _, view in
       !view.isHidden
         && !view.isClampedProxy
         && view.mode != .overview
@@ -2052,22 +2069,14 @@ public final class WorkspaceHarnessController {
     }
     if hubCardArmCandidate != hitID {
       hubCardArmCandidate = hitID
-      hubCardArmDeadline = now.addingTimeInterval(0.25)
       if armedHubCardID != nil { disarmHubCard(keepCandidate: true) }
+      scheduleHubCardArm(for: hitID, near: point)
       return
     }
-    guard let deadline = hubCardArmDeadline, now >= deadline else { return }
-    guard armedHubCardID != hitID else { return }
-    armedHubCardID = hitID
-    hubViews[hitID]?.setConnectArmed(true)
-    let name = uniqueWorkspace(hitID)?.name.isEmpty == false
-      ? uniqueWorkspace(hitID)!.name
-      : "Untitled Workspace"
-    wireChrome.updateFeedback(
-      text: "接到 \(name)",
-      theme: theme,
-      near: point
-    )
+    if armedHubCardID == hitID { return }
+    if hubCardArmTimer == nil {
+      scheduleHubCardArm(for: hitID, near: point)
+    }
   }
 
   public func consumeArmedHubCard() -> UUID? {
@@ -2077,17 +2086,44 @@ public final class WorkspaceHarnessController {
   }
 
   public func disarmHubCard(keepCandidate: Bool = false) {
+    hubCardArmTimer?.invalidate()
+    hubCardArmTimer = nil
     if let armedHubCardID {
       hubViews[armedHubCardID]?.setConnectArmed(false)
     }
     armedHubCardID = nil
     if !keepCandidate {
       hubCardArmCandidate = nil
-      hubCardArmDeadline = nil
     }
     if wireSession == nil {
       wireChrome.updateFeedback(text: nil, theme: theme, near: .zero)
     }
+  }
+
+  private func scheduleHubCardArm(for id: UUID, near point: CGPoint) {
+    hubCardArmTimer?.invalidate()
+    let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.hubCardArmCandidate == id else { return }
+        self.armHubCard(id, near: point)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    hubCardArmTimer = timer
+  }
+
+  private func armHubCard(_ id: UUID, near point: CGPoint) {
+    guard armedHubCardID != id else { return }
+    armedHubCardID = id
+    hubViews[id]?.setConnectArmed(true)
+    let name = uniqueWorkspace(id)?.name.isEmpty == false
+      ? uniqueWorkspace(id)!.name
+      : "Untitled Workspace"
+    wireChrome.updateFeedback(
+      text: "接到 \(name)",
+      theme: theme,
+      near: point
+    )
   }
 
   private func resolveWireCandidate(
@@ -2151,6 +2187,28 @@ public final class WorkspaceHarnessController {
       next.previousTileEdge = bestTile.1
       next.didSnap = true
       return next
+    }
+
+    switch session.origin {
+    case let .tilePort(sourceID, _):
+      if let node = nodes.first(where: { $0.id == sourceID }),
+        transform.viewRect(for: node.frame).contains(viewPoint)
+      {
+        next.candidate = nil
+        next.didSnap = false
+        next.previousTileEdge = nil
+        return next
+      }
+    case let .vacantPort(workspaceID):
+      if let view = hubViews[workspaceID], !view.isHidden {
+        let hubFrame = hubOverlay.convert(view.frame, to: installedIn)
+        if hubFrame.contains(viewPoint) {
+          next.candidate = nil
+          next.didSnap = false
+          next.previousTileEdge = nil
+          return next
+        }
+      }
     }
 
     next.candidate = .blank
@@ -2489,6 +2547,9 @@ public final class WorkspaceHarnessController {
     }
     view.onVacantPortCancelled = { [weak self] _ in
       _ = self?.cancelWireSession()
+    }
+    view.onCancelWire = { [weak self] in
+      self?.cancelWireSession() ?? false
     }
     hubViews[id] = view
     hubOverlay.addSubview(view)
