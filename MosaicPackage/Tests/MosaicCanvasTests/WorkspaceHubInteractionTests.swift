@@ -721,6 +721,33 @@ struct WorkspaceHubInteractionTests {
   }
 
   @Test
+  func signpostUsesComfortableContainmentForAClippedMember() throws {
+    let presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    let clipped = CanvasNode(
+      id: firstID,
+      kind: .note,
+      title: "Clipped member",
+      frame: CanvasRect(x: 180, y: -50, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    let (window, controller) = installedController(
+      nodes: [clipped],
+      presentation: presentation,
+      size: CanvasSize(width: 400, height: 300)
+    )
+    defer { window.orderOut(nil) }
+
+    // The frame intersects the full viewport, but its right edge is outside
+    // the 24pt comfortable inset. It must therefore use the same offscreen
+    // eligibility rule as reveal navigation.
+    #expect(clipped.frame.intersects(CanvasRect(x: -200, y: -150, width: 400, height: 300)))
+    #expect(controller.visibleSignpostCount == 1)
+  }
+
+  @Test
   func vacantPortIsHitOnlyWhenExpandedAndWirePreviewCancelsOnEsc() throws {
     let presentation = WorkspaceHubRuntimePresentation(
       activeWorkspaceID: workspaceID,

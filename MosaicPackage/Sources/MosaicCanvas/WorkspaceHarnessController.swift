@@ -2787,12 +2787,16 @@ public final class WorkspaceHarnessController {
       visibleSignpostCount = 0
       return
     }
-    let visibleWorld = currentViewport.visibleWorldRect(viewSize: currentViewSize)
+    let comfortableWorld = WorkspaceHubProjection.comfortableWorldRect(
+      viewport: currentViewport,
+      viewSize: currentViewSize
+    )
     var candidates: [WorkspaceHubProjection.SignpostCandidate] = []
     for collapsed in worldScene.wires {
       guard let workspace = workspaceByID[collapsed.workspaceID],
         let node = nodeByID[collapsed.nodeID],
-        !node.frame.intersects(visibleWorld)
+        !node.frame.isEmpty,
+        !WorkspaceHubProjection.containsCompleteFrame(node.frame, in: comfortableWorld)
       else { continue }
       let isWaiting = waiting.contains(node.id)
       let isOrdinary = presentation.expandedWorkspaceID == workspace.id

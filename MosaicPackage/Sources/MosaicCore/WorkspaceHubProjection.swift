@@ -70,6 +70,22 @@ public enum WorkspaceHubProjection {
     return true
   }
 
+  /// Whether a non-empty frame is completely inside the supplied rect.
+  ///
+  /// Navigation and signpost projection use the same definition of
+  /// "onscreen": a tile that merely touches or intersects the visible area is
+  /// still eligible until its complete frame fits the comfortable rect.
+  public static func containsCompleteFrame(
+    _ frame: CanvasRect,
+    in rect: CanvasRect
+  ) -> Bool {
+    guard !frame.isEmpty, !rect.isEmpty else { return false }
+    return frame.minX >= rect.minX
+      && frame.maxX <= rect.maxX
+      && frame.minY >= rect.minY
+      && frame.maxY <= rect.maxY
+  }
+
   // MARK: - Presentation level of detail
 
   /// The expanded hub collapses to the screen-space pill presentation when the
@@ -129,8 +145,7 @@ public enum WorkspaceHubProjection {
     guard !frame.isEmpty else { return nil }
     let fitsX = frame.width <= comfortable.width
     let fitsY = frame.height <= comfortable.height
-    let contained = frame.minX >= comfortable.minX && frame.maxX <= comfortable.maxX
-      && frame.minY >= comfortable.minY && frame.maxY <= comfortable.maxY
+    let contained = containsCompleteFrame(frame, in: comfortable)
     guard !contained else { return nil }
 
     var dx = 0.0

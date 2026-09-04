@@ -310,6 +310,29 @@ struct WorkspaceHubS4GeometryTests {
   }
 
   @Test
+  func comfortableContainmentRequiresTheCompleteMemberFrame() {
+    let comfortable = CanvasRect(x: -176, y: -126, width: 352, height: 252)
+    #expect(
+      WorkspaceHubProjection.containsCompleteFrame(
+        CanvasRect(x: -176, y: -126, width: 352, height: 252),
+        in: comfortable
+      )
+    )
+    #expect(
+      !WorkspaceHubProjection.containsCompleteFrame(
+        CanvasRect(x: 150, y: -20, width: 40, height: 40),
+        in: comfortable
+      )
+    )
+    #expect(
+      !WorkspaceHubProjection.containsCompleteFrame(
+        CanvasRect(x: -10, y: -10, width: 0, height: 40),
+        in: comfortable
+      )
+    )
+  }
+
+  @Test
   func activePillClampCoversEdgesCornersAndZoomDoesNotMutateAnchor() {
     let bounds = CanvasRect(x: 0, y: 0, width: 800, height: 600)
     let pill = CanvasRect(x: -100, y: -40, width: 168, height: 28)

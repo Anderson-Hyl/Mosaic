@@ -161,6 +161,70 @@ struct WorkspaceHubNavigationTests {
   }
 
   @Test
+  func crossRoomWorkspaceSelectionFocusesAfterDestinationMount() async throws {
+    let store = try await readyStore()
+    let destinationRoomID = UUID(
+      uuidString: "00000000-0000-4000-8000-000000000504"
+    )!
+    let destinationWorkspaceID = UUID(
+      uuidString: "00000000-0000-4000-8000-000000000505"
+    )!
+    let destinationNodeID = CanvasNodeID(
+      rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000506")!
+    )
+    let destinationAnchor = CanvasPoint(x: 1_200, y: -450)
+    _ = try await RoomStore.createRoom(
+      id: destinationRoomID,
+      workspaceID: destinationWorkspaceID,
+      name: "Destination",
+      workspaceName: "Destination Workspace",
+      directoryPath: "/tmp/destination",
+      frame: CanvasRect(x: 900, y: -650, width: 600, height: 400),
+      workspaceAnchor: destinationAnchor
+    )
+    let destination = try await RoomStore.activateWorkspace(
+      roomID: destinationRoomID,
+      workspaceID: destinationWorkspaceID
+    )
+    let destinationNode = CanvasNode(
+      id: destinationNodeID,
+      kind: .note,
+      title: "Destination Member",
+      frame: CanvasRect(x: 1_520, y: -500, width: 140, height: 90),
+      workspaceID: destinationWorkspaceID
+    )
+    try await RoomStore.persistCanvas(
+      roomID: destinationRoomID,
+      viewport: destination.viewport,
+      backgroundStyle: destination.backgroundStyle,
+      workspaces: destination.workspaces,
+      workspacePresentations: destination.workspacePresentations,
+      nodes: [destinationNode]
+    )
+    let expected = try #require(
+      WorkspaceHarnessGeometry.resolve(
+        workspaces: destination.workspaces,
+        nodes: [destinationNode]
+      ).workspaceBounds[destinationWorkspaceID]
+    )
+
+    await store.send(
+      .workspaceSelected(
+        roomID: destinationRoomID,
+        workspaceID: destinationWorkspaceID,
+        source: .sidebar
+      )
+    )
+    await store.receive(\.workspaceActivated)
+    #expect(store.state.roomID == destinationRoomID)
+    #expect(store.state.activeWorkspaceID == destinationWorkspaceID)
+    #expect(store.state.expandedWorkspaceID == destinationWorkspaceID)
+    #expect(store.state.workspaceCameraRequest?.target == .fitWorkspace(expected))
+    #expect(store.state.pendingWorkspaceFocus == nil)
+    await store.finish()
+  }
+
+  @Test
   func harnessDisableClearsOnlyRoomScopedPresentation() async throws {
     let store = try await readyStore(isFolded: true)
     await store.send(
