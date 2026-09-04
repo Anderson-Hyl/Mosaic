@@ -86,17 +86,20 @@ public struct JumpPaletteSourceWorkspace: Equatable, Sendable {
   public var id: UUID
   public var name: String
   public var subtitle: String?
+  public var memberCount: Int
   public var shortcutDigit: Int?
 
   public init(
     id: UUID,
     name: String,
     subtitle: String? = nil,
+    memberCount: Int = 0,
     shortcutDigit: Int? = nil
   ) {
     self.id = id
     self.name = name
     self.subtitle = subtitle
+    self.memberCount = memberCount
     self.shortcutDigit = shortcutDigit
   }
 }
@@ -176,11 +179,19 @@ public enum JumpPaletteCatalog: Sendable {
         return $0.id.uuidString < $1.id.uuidString
       }
       .map { workspace in
-        JumpPaletteItem(
+        let tileWord = workspace.memberCount == 1 ? "tile" : "tiles"
+        let memberLine = "\(workspace.memberCount) \(tileWord)"
+        let subtitle: String?
+        if let base = workspace.subtitle, !base.isEmpty {
+          subtitle = "\(base) · \(memberLine)"
+        } else {
+          subtitle = memberLine
+        }
+        return JumpPaletteItem(
           id: "workspace:\(workspace.id.uuidString)",
           section: .workspace,
           title: workspace.name.isEmpty ? "Untitled Workspace" : workspace.name,
-          subtitle: workspace.subtitle,
+          subtitle: subtitle,
           systemImage: "folder",
           shortcutDigit: workspace.shortcutDigit,
           shortcut: workspace.shortcutDigit.map(JumpPaletteShortcut.commandShiftDigit),

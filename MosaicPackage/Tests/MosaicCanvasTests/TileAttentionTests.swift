@@ -37,15 +37,21 @@ struct TileAttentionStoreTests {
     let store = TileAttentionStore()
     let id = CanvasNodeID()
     var alerts = 0
-    store.onBecameWaiting = { alerts += 1 }
+    var reported: [CanvasNodeID] = []
+    store.onBecameWaiting = { nodeID in
+      alerts += 1
+      reported.append(nodeID)
+    }
     store.bell(for: id)
     store.bell(for: id)
     #expect(alerts == 1)
+    #expect(reported == [id])
     store.report(.waiting, for: id, note: "still here")
     #expect(alerts == 1)
     store.userInput(for: id)
     store.report(.waiting, for: id)
     #expect(alerts == 2)
+    #expect(reported == [id, id])
   }
 
   @Test func userInputClearsWaitingOnly() {

@@ -34,9 +34,10 @@ public final class TileAttentionStore {
   /// wall time.
   public var now: () -> Date = Date.init
 
-  /// First transition into waiting (BEL or MCP). The app plays the system
+  /// First transition into waiting (BEL or MCP). Reports the tile id so
+  /// harness can fire a one-shot wire pulse. The app also plays the system
   /// alert; tests leave this nil so the suite stays silent.
-  public var onBecameWaiting: (() -> Void)?
+  public var onBecameWaiting: ((CanvasNodeID) -> Void)?
 
   private var records: [CanvasNodeID: Record] = [:]
   private var observers: [CanvasNodeID: () -> Void] = [:]
@@ -256,7 +257,7 @@ public final class TileAttentionStore {
     notifyGlobal()
     refreshDecayTimer()
     if status == .waiting, !wasWaiting {
-      onBecameWaiting?()
+      onBecameWaiting?(id)
     }
   }
 

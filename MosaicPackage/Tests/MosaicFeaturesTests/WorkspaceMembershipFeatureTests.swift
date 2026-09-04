@@ -131,6 +131,63 @@ struct WorkspaceMembershipFeatureTests {
   }
 
   @Test
+  func outlineAndJumpPaletteUseExplicitMembershipCounts() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let free = try #require(store.state.canvas.nodes.first(where: { $0.workspaceID == nil }))
+    let before =
+      store.state.outlineWithLiveCounts
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == workspaceID }?
+      .tileCount ?? 0
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: workspaceID))
+    let afterConnect =
+      store.state.outlineWithLiveCounts
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == workspaceID }?
+      .tileCount ?? 0
+    #expect(afterConnect == before + 1)
+
+    let far = free.frame.offset(by: CanvasPoint(x: 4_000, y: 4_000))
+    await store.send(
+      .canvas(.nodesMoved([CanvasNodeFrameUpdate(id: free.id, frame: far)]))
+    )
+    let afterMove =
+      store.state.outlineWithLiveCounts
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == workspaceID }?
+      .tileCount ?? 0
+    #expect(afterMove == afterConnect, "frame moves do not change explicit membership counts")
+
+    let palette = JumpPaletteAssembly.items(
+      nodes: store.state.canvas.nodes,
+      workspaces: store.state.canvas.workspaceDomains,
+      includeWorkspaceHubs: true,
+      loadedRoomID: store.state.roomID,
+      outline: store.state.outline,
+      attention: TileAttentionStore(),
+      elsewhere: []
+    )
+    let workspaceItem = try #require(
+      palette.first {
+        if case .workspace(workspaceID) = $0.destination { return true }
+        return false
+      }
+    )
+    #expect(workspaceItem.subtitle?.contains("\(afterConnect) tile") == true)
+
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: nil))
+    let afterDisconnect =
+      store.state.outlineWithLiveCounts
+      .first { $0.id == store.state.roomID }?
+      .workspaces.first { $0.id == workspaceID }?
+      .tileCount ?? 0
+    #expect(afterDisconnect == before)
+    await store.finish()
+  }
+
+  @Test
   func workspaceShortcutUsesOneUndoablePersistenceRouteAndRejectsInvalidChanges() async throws {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.canvas.workspaces.first?.id)

@@ -26,6 +26,7 @@ final class CanvasNodeHostView: NSView {
   private var workspacePortAccent: WorkspaceAccent = .standard
   private var workspacePortWaiting = false
   private var workspacePortDirectoryLagging = false
+  private var workspacePortLamp: WorkspacePortLampKind = .idle
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -236,12 +237,22 @@ final class CanvasNodeHostView: NSView {
     _ edge: PortEdge?,
     accent: WorkspaceAccent = .standard,
     waiting: Bool = false,
-    directoryLagging: Bool = false
+    directoryLagging: Bool = false,
+    lamp: WorkspacePortLampKind? = nil
   ) {
     workspacePortEdge = edge
     workspacePortAccent = accent
     workspacePortWaiting = waiting
     workspacePortDirectoryLagging = directoryLagging
+    if let lamp {
+      workspacePortLamp = lamp
+    } else if waiting {
+      workspacePortLamp = .waiting
+    } else if directoryLagging {
+      workspacePortLamp = .lagging
+    } else {
+      workspacePortLamp = .idle
+    }
     applyWorkspacePort()
   }
 
@@ -369,7 +380,7 @@ final class CanvasNodeHostView: NSView {
     workspacePortLayer.frame = bounds
     let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
     let midpoint = edge.midpoint(in: rect)
-    let radius: CGFloat = workspacePortWaiting ? 4.5 : 3.25
+    let radius: CGFloat = workspacePortLamp == .waiting ? 4.5 : 3.25
     workspacePortLayer.path = CGPath(
       ellipseIn: CGRect(
         x: midpoint.x - radius,
@@ -387,16 +398,26 @@ final class CanvasNodeHostView: NSView {
       blue: accent.blue,
       alpha: 1
     )
-    if workspacePortWaiting {
-      workspacePortLayer.fillColor = nil
-      workspacePortLayer.strokeColor = theme.colors.waiting.cgColor
-      workspacePortLayer.lineWidth = 2.5
-    } else if workspacePortDirectoryLagging {
+    let quiet = MosaicPalette.color(MosaicPalette.slate500)
+    switch workspacePortLamp {
+    case .waiting:
+      workspacePortLayer.fillColor = theme.colors.waiting.cgColor
+      workspacePortLayer.strokeColor = nil
+      workspacePortLayer.lineWidth = 0
+    case .lagging:
       workspacePortLayer.fillColor = nil
       workspacePortLayer.strokeColor = accentColor.cgColor
       workspacePortLayer.lineWidth = 1.5
-    } else {
-      workspacePortLayer.fillColor = accentColor.withAlphaComponent(0.94).cgColor
+    case .exited:
+      workspacePortLayer.fillColor = nil
+      workspacePortLayer.strokeColor = quiet.cgColor
+      workspacePortLayer.lineWidth = 1.5
+    case .running:
+      workspacePortLayer.fillColor = theme.colors.accent.cgColor
+      workspacePortLayer.strokeColor = nil
+      workspacePortLayer.lineWidth = 0
+    case .idle:
+      workspacePortLayer.fillColor = accentColor.withAlphaComponent(0.45).cgColor
       workspacePortLayer.strokeColor = nil
       workspacePortLayer.lineWidth = 0
     }

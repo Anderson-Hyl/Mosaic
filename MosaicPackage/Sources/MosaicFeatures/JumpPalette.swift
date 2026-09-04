@@ -65,6 +65,8 @@ enum JumpPaletteAssembly {
       guard room.id != loadedRoomID else { return nil }
       return JumpPaletteSourceRoom(id: room.id, name: room.name, isLobby: room.isLobby)
     }
+    let memberCounts = Dictionary(grouping: nodes.compactMap(\.workspaceID), by: { $0 })
+      .mapValues(\.count)
     let loadedWorkspaces: [JumpPaletteSourceWorkspace] = includeWorkspaceHubs
       ? workspaces.map { workspace in
         let rawSubtitle = workspace.directoryPath ?? workspace.summary
@@ -75,6 +77,7 @@ enum JumpPaletteAssembly {
           id: workspace.id,
           name: workspace.name,
           subtitle: subtitle,
+          memberCount: memberCounts[workspace.id] ?? 0,
           shortcutDigit: workspace.shortcutDigit
         )
       }

@@ -13,22 +13,28 @@ struct WorkspaceHarnessRendererTests {
     rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000202")!
   )
 
-  private func workspace() -> CanvasWorkspace {
+  private func workspace(shortcut: Int? = nil) -> CanvasWorkspace {
     CanvasWorkspace(
       id: workspaceID,
       name: "Renderer",
       anchor: CanvasPoint(x: 0, y: 0),
-      accent: .orange
+      accent: .orange,
+      shortcut: shortcut
     )
   }
 
-  private func node() -> CanvasNode {
+  private func node(
+    kind: CanvasNodeKind = .note,
+    title: String = "Tile",
+    shortcutDigit: Int? = nil
+  ) -> CanvasNode {
     CanvasNode(
       id: nodeID,
-      kind: .note,
-      title: "Tile",
+      kind: kind,
+      title: title,
       frame: CanvasRect(x: 180, y: -50, width: 160, height: 100),
-      workspaceID: workspaceID
+      workspaceID: workspaceID,
+      shortcutDigit: shortcutDigit
     )
   }
 
@@ -113,6 +119,177 @@ struct WorkspaceHarnessRendererTests {
     attention.bell(for: nodeID)
     #expect(attention.status(for: nodeID) == .waiting)
     #expect(controller.visibleHubViews.first?.waitingMemberCount == 1)
+  }
+
+  @Test
+  func expandedPortsCarryFiveStateLampsAndTitles() throws {
+    let attention = TileAttentionStore()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.attention = attention
+    let member = node(kind: .terminal, title: "Agent", shortcutDigit: 2)
+    controller.apply(workspaces: [workspace(shortcut: 1)], nodes: [member])
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    attention.markRunning(for: nodeID)
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode.isExpanded == true)
+    #expect(controller.worldScene.hubs.first?.shortcutDigit == 1)
+    let port = try #require(hub.portPresentations.first)
+    #expect(port.nodeID == nodeID)
+    #expect(port.title == "Agent")
+    #expect(port.shortcutDigit == 2)
+    #expect(port.lamp == .running)
+    #expect(port.edge != nil)
+  }
+
+  @Test
+  func becameWaitingKeepsCubicWireRouting() throws {
+    let attention = TileAttentionStore()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.attention = attention
+    controller.apply(workspaces: [workspace()], nodes: [node()])
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let before = try #require(controller.worldScene.wires.first?.curve)
+    attention.bell(for: nodeID)
+    let after = try #require(controller.worldScene.wires.first?.curve)
+    #expect(after == before)
+    #expect(controller.wireLayer.commandCount >= 1)
+  }
+
+  @Test
+  func waitingPulseFiresOncePerBecameWaitingAndSkipsReduceMotion() throws {
+    let attention = TileAttentionStore()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.attention = attention
+    controller.apply(workspaces: [workspace()], nodes: [node(kind: .terminal)])
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+
+    attention.bell(for: nodeID)
+    let firstPulse = controller.activePulseLayerForTesting
+    #expect(firstPulse != nil)
+
+    attention.bell(for: nodeID)
+    #expect(controller.activePulseLayerForTesting === firstPulse)
+
+    attention.userInput(for: nodeID)
+    attention.markRunning(for: nodeID)
+    #expect(controller.visibleHubViews.first?.waitingMemberCount == 0)
+
+    attention.bell(for: nodeID)
+    let secondPulse = try #require(controller.activePulseLayerForTesting)
+    #expect(secondPulse !== firstPulse)
+
+    controller.isEnabled = false
+    attention.userInput(for: nodeID)
+    attention.bell(for: nodeID)
+    #expect(controller.activePulseLayerForTesting == nil)
+  }
+
+  @Test
+  func collapsedLampPressNavigatesMember() throws {
+    let attention = TileAttentionStore()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let window = NSWindow(
+      contentRect: host.frame,
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.attention = attention
+    controller.apply(
+      workspaces: [workspace()],
+      nodes: [node(kind: .terminal, title: "Shell", shortcutDigit: 3)]
+    )
+    controller.presentation = WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID)
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode.isCompact)
+    let needle = nodeID.rawValue.uuidString
+    let lamp = try #require(
+      hub.subviews.compactMap { $0 as? NSButton }.first {
+        $0.accessibilityIdentifier().contains(needle)
+      }
+    )
+    var navigated: CanvasNodeID?
+    controller.onMemberNavigationRequested = { _, id in navigated = id }
+    lamp.performClick(nil as Any?)
+    #expect(navigated == nodeID)
+  }
+
+  @Test
+  func gitCaptionProviderRunsOnExpandNotCollapsed() async throws {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    final class Counter: @unchecked Sendable {
+      var value = 0
+      var lastPath = ""
+    }
+    let fetches = Counter()
+    controller.gitCaptionProvider = { path in
+      fetches.value += 1
+      fetches.lastPath = path
+      return "main · 2"
+    }
+    var hubWorkspace = workspace(shortcut: 1)
+    hubWorkspace.directoryPath = "/tmp/mosaic-hub"
+    controller.apply(workspaces: [hubWorkspace], nodes: [node()])
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    #expect(fetches.value == 0)
+    #expect(controller.visibleHubViews.first?.mode.isCompact == true)
+
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    await Task.yield()
+    await Task.yield()
+    #expect(fetches.value == 1)
+    #expect(fetches.lastPath == "/tmp/mosaic-hub")
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode.isExpanded)
+    let home = NSHomeDirectory()
+    #expect(WorkspaceHubView.abbreviatedPath(home + "/Code/mosaic") == "~/Code/mosaic")
   }
 
   @Test
@@ -226,10 +403,29 @@ struct WorkspaceHarnessRendererTests {
       hubView.frame = NSRect(x: 0, y: 0, width: hubView.intrinsicContentSize.width, height: 28)
       hubView.layoutSubtreeIfNeeded()
       #expect((pill()?.fillColor?.alpha ?? 0) == 1)
+      #expect(pill()?.strokeColor != nil)
       let labels = hubView.subviews.compactMap { $0 as? NSTextField }
-      #expect(labels.count == 2)
+        .filter { !$0.isHidden && !$0.stringValue.isEmpty }
+      #expect(labels.count >= 2)
       #expect(labels.allSatisfy { ($0.textColor?.alphaComponent ?? 0) == 1 })
     }
+  }
+
+  @Test
+  func refreshGeometryCopiesShortcutAndSubtitleWithoutRecompute() {
+    let controller = WorkspaceHarnessController()
+    var hubWorkspace = workspace(shortcut: 1)
+    hubWorkspace.directoryPath = "/tmp/a"
+    controller.apply(workspaces: [hubWorkspace], nodes: [node()])
+    let before = controller.metrics.worldRecomputeCount
+    hubWorkspace.shortcutDigit = 4
+    hubWorkspace.directoryPath = "/tmp/b"
+    hubWorkspace.name = "Renamed"
+    controller.refreshGeometryIfNeeded(workspaces: [hubWorkspace], nodes: [node()])
+    #expect(controller.metrics.worldRecomputeCount == before)
+    #expect(controller.worldScene.hubs.first?.shortcutDigit == 4)
+    #expect(controller.worldScene.hubs.first?.subtitle == "/tmp/b")
+    #expect(controller.worldScene.hubs.first?.name == "Renamed")
   }
 
   @Test

@@ -122,6 +122,7 @@ struct JumpPaletteCatalogTests {
           id: workspace,
           name: "Project",
           subtitle: "/tmp/project",
+          memberCount: 4,
           shortcutDigit: 3
         )
       ],
@@ -133,5 +134,24 @@ struct JumpPaletteCatalogTests {
     #expect(items[1].shortcut == .commandShiftDigit(3))
     #expect(items[1].shortcut?.label == "⌘⇧3")
     #expect(items[1].destination == .workspace(workspace))
+    #expect(items[1].subtitle == "/tmp/project · 4 tiles")
+  }
+
+  @Test
+  func workspaceSubtitleFallsBackToExplicitMemberCount() {
+    let workspace = UUID(uuidString: "00000000-0000-4000-8000-00000000000F")!
+    let items = JumpPaletteCatalog.items(
+      loadedTiles: [],
+      loadedWorkspaces: [
+        JumpPaletteSourceWorkspace(
+          id: workspace,
+          name: "Alone",
+          memberCount: 1
+        )
+      ],
+      includeActions: false
+    )
+    #expect(items.count == 1)
+    #expect(items[0].subtitle == "1 tile")
   }
 }

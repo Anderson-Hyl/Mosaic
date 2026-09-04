@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import MosaicCanvas
 import MosaicCore
 import MosaicPersistence
 import Testing
@@ -101,5 +102,41 @@ struct WorkspaceDeleteTests {
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
     #expect(reloaded.nodes.count == outsideCount, "the deletion is durable")
+  }
+
+  @Test
+  func deleteTilesLeavesOverlappingFreeTileOutsideCompatibilityFrame() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let region = try #require(
+      store.state.canvas.workspaces.first { $0.id == workspaceID }
+    )
+    let freeOutside = try #require(
+      store.state.canvas.nodes.first { node in
+        node.workspaceID == nil && !region.frame.contains(node.frame.center)
+      }
+    )
+    let overlapping = CanvasRect(
+      x: region.frame.midX - 40,
+      y: region.frame.midY - 40,
+      width: 80,
+      height: 80
+    )
+    await store.send(
+      .canvas(.nodesMoved([CanvasNodeFrameUpdate(id: freeOutside.id, frame: overlapping)]))
+    )
+    #expect(region.frame.intersects(overlapping))
+    #expect(store.state.canvas.nodes[id: freeOutside.id]?.workspaceID == nil)
+
+    let freeID = freeOutside.id
+    await store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    await store.send(.workspaceDeleteConfirmed(deleteTiles: true))
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+
+    let survivor = try #require(store.state.canvas.nodes[id: freeID])
+    #expect(survivor.workspaceID == nil)
+    #expect(survivor.frame == overlapping)
+    #expect(region.frame.intersects(survivor.frame))
   }
 }

@@ -718,11 +718,19 @@ public final class InfiniteCanvasNSView: NSView {
         host.updateWorkspacePort(nil)
         continue
       }
+      let lagging = workspaceHubPresentation.laggingMemberIDs.contains(id)
+      let status = workspaceHarness.attention?.status(for: id) ?? .quiet
+      let lamp = WorkspacePortLamp.resolve(
+        status: status,
+        isDirectoryLagging: lagging,
+        kind: node.kind
+      )
       host.updateWorkspacePort(
         edge,
         accent: workspace.accent,
         waiting: waiting.contains(id),
-        directoryLagging: workspaceHubPresentation.laggingMemberIDs.contains(id)
+        directoryLagging: lagging,
+        lamp: lamp
       )
     }
   }

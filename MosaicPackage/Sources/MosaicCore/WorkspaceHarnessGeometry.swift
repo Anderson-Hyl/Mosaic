@@ -217,13 +217,11 @@ public struct Hub: Equatable, Hashable, Sendable {
 
   public var id: UUID
   public var name: String
-  /// Safe, bounded identity metadata used only by the Overview card.
   public var subtitle: String?
   public var accent: WorkspaceAccent
+  public var shortcutDigit: Int?
   public var anchor: CanvasPoint
   public var memberIDs: [CanvasNodeID]
-  /// World-space culling bounds for the collapsed hub. The view itself keeps a
-  /// 28-point screen height at every zoom.
   public var frame: CanvasRect
 
   public init(
@@ -231,6 +229,7 @@ public struct Hub: Equatable, Hashable, Sendable {
     name: String,
     subtitle: String? = nil,
     accent: WorkspaceAccent = .standard,
+    shortcutDigit: Int? = nil,
     anchor: CanvasPoint,
     memberIDs: [CanvasNodeID] = [],
     frame: CanvasRect? = nil
@@ -239,6 +238,7 @@ public struct Hub: Equatable, Hashable, Sendable {
     self.name = name
     self.subtitle = subtitle
     self.accent = accent
+    self.shortcutDigit = shortcutDigit
     self.anchor = anchor
     self.memberIDs = memberIDs
     let size = Self.defaultSize
@@ -527,6 +527,7 @@ public enum WorkspaceHarnessGeometry {
           return value.isEmpty ? nil : String(value.prefix(120))
         }(),
         accent: workspace.accent,
+        shortcutDigit: workspace.shortcutDigit,
         anchor: anchor,
         memberIDs: members.map(\.id)
       )
