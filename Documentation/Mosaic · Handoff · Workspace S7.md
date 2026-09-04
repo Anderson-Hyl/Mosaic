@@ -1,13 +1,15 @@
 # Handoff · Workspace S7 · Attention + hub chrome
 
 > **Session 2026-09-04.** S7 via grok-46-45-review; repair PASS
-> (`grok-46-reviewer-xhigh`). Owner smoke found hub **layout/chrome still
-> far from** `Design/Redesign/Workspace Hub 形态.html` (ports on all sides,
-> messy card). Next pass: hub display alignment (comb + card), committed
-> separately after this handoff.
+> (`grok-46-reviewer-xhigh`). Owner smoke found the first hub renderer
+> misaligned with the design direction. The latest visual baseline is now
+> `Documentation/Mosaic · Handoff · Workspace Hub v2 设计规范.md`:
+> compact square core, neutral connection ring, and controlled radial wires.
+> This replaces the old comb expectation for display alignment; the old
+> shape comparison remains useful as exploration history.
 
 **Branch:** `workspace-refactor`  
-**S-curve routing:** kept (owner locked; not polyline).
+**Routing direction:** rounded orthogonal path with a short straight neck; no polyline or arrow.
 
 ---
 
@@ -35,9 +37,19 @@ before more stages. See next session / hub-display PR.
 
 ## Known gaps (next pass)
 
-From owner screenshots vs Hub 形态:
+Against the v2 specification:
 
-1. **Ports on every side** — live hub looks radial/messy; design is **single-side comb**: ports in one vertical list on the facing edge, wires as short horizontal S-curves to a front column of tiles.
-2. **Hub card chrome** — still rough vs mock (header / path·branch·dirty / waiting line / lamp+digit column / bottom quick-add density).
+1. **Hub geometry** — renderer must converge on the fixed `128 × 128` square frame,
+   inner identity core, and thin neutral connection ring.
+2. **Wire layer** — use `1.5px` neutral main line + `4px` dark under-stroke, rounded
+   orthogonal paths, 16px straight neck and at most two bends; no arrows or colored
+   Workspace wires.
+3. **Hub chrome** — align identity, name/count, status points, folded backing and
+   dynamic `+` with the 12px content inset and existing MosaicTheme tokens.
+4. **Multi-workspace contrast** — selected Workspace raises only its own relation
+   ink; other Hub/Tile content remains normally usable.
+5. **Boundary states** — verify Light, high contrast, empty Workspace and single Tile
+   before calling the visual baseline confirmed.
 
-Do not flip default renderer. Keep S-curves. Do not reopen S8+.
+Keep attention status runtime-only, do not auto-reflow or move Tiles, and do not
+reopen the already landed S8+ attention behavior.
