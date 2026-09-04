@@ -132,14 +132,14 @@ struct WorkspaceHubInteractionTests {
     defer { window.orderOut(nil) }
     let expanded = try #require(controller.visibleHubViews.first)
     #expect(expanded.mode == .expanded)
-    #expect(expanded.frame.size == CGSize(width: 240, height: 112))
+    #expect(expanded.frame.size == CGSize(width: 240, height: 150))
     #expect(window.makeFirstResponder(expanded))
 
     controller.project(
       viewport: CanvasViewport(center: .zero, zoom: 2),
       viewSize: CanvasSize(width: 800, height: 600)
     )
-    #expect(expanded.frame.size == CGSize(width: 480, height: 224))
+    #expect(expanded.frame.size == CGSize(width: 480, height: 300))
     #expect(window.firstResponder === expanded)
 
     controller.project(
@@ -259,7 +259,11 @@ struct WorkspaceHubInteractionTests {
     let canonical = try #require(controller.worldScene.expandedLayouts[workspaceID]?.memberIDs)
     #expect(hub.memberOrder == canonical)
     #expect(hub.memberControlFrames.count == canonical.count)
-    #expect(hub.memberControlFrames.values.allSatisfy { $0.width >= 24 && $0.height >= 24 })
+    #expect(
+      hub.memberControlFrames.values.allSatisfy {
+        $0.width >= WorkspacePortLampChrome.hitSide && $0.height >= WorkspacePortLampChrome.hitSide
+      }
+    )
     #expect(window.makeFirstResponder(hub))
 
     var navigated: [CanvasNodeID] = []
@@ -1076,11 +1080,9 @@ struct WorkspaceHubInteractionTests {
     canvas.layoutSubtreeIfNeeded()
 
     let host = try #require(canvas.recursiveHost(for: firstID))
-    let edge = try #require(host.workspacePortEdgeForHitTest)
-    let rect = CanvasRect(x: 0, y: 0, width: host.bounds.width, height: host.bounds.height)
-    let mid = edge.midpoint(in: rect)
-    let local = CGPoint(x: mid.x, y: mid.y)
-    let superviewPoint = host.convert(local, to: host.superview)
+    #expect(host.workspacePortEdgeForHitTest != nil)
+    let canvasPoint = try #require(host.workspacePortCenterInCanvas(canvas))
+    let superviewPoint = canvas.convert(canvasPoint, to: host.superview)
     #expect(host.hitTest(superviewPoint) == nil)
 
     let away = host.convert(

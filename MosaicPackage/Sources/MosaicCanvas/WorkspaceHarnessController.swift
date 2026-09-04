@@ -73,6 +73,7 @@ public final class WorkspaceHarnessLayer: CALayer {
   }
 
   public var commandCount: Int { commands.count }
+  public var commandsForTesting: [WorkspaceHarnessWireCommand] { commands }
 
   public override func draw(in context: CGContext) {
     displayPassCount += 1
@@ -98,6 +99,20 @@ public final class WorkspaceHarnessLayer: CALayer {
 
   private func cgPoint(_ point: CanvasPoint) -> CGPoint {
     CGPoint(x: point.x, y: point.y)
+  }
+}
+
+enum WorkspaceWireInk {
+  static let lineWidth: CGFloat = 1.5
+  static let differentiatedWaitingLineWidth: CGFloat = 3
+  static let expandedOpacity: CGFloat = 0.75
+  static let waitingOpacity: CGFloat = 0.9
+  static let collapsedOpacity: CGFloat = 0.35
+  static let idleOpacity: CGFloat = 0.45
+  static let exitedOpacity: CGFloat = 0.35
+
+  static var differentiatesWithoutColor: Bool {
+    NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
   }
 }
 
@@ -189,6 +204,8 @@ public struct WorkspaceHubPortPresentation: Equatable, Sendable {
   public var isWaiting: Bool
   public var isRevealed: Bool
   public var isDirectoryLagging: Bool
+  public var isFocused: Bool
+  public var isArmed: Bool
 
   public init(
     nodeID: CanvasNodeID,
@@ -199,7 +216,9 @@ public struct WorkspaceHubPortPresentation: Equatable, Sendable {
     lamp: WorkspacePortLampKind = .idle,
     isWaiting: Bool,
     isRevealed: Bool,
-    isDirectoryLagging: Bool = false
+    isDirectoryLagging: Bool = false,
+    isFocused: Bool = false,
+    isArmed: Bool = false
   ) {
     self.nodeID = nodeID
     self.title = title
@@ -210,6 +229,8 @@ public struct WorkspaceHubPortPresentation: Equatable, Sendable {
     self.isWaiting = isWaiting
     self.isRevealed = isRevealed
     self.isDirectoryLagging = isDirectoryLagging
+    self.isFocused = isFocused
+    self.isArmed = isArmed
   }
 }
 
@@ -220,24 +241,22 @@ private final class WorkspaceVacantPortControl: NSView {
   var onDragEnded: ((CGPoint) -> Void)?
   var onDragCancelled: (() -> Void)?
 
-  private let ringLayer = CAShapeLayer()
-  private let plusLayer = CAShapeLayer()
+  private let socketLayer = CAShapeLayer()
+  private let seatLayer = CAShapeLayer()
   private var downWindowPoint: CGPoint?
   private var dragStarted = false
+  private var theme = MosaicTheme.standard
+  private var accent = MosaicRGBA(red: 0.2, green: 0.45, blue: 0.8, alpha: 1)
   private let dragSlop: CGFloat = 3
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = false
-    ringLayer.fillColor = nil
-    ringLayer.lineDashPattern = [2, 1.5]
-    ringLayer.lineWidth = 1
-    layer?.addSublayer(ringLayer)
-    plusLayer.fillColor = nil
-    plusLayer.lineWidth = 1
-    plusLayer.lineCap = .round
-    layer?.addSublayer(plusLayer)
+    socketLayer.name = "mosaic.workspacePort.socket"
+    seatLayer.name = "mosaic.workspacePort.socketSeat"
+    layer?.addSublayer(socketLayer)
+    layer?.addSublayer(seatLayer)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
   }
@@ -249,11 +268,9 @@ private final class WorkspaceVacantPortControl: NSView {
 
   override var isFlipped: Bool { true }
 
-  func update(accent: MosaicRGBA, theme _: MosaicTheme, label: String) {
-    let color = NSColor(srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 1)
-    ringLayer.fillColor = nil
-    ringLayer.strokeColor = color.cgColor
-    plusLayer.strokeColor = color.cgColor
+  func update(accent: MosaicRGBA, theme: MosaicTheme, label: String) {
+    self.accent = accent
+    self.theme = theme
     setAccessibilityLabel(label)
     needsLayout = true
   }
@@ -261,27 +278,20 @@ private final class WorkspaceVacantPortControl: NSView {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    ringLayer.contentsScale = scale
-    plusLayer.contentsScale = scale
-    ringLayer.frame = bounds
-    plusLayer.frame = bounds
-    let radius: CGFloat = 3.5
-    ringLayer.path = CGPath(
-      ellipseIn: CGRect(
-        x: bounds.midX - radius,
-        y: bounds.midY - radius,
-        width: radius * 2,
-        height: radius * 2
-      ),
-      transform: nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    socketLayer.contentsScale = scale
+    seatLayer.contentsScale = scale
+    socketLayer.frame = bounds
+    seatLayer.frame = bounds
+    WorkspacePortLampChrome.paintSocket(
+      ring: socketLayer,
+      dot: seatLayer,
+      at: CGPoint(x: bounds.midX, y: bounds.midY),
+      theme: theme,
+      accent: accent
     )
-    let arm: CGFloat = 2.5
-    let plus = CGMutablePath()
-    plus.move(to: CGPoint(x: bounds.midX - arm, y: bounds.midY))
-    plus.addLine(to: CGPoint(x: bounds.midX + arm, y: bounds.midY))
-    plus.move(to: CGPoint(x: bounds.midX, y: bounds.midY - arm))
-    plus.addLine(to: CGPoint(x: bounds.midX, y: bounds.midY + arm))
-    plusLayer.path = plus
+    CATransaction.commit()
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -328,14 +338,71 @@ private final class WorkspaceVacantPortControl: NSView {
 }
 
 @MainActor
+private final class WorkspaceQuickAddButton: NSButton {
+  private var theme = MosaicTheme.standard
+  private var hovering = false
+
+  init(title: String) {
+    super.init(frame: .zero)
+    self.title = title
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func applyChrome(theme: MosaicTheme) {
+    self.theme = theme
+    font = theme.fontCaption
+    layer?.cornerRadius = theme.cornerRadiusSmall
+    layer?.borderWidth = 0
+    layer?.borderColor = nil
+    paintHoverState()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: bounds,
+        options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    paintHoverState()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    paintHoverState()
+  }
+
+  private func paintHoverState() {
+    contentTintColor = hovering ? theme.colors.text : theme.colors.grayText
+    layer?.backgroundColor = hovering
+      ? MosaicPalette.color(MosaicPalette.slate300, alpha: theme.alphaHover).cgColor
+      : NSColor.clear.cgColor
+  }
+}
+
+@MainActor
 private final class WorkspaceMemberControl: NSButton {
   var nodeID: CanvasNodeID?
   var onPress: ((CanvasNodeID) -> Void)?
   var onHover: ((CanvasNodeID?) -> Void)?
   var onShowMenu: ((CanvasNodeID, NSEvent) -> Void)?
 
-  private let lampLayer = CALayer()
-  private let haloLayer = CALayer()
+  private let lampLayer = CAShapeLayer()
+  private let haloLayer = CAShapeLayer()
+  private let ringLayer = CAShapeLayer()
   private let chipLabel = NSTextField(labelWithString: "")
   private let digitLabel = NSTextField(labelWithString: "")
   private var theme = MosaicTheme.standard
@@ -343,7 +410,13 @@ private final class WorkspaceMemberControl: NSButton {
   private var lamp: WorkspacePortLampKind = .idle
   private var showsChipChrome = false
   private var showsFacingDigit = false
+  private var usesCollapsedLamp = false
   private var edge: PortEdge?
+  private var lampCenter: CGPoint = .zero
+  private var externalHover = false
+  private var isPointerInside = false
+  private var isKeyFocused = false
+  private var isArmedTarget = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -359,8 +432,10 @@ private final class WorkspaceMemberControl: NSButton {
     focusRingType = .exterior
     haloLayer.name = "mosaic.workspacePort.halo"
     lampLayer.name = "mosaic.workspacePort.lamp"
+    ringLayer.name = "mosaic.workspacePort.ring"
     layer?.addSublayer(haloLayer)
     layer?.addSublayer(lampLayer)
+    layer?.addSublayer(ringLayer)
     for label in [chipLabel, digitLabel] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
@@ -385,13 +460,19 @@ private final class WorkspaceMemberControl: NSButton {
     chipChrome: Bool,
     waitingChip: Bool,
     edge: PortEdge? = nil,
-    facingDigit: Bool = false
+    facingDigit: Bool = false,
+    hovered: Bool = false,
+    armed: Bool = false,
+    collapsedLamp: Bool = false
   ) {
     self.lamp = lamp
     self.accent = accent
     self.theme = theme
     showsChipChrome = chipChrome
     showsFacingDigit = facingDigit && !chipChrome
+    usesCollapsedLamp = collapsedLamp && !chipChrome
+    externalHover = hovered
+    isArmedTarget = armed
     self.edge = edge
     let digit = shortcutDigit.map { "⌘\($0)" }
     if chipChrome {
@@ -412,7 +493,8 @@ private final class WorkspaceMemberControl: NSButton {
     } else if showsFacingDigit, let digit {
       chipLabel.isHidden = true
       digitLabel.stringValue = digit
-      digitLabel.font = theme.fontMonoCaption
+      digitLabel.font = theme.fontMono
+      digitLabel.alignment = .center
       digitLabel.textColor = theme.colors.tertiaryText
       digitLabel.isHidden = false
       layer?.cornerRadius = 0
@@ -435,12 +517,10 @@ private final class WorkspaceMemberControl: NSButton {
 
   override func layout() {
     super.layout()
-    let side = WorkspacePortLampChrome.coreSide
-    let lampX: CGFloat
-    let lampY: CGFloat
+    let side = WorkspacePortLampChrome.boxSide
     if showsChipChrome {
-      lampX = theme.spacingS
-      lampY = (bounds.height - side) / 2
+      let lampX = theme.spacingS
+      lampCenter = CGPoint(x: lampX + side / 2, y: bounds.midY)
       chipLabel.frame = CGRect(
         x: lampX + side + theme.spacingXS,
         y: 0,
@@ -448,47 +528,43 @@ private final class WorkspaceMemberControl: NSButton {
         height: bounds.height
       )
       digitLabel.frame = .zero
-    } else if showsFacingDigit, !digitLabel.isHidden {
-      let digitWidth = ceil(
-        (digitLabel.stringValue as NSString)
-          .size(withAttributes: [.font: digitLabel.font ?? theme.fontMonoCaption]).width
-      )
-      let gap = theme.spacingXS
-      let inward = edge?.inwardVector ?? CanvasPoint(x: -1, y: 0)
-      if abs(inward.x) > abs(inward.y) {
-        let lampLeading = inward.x > 0
-        lampX = lampLeading ? theme.spacingXS : bounds.width - theme.spacingXS - side
-        lampY = (bounds.height - side) / 2
-        let digitX = lampLeading
-          ? lampX + side + gap
-          : lampX - gap - digitWidth
-        digitLabel.frame = CGRect(
-          x: digitX,
-          y: 0,
-          width: digitWidth,
-          height: bounds.height
-        )
-      } else {
-        lampX = (bounds.width - side) / 2
-        let lampTop = inward.y > 0
-        lampY = lampTop ? theme.spacingXS : bounds.height - theme.spacingXS - side
-        digitLabel.frame = CGRect(
-          x: (bounds.width - digitWidth) / 2,
-          y: lampTop ? lampY + side + gap : lampY - gap - theme.fontSizeCaption,
-          width: digitWidth,
-          height: theme.fontSizeCaption + theme.spacingXS
-        )
-      }
-      chipLabel.frame = .zero
     } else {
-      lampX = (bounds.width - side) / 2
-      lampY = (bounds.height - side) / 2
+      lampCenter = CGPoint(x: bounds.midX, y: bounds.midY)
       chipLabel.frame = .zero
-      digitLabel.frame = .zero
+      if showsFacingDigit, !digitLabel.isHidden {
+        let digitWidth = ceil(
+          (digitLabel.stringValue as NSString)
+            .size(withAttributes: [.font: digitLabel.font ?? theme.fontMono]).width
+        ) + theme.spacingXS
+        let digitHeight = theme.fontSizeCaption + theme.spacingXS
+        let inward = edge?.inwardVector ?? CanvasPoint(x: -1, y: 0)
+        let reach = WorkspacePortLampChrome.digitOutboard
+        if abs(inward.x) > abs(inward.y) {
+          digitLabel.frame = CGRect(
+            x: lampCenter.x + CGFloat(inward.x) * reach - digitWidth / 2,
+            y: lampCenter.y - digitHeight / 2,
+            width: digitWidth,
+            height: digitHeight
+          )
+        } else {
+          digitLabel.frame = CGRect(
+            x: lampCenter.x - digitWidth / 2,
+            y: lampCenter.y + CGFloat(inward.y) * reach - digitHeight / 2,
+            width: digitWidth,
+            height: digitHeight
+          )
+        }
+      } else {
+        digitLabel.frame = .zero
+      }
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    lampLayer.frame = CGRect(x: lampX, y: lampY, width: side, height: side)
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    for shape in [haloLayer, lampLayer, ringLayer] {
+      shape.frame = bounds
+      shape.contentsScale = scale
+    }
     paintLamp()
     CATransaction.commit()
   }
@@ -496,15 +572,16 @@ private final class WorkspaceMemberControl: NSButton {
   private func paintLamp() {
     WorkspacePortLampChrome.paint(
       lamp: lamp,
-      into: lampLayer,
-      haloLayer: haloLayer,
+      core: lampLayer,
+      halo: haloLayer,
+      ring: ringLayer,
+      at: lampCenter,
       theme: theme,
-      accent: accent
+      accent: accent,
+      hovered: externalHover || isPointerInside || isKeyFocused,
+      armed: isArmedTarget,
+      collapsed: usesCollapsedLamp
     )
-    if !haloLayer.isHidden {
-      let spread = WorkspacePortLampChrome.haloSpread
-      haloLayer.frame = lampLayer.frame.insetBy(dx: -spread, dy: -spread)
-    }
   }
 
   override func updateTrackingAreas() {
@@ -521,11 +598,33 @@ private final class WorkspaceMemberControl: NSButton {
   }
 
   override func mouseEntered(with event: NSEvent) {
+    isPointerInside = true
+    paintLamp()
     if let nodeID { onHover?(nodeID) }
   }
 
   override func mouseExited(with event: NSEvent) {
+    isPointerInside = false
+    paintLamp()
     onHover?(nil)
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let accepted = super.becomeFirstResponder()
+    if accepted {
+      isKeyFocused = true
+      paintLamp()
+    }
+    return accepted
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let resigned = super.resignFirstResponder()
+    if resigned {
+      isKeyFocused = false
+      paintLamp()
+    }
+    return resigned
   }
 
   override func rightMouseDown(with event: NSEvent) {
@@ -571,9 +670,6 @@ private final class WorkspaceMemberControl: NSButton {
   }
 }
 
-/// One real hub/card surface. Its frame is the complete hit target; buttons
-/// inside it own only their 24-point controls, and the overlay remains
-/// transparent everywhere else.
 @MainActor
 public final class WorkspaceHubView: NSView {
   public private(set) var hubID: UUID?
@@ -604,8 +700,20 @@ public final class WorkspaceHubView: NSView {
   public var onCancelWire: (() -> Bool)?
   public var onQuickAdd: ((UUID, CanvasNodeKind, AgentTool?) -> Void)?
 
+  static let railWidth: CGFloat = 3
+  static let railEndInset: CGFloat = 14
+  static let waitingPillHeight: CGFloat = 18
+  static let waitingPillDot: CGFloat = 6
+  static let identitySide: CGFloat = 8
+  static let identityRadius: CGFloat = 2
+  static let armedWashOpacity: CGFloat = 0.07
+  static let collapsedLampPitch: CGFloat = 9
+
   private let plateLayer = CAShapeLayer()
-  private let waitingRingLayer = CAShapeLayer()
+  private let railLayer = CAShapeLayer()
+  private let armedWashLayer = CAShapeLayer()
+  private let waitingPillLayer = CAShapeLayer()
+  private let waitingPillDotLayer = CAShapeLayer()
   private let identityDotLayer = CALayer()
   private let waitingMarkLayer = CALayer()
   private let titleLabel = NSTextField(labelWithString: "")
@@ -614,9 +722,9 @@ public final class WorkspaceHubView: NSView {
   private let pathLabel = NSTextField(labelWithString: "")
   private let waitingLabel = NSTextField(labelWithString: "")
   private let foldButton = NSButton(title: "", target: nil, action: nil)
-  private let shellAddButton = NSButton(title: "+ Shell", target: nil, action: nil)
-  private let agentAddButton = NSButton(title: "+ Agent", target: nil, action: nil)
-  private let filesAddButton = NSButton(title: "+ Files", target: nil, action: nil)
+  private let shellAddButton = WorkspaceQuickAddButton(title: "+ Shell")
+  private let agentAddButton = WorkspaceQuickAddButton(title: "+ Agent")
+  private let filesAddButton = WorkspaceQuickAddButton(title: "+ Files")
   private var memberControls: [CanvasNodeID: WorkspaceMemberControl] = [:]
   private let vacantPortControl = WorkspaceVacantPortControl(frame: .zero)
   private var ports: [WorkspaceHubPortPresentation] = []
@@ -638,15 +746,24 @@ public final class WorkspaceHubView: NSView {
     wantsLayer = true
     layer?.masksToBounds = false
     plateLayer.zPosition = -1
-    waitingRingLayer.fillColor = nil
+    armedWashLayer.strokeColor = nil
+    waitingPillLayer.strokeColor = nil
+    waitingPillDotLayer.strokeColor = nil
+    railLayer.strokeColor = nil
     identityDotLayer.name = "mosaic.workspaceHub.identity"
     waitingMarkLayer.name = "mosaic.workspaceHub.waitingMark"
     layer?.addSublayer(plateLayer)
-    layer?.addSublayer(waitingRingLayer)
+    layer?.addSublayer(armedWashLayer)
+    layer?.addSublayer(railLayer)
+    layer?.addSublayer(waitingPillLayer)
+    layer?.addSublayer(waitingPillDotLayer)
     layer?.addSublayer(identityDotLayer)
     layer?.addSublayer(waitingMarkLayer)
     plateLayer.name = "mosaic.workspaceHub.pill"
-    waitingRingLayer.name = "mosaic.workspaceHub.waitingRing"
+    railLayer.name = "mosaic.workspaceHub.rail"
+    armedWashLayer.name = "mosaic.workspaceHub.armedWash"
+    waitingPillLayer.name = "mosaic.workspaceHub.waitingPill"
+    waitingPillDotLayer.name = "mosaic.workspaceHub.waitingPillDot"
 
     for label in [titleLabel, shortcutLabel, countLabel, pathLabel, waitingLabel] {
       label.lineBreakMode = .byTruncatingTail
@@ -704,6 +821,24 @@ public final class WorkspaceHubView: NSView {
     ).fill()
   }
 
+  public var portHitOverhang: CGFloat {
+    mode.isExpanded ? WorkspacePortLampChrome.hitSide : 0
+  }
+
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    if let hit = super.hitTest(point) { return hit }
+    guard !isHidden, mode.isExpanded else { return nil }
+    let local = convert(point, from: superview)
+    if !vacantPortControl.isHidden, vacantPortControl.frame.contains(local) {
+      return vacantPortControl.hitTest(local) ?? vacantPortControl
+    }
+    for control in memberControls.values
+    where !control.isHidden && control.frame.contains(local) {
+      return control.hitTest(local) ?? control
+    }
+    return nil
+  }
+
   public override func becomeFirstResponder() -> Bool {
     let accepted = mode.isExpanded && super.becomeFirstResponder()
     if accepted { needsDisplay = true }
@@ -741,14 +876,21 @@ public final class WorkspaceHubView: NSView {
     }
   }
 
+  static func compactTitleFont(theme: MosaicTheme) -> NSFont {
+    .systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
+  }
+
   public static func measuredWidth(
     for hub: Hub,
     waitingMemberCount: Int,
     theme: MosaicTheme = .standard
   ) -> CGFloat {
     let title = hub.name.isEmpty ? "Untitled Workspace" : hub.name
-    let titleFont = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
-    let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
+    let titleWidth = ceil(
+      (title as NSString)
+        .size(withAttributes: [.font: compactTitleFont(theme: theme)])
+        .width
+    )
     let shortcutWidth: CGFloat
     if let digit = hub.shortcutDigit {
       let text = "⌘⇧\(digit)"
@@ -757,17 +899,18 @@ public final class WorkspaceHubView: NSView {
     } else {
       shortcutWidth = 0
     }
-    let tileWord = hub.memberCount == 1 ? "tile" : "tiles"
-    let count = "\(hub.memberCount) \(tileWord)"
+    let count = "\(hub.memberCount)"
     let countWidth = ceil((count as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
-    let ledWidth = CGFloat(hub.memberCount) * 10
-    let waitingWidth: CGFloat = waitingMemberCount > 0 ? 14 : 0
+    let lampWidth: CGFloat = hub.memberCount > 0
+      ? WorkspacePortLampChrome.boxSide + CGFloat(max(0, hub.memberCount - 1)) * 9
+      : 0
+    let waitingWidth: CGFloat = waitingMemberCount > 0 ? 10 : 0
     return min(
-      360,
+      220,
       max(
         84,
         ceil(
-          titleWidth + shortcutWidth + countWidth + ledWidth + waitingWidth
+          titleWidth + shortcutWidth + countWidth + lampWidth + waitingWidth
             + theme.spacingL * 2 + theme.spacingM
         )
       )
@@ -798,16 +941,21 @@ public final class WorkspaceHubView: NSView {
     shortcutDigit = hub.shortcutDigit
     self.gitCaption = gitCaption
     titleLabel.stringValue = hub.name.isEmpty ? "Untitled Workspace" : hub.name
-    titleLabel.font = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .semibold)
-    shortcutLabel.font = theme.fontMonoCaption
+    titleLabel.font = mode.isExpanded || mode == .overview
+      ? theme.fontHeadline
+      : Self.compactTitleFont(theme: theme)
+    shortcutLabel.font = theme.fontMono
     countLabel.font = theme.fontCaption
-    pathLabel.font = theme.fontMonoCaption
-    waitingLabel.font = theme.fontCaption
+    countLabel.alignment = mode.isExpanded ? .right : .natural
+    pathLabel.font = theme.fontMono
+    waitingLabel.font = NSFont.systemFont(ofSize: theme.fontSizeCaption, weight: .medium)
     directoryPath = hub.subtitle
     let tileWord = hub.memberCount == 1 ? "tile" : "tiles"
     let countText = "\(hub.memberCount) \(tileWord)"
     if mode == .overview, let subtitle = hub.subtitle, !subtitle.isEmpty {
       countLabel.stringValue = "\(Self.abbreviatedPath(subtitle)) · \(countText)"
+    } else if mode.isCompact {
+      countLabel.stringValue = "\(hub.memberCount)"
     } else {
       countLabel.stringValue = countText
     }
@@ -839,8 +987,8 @@ public final class WorkspaceHubView: NSView {
     let ink = theme.colors.text
     titleLabel.textColor = ink
     shortcutLabel.textColor = theme.colors.tertiaryText
-    countLabel.textColor = theme.colors.tertiaryText
-    pathLabel.textColor = theme.colors.tertiaryText
+    countLabel.textColor = MosaicPalette.color(MosaicPalette.slate500)
+    pathLabel.textColor = theme.colors.grayText
     waitingLabel.textColor = theme.colors.waiting
     preferredWidth = Self.measuredWidth(
       for: hub,
@@ -852,7 +1000,7 @@ public final class WorkspaceHubView: NSView {
     foldButton.title = folded ? "▸" : "▾"
     foldButton.font = NSFont.systemFont(ofSize: theme.fontSizeBody, weight: .semibold)
     foldButton.contentTintColor = ink
-    foldButton.isHidden = mode == .overview
+    foldButton.isHidden = mode == .overview || mode.isCompact
     foldButton.setAccessibilityIdentifier("workspace-hub-fold-\(hub.id.uuidString)")
     foldButton.setAccessibilityLabel(folded ? "Unfold \(titleLabel.stringValue)" : "Fold \(titleLabel.stringValue)")
     foldButton.setAccessibilityHelp("Shows or hides the workspace's tile surfaces")
@@ -860,13 +1008,7 @@ public final class WorkspaceHubView: NSView {
     let showQuickAdd = mode == .expanded && !isClampedProxy
     for button in [shellAddButton, agentAddButton, filesAddButton] {
       button.isHidden = !showQuickAdd
-      button.font = theme.fontCaption
-      button.contentTintColor = theme.colors.text
-      button.wantsLayer = true
-      button.layer?.cornerRadius = theme.cornerRadiusNested
-      button.layer?.backgroundColor = theme.colors.controlSurface.cgColor
-      button.layer?.borderWidth = 1
-      button.layer?.borderColor = theme.colors.subtleBorder.cgColor
+      button.applyChrome(theme: theme)
     }
     shellAddButton.setAccessibilityIdentifier("workspace-hub-quick-shell-\(hub.id.uuidString)")
     agentAddButton.setAccessibilityIdentifier("workspace-hub-quick-agent-\(hub.id.uuidString)")
@@ -1006,26 +1148,53 @@ public final class WorkspaceHubView: NSView {
     super.layout()
     let inset = theme.spacingM
     let control = max(24, theme.controlHeight - theme.spacingXS)
-    let headerHeight = min(bounds.height, theme.controlHeight + theme.spacingS)
-    let identitySide = WorkspacePortLampChrome.coreSide
-    let showIdentity = mode != .overview
+    let facingEdge = ports.first?.edge ?? .right
+    let facingSpan = facingEdge.isHorizontal ? bounds.width : bounds.height
+    let facingGutter = mode.isExpanded ? facingLaneInset(span: facingSpan) + 20 : 0
+    let headerTop: CGFloat =
+      mode.isExpanded && facingEdge == .top ? facingGutter : 0
+    let headerHeight = min(
+      max(0, bounds.height - headerTop),
+      theme.controlHeight + theme.spacingS
+    )
+    let identitySide = Self.identitySide
+    let showsRail = mode.isExpanded
+    let showIdentity = mode != .overview && !showsRail
     identityDotLayer.isHidden = !showIdentity
     if showIdentity {
       identityDotLayer.frame = CGRect(
         x: inset,
-        y: mode.isCompact ? (bounds.height - identitySide) / 2 : (headerHeight * 0.55 - identitySide) / 2,
+        y: mode.isCompact
+          ? (bounds.height - identitySide) / 2
+          : headerTop + (headerHeight * 0.55 - identitySide) / 2,
         width: identitySide,
         height: identitySide
       )
-      identityDotLayer.cornerRadius = identitySide / 2
+      identityDotLayer.cornerRadius = Self.identityRadius
     }
+    railLayer.isHidden = !showsRail
+    if showsRail {
+      railLayer.path = Self.railPath(
+        height: bounds.height,
+        width: Self.railWidth,
+        endInset: Self.railEndInset
+      )
+    } else {
+      railLayer.path = nil
+    }
+    let leadingInset = inset + (showsRail ? Self.railWidth + theme.spacingXS : 0)
     let identityLeading = showIdentity ? identitySide + theme.spacingXS : 0
     foldButton.frame = CGRect(
       x: max(inset, bounds.width - inset - control),
-      y: max(0, (headerHeight - control) / 2),
+      y: headerTop + max(0, (headerHeight - control) / 2),
       width: control,
       height: control
     )
+    let showsWaitingPill = mode.isExpanded && !waitingLabel.isHidden
+    let waitingPillWidth: CGFloat = showsWaitingPill
+      ? theme.spacingS - 1 + Self.waitingPillDot + 5 + textWidth(of: waitingLabel)
+        + theme.spacingS - 1
+      : 0
     let showTrailingWaiting = mode.isCompact && !mode.isFolded && waitingMemberCount > 0
     waitingMarkLayer.isHidden = !showTrailingWaiting
     let waitingMarkSide: CGFloat = 6
@@ -1048,80 +1217,130 @@ public final class WorkspaceHubView: NSView {
       max(0, bounds.width / 2),
       max(theme.spacingL * 2, textWidth(of: countLabel))
     )
+    let lampStripWidth: CGFloat = {
+      guard mode.isCompact, !mode.isFolded, !ports.isEmpty else { return 0 }
+      return WorkspacePortLampChrome.boxSide
+        + CGFloat(max(0, ports.count - 1)) * Self.collapsedLampPitch
+        + theme.spacingS
+    }()
     let trailingReserve = (foldButton.isHidden ? inset : bounds.width - foldButton.frame.minX + theme.spacingS)
       + shortcutWidth
       + (showTrailingWaiting ? waitingMarkSide + theme.spacingXS : 0)
-    let labelWidth = max(0, bounds.width - inset - identityLeading - trailingReserve)
+      + (showsWaitingPill ? waitingPillWidth + theme.spacingS : 0)
+      + lampStripWidth
+    let labelWidth = max(0, bounds.width - leadingInset - identityLeading - trailingReserve)
     if mode.isCompact {
-      let compactCount = min(countWidth, labelWidth * 0.42)
-      titleLabel.frame = CGRect(
-        x: inset + identityLeading, y: 0,
-        width: max(0, labelWidth - compactCount - theme.spacingS),
-        height: bounds.height
-      )
-      countLabel.frame = CGRect(
-        x: titleLabel.frame.maxX + theme.spacingS,
-        y: 0,
-        width: compactCount,
-        height: bounds.height
-      )
-      if !shortcutLabel.isHidden {
-        shortcutLabel.frame = CGRect(
-          x: max(
-            inset,
-            (showTrailingWaiting ? waitingMarkLayer.frame.minX : foldButton.frame.minX)
-              - theme.spacingXS - shortcutWidth
-          ),
-          y: 0,
-          width: shortcutWidth,
+      if mode.isFolded {
+        titleLabel.frame = .zero
+        countLabel.frame = .zero
+        shortcutLabel.frame = .zero
+      } else {
+        let compactCount = min(countWidth, labelWidth * 0.42)
+        titleLabel.frame = CGRect(
+          x: leadingInset + identityLeading, y: 0,
+          width: max(0, labelWidth - compactCount - theme.spacingS),
           height: bounds.height
         )
-      } else {
-        shortcutLabel.frame = .zero
+        countLabel.frame = CGRect(
+          x: titleLabel.frame.maxX + theme.spacingS,
+          y: 0,
+          width: compactCount,
+          height: bounds.height
+        )
+        if !shortcutLabel.isHidden {
+          let trailingAnchor = showTrailingWaiting
+            ? waitingMarkLayer.frame.minX
+            : (foldButton.isHidden ? bounds.width - inset : foldButton.frame.minX)
+          shortcutLabel.frame = CGRect(
+            x: max(
+              inset,
+              trailingAnchor - theme.spacingXS - shortcutWidth
+            ),
+            y: 0,
+            width: shortcutWidth,
+            height: bounds.height
+          )
+        } else {
+          shortcutLabel.frame = .zero
+        }
       }
       waitingLabel.frame = .zero
       pathLabel.frame = .zero
     } else {
       let titleWidth = max(0, labelWidth - shortcutWidth - theme.spacingS)
+      let titleRowHeight = headerHeight * 0.55
       titleLabel.frame = CGRect(
-        x: inset + identityLeading,
-        y: 0,
+        x: leadingInset + identityLeading,
+        y: headerTop,
         width: titleWidth,
-        height: headerHeight * 0.55
+        height: titleRowHeight
       )
       if !shortcutLabel.isHidden {
         shortcutLabel.frame = CGRect(
-          x: titleLabel.frame.maxX + theme.spacingXS,
-          y: 0,
+          x: titleLabel.frame.maxX + theme.spacingS,
+          y: headerTop,
           width: shortcutWidth,
-          height: headerHeight * 0.55
+          height: titleRowHeight
         )
       } else {
         shortcutLabel.frame = .zero
       }
-      countLabel.frame = CGRect(
-        x: max(inset, bounds.width - inset - countWidth),
-        y: max(0, headerHeight - theme.fontSizeCaption - theme.spacingXS),
-        width: countWidth,
-        height: theme.fontSizeCaption + theme.spacingXS
+      if mode == .overview {
+        countLabel.frame = CGRect(
+          x: max(inset, bounds.width - inset - countWidth),
+          y: max(0, headerHeight - theme.fontSizeCaption - theme.spacingXS),
+          width: countWidth,
+          height: theme.fontSizeCaption + theme.spacingXS
+        )
+      } else {
+        countLabel.frame = .zero
+      }
+    }
+
+    waitingPillLayer.isHidden = !showsWaitingPill
+    waitingPillDotLayer.isHidden = !showsWaitingPill
+    if showsWaitingPill {
+      let pillHeight = Self.waitingPillHeight
+      let pillPadding = theme.spacingS - 1
+      let dot = Self.waitingPillDot
+      let pillX = max(
+        leadingInset,
+        (foldButton.isHidden ? bounds.width - inset : foldButton.frame.minX - theme.spacingXS)
+          - waitingPillWidth
       )
+      let pillRect = CGRect(
+        x: pillX,
+        y: headerTop + max(0, (headerHeight * 0.55 - pillHeight) / 2),
+        width: waitingPillWidth,
+        height: pillHeight
+      )
+      waitingPillLayer.path = CGPath(
+        roundedRect: pillRect,
+        cornerWidth: pillHeight / 2,
+        cornerHeight: pillHeight / 2,
+        transform: nil
+      )
+      waitingPillDotLayer.path = WorkspacePortLampChrome.circlePath(
+        at: CGPoint(x: pillRect.minX + pillPadding + dot / 2, y: pillRect.midY),
+        radius: dot / 2
+      )
+      waitingLabel.frame = CGRect(
+        x: pillRect.minX + pillPadding + dot + 5,
+        y: pillRect.minY,
+        width: max(0, waitingPillWidth - pillPadding * 2 - dot - 5),
+        height: pillHeight
+      )
+    } else {
+      waitingPillLayer.path = nil
+      waitingPillDotLayer.path = nil
+      waitingLabel.frame = .zero
     }
 
     let chipChrome = mode.isFolded
     for port in ports {
       guard let controlView = memberControls[port.nodeID], !controlView.isHidden else { continue }
       if chipChrome {
-        let label = port.title.isEmpty ? "Member" : port.title
-        let digit = port.shortcutDigit.map { "⌘\($0)" } ?? ""
-        let text = digit.isEmpty ? label : "\(label)  \(digit)"
-        let width = min(
-          140,
-          max(
-            56,
-            ceil((text as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
-              + WorkspacePortLampChrome.coreSide + theme.spacingM * 2
-          )
-        )
+        let width = foldedChipWidth(for: port)
         let height: CGFloat = 22
         controlView.frame = CGRect(
           x: port.center.x - width / 2,
@@ -1130,125 +1349,148 @@ public final class WorkspaceHubView: NSView {
           height: height
         )
       } else if mode.isExpanded {
-        let digitWidth: CGFloat
-        if let digit = port.shortcutDigit {
-          digitWidth = ceil(
-            ("⌘\(digit)" as NSString).size(withAttributes: [.font: theme.fontMonoCaption]).width
-          ) + theme.spacingS
-        } else {
-          digitWidth = 0
-        }
-        let width = max(24, 16 + digitWidth)
+        let side = WorkspacePortLampChrome.hitSide
         controlView.frame = CGRect(
-          x: port.center.x - 8,
-          y: port.center.y - 12,
-          width: width,
-          height: 24
+          x: port.center.x - side / 2,
+          y: port.center.y - side / 2,
+          width: side,
+          height: side
         )
       } else {
+        let side: CGFloat = 12
         controlView.frame = CGRect(
-          x: port.center.x - 8,
-          y: port.center.y - 8,
-          width: 16,
-          height: 16
+          x: port.center.x - side / 2,
+          y: port.center.y - side / 2,
+          width: side,
+          height: side
         )
       }
     }
     if let vacantPortCenter, !vacantPortControl.isHidden {
+      let size: CGFloat = 24
       vacantPortControl.frame = CGRect(
-        x: vacantPortCenter.x - 12,
-        y: vacantPortCenter.y - 12,
-        width: 24,
-        height: 24
+        x: vacantPortCenter.x - size / 2,
+        y: vacantPortCenter.y - size / 2,
+        width: size,
+        height: size
       )
     }
     if mode.isExpanded {
-      var cursorY = headerHeight + theme.spacingXS
+      let contentLeading: CGFloat
+      let contentTrailing: CGFloat
+      switch facingEdge {
+      case .right:
+        contentLeading = leadingInset
+        contentTrailing = facingGutter
+      case .left:
+        contentLeading = max(leadingInset, facingGutter)
+        contentTrailing = inset
+      case .top, .bottom:
+        contentLeading = leadingInset
+        contentTrailing = inset
+      }
+      let contentBottom = facingEdge == .bottom
+        ? bounds.height - facingGutter
+        : bounds.height - theme.spacingM
+      let contentWidth = max(0, bounds.width - contentLeading - contentTrailing)
+      let metaTop = headerTop + headerHeight + theme.spacingXS
+      let metaHeight = theme.fontSizeCaption + theme.spacingXS
       if !pathLabel.isHidden {
         pathLabel.frame = CGRect(
-          x: inset,
-          y: cursorY,
-          width: max(0, bounds.width - inset * 2),
-          height: theme.fontSizeCaption + theme.spacingXS
+          x: contentLeading,
+          y: metaTop,
+          width: contentWidth,
+          height: metaHeight
         )
-        cursorY = pathLabel.frame.maxY + theme.spacingXS
       } else {
         pathLabel.frame = .zero
       }
-      if !waitingLabel.isHidden {
-        waitingLabel.frame = CGRect(
-          x: inset,
-          y: cursorY,
-          width: max(0, bounds.width - inset * 2),
-          height: theme.fontSizeCaption + theme.spacingXS
-        )
-      } else {
-        waitingLabel.frame = .zero
-      }
       let buttonHeight: CGFloat = 22
-      let buttonTop = bounds.height - theme.spacingM - buttonHeight
-      var buttonX = inset
+      let buttonTop = max(headerTop, contentBottom - buttonHeight)
+      var buttonX = contentLeading - theme.spacingXS
       for button in [shellAddButton, agentAddButton, filesAddButton] where !button.isHidden {
         let width = ceil(button.intrinsicContentSize.width) + theme.spacingM
         button.frame = CGRect(x: buttonX, y: buttonTop, width: width, height: buttonHeight)
-        buttonX = button.frame.maxX + theme.spacingXS
+        buttonX = button.frame.maxX + 2
       }
+      let footerCountWidth = min(countWidth, contentWidth)
+      countLabel.frame = CGRect(
+        x: contentLeading + contentWidth - footerCountWidth,
+        y: buttonTop,
+        width: footerCountWidth,
+        height: buttonHeight
+      )
     } else {
       pathLabel.frame = .zero
-      waitingLabel.frame = .zero
       for button in [shellAddButton, agentAddButton, filesAddButton] {
         button.frame = .zero
       }
     }
-    plateLayer.frame = bounds
-    waitingRingLayer.frame = bounds
+    for shape in [plateLayer, railLayer, armedWashLayer, waitingPillLayer, waitingPillDotLayer] {
+      shape.frame = bounds
+    }
     plateLayer.path = CGPath(
       roundedRect: bounds,
       cornerWidth: theme.cornerRadiusLarge,
       cornerHeight: theme.cornerRadiusLarge,
       transform: nil
     )
-    let spread: CGFloat = waitingMemberCount > 0 && !mode.isCompact ? 2 : 0
-    waitingRingLayer.path = CGPath(
-      roundedRect: bounds.insetBy(dx: spread / 2, dy: spread / 2),
-      cornerWidth: theme.cornerRadiusLarge,
-      cornerHeight: theme.cornerRadiusLarge,
+    armedWashLayer.path = CGPath(
+      roundedRect: bounds.insetBy(dx: 3, dy: 3),
+      cornerWidth: theme.cornerRadiusNested,
+      cornerHeight: theme.cornerRadiusNested,
       transform: nil
     )
+  }
+
+  static func railPath(height: CGFloat, width: CGFloat, endInset: CGFloat) -> CGPath? {
+    let top = min(endInset, height / 2)
+    let bottom = max(top, height - endInset)
+    guard bottom > top else { return nil }
+    let radius: CGFloat = 2
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: 0, y: top))
+    path.addLine(to: CGPoint(x: width - radius, y: top))
+    path.addArc(
+      tangent1End: CGPoint(x: width, y: top),
+      tangent2End: CGPoint(x: width, y: top + radius),
+      radius: radius
+    )
+    path.addLine(to: CGPoint(x: width, y: bottom - radius))
+    path.addArc(
+      tangent1End: CGPoint(x: width, y: bottom),
+      tangent2End: CGPoint(x: width - radius, y: bottom),
+      radius: radius
+    )
+    path.addLine(to: CGPoint(x: 0, y: bottom))
+    path.closeSubpath()
+    return path
   }
 
   public override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     guard mode == .overview else { return }
     for port in ports {
-      let side = WorkspacePortLampChrome.coreSide
-      let rect = CGRect(
-        x: port.center.x - side / 2,
-        y: port.center.y - side / 2,
-        width: side,
-        height: side
+      let ink = WorkspacePortLampChrome.collapsedInk(
+        for: port.lamp,
+        theme: theme,
+        accent: accent
       )
-      let path = NSBezierPath(ovalIn: rect)
-      switch port.lamp {
-      case .waiting:
-        theme.colors.waiting.setFill()
-        path.fill()
-      case .lagging:
-        NSColor(
-          srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 1
-        ).setStroke()
-        path.lineWidth = 1.5
+      let radius = WorkspacePortLampChrome.collapsedRadius
+      let path = NSBezierPath(
+        ovalIn: CGRect(
+          x: port.center.x - radius,
+          y: port.center.y - radius,
+          width: radius * 2,
+          height: radius * 2
+        )
+      )
+      ink.fill.setFill()
+      path.fill()
+      if let stroke = ink.stroke, ink.strokeWidth > 0 {
+        stroke.setStroke()
+        path.lineWidth = ink.strokeWidth
         path.stroke()
-      case .exited:
-        MosaicPalette.color(MosaicPalette.slate500).setStroke()
-        path.lineWidth = 1.5
-        path.stroke()
-      case .running:
-        theme.colors.accent.setFill()
-        path.fill()
-      case .idle:
-        MosaicPalette.color(MosaicPalette.slate500).withAlphaComponent(0.45).setFill()
-        path.fill()
       }
     }
   }
@@ -1272,7 +1514,10 @@ public final class WorkspaceHubView: NSView {
         chipChrome: mode.isFolded,
         waitingChip: port.isWaiting,
         edge: port.edge,
-        facingDigit: mode.isExpanded
+        facingDigit: mode.isExpanded && expandedPortScreenPitch() >= 22,
+        hovered: port.isFocused,
+        armed: port.isArmed,
+        collapsedLamp: mode.isCompact && !mode.isFolded
       )
       let kind = mode.isFolded ? "chip" : "port"
       control.setAccessibilityIdentifier(
@@ -1380,34 +1625,69 @@ public final class WorkspaceHubView: NSView {
   }
 
   private func applyShape() {
-    let accentColor = NSColor(
-      srgbRed: accent.red,
-      green: accent.green,
-      blue: accent.blue,
-      alpha: 1
-    )
-    let elevated = theme.colors.elevatedBackground
-    if mode.isExpanded || mode == .overview {
-      plateLayer.fillColor = connectArmed
-        ? accentColor.withAlphaComponent(0.14).cgColor
-        : elevated.withAlphaComponent(0.96).cgColor
-      plateLayer.strokeColor = accentColor.cgColor
-      plateLayer.lineWidth = 2
-    } else {
-      plateLayer.fillColor = elevated.cgColor
-      plateLayer.strokeColor = accentColor.cgColor
-      plateLayer.lineWidth = 1.25
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      let accentColor = NSColor(
+        srgbRed: accent.red,
+        green: accent.green,
+        blue: accent.blue,
+        alpha: 1
+      )
+      plateLayer.fillColor = theme.colors.panelBackground.cgColor
+      plateLayer.strokeColor = connectArmed
+        ? accentColor.cgColor
+        : theme.colors.sheetHairline.cgColor
+      plateLayer.lineWidth = connectArmed ? 2 : 1
+      theme.paintShadow(
+        mode.isExpanded || mode == .overview ? theme.shadowMedium : theme.shadowSmall,
+        on: plateLayer
+      )
+      armedWashLayer.isHidden = !connectArmed
+      armedWashLayer.fillColor = accentColor
+        .withAlphaComponent(Self.armedWashOpacity)
+        .cgColor
+      railLayer.fillColor = accentColor.cgColor
+      waitingPillLayer.fillColor = theme.colors.waitingMuted.cgColor
+      waitingPillDotLayer.fillColor = theme.colors.waiting.cgColor
+      identityDotLayer.backgroundColor = accentColor.cgColor
+      waitingMarkLayer.backgroundColor = theme.colors.waiting.cgColor
     }
-    let showRing = waitingMemberCount > 0 && !mode.isCompact
-    waitingRingLayer.strokeColor = showRing ? theme.colors.waiting.cgColor : nil
-    waitingRingLayer.lineWidth = showRing ? 2.5 : 0
-    identityDotLayer.backgroundColor = accentColor.cgColor
-    waitingMarkLayer.backgroundColor = theme.colors.waiting.cgColor
   }
 
   private func textWidth(of label: NSTextField) -> CGFloat {
     let font = label.font ?? theme.fontCaption
     return ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
+  }
+
+  private func facingLaneInset(span: CGFloat) -> CGFloat {
+    min(32, max(4, span * 0.12))
+  }
+
+  private func expandedPortScreenPitch() -> CGFloat {
+    let alongCenters = ports.compactMap { port -> CGFloat? in
+      guard let edge = port.edge else { return nil }
+      return edge.isHorizontal ? port.center.x : port.center.y
+    }
+    .sorted()
+    guard alongCenters.count >= 2 else { return 28 }
+    var minimum = CGFloat.greatestFiniteMagnitude
+    for index in 1..<alongCenters.count {
+      minimum = min(minimum, alongCenters[index] - alongCenters[index - 1])
+    }
+    return minimum
+  }
+
+  private func foldedChipWidth(for port: WorkspaceHubPortPresentation) -> CGFloat {
+    let label = port.title.isEmpty ? "Member" : port.title
+    let digit = port.shortcutDigit.map { "⌘\($0)" } ?? ""
+    let text = digit.isEmpty ? label : "\(label)  \(digit)"
+    return min(
+      120,
+      max(
+        48,
+        ceil((text as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
+          + WorkspacePortLampChrome.boxSide + theme.spacingM * 2
+      )
+    )
   }
 }
 
@@ -1973,7 +2253,26 @@ public final class WorkspaceHarnessController {
         } else {
           var width = measured
           if mode.isFolded {
-            width = max(width, CGFloat(layout.ports.count * 24) + theme.spacingL * 2)
+            let chipTotal = layout.ports.reduce(CGFloat(0)) { partial, port in
+              let node = nodeByID[port.nodeID]
+              let title = {
+                let value = node?.title ?? ""
+                return value.isEmpty ? "Member" : value
+              }()
+              let digit = node?.shortcutDigit.map { "⌘\($0)" } ?? ""
+              let text = digit.isEmpty ? title : "\(title)  \(digit)"
+              let chip = min(
+                120,
+                max(
+                  48,
+                  ceil((text as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
+                    + WorkspacePortLampChrome.boxSide + theme.spacingM * 2
+                )
+              )
+              return partial + chip
+            }
+            let gaps = theme.spacingXS * CGFloat(max(0, layout.ports.count - 1))
+            width = max(width, chipTotal + gaps + theme.spacingL * 2)
           }
           let point = transform.viewPoint(for: hub.anchor)
           frame = CGRect(
@@ -2000,6 +2299,7 @@ public final class WorkspaceHarnessController {
         else { continue }
 
         let ports = hubPortPresentations(
+          hub: hub,
           layout: layout,
           mode: mode,
           frame: frame,
@@ -2012,10 +2312,11 @@ public final class WorkspaceHarnessController {
         }
         let vacantCenter: CGPoint?
         if mode == .expanded {
-          let absolute = transform.viewPoint(for: layout.vacantPort.point)
-          vacantCenter = CGPoint(
-            x: min(max(12, absolute.x - frame.minX), max(12, frame.width - 12)),
-            y: min(max(12, absolute.y - frame.minY), max(12, frame.height - 12))
+          vacantCenter = facingPortCenter(
+            worldPoint: layout.vacantPort.point,
+            edge: layout.frontEdge,
+            frame: frame,
+            transform: transform
           )
         } else {
           vacantCenter = nil
@@ -2036,9 +2337,12 @@ public final class WorkspaceHarnessController {
         }
       }
 
+      let projectedHubByID = Dictionary(uniqueKeysWithValues: projectedHubs.map { ($0.hub.id, $0) })
+
       for collapsedWire in worldScene.wires {
         guard let workspace = workspaceByID[collapsedWire.workspaceID],
-          let node = nodeByID[collapsedWire.nodeID]
+          let node = nodeByID[collapsedWire.nodeID],
+          let layout = worldScene.expandedLayouts[workspace.id]
         else { continue }
         let isWaiting = waiting.contains(node.id)
         let tier = NodeRenderTierResolver.tier(
@@ -2049,33 +2353,64 @@ public final class WorkspaceHarnessController {
         )
         tiers[node.id] = tier
         guard !hidden.contains(node.id), isWaiting || tier != .thumbnail else { continue }
-        let useExpanded = presentation.expandedWorkspaceID == workspace.id
-          && !WorkspaceHubProjection.isThumbnail(
-            expandedFrame: worldScene.expandedLayouts[workspace.id]?.frame ?? .zero,
-            viewport: currentViewport
-          )
+        let mode = projectedHubByID[workspace.id]?.mode
+          ?? workspaceHubMode(for: workspace, layout: layout)
+        let useExpanded = mode.isExpanded
         let wire = useExpanded
           ? worldScene.expandedWires[collapsedWire.id] ?? collapsedWire
           : collapsedWire
         guard wire.bounds.intersects(cullWorld) else { continue }
         visibleWires.append(wire)
-        // Passive member-end decorations retain the S3 visible-wire identity.
-        // Interactive 24-point hub controls are still created only by an
-        // expanded hub (or folded chips), above.
         visiblePortIDs.insert(wire.id)
-        let rgba = workspace.accent.rgba
+        let hubFrame = projectedHubByID[workspace.id]?.frame
+          ?? compactHubFrame(
+            for: worldScene.hubs.first(where: { $0.id == workspace.id })
+              ?? Hub(
+                id: workspace.id,
+                name: workspace.name,
+                subtitle: nil,
+                accent: workspace.accent,
+                shortcutDigit: workspace.shortcutDigit,
+                anchor: workspace.anchor ?? .zero,
+                memberIDs: []
+              ),
+            waitingMemberCount: layout.memberIDs.filter { waiting.contains($0) }.count,
+            transform: transform
+          )
+        let projectedCurve = projectedWireCurve(
+          collapsedWire: collapsedWire,
+          expandedWire: worldScene.expandedWires[collapsedWire.id],
+          layout: layout,
+          mode: mode,
+          frame: hubFrame,
+          transform: transform
+        )
+        let lamp = WorkspacePortLamp.resolve(
+          status: attention?.status(for: node.id) ?? .quiet,
+          isDirectoryLagging: presentation.laggingMemberIDs.contains(node.id),
+          kind: node.kind
+        )
+        let opacity: CGFloat
+        switch lamp {
+        case .waiting: opacity = WorkspaceWireInk.waitingOpacity
+        case .exited: opacity = WorkspaceWireInk.exitedOpacity
+        case .idle: opacity = WorkspaceWireInk.idleOpacity
+        case .running, .lagging:
+          opacity = useExpanded
+            ? WorkspaceWireInk.expandedOpacity
+            : WorkspaceWireInk.collapsedOpacity
+        }
         commands.append(
           WorkspaceHarnessWireCommand(
-            curve: transform.curve(for: wire.curve),
-            color: isWaiting
-              ? theme.colors.waiting.cgColor
-              : NSColor(
-                srgbRed: rgba.red,
-                green: rgba.green,
-                blue: rgba.blue,
-                alpha: theme.alphaStroke
-              ).cgColor,
-            lineWidth: isWaiting ? 3 : 1.5,
+            curve: projectedCurve,
+            color: (isWaiting
+              ? theme.colors.waiting
+              : MosaicPalette.color(workspace.accent.rgba))
+              .withAlphaComponent(isWaiting ? WorkspaceWireInk.waitingOpacity : opacity)
+              .cgColor,
+            lineWidth: isWaiting && WorkspaceWireInk.differentiatesWithoutColor
+              ? WorkspaceWireInk.differentiatedWaitingLineWidth
+              : WorkspaceWireInk.lineWidth,
             isWaiting: isWaiting
           )
         )
@@ -2111,12 +2446,109 @@ public final class WorkspaceHarnessController {
       workspaceByID: workspaceByID,
       nodeByID: nodeByID,
       waiting: waiting,
-      hidden: hidden
+      hidden: hidden,
+      projectedHubs: Dictionary(uniqueKeysWithValues: projectedHubs.map { ($0.hub.id, $0) })
     )
     metrics.projectionPassCount += 1
     metrics.visibleHubCount = visibleHubs.count
     metrics.visibleWireCount = visibleWires.count
     metrics.visiblePortCount = visiblePortIDs.count
+  }
+
+  private func workspaceHubMode(
+    for workspace: CanvasWorkspace,
+    layout: ExpandedWorkspaceLayout
+  ) -> WorkspaceHubViewMode {
+    let logicallyExpanded = presentation.expandedWorkspaceID == workspace.id
+    let thumbnail = logicallyExpanded
+      && WorkspaceHubProjection.isThumbnail(
+        expandedFrame: layout.frame,
+        viewport: currentViewport
+      )
+    if logicallyExpanded && !thumbnail {
+      return workspace.isFolded ? .foldedExpanded : .expanded
+    }
+    if thumbnail {
+      return workspace.isFolded ? .foldedThumbnail : .thumbnail
+    }
+    return workspace.isFolded ? .foldedCollapsed : .collapsed
+  }
+
+  private func compactHubFrame(
+    for hub: Hub,
+    waitingMemberCount: Int,
+    transform: CanvasTransform
+  ) -> CGRect {
+    let width = WorkspaceHubView.measuredWidth(
+      for: hub,
+      waitingMemberCount: waitingMemberCount,
+      theme: theme
+    )
+    let point = transform.viewPoint(for: hub.anchor)
+    return CGRect(
+      x: point.x - width / 2,
+      y: point.y - theme.controlHeight / 2,
+      width: width,
+      height: theme.controlHeight
+    )
+  }
+
+  private func projectedWireCurve(
+    collapsedWire: Wire,
+    expandedWire: Wire?,
+    layout: ExpandedWorkspaceLayout,
+    mode: WorkspaceHubViewMode,
+    frame: CGRect,
+    transform: CanvasTransform
+  ) -> CubicBezier {
+    if mode.isExpanded {
+      return transform.curve(for: expandedWire?.curve ?? collapsedWire.curve)
+    }
+
+    let start: CGPoint
+    switch layout.frontEdge {
+    case .right:
+      start = CGPoint(x: frame.maxX, y: frame.midY)
+    case .left:
+      start = CGPoint(x: frame.minX, y: frame.midY)
+    case .top:
+      start = CGPoint(x: frame.midX, y: frame.minY)
+    case .bottom:
+      start = CGPoint(x: frame.midX, y: frame.maxY)
+    }
+    let end = transform.viewPoint(for: collapsedWire.tilePoint)
+    let outward = layout.frontEdge.outwardVector
+    let tileOutward = collapsedWire.edge.outwardVector
+    let controlDistance: CGFloat
+    if layout.frontEdge.isHorizontal {
+      controlDistance = min(96, max(18, abs(end.x - start.x) * 0.35))
+      return CubicBezier(
+        start: CanvasPoint(x: start.x, y: start.y),
+        control1: CanvasPoint(
+          x: start.x + CGFloat(outward.x) * controlDistance,
+          y: start.y
+        ),
+        control2: CanvasPoint(
+          x: end.x + CGFloat(tileOutward.x) * controlDistance,
+          y: end.y
+        ),
+        end: CanvasPoint(x: end.x, y: end.y)
+      )
+    }
+
+    controlDistance = min(96, max(18, abs(end.y - start.y) * 0.35))
+    return CubicBezier(
+      start: CanvasPoint(x: start.x, y: start.y),
+      control1: CanvasPoint(
+        x: start.x,
+        y: start.y + CGFloat(outward.y) * controlDistance
+      ),
+      control2: CanvasPoint(
+        x: end.x,
+        y: end.y + CGFloat(tileOutward.y) * controlDistance
+      ),
+      end: CanvasPoint(x: end.x, y: end.y)
+    )
   }
 
   private func layoutHubViews(_ projected: [ProjectedHub], waiting: Set<CanvasNodeID>) {
@@ -2157,7 +2589,40 @@ public final class WorkspaceHarnessController {
     }
   }
 
+  private func facingPortCenter(
+    worldPoint: CanvasPoint,
+    edge: PortEdge,
+    frame: CGRect,
+    transform: CanvasTransform
+  ) -> CGPoint {
+    let absolute = transform.viewPoint(for: worldPoint)
+    let localX = absolute.x - frame.minX
+    let localY = absolute.y - frame.minY
+    let edgeInset: CGFloat = 0
+    switch edge {
+    case .right, .left:
+      let inset = facingLaneInset(span: frame.height)
+      let y = min(max(inset, localY), max(inset, frame.height - inset))
+      return CGPoint(
+        x: edge == .right ? frame.width - edgeInset : edgeInset,
+        y: y
+      )
+    case .bottom, .top:
+      let inset = facingLaneInset(span: frame.width)
+      let x = min(max(inset, localX), max(inset, frame.width - inset))
+      return CGPoint(
+        x: x,
+        y: edge == .bottom ? frame.height - edgeInset : edgeInset
+      )
+    }
+  }
+
+  private func facingLaneInset(span: CGFloat) -> CGFloat {
+    min(32, max(4, span * 0.12))
+  }
+
   private func hubPortPresentations(
+    hub: Hub,
     layout: ExpandedWorkspaceLayout,
     mode: WorkspaceHubViewMode,
     frame: CGRect,
@@ -2167,32 +2632,77 @@ public final class WorkspaceHarnessController {
   ) -> [WorkspaceHubPortPresentation] {
     let compact = !mode.isExpanded
     let count = layout.ports.count
+    let foldedWidths: [CGFloat] = mode.isFolded
+      ? layout.ports.map { port in
+        let node = nodeByID[port.nodeID]
+        let title = {
+          let value = node?.title ?? ""
+          return value.isEmpty ? "Workspace member" : value
+        }()
+        let digit = node?.shortcutDigit.map { "⌘\($0)" } ?? ""
+        let text = digit.isEmpty ? title : "\(title)  \(digit)"
+        return min(
+          120,
+          max(
+            48,
+            ceil((text as NSString).size(withAttributes: [.font: theme.fontCaption]).width)
+              + WorkspacePortLampChrome.boxSide + theme.spacingM * 2
+          )
+        )
+      }
+      : []
+    let foldedGap = theme.spacingXS
+    let foldedTotal = foldedWidths.reduce(0, +) + foldedGap * CGFloat(max(0, count - 1))
+    var foldedCenters: [CGPoint] = []
+    if mode.isFolded, !foldedWidths.isEmpty {
+      foldedCenters.reserveCapacity(foldedWidths.count)
+      var cursor = (frame.width - foldedTotal) / 2
+      for width in foldedWidths {
+        foldedCenters.append(CGPoint(x: cursor + width / 2, y: frame.height / 2))
+        cursor += width + foldedGap
+      }
+    }
     return layout.ports.enumerated().map { index, port in
       let center: CGPoint
       if compact {
-        let pitch = min(
-          mode.isFolded ? 24 : 10,
-          max(mode.isFolded ? 8 : 6, (frame.width - theme.spacingL * 2) / CGFloat(max(1, count)))
-        )
         if mode.isFolded {
-          center = CGPoint(
-            x: frame.width / 2 + (CGFloat(index) - (CGFloat(count) - 1) / 2) * pitch,
-            y: frame.height / 2
-          )
+          center = foldedCenters[index]
         } else {
-          let span = CGFloat(max(0, count - 1)) * pitch
-          let trailing = theme.spacingM + max(24, theme.controlHeight - theme.spacingXS) + theme.spacingS
-          let startX = max(theme.spacingM, frame.width - trailing - span)
+          let pitch = min(
+            WorkspaceHubView.collapsedLampPitch,
+            max(8, (frame.width - theme.spacingL * 2) / CGFloat(max(1, count + 1)))
+          )
+          let lampSpan = CGFloat(max(0, count - 1)) * pitch
+          let shortcutWidth: CGFloat = hub.shortcutDigit.map { digit in
+            ceil(
+              ("⌘⇧\(digit)" as NSString)
+                .size(withAttributes: [.font: theme.fontCaption])
+                .width
+            ) + theme.spacingS
+          } ?? 0
+          let hasWaitingMark = !mode.isFolded
+            && layout.memberIDs.contains(where: waiting.contains)
+          let waitingMarkReserve: CGFloat = hasWaitingMark
+            ? 6 + theme.spacingXS
+            : 0
+          let rightBoundary = frame.width - theme.spacingM
+            - waitingMarkReserve
+            - (shortcutWidth > 0 ? shortcutWidth + theme.spacingXS : 0)
+          let startX = max(
+            theme.spacingM + theme.spacingL + WorkspacePortLampChrome.boxSide / 2,
+            rightBoundary - lampSpan - WorkspacePortLampChrome.boxSide / 2
+          )
           center = CGPoint(
             x: startX + CGFloat(index) * pitch,
             y: frame.height / 2
           )
         }
       } else {
-        let absolute = transform.viewPoint(for: port.point)
-        center = CGPoint(
-          x: min(max(12, absolute.x - frame.minX), max(12, frame.width - 12)),
-          y: min(max(12, absolute.y - frame.minY), max(12, frame.height - 12))
+        center = facingPortCenter(
+          worldPoint: port.point,
+          edge: port.edge,
+          frame: frame,
+          transform: transform
         )
       }
       let node = nodeByID[port.nodeID]
@@ -2215,9 +2725,16 @@ public final class WorkspaceHarnessController {
         lamp: lamp,
         isWaiting: waiting.contains(port.nodeID),
         isRevealed: presentation.revealedMemberIDs.contains(port.nodeID),
-        isDirectoryLagging: lagging
+        isDirectoryLagging: lagging,
+        isFocused: navigationCursor == port.nodeID,
+        isArmed: isWireCandidate(port.nodeID)
       )
     }
+  }
+
+  private func isWireCandidate(_ nodeID: CanvasNodeID) -> Bool {
+    guard case let .tile(candidateID, _, _) = wireSession?.candidate else { return false }
+    return candidateID == nodeID
   }
 
   private func overviewPortPresentations(
@@ -2262,7 +2779,8 @@ public final class WorkspaceHarnessController {
     workspaceByID: [UUID: CanvasWorkspace],
     nodeByID: [CanvasNodeID: CanvasNode],
     waiting: Set<CanvasNodeID>,
-    hidden: Set<CanvasNodeID>
+    hidden: Set<CanvasNodeID>,
+    projectedHubs: [UUID: ProjectedHub]
   ) {
     guard !currentOverviewing else {
       signpostViews.values.forEach { $0.isHidden = true }
@@ -2281,14 +2799,34 @@ public final class WorkspaceHarnessController {
         && !hidden.contains(node.id)
       guard isWaiting || isOrdinary else { continue }
 
-      let expanded = presentation.expandedWorkspaceID == workspace.id
-        && !WorkspaceHubProjection.isThumbnail(
-          expandedFrame: worldScene.expandedLayouts[workspace.id]?.frame ?? .zero,
-          viewport: currentViewport
+      guard let layout = worldScene.expandedLayouts[workspace.id] else { continue }
+      let mode = projectedHubs[workspace.id]?.mode
+        ?? workspaceHubMode(for: workspace, layout: layout)
+      let hubFrame = projectedHubs[workspace.id]?.frame
+        ?? compactHubFrame(
+          for: worldScene.hubs.first(where: { $0.id == workspace.id })
+            ?? Hub(
+              id: workspace.id,
+              name: workspace.name,
+              subtitle: nil,
+              accent: workspace.accent,
+              shortcutDigit: workspace.shortcutDigit,
+              anchor: workspace.anchor ?? .zero,
+              memberIDs: []
+            ),
+          waitingMemberCount: layout.memberIDs.filter { waiting.contains($0) }.count,
+          transform: transform
         )
-      let wire = expanded ? worldScene.expandedWires[collapsed.id] ?? collapsed : collapsed
+      let projectedCurve = projectedWireCurve(
+        collapsedWire: collapsed,
+        expandedWire: worldScene.expandedWires[collapsed.id],
+        layout: layout,
+        mode: mode,
+        frame: hubFrame,
+        transform: transform
+      )
       guard let exit = WorkspaceHubProjection.viewportExit(
-        for: transform.curve(for: wire.curve),
+        for: projectedCurve,
         viewportRect: screenBounds
       ) else { continue }
       var center = exit.point
@@ -2304,7 +2842,7 @@ public final class WorkspaceHarnessController {
       let labelWidth = ceil(
         (label as NSString).size(withAttributes: [.font: theme.fontCaption]).width
       )
-      let width = min(160, max(56, labelWidth + WorkspacePortLampChrome.coreSide + theme.spacingM * 2))
+      let width = min(160, max(56, labelWidth + WorkspacePortLampChrome.boxSide + theme.spacingM * 2))
       let height: CGFloat = 24
       var originX = center.x - width / 2
       originX = min(max(8, originX), CGFloat(screenBounds.maxX) - width - 8)
@@ -2425,20 +2963,31 @@ public final class WorkspaceHarnessController {
     guard isEnabled else { return }
     guard let host = installedIn else { return }
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
-    let useExpanded = presentation.expandedWorkspaceID != nil
-    let wire: Wire?
-    if useExpanded,
-      let expandedID = presentation.expandedWorkspaceID,
-      let match = worldScene.expandedWires.first(where: {
-        $0.key.nodeID == nodeID && $0.key.workspaceID == expandedID
-      })?.value
-    {
-      wire = match
-    } else {
-      wire = worldScene.wires.first(where: { $0.nodeID == nodeID })
-    }
-    guard let wire else { return }
-    let curve = transform.curve(for: wire.curve)
+    guard let collapsedWire = worldScene.wires.first(where: { $0.nodeID == nodeID }),
+      let workspace = workspaceValues.first(where: { $0.id == collapsedWire.workspaceID }),
+      let layout = worldScene.expandedLayouts[workspace.id]
+    else { return }
+    let mode = workspaceHubMode(for: workspace, layout: layout)
+    let hub = worldScene.hubs.first(where: { $0.id == workspace.id })
+      ?? Hub(
+        id: workspace.id,
+        name: workspace.name,
+        subtitle: nil,
+        accent: workspace.accent,
+        shortcutDigit: workspace.shortcutDigit,
+        anchor: workspace.anchor ?? .zero,
+        memberIDs: []
+      )
+    let hubFrame = hubViews[workspace.id]?.frame
+      ?? compactHubFrame(for: hub, waitingMemberCount: 1, transform: transform)
+    let curve = projectedWireCurve(
+      collapsedWire: collapsedWire,
+      expandedWire: worldScene.expandedWires[collapsedWire.id],
+      layout: layout,
+      mode: mode,
+      frame: hubFrame,
+      transform: transform
+    )
     pulseLayer?.removeFromSuperlayer()
     pulseLayer = nil
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -3284,7 +3833,8 @@ public final class WorkspaceHubOverlayView: NSView {
   public override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden else { return nil }
     for subview in subviews.reversed() where !subview.isHidden && subview.alphaValue > 0 {
-      guard subview.frame.contains(point) else { continue }
+      let reach = (subview as? WorkspaceHubView)?.portHitOverhang ?? 0
+      guard subview.frame.insetBy(dx: -reach, dy: -reach).contains(point) else { continue }
       if let hit = subview.hitTest(point) { return hit }
     }
     return nil

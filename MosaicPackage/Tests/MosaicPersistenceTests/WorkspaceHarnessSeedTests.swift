@@ -30,6 +30,19 @@ struct WorkspaceHarnessSeedTests {
         return snapshot.workspaces.contains { $0.id == workspaceID }
       }
     })
+    #expect(first.allSatisfy { snapshot in
+      let scene = WorkspaceHarnessGeometry.resolve(
+        workspaces: snapshot.workspaces,
+        nodes: snapshot.nodes
+      )
+      return scene.hubs.allSatisfy { hub in
+        guard let layout = scene.expandedLayouts[hub.id] else { return false }
+        let members = snapshot.nodes.filter { $0.workspaceID == hub.id }
+        return layout.frontEdge == .right
+          && members.allSatisfy { $0.frame.minX > layout.frame.maxX }
+          && members.allSatisfy { !$0.frame.intersects(layout.frame) }
+      }
+    })
 
     let second = try await RoomStore.seedWorkspaceHarnessRooms()
     #expect(second == first)

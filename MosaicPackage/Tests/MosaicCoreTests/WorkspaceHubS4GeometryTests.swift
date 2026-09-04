@@ -62,7 +62,7 @@ struct WorkspaceHubS4GeometryTests {
     )
 
     let layout = try #require(scene.expandedLayouts[workspaceID])
-    #expect(layout.frame == CanvasRect(x: -120, y: -56, width: 240, height: 112))
+    #expect(layout.frame == CanvasRect(x: -120, y: -75, width: 240, height: 150))
     #expect(scene.workspaceBounds[workspaceID] == layout.frame.union(explicit.frame))
     #expect(scene.hubs.first?.memberIDs == [explicit.id])
   }
@@ -78,11 +78,12 @@ struct WorkspaceHubS4GeometryTests {
       workspaces: [workspace(anchor: anchor, isFolded: true)],
       nodes: []
     )
-    let expected = CanvasRect(x: -45, y: -81, width: 240, height: 112)
+    let expected = CanvasRect(x: -45, y: -100, width: 240, height: 150)
     #expect(unfolded.workspaceBounds[workspaceID] == expected)
     #expect(folded.workspaceBounds[workspaceID] == expected)
     #expect(Hub.defaultSize == CanvasSize(width: 168, height: 28))
-    #expect(ExpandedWorkspaceLayout.portPitch == 28)
+    #expect(ExpandedWorkspaceLayout.portPitch == 20)
+    #expect(ExpandedWorkspaceLayout.minimumSize == CanvasSize(width: 240, height: 150))
   }
 
   @Test
@@ -98,73 +99,173 @@ struct WorkspaceHubS4GeometryTests {
   }
 
   @Test
-  func frontEdgeTieRulesAndCanonicalTraversalAreStable() throws {
+  func combUsesActualSidePortsAndStableFrontOrder() throws {
     let rightLow = node(10, frame: CanvasRect(x: 200, y: -100, width: 40, height: 40))
     let rightHigh = node(11, frame: CanvasRect(x: 200, y: 80, width: 40, height: 40))
+    let wouldBeTop = node(15, frame: CanvasRect(x: 200, y: -400, width: 40, height: 40))
     let bottom = node(12, frame: CanvasRect(x: -20, y: 220, width: 40, height: 40))
     let left = node(13, frame: CanvasRect(x: -240, y: -20, width: 40, height: 40))
     let top = node(14, frame: CanvasRect(x: -20, y: -260, width: 40, height: 40))
-    let nodes = [top, left, rightHigh, bottom, rightLow]
+    let column = [wouldBeTop, rightLow, rightHigh]
+    let surround = [top, left, rightHigh, bottom, rightLow]
 
-    let normal = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: nodes)
-    let normalLayout = try #require(normal.expandedLayouts[workspaceID])
-    #expect(normalLayout.frontEdge == .right)
-    #expect(normalLayout.ports.map(\.edge) == [.right, .right, .bottom, .left, .top])
-    #expect(normalLayout.ports.prefix(2).map(\.nodeID) == [rightLow.id, rightHigh.id])
-    #expect(normalLayout.ports.map(\.orderIndex) == Array(0..<5))
+    let columnScene = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: column)
+    let columnLayout = try #require(columnScene.expandedLayouts[workspaceID])
+    #expect(columnLayout.frontEdge == .right)
+    #expect(Set(columnLayout.ports.map(\.edge)) == [.right, .top])
+    #expect(columnLayout.vacantPort.edge == .right)
+    #expect(columnLayout.ports.filter { $0.edge == .right }.allSatisfy {
+      $0.point.x == columnLayout.frame.maxX
+    })
+    #expect(columnLayout.ports.first { $0.edge == .top }?.point.y == columnLayout.frame.minY)
+    #expect(columnLayout.vacantPort.point.x == columnLayout.frame.maxX)
+    #expect(columnLayout.ports.map(\.nodeID) == [rightLow.id, rightHigh.id, wouldBeTop.id])
+    let frontPorts = columnLayout.ports.filter { $0.edge == columnLayout.frontEdge }
+    #expect(frontPorts.map(\.nodeID) == [rightLow.id, rightHigh.id])
+    #expect(columnLayout.vacantPort.point.y > frontPorts.map(\.point.y).max()!)
 
-    let tiedNodes = [rightLow, bottom, left, top]
-    let retained = WorkspaceHarnessGeometry.resolve(
-      workspaces: [workspace()],
-      nodes: tiedNodes,
-      previousFrontEdges: [workspaceID: .top]
+    let surroundScene = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: surround)
+    let surroundLayout = try #require(surroundScene.expandedLayouts[workspaceID])
+    #expect(surroundLayout.frontEdge == .right)
+    #expect(Set(surroundLayout.ports.map(\.edge)) == [.right, .bottom, .left, .top])
+    #expect(surroundLayout.vacantPort.edge == .right)
+    #expect(surroundLayout.ports.map(\.orderIndex) == Array(0..<5))
+    #expect(surroundLayout.ports.map(\.nodeID) == [rightLow.id, rightHigh.id, bottom.id, left.id, top.id])
+    #expect(surroundLayout.vacantPort.point.y > surroundLayout.ports.filter {
+      $0.edge == .right
+    }.map(\.point.y).max()!)
+
+    let below = [
+      node(21, frame: CanvasRect(x: -40, y: 220, width: 40, height: 40)),
+      node(22, frame: CanvasRect(x: 40, y: 260, width: 40, height: 40)),
+    ]
+    let belowLayout = try #require(
+      WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: below)
+        .expandedLayouts[workspaceID]
     )
-    let retainedLayout = try #require(retained.expandedLayouts[workspaceID])
-    #expect(retainedLayout.frontEdge == .top)
-    #expect(retainedLayout.ports.map(\.edge) == [.top, .right, .bottom, .left])
+    #expect(belowLayout.frontEdge == .bottom)
+    #expect(Set(belowLayout.ports.map(\.edge)) == [.bottom])
+    #expect(belowLayout.vacantPort.edge == .bottom)
 
     let shuffled = WorkspaceHarnessGeometry.resolve(
       workspaces: [workspace()],
-      nodes: nodes.reversed()
+      nodes: column.reversed()
     )
-    #expect(shuffled.expandedLayouts[workspaceID]?.ports == normalLayout.ports)
+    #expect(shuffled.expandedLayouts[workspaceID]?.ports == columnLayout.ports)
   }
 
   @Test
-  func exactDominantAxisTieChoosesHorizontalAndTileEdgeKeepsHysteresis() throws {
-    let tied = node(20, frame: CanvasRect(x: 100, y: 100, width: 40, height: 40))
-    let connection = ConnectionID(workspaceID: workspaceID, nodeID: tied.id)
-    let first = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [tied])
-    #expect(first.expandedLayouts[workspaceID]?.ports.first?.edge == .right)
-    let firstTileEdge = try #require(first.portEdges[connection])
+  func frontEdgeTieRetainsPreviousAndExpandedCurveIsAxisAligned() throws {
+    let right = node(30, frame: CanvasRect(x: 200, y: -20, width: 40, height: 40))
+    let bottom = node(31, frame: CanvasRect(x: -20, y: 200, width: 40, height: 40))
+    let tied = [right, bottom]
     let retained = WorkspaceHarnessGeometry.resolve(
       workspaces: [workspace()],
-      nodes: [tied],
+      nodes: tied,
+      previousFrontEdges: [workspaceID: .bottom]
+    )
+    let retainedLayout = try #require(retained.expandedLayouts[workspaceID])
+    #expect(retainedLayout.frontEdge == .bottom)
+    #expect(Set(retainedLayout.ports.map(\.edge)) == [.bottom, .right])
+
+    let rightOnly = node(20, frame: CanvasRect(x: 100, y: 100, width: 40, height: 40))
+    let connection = ConnectionID(workspaceID: workspaceID, nodeID: rightOnly.id)
+    let first = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [rightOnly])
+    let layout = try #require(first.expandedLayouts[workspaceID])
+    #expect(layout.ports.first?.edge == .right)
+    let wire = try #require(first.expandedWires[connection])
+    #expect(wire.curve.control1.y == wire.curve.start.y)
+    #expect(wire.curve.control2.y == wire.curve.end.y)
+    let firstTileEdge = try #require(first.portEdges[connection])
+    #expect(
+      wire.tilePoint
+        == WorkspaceHarnessGeometry.tileConnectionPoint(edge: firstTileEdge, frame: rightOnly.frame)
+    )
+    let hysteresis = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace()],
+      nodes: [rightOnly],
       previousPortEdges: [connection: firstTileEdge]
     )
-    #expect(retained.portEdges[connection] == firstTileEdge)
-    #expect(retained.wires[0].curve.start != retained.expandedWires[connection]?.curve.start)
+    #expect(hysteresis.portEdges[connection] == firstTileEdge)
+    #expect(hysteresis.wires[0].curve.start != hysteresis.expandedWires[connection]?.curve.start)
+  }
+
+  @Test
+  func frontEdgeHysteresisCrossesMemberMidlineOnlyAfterQuarterTile() throws {
+    let member = node(35, frame: CanvasRect(x: 100, y: -20, width: 40, height: 40))
+    let first = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace(anchor: .zero)],
+      nodes: [member]
+    )
+    let firstLayout = try #require(first.expandedLayouts[workspaceID])
+    #expect(firstLayout.frontEdge == .right)
+
+    let insideHysteresis = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace(anchor: CanvasPoint(x: 125, y: 0))],
+      nodes: [member],
+      previousFrontEdges: [workspaceID: .right]
+    )
+    #expect(insideHysteresis.expandedLayouts[workspaceID]?.frontEdge == .right)
+
+    let crossed = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace(anchor: CanvasPoint(x: 131, y: 0))],
+      nodes: [member],
+      previousFrontEdges: [workspaceID: .right]
+    )
+    #expect(crossed.expandedLayouts[workspaceID]?.frontEdge == .left)
+
+    let returningInside = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace(anchor: CanvasPoint(x: 125, y: 0))],
+      nodes: [member],
+      previousFrontEdges: [workspaceID: .left]
+    )
+    #expect(returningInside.expandedLayouts[workspaceID]?.frontEdge == .left)
+  }
+
+  @Test
+  func expandedFrameGrowsForActualSideSlotsWithoutMovingMembers() throws {
+    let rightMembers = (0..<5).map { index in
+      node(
+        60 + index,
+        frame: CanvasRect(x: 300, y: Double(index) * 140 - 260, width: 120, height: 120)
+      )
+    }
+    let topMember = node(70, frame: CanvasRect(x: -40, y: -300, width: 80, height: 80))
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: [workspace()],
+      nodes: rightMembers + [topMember]
+    )
+    let layout = try #require(scene.expandedLayouts[workspaceID])
+    #expect(layout.frontEdge == .right)
+    #expect(layout.frame.width == ExpandedWorkspaceLayout.minimumSize.width)
+    #expect(layout.frame.height == 180)
+    #expect(Set(layout.ports.map(\.edge)) == [.right, .top])
+    #expect(rightMembers.allSatisfy { !$0.frame.intersects(layout.frame) })
+    #expect(!topMember.frame.intersects(layout.frame))
+    #expect(layout.vacantPort.edge == .right)
+    #expect(layout.ports.filter { $0.edge == .right }.map(\.nodeID)
+      == rightMembers.map(\.id))
   }
 
   @Test
   func expandedPresentationUsesExistingThumbnailResolverThresholds() {
-    let frame = CanvasRect(x: -120, y: -56, width: 240, height: 112)
+    let frame = CanvasRect(x: -120, y: -75, width: 240, height: 150)
     #expect(
       WorkspaceHubProjection.isThumbnail(
         expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.34)
+        viewport: CanvasViewport(center: .zero, zoom: 0.25)
       )
     )
     #expect(
       WorkspaceHubProjection.isThumbnail(
         expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.42)
+        viewport: CanvasViewport(center: .zero, zoom: 0.28)
       )
     )
     #expect(
       !WorkspaceHubProjection.isThumbnail(
         expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.5)
+        viewport: CanvasViewport(center: .zero, zoom: 0.35)
       )
     )
   }

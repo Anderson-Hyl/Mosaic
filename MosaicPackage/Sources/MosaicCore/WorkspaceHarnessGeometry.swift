@@ -308,17 +308,11 @@ public struct Wire: Equatable, Hashable, Sendable {
   public var to: CanvasPoint { tilePoint }
 }
 
-/// One expanded-hub port in canonical traversal order. The order of the
-/// enclosing array is the single exported order consumed by wires, controls,
-/// Tab traversal, folded chips, attention lights, and Overview card lights.
 public struct WorkspacePort: Equatable, Hashable, Sendable {
   public var connectionID: ConnectionID
   public var nodeID: CanvasNodeID
-  /// The hub-side edge this port occupies.
   public var edge: PortEdge
-  /// The expanded hub frame point this port sits at.
   public var point: CanvasPoint
-  /// The member-side edge, kept for hysteresis and wire curvature.
   public var tileEdge: PortEdge
   public var orderIndex: Int
 
@@ -352,17 +346,15 @@ public struct VacantWorkspacePort: Equatable, Hashable, Sendable {
 
 /// The stable expanded layout of one workspace hub. World units only.
 public struct ExpandedWorkspaceLayout: Equatable, Hashable, Sendable {
-  public static let minimumSize = CanvasSize(width: 240, height: 112)
-  public static let portPitch: Double = 28
-  public static let frontColumnGutter: Double = 16
+  public static let minimumSize = CanvasSize(width: 240, height: 150)
+  public static let portPitch: Double = 20
+  public static let portLaneInset: Double = 30
+  public static let frontColumnGutter: Double = 32
+  public static let tileTitlePortInset: Double = 16
 
   public var workspaceID: UUID
-  /// Expanded hub frame, centered on the durable anchor and grown so every
-  /// explicit member has a distinct port on its assigned edge.
   public var frame: CanvasRect
-  /// The occupied edge with the most members (tie rules applied at resolve).
   public var frontEdge: PortEdge
-  /// Canonical port order: front, clockwise, opposite, counter-clockwise.
   public var ports: [WorkspacePort]
   public var vacantPort: VacantWorkspacePort
 
@@ -551,7 +543,7 @@ public enum WorkspaceHarnessGeometry {
         nodeFrames[node.id] = node.frame
         let connection = ConnectionID(workspaceID: workspace.id, nodeID: node.id)
         guard let port = layout.portByConnectionID[connection] else { continue }
-        let tilePoint = port.tileEdge.midpoint(in: node.frame)
+        let tilePoint = tileConnectionPoint(edge: port.tileEdge, frame: node.frame)
         let collapsedCurve = makeCurve(from: anchor, to: tilePoint, edge: port.tileEdge)
         wires.append(
           Wire(
@@ -593,12 +585,6 @@ public enum WorkspaceHarnessGeometry {
     )
   }
 
-  /// Computes the expanded hub layout for one workspace: per-member hub edge
-  /// from the dominant center-to-center axis (an exact axis tie chooses the
-  /// horizontal side), front edge by member count with prior-front retention
-  /// on ties, an anchor-centered frame grown to the 28-unit port pitch, and
-  /// the canonical traversal order (front, clockwise, opposite,
-  /// counter-clockwise). All remaining ties break on the node UUID string.
   public static func makeExpandedLayout(
     workspaceID: UUID,
     anchor: CanvasPoint,
@@ -606,80 +592,69 @@ public enum WorkspaceHarnessGeometry {
     previousPortEdges: [ConnectionID: PortEdge],
     previousFrontEdge: PortEdge?
   ) -> ExpandedWorkspaceLayout {
-    let hubEdges: [ConnectionID: PortEdge] = Dictionary(
-      uniqueKeysWithValues: members.map { node in
-        let connection = ConnectionID(workspaceID: workspaceID, nodeID: node.id)
-        return (connection, dominantHubEdge(for: node.frame, anchor: anchor))
-      }
-    )
-    let tileEdges: [ConnectionID: PortEdge] = Dictionary(
-      uniqueKeysWithValues: members.map { node in
-        let connection = ConnectionID(workspaceID: workspaceID, nodeID: node.id)
-        return (
-          connection,
-          chooseEdge(
-            for: node.frame,
-            anchor: anchor,
-            previous: previousPortEdges[connection]
-          )
-        )
-      }
-    )
     var counts: [PortEdge: Int] = [:]
-    for edge in hubEdges.values { counts[edge, default: 0] += 1 }
-
-    let front = frontEdge(counts: counts, previous: previousFrontEdge)
-    var frameCounts = counts
-    frameCounts[front, default: 0] += 1
-    let frame = expandedFrame(anchor: anchor, counts: frameCounts)
+    var hubEdges: [CanvasNodeID: PortEdge] = [:]
+    for member in members {
+      let edge = dominantHubEdge(for: member.frame, anchor: anchor)
+      hubEdges[member.id] = edge
+      counts[edge, default: 0] += 1
+    }
+    let front = frontEdge(
+      counts: counts,
+      members: members,
+      anchor: anchor,
+      previous: previousFrontEdge
+    )
+    let frame = expandedFrame(anchor: anchor, frontEdge: front, counts: counts)
     let traversal = traversalOrder(from: front)
 
     var ports: [WorkspacePort] = []
     ports.reserveCapacity(members.count)
-    var cursors: [PortEdge: Int] = [:]
     var vacantPort = VacantWorkspacePort(
       edge: front,
       point: portPoint(on: front, frame: frame, index: 0, count: 1)
     )
+
     for edge in traversal {
       let edgeMembers = members
-        .filter { hubEdges[ConnectionID(workspaceID: workspaceID, nodeID: $0.id)] == edge }
+        .filter { hubEdges[$0.id] == edge }
         .sorted { lhs, rhs in
-          let lhsEdgeCoordinate: Double = edge.isHorizontal ? lhs.frame.midX : lhs.frame.midY
-          let rhsEdgeCoordinate: Double = edge.isHorizontal ? rhs.frame.midX : rhs.frame.midY
-          if lhsEdgeCoordinate != rhsEdgeCoordinate { return lhsEdgeCoordinate < rhsEdgeCoordinate }
+          let lhsProjection = edge.isHorizontal ? lhs.frame.midX : lhs.frame.midY
+          let rhsProjection = edge.isHorizontal ? rhs.frame.midX : rhs.frame.midY
+          if lhsProjection != rhsProjection { return lhsProjection < rhsProjection }
           return lhs.id.rawValue.uuidString < rhs.id.rawValue.uuidString
         }
-      let includesVacant = edge == front
-      let count = edgeMembers.count + (includesVacant ? 1 : 0)
-      guard count > 0 else { continue }
-      for member in edgeMembers {
-        let index = cursors[edge, default: 0]
-        cursors[edge] = index + 1
+      let slotCount = edgeMembers.count + (edge == front ? 1 : 0)
+      guard slotCount > 0 else { continue }
+
+      for (index, member) in edgeMembers.enumerated() {
         let connection = ConnectionID(workspaceID: workspaceID, nodeID: member.id)
-        guard let tileEdge = tileEdges[connection] else { continue }
-        let point = portPoint(
-          on: edge,
-          frame: frame,
-          index: index,
-          count: count
+        let tileEdge = chooseEdge(
+          for: member.frame,
+          anchor: anchor,
+          previous: previousPortEdges[connection]
         )
         ports.append(
           WorkspacePort(
             connectionID: connection,
             nodeID: member.id,
             edge: edge,
-            point: point,
+            point: portPoint(on: edge, frame: frame, index: index, count: slotCount),
             tileEdge: tileEdge,
             orderIndex: ports.count
           )
         )
       }
-      if includesVacant {
-        let vacantIndex = edgeMembers.count
+
+      if edge == front {
         vacantPort = VacantWorkspacePort(
-          edge: front,
-          point: portPoint(on: front, frame: frame, index: vacantIndex, count: count)
+          edge: edge,
+          point: portPoint(
+            on: edge,
+            frame: frame,
+            index: edgeMembers.count,
+            count: slotCount
+          )
         )
       }
     }
@@ -691,6 +666,17 @@ public enum WorkspaceHarnessGeometry {
       ports: ports,
       vacantPort: vacantPort
     )
+  }
+
+  public static func tileConnectionPoint(edge: PortEdge, frame: CanvasRect) -> CanvasPoint {
+    switch edge {
+    case .left:
+      return CanvasPoint(x: frame.minX, y: frame.minY + ExpandedWorkspaceLayout.tileTitlePortInset)
+    case .right:
+      return CanvasPoint(x: frame.maxX, y: frame.minY + ExpandedWorkspaceLayout.tileTitlePortInset)
+    case .top, .bottom:
+      return edge.midpoint(in: frame)
+    }
   }
 
   public static func tilePortEdge(
@@ -791,8 +777,6 @@ public enum WorkspaceHarnessGeometry {
     return last + gap
   }
 
-  /// Member's hub-side edge from the dominant center-to-center axis. An exact
-  /// axis tie chooses the horizontal side.
   static func dominantHubEdge(for frame: CanvasRect, anchor: CanvasPoint) -> PortEdge {
     let dx = frame.midX - anchor.x
     let dy = frame.midY - anchor.y
@@ -802,8 +786,6 @@ public enum WorkspaceHarnessGeometry {
     return dy >= 0 ? .bottom : .top
   }
 
-  /// The occupied edge with the most members. A tie retains the previous
-  /// front; otherwise fixed priority right, bottom, left, top applies.
   static func frontEdge(
     counts: [PortEdge: Int],
     previous: PortEdge?
@@ -818,6 +800,71 @@ public enum WorkspaceHarnessGeometry {
     return winners.min { frontPriority($0) < frontPriority($1) } ?? .right
   }
 
+  static func frontEdge(
+    counts: [PortEdge: Int],
+    members: [CanvasNode],
+    anchor: CanvasPoint,
+    previous: PortEdge?
+  ) -> PortEdge {
+    if let previous,
+      let maximum = counts.values.max(),
+      maximum > 0,
+      counts[previous, default: 0] == maximum
+    {
+      return previous
+    }
+    let candidate = frontEdge(counts: counts, previous: nil)
+    guard let previous, candidate != previous, !members.isEmpty else {
+      return candidate
+    }
+
+    let memberBounds = members
+      .dropFirst()
+      .reduce(members[0].frame) { $0.union($1.frame) }
+    let representativeWidth = representativeSize(
+      members.map { $0.frame.width },
+      fallback: memberBounds.width
+    )
+    let representativeHeight = representativeSize(
+      members.map { $0.frame.height },
+      fallback: memberBounds.height
+    )
+    let horizontalHysteresis = max(1, representativeWidth * 0.25)
+    let verticalHysteresis = max(1, representativeHeight * 0.25)
+
+    let crossedMidline: Bool
+    switch previous {
+    case .right:
+      crossedMidline = anchor.x > memberBounds.midX + horizontalHysteresis
+    case .left:
+      crossedMidline = anchor.x < memberBounds.midX - horizontalHysteresis
+    case .bottom:
+      crossedMidline = anchor.y < memberBounds.midY - verticalHysteresis
+    case .top:
+      crossedMidline = anchor.y > memberBounds.midY + verticalHysteresis
+    }
+    return crossedMidline ? candidate : previous
+  }
+
+  private static func representativeSize(_ values: [Double], fallback: Double) -> Double {
+    let sorted = values.filter { $0.isFinite && $0 > 0 }.sorted()
+    guard !sorted.isEmpty else { return max(1, fallback) }
+    return sorted[sorted.count / 2]
+  }
+
+  private static func traversalOrder(from front: PortEdge) -> [PortEdge] {
+    switch front {
+    case .right:
+      return [.right, .bottom, .left, .top]
+    case .bottom:
+      return [.bottom, .left, .top, .right]
+    case .left:
+      return [.left, .top, .right, .bottom]
+    case .top:
+      return [.top, .right, .bottom, .left]
+    }
+  }
+
   private static func frontPriority(_ edge: PortEdge) -> Int {
     switch edge {
     case .right: 0
@@ -827,31 +874,35 @@ public enum WorkspaceHarnessGeometry {
     }
   }
 
-  /// Front, clockwise adjacent, opposite, counter-clockwise adjacent.
-  static func traversalOrder(from front: PortEdge) -> [PortEdge] {
-    switch front {
-    case .right: [.right, .bottom, .left, .top]
-    case .bottom: [.bottom, .left, .top, .right]
-    case .left: [.left, .top, .right, .bottom]
-    case .top: [.top, .right, .bottom, .left]
-    }
-  }
-
-  /// Anchor-centered expanded frame, grown so every occupied edge can carry
-  /// its members at the 28-world-unit port pitch.
   static func expandedFrame(
     anchor: CanvasPoint,
+    frontEdge: PortEdge,
     counts: [PortEdge: Int]
   ) -> CanvasRect {
-    let horizontal = max(counts[.top, default: 0], counts[.bottom, default: 0])
-    let vertical = max(counts[.left, default: 0], counts[.right, default: 0])
+    let horizontalSlots = max(
+      counts[.top, default: 0],
+      counts[.bottom, default: 0]
+    )
+    let verticalSlots = max(
+      counts[.left, default: 0],
+      counts[.right, default: 0]
+    )
+    let frontSlots = counts[frontEdge, default: 0] + 1
+    let requiredHorizontalSlots = frontEdge.isHorizontal
+      ? max(horizontalSlots, frontSlots)
+      : horizontalSlots
+    let requiredVerticalSlots = frontEdge.isHorizontal
+      ? verticalSlots
+      : max(verticalSlots, frontSlots)
     let width = max(
       ExpandedWorkspaceLayout.minimumSize.width,
-      Double(horizontal) * ExpandedWorkspaceLayout.portPitch
+      Double(requiredHorizontalSlots) * ExpandedWorkspaceLayout.portPitch
+        + 2 * ExpandedWorkspaceLayout.portLaneInset
     )
     let height = max(
       ExpandedWorkspaceLayout.minimumSize.height,
-      Double(vertical) * ExpandedWorkspaceLayout.portPitch
+      Double(requiredVerticalSlots) * ExpandedWorkspaceLayout.portPitch
+        + 2 * ExpandedWorkspaceLayout.portLaneInset
     )
     return CanvasRect(
       x: anchor.x - width / 2,
@@ -861,8 +912,18 @@ public enum WorkspaceHarnessGeometry {
     )
   }
 
-  /// Distinct port point on the hub edge: ports are pitched at 28 world units
-  /// and centered along the edge.
+  static func expandedFrame(
+    anchor: CanvasPoint,
+    frontEdge: PortEdge,
+    slotCount: Int
+  ) -> CanvasRect {
+    expandedFrame(
+      anchor: anchor,
+      frontEdge: frontEdge,
+      counts: [frontEdge: max(0, slotCount - 1)]
+    )
+  }
+
   static func portPoint(
     on edge: PortEdge,
     frame: CanvasRect,
@@ -883,31 +944,23 @@ public enum WorkspaceHarnessGeometry {
     }
   }
 
-  /// Expanded curve: leave the hub through the port's own edge, then approach
-  /// the tile through its chosen edge. Same handle law as the collapsed curve.
   private static func makeExpandedCurve(
     from port: WorkspacePort,
     to end: CanvasPoint
   ) -> CubicBezier {
-    let dx = end.x - port.point.x
-    let dy = end.y - port.point.y
-    let distance = (dx * dx + dy * dy).squareRoot()
-    let handle = min(180, max(28, distance * 0.35))
-    let direction = distance > 0.001
-      ? CanvasPoint(x: dx / distance, y: dy / distance)
-      : port.edge.outwardVector
+    let start = port.point
     let outward = port.edge.outwardVector
-    var exit = CanvasPoint(x: direction.x + outward.x, y: direction.y + outward.y)
-    let exitLength = (exit.x * exit.x + exit.y * exit.y).squareRoot()
-    if exitLength > 0.001 {
-      exit = CanvasPoint(x: exit.x / exitLength, y: exit.y / exitLength)
-    } else {
-      exit = outward
+    let tileOutward = port.tileEdge.outwardVector
+    if port.edge == .left || port.edge == .right {
+      let k = min(180, max(28, abs(end.x - start.x) * 0.45))
+      let control1 = CanvasPoint(x: start.x + outward.x * k, y: start.y)
+      let control2 = CanvasPoint(x: end.x + tileOutward.x * k, y: end.y)
+      return CubicBezier(start: start, control1: control1, control2: control2, end: end)
     }
-    let control1 = port.point.offset(by: CanvasPoint(x: exit.x * handle, y: exit.y * handle))
-    let inward = port.tileEdge.inwardVector
-    let control2 = end.offset(by: CanvasPoint(x: -inward.x * handle, y: -inward.y * handle))
-    return CubicBezier(start: port.point, control1: control1, control2: control2, end: end)
+    let k = min(180, max(28, abs(end.y - start.y) * 0.45))
+    let control1 = CanvasPoint(x: start.x, y: start.y + outward.y * k)
+    let control2 = CanvasPoint(x: end.x, y: end.y + tileOutward.y * k)
+    return CubicBezier(start: start, control1: control1, control2: control2, end: end)
   }
 
   public static func visible(

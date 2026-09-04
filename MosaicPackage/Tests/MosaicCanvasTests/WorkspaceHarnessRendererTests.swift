@@ -412,6 +412,247 @@ struct WorkspaceHarnessRendererTests {
   }
 
   @Test
+  func normalCollapsedHubIsCompactNumericAndReservesLampsOnce() throws {
+    let ids = (0..<5).map { index in
+      CanvasNodeID(
+        rawValue: UUID(
+          uuidString: String(format: "00000000-0000-4000-8000-%012d", 2_300 + index)
+        )!
+      )
+    }
+    let hub = Hub(
+      id: workspaceID,
+      name: "Workspace 1",
+      anchor: .zero,
+      memberIDs: ids
+    )
+    let ports = ids.map { id in
+      WorkspaceHubPortPresentation(
+        nodeID: id,
+        center: .zero,
+        isWaiting: false,
+        isRevealed: false
+      )
+    }
+    let hubView = WorkspaceHubView(frame: .zero)
+    hubView.update(
+      hub: hub,
+      mode: .collapsed,
+      waitingMemberCount: 0,
+      ports: ports
+    )
+    let width = hubView.intrinsicContentSize.width
+    hubView.frame = NSRect(x: 0, y: 0, width: width, height: 28)
+    hubView.layoutSubtreeIfNeeded()
+
+    #expect(width <= 220)
+    let labels = hubView.subviews.compactMap { $0 as? NSTextField }
+      .filter { !$0.isHidden && !$0.stringValue.isEmpty }
+    #expect(labels.contains { $0.stringValue == "5" })
+    let title = try #require(labels.first { $0.stringValue == "Workspace 1" })
+    let count = try #require(labels.first { $0.stringValue == "5" })
+    #expect(!title.frame.intersects(count.frame))
+    #expect(!hubView.subviews.compactMap { $0 as? NSButton }.contains {
+      $0.title == "▾" && !$0.isHidden
+    })
+  }
+
+  @Test
+  func collapsedWiresConvergeAtFacingCapsuleEdge() throws {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    let secondID = CanvasNodeID(
+      rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000218")!
+    )
+    let first = node()
+    let second = CanvasNode(
+      id: secondID,
+      kind: .note,
+      title: "Second",
+      frame: CanvasRect(x: 200, y: 80, width: 160, height: 100),
+      workspaceID: workspaceID
+    )
+    controller.apply(workspaces: [workspace()], nodes: [first, second])
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    let hub = try #require(controller.visibleHubViews.first)
+    let commands = controller.harnessLayer.commandsForTesting
+    #expect(commands.count == 2)
+    let starts = commands.map(\.curve.start)
+    #expect(Set(starts).count == 1)
+    #expect(starts.allSatisfy { $0.x >= hub.frame.maxX - 0.5 })
+    #expect(commands.allSatisfy { $0.curve.control1.x >= $0.curve.start.x })
+  }
+
+  @Test
+  func expandedCombProjectsPortsIntoFacingGutterWithChromeChecklist() async throws {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    controller.gitCaptionProvider = { _ in "main · 14" }
+    let secondID = CanvasNodeID(
+      rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000216")!
+    )
+    let a = CanvasNode(
+      id: nodeID,
+      kind: .note,
+      title: "A",
+      frame: CanvasRect(x: 200, y: -80, width: 120, height: 80),
+      workspaceID: workspaceID,
+      shortcutDigit: 1
+    )
+    let b = CanvasNode(
+      id: secondID,
+      kind: .note,
+      title: "B",
+      frame: CanvasRect(x: 200, y: 40, width: 120, height: 80),
+      workspaceID: workspaceID,
+      shortcutDigit: 2
+    )
+    var hubWorkspace = workspace(shortcut: 3)
+    hubWorkspace.directoryPath = NSHomeDirectory() + "/Code/mosaic"
+    controller.apply(workspaces: [hubWorkspace], nodes: [a, b])
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    await Task.yield()
+    await Task.yield()
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode == .expanded)
+    #expect(hub.portPresentations.count == 2)
+    #expect(hub.portPresentations.allSatisfy { $0.edge == .right })
+    #expect(hub.portPresentations.allSatisfy { abs($0.center.x - hub.bounds.width) <= 4 })
+    let laneInset = min(32, max(4, hub.bounds.height * 0.12))
+    #expect(hub.portPresentations.allSatisfy {
+      $0.center.y >= laneInset - 0.5 && $0.center.y <= hub.bounds.height - laneInset + 0.5
+    })
+    let sortedY = hub.portPresentations.map(\.center.y).sorted()
+    if sortedY.count >= 2 {
+      #expect(sortedY[1] - sortedY[0] > 8)
+    }
+    let buttons = hub.subviews.compactMap { $0 as? NSButton }
+    #expect(buttons.contains { $0.title == "+ Shell" && !$0.isHidden })
+    #expect(buttons.contains { $0.title == "+ Agent" && !$0.isHidden })
+    #expect(buttons.contains { $0.title == "+ Files" && !$0.isHidden })
+    #expect(hub.vacantPortFrameInSuperview != nil)
+    let labels = hub.subviews.compactMap { $0 as? NSTextField }
+    #expect(labels.contains { $0.stringValue.contains("~/Code/mosaic") })
+    #expect(labels.contains { $0.stringValue.contains("main · 14") })
+    #expect(labels.contains { $0.stringValue == "⌘⇧3" })
+    let layout = try #require(controller.worldScene.expandedLayouts[workspaceID])
+    #expect(Set(layout.ports.map(\.edge)) == [.right])
+    #expect(layout.vacantPort.edge == .right)
+  }
+
+  @Test
+  func expandedBottomCombKeepsQuickAddAboveFacingGutter() throws {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    let secondID = CanvasNodeID(
+      rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000217")!
+    )
+    let a = CanvasNode(
+      id: nodeID,
+      kind: .note,
+      title: "A",
+      frame: CanvasRect(x: -160, y: 220, width: 120, height: 80),
+      workspaceID: workspaceID,
+      shortcutDigit: 1
+    )
+    let b = CanvasNode(
+      id: secondID,
+      kind: .note,
+      title: "B",
+      frame: CanvasRect(x: 80, y: 260, width: 120, height: 80),
+      workspaceID: workspaceID,
+      shortcutDigit: 2
+    )
+    controller.apply(workspaces: [workspace()], nodes: [a, b])
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.project(
+      viewport: .default,
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    host.layoutSubtreeIfNeeded()
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode == .expanded)
+    let layout = try #require(controller.worldScene.expandedLayouts[workspaceID])
+    #expect(layout.frontEdge == .bottom)
+    #expect(Set(layout.ports.map(\.edge)) == [.bottom])
+    #expect(layout.vacantPort.edge == .bottom)
+    #expect(hub.portPresentations.allSatisfy { $0.edge == .bottom })
+    #expect(hub.portPresentations.allSatisfy { abs($0.center.y - hub.bounds.height) <= 4 })
+    let quickAdd = hub.subviews.compactMap { $0 as? NSButton }.filter {
+      ["+ Shell", "+ Agent", "+ Files"].contains($0.title) && !$0.isHidden
+    }
+    #expect(quickAdd.count == 3)
+    let vacantInSuperview = try #require(hub.vacantPortFrameInSuperview)
+    let vacant = hub.convert(vacantInSuperview, from: hub.superview)
+    let memberFrames = Array(hub.memberControlFrames.values)
+    let bottomGutter = min(32, max(4, hub.bounds.width * 0.12)) + 20
+    for button in quickAdd {
+      #expect(button.frame.maxY <= hub.bounds.height - bottomGutter + 0.5)
+      #expect(!button.frame.intersects(vacant))
+      #expect(memberFrames.allSatisfy { !button.frame.intersects($0) })
+    }
+  }
+
+  @Test
+  func expandedPortsStayDistinctAtLowZoomInsteadOfClampingTogether() throws {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    let controller = WorkspaceHarnessController()
+    controller.install(in: host)
+    let ids = (0..<4).map { index in
+      CanvasNodeID(
+        rawValue: UUID(uuidString: "00000000-0000-4000-8000-00000000022\(index)")!
+      )
+    }
+    let nodes = ids.enumerated().map { index, id in
+      CanvasNode(
+        id: id,
+        kind: .note,
+        title: "T\(index)",
+        frame: CanvasRect(x: 220, y: Double(index) * 100 - 150, width: 120, height: 80),
+        workspaceID: workspaceID
+      )
+    }
+    controller.apply(workspaces: [workspace()], nodes: nodes)
+    controller.presentation = WorkspaceHubRuntimePresentation(
+      activeWorkspaceID: workspaceID,
+      expandedWorkspaceID: workspaceID
+    )
+    controller.project(
+      viewport: CanvasViewport(center: .zero, zoom: 0.45),
+      viewSize: CanvasSize(width: 800, height: 600)
+    )
+    host.layoutSubtreeIfNeeded()
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.mode == .expanded)
+    #expect(hub.portPresentations.count == 4)
+    let ys = hub.portPresentations.map(\.center.y).sorted()
+    for index in 1..<ys.count {
+      #expect(ys[index] - ys[index - 1] > 4)
+    }
+    #expect(Set(ys.map { ($0 * 10).rounded() / 10 }).count == ys.count)
+  }
+
+  @Test
   func refreshGeometryCopiesShortcutAndSubtitleWithoutRecompute() {
     let controller = WorkspaceHarnessController()
     var hubWorkspace = workspace(shortcut: 1)

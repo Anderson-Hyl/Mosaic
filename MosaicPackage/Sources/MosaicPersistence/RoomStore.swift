@@ -720,16 +720,16 @@ public enum RoomStore {
     switch count {
     case 3:
       return [
-        CanvasPoint(x: -560, y: 0),
+        CanvasPoint(x: -700, y: 0),
         CanvasPoint(x: 0, y: 0),
-        CanvasPoint(x: 560, y: 0),
+        CanvasPoint(x: 700, y: 0),
       ]
     default:
       return [
-        CanvasPoint(x: -420, y: -280),
-        CanvasPoint(x: 420, y: -280),
-        CanvasPoint(x: -420, y: 280),
-        CanvasPoint(x: 420, y: 280),
+        CanvasPoint(x: -600, y: -420),
+        CanvasPoint(x: 600, y: -420),
+        CanvasPoint(x: -600, y: 420),
+        CanvasPoint(x: 600, y: 420),
       ]
     }
   }
@@ -740,17 +740,17 @@ public enum RoomStore {
   ) -> [CanvasRect] {
     let offsets: [CanvasPoint] = count == 4
       ? [
-        CanvasPoint(x: -250, y: -130),
-        CanvasPoint(x: 50, y: -130),
-        CanvasPoint(x: -250, y: 90),
-        CanvasPoint(x: 50, y: 90),
+        CanvasPoint(x: 280, y: -240),
+        CanvasPoint(x: 280, y: -80),
+        CanvasPoint(x: 280, y: 80),
+        CanvasPoint(x: 280, y: 240),
       ]
       : [
-        CanvasPoint(x: -300, y: -160),
-        CanvasPoint(x: -60, y: -160),
-        CanvasPoint(x: 180, y: -160),
-        CanvasPoint(x: -180, y: 80),
-        CanvasPoint(x: 60, y: 80),
+        CanvasPoint(x: 280, y: -240),
+        CanvasPoint(x: 280, y: -100),
+        CanvasPoint(x: 280, y: 40),
+        CanvasPoint(x: 500, y: -170),
+        CanvasPoint(x: 500, y: -30),
       ]
     return offsets.map { offset in
       CanvasRect(

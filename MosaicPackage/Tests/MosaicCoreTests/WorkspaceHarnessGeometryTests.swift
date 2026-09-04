@@ -118,9 +118,16 @@ struct WorkspaceHarnessGeometryTests {
     #expect(layout.frontEdge == .right)
     #expect(layout.memberIDs == [a.id, b.id])
     #expect(layout.ports.map(\.nodeID) == [a.id, b.id])
+    #expect(Set(layout.ports.map(\.edge)) == [.right])
     #expect(layout.vacantPort.edge == .right)
     #expect(layout.vacantPort.point.y > layout.ports.map(\.point.y).max()!)
     #expect(layout.frame.height >= ExpandedWorkspaceLayout.minimumSize.height)
+    let slotCount = 3.0
+    let expectedHeight = max(
+      ExpandedWorkspaceLayout.minimumSize.height,
+      slotCount * ExpandedWorkspaceLayout.portPitch + 2 * ExpandedWorkspaceLayout.portLaneInset
+    )
+    #expect(layout.frame.height == expectedHeight)
 
     let empty = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [])
     let emptyLayout = try #require(empty.expandedLayouts[workspaceID])
@@ -128,6 +135,19 @@ struct WorkspaceHarnessGeometryTests {
     #expect(emptyLayout.memberIDs.isEmpty)
     #expect(emptyLayout.vacantPort.edge == .right)
     #expect(emptyLayout.vacantPort.point == CanvasPoint(x: emptyLayout.frame.maxX, y: emptyLayout.frame.midY))
+    #expect(emptyLayout.frame.size == ExpandedWorkspaceLayout.minimumSize)
+  }
+
+  @Test
+  func expandedCurveKeepsAxisAlignedHandlesOnFacingEdge() throws {
+    let member = node(7, frame: CanvasRect(x: 220, y: -20, width: 80, height: 60))
+    let scene = WorkspaceHarnessGeometry.resolve(workspaces: [workspace()], nodes: [member])
+    let connection = ConnectionID(workspaceID: workspaceID, nodeID: member.id)
+    let wire = try #require(scene.expandedWires[connection])
+    #expect(wire.curve.control1.y == wire.curve.start.y)
+    #expect(wire.curve.control2.y == wire.curve.end.y)
+    #expect(wire.hubPoint.x == scene.expandedLayouts[workspaceID]?.frame.maxX)
+    #expect(wire.tilePoint.y == member.frame.minY + ExpandedWorkspaceLayout.tileTitlePortInset)
   }
 
   @Test

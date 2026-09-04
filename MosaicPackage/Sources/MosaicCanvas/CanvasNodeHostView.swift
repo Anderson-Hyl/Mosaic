@@ -11,6 +11,8 @@ final class CanvasNodeHostView: NSView {
   private let glanceView = GlanceNodeView(frame: .zero)
   private let haloChrome = CALayer()
   private let workspacePortLayer = CAShapeLayer()
+  private let workspacePortHaloLayer = CAShapeLayer()
+  private let workspacePortRingLayer = CAShapeLayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
@@ -60,10 +62,14 @@ final class CanvasNodeHostView: NSView {
     haloChrome.isHidden = true
     layer?.insertSublayer(haloChrome, at: 0)
     workspacePortLayer.name = "mosaic.workspacePort"
-    workspacePortLayer.fillColor = nil
-    workspacePortLayer.strokeColor = nil
-    workspacePortLayer.masksToBounds = false
-    layer?.addSublayer(workspacePortLayer)
+    workspacePortHaloLayer.name = "mosaic.workspacePort.halo"
+    workspacePortRingLayer.name = "mosaic.workspacePort.ring"
+    for portLayer in [workspacePortHaloLayer, workspacePortLayer, workspacePortRingLayer] {
+      portLayer.fillColor = nil
+      portLayer.strokeColor = nil
+      portLayer.masksToBounds = false
+      layer?.addSublayer(portLayer)
+    }
     addTrackingArea(
       NSTrackingArea(
         rect: .zero,
@@ -86,9 +92,8 @@ final class CanvasNodeHostView: NSView {
     if isDeparting { return nil }
     if let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 {
       let local = convert(point, from: superview)
-      let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
-      let mid = edge.midpoint(in: rect)
-      if hypot(local.x - mid.x, local.y - mid.y) <= 12 {
+      let center = workspacePortLocalCenter(edge: edge)
+      if hypot(local.x - center.x, local.y - center.y) <= 12 {
         return nil
       }
     }
@@ -260,9 +265,8 @@ final class CanvasNodeHostView: NSView {
 
   func workspacePortCenterInCanvas(_ canvas: NSView) -> CGPoint? {
     guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else { return nil }
-    let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
-    let local = edge.midpoint(in: rect)
-    return canvas.convert(CGPoint(x: local.x, y: local.y), from: self)
+    let local = workspacePortLocalCenter(edge: edge)
+    return canvas.convert(local, from: self)
   }
 
   /// Content follows the host's size the moment it changes, not at the next
@@ -367,60 +371,53 @@ final class CanvasNodeHostView: NSView {
     CATransaction.commit()
   }
 
+  private func workspacePortLocalCenter(edge: PortEdge) -> CGPoint {
+    let titleInset: CGFloat
+    if worldSize.height > 0 {
+      titleInset = CGFloat(ExpandedWorkspaceLayout.tileTitlePortInset)
+        * (bounds.height / worldSize.height)
+    } else {
+      titleInset = min(bounds.height / 2, TileChrome.titleBarHeight(theme: theme) * 0.5)
+    }
+    switch edge {
+    case .left:
+      return CGPoint(x: 0, y: titleInset)
+    case .right:
+      return CGPoint(x: bounds.width, y: titleInset)
+    case .top:
+      return CGPoint(x: bounds.midX, y: 0)
+    case .bottom:
+      return CGPoint(x: bounds.midX, y: bounds.height)
+    }
+  }
+
   private func applyWorkspacePort() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    let portLayers = [workspacePortHaloLayer, workspacePortLayer, workspacePortRingLayer]
     guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else {
-      workspacePortLayer.isHidden = true
-      workspacePortLayer.path = nil
+      for portLayer in portLayers {
+        portLayer.isHidden = true
+        portLayer.path = nil
+      }
       return
     }
-    workspacePortLayer.isHidden = false
-    workspacePortLayer.frame = bounds
-    let rect = CanvasRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
-    let midpoint = edge.midpoint(in: rect)
-    let radius: CGFloat = workspacePortLamp == .waiting ? 4.5 : 3.25
-    workspacePortLayer.path = CGPath(
-      ellipseIn: CGRect(
-        x: midpoint.x - radius,
-        y: midpoint.y - radius,
-        width: radius * 2,
-        height: radius * 2
-      ),
-      transform: nil
-    )
-    workspacePortLayer.contentsScale = window?.backingScaleFactor ?? 2
-    let accent = workspacePortAccent.rgba
-    let accentColor = NSColor(
-      srgbRed: accent.red,
-      green: accent.green,
-      blue: accent.blue,
-      alpha: 1
-    )
-    let quiet = MosaicPalette.color(MosaicPalette.slate500)
-    switch workspacePortLamp {
-    case .waiting:
-      workspacePortLayer.fillColor = theme.colors.waiting.cgColor
-      workspacePortLayer.strokeColor = nil
-      workspacePortLayer.lineWidth = 0
-    case .lagging:
-      workspacePortLayer.fillColor = nil
-      workspacePortLayer.strokeColor = accentColor.cgColor
-      workspacePortLayer.lineWidth = 1.5
-    case .exited:
-      workspacePortLayer.fillColor = nil
-      workspacePortLayer.strokeColor = quiet.cgColor
-      workspacePortLayer.lineWidth = 1.5
-    case .running:
-      workspacePortLayer.fillColor = theme.colors.accent.cgColor
-      workspacePortLayer.strokeColor = nil
-      workspacePortLayer.lineWidth = 0
-    case .idle:
-      workspacePortLayer.fillColor = accentColor.withAlphaComponent(0.45).cgColor
-      workspacePortLayer.strokeColor = nil
-      workspacePortLayer.lineWidth = 0
+    let scale = window?.backingScaleFactor ?? 2
+    for portLayer in portLayers {
+      portLayer.isHidden = false
+      portLayer.frame = bounds
+      portLayer.contentsScale = scale
     }
+    WorkspacePortLampChrome.paint(
+      lamp: workspacePortLamp,
+      core: workspacePortLayer,
+      halo: workspacePortHaloLayer,
+      ring: workspacePortRingLayer,
+      at: workspacePortLocalCenter(edge: edge),
+      theme: theme,
+      accent: workspacePortAccent.rgba
+    )
   }
 
   override func rightMouseDown(with event: NSEvent) {
