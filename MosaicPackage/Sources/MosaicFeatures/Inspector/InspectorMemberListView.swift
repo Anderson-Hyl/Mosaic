@@ -7,6 +7,12 @@ import MosaicCore
 final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
   private(set) var members: [InspectorSubject.Member] = []
   var onNavigate: ((CanvasNodeID) -> Void)?
+  var onDisconnect: ((CanvasNodeID) -> Void)?
+  private(set) var workspaceID: UUID?
+  private struct CommandContext {
+    var workspaceID: UUID
+    var nodeID: CanvasNodeID
+  }
   private let table = MemberTableView()
   private var theme = MosaicTheme.standard
   private var statuses: [CanvasNodeID: TileAttentionStatus] = [:]
@@ -34,6 +40,10 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
     table.target = self
     table.action = #selector(activateSelectedMember(_:))
     table.onReturn = { [weak self] in self?.activateSelectedMember(nil) }
+    table.onMenu = { [weak self] row in
+      guard let self, self.members.indices.contains(row) else { return nil }
+      return self.menu(forMember: self.members[row].id)
+    }
     table.setAccessibilityLabel("Workspace members")
     documentView = table
     listHeight = heightAnchor.constraint(equalToConstant: 0)
@@ -44,9 +54,10 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func apply(members: [InspectorSubject.Member], theme: MosaicTheme,
-    statuses: [CanvasNodeID: TileAttentionStatus] = [:]) {
-    guard self.members != members || self.theme != theme || self.statuses != statuses else { return }
-    if self.members == members, self.theme == theme {
+    statuses: [CanvasNodeID: TileAttentionStatus] = [:], workspaceID: UUID? = nil) {
+    guard self.members != members || self.theme != theme || self.statuses != statuses
+      || self.workspaceID != workspaceID else { return }
+    if self.members == members, self.theme == theme, self.workspaceID == workspaceID {
       let changed = IndexSet(members.indices.filter {
         members[$0].kind.carriesProcess && self.statuses[members[$0].id] != statuses[members[$0].id]
       })
@@ -55,7 +66,9 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
       if !changed.isEmpty { table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0)) }
       return
     }
-    let selectedID = self.members.indices.contains(table.selectedRow) ? self.members[table.selectedRow].id : nil
+    let selectedID = self.workspaceID == workspaceID && self.members.indices.contains(table.selectedRow)
+      ? self.members[table.selectedRow].id : nil
+    self.workspaceID = workspaceID
     self.members = members
     self.theme = theme
     self.statuses = statuses
@@ -73,6 +86,39 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   func navigate(to id: CanvasNodeID) {
     guard members.contains(where: { $0.id == id }) else { return }
     onNavigate?(id)
+  }
+
+  func menu(forMember id: CanvasNodeID) -> NSMenu? {
+    guard let workspaceID, members.contains(where: { $0.id == id }) else { return nil }
+    let context = CommandContext(workspaceID: workspaceID, nodeID: id)
+    let menu = NSMenu()
+    for (title, action) in [
+      ("Show on Canvas", #selector(showMenuMember(_:))),
+      ("Disconnect from Workspace", #selector(disconnectMenuMember(_:))),
+    ] {
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+      item.target = self
+      item.representedObject = context
+      menu.addItem(item)
+    }
+    return menu
+  }
+
+  private func currentMember(from item: NSMenuItem) -> CanvasNodeID? {
+    guard let context = item.representedObject as? CommandContext,
+      context.workspaceID == workspaceID,
+      members.contains(where: { $0.id == context.nodeID }) else { return nil }
+    return context.nodeID
+  }
+
+  @objc private func showMenuMember(_ item: NSMenuItem) {
+    guard let id = currentMember(from: item) else { return }
+    navigate(to: id)
+  }
+
+  @objc private func disconnectMenuMember(_ item: NSMenuItem) {
+    guard let id = currentMember(from: item) else { return }
+    onDisconnect?(id)
   }
 
   @objc private func activateSelectedMember(_ sender: Any?) {
@@ -110,8 +156,20 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
     text.append(NSAttributedString(string: detail, attributes: [.font: theme.fontCaption,
       .foregroundColor: status == .waiting ? theme.colors.waiting : theme.colors.grayText]))
     cell.textField?.attributedStringValue = text
-    cell.toolTip = "\(name) — \(detail). Click or press Return to navigate."
+    cell.toolTip = "\(name) — \(detail). Click or press Return to navigate. Right-click for member actions."
     cell.setAccessibilityLabel("\(name), \(detail)")
+    if let workspaceID {
+      cell.setAccessibilityCustomActions([
+        NSAccessibilityCustomAction(name: "Disconnect from Workspace", handler: { [weak self, id = member.id] in
+          guard let self, self.workspaceID == workspaceID,
+            self.members.contains(where: { $0.id == id }), let disconnect = self.onDisconnect else { return false }
+          disconnect(id)
+          return true
+        })
+      ])
+    } else {
+      cell.setAccessibilityCustomActions([])
+    }
     return cell
   }
 }
@@ -119,6 +177,10 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
 @MainActor
 private final class MemberTableView: NSTableView {
   var onReturn: (() -> Void)?
+  var onMenu: ((Int) -> NSMenu?)?
+  override func menu(for event: NSEvent) -> NSMenu? {
+    onMenu?(row(at: convert(event.locationInWindow, from: nil)))
+  }
   override func keyDown(with event: NSEvent) {
     if (event.keyCode == 36 || event.keyCode == 76),
       event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {

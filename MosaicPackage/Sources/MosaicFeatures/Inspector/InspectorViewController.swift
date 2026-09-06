@@ -23,6 +23,7 @@ final class InspectorViewController: NSViewController {
   }
   var onWorkspaceFoldChanged: ((UUID, Bool) -> Void)?
   var onMemberNavigation: ((UUID, CanvasNodeID) -> Void)?
+  var onMemberDisconnect: ((UUID, CanvasNodeID) -> Void)?
   let memberList = InspectorMemberListView(frame: .zero)
   private(set) var fitButton = NSButton(title: "Fit Workspace", target: nil, action: nil)
   private(set) var editIdentityButton = NSButton(title: "Edit Name and Summary…", target: nil, action: nil)
@@ -139,6 +140,11 @@ final class InspectorViewController: NSViewController {
       guard let self, case let .workspace(workspace) = self.subject,
         workspace.members.contains(where: { $0.id == id }) else { return }
       self.onMemberNavigation?(workspace.value.id, id)
+    }
+    memberList.onDisconnect = { [weak self] id in
+      guard let self, case let .workspace(workspace) = self.subject,
+        workspace.members.contains(where: { $0.id == id }) else { return }
+      self.onMemberDisconnect?(workspace.value.id, id)
     }
     fitButton.bezelStyle = .rounded
     fitButton.controlSize = .regular
@@ -413,7 +419,11 @@ final class InspectorViewController: NSViewController {
       label.isHidden = text.isEmpty
     }
     for property in propertyRows { property.row.isHidden = property.value.isHidden }
-    memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses)
+    let memberWorkspaceID: UUID?
+    if case let .workspace(workspace) = subject { memberWorkspaceID = workspace.value.id }
+    else { memberWorkspaceID = nil }
+    memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses,
+      workspaceID: memberWorkspaceID)
     updateShortcutMenu()
     updateAccentMenu()
     updateGitContext()

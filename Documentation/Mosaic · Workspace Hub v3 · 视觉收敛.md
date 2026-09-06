@@ -126,3 +126,16 @@ Context / Refresh Git Context 显式触发读取；选中、hover、attention、
 30 tests / 2 suites 完整通过，Debug build succeeded、diff check 通过。含控制响应先后次序的
 异步测试、取消前不读取、路径归一化、UI 按需读取与切换清空。测试未运行真实 Git 或打开窗口。
 日志 `/tmp/mosaic-inspector-git-tests.log`、`/tmp/mosaic-inspector-git-build.log`。
+
+## V3g · 成员导航与断开菜单
+
+成员行提供原生辅助点击菜单：Show on Canvas 复用 reveal/导航；Disconnect from Workspace
+复用 setWorkspaceMembership(nil)，不删除 tile、不停止 runtime、不重排已有几何。
+菜单携带打开时的 Workspace ID 与 member ID，列表、Inspector 与根控制器逐级验证当前归属。
+同一个 tile 已换到另一 Workspace 时，旧菜单不能误操作新 subject；modal/锁定/总览也拒绝写入。
+列表新增 workspace ID 输入以隔离跨 subject 的原生选行；同组 attention 刷新仍保留选行。
+成员 cell 提供 Disconnect 无障碍自定义操作，实际 VoiceOver 菜单探索仍待手动检查。
+
+42 tests / 2 suites 完整通过（Inspector + WorkspaceMembershipFeatureTests），Debug build
+succeeded、diff check 通过。包含既有连接/断开/换接的单次 undo、目录保留、几何和持久化回归。
+日志 `/tmp/mosaic-inspector-member-actions-tests.log`、`/tmp/mosaic-inspector-member-actions-build.log`。

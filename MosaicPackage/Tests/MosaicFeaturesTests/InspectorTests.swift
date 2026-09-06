@@ -20,6 +20,48 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorMemberMenuUsesCapturedWorkspaceAndDoesNotNavigateOnDisconnect() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    var disconnected: [CanvasNodeID] = []
+    var navigated: [CanvasNodeID] = []
+    inspector.onMemberDisconnect = { id, nodeID in
+      expectNoDifference(id, workspaceID)
+      disconnected.append(nodeID)
+    }
+    inspector.onMemberNavigation = { _, nodeID in navigated.append(nodeID) }
+    let menu = try #require(inspector.memberList.menu(forMember: tileID))
+    expectNoDifference(menu.items.map(\.title), ["Show on Canvas", "Disconnect from Workspace"])
+    let show = menu.items[0], disconnect = menu.items[1]
+    _ = NSApp.sendAction(try #require(disconnect.action), to: disconnect.target, from: disconnect)
+    expectNoDifference(disconnected, [tileID])
+    expectNoDifference(navigated, [])
+    _ = NSApp.sendAction(try #require(show.action), to: show.target, from: show)
+    expectNoDifference(navigated, [tileID])
+    current.canvas.workspaceDomains[0].id = roomID
+    current.canvas.nodes[0].workspaceID = roomID
+    current.expandedWorkspaceID = roomID
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(try #require(disconnect.action), to: disconnect.target, from: disconnect)
+    _ = NSApp.sendAction(try #require(show.action), to: show.target, from: show)
+    expectNoDifference(disconnected, [tileID])
+    expectNoDifference(navigated, [tileID])
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(inspector.memberList.menu(forMember: tileID) == nil)
+  }
+
+  @Test func inspectorDisconnectRejectsStaleWorkspaceAndNonMember() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.disconnectInspectedMember(tileID, workspaceID: roomID)
+    root.disconnectInspectedMember(CanvasNodeID(rawValue: roomID), workspaceID: workspaceID)
+    expectNoDifference(store.withState { $0 }, initial)
+  }
+
   @Test func inspectorGitReadsOnlyOnRequestAndClearsWhenDirectoryChanges() async throws {
     _ = NSApplication.shared
     let model = InspectorGitMetadata { path in
