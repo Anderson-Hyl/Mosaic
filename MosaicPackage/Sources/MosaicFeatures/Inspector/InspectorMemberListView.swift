@@ -30,6 +30,7 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
     autohidesScrollers = true
     borderType = .noBorder
     table.headerView = nil
+    table.style = .plain
     table.autoresizingMask = [.width]
     table.backgroundColor = .clear
     table.rowHeight = 44
@@ -195,7 +196,7 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
       cell.addSubview(label)
       cell.textField = label
       NSLayoutConstraint.activate([
-        icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: theme.spacingS),
+        icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
         icon.widthAnchor.constraint(equalToConstant: 16),
         icon.heightAnchor.constraint(equalToConstant: 16),
         icon.topAnchor.constraint(equalTo: label.topAnchor),

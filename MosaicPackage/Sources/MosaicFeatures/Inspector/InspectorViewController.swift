@@ -22,7 +22,8 @@ final class InspectorViewController: NSViewController {
   var onEditIdentity: ((UUID) -> Void)?
   var onShortcutChanged: ((UUID, Int?) -> Void)?
   var onAccentChanged: ((UUID, WorkspaceAccent) -> Void)?
-  let accentPicker = NSPopUpButton(frame: .zero, pullsDown: false)
+  let accentPicker = NSScrollView(frame: .zero)
+  private(set) var accentButtons: [InspectorAccentButton] = []
   private var accentMenuWorkspaceID: UUID?
   private var accentMenuValue: WorkspaceAccent?
   let shortcutPicker = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -136,7 +137,7 @@ final class InspectorViewController: NSViewController {
           memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         }
         if label === directoryLabel {
-          for (picker, title) in [(shortcutPicker, "Shortcut"), (accentPicker, "Identity Color")] {
+          for (picker, title) in [(shortcutPicker as NSView, "Shortcut"), (accentPicker as NSView, "Identity Color")] {
             let caption = NSTextField(labelWithString: title)
             let pickerRow = NSStackView(views: [caption, picker])
             pickerRow.orientation = .vertical
@@ -162,9 +163,11 @@ final class InspectorViewController: NSViewController {
     shortcutPicker.action = #selector(changeShortcut(_:))
     shortcutPicker.setAccessibilityIdentifier("mosaic-inspector-shortcut-picker")
     shortcutPicker.setAccessibilityLabel("Change workspace shortcut")
-    accentPicker.target = self
-    accentPicker.action = #selector(changeAccent(_:))
-    accentPicker.imagePosition = .imageOnly
+    accentPicker.drawsBackground = false
+    accentPicker.borderType = .noBorder
+    accentPicker.hasHorizontalScroller = true
+    accentPicker.autohidesScrollers = true
+    accentPicker.heightAnchor.constraint(equalToConstant: 44).isActive = true
     accentPicker.setAccessibilityIdentifier("mosaic-inspector-accent-picker")
     accentPicker.setAccessibilityLabel("Change workspace identity color")
     accentPicker.toolTip = "Workspace identity color. Selection and attention use their own colors."
@@ -430,8 +433,8 @@ final class InspectorViewController: NSViewController {
 
   @objc private func changeAccent(_ sender: Any?) {
     defer { updateAccentMenu() }
-    guard let item = accentPicker.selectedItem,
-      let id = item.representedObject as? UUID,
+    guard let item = sender as? InspectorAccentButton,
+      let id = item.workspaceID,
       case let .workspace(workspace) = subject, workspace.value.id == id,
       let raw = item.identifier?.rawValue, let accent = WorkspaceAccent(rawValue: raw),
       accent != workspace.value.accent else { return }
@@ -442,32 +445,52 @@ final class InspectorViewController: NSViewController {
     guard case let .workspace(workspace) = subject else {
       accentMenuWorkspaceID = nil
       accentMenuValue = nil
-      accentPicker.removeAllItems()
-      accentPicker.isEnabled = false
+      accentButtons = []
+      accentPicker.documentView = nil
       return
     }
     defer {
-      accentPicker.selectItem(withTitle: workspace.value.accent.title)
       accentPicker.setAccessibilityValue(workspace.value.accent.title)
       accentPicker.toolTip = "Identity color: \(workspace.value.accent.title)"
     }
     guard accentMenuWorkspaceID != workspace.value.id || accentMenuValue != workspace.value.accent else { return }
     accentMenuWorkspaceID = workspace.value.id
     accentMenuValue = workspace.value.accent
-    accentPicker.removeAllItems()
+    accentButtons = []
     for accent in WorkspaceAccent.allCases {
-      accentPicker.addItem(withTitle: accent.title)
-      accentPicker.lastItem?.identifier = .init(accent.rawValue)
-      accentPicker.lastItem?.representedObject = workspace.value.id
-      accentPicker.lastItem?.state = accent == workspace.value.accent ? .on : .off
+      let button = InspectorAccentButton(frame: .zero)
+      button.identifier = .init(accent.rawValue)
+      button.workspaceID = workspace.value.id
+      button.state = accent == workspace.value.accent ? .on : .off
+      button.target = self
+      button.action = #selector(changeAccent(_:))
+      button.isBordered = false
+      button.title = ""
+      button.imagePosition = .imageOnly
+      button.setAccessibilityLabel(accent.title)
+      button.setAccessibilityValue(button.state == .on ? "Selected" : "Not selected")
+      button.toolTip = accent.title
       let rgba = accent.rgba
-      accentPicker.lastItem?.image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+      let selected = accent == workspace.value.accent
+      button.image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
         NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha).setFill()
-        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 6, dy: 6)).fill()
+        if selected {
+          NSColor.labelColor.setStroke()
+          let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+          ring.lineWidth = 2
+          ring.stroke()
+        }
         return true
       }
+      accentButtons.append(button)
     }
-    accentPicker.isEnabled = true
+    let strip = NSView(frame: NSRect(x: 0, y: 0, width: accentButtons.count * 40, height: 36))
+    for (index, button) in accentButtons.enumerated() {
+      button.frame = NSRect(x: index * 40, y: 2, width: 32, height: 32)
+      strip.addSubview(button)
+    }
+    accentPicker.documentView = strip
   }
 
   @objc private func refreshGit(_ sender: Any?) {
@@ -611,6 +634,11 @@ final class InspectorViewController: NSViewController {
     updateAccentMenu()
     updateGitContext()
   }
+}
+
+@MainActor
+final class InspectorAccentButton: NSButton {
+  var workspaceID: UUID?
 }
 
 /// A short document must start at the top of the scroll viewport, not rest on

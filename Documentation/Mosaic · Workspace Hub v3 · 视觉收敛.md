@@ -418,3 +418,21 @@ Inspector More 增加 Arrange Radially，View 菜单提供 Arrange Workspace Rad
 日志 `/tmp/mosaic-radial-integration-tests.log`、`/tmp/mosaic-radial-gates-tests.log`、
 `/tmp/mosaic-radial-build.log`。未重启，视觉密度仍待手动验收。
 Hub 拖线创建仍是后续独立手势切片，本步未实现。
+
+### V3r3 Inspector 手动验收修正
+
+Identity Color 改为横向 NSScrollView 内的直接色样按钮，当前值以外圈区分，保留颜色名称
+tooltip / AX label 与选中值。仍为六种既有色，不用 popup，不改持久化；旧 Workspace
+按钮拒绝写入新目标。成员表格显式使用 plain style，移除图标自身 leading padding，
+避免系统 automatic table style 带来的额外缩进。
+
+⌘⇧0 无响应的原因是 charactersIgnoringModifiers 保留 Shift，实际会得到 `)`；旧测试
+直接构造 `0` 掩盖了问题。数字解析保留已有数字输入，同时使用
+characters(byApplyingModifiers: []) 恢复当前键盘布局下未修饰的数字，不硬编码生产键码。
+精确 modifier 门禁、⌘0 Fit 和已有 Workspace 选择/镜头路径保持不变。
+参考 https://developer.apple.com/documentation/appkit/nsevent/charactersignoringmodifiers 。
+
+62 tests / 2 suites 通过，包含十个真实 Shift 符号/对应数字键码、成员 icon leading、
+色样选择及旧目标保护；Debug build succeeded。日志
+`/tmp/mosaic-inspector-refinements-tests.log`、`/tmp/mosaic-inspector-refinements-build.log`。
+按 pfw-testing / CustomDump / Dependencies 规范补充回归；未自动重启，视觉待手动复核。

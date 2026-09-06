@@ -21,12 +21,16 @@ struct InspectorTests {
     let list = InspectorMemberListView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
     list.apply(members: [.init(id: tileID, title: "Member", kind: kind, isHidden: false)], theme: .standard)
     let table = try #require(list.documentView as? NSTableView)
+    expectNoDifference(table.style, .plain)
     let cell = try #require(list.tableView(table, viewFor: nil, row: 0) as? NSTableCellView)
     let icon = try #require(cell.imageView)
     let image = try #require(icon.image)
     let expected = try #require(NSImage(systemSymbolName: kind.systemImage, accessibilityDescription: nil))
     expectNoDifference(image.tiffRepresentation, expected.tiffRepresentation)
     #expect(!icon.isAccessibilityElement())
+    cell.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+    cell.layoutSubtreeIfNeeded()
+    expectNoDifference(icon.frame.minX, 0)
     #expect(cell.textField?.stringValue.hasPrefix("Member") == true)
   }
 
@@ -408,34 +412,32 @@ struct InspectorTests {
     let initial = state()
     inspector.apply(subject: initial.inspectorSubject, statusText: "", theme: .standard)
     let picker = inspector.accentPicker
-    expectNoDifference(picker.numberOfItems, WorkspaceAccent.allCases.count)
-    expectNoDifference(picker.itemArray.compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
-    expectNoDifference(picker.titleOfSelectedItem, "Blue")
-    expectNoDifference(picker.imagePosition, .imageOnly)
-    #expect(picker.itemArray.allSatisfy { $0.image != nil })
+    expectNoDifference(inspector.accentButtons.count, WorkspaceAccent.allCases.count)
+    expectNoDifference(inspector.accentButtons.compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
+    expectNoDifference(inspector.accentButtons.first { $0.state == .on }?.identifier?.rawValue, WorkspaceAccent.blue.rawValue)
+    #expect(inspector.accentButtons.allSatisfy { $0.image != nil })
+    #expect(picker.hasHorizontalScroller)
     expectNoDifference(picker.accessibilityValue() as? String, "Blue")
     var requested: [WorkspaceAccent] = []
     inspector.onAccentChanged = { id, accent in
       expectNoDifference(id, workspaceID)
       requested.append(accent)
     }
-    let action = try #require(picker.action)
+    let action = try #require(inspector.accentButtons.first?.action)
     for accent in WorkspaceAccent.allCases {
-      let item = try #require(picker.itemArray.first { $0.identifier?.rawValue == accent.rawValue })
-      picker.select(item)
-      _ = NSApp.sendAction(action, to: inspector, from: picker)
+      let item = try #require(inspector.accentButtons.first { $0.identifier?.rawValue == accent.rawValue })
+      _ = NSApp.sendAction(action, to: inspector, from: item)
     }
     expectNoDifference(requested, WorkspaceAccent.allCases.filter { $0 != .blue })
-    let original = try #require(picker.itemArray.last)
+    let original = try #require(inspector.accentButtons.last)
     inspector.apply(subject: initial.inspectorSubject, statusText: "1 waiting", theme: .standard)
-    #expect(picker.itemArray.last === original)
-    original.representedObject = roomID
-    picker.select(original)
-    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    #expect(inspector.accentButtons.last === original)
+    original.workspaceID = roomID
+    _ = NSApp.sendAction(action, to: inspector, from: original)
     expectNoDifference(requested.count, 5)
-    expectNoDifference(picker.titleOfSelectedItem, "Blue")
+    expectNoDifference(picker.accessibilityValue() as? String, "Blue")
     inspector.apply(subject: .empty, statusText: "", theme: .standard)
-    #expect(!picker.isEnabled)
+    #expect(inspector.accentButtons.isEmpty)
     #expect(picker.superview?.isHidden == true)
   }
 
@@ -782,7 +784,7 @@ struct InspectorTests {
       #expect(frame.minX >= 0 && frame.maxX <= width)
       #expect(frame.minY >= 0 && frame.height > 0)
     }
-    for picker in [inspector.shortcutPicker, inspector.accentPicker] {
+    for picker in [inspector.shortcutPicker as NSView, inspector.accentPicker as NSView] {
       let row = try #require(picker.superview as? NSStackView)
       expectNoDifference(row.arrangedSubviews.count, 2)
       let frame = picker.convert(picker.bounds, to: inspector.view)

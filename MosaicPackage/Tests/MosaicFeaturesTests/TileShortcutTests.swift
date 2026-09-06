@@ -185,7 +185,8 @@ struct TileShortcutTests {
 
   private func keyEvent(
     characters: String,
-    modifiers: NSEvent.ModifierFlags
+    modifiers: NSEvent.ModifierFlags,
+    keyCode: UInt16 = 0
   ) -> NSEvent {
     NSEvent.keyEvent(
       with: .keyDown,
@@ -197,7 +198,7 @@ struct TileShortcutTests {
       characters: characters,
       charactersIgnoringModifiers: characters,
       isARepeat: false,
-      keyCode: 0
+      keyCode: keyCode
     )!
   }
 
@@ -320,6 +321,18 @@ struct TileShortcutTests {
         keyEvent(characters: "h", modifiers: .command)
       )
     )
+  }
+
+  @Test func workspaceShortcutAcceptsShiftedDigitEvents() {
+    _ = NSApplication.shared
+    let keys: [(UInt16, String, Int)] = [
+      (29, ")", 0), (18, "!", 1), (19, "@", 2), (20, "#", 3), (21, "$", 4),
+      (23, "%", 5), (22, "^", 6), (26, "&", 7), (28, "*", 8), (25, "(", 9),
+    ]
+    for (keyCode, characters, digit) in keys {
+      expectNoDifference(MosaicRootViewController.workspaceShortcutDigit(from:
+        keyEvent(characters: characters, modifiers: [.command, .shift], keyCode: keyCode)), digit)
+    }
   }
 
   @Test

@@ -293,7 +293,7 @@ public final class MosaicRootViewController: NSViewController {
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
       let characters = event.charactersIgnoringModifiers,
       characters.count == 1,
-      let digit = Int(characters),
+      let digit = Int(characters) ?? event.characters(byApplyingModifiers: []).flatMap(Int.init),
       CanvasWorkspace.shortcutDigits.contains(digit)
     else { return nil }
     return digit
