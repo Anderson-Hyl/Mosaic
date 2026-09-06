@@ -2,6 +2,7 @@
 import AppKit
 import CustomDump
 import MosaicComponents
+import MosaicCore
 import Testing
 @testable import MosaicCanvas
 
@@ -352,6 +353,43 @@ struct WorkspaceCircleAppearanceTests {
     expectNoDifference(selected.colorAt(x: 120, y: 48), top)
     expectNoDifference(view.items.first?.circle, item.circle)
     #expect(view.hitTest(CGPoint(x: 120, y: 80)) == nil)
+  }
+
+  @Test func wireEndSnapsToCandidateOutlineEdge() {
+    let candidate = WorkspaceCirclePreviewView.ConnectionCandidate(
+      nodeID: .init(rawValue: UUID()), frame: CGRect(x: 100, y: -20, width: 40, height: 40))
+    expectNoDifference(WorkspaceCirclePreviewView.wireEnd(from: .zero, to: candidate), CGPoint(x: 97, y: 0))
+    expectNoDifference(WorkspaceCirclePreviewView.wireEnd(from: CGPoint(x: 120, y: 200), to: candidate),
+      CGPoint(x: 120, y: 23))
+    expectNoDifference(WorkspaceCirclePreviewView.wireEnd(from: CGPoint(x: 120, y: 0), to: candidate),
+      CGPoint(x: 120, y: 0))
+  }
+
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func pendingConnectOutlinesCandidateInIdentityColorOutsideItsFrame(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = try #require(NSAppearance(named: appearance))
+    let circle = CGRect(x: 20, y: 70, width: 80, height: 80)
+    view.apply(items: [.init(workspaceID: UUID(), circle: circle, name: "Wire", count: 1, accent: .orange)],
+      theme: .standard)
+    view.updateHover(at: CGPoint(x: circle.midX, y: circle.midY))
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: view.items[0]))
+    #expect(view.beginConnectionPreview(at: CGPoint(x: handle.midX, y: handle.midY)))
+    let frame = CGRect(x: 160, y: 80, width: 50, height: 40)
+    view.updateConnectionPreview(at: CGPoint(x: 185, y: 100),
+      candidate: .init(nodeID: .init(rawValue: UUID()), frame: frame))
+    let bitmap = try render(view)
+    let accent = try #require(MosaicPalette.color(WorkspaceAccent.orange.rgba).usingColorSpace(.deviceRGB))
+    let ring = try #require(bitmap.colorAt(x: Int(frame.minX) - 3, y: Int(frame.midY))?.usingColorSpace(.deviceRGB))
+    #expect(ring.alphaComponent > 0.9)
+    #expect(abs(ring.redComponent - accent.redComponent) < 0.08)
+    #expect(abs(ring.greenComponent - accent.greenComponent) < 0.08)
+    #expect(abs(ring.blueComponent - accent.blueComponent) < 0.08)
+    let inside = try #require(bitmap.colorAt(x: Int(frame.midX), y: Int(frame.midY)))
+    expectNoDifference(inside.alphaComponent, 0)
+    view.updateConnectionPreview(at: CGPoint(x: 185, y: 100))
+    let cleared = try #require(render(view).colorAt(x: Int(frame.minX) - 3, y: Int(frame.midY)))
+    expectNoDifference(cleared.alphaComponent, 0)
   }
 
   private func render(_ view: NSView) throws -> NSBitmapImageRep {

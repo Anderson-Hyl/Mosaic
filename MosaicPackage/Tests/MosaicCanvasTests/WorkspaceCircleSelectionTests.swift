@@ -88,9 +88,8 @@ struct WorkspaceCircleSelectionTests {
       canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
       expectNoDifference(preview.connectionPreview, nil)
     } else {
-      let target = try #require(canvas.finishCircleConnectionPreview(at: end))
-      expectNoDifference(target.workspaceID, id)
-      expectNoDifference(target.point, CanvasPoint(x: 200, y: 100))
+      let target = CanvasPoint(x: 200, y: 100)
+      expectNoDifference(canvas.finishCircleConnectionPreview(at: end), .blank(workspaceID: id, point: target))
       var requested: [CanvasPoint] = []
       canvas.callbacks.circleWireCreateTileRequested = { kind, agent, point, workspaceID in
         expectNoDifference(kind, .note)
@@ -98,13 +97,89 @@ struct WorkspaceCircleSelectionTests {
         expectNoDifference(workspaceID, self.id)
         requested.append(point)
       }
-      canvas.selectCircleWireCreateItem("note", workspaceID: target.workspaceID, point: target.point)
-      expectNoDifference(requested, [target.point])
-      canvas.selectCircleWireCreateItem("web", workspaceID: target.workspaceID, point: target.point)
-      expectNoDifference(requested, [target.point])
+      canvas.selectCircleWireCreateItem("note", workspaceID: id, point: target)
+      expectNoDifference(requested, [target])
+      canvas.selectCircleWireCreateItem("web", workspaceID: id, point: target)
+      expectNoDifference(requested, [target])
     }
     canvas.mouseUp(with: try mouse(.leftMouseUp, end))
     expectNoDifference(preview.connectionPreview, nil)
+    expectNoDifference(commits, 0)
+    expectNoDifference(canvas.currentSnapshot, original)
+    #expect(!controller.isWiring)
+  }
+
+  @Test(arguments: ["connect", "member", "escape"])
+  func connectionPreviewOverFreeTileIsPendingConnectUntilRelease(gesture: String) throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let controller = canvas.workspaceHarnessController
+    controller.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    let other = UUID(uuidString: "00000000-0000-4000-8000-000000000975")!
+    let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000976")!),
+      kind: .terminal, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
+    let member = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000977")!),
+      kind: .note, title: "Member", frame: .init(x: -300, y: 50, width: 120, height: 80), workspaceID: other)
+    canvas.apply(snapshot: .init(workspaceDomains: [
+      .init(id: id, name: "Wire", anchor: .zero),
+      .init(id: other, name: "Other", anchor: CanvasPoint(x: -300, y: -200)),
+    ], nodes: [free, member], viewport: .default), forceViewport: true)
+    let original = canvas.currentSnapshot
+    let preview = controller.circlePreview
+    preview.updateHover(at: CGPoint(x: 400, y: 300))
+    let item = try #require(preview.items.first { $0.workspaceID == id })
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: item))
+    var commits = 0
+    controller.onWireCreateAtBlank = { _, _, _ in commits += 1 }
+    controller.onWorkspaceMembershipAssigned = { _, _, _ in commits += 1 }
+    var created = 0
+    canvas.callbacks.circleWireCreateTileRequested = { _, _, _, _ in created += 1 }
+    var connected: [(CanvasNodeID, UUID)] = []
+    canvas.callbacks.circleWireConnectTileRequested = { connected.append(($0, $1)) }
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+    let overFree = CGPoint(x: 600, y: 400)
+    let overMember = CGPoint(x: 160, y: 400)
+    let candidate = WorkspaceCirclePreviewView.ConnectionCandidate(
+      nodeID: free.id, frame: CGRect(x: 550, y: 350, width: 120, height: 80))
+    canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: handle.midX, y: handle.midY)))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, overFree))
+    expectNoDifference(preview.connectionPreview, .init(workspaceID: id, pointer: overFree, candidate: candidate))
+    // Leaving the tile drops the pending state; another workspace's member is never a target.
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 600, y: 150)))
+    expectNoDifference(preview.connectionPreview?.candidate, nil)
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, overMember))
+    expectNoDifference(preview.connectionPreview?.candidate, nil)
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, overFree))
+    expectNoDifference(preview.connectionPreview?.candidate, candidate)
+    switch gesture {
+    case "connect":
+      canvas.mouseUp(with: try mouse(.leftMouseUp, overFree))
+      expectNoDifference(connected.map(\.0), [free.id])
+      expectNoDifference(connected.map(\.1), [id])
+    case "member":
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, overMember))
+      canvas.mouseUp(with: try mouse(.leftMouseUp, overMember))
+      expectNoDifference(connected.isEmpty, true)
+    default:
+      canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, overFree))
+      expectNoDifference(preview.connectionPreview, nil)
+      canvas.mouseUp(with: try mouse(.leftMouseUp, overFree))
+      expectNoDifference(connected.isEmpty, true)
+    }
+    expectNoDifference(preview.connectionPreview, nil)
+    expectNoDifference(created, 0)
     expectNoDifference(commits, 0)
     expectNoDifference(canvas.currentSnapshot, original)
     #expect(!controller.isWiring)

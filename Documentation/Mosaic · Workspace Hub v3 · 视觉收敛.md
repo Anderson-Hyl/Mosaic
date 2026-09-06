@@ -574,3 +574,21 @@ Tile 标记先画，Hub 后画，不追加标题、数量或连接线；密集�
 fold 与 reveal、深浅模式颜色，以及原 Hub 外观回归。日志
 `/tmp/mosaic-minimap-hub-tests.log`、`/tmp/mosaic-minimap-hub-build.log`。
 尚未重启，密集场景下实际辨识度待手动验收。
+
+### V3r13 拖线接入已有 tile
+
+用户指出：圆形 Hub 缺少把已有 tile 快速加入的手势，右键 Connect to Workspace… 不算快速。
+现在 ＋ 拖线经过**无归属**且已呈现的 tile 时进入待接入态：tile 外侧出现身份色圆角描边，
+线端吸附到描边边缘（仍是虚线）；离开 tile、经过 Hub 或其他 Workspace 的成员则退回普通预览。
+松手在待接入 tile 上连接，松手在空白处仍打开原类型菜单；已归属成员上松手取消，不换接、不创建。
+描边画在既有圆形层（位于 tile 之下），不新增 per-tile view、layer、计时器或命中范围。
+
+新增 workspaceWireConnectTileTapped：校验 ready / harness / room / modal / 锁定 / 总览 /
+maximize、唯一 Workspace 与 tile 当前无归属，复用 applyWorkspaceMembership。tile 的几何、
+内容、runtime、selection 与相机不变；expandedWorkspaceID 指向该 Hub；折叠组临时露出新成员，
+与 V3r7 一致。一次 Undo / Redo，走既有持久化。Esc 取消的序列不连接。
+
+51 tests / 3 suites 与 Debug build 通过：真实 mouseDown / drag / mouseUp 三种分流（连接、
+他组成员、Esc）、候选进出、线端吸附几何、深浅色描边像素与清除、folded / unfolded 下数据库
+保存与单步撤销、成员 / 未知目标零 mutation。日志 `/tmp/mosaic-wire-connect-tests.log`、
+`/tmp/mosaic-wire-connect-build.log`。未重启，真实观感待手动验收；tile 拖到 Hub 上的反向手势未做。

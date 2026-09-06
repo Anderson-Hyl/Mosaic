@@ -752,6 +752,8 @@ public struct AppFeature {
     case workspaceMemberNavigationRequested(workspaceID: UUID, nodeID: CanvasNodeID)
     case inspectorAddTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool? = nil)
     case workspaceWireCreateTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool?, point: CanvasPoint)
+    /// Circle wire released on a free tile: it joins the workspace in place.
+    case workspaceWireConnectTileTapped(workspaceID: UUID, nodeID: CanvasNodeID)
     case workspaceFocusAbandoned
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
@@ -966,6 +968,7 @@ public struct AppFeature {
     case .canvas(.createTile),
       .inspectorAddTileTapped,
       .workspaceWireCreateTileTapped,
+      .workspaceWireConnectTileTapped,
       .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
@@ -1356,6 +1359,23 @@ public struct AppFeature {
         state.canvas.focusedNodeID = id
         Self.ensureFocusedMemberIsPresented(state: &state)
         state.issueWorkspaceCameraRequest(.revealMember(frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceWireConnectTileTapped(workspaceID, nodeID):
+        // Membership only: the tile keeps its frame, content, runtime and
+        // selection. A folded workspace shows the newcomer temporarily, the
+        // same way a wire-created member stays visible.
+        guard state.usesWorkspaceHarness, state.phase == .ready, state.roomID != nil,
+          !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
+          !state.canvas.isPresentingMaximize,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          state.canvas.nodes[id: nodeID]?.workspaceID == nil,
+          Self.applyWorkspaceMembership(nodeIDs: [nodeID], workspaceID: workspaceID, state: &state)
+        else { return .none }
+        state.expandedWorkspaceID = workspaceID
+        if state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true {
+          state.revealedWorkspaceMemberIDs.insert(nodeID)
+        }
         return persistCanvasEffect(state: state)
 
       case let .inspectorAddTileTapped(workspaceID, kind, agent):

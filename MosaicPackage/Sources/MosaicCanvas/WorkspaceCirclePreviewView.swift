@@ -45,11 +45,33 @@ final class WorkspaceCirclePreviewView: NSView {
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
   private(set) var hoveredWorkspaceID: UUID?
   private(set) var revealedContextWorkspaceID: UUID?
+  /// A free tile under the wire: releasing there connects it instead of creating.
+  struct ConnectionCandidate: Equatable {
+    var nodeID: CanvasNodeID
+    var frame: CGRect
+  }
   struct ConnectionPreview: Equatable {
     var workspaceID: UUID
     var pointer: CGPoint
+    var candidate: ConnectionCandidate?
   }
   private(set) var connectionPreview: ConnectionPreview?
+
+  static func candidateOutline(for candidate: ConnectionCandidate) -> CGRect {
+    candidate.frame.insetBy(dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread)
+  }
+
+  /// Where the wire ends: the outline edge on the way from the handle to the tile center.
+  static func wireEnd(from origin: CGPoint, to candidate: ConnectionCandidate) -> CGPoint {
+    let outline = candidateOutline(for: candidate)
+    let center = CGPoint(x: outline.midX, y: outline.midY)
+    let dx = center.x - origin.x, dy = center.y - origin.y
+    guard dx != 0 || dy != 0, !outline.contains(origin) else { return center }
+    var scale = CGFloat.greatestFiniteMagnitude
+    if dx != 0 { scale = min(scale, (outline.width / 2) / abs(dx)) }
+    if dy != 0 { scale = min(scale, (outline.height / 2) / abs(dy)) }
+    return CGPoint(x: center.x - dx * scale, y: center.y - dy * scale)
+  }
 
   static func connectionHandle(for item: Item) -> CGRect? {
     guard item.circle.width >= 56 else { return nil }
@@ -86,9 +108,10 @@ final class WorkspaceCirclePreviewView: NSView {
     return true
   }
 
-  func updateConnectionPreview(at point: CGPoint) {
+  func updateConnectionPreview(at point: CGPoint, candidate: ConnectionCandidate? = nil) {
     guard connectionPreview != nil else { return }
     connectionPreview?.pointer = point
+    connectionPreview?.candidate = candidate
     needsDisplay = true
   }
 
@@ -446,13 +469,25 @@ final class WorkspaceCirclePreviewView: NSView {
     if let preview = connectionPreview,
       let item = items.first(where: { $0.workspaceID == preview.workspaceID }),
       let handle = Self.connectionHandle(for: item) {
+      let origin = CGPoint(x: handle.midX, y: handle.midY)
+      let accent = MosaicPalette.color(item.accent.rgba)
       let line = NSBezierPath()
-      line.move(to: CGPoint(x: handle.midX, y: handle.midY))
-      line.line(to: preview.pointer)
+      line.move(to: origin)
+      line.line(to: preview.candidate.map { Self.wireEnd(from: origin, to: $0) } ?? preview.pointer)
       line.lineWidth = 2
       line.setLineDash([6, 4], count: 2, phase: 0)
-      MosaicPalette.color(item.accent.rgba).setStroke()
+      accent.setStroke()
       line.stroke()
+      if let candidate = preview.candidate {
+        // Pending connect: the tile gets the workspace's identity outline. The
+        // view sits below tiles, so only the part outside the frame shows.
+        let radius = theme.cornerRadiusMedium + MosaicSelectionChrome.haloSpread
+        let outline = NSBezierPath(roundedRect: Self.candidateOutline(for: candidate),
+          xRadius: radius, yRadius: radius)
+        outline.lineWidth = MosaicSelectionChrome.selectedBorderWidth * 2
+        accent.setStroke()
+        outline.stroke()
+      }
     }
     let colors = [MosaicPalette.resolved(theme.colors.background),
       MosaicPalette.resolved(theme.colors.canvasBackground)]

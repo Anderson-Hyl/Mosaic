@@ -233,6 +233,52 @@ struct WorkspaceHubNavigationTests {
     expectNoDifference(store.state.canvas.nodes.last, added)
   }
 
+  @Test(arguments: [false, true])
+  func wireConnectAddsFreeTileInPlaceWithOneUndo(isFolded: Bool) async throws {
+    let store = try await readyStore(isFolded: isFolded)
+    await store.send(.canvas(.createTile(kind: .terminal, at: CanvasPoint(x: -1200, y: 800),
+      snapToWorkspaceLayout: false)))
+    await store.finish()
+    let tile = try #require(store.state.canvas.nodes.last)
+    expectNoDifference(tile.workspaceID, nil)
+    let before = store.state
+    await store.send(.workspaceWireConnectTileTapped(workspaceID: workspaceID, nodeID: tile.id))
+    await store.finish()
+    let after = store.state
+    let connected = try #require(after.canvas.nodes[id: tile.id])
+    expectNoDifference(connected.workspaceID, workspaceID)
+    expectNoDifference(connected.frame, tile.frame)
+    expectNoDifference(connected.content, tile.content)
+    expectNoDifference(Array(after.canvas.nodes.dropLast()), Array(before.canvas.nodes.dropLast()))
+    expectNoDifference(after.canvas.workspaceDomains, before.canvas.workspaceDomains)
+    expectNoDifference(after.canvas.selection, before.canvas.selection)
+    expectNoDifference(after.canvas.focusedNodeID, before.canvas.focusedNodeID)
+    expectNoDifference(after.canvas.viewport, before.canvas.viewport)
+    expectNoDifference(after.workspaceCameraRequest, before.workspaceCameraRequest)
+    expectNoDifference(after.expandedWorkspaceID, workspaceID)
+    expectNoDifference(after.revealedWorkspaceMemberIDs.contains(tile.id), isFolded)
+    expectNoDifference(after.undoStack.count, before.undoStack.count + 1)
+    let saved = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(saved.nodes, Array(after.canvas.nodes))
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes[id: tile.id], connected)
+  }
+
+  @Test func wireConnectRejectsMembersAndUnknownTargetsWithoutUndo() async throws {
+    let store = try await readyStore()
+    let before = store.state
+    await store.send(.workspaceWireConnectTileTapped(workspaceID: workspaceID, nodeID: nodeID))
+    await store.send(.workspaceWireConnectTileTapped(workspaceID: roomID, nodeID: nodeID))
+    await store.send(.workspaceWireConnectTileTapped(workspaceID: workspaceID,
+      nodeID: CanvasNodeID(rawValue: UUID())))
+    await store.finish()
+    expectNoDifference(store.state, before)
+  }
+
   @Test func wireCreationRejectsInvalidTargetAndPointWithoutUndo() async throws {
     let store = try await readyStore()
     let before = store.state

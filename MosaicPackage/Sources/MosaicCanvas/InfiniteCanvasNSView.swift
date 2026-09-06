@@ -902,7 +902,20 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
 #if DEBUG
-  func finishCircleConnectionPreview(at point: CGPoint) -> (workspaceID: UUID, point: CanvasPoint)? {
+  enum CircleWireDrop: Equatable {
+    case blank(workspaceID: UUID, point: CanvasPoint)
+    case tile(workspaceID: UUID, nodeID: CanvasNodeID)
+  }
+
+  /// Only a presented tile that belongs to no workspace can be wired in; hubs
+  /// and existing members are not targets, so the wire simply cancels there.
+  func circleConnectionCandidate(at point: CGPoint) -> WorkspaceCirclePreviewView.ConnectionCandidate? {
+    guard bounds.contains(point), workspaceHarness.circleHubHit(at: point) == nil,
+      let node = hitTestNode(at: transform.worldPoint(for: point)), node.workspaceID == nil else { return nil }
+    return .init(nodeID: node.id, frame: transform.viewRect(for: node.frame))
+  }
+
+  func finishCircleConnectionPreview(at point: CGPoint) -> CircleWireDrop? {
     let preview = workspaceHarness.circlePreview
     defer { preview.cancelConnectionPreview() }
     guard workspaceRendererMode == .harness, workspaceHarness.isCirclePreview,
@@ -911,9 +924,12 @@ public final class InfiniteCanvasNSView: NSView {
       let item = preview.items.first(where: { $0.workspaceID == session.workspaceID }),
       let handle = WorkspaceCirclePreviewView.connectionHandle(for: item),
       hypot(point.x - handle.midX, point.y - handle.midY) > dragActivationSlop,
-      workspaceHarness.circleHubHit(at: point) == nil,
-      hitTestNode(at: transform.worldPoint(for: point)) == nil else { return nil }
-    return (session.workspaceID, transform.worldPoint(for: point))
+      workspaceHarness.circleHubHit(at: point) == nil else { return nil }
+    if let candidate = circleConnectionCandidate(at: point) {
+      return .tile(workspaceID: session.workspaceID, nodeID: candidate.nodeID)
+    }
+    guard hitTestNode(at: transform.worldPoint(for: point)) == nil else { return nil }
+    return .blank(workspaceID: session.workspaceID, point: transform.worldPoint(for: point))
   }
 #endif
 
@@ -2406,7 +2422,9 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
     if circleConnectionDragActive {
-      workspaceHarness.circlePreview.updateConnectionPreview(at: convert(event.locationInWindow, from: nil))
+      let point = convert(event.locationInWindow, from: nil)
+      workspaceHarness.circlePreview.updateConnectionPreview(at: point,
+        candidate: circleConnectionCandidate(at: point))
       return
     }
     if let pending = pendingCircleClick {
@@ -2745,8 +2763,13 @@ public final class InfiniteCanvasNSView: NSView {
     }
     if circleConnectionDragActive {
       circleConnectionDragActive = false
-      if let target = finishCircleConnectionPreview(at: convert(event.locationInWindow, from: nil)) {
-        presentWireCreateMenu(workspaceID: target.workspaceID, at: target.point, event: event, circleOrigin: true)
+      switch finishCircleConnectionPreview(at: convert(event.locationInWindow, from: nil)) {
+      case let .blank(workspaceID, point):
+        presentWireCreateMenu(workspaceID: workspaceID, at: point, event: event, circleOrigin: true)
+      case let .tile(workspaceID, nodeID):
+        callbacks.circleWireConnectTileRequested(nodeID, workspaceID)
+      case nil:
+        break
       }
       return
     }

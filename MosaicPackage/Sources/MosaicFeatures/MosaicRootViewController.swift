@@ -1051,6 +1051,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onCircleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
       self?.store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID, kind: kind, agent: agent, point: point))
     }
+    canvas.onCircleWireConnectTileRequested = { [weak self] nodeID, workspaceID in
+      self?.store.send(.workspaceWireConnectTileTapped(workspaceID: workspaceID, nodeID: nodeID))
+    }
     canvas.onWorkspaceRadialArrangementRequested = { [weak self] workspaceID in
       self?.arrangeWorkspaceRadially(workspaceID)
     }
