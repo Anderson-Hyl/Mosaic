@@ -193,3 +193,9 @@ WorkspaceRegionTests 的 viewport 创建测试仍等待 outlineLoaded，但当�
 最初跨全部相关原生视图的组合运行没有完成汇总，退出码 0 不算通过；最后输出在 harness
 原生窗口动画测试附近，提前结束的具体原因尚未定位。改为分组回归，不声称全套通过。
 日志 `/tmp/mosaic-workspace-v3-regression-tests.log`、`/tmp/mosaic-workspace-only-regression-tests.log`。
+
+Circle / Zoom 独立回归 17 tests / 4 suites 完整通过，日志
+`/tmp/mosaic-workspace-circle-regression-tests.log`。加入 WorkspaceHubInteractionTests 的组合
+仍提前结束（最后输出为 canvasEscapeRespectsEditingBeforeExitingWorkspaceFocus），不能据此
+归因于单个 harness 测试；相关日志 `/tmp/mosaic-workspace-canvas-regression-tests.log`。
+上述 163 + 17 项为不重复的通过分组，不能替代完整原生窗口测试验收。
