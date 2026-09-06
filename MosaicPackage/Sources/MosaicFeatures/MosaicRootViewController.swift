@@ -430,7 +430,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   func fitInspectedWorkspace(_ workspaceID: UUID) {
-    guard store.overview == nil, !store.isAppLocked,
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID else { return }
     store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
@@ -460,7 +460,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
-    guard store.overview == nil, !store.isAppLocked,
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID, subject.memberCount > 0,
       subject.value.isFolded != isFolded else { return }
@@ -468,7 +468,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   func navigateToInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
-    guard store.overview == nil, !store.isAppLocked,
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID,
       subject.members.contains(where: { $0.id == nodeID }) else { return }

@@ -275,6 +275,20 @@ struct InspectorTests {
     expectNoDifference(lockedStore.withState { $0 }, locked)
   }
 
+  @Test func inspectorNavigationAndFoldDoNotInterruptIdentitySheet() {
+    let store = Store(initialState: state()) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.editInspectedWorkspaceIdentity(workspaceID)
+    let editing = store.withState { $0 }
+    #expect(editing.workspaceRename != nil)
+    root.fitInspectedWorkspace(workspaceID)
+    expectNoDifference(store.withState { $0 }, editing)
+    root.setInspectedWorkspaceFolded(workspaceID, isFolded: !editing.canvas.workspaceDomains[0].isFolded)
+    expectNoDifference(store.withState { $0 }, editing)
+    root.navigateToInspectedMember(tileID, workspaceID: workspaceID)
+    expectNoDifference(store.withState { $0 }, editing)
+  }
+
   @Test func inspectorShortcutTracksSubjectAndUsesWorkspaceChord() throws {
     let inspector = InspectorViewController()
     inspector.loadViewIfNeeded()

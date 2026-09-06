@@ -173,3 +173,11 @@ Change… pull-down。占用快捷键仍禁用并显示所属 Workspace；无绑
 包含窄面板宽度、每行仅标题/控件、当前值同步、拒绝请求恢复与既有成员操作回归。
 日志 `/tmp/mosaic-inspector-pickers-tests.log`、`/tmp/mosaic-inspector-pickers-build.log`。
 未重启应用。
+
+## V3k · Modal 交互边界
+
+Fit、Fold / Unfold 与成员导航现在与编辑/换接入口一样检查 isModalSheetPresented。
+正在编辑身份时，过期 Inspector 回调不能改变相机、折叠或 tile selection。
+61 tests / 5 suites 完整通过，Debug build succeeded、diff check 通过。
+新增测试逐个触发上述入口并比较完整 AppFeature.State，确认未打断编辑草稿。
+日志 `/tmp/mosaic-inspector-modal-tests.log`、`/tmp/mosaic-inspector-modal-build.log`。
