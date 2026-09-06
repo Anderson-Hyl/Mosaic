@@ -324,3 +324,12 @@ attention 下菜单身份稳定及 root 无效上下文回归。日志 `/tmp/mos
 62 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。新增 reducer 集成测试
 验证真实数据库拒绝后完整 AppFeature state 可恢复为原值，无部分画布 / 选择 / 历史修改。
 日志 `/tmp/mosaic-room-move-feedback-tests.log`、`/tmp/mosaic-room-move-feedback-build.log`。
+
+## V3o · Inspector actions 交叉回归
+
+MoveToRoom、WorkspaceRoomMove、WorkspaceDelete、WorkspaceMembershipFeature、
+WorkspaceOpenSpace、WorkspaceMemberCreation、WorkspaceCreationSelection、
+WorkspaceFoldPersistence：43 tests / 8 suites 完整通过。
+日志 `/tmp/mosaic-inspector-actions-regression-tests.log`。连同上述各切片的原生 Inspector
+回归与 Debug build，确认本批 action 接线没有要求下一步补救才能使用。未声称全量 package
+测试通过；真实菜单呈现、toast 与移动观感仍待后续手动验收，不自动重启、不切默认 renderer。
