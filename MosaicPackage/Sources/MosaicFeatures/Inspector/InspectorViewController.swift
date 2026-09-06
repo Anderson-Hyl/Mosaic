@@ -163,6 +163,7 @@ final class InspectorViewController: NSViewController {
     shortcutPicker.setAccessibilityLabel("Change workspace shortcut")
     accentPicker.target = self
     accentPicker.action = #selector(changeAccent(_:))
+    accentPicker.imagePosition = .imageOnly
     accentPicker.setAccessibilityIdentifier("mosaic-inspector-accent-picker")
     accentPicker.setAccessibilityLabel("Change workspace identity color")
     accentPicker.toolTip = "Workspace identity color. Selection and attention use their own colors."
@@ -434,7 +435,11 @@ final class InspectorViewController: NSViewController {
       accentPicker.isEnabled = false
       return
     }
-    defer { accentPicker.selectItem(withTitle: workspace.value.accent.title) }
+    defer {
+      accentPicker.selectItem(withTitle: workspace.value.accent.title)
+      accentPicker.setAccessibilityValue(workspace.value.accent.title)
+      accentPicker.toolTip = "Identity color: \(workspace.value.accent.title)"
+    }
     guard accentMenuWorkspaceID != workspace.value.id || accentMenuValue != workspace.value.accent else { return }
     accentMenuWorkspaceID = workspace.value.id
     accentMenuValue = workspace.value.accent
@@ -444,6 +449,12 @@ final class InspectorViewController: NSViewController {
       accentPicker.lastItem?.identifier = .init(accent.rawValue)
       accentPicker.lastItem?.representedObject = workspace.value.id
       accentPicker.lastItem?.state = accent == workspace.value.accent ? .on : .off
+      let rgba = accent.rgba
+      accentPicker.lastItem?.image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+        NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha).setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+        return true
+      }
     }
     accentPicker.isEnabled = true
   }

@@ -16,6 +16,20 @@ import Testing
   try $0.bootstrapDatabase()
 })
 struct InspectorTests {
+  @Test(arguments: CanvasNodeKind.allCases)
+  func memberRowsUseCanonicalKindIcons(kind: CanvasNodeKind) throws {
+    let list = InspectorMemberListView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+    list.apply(members: [.init(id: tileID, title: "Member", kind: kind, isHidden: false)], theme: .standard)
+    let table = try #require(list.documentView as? NSTableView)
+    let cell = try #require(list.tableView(table, viewFor: nil, row: 0) as? NSTableCellView)
+    let icon = try #require(cell.imageView)
+    let image = try #require(icon.image)
+    let expected = try #require(NSImage(systemSymbolName: kind.systemImage, accessibilityDescription: nil))
+    expectNoDifference(image.tiffRepresentation, expected.tiffRepresentation)
+    #expect(!icon.isAccessibilityElement())
+    #expect(cell.textField?.stringValue.hasPrefix("Member") == true)
+  }
+
   private let roomID = UUID(uuidString: "00000000-0000-4000-8000-000000000901")!
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
@@ -383,6 +397,9 @@ struct InspectorTests {
     expectNoDifference(picker.numberOfItems, WorkspaceAccent.allCases.count)
     expectNoDifference(picker.itemArray.compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
     expectNoDifference(picker.titleOfSelectedItem, "Blue")
+    expectNoDifference(picker.imagePosition, .imageOnly)
+    #expect(picker.itemArray.allSatisfy { $0.image != nil })
+    expectNoDifference(picker.accessibilityValue() as? String, "Blue")
     var requested: [WorkspaceAccent] = []
     inspector.onAccentChanged = { id, accent in
       expectNoDifference(id, workspaceID)

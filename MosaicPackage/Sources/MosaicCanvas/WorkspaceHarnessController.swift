@@ -4028,6 +4028,7 @@ public final class WorkspaceHarnessController {
           count: workspaceMembers.count,
           waitingCount: memberCounts.waiting,
           isSelected: presentation.expandedWorkspaceID == workspace.id,
+          accent: workspace.accent,
           context: [workspace.summary.isEmpty ? workspace.directoryPath ?? "" : workspace.summary,
             workspace.shortcutDigit.map { "⌘⇧\($0)" } ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · "),

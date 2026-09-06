@@ -150,8 +150,10 @@ struct WorkspaceCirclePreviewTests {
     // Low zoom does not defer invalidation until the line becomes visible again.
     expectNoDifference(controller.circleRouteCache.recomputeCount, count + 1)
     workspace.name = "Renamed"
+    workspace.accent = .pink
     workspace.isFolded = true
     controller.apply(workspaces: [workspace], nodes: nodes)
+    expectNoDifference(controller.circlePreview.items.first?.accent, .pink)
     expectNoDifference(controller.circleRouteCache.recomputeCount, count + 1)
     nodes.removeLast()
     controller.apply(workspaces: [workspace], nodes: nodes)

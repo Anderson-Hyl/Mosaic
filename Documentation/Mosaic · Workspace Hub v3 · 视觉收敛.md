@@ -387,3 +387,18 @@ free tile、folded / revealed、56pt 聚合、running / succeeded / failed / cle
 与 legacy → circle 清理回归；并重跑旧 renderer 的沿线脉冲测试。固定测试时钟，无真实 PTY、
 BEL 声音或用户数据修改。日志 `/tmp/mosaic-hub-waiting-projection-tests.log`、
 `/tmp/mosaic-hub-waiting-projection-build.log`。未重启应用或切换默认 renderer。
+
+## V3r1 · 用户反馈：身份色与成员图标
+
+Identity Color 原先只保存到 Workspace，没有进入圆形 Item 投影。现由 Workspace accent
+驱动圆形轮廓，选中继续由加粗轮廓与 app accent 外圈区分；身份图标 / 数量保持中性同色，
+waiting 弧线仍用独立 token。改色只刷新投影，不重算世界路线。
+
+Inspector 色值使用原生 popup 的 imageOnly 呈现六种已有颜色样本，菜单保留颜色名称，
+AX value 与 tooltip 保留可读名称；不扩展 palette，不引入自由颜色或第二个持久字段。
+成员行在名称前加入 CanvasNodeKind.systemImage，复用原有 SF Symbols，16pt 图标对齐
+第一行；装饰图标不单独朗读，保持行级名称、状态和动作。
+
+64 tests / 3 suites 完整通过，Debug build succeeded。含深浅色改色像素、选中/身份/waiting
+隔离、路线缓存，以及所有 tile kind 的图标映射。日志 `/tmp/mosaic-identity-member-icons-tests.log`、
+`/tmp/mosaic-identity-member-icons-build.log`。未重启，原生色样实际显示仍待手动验收。

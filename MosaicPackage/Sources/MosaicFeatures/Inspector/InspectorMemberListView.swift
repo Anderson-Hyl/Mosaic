@@ -186,15 +186,27 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
       label.maximumNumberOfLines = 2
       label.lineBreakMode = .byTruncatingTail
       label.translatesAutoresizingMaskIntoConstraints = false
+      let icon = NSImageView(frame: .zero)
+      icon.imageScaling = .scaleProportionallyDown
+      icon.translatesAutoresizingMaskIntoConstraints = false
+      icon.setAccessibilityElement(false)
+      cell.addSubview(icon)
+      cell.imageView = icon
       cell.addSubview(label)
       cell.textField = label
       NSLayoutConstraint.activate([
-        label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: theme.spacingS),
+        icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: theme.spacingS),
+        icon.widthAnchor.constraint(equalToConstant: 16),
+        icon.heightAnchor.constraint(equalToConstant: 16),
+        icon.topAnchor.constraint(equalTo: label.topAnchor),
+        label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: theme.spacingS),
         label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -theme.spacingS),
         label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
       ])
     }
     let member = members[row]
+    cell.imageView?.image = NSImage(systemSymbolName: member.kind.systemImage, accessibilityDescription: nil)
+    cell.imageView?.contentTintColor = theme.colors.grayText
     let kind = member.kind == .windowStream ? "Window" : member.kind == .git ? "Git" : member.kind.rawValue.capitalized
     let name = member.title.isEmpty ? "Untitled \(kind)" : member.title
     let status = member.kind.carriesProcess ? statuses[member.id] : nil

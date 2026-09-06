@@ -13,6 +13,7 @@ final class WorkspaceCirclePreviewView: NSView {
     var count: Int
     var waitingCount: Int = 0
     var isSelected = false
+    var accent: WorkspaceAccent = .standard
     var context = ""
     var isFolded = false
     var hiddenCount = 0
@@ -399,7 +400,7 @@ final class WorkspaceCirclePreviewView: NSView {
       }
       // Opaque two-stop surface, no backdrop sampling, blur or per-hub layers.
       surfaceGradient?.draw(in: path, angle: 90)
-      (item.isSelected ? theme.colors.accent : theme.colors.grayText).setStroke()
+      MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
       if let waiting = Self.waitingArc(for: item, theme: theme) {

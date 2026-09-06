@@ -8,6 +8,25 @@ import Testing
 @MainActor
 struct WorkspaceCircleAppearanceTests {
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func identityColorChangesSelectedOutlineWithoutRecoloringContent(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = NSAppearance(named: appearance)
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      waitingCount: 1, isSelected: true)
+    view.apply(items: [item], theme: .standard)
+    let blue = try render(view)
+    item.accent = .pink
+    view.apply(items: [item], theme: .standard)
+    let pink = try render(view)
+    #expect(blue.colorAt(x: 80, y: 80) != pink.colorAt(x: 80, y: 80))
+    expectNoDifference(blue.colorAt(x: 78, y: 80), pink.colorAt(x: 78, y: 80))
+    expectNoDifference(blue.colorAt(x: 120, y: 48), pink.colorAt(x: 120, y: 48))
+    expectNoDifference(blue.colorAt(x: 153, y: 47), pink.colorAt(x: 153, y: 47))
+  }
+
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func waitingArcIsSeparateFromSelectionAndIdentity(appearance: NSAppearance.Name) throws {
     let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
     view.appearance = NSAppearance(named: appearance)
