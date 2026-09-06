@@ -474,3 +474,7 @@ resize / detach、交互不可用时清理预览。功能仅位于现有 DEBUG c
 29 tests / 3 suites 通过，Debug build succeeded；覆盖事件级取消 / 松手零提交、原快照
 不变，以及 hover、尺寸与几何失效护栏。日志 `/tmp/mosaic-circle-wire-preview-tests.log`、
 `/tmp/mosaic-circle-wire-preview-build.log`。未重启，尚无类型菜单、落点创建或已有 tile 吸附。
+
+V3r6 手动反馈补充：未确认的拖线预览改为 6pt 实段 / 4pt 间隔的静态虚线，保持身份色与
+2pt 线宽；已有关系线不变，不增加动画计时器。29 tests / 3 suites 与 Debug build 通过，
+日志 `/tmp/mosaic-dashed-preview-tests.log`、`/tmp/mosaic-dashed-preview-build.log`。未重启。

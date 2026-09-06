@@ -434,6 +434,7 @@ final class WorkspaceCirclePreviewView: NSView {
       line.move(to: CGPoint(x: handle.midX, y: handle.midY))
       line.line(to: preview.pointer)
       line.lineWidth = 2
+      line.setLineDash([6, 4], count: 2, phase: 0)
       MosaicPalette.color(item.accent.rgba).setStroke()
       line.stroke()
     }
