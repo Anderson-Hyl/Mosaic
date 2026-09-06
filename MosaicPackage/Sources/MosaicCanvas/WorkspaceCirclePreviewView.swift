@@ -32,12 +32,36 @@ final class WorkspaceCirclePreviewView: NSView {
   var theme = MosaicTheme.standard
   var accessibilityAvailable = true {
     didSet {
-      if !accessibilityAvailable { updateHover(at: nil) }
+      if !accessibilityAvailable {
+        updateHover(at: nil)
+        revealedContextWorkspaceID = nil
+        needsDisplay = true
+      }
     }
   }
   var onAccessibilityActivate: ((UUID, Bool) -> Void)?
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
   private(set) var hoveredWorkspaceID: UUID?
+  private(set) var revealedContextWorkspaceID: UUID?
+
+  func isContextVisible(for item: Item) -> Bool {
+    accessibilityAvailable && item.circle.width >= 56 && !item.detailText.isEmpty
+      && (hoveredWorkspaceID == item.workspaceID || revealedContextWorkspaceID == item.workspaceID)
+  }
+
+  private func setAccessibleContext(_ id: UUID, revealed: Bool) -> Bool {
+    guard let item = accessibleItem(id), item.circle.width >= 56,
+      !item.detailText.isEmpty else { return false }
+    if revealed {
+      hoveredWorkspaceID = nil
+      revealedContextWorkspaceID = id
+    } else {
+      if revealedContextWorkspaceID == id { revealedContextWorkspaceID = nil }
+      if hoveredWorkspaceID == id { hoveredWorkspaceID = nil }
+    }
+    needsDisplay = true
+    return true
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -71,8 +95,9 @@ final class WorkspaceCirclePreviewView: NSView {
           && hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
       }?.workspaceID
     }
-    guard hoveredWorkspaceID != id else { return }
+    guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
     hoveredWorkspaceID = id
+    revealedContextWorkspaceID = nil
     needsDisplay = true
   }
 
@@ -112,6 +137,7 @@ final class WorkspaceCirclePreviewView: NSView {
       self.id = id
     }
     var item: Item? { owner?.accessibleItem(id) }
+    func setContext(revealed: Bool) -> Bool { owner?.setAccessibleContext(id, revealed: revealed) ?? false }
     func activate(navigate: Bool) -> Bool {
       guard let owner, item != nil, let action = owner.onAccessibilityActivate else { return false }
       action(id, navigate)
@@ -130,11 +156,28 @@ final class WorkspaceCirclePreviewView: NSView {
       setAccessibilityParent(owner)
       setAccessibilityIdentifier("mosaic.circleHub.\(id.uuidString)")
       setAccessibilityHelp("Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection.")
-      setAccessibilityCustomActions([
-        NSAccessibilityCustomAction(name: "Fit Workspace", handler: { [context] in
-          context.activate(navigate: true)
-        })
-      ])
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+      guard Thread.isMainThread else { return nil }
+      let state: (available: Bool, reveal: Bool?) = MainActor.assumeIsolated { [context] in
+        guard let item = context.item else { return (false, nil) }
+        let reveal = item.circle.width >= 56 && !item.detailText.isEmpty
+          ? context.owner?.isContextVisible(for: item) != true : nil
+        return (true, reveal)
+      }
+      guard state.available else { return [] }
+      var actions = [NSAccessibilityCustomAction(name: "Fit Workspace", handler: { [context] in
+        guard Thread.isMainThread else { return false }
+        return MainActor.assumeIsolated { context.activate(navigate: true) }
+      })]
+      if let reveal = state.reveal {
+        actions.append(NSAccessibilityCustomAction(name: reveal ? "Show Context" : "Hide Context", handler: { [context] in
+          guard Thread.isMainThread else { return false }
+          return MainActor.assumeIsolated { context.setContext(revealed: reveal) }
+        }))
+      }
+      return actions
     }
 
     override func accessibilityLabel() -> String? {
@@ -264,6 +307,11 @@ final class WorkspaceCirclePreviewView: NSView {
         != items.first(where: { $0.workspaceID == id })?.circle {
       hoveredWorkspaceID = nil
     }
+    if let id = revealedContextWorkspaceID,
+      self.items.first(where: { $0.workspaceID == id })?.circle
+        != items.first(where: { $0.workspaceID == id })?.circle {
+      revealedContextWorkspaceID = nil
+    }
     self.items = items
     self.theme = theme
     needsDisplay = true
@@ -321,7 +369,7 @@ final class WorkspaceCirclePreviewView: NSView {
             .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
           ])
       }
-      if hoveredWorkspaceID == item.workspaceID, accessibilityAvailable, !item.detailText.isEmpty {
+      if isContextVisible(for: item) {
         (item.detailText as NSString).draw(in: Self.contextFrame(for: item, theme: theme),
           withAttributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.grayText,
             .paragraphStyle: centered])

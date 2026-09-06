@@ -7,6 +7,52 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test func accessibleContextIsExplicitTransientAndDoesNotActivateWorkspace() throws {
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 240))
+    let view = WorkspaceCirclePreviewView(frame: host.bounds)
+    host.addSubview(view)
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      context: "Context")
+    view.apply(items: [item], theme: .standard)
+    var activations = 0
+    view.onAccessibilityActivate = { _, _ in activations += 1 }
+    let element = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+    let show = try #require(element.accessibilityCustomActions()?.first { $0.name == "Show Context" })
+    expectDifference(view.revealedContextWorkspaceID) {
+      #expect(show.handler?() == true)
+    } changes: {
+      $0 = item.workspaceID
+    }
+    #expect(view.isContextVisible(for: item))
+    #expect(show.handler?() == true)
+    #expect(view.isContextVisible(for: item))
+    let hide = try #require(element.accessibilityCustomActions()?.first { $0.name == "Hide Context" })
+    #expect(hide.handler?() == true)
+    #expect(!view.isContextVisible(for: item))
+    #expect(show.handler?() == true)
+    item.waitingCount = 1
+    view.apply(items: [item], theme: .standard)
+    #expect(view.isContextVisible(for: item))
+    item.circle.origin.x += 20
+    view.apply(items: [item], theme: .standard)
+    #expect(!view.isContextVisible(for: item))
+    #expect(show.handler?() == true)
+    view.updateHover(at: nil)
+    #expect(!view.isContextVisible(for: item))
+    view.accessibilityAvailable = false
+    #expect(show.handler?() == false)
+    view.accessibilityAvailable = true
+    item.circle.size = CGSize(width: 40, height: 40)
+    view.apply(items: [item], theme: .standard)
+    #expect(show.handler?() == false)
+    expectNoDifference(element.accessibilityCustomActions()?.map(\.name), ["Fit Workspace"])
+    view.apply(items: [], theme: .standard)
+    #expect(show.handler?() == false)
+    expectNoDifference(activations, 0)
+  }
+
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func foldedBackplateChangesShapeWithoutChangingCoreOrSelection(appearance: NSAppearance.Name) throws {
     let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))

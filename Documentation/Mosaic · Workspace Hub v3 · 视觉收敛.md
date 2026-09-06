@@ -333,3 +333,19 @@ WorkspaceFoldPersistence：43 tests / 8 suites 完整通过。
 日志 `/tmp/mosaic-inspector-actions-regression-tests.log`。连同上述各切片的原生 Inspector
 回归与 Debug build，确认本批 action 接线没有要求下一步补救才能使用。未声称全量 package
 测试通过；真实菜单呈现、toast 与移动观感仍待后续手动验收，不自动重启、不切默认 renderer。
+
+## V3p1 · 无障碍上下文动作
+
+可读圆形 Hub 的原生 AX custom actions 增加 Show Context / Hide Context，复用 hover 摘要。
+显式显示不执行 selection / Fit，不打开 Inspector。动作幂等；空间移动、指针接管、Overview、
+删除或不可读小圆使临时披露失效。只保留一个显式披露目标，无 timer / 独立视图 / 数据查询。
+状态刷新保留摘要，系统 action 对象仅在无障碍查询时建立，不进入逐帧投影。
+
+Apple 的 accessibilityFocused 表示键盘焦点，不能据此声称检测到 VoiceOver 光标：
+https://developer.apple.com/documentation/appkit/nsaccessibility-c.protocol/accessibilityfocused
+因此本步采用显式动作，不宣称自动焦点等价或真实 VoiceOver 验收完成。
+
+19 tests / 3 suites 完整通过，Debug build succeeded。首轮遇到 NSAccessibilityCustomAction
+不可 Sendable 的编译约束，改为仅把布尔计划经过 MainActor 隔离检查，不使用 unchecked。
+日志 `/tmp/mosaic-hub-context-action-tests.log`、`/tmp/mosaic-hub-context-action-build.log`。
+未重启应用，仍只用于 Debug circle preview。
