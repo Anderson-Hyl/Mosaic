@@ -20,6 +20,28 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorMoreMenuCapturesWorkspaceAndRejectsStaleActions() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let item = try #require(inspector.morePicker.itemArray.first { $0.title == "Move to Open Space" })
+    var requests: [UUID] = []
+    inspector.onMoveToOpenSpace = { requests.append($0) }
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [workspaceID])
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(inspector.morePicker.itemArray.contains { $0 === item })
+    current.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other", anchor: .zero))
+    current.expandedWorkspaceID = roomID
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [workspaceID])
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(inspector.morePicker.isHidden)
+  }
+
   @Test func inspectorAddMenuUsesRealChoicesAndRejectsStaleSubject() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()

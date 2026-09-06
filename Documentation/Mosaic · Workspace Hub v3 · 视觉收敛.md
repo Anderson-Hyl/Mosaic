@@ -265,3 +265,17 @@ anchor 按同一 delta 平移，不错误设置为成员包围框中心。兼容
 通过。首轮新测试误用仅接受点的 contains API，已改为 union 等值断言并重跑。
 日志 `/tmp/mosaic-workspace-open-space-tests.log`、`/tmp/mosaic-workspace-open-space-build.log`。
 本切片只添加安全语义；入口接线为下一小步，不切换 legacy 行为。
+
+## V3o2 · Inspector More 与整组移动入口
+
+Inspector 标题行增加原生 More 菜单，首个动作 Move to Open Space；不会继续挤占底部常用
+操作行。菜单捕获 subject ID，过期操作拒绝；root 拦截 modal / 锁定 / 总览 / maximize。
+Harness 的既有 Workspace 菜单与快捷键由 controller 统一解析为 workspace target，legacy
+region 和 tile selection target 保持原路径。
+
+Workspace 移动先同步提交一次结构变化，再把相机移动至实际落点，不先异步拉远再提交，
+避免等待动画期间成员变化导致预先计算的落点失效。Reduce Motion 下直接落定。
+74 tests / 5 suites 完整通过，Debug build succeeded、diff check 通过。含真实数据库中的
+隐藏成员/anchor 保存、单步 undo/redo、目标模式分流、菜单过期与原 Inspector 布局回归。
+日志 `/tmp/mosaic-inspector-open-space-tests.log`、`/tmp/mosaic-inspector-open-space-build.log`。
+未重启 Mosaic，真实组移动观感待手动验收。

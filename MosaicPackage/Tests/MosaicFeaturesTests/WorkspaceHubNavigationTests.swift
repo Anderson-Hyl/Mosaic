@@ -150,6 +150,35 @@ struct WorkspaceHubNavigationTests {
     expectNoDifference(store.state.canvas.nodes.last, added)
   }
 
+  @Test func workspaceOpenSpacePersistsAllMembersAndAnchorWithOneUndo() async throws {
+    let store = try await readyStore(isFolded: true)
+    let member = try #require(store.state.canvas.nodes[id: nodeID])
+    await store.send(.canvas(.createTile(kind: .note, at: member.frame.center, snapToWorkspaceLayout: false)))
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas))
+    await store.finish()
+    let before = store.state
+    await store.send(.canvas(.moveToOpenSpace(.workspace(workspaceID))))
+    await store.finish()
+    let after = store.state
+    #expect(after.canvas.nodes[id: nodeID]?.frame != member.frame)
+    expectNoDifference(after.canvas.nodes.last, before.canvas.nodes.last)
+    expectNoDifference(after.canvas.nodes[id: nodeID]?.workspaceID, workspaceID)
+    expectNoDifference(after.canvas.workspaceDomains[0].isFolded, true)
+    expectNoDifference(after.revealedWorkspaceMemberIDs, before.revealedWorkspaceMemberIDs)
+    expectNoDifference(after.undoStack.count, before.undoStack.count + 1)
+    let persisted = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(persisted.nodes, Array(after.canvas.nodes))
+    expectNoDifference(persisted.workspaces, after.canvas.workspaceDomains)
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    expectNoDifference(store.state.canvas.workspaceDomains, before.canvas.workspaceDomains)
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, after.canvas.nodes)
+    expectNoDifference(store.state.canvas.workspaceDomains, after.canvas.workspaceDomains)
+  }
+
   @Test func inspectorCreationRejectsStaleUnsupportedAndModalRequests() async throws {
     let store = try await readyStore()
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas))

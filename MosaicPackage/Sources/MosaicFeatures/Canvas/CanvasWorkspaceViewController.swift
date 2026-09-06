@@ -837,8 +837,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// shot of blanked-out terminal tiles reads as broken, not as travel.
   static let openSpaceMinimumOverviewZoom: Double = 0.36
 
-  public func performMoveToOpenSpace(_ target: OpenSpaceTarget) {
+  static func openSpaceTarget(_ target: OpenSpaceTarget, rendererMode: WorkspaceRendererMode) -> OpenSpaceTarget {
+    if rendererMode == .harness, case let .region(id) = target { return .workspace(id) }
+    return target
+  }
+
+  public func performMoveToOpenSpace(_ requestedTarget: OpenSpaceTarget) {
     guard !store.isPresentingMaximize else { return }
+    let target = Self.openSpaceTarget(requestedTarget, rendererMode: workspaceRendererMode)
     if CanvasFeature.isAlreadyInOpenSpace(
       nodes: store.nodes,
       workspaces: store.workspaces,
@@ -872,6 +878,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       zoom: CanvasFeature.fitZoom(for: relocation.newBounds, in: viewSize, fallback: currentZoom)
     ).clamped()
 
+    if case .workspace = target {
+      store.send(.moveToOpenSpace(target))
+      moveCamera(to: settle, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? 0 : Self.openSpaceFitDuration)
+      return
+    }
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       store.send(.moveToOpenSpace(target))
       moveCamera(to: settle, duration: 0)

@@ -2,6 +2,7 @@ import ComposableArchitecture
 import CustomDump
 import Foundation
 import MosaicCore
+import MosaicCanvas
 import Testing
 @testable import MosaicFeatures
 
@@ -9,6 +10,13 @@ import Testing
 struct WorkspaceOpenSpaceTests {
   private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000821")!
   private let otherID = UUID(uuidString: "00000000-0000-4000-8000-000000000822")!
+
+  @Test func entryPointsResolveHarnessWithoutChangingLegacyOrTileTargets() {
+    expectNoDifference(CanvasWorkspaceViewController.openSpaceTarget(.region(id), rendererMode: .harness), .workspace(id))
+    expectNoDifference(CanvasWorkspaceViewController.openSpaceTarget(.region(id), rendererMode: .legacyRegions), .region(id))
+    let nodes = OpenSpaceTarget.nodes([CanvasNodeID(rawValue: id)])
+    expectNoDifference(CanvasWorkspaceViewController.openSpaceTarget(nodes, rendererMode: .harness), nodes)
+  }
 
   @Test(arguments: [false, true])
   func wholeGroupBoundsIncludeDistantAndHiddenMembers(isFolded: Bool) throws {

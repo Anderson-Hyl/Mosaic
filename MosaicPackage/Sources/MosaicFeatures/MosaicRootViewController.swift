@@ -436,6 +436,14 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
   }
 
+  func moveInspectedWorkspaceToOpenSpace(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    canvasController?.performMoveToOpenSpace(.workspace(workspaceID))
+  }
+
   func editInspectedWorkspaceIdentity(_ workspaceID: UUID) {
     guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1185,6 +1193,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onAddTile = { [weak self] workspaceID, choice in
       self?.addInspectedTile(workspaceID: workspaceID, choice: choice)
+    }
+    inspectorSplit.inspector.onMoveToOpenSpace = { [weak self] workspaceID in
+      self?.moveInspectedWorkspaceToOpenSpace(workspaceID)
     }
     inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
       self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)

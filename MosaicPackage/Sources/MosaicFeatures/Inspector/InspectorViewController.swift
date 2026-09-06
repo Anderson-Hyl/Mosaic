@@ -8,6 +8,9 @@ import MosaicCore
 final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
   var onFitWorkspace: ((UUID) -> Void)?
+  var onMoveToOpenSpace: ((UUID) -> Void)?
+  let morePicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  private var moreMenuWorkspaceID: UUID?
   var onEditIdentity: ((UUID) -> Void)?
   var onShortcutChanged: ((UUID, Int?) -> Void)?
   var onAccentChanged: ((UUID, WorkspaceAccent) -> Void)?
@@ -70,11 +73,13 @@ final class InspectorViewController: NSViewController {
     view = NSView(frame: NSRect(x: 0, y: 0, width: 270, height: 600))
     view.setAccessibilityIdentifier("mosaic-inspector")
     titleLabel.font = theme.fontHeadline
-    let header = NSStackView(views: [titleLabel, NSView()])
+    let header = NSStackView(views: [titleLabel, NSView(), morePicker])
     header.orientation = .horizontal
     header.spacing = theme.spacingS
     header.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(header)
+    morePicker.setAccessibilityIdentifier("mosaic-inspector-more")
+    morePicker.setAccessibilityLabel("More workspace actions")
 
     let scroll = NSScrollView()
     scroll.drawsBackground = false
@@ -267,6 +272,31 @@ final class InspectorViewController: NSViewController {
   @objc private func fitWorkspace(_ sender: Any?) {
     guard case let .workspace(workspace) = subject else { return }
     onFitWorkspace?(workspace.value.id)
+  }
+
+  @objc private func moveWorkspaceToOpenSpace(_ item: NSMenuItem) {
+    guard let id = item.representedObject as? UUID,
+      case let .workspace(workspace) = subject, workspace.value.id == id else { return }
+    onMoveToOpenSpace?(id)
+  }
+
+  private func updateMoreMenu() {
+    guard case let .workspace(workspace) = subject else {
+      moreMenuWorkspaceID = nil
+      morePicker.removeAllItems()
+      morePicker.isHidden = true
+      return
+    }
+    morePicker.isHidden = false
+    guard moreMenuWorkspaceID != workspace.value.id else { return }
+    moreMenuWorkspaceID = workspace.value.id
+    let menu = NSMenu()
+    menu.addItem(withTitle: "More", action: nil, keyEquivalent: "")
+    let move = NSMenuItem(title: "Move to Open Space", action: #selector(moveWorkspaceToOpenSpace(_:)), keyEquivalent: "")
+    move.target = self
+    move.representedObject = workspace.value.id
+    menu.addItem(move)
+    morePicker.menu = menu
   }
 
   @objc private func editIdentity(_ sender: Any?) {
@@ -513,6 +543,7 @@ final class InspectorViewController: NSViewController {
       workspaceID: memberWorkspaceID, destinations: destinations, isWorkspaceFolded: isWorkspaceFolded)
     updateShortcutMenu()
     updateAddMenu()
+    updateMoreMenu()
     updateAccentMenu()
     updateGitContext()
   }
