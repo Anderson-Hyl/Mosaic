@@ -157,6 +157,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// which would undo the extension the click just made.
   private var pendingActivationExtendsSelection = false
   private var pendingActivationWasAlreadySelected = false
+  private var pendingCommandClickSelection: Set<CanvasNodeID>?
   private var mouseDownWasTitleBar = false
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
@@ -187,6 +188,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// A ⌘-drag in flight: the sketch of a new workspace.
   private var marqueeStartWorldPoint: CanvasPoint?
   private var marqueeWorldRect: CanvasRect?
+  private var marqueeInitialSelection: Set<CanvasNodeID> = []
 
   /// Region being moved or resized. Regions are drawn under the tiles, so they
   /// only ever get a gesture no tile wanted.
@@ -1434,10 +1436,12 @@ public final class InfiniteCanvasNSView: NSView {
 
     let worldPoint = transform.worldPoint(for: viewPoint)
 
-    // ⌘-drag sketches a new workspace: a marquee, resolved on mouse-up. It
-    // wins over everything under it — the modifier is the intent.
-    if event.modifierFlags.contains(.command) {
-      beginMarquee(at: worldPoint)
+    // Harness selection starts on the floor, never over existing content or
+    // interactive chrome. Legacy keeps its draft gesture until its own removal.
+    if event.modifierFlags.contains(.command),
+      workspaceRendererMode == .legacyRegions || isMarqueeFloor(at: viewPoint, worldPoint: worldPoint)
+    {
+      beginMarquee(at: worldPoint, additive: event.modifierFlags.contains(.shift))
       return
     }
 
@@ -1581,7 +1585,20 @@ public final class InfiniteCanvasNSView: NSView {
 
   // MARK: - Workspace marquee (⌘-drag)
 
-  private func beginMarquee(at worldPoint: CanvasPoint) {
+  private func isMarqueeFloor(at viewPoint: CGPoint, worldPoint: CanvasPoint) -> Bool {
+    guard hitTestNode(at: worldPoint) == nil,
+      hitTestResizeHandle(at: worldPoint) == nil,
+      hitTestWorkspaceTilePort(at: viewPoint) == nil,
+      workspaceHarness.hubOverlay.hitTest(viewPoint) == nil,
+      workspaceHarness.wireSegmentHitTest(atViewPoint: viewPoint, transform: transform) == nil
+    else { return false }
+    return true
+  }
+
+  private func beginMarquee(at worldPoint: CanvasPoint, additive: Bool) {
+    // Capture mouse-down intent; modifier changes during the drag do not
+    // switch between replacement and union halfway through the gesture.
+    marqueeInitialSelection = workspaceRendererMode == .harness && additive ? snapshot.selection : []
     if snapshot.focusedNodeID != nil {
       endEditing()
     }
@@ -1612,13 +1629,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// Ends the ⌘-drag. Harness selects intersecting tiles; legacy sketches a
   /// workspace draft sized at least to the minimum a region can be.
   private func finishMarquee() {
-    defer {
-      marqueeStartWorldPoint = nil
-      marqueeWorldRect = nil
-      marqueeLayer.isHidden = true
-      marqueeLayer.path = nil
-      isInteracting = false
-    }
+    defer { clearMarquee() }
     guard var rect = marqueeWorldRect else { return }
     let viewRect = transform.viewRect(for: rect)
     guard viewRect.width >= 8, viewRect.height >= 8 else { return }
@@ -1631,7 +1642,10 @@ public final class InfiniteCanvasNSView: NSView {
           return node.id
         }
       )
-      updateSelection(selected)
+      let retained = snapshot.nodes.compactMap { node -> CanvasNodeID? in
+        marqueeInitialSelection.contains(node.id) && isNodePresented(node.id) ? node.id : nil
+      }
+      updateSelection(selected.union(retained))
       return
     }
 
@@ -1646,6 +1660,17 @@ public final class InfiniteCanvasNSView: NSView {
       )
     }
     callbacks.workspaceDraftRequested(rect)
+  }
+
+  /// Cancel the pending input as well as the drawing. A later mouse-up must
+  /// not commit a selection or a legacy workspace draft after Escape.
+  private func clearMarquee() {
+    marqueeInitialSelection = []
+    marqueeStartWorldPoint = nil
+    marqueeWorldRect = nil
+    marqueeLayer.isHidden = true
+    marqueeLayer.path = nil
+    isInteracting = false
   }
 
   /// DEBUG / demo: drive the real ⌘-drag marquee path without Accessibility.
@@ -1782,7 +1807,9 @@ public final class InfiniteCanvasNSView: NSView {
     limitedTo members: Set<CanvasNodeID>?
   ) {
     mouseDownWasTitleBar = isTitleBarClick(node, at: viewPoint)
-    if event.clickCount >= 2, mouseDownWasTitleBar {
+    let commandToggle = workspaceRendererMode == .harness && mouseDownWasTitleBar
+      && maximizePresentation() == nil && event.modifierFlags.contains(.command)
+    if event.clickCount >= 2, mouseDownWasTitleBar, !commandToggle {
       if snapshot.focusedNodeID != nil, snapshot.focusedNodeID != node.id {
         endEditing()
       }
@@ -1801,8 +1828,9 @@ public final class InfiniteCanvasNSView: NSView {
     mouseDownViewPoint = viewPoint
     // Read from the mouse-down, not the mouse-up: the user may let go of
     // shift before releasing the button.
-    pendingActivationExtendsSelection = event.modifierFlags.contains(.shift)
+    pendingActivationExtendsSelection = event.modifierFlags.contains(.shift) || commandToggle
     pendingActivationWasAlreadySelected = snapshot.selection.contains(node.id)
+    pendingCommandClickSelection = commandToggle ? snapshot.selection : nil
 
     var selection = snapshot.selection
     if event.modifierFlags.contains(.shift) {
@@ -1814,10 +1842,10 @@ public final class InfiniteCanvasNSView: NSView {
     } else if !selection.contains(node.id) {
       selection = [node.id]
     }
-    updateSelection(selection)
+    if !commandToggle { updateSelection(selection) }
 
     // Bring the tile to the front so it is not left under its neighbours.
-    raiseToFront(node.id)
+    if !commandToggle { raiseToFront(node.id) }
     var dragging = snapshot.selection.contains(node.id) ? snapshot.selection : [node.id]
     if let members {
       dragging = dragging.intersection(members)
@@ -2343,6 +2371,12 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     if let dragStartWorldPoint, !dragNodeIDs.isEmpty {
+      if pendingCommandClickSelection != nil, let start = mouseDownViewPoint {
+        guard hypot(viewPoint.x - start.x, viewPoint.y - start.y) > dragActivationSlop else { return }
+        pendingCommandClickSelection = nil
+        updateSelection(dragNodeIDs)
+        if let id = pendingActivationNodeID { raiseToFront(id) }
+      }
       let worldPoint = projection?.worldPoint(for: viewPoint) ?? transform.worldPoint(for: viewPoint)
       var delta = CanvasPoint(
         x: worldPoint.x - dragStartWorldPoint.x,
@@ -2604,6 +2638,21 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     // Resolve click-vs-drag before the drag state is torn down below.
+    if let original = pendingCommandClickSelection, let id = pendingActivationNodeID {
+      let end = convert(event.locationInWindow, from: nil)
+      if let start = mouseDownViewPoint,
+        hypot(end.x - start.x, end.y - start.y) <= dragActivationSlop,
+        isNodePresented(id)
+      {
+        var selection = original
+        if selection.contains(id) { selection.remove(id) }
+        else { selection.insert(id) }
+        updateSelection(selection)
+      }
+      pendingCommandClickSelection = nil
+      dragStartFrames = [:]
+      dragNodeIDs = []
+    }
     if let pendingActivationNodeID, let mouseDownViewPoint, !pendingActivationExtendsSelection {
       let end = convert(event.locationInWindow, from: nil)
       let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
@@ -2833,6 +2882,22 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
     if event.keyCode == 53 {  // esc
+      if pendingCommandClickSelection != nil {
+        pendingCommandClickSelection = nil
+        pendingActivationNodeID = nil
+        pendingActivationExtendsSelection = false
+        pendingActivationWasAlreadySelected = false
+        mouseDownViewPoint = nil
+        dragStartWorldPoint = nil
+        dragStartFrames = [:]
+        dragNodeIDs = []
+        isInteracting = false
+        return
+      }
+      if marqueeStartWorldPoint != nil {
+        clearMarquee()
+        return
+      }
       if onEscapeChrome?() == true { return }
       if workspaceHarness.cancelWireSession() {
         wireDragActive = false

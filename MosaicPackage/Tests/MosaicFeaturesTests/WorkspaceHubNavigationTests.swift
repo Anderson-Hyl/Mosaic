@@ -155,6 +155,18 @@ struct WorkspaceHubNavigationTests {
   }
 
   @Test(arguments: [false, true])
+  func commandGSelectsExistingWorkspaceWithoutCreatingOrFitting(isFolded: Bool) async throws {
+    let store = try await readyStore(isFolded: isFolded, selectMember: true)
+    store.exhaustivity = .on
+    await store.send(.encloseSelectionAsWorkspace) {
+      $0.canvas.focusedNodeID = nil
+      $0.canvas.selection = []
+      $0.expandedWorkspaceID = self.workspaceID
+    }
+    await store.finish()
+  }
+
+  @Test(arguments: [false, true])
   func canvasSelectionKeepsCameraGeometryAndFoldWhileTakingSelection(isFolded: Bool) async throws {
     let store = try await readyStore(isFolded: isFolded, selectMember: true)
     store.exhaustivity = .on

@@ -14,6 +14,7 @@ public struct WorkspaceEditorTarget: Equatable, Sendable {
   public var hubAnchor: CanvasPoint?
   public var memberIDs: [CanvasNodeID]
   public var allowsOpenAsNewRoom: Bool
+  public var transferSummary: WorkspaceTransferSummary?
 
   public init(
     roomID: UUID,
@@ -21,7 +22,8 @@ public struct WorkspaceEditorTarget: Equatable, Sendable {
     frame: CanvasRect? = nil,
     hubAnchor: CanvasPoint? = nil,
     memberIDs: [CanvasNodeID] = [],
-    allowsOpenAsNewRoom: Bool = true
+    allowsOpenAsNewRoom: Bool = true,
+    transferSummary: WorkspaceTransferSummary? = nil
   ) {
     self.roomID = roomID
     self.defaultDirectory = defaultDirectory
@@ -29,6 +31,7 @@ public struct WorkspaceEditorTarget: Equatable, Sendable {
     self.hubAnchor = hubAnchor
     self.memberIDs = memberIDs
     self.allowsOpenAsNewRoom = allowsOpenAsNewRoom
+    self.transferSummary = transferSummary
   }
 }
 
@@ -986,6 +989,7 @@ public struct AppFeature {
       .createBoundSurface,
       .pagesDropped,
       .workspaceEditorSubmitted,
+      .encloseSelectionAsWorkspace,
       .workspaceEditorWorktreeReady,
       .worktreeReady,
       .folderHubDropped,
@@ -1752,6 +1756,11 @@ public struct AppFeature {
 
       case let .workspaceEditorSubmitted(draft):
         guard state.workspaceEditor != nil else { return .none }
+        if let summary = state.workspaceEditor?.transferSummary,
+          !summary.matches(nodes: Array(state.canvas.nodes)) {
+          state.workspaceEditorError = "Tile membership changed while this sheet was open. Cancel and select the tiles again."
+          return .none
+        }
         state.workspaceEditorError = nil
         switch draft.source {
         case .folder:
@@ -1867,6 +1876,22 @@ public struct AppFeature {
 
       case .encloseSelectionAsWorkspace:
         guard let roomID = state.roomID, !state.isModalSheetPresented else { return .none }
+        var quickCreate = false
+        if state.usesWorkspaceHarness {
+          switch WorkspaceCreationSelection.resolve(
+            selection: state.canvas.selection, nodes: Array(state.canvas.nodes),
+            workspaceIDs: Set(state.canvas.workspaceDomains.map(\.id))
+          ) {
+          case .empty, .invalid:
+            return .none
+          case let .existing(id):
+            return focusWorkspaceInLoadedRoom(id, state: &state, fit: false)
+          case .free:
+            quickCreate = true
+          case .mixed:
+            break
+          }
+        }
         let selected = state.canvas.nodes.filter { state.canvas.selection.contains($0.id) }
         guard !selected.isEmpty else { return .none }
         let occupied =
@@ -1875,6 +1900,21 @@ public struct AppFeature {
           selection: selected.map(\.frame),
           occupied: occupied
         )
+        if quickCreate {
+          guard let hubFrame else { return .none }
+          let defaults = WorkspaceQuickCreation.defaults(
+            nodes: Array(selected), workspaces: state.canvas.workspaceDomains,
+            roomDirectory: state.roomDirectory
+          )
+          Self.appendCanvasWorkspace(
+            state: &state, roomID: roomID, name: defaults.name,
+            directoryPath: defaults.directory, anchor: hubFrame.center,
+            frame: hubFrame, memberIDs: selected.map(\.id)
+          )
+          state.canvas.selection = []
+          state.canvas.focusedNodeID = nil
+          return persistCanvasEffect(state: state)
+        }
         let majority = TileDirectory.majority(
           nodes: Array(selected),
           workspaces: state.canvas.workspaceDomains,
@@ -1885,7 +1925,10 @@ public struct AppFeature {
           defaultDirectory: majority ?? state.roomDirectory ?? state.activeWorkspaceDirectory,
           hubAnchor: hubFrame?.center,
           memberIDs: selected.map(\.id),
-          allowsOpenAsNewRoom: false
+          allowsOpenAsNewRoom: false,
+          transferSummary: state.usesWorkspaceHarness
+            ? WorkspaceTransferSummary.make(nodes: Array(selected), workspaces: state.canvas.workspaceDomains)
+            : nil
         )
         state.workspaceEditorError = nil
         return .none
@@ -3193,6 +3236,11 @@ public struct AppFeature {
     opensAsNewRoom: Bool
   ) -> Effect<Action> {
     guard let target = state.workspaceEditor else { return .none }
+    if let summary = target.transferSummary,
+      !summary.matches(nodes: Array(state.canvas.nodes)) {
+      state.workspaceEditorError = "Tile membership changed while this sheet was open. Cancel and select the tiles again."
+      return .none
+    }
     state.workspaceEditor = nil
     state.workspaceEditorError = nil
     let roomID = target.roomID

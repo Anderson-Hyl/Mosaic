@@ -56,6 +56,32 @@ struct WorkspaceHarnessRendererTests {
   }
 
   @Test
+  func foldingRemovesPreviouslyHittableWireWithoutChangingMembership() throws {
+    let controller = WorkspaceHarnessController()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    host.wantsLayer = true
+    controller.install(in: host)
+    let member = node()
+    var domain = workspace()
+    controller.apply(workspaces: [domain], nodes: [member])
+    controller.presentation = WorkspaceHubRuntimePresentation(expandedWorkspaceID: workspaceID)
+    let size = CanvasSize(width: 800, height: 600)
+    controller.project(viewport: .default, viewSize: size)
+    let transform = CanvasTransform(viewport: .default, viewSize: size)
+    let wire = try #require(controller.worldScene.expandedWires.values.first)
+    let probe = try #require((1..<10).map { index in
+      transform.viewPoint(for: wire.curve.point(at: Double(index) / 10))
+    }.first { controller.wireSegmentHitTest(atViewPoint: $0, transform: transform) != nil })
+
+    domain.isFolded = true
+    controller.apply(workspaces: [domain], nodes: [member])
+    controller.project(viewport: .default, viewSize: size)
+    #expect(controller.wireSegmentHitTest(atViewPoint: probe, transform: transform) == nil)
+    #expect(controller.metrics.visibleWireCount == 0)
+    #expect(controller.worldScene.hubs.first?.memberIDs.contains(member.id) == true)
+  }
+
+  @Test
   func controllerCachesWorldGeometryAcrossProjectionOnlyChanges() {
     let controller = WorkspaceHarnessController()
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))

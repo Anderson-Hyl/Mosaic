@@ -1131,6 +1131,7 @@ public final class MosaicRootViewController: NSViewController {
         theme: MosaicTheme(tint: store.tint),
         defaultDirectory: target.defaultDirectory,
         allowsOpenAsNewRoom: target.allowsOpenAsNewRoom,
+        transferSummary: target.transferSummary?.text,
         onSubmit: { [weak self] draft in
           self?.store.send(.workspaceEditorSubmitted(draft))
         },

@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -27,6 +28,152 @@ struct WorkspaceMembershipFeatureTests {
     await store.receive(\.roomLoaded)
     await store.receive(\.outlineLoaded)
     return store
+  }
+
+  @Test
+  func batchMembershipPreservesAllGeometryOrderAndCameraThroughUndoRedo() async throws {
+    let store = try await readyStore()
+    let roomID = try #require(store.state.roomID)
+    let workspaceA = try #require(store.state.activeWorkspaceID)
+    let workspaceB = UUID(0xb0b)
+    await store.send(.agent(.createWorkspace(id: workspaceB, roomID: roomID, name: "Other", directoryPath: nil)))
+    await store.receive(\.outlineLoaded)
+    await store.receive(\.canvas.regionsLoaded)
+    await store.receive(\.canvas.focusRegion)
+    await store.finish()
+
+    let ids = Array(store.state.canvas.nodes.ids)
+    #expect(ids.count > 1)
+    let frames = store.state.canvas.nodes.map(\.frame)
+    let viewport = store.state.canvas.viewport
+    let domains = store.state.canvas.workspaceDomains
+
+    // Connect a mixed free/member batch, replug the whole batch, then disconnect.
+    // Array order is the canvas's z-order; frame includes both position and size.
+    for target: UUID? in [workspaceA, workspaceB, nil] {
+      let before = store.state.canvas.nodes
+      let historyCount = store.state.undoStack.count
+      await store.send(.setWorkspaceMembership(nodeIDs: ids, workspaceID: target))
+      await store.finish()
+      let after = store.state.canvas.nodes
+      expectNoDifference(Array(after.ids), ids)
+      expectNoDifference(after.map(\.frame), frames)
+      expectNoDifference(store.state.canvas.viewport, viewport)
+      expectNoDifference(store.state.canvas.workspaceDomains, domains)
+      #expect(after.allSatisfy { $0.workspaceID == target })
+      expectNoDifference(store.state.undoStack.count, historyCount + 1)
+      let persisted = try await RoomStore.loadOrCreateActiveRoom()
+      expectNoDifference(persisted.nodes, Array(after))
+
+      await store.send(.undoRequested)
+      await store.finish()
+      expectNoDifference(store.state.canvas.nodes, before)
+      expectNoDifference(store.state.canvas.viewport, viewport)
+      await store.send(.redoRequested)
+      await store.finish()
+      expectNoDifference(store.state.canvas.nodes, after)
+      expectNoDifference(store.state.canvas.viewport, viewport)
+    }
+  }
+
+  @Test(arguments: ["mixed", "invalid"])
+  func commandGKeepsConfirmationAndRejectsPartialSelections(kind: String) async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceHarnessModeChanged(true))
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    let member = try #require(store.state.canvas.nodes.first { $0.workspaceID != nil })
+    let ids: Set<CanvasNodeID>
+    switch kind {
+    case "free": ids = [free.id]
+    case "mixed": ids = [free.id, member.id]
+    default: ids = [free.id, CanvasNodeID(rawValue: UUID(0xdead))]
+    }
+    await store.send(.canvas(.selectionChanged(ids)))
+    let before = store.state
+    await store.send(.encloseSelectionAsWorkspace)
+    if kind == "invalid" {
+      expectNoDifference(store.state, before)
+    } else {
+      let editor = try #require(store.state.workspaceEditor)
+      expectNoDifference(Set(editor.memberIDs), ids)
+      expectNoDifference(store.state.canvas, before.canvas)
+      expectNoDifference(store.state.undoStack, before.undoStack)
+      expectNoDifference(store.state.workspaceCameraRequest, before.workspaceCameraRequest)
+      if kind == "mixed" {
+        let summary = try #require(editor.transferSummary)
+        #expect(summary.matches(nodes: Array(store.state.canvas.nodes)))
+        #expect(summary.text.contains("1 unassigned tile"))
+        var changed = Array(store.state.canvas.nodes)
+        changed.removeAll { $0.id == member.id }
+        #expect(!summary.matches(nodes: changed))
+        changed = Array(store.state.canvas.nodes)
+        let index = try #require(changed.firstIndex { $0.id == free.id })
+        changed[index].workspaceID = member.workspaceID
+        #expect(!summary.matches(nodes: changed))
+      } else {
+        #expect(editor.transferSummary == nil)
+      }
+      await store.send(.workspaceEditorCancelled)
+      expectNoDifference(store.state.canvas, before.canvas)
+      expectNoDifference(store.state.undoStack, before.undoStack)
+      #expect(store.state.workspaceEditor == nil)
+    }
+    await store.finish()
+  }
+
+  @Test
+  func freeSelectionQuickCreatesOneUndoableWorkspaceWithoutMovingTiles() async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceHarnessModeChanged(true))
+    let ids = Set(store.state.canvas.nodes.filter { $0.workspaceID == nil }.map(\.id))
+    #expect(!ids.isEmpty)
+    await store.send(.canvas(.selectionChanged(ids)))
+    let before = store.state
+    await store.send(.encloseSelectionAsWorkspace)
+    await store.finish()
+    let id = try #require(store.state.expandedWorkspaceID)
+    let after = store.state.canvas
+    #expect(store.state.workspaceEditor == nil)
+    #expect(after.selection.isEmpty)
+    expectNoDifference(after.workspaces.count, before.canvas.workspaces.count + 1)
+    expectNoDifference(after.nodes.map(\.frame), before.canvas.nodes.map(\.frame))
+    expectNoDifference(after.nodes.map(\.id), before.canvas.nodes.map(\.id))
+    expectNoDifference(after.viewport, before.canvas.viewport)
+    expectNoDifference(store.state.workspaceCameraRequest, before.workspaceCameraRequest)
+    for node in after.nodes {
+      expectNoDifference(node.workspaceID, ids.contains(node.id) ? id : before.canvas.nodes[id: node.id]?.workspaceID)
+    }
+    expectNoDifference(store.state.undoStack.count, before.undoStack.count + 1)
+    let persisted = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(persisted.nodes, Array(after.nodes))
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    expectNoDifference(store.state.canvas.workspaces, before.canvas.workspaces)
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, after.nodes)
+    expectNoDifference(store.state.canvas.workspaces, after.workspaces)
+  }
+
+  @Test
+  func mixedConfirmationRejectsChangedMembershipAtSubmission() async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceHarnessModeChanged(true))
+    let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
+    let member = try #require(store.state.canvas.nodes.first { $0.workspaceID != nil })
+    await store.send(.canvas(.selectionChanged([free.id, member.id])))
+    await store.send(.encloseSelectionAsWorkspace)
+    await store.send(.setWorkspaceMembership(nodeIDs: [free.id], workspaceID: member.workspaceID))
+    let before = store.state
+    await store.send(.workspaceEditorSubmitted(.init(
+      name: "Should not create", directoryPath: nil, opensAsNewRoom: false
+    )))
+    #expect(store.state.workspaceEditorError != nil)
+    expectNoDifference(store.state.canvas, before.canvas)
+    expectNoDifference(store.state.undoStack, before.undoStack)
+    expectNoDifference(store.state.workspaceEditor, before.workspaceEditor)
+    await store.finish()
   }
 
   @Test
@@ -262,6 +409,7 @@ struct WorkspaceMembershipFeatureTests {
     let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
     let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
     let before = store.state
+    let persistedBefore = try await RoomStore.loadOrCreateActiveRoom()
     await store.send(
       .setWorkspaceMembership(
         nodeIDs: [free.id, CanvasNodeID(rawValue: UUID(0xdead))],
@@ -271,6 +419,9 @@ struct WorkspaceMembershipFeatureTests {
     #expect(store.state == before)
     #expect(store.state.canvas.nodes[id: free.id]?.workspaceID == nil)
     await store.finish()
+    let persistedAfter = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(persistedAfter.nodes, persistedBefore.nodes)
+    expectNoDifference(persistedAfter.workspaces, persistedBefore.workspaces)
   }
 
   @Test
