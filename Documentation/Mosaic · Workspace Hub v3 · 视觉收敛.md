@@ -252,3 +252,16 @@ folded / unfolded 下验证目录、内容、成员保存与单步 undo/redo；�
 非法配对、旧菜单、modal、空位确定性，以及普通 Note / CanvasPersistence 回归。
 日志 `/tmp/mosaic-inspector-add-tests.log`、`/tmp/mosaic-inspector-add-build.log`。
 测试不启动真实 PTY/Agent；未重启 Mosaic，真实菜单呈现仍待手动检查。
+
+## V3o1 · 整组空位几何
+
+新增 OpenSpaceTarget.workspace，与保留兼容行为的 region 区分。Workspace 的移动范围来自
+80pt Hub 投影与全部显式成员（含隐藏/远离 Hub 的成员）；障碍为其他 tile 和其他 Hub，
+不再以旧 compatibility rectangle 推导范围。成员保持尺寸、相对位置、归属与顺序。
+anchor 按同一 delta 平移，不错误设置为成员包围框中心。兼容矩形只平移原值，不把新范围
+写回为容器；原空矩形保持空。无效/重复/未放置 Workspace 拒绝，已在空处不产生移动。
+
+18 tests / 3 suites 完整通过（含既有 OpenSpace / Undo），Debug build succeeded、diff check
+通过。首轮新测试误用仅接受点的 contains API，已改为 union 等值断言并重跑。
+日志 `/tmp/mosaic-workspace-open-space-tests.log`、`/tmp/mosaic-workspace-open-space-build.log`。
+本切片只添加安全语义；入口接线为下一小步，不切换 legacy 行为。

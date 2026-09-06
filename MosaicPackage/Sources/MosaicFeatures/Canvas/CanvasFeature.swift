@@ -401,6 +401,9 @@ public struct CanvasFeature {
     workspaces: [CanvasWorkspacePresentation],
     target: OpenSpaceTarget
   ) -> OpenSpaceRelocation? {
+    if case let .workspace(id) = target {
+      return WorkspaceOpenSpace(id: id, nodes: Array(nodes), workspaces: workspaces)?.relocation()
+    }
     guard
       let occupancy = Self.openSpaceOccupancy(
         nodes: nodes,
@@ -437,6 +440,9 @@ public struct CanvasFeature {
     workspaces: [CanvasWorkspacePresentation],
     target: OpenSpaceTarget
   ) -> Bool {
+    if case let .workspace(id) = target {
+      return WorkspaceOpenSpace(id: id, nodes: Array(nodes), workspaces: workspaces)?.isClear ?? true
+    }
     guard
       let occupancy = Self.openSpaceOccupancy(
         nodes: nodes,
@@ -464,6 +470,8 @@ public struct CanvasFeature {
     let subject: CanvasRect
     var regionID: UUID?
     switch target {
+    case .workspace:
+      return nil
     case let .nodes(ids):
       let moving = nodes.filter { ids.contains($0.id) }
       guard let first = moving.first else { return nil }
@@ -976,7 +984,7 @@ public struct CanvasFeature {
           let index = state.workspaces.firstIndex(where: { $0.id == regionID })
         {
           state.workspaces[index].frame = frame
-          state.workspaces[index].anchor = frame.center
+          state.workspaces[index].anchor = relocation.regionAnchor ?? frame.center
         }
         if case .nodes = target {
           state.selection = Set(relocation.nodeUpdates.map(\.id))
@@ -1055,6 +1063,7 @@ public enum TileCloneEdge: Equatable, Sendable {
 public enum OpenSpaceTarget: Equatable, Sendable {
   case nodes(Set<CanvasNodeID>)
   case region(UUID)
+  case workspace(UUID)
 }
 
 /// A computed declutter move: where the subject sits now, where it lands, and
@@ -1066,6 +1075,7 @@ struct OpenSpaceRelocation: Equatable {
   var nodeUpdates: [CanvasNodeFrameUpdate]
   var regionID: UUID?
   var regionFrame: CanvasRect?
+  var regionAnchor: CanvasPoint? = nil
 }
 
 extension CanvasFeature {
