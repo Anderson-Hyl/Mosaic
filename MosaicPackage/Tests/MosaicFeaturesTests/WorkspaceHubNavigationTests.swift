@@ -200,6 +200,43 @@ struct WorkspaceHubNavigationTests {
     expectNoDifference(store.state.canvas.nodes.last, added)
   }
 
+  @Test(arguments: WorkspaceMemberCreation.choices)
+  func wireCreationUsesCapturedPointAndWorkspaceWithOneUndo(choice: WorkspaceMemberCreation.Choice) async throws {
+    let store = try await readyStore(isFolded: true, selectMember: true)
+    let before = store.state
+    let point = CanvasPoint(x: -1200, y: 800)
+    await store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID,
+      kind: choice.kind, agent: choice.agent, point: point))
+    await store.finish()
+    let added = try #require(store.state.canvas.nodes.last)
+    expectNoDifference(Array(store.state.canvas.nodes.dropLast()), Array(before.canvas.nodes))
+    expectNoDifference(added.workspaceID, workspaceID)
+    expectNoDifference(added.kind, choice.kind)
+    expectNoDifference(added.content, choice.agent?.rawValue ?? "")
+    expectNoDifference(added.frame.center, point)
+    expectNoDifference(store.state.canvas.workspaceDomains, before.canvas.workspaceDomains)
+    expectNoDifference(store.state.revealedWorkspaceMemberIDs.contains(added.id), true)
+    expectNoDifference(store.state.undoStack.count, before.undoStack.count + 1)
+    let saved = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(saved.nodes, Array(store.state.canvas.nodes))
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes.last, added)
+  }
+
+  @Test func wireCreationRejectsInvalidTargetAndPointWithoutUndo() async throws {
+    let store = try await readyStore()
+    let before = store.state
+    await store.send(.workspaceWireCreateTileTapped(workspaceID: roomID, kind: .note, agent: nil, point: .zero))
+    await store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID, kind: .note, agent: nil,
+      point: CanvasPoint(x: .infinity, y: 0)))
+    await store.finish()
+    expectNoDifference(store.state, before)
+  }
+
   @Test func workspaceOpenSpacePersistsAllMembersAndAnchorWithOneUndo() async throws {
     let store = try await readyStore(isFolded: true)
     let member = try #require(store.state.canvas.nodes[id: nodeID])

@@ -1041,6 +1041,9 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onWorkspaceHubNavigationRequested = { [weak self] workspaceID in
       self?.store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
     }
+    canvas.onCircleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID, kind: kind, agent: agent, point: point))
+    }
     canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor, memberFrames in
       self?.store.send(
         .workspaceHubMoveCommitted(

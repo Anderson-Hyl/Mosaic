@@ -101,6 +101,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onWorkspaceHubSelected: ((UUID) -> Void)?
   public var onWorkspaceHubNavigationRequested: ((UUID) -> Void)?
   public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
+  public var onCircleWireCreateTileRequested: ((CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
   public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
   public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
@@ -470,6 +471,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
           placeInFrontColumn: true
         )
       )
+    }
+    workspace.canvasView.callbacks.circleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.onCircleWireCreateTileRequested?(kind, agent, point, workspaceID)
     }
     workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
       self?.onWorkspaceHubFocusExitRequested?()

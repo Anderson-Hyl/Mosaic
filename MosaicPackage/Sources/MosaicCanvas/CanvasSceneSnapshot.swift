@@ -220,6 +220,8 @@ public struct CanvasSceneCallbacks: Sendable {
       _ point: CanvasPoint,
       _ workspaceID: UUID
     ) -> Void = { _, _, _, _ in }
+  public var circleWireCreateTileRequested:
+    @MainActor @Sendable (CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void = { _, _, _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

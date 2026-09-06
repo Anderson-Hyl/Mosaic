@@ -47,6 +47,21 @@ struct WorkspaceCircleSelectionTests {
         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
       canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
       expectNoDifference(preview.connectionPreview, nil)
+    } else {
+      let target = try #require(canvas.finishCircleConnectionPreview(at: end))
+      expectNoDifference(target.workspaceID, id)
+      expectNoDifference(target.point, CanvasPoint(x: 200, y: 100))
+      var requested: [CanvasPoint] = []
+      canvas.callbacks.circleWireCreateTileRequested = { kind, agent, point, workspaceID in
+        expectNoDifference(kind, .note)
+        expectNoDifference(agent, nil)
+        expectNoDifference(workspaceID, self.id)
+        requested.append(point)
+      }
+      canvas.selectCircleWireCreateItem("note", workspaceID: target.workspaceID, point: target.point)
+      expectNoDifference(requested, [target.point])
+      canvas.selectCircleWireCreateItem("web", workspaceID: target.workspaceID, point: target.point)
+      expectNoDifference(requested, [target.point])
     }
     canvas.mouseUp(with: try mouse(.leftMouseUp, end))
     expectNoDifference(preview.connectionPreview, nil)

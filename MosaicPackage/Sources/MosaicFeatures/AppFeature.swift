@@ -751,6 +751,7 @@ public struct AppFeature {
     /// Shared port/chip/signpost/Tab navigation route.
     case workspaceMemberNavigationRequested(workspaceID: UUID, nodeID: CanvasNodeID)
     case inspectorAddTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool? = nil)
+    case workspaceWireCreateTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool?, point: CanvasPoint)
     case workspaceFocusAbandoned
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
@@ -964,6 +965,7 @@ public struct AppFeature {
     switch action {
     case .canvas(.createTile),
       .inspectorAddTileTapped,
+      .workspaceWireCreateTileTapped,
       .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
@@ -1334,6 +1336,26 @@ public struct AppFeature {
           state.revealedWorkspaceMemberIDs.insert(nodeID)
         }
         return .none
+
+      case let .workspaceWireCreateTileTapped(workspaceID, kind, agent, point):
+        guard state.usesWorkspaceHarness, state.phase == .ready, state.roomID != nil,
+          !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
+          !state.canvas.isPresentingMaximize,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          let workspace = state.canvas.workspaceDomains.first(where: { $0.id == workspaceID }),
+          WorkspaceMemberCreation.choices.contains(where: { $0.kind == kind && $0.agent == agent }),
+          let frame = WorkspaceMemberCreation.frame(kind: kind, workspace: workspace,
+            workspaces: state.canvas.workspaceDomains, nodes: Array(state.canvas.nodes), near: point)
+        else { return .none }
+        @Dependency(\.uuid) var uuid
+        let id = CanvasNodeID(rawValue: uuid())
+        state.canvas.nodes.append(CanvasFeature.newTile(id: id, kind: kind, frame: frame,
+          agent: agent, workspaceID: workspaceID))
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        state.issueWorkspaceCameraRequest(.revealMember(frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+        return persistCanvasEffect(state: state)
 
       case let .inspectorAddTileTapped(workspaceID, kind, agent):
         guard state.usesWorkspaceHarness, state.phase == .ready, !state.isAppLocked,

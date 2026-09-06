@@ -816,9 +816,12 @@ public final class InfiniteCanvasNSView: NSView {
   private func presentWireCreateMenu(
     workspaceID: UUID,
     at point: CanvasPoint,
-    event: NSEvent?
+    event: NSEvent?,
+    circleOrigin: Bool = false
   ) {
-    let entries: [MosaicContextMenuEntry] = [
+    let entries: [MosaicContextMenuEntry] = (circleOrigin ? [
+      .item(MosaicContextMenuItem(id: CanvasNodeKind.note.rawValue, title: "Note", systemImage: CanvasNodeKind.note.systemImage)),
+    ] : []) + [
       .item(MosaicContextMenuItem(
         id: CanvasNodeKind.terminal.rawValue,
         title: "Shell",
@@ -868,6 +871,10 @@ public final class InfiniteCanvasNSView: NSView {
       event: anchorEvent,
       onSelect: { [weak self] id in
         guard let self else { return }
+        if circleOrigin {
+          self.selectCircleWireCreateItem(id, workspaceID: workspaceID, point: point)
+          return
+        }
         if id.hasPrefix(Self.wireAgentPrefix),
           let tool = AgentTool(rawValue: String(id.dropFirst(Self.wireAgentPrefix.count)))
         {
@@ -880,6 +887,33 @@ public final class InfiniteCanvasNSView: NSView {
       onDismiss: nil
     )
   }
+
+  func selectCircleWireCreateItem(_ id: String, workspaceID: UUID, point: CanvasPoint) {
+    guard workspaceRendererMode == .harness, !snapshot.isOverviewing, maximizePresentation() == nil,
+      snapshot.workspaces.filter({ $0.workspace.id == workspaceID }).count == 1 else { return }
+    if id.hasPrefix(Self.wireAgentPrefix),
+      let tool = AgentTool(rawValue: String(id.dropFirst(Self.wireAgentPrefix.count))) {
+      callbacks.circleWireCreateTileRequested(.agent, tool, point, workspaceID)
+    } else if let kind = CanvasNodeKind(rawValue: id), [.note, .terminal, .files, .git].contains(kind) {
+      callbacks.circleWireCreateTileRequested(kind, nil, point, workspaceID)
+    }
+  }
+
+#if DEBUG
+  func finishCircleConnectionPreview(at point: CGPoint) -> (workspaceID: UUID, point: CanvasPoint)? {
+    let preview = workspaceHarness.circlePreview
+    defer { preview.cancelConnectionPreview() }
+    guard workspaceRendererMode == .harness, workspaceHarness.isCirclePreview,
+      !snapshot.isOverviewing, maximizePresentation() == nil, bounds.contains(point),
+      let session = preview.connectionPreview,
+      let item = preview.items.first(where: { $0.workspaceID == session.workspaceID }),
+      let handle = WorkspaceCirclePreviewView.connectionHandle(for: item),
+      hypot(point.x - handle.midX, point.y - handle.midY) > dragActivationSlop,
+      workspaceHarness.circleHubHit(at: point) == nil,
+      hitTestNode(at: transform.worldPoint(for: point)) == nil else { return nil }
+    return (session.workspaceID, transform.worldPoint(for: point))
+  }
+#endif
 
   private func refreshSuppressedWorkspaceMembers() {
 #if DEBUG
@@ -2682,7 +2716,9 @@ public final class InfiniteCanvasNSView: NSView {
 #if DEBUG
     if circleConnectionDragActive {
       circleConnectionDragActive = false
-      workspaceHarness.circlePreview.cancelConnectionPreview()
+      if let target = finishCircleConnectionPreview(at: convert(event.locationInWindow, from: nil)) {
+        presentWireCreateMenu(workspaceID: target.workspaceID, at: target.point, event: event, circleOrigin: true)
+      }
       return
     }
 #endif

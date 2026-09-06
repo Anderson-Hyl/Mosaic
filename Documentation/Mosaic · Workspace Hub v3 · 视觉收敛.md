@@ -478,3 +478,22 @@ resize / detach、交互不可用时清理预览。功能仅位于现有 DEBUG c
 V3r6 手动反馈补充：未确认的拖线预览改为 6pt 实段 / 4pt 间隔的静态虚线，保持身份色与
 2pt 线宽；已有关系线不变，不增加动画计时器。29 tests / 3 suites 与 Debug build 通过，
 日志 `/tmp/mosaic-dashed-preview-tests.log`、`/tmp/mosaic-dashed-preview-build.log`。未重启。
+
+### V3r7 空白落点创建成员
+
+圆形连接手柄拖到 canvas 内空白处松手，超过点击 slop 后打开既有类型菜单，提供 Note、
+Shell、Files、Git 与三种 Agent。松手在 Hub / 可见 tile 上不创建；已有 tile 连接仍待后续。
+Esc 取消的序列不打开菜单。菜单捕获 Workspace UUID 与松手 world point，不随鼠标变化；
+关闭菜单没有创建 action。菜单选择时检查当前 Workspace 是否仍存在，Reducer 再检查
+ready / harness / room / modal / overview / lock / maximize、合法类型与可用几何。
+
+圆形路径使用专用 callback / workspaceWireCreateTileTapped，不复用旧 front-column 创建。
+WorkspaceMemberCreation 支持可选 near point：无碰撞时 tile 中心在落点，有碰撞时找邻近
+空位，无安全几何则拒绝。不移动现有成员。复用 CanvasFeature.newTile、目录继承、
+持久化与 undo capture，创建及归属一次撤销；折叠时临时显示新成员，不改变 fold 状态。
+按 TCA 技能使用明确用户 action；Inspector 既有创建路径和旧 Hub 菜单保持原行为。
+
+30 tests / 3 suites 与 Debug build 通过，包括 7 种创建选项、准确空白落点、原成员不变、
+fold reveal、数据库保存、单步 Undo / Redo、非法目标 / 坐标零 mutation，以及松手目标
+与菜单分发、Esc 取消。日志 `/tmp/mosaic-circle-create-integration-tests.log`、
+`/tmp/mosaic-circle-create-build.log`。尚未重启，实际类型菜单与交互待用户手动验收。
