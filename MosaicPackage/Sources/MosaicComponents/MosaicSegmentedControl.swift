@@ -38,10 +38,22 @@ public final class MosaicSegmentedControl: NSControl {
     }
   }
 
+  /// When the control is given a width (leading and trailing pinned), fill that
+  /// width with equal segments instead of hugging `maxSegmentWidth`.
+  public var fillsAvailableWidth = false {
+    didSet {
+      guard fillsAvailableWidth != oldValue else { return }
+      applyTrackFillConstraints()
+      rebuildSegments()
+    }
+  }
+
   private var segmentButtons: [SegmentButton] = []
   private let trackView = NSView(frame: .zero)
   private var heightConstraint: NSLayoutConstraint?
   private var trackWidthConstraint: NSLayoutConstraint?
+  private var trackTrailingEqual: NSLayoutConstraint?
+  private var trackTrailingLessThan: NSLayoutConstraint?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -67,15 +79,27 @@ public final class MosaicSegmentedControl: NSControl {
     trackWidthConstraint = trackWidth
     setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+    let trailingEqual = trackView.trailingAnchor.constraint(equalTo: trailingAnchor)
+    let trailingLessThan = trackView.trailingAnchor.constraint(
+      lessThanOrEqualTo: trailingAnchor
+    )
+    trackTrailingEqual = trailingEqual
+    trackTrailingLessThan = trailingLessThan
     NSLayoutConstraint.activate([
       trackView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      trackView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
       trackView.topAnchor.constraint(equalTo: topAnchor),
       trackView.bottomAnchor.constraint(equalTo: bottomAnchor),
       height,
       trackWidth,
     ])
+    applyTrackFillConstraints()
     applyTheme()
+  }
+
+  private func applyTrackFillConstraints() {
+    trackTrailingEqual?.isActive = fillsAvailableWidth
+    trackTrailingLessThan?.isActive = !fillsAvailableWidth
+    trackWidthConstraint?.isActive = !fillsAvailableWidth
   }
 
   public override var intrinsicContentSize: NSSize {
@@ -120,7 +144,11 @@ public final class MosaicSegmentedControl: NSControl {
           constant: -theme.spacingXS / 2
         ),
       ]
-      constraints.append(button.widthAnchor.constraint(lessThanOrEqualToConstant: maxSegmentWidth))
+      if !fillsAvailableWidth {
+        constraints.append(
+          button.widthAnchor.constraint(lessThanOrEqualToConstant: maxSegmentWidth)
+        )
+      }
       if index == 0 {
         constraints.append(
           button.leadingAnchor.constraint(

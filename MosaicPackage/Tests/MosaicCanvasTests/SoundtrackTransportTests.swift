@@ -278,6 +278,43 @@ struct SoundtrackTransportTests {
   }
 
   @Test
+  func expandedCardKeepsItsPlateWhenArtworkDropsOut() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    let song = RoomSoundtrack(
+      id: "song.1",
+      title: "Helplessness Blues",
+      artistName: "Fleet Foxes",
+      url: URL(string: "https://music.apple.com/us/song/song.1")!
+    )
+    let artwork = NSImage(size: NSSize(width: 16, height: 16))
+    artwork.lockFocus()
+    NSColor.blue.setFill()
+    NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
+    artwork.unlockFocus()
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: artwork, phase: .playing)
+    let transport = workspace.soundtrackTransport
+    transport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    let plate = transport.plateColorForTesting?.usingColorSpace(.sRGB)
+    #expect(plate != nil)
+
+    workspace.applySoundtrackTransport(soundtrack: song, artwork: nil, phase: .playing)
+    transport.setHoveredForTesting(true)
+    workspace.layoutSubtreeIfNeeded()
+    let kept = transport.plateColorForTesting?.usingColorSpace(.sRGB)
+    #expect(kept != nil)
+    if let plate, let kept {
+      #expect(abs(plate.redComponent - kept.redComponent) < 0.02)
+      #expect(abs(plate.blueComponent - kept.blueComponent) < 0.02)
+    }
+    let fallback = MosaicPalette.color(MosaicBrand.appleMusicTint).usingColorSpace(.sRGB)
+    if let kept, let fallback {
+      #expect(abs(kept.redComponent - fallback.redComponent) > 0.08)
+    }
+  }
+
+  @Test
   func expandedCardShowsProgressAndSkip() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()

@@ -248,7 +248,9 @@ public final class SoundtrackTransportView: NSView {
     self.phase = phase
     self.progress = progress
     self.isPlaying = soundtrack != nil && (phase == .loading || phase == .playing)
-    if artworkChanged {
+    if soundtrack == nil {
+      plateColor = SoundtrackNowPlayingPlate.fallback
+    } else if let artwork, artworkChanged {
       plateColor = SoundtrackNowPlayingPlate.color(from: artwork)
     }
     artView.apply(artwork: artwork, cornerRadius: theme.cornerRadiusNested)
@@ -295,9 +297,7 @@ public final class SoundtrackTransportView: NSView {
     soundtrack: RoomSoundtrack,
     progress: SoundtrackPlaybackProgress
   ) -> String {
-    guard let track = nonEmpty(progress.trackTitle) else { return soundtrack.displayName }
-    guard let artist = nonEmpty(progress.trackArtist) else { return track }
-    return "\(track)  ·  \(artist)"
+    progress.nowPlayingTitle(for: soundtrack)
   }
 
   private static func playControl(for phase: SoundtrackPlaybackPhase) -> (
@@ -816,6 +816,9 @@ private final class SoundtrackNowPlayingArtView: NSView {
   func apply(artwork: NSImage?, cornerRadius: CGFloat) {
     layer?.cornerRadius = cornerRadius
     guard !hasAppliedArtwork || artwork !== artworkSource else { return }
+    if artwork == nil, artworkLayer.contents != nil {
+      return
+    }
     hasAppliedArtwork = true
     artworkSource = artwork
     if let artwork, let cgImage = Self.cgImage(from: artwork) {

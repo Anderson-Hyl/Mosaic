@@ -623,7 +623,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       ?? loadedDuration
     let title = current?.title ?? nowPlaying?[MPMediaItemPropertyTitle] as? String
     let artist = current?.subtitle ?? nowPlaying?[MPMediaItemPropertyArtist] as? String
-    let artworkURL = current?.artwork?.url(width: 240, height: 240)
+    let artworkURL = Self.artworkURL(for: current)
 
     return SoundtrackPlaybackProgress(
       elapsed: max(0, elapsed),
@@ -1221,6 +1221,23 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     guard let error = error as? PlaybackQueueError else { return false }
     if case .stale = error { return true }
     return false
+  }
+
+  /// Entry.artwork is often empty for a beat after skipToNextEntry(). The Song
+  /// on `item` usually already has its Artwork, which is what Apple's sample
+  /// code falls through to when the entry itself has no cover yet.
+  private static func artworkURL(for entry: ApplicationMusicPlayer.Queue.Entry?) -> URL? {
+    if let url = entry?.artwork?.url(width: 240, height: 240) {
+      return url
+    }
+    switch entry?.item {
+    case .song(let song):
+      return song.artwork?.url(width: 240, height: 240)
+    case .musicVideo(let video):
+      return video.artwork?.url(width: 240, height: 240)
+    default:
+      return nil
+    }
   }
 
   private static func currentIndex(

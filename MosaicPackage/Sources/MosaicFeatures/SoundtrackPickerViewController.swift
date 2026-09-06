@@ -8,14 +8,14 @@ import os
 ///
 /// Every state — source shelves, search hits, recents, loading, an opened
 /// record — is the same column in the same place. Nothing re-anchors when the
-/// content changes, so there is no compact/maximized or hero/no-hero layout to
-/// keep in step: rows leave the header stack when they have nothing to say,
-/// and the list swaps its items.
+/// content changes: a bound soundtrack occupies the sheet title (song, artist,
+/// artwork) instead of the idle "Soundtrack" copy, the crumb leaves the header
+/// stack when it has nothing to say, and the list swaps its items.
 @MainActor
 public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let searchField = MosaicTextField(frame: .zero)
   private let sourceControl = MosaicSegmentedControl(frame: .zero)
-  private let nowPlayingRow = SoundtrackNowPlayingRow(frame: .zero)
+  private let clearButton = MosaicButton(title: "Clear", style: .plain)
   private let crumbRow = SoundtrackCrumbRow(frame: .zero)
   private let headerStack = NSStackView()
   private let scrollView = NSScrollView()
@@ -25,6 +25,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private let statusLabel = NSTextField(wrappingLabelWithString: "")
 
   private var bound: RoomSoundtrack?
+  private var playbackProgress = SoundtrackPlaybackProgress.empty
   private var openedRecord: SoundtrackPick?
   private var browseMemory: SoundtrackBrowseSession {
     get { browseStore.session }
@@ -65,6 +66,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   }
   private var artworkLoads: [URL: Task<Void, Never>] = [:]
   private var heroArtworkTask: Task<Void, Never>?
+  private var heroArtworkURL: URL?
   private var compactListHeight: NSLayoutConstraint?
   private var documentWidth: NSLayoutConstraint?
 
@@ -157,7 +159,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     sourceControl.items = SoundtrackDestination.allCases.enumerated().map { index, destination in
       MosaicSegmentItem(title: destination.title, tag: index)
     }
-    sourceControl.maxSegmentWidth = 112
+    sourceControl.fillsAvailableWidth = true
     sourceControl.selectedTag = SoundtrackDestination.allCases.firstIndex(of: destination) ?? 0
     sourceControl.theme = controlTheme
     sourceControl.onSelectionChange = { [weak self] tag in
@@ -165,7 +167,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       self?.selectDestination(destination)
     }
 
-    nowPlayingRow.onClear = { [weak self] in self?.clearSoundtrack() }
+    clearButton.theme = controlTheme
+    clearButton.onActivate = { [weak self] in self?.clearSoundtrack() }
     crumbRow.onBack = { [weak self] in _ = self?.navigateBack() }
 
     headerStack.orientation = .vertical
@@ -175,8 +178,8 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
     headerStack.translatesAutoresizingMaskIntoConstraints = false
     headerStack.addArrangedSubview(searchField)
     headerStack.addArrangedSubview(sourceControl)
-    headerStack.addArrangedSubview(nowPlayingRow)
     headerStack.addArrangedSubview(crumbRow)
+    setHeaderAccessory(clearButton)
 
     list.theme = controlTheme
     list.onActivate = { [weak self] index in self?.activate(at: index) }
@@ -228,8 +231,6 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
       searchField.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
       sourceControl.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
       sourceControl.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
-      nowPlayingRow.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
-      nowPlayingRow.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
       crumbRow.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
       crumbRow.trailingAnchor.constraint(equalTo: headerStack.trailingAnchor),
 
@@ -277,6 +278,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   private func applySheetColors() {
     searchField.theme = controlTheme
     sourceControl.theme = controlTheme
+    clearButton.theme = controlTheme
     list.theme = controlTheme
     statusLabel.font = theme.fontRegular
     statusLabel.textColor = theme.colors.grayText
@@ -293,15 +295,40 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   // MARK: - Header rows
 
-  private func refreshNowPlaying() {
-    guard let bound else {
-      nowPlayingRow.isHidden = true
-      heroArtworkTask?.cancel()
+  /// Live queue updates from the in-process player. The picker stays open
+  /// across skips, so the sheet title has to follow `currentEntry` rather
+  /// than the binding that opened it.
+  public func applyPlayback(progress: SoundtrackPlaybackProgress, artwork: NSImage?) {
+    let trackChanged =
+      progress.trackTitle != playbackProgress.trackTitle
+      || progress.trackArtist != playbackProgress.trackArtist
+    playbackProgress = progress
+    if trackChanged {
+      refreshNowPlaying()
+    }
+    if let artwork {
+      setHeaderArtwork(artwork)
+      heroArtworkURL = progress.trackArtworkURL ?? bound?.artworkURL
       return
     }
-    nowPlayingRow.isHidden = false
-    nowPlayingRow.apply(bound, theme: controlTheme)
-    loadHeroArtwork(bound.artworkURL)
+    guard let bound else { return }
+    loadHeroArtwork(progress.trackArtworkURL ?? bound.artworkURL)
+  }
+
+  private func refreshNowPlaying() {
+    guard let bound else {
+      setHeaderCopy(title: "Soundtrack", subtitle: "Plays while you work.")
+      setHeaderArtwork(nil)
+      setHeaderAccessoryHidden(true)
+      heroArtworkTask?.cancel()
+      heroArtworkURL = nil
+      return
+    }
+    setHeaderCopy(
+      title: playbackProgress.nowPlayingHeadline(for: bound),
+      subtitle: playbackProgress.nowPlayingCaption(for: bound)
+    )
+    setHeaderAccessoryHidden(false)
   }
 
   private func refreshCrumb() {
@@ -1095,6 +1122,7 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
 
   private func applyBound(_ next: RoomSoundtrack?) {
     bound = next
+    playbackProgress = .empty
     refreshNowPlaying()
     onBind(next)
   }
@@ -1192,18 +1220,19 @@ public final class SoundtrackPickerViewController: MosaicSheetViewController {
   // MARK: - Artwork
 
   private func loadHeroArtwork(_ url: URL?) {
-    heroArtworkTask?.cancel()
-    nowPlayingRow.setArtwork(nil)
     guard let url else { return }
+    guard url != heroArtworkURL else { return }
+    heroArtworkURL = url
+    heroArtworkTask?.cancel()
     if let cached = artworkByURL[url] {
-      nowPlayingRow.setArtwork(cached)
+      setHeaderArtwork(cached)
       return
     }
     heroArtworkTask = Task {
       guard let image = await Self.fetch(url) else { return }
       guard !Task.isCancelled else { return }
       artworkByURL[url] = image
-      nowPlayingRow.setArtwork(image)
+      setHeaderArtwork(image)
     }
   }
 
@@ -1246,8 +1275,10 @@ extension SoundtrackPickerViewController {
   var listForTesting: SoundtrackResultListView { list }
   var listItemsForTesting: [SoundtrackListItem] { list.items }
   var selectedIndexForTesting: Int? { list.selectedIndex }
-  var isNowPlayingVisibleForTesting: Bool { !nowPlayingRow.isHidden }
-  var nowPlayingRowForTesting: SoundtrackNowPlayingRow { nowPlayingRow }
+  var isNowPlayingVisibleForTesting: Bool { !clearButton.isHidden }
+  var nowPlayingTitleForTesting: String { headerTitle }
+  var nowPlayingSubtitleForTesting: String { headerSubtitle }
+  var clearButtonForTesting: MosaicButton { clearButton }
   var isCrumbVisibleForTesting: Bool { !crumbRow.isHidden }
   var crumbRowForTesting: SoundtrackCrumbRow { crumbRow }
   var isStatusVisibleForTesting: Bool { !statusPill.isHidden }

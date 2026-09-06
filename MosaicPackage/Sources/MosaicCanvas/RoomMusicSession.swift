@@ -46,6 +46,30 @@ public struct SoundtrackPlaybackProgress: Equatable, Sendable {
     self.canSkipPrevious = canSkipPrevious
     self.canSkipNext = canSkipNext
   }
+
+  /// The chrome pill names whatever the queue is on now, not the row that was
+  /// picked when the room was bound.
+  public func nowPlayingTitle(for soundtrack: RoomSoundtrack) -> String {
+    let headline = nowPlayingHeadline(for: soundtrack)
+    let caption = nowPlayingCaption(for: soundtrack)
+    if caption.isEmpty { return headline }
+    return "\(headline)  ·  \(caption)"
+  }
+
+  public func nowPlayingHeadline(for soundtrack: RoomSoundtrack) -> String {
+    Self.nonEmpty(trackTitle)
+      ?? Self.nonEmpty(soundtrack.startSongTitle)
+      ?? soundtrack.title
+  }
+
+  public func nowPlayingCaption(for soundtrack: RoomSoundtrack) -> String {
+    Self.nonEmpty(trackArtist) ?? Self.nonEmpty(soundtrack.artistName) ?? ""
+  }
+
+  private static func nonEmpty(_ raw: String?) -> String? {
+    let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? nil : trimmed
+  }
 }
 
 @MainActor

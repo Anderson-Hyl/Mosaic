@@ -78,6 +78,8 @@ open class MosaicSheetViewController: NSViewController {
     style: .plain
   )
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
+  private let headerTrailingStack = NSStackView()
+  private var headerAccessory: NSView?
   private let footerBar = NSView(frame: .zero)
   private let footerNoteLabel = NSTextField(labelWithString: "")
   private let footerStack = NSStackView()
@@ -86,10 +88,15 @@ open class MosaicSheetViewController: NSViewController {
   private var titleLeadingToPanel: NSLayoutConstraint?
   private var titleTrailingToControls: NSLayoutConstraint?
   private var titleTrailingToPanel: NSLayoutConstraint?
+  private var subtitleTrailingToControls: NSLayoutConstraint?
   private var contentTopToSubtitle: NSLayoutConstraint?
   private var contentTopToTitle: NSLayoutConstraint?
   private var contentLeadingConstraint: NSLayoutConstraint?
   private var contentTrailingConstraint: NSLayoutConstraint?
+  private var headerTrailingConstraint: NSLayoutConstraint?
+  private var iconWidthConstraint: NSLayoutConstraint?
+  private var iconHeightConstraint: NSLayoutConstraint?
+  private var headerShowsArtwork = false
   private var footerNoteLeadingConstraint: NSLayoutConstraint?
   private var footerStackTrailingConstraint: NSLayoutConstraint?
   private var footerStackLeadingMinConstraint: NSLayoutConstraint?
@@ -161,6 +168,9 @@ open class MosaicSheetViewController: NSViewController {
 
     titleLabel.stringValue = sheetTitle
     titleLabel.font = theme.fontTitle
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
     subtitleLabel.stringValue = sheetSubtitle ?? ""
@@ -201,13 +211,23 @@ open class MosaicSheetViewController: NSViewController {
     footerStack.spacing = 9
     footerStack.translatesAutoresizingMaskIntoConstraints = false
 
+    headerTrailingStack.orientation = .horizontal
+    headerTrailingStack.alignment = .centerY
+    headerTrailingStack.spacing = 2
+    headerTrailingStack.translatesAutoresizingMaskIntoConstraints = false
+    headerTrailingStack.setContentHuggingPriority(.required, for: .horizontal)
+    headerTrailingStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+    if allowsMaximize {
+      maximizeButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+      headerTrailingStack.addArrangedSubview(maximizeButton)
+    }
+    closeButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+    headerTrailingStack.addArrangedSubview(closeButton)
+
     panel.addSubview(iconView)
     panel.addSubview(titleLabel)
     panel.addSubview(subtitleLabel)
-    if allowsMaximize {
-      panel.addSubview(maximizeButton)
-    }
-    panel.addSubview(closeButton)
+    panel.addSubview(headerTrailingStack)
     panel.addSubview(contentView)
     panel.addSubview(footerBar)
     footerBar.addSubview(footerNoteLabel)
@@ -260,9 +280,8 @@ open class MosaicSheetViewController: NSViewController {
     contentBelowSubtitle.isActive = sheetSubtitle != nil
     contentBelowTitle.isActive = sheetSubtitle == nil
 
-    let titleTrailingAnchor = allowsMaximize ? maximizeButton.leadingAnchor : closeButton.leadingAnchor
     let trailingToControls = titleLabel.trailingAnchor.constraint(
-      lessThanOrEqualTo: titleTrailingAnchor,
+      lessThanOrEqualTo: headerTrailingStack.leadingAnchor,
       constant: -8
     )
     let trailingToPanel = titleLabel.trailingAnchor.constraint(
@@ -274,7 +293,24 @@ open class MosaicSheetViewController: NSViewController {
     trailingToControls.isActive = showsCloseButton || allowsMaximize
     trailingToPanel.isActive = !(showsCloseButton || allowsMaximize)
 
-    var headerConstraints: [NSLayoutConstraint] = [
+    let headerTrailing = headerTrailingStack.trailingAnchor.constraint(
+      equalTo: panel.trailingAnchor,
+      constant: -contentInset
+    )
+    headerTrailingConstraint = headerTrailing
+
+    let subtitleTrailing = subtitleLabel.trailingAnchor.constraint(
+      lessThanOrEqualTo: headerTrailingStack.leadingAnchor,
+      constant: -8
+    )
+    subtitleTrailingToControls = subtitleTrailing
+
+    let iconWidth = iconView.widthAnchor.constraint(equalToConstant: 20)
+    let iconHeight = iconView.heightAnchor.constraint(equalToConstant: 20)
+    iconWidthConstraint = iconWidth
+    iconHeightConstraint = iconHeight
+
+    NSLayoutConstraint.activate([
       backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       backdrop.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       backdrop.topAnchor.constraint(equalTo: root.topAnchor),
@@ -282,27 +318,22 @@ open class MosaicSheetViewController: NSViewController {
 
       iconView.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
       iconView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: 20),
-      iconView.heightAnchor.constraint(equalToConstant: 20),
+      iconWidth,
+      iconHeight,
 
       titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 18),
 
-      closeButton.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
-      closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-      closeButton.widthAnchor.constraint(equalToConstant: 28),
-    ]
-    if allowsMaximize {
-      headerConstraints.append(contentsOf: [
-        maximizeButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -2),
-        maximizeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-        maximizeButton.widthAnchor.constraint(equalToConstant: 28),
-      ])
-    }
-    NSLayoutConstraint.activate(headerConstraints)
+      headerTrailing,
+      headerTrailingStack.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      headerTrailingStack.leadingAnchor.constraint(
+        greaterThanOrEqualTo: titleLabel.trailingAnchor,
+        constant: 8
+      ),
+    ])
     NSLayoutConstraint.activate(isMaximized ? maximizedPanelConstraints : compactPanelConstraints)
     NSLayoutConstraint.activate([
-      subtitleLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-      subtitleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
+      subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+      subtitleTrailing,
       subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
 
       footerBar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
@@ -358,7 +389,7 @@ open class MosaicSheetViewController: NSViewController {
       footerTop,
     ])
 
-    closeButton.isHidden = !showsCloseButton
+    refreshHeaderControls()
     view = root
   }
 
@@ -424,10 +455,80 @@ open class MosaicSheetViewController: NSViewController {
     footerLeadingEqual?.isActive = leadingCancel
   }
 
+  public var headerTitle: String { titleLabel.stringValue }
+  public var headerSubtitle: String { subtitleLabel.isHidden ? "" : subtitleLabel.stringValue }
+
   public func setFooterNote(_ text: String?) {
     let note = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     footerNoteLabel.stringValue = note
     footerNoteLabel.isHidden = note.isEmpty
+  }
+
+  /// Sits in the title row, trailing, hugging its content. Use it for a compact
+  /// status chip that should share the header's trailing edge with Close.
+  public func setHeaderAccessory(_ view: NSView?) {
+    if let headerAccessory {
+      headerTrailingStack.removeArrangedSubview(headerAccessory)
+      headerAccessory.removeFromSuperview()
+    }
+    headerAccessory = view
+    guard isViewLoaded, let view else { return }
+    view.translatesAutoresizingMaskIntoConstraints = false
+    headerTrailingStack.insertArrangedSubview(view, at: 0)
+    headerTrailingStack.setCustomSpacing(8, after: view)
+    applyHeaderAccessoryVisibility()
+  }
+
+  public func setHeaderAccessoryHidden(_ hidden: Bool) {
+    headerAccessory?.isHidden = hidden
+    applyHeaderAccessoryVisibility()
+  }
+
+  /// Replaces the idle title / subtitle. Pass a nil or empty subtitle to drop
+  /// the second line and close the gap above the content.
+  public func setHeaderCopy(title: String, subtitle: String?) {
+    titleLabel.stringValue = title
+    let note = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    subtitleLabel.stringValue = note
+    let showsSubtitle = !note.isEmpty
+    subtitleLabel.isHidden = !showsSubtitle
+    contentTopToSubtitle?.isActive = showsSubtitle
+    contentTopToTitle?.isActive = !showsSubtitle
+  }
+
+  /// Fills the header symbol with artwork. Pass nil to restore the original
+  /// SF Symbol (or hide the icon if the sheet was created without one).
+  public func setHeaderArtwork(_ image: NSImage?) {
+    guard isViewLoaded else { return }
+    if let image {
+      headerShowsArtwork = true
+      iconView.isHidden = false
+      iconView.imageScaling = .scaleProportionallyUpOrDown
+      iconView.symbolConfiguration = nil
+      iconView.contentTintColor = nil
+      iconView.image = image
+      iconView.wantsLayer = true
+      iconView.layer?.cornerRadius = theme.cornerRadiusNested
+      iconView.layer?.masksToBounds = true
+      iconWidthConstraint?.constant = 28
+      iconHeightConstraint?.constant = 28
+      return
+    }
+    headerShowsArtwork = false
+    iconView.layer?.cornerRadius = 0
+    iconView.layer?.masksToBounds = true
+    iconView.imageScaling = .scaleProportionallyDown
+    iconWidthConstraint?.constant = 20
+    iconHeightConstraint?.constant = 20
+    if let sheetSymbol {
+      iconView.isHidden = false
+      iconView.image = NSImage(systemSymbolName: sheetSymbol, accessibilityDescription: nil)
+      iconView.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+    } else {
+      iconView.image = nil
+      iconView.isHidden = true
+    }
+    applyHeaderSymbolTint()
   }
 
   open func applyTheme() {
@@ -447,12 +548,7 @@ open class MosaicSheetViewController: NSViewController {
     titleLabel.textColor = theme.colors.text
     subtitleLabel.textColor = theme.colors.grayText
     footerNoteLabel.textColor = theme.colors.grayText
-    if headerUsesAccent {
-      iconView.contentTintColor =
-        headerAccent.map(MosaicPalette.color) ?? theme.colors.accent
-    } else {
-      iconView.contentTintColor = theme.colors.grayText
-    }
+    applyHeaderSymbolTint()
     maximizeButton.theme = theme
     closeButton.theme = theme
     cancelButton?.theme = theme
@@ -517,6 +613,7 @@ open class MosaicSheetViewController: NSViewController {
   private func applyEdgeInsets() {
     contentLeadingConstraint?.constant = contentInset
     contentTrailingConstraint?.constant = -contentInset
+    headerTrailingConstraint?.constant = -contentInset
     footerNoteLeadingConstraint?.constant = footerInset
     footerStackTrailingConstraint?.constant = -footerInset
     footerStackLeadingMinConstraint?.constant = footerInset
@@ -526,9 +623,41 @@ open class MosaicSheetViewController: NSViewController {
 
   private func refreshHeaderControls() {
     closeButton.isHidden = !showsCloseButton
-    let showsTrailing = showsCloseButton || allowsMaximize
+    headerTrailingStack.setVisibilityPriority(
+      showsCloseButton ? .mustHold : .notVisible,
+      for: closeButton
+    )
+    if allowsMaximize {
+      headerTrailingStack.setVisibilityPriority(
+        maximizeButton.isHidden ? .notVisible : .mustHold,
+        for: maximizeButton
+      )
+    }
+    applyHeaderAccessoryVisibility()
+    let showsTrailing = showsCloseButton || allowsMaximize || headerAccessory != nil
     titleTrailingToControls?.isActive = showsTrailing
     titleTrailingToPanel?.isActive = !showsTrailing
+  }
+
+  private func applyHeaderAccessoryVisibility() {
+    guard let headerAccessory else { return }
+    headerTrailingStack.setVisibilityPriority(
+      headerAccessory.isHidden ? .notVisible : .mustHold,
+      for: headerAccessory
+    )
+  }
+
+  private func applyHeaderSymbolTint() {
+    guard !headerShowsArtwork else {
+      iconView.contentTintColor = nil
+      return
+    }
+    if headerUsesAccent {
+      iconView.contentTintColor =
+        headerAccent.map(MosaicPalette.color) ?? theme.colors.accent
+    } else {
+      iconView.contentTintColor = theme.colors.grayText
+    }
   }
 }
 
@@ -537,6 +666,17 @@ extension MosaicSheetViewController {
   var panelLayerForTesting: CALayer? { panel.layer }
   var isMaximizeControlVisibleForTesting: Bool { allowsMaximize && !maximizeButton.isHidden }
   var isCloseControlVisibleForTesting: Bool { showsCloseButton && !closeButton.isHidden }
+  var closeButtonFrameForTesting: NSRect { closeButton.convert(closeButton.bounds, to: panel) }
+  var maximizeButtonFrameForTesting: NSRect {
+    maximizeButton.convert(maximizeButton.bounds, to: panel)
+  }
+  var contentViewFrameForTesting: NSRect { contentView.frame }
+  var headerAccessoryForTesting: NSView? { headerAccessory }
+  var headerTitleForTesting: String { titleLabel.stringValue }
+  var headerSubtitleForTesting: String {
+    subtitleLabel.isHidden ? "" : subtitleLabel.stringValue
+  }
+  var headerShowsArtworkForTesting: Bool { headerShowsArtwork }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
   var footerFrameForTesting: NSRect { footerBar.frame }
   public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }

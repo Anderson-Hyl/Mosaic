@@ -26,6 +26,32 @@ struct MosaicSegmentedControlTests {
     #expect(control.segmentWidthsForTesting.count == 3)
   }
 
+  @Test func fillingTheHostStretchesEqualSegments() {
+    let control = makeControl(items: ["For You", "Discover", "Radio", "Library"])
+    control.maxSegmentWidth = 80
+    control.fillsAvailableWidth = true
+    let host = NSView(frame: .zero)
+    control.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(control)
+    NSLayoutConstraint.activate([
+      host.widthAnchor.constraint(equalToConstant: 480),
+      host.heightAnchor.constraint(equalToConstant: 40),
+      control.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      control.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      control.topAnchor.constraint(equalTo: host.topAnchor),
+    ])
+    layout(host, size: NSSize(width: 480, height: 40))
+
+    #expect(abs(control.bounds.width - 480) < 1)
+    #expect(abs(control.trackWidthForTesting - 480) < 1)
+    let widths = control.segmentWidthsForTesting
+    #expect(widths.count == 4)
+    if let first = widths.first {
+      #expect(widths.allSatisfy { abs($0 - first) < 1 })
+      #expect(first > control.maxSegmentWidth)
+    }
+  }
+
   @Test func aNarrowHostStillFillsTheTrack() {
     let control = makeControl(items: ["Dots", "Grid", "Empty"])
     let host = NSView(frame: .zero)

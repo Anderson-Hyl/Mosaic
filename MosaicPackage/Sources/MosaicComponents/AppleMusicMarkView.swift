@@ -70,14 +70,16 @@ public final class AppleMusicMarkView: NSView {
 
   public func apply(artwork: NSImage?, isBound: Bool = false, isPlaying: Bool = false) {
     if !hasAppliedArtwork || artwork !== artworkSource {
-      hasAppliedArtwork = true
-      artworkSource = artwork
       if let artwork, let cgImage = Self.cgImage(from: artwork) {
+        hasAppliedArtwork = true
+        artworkSource = artwork
         showsArtwork = true
         artworkLayer.contents = cgImage
         artworkLayer.isHidden = false
         gradientLayer.isHidden = true
-      } else {
+      } else if !(isBound && showsArtwork) {
+        hasAppliedArtwork = true
+        artworkSource = artwork
         showsArtwork = false
         artworkLayer.contents = nil
         artworkLayer.isHidden = true

@@ -1,4 +1,5 @@
 import AppKit
+import MosaicCanvas
 import MosaicComponents
 import MosaicCore
 import Testing
@@ -23,23 +24,69 @@ struct SoundtrackPickerTests {
     let song = Self.song
     let picker = makePicker(soundtrack: song)
     #expect(picker.isNowPlayingVisibleForTesting)
-    #expect(picker.nowPlayingRowForTesting.titleForTesting == song.displayName)
-    #expect(picker.nowPlayingRowForTesting.captionForTesting == "Now playing")
+    #expect(picker.nowPlayingTitleForTesting == "Helplessness Blues")
+    #expect(picker.nowPlayingSubtitleForTesting == "Fleet Foxes")
+    #expect(picker.headerTitle != "Soundtrack")
   }
 
   @Test
-  func clearingTheBindingDropsTheNowPlayingRow() {
+  func anUnboundPickerKeepsTheIdleHeaderCopy() {
+    let picker = makePicker(soundtrack: nil)
+    #expect(picker.headerTitle == "Soundtrack")
+    #expect(picker.headerSubtitle == "Plays while you work.")
+  }
+
+  @Test
+  func anOpenPickerFollowsTheQueuePastTheBinding() {
+    let mix = RoomSoundtrack(
+      kind: .playlist,
+      id: "pl.1",
+      title: "Apple Music for Lambert",
+      artistName: "Apple Music",
+      url: URL(string: "https://music.apple.com/cn/playlist/pl.1")!,
+      startSongID: "song.1",
+      startSongTitle: "那女孩對我說"
+    )
+    let picker = makePicker(soundtrack: mix)
+    #expect(picker.nowPlayingTitleForTesting == "那女孩對我說")
+    #expect(picker.nowPlayingSubtitleForTesting == "Apple Music")
+
+    picker.applyPlayback(
+      progress: SoundtrackPlaybackProgress(
+        trackTitle: "Later Track",
+        trackArtist: "Another Artist"
+      ),
+      artwork: nil
+    )
+    #expect(picker.nowPlayingTitleForTesting == "Later Track")
+    #expect(picker.nowPlayingSubtitleForTesting == "Another Artist")
+
+    picker.applyPlayback(
+      progress: SoundtrackPlaybackProgress(
+        trackTitle: "Third Track",
+        trackArtist: "Someone Else"
+      ),
+      artwork: nil
+    )
+    #expect(picker.nowPlayingTitleForTesting == "Third Track")
+    #expect(picker.nowPlayingSubtitleForTesting == "Someone Else")
+  }
+
+  @Test
+  func clearingTheBindingRestoresTheIdleHeader() {
     var bound: RoomSoundtrack? = Self.song
     let picker = makePicker(soundtrack: Self.song, onBind: { bound = $0 })
-    picker.nowPlayingRowForTesting.clearButtonForTesting.onActivate?()
+    picker.clearButtonForTesting.onActivate?()
     #expect(picker.isNowPlayingVisibleForTesting == false)
+    #expect(picker.headerTitle == "Soundtrack")
+    #expect(picker.headerSubtitle == "Plays while you work.")
     #expect(bound == nil)
   }
 
-  /// The header rows detach instead of re-anchoring: binding something makes
-  /// the stack taller, and the list follows it without a second layout mode.
+  /// Binding occupies the sheet title instead of growing the search/tabs stack,
+  /// so the list keeps the same anchor either way.
   @Test
-  func bindingGrowsTheHeaderWithoutMovingTheListsAnchor() {
+  func bindingDoesNotGrowTheHeaderStack() {
     let unbound = layOut(makePicker(soundtrack: nil))
     let bound = layOut(makePicker(soundtrack: Self.song))
     for picker in [unbound, bound] {
@@ -50,8 +97,19 @@ struct SoundtrackPickerTests {
       #expect(abs(gap - 10) < 0.5)
     }
     #expect(
-      bound.headerStackForTesting.frame.height
-        > unbound.headerStackForTesting.frame.height
+      abs(
+        bound.headerStackForTesting.frame.height
+          - unbound.headerStackForTesting.frame.height
+      ) < 0.5
+    )
+    #expect(bound.isNowPlayingVisibleForTesting)
+    #expect(bound.headerTitle == "Helplessness Blues")
+    #expect(unbound.headerTitle == "Soundtrack")
+    #expect(
+      abs(
+        bound.searchFieldForTesting.frame.maxX
+          - bound.sourceControlForTesting.frame.maxX
+      ) < 1
     )
   }
 
@@ -323,6 +381,60 @@ struct SoundtrackPickerTests {
     await waitUntil { dismissed == 1 }
     #expect(bound?.startSongID == "s5")
     #expect(bound?.startSongTitle == "Montezuma")
+  }
+
+  @Test
+  func albumTrackNumbersAndTitlesShareColumns() {
+    _ = NSApplication.shared
+    let page = SoundtrackAlbumPageView(frame: .zero)
+    page.apply(
+      pick: Self.pick("album.1", .album, "Helplessness Blues"),
+      tracks: [
+        SoundtrackTrack(
+          id: "s1",
+          title: "Short",
+          artistName: "Fleet Foxes",
+          duration: 61,
+          trackNumber: 1
+        ),
+        SoundtrackTrack(
+          id: "s10",
+          title: "A much longer title than the first",
+          artistName: "Fleet Foxes",
+          duration: 260,
+          trackNumber: 10
+        ),
+      ],
+      artworkImage: nil,
+      theme: .standard
+    )
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 280))
+    page.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(page)
+    NSLayoutConstraint.activate([
+      page.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      page.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      page.topAnchor.constraint(equalTo: host.topAnchor),
+    ])
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 480, height: 280),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    page.layoutSubtreeIfNeeded()
+
+    let rows = page.trackRowsForTesting
+    #expect(rows.count == 2)
+    #expect(abs(rows[0].titleLeadingForTesting - rows[1].titleLeadingForTesting) < 0.5)
+    #expect(abs(rows[0].numberLeadingForTesting - rows[1].numberLeadingForTesting) < 0.5)
+    #expect(abs(rows[0].titleBaselineForTesting - rows[0].numberBaselineForTesting) < 1)
+    #expect(abs(rows[1].titleBaselineForTesting - rows[1].numberBaselineForTesting) < 1)
+    #expect(rows[0].titleLeadingForTesting > rows[0].numberLeadingForTesting)
+    #expect(rows[0].bounds.width - rows[0].durationTrailingForTesting >= 10)
   }
 
   @Test

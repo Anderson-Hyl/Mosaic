@@ -452,6 +452,7 @@ final class SoundtrackAlbumPageView: NSView {
         width: width,
         height: Self.rowHeight
       )
+      row.layoutSubtreeIfNeeded()
     }
     if window != nil {
       syncRowHoverFromMouse()
@@ -511,31 +512,36 @@ final class SoundtrackTrackRow: NSView {
   private var theme = MosaicTheme.standard
   private var trackNumber = 0
 
+  static let indexWidth: CGFloat = 28
+
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     setAccessibilityRole(.button)
 
-    numberField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    numberField.alignment = .center
+    numberField.alignment = .left
+    numberField.maximumNumberOfLines = 1
+    numberField.setContentHuggingPriority(.required, for: .horizontal)
+    numberField.setContentCompressionResistancePriority(.required, for: .horizontal)
     numberField.translatesAutoresizingMaskIntoConstraints = false
 
     playIcon.imageScaling = .scaleProportionallyDown
     playIcon.imageAlignment = .alignCenter
     playIcon.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
-    playIcon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
     playIcon.isHidden = true
     playIcon.translatesAutoresizingMaskIntoConstraints = false
 
     indexSlot.translatesAutoresizingMaskIntoConstraints = false
 
-    titleField.font = .systemFont(ofSize: 13, weight: .medium)
     titleField.lineBreakMode = .byTruncatingTail
+    titleField.maximumNumberOfLines = 1
+    titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleField.translatesAutoresizingMaskIntoConstraints = false
 
-    durationField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     durationField.alignment = .right
+    durationField.maximumNumberOfLines = 1
     durationField.setContentHuggingPriority(.required, for: .horizontal)
+    durationField.setContentCompressionResistancePriority(.required, for: .horizontal)
     durationField.translatesAutoresizingMaskIntoConstraints = false
 
     indexSlot.addSubview(numberField)
@@ -544,27 +550,40 @@ final class SoundtrackTrackRow: NSView {
     addSubview(titleField)
     addSubview(durationField)
     NSLayoutConstraint.activate([
-      indexSlot.leadingAnchor.constraint(equalTo: leadingAnchor),
+      indexSlot.leadingAnchor.constraint(
+        equalTo: leadingAnchor,
+        constant: MosaicTheme.standard.spacingS
+      ),
       indexSlot.centerYAnchor.constraint(equalTo: centerYAnchor),
-      indexSlot.widthAnchor.constraint(equalToConstant: 22),
-      indexSlot.heightAnchor.constraint(equalToConstant: 22),
+      indexSlot.widthAnchor.constraint(equalToConstant: Self.indexWidth),
+      indexSlot.heightAnchor.constraint(equalToConstant: Self.indexWidth),
 
       numberField.leadingAnchor.constraint(equalTo: indexSlot.leadingAnchor),
-      numberField.trailingAnchor.constraint(equalTo: indexSlot.trailingAnchor),
-      numberField.topAnchor.constraint(equalTo: indexSlot.topAnchor),
-      numberField.bottomAnchor.constraint(equalTo: indexSlot.bottomAnchor),
+      numberField.centerYAnchor.constraint(equalTo: indexSlot.centerYAnchor),
+      numberField.trailingAnchor.constraint(
+        lessThanOrEqualTo: indexSlot.trailingAnchor
+      ),
 
       playIcon.leadingAnchor.constraint(equalTo: indexSlot.leadingAnchor),
-      playIcon.trailingAnchor.constraint(equalTo: indexSlot.trailingAnchor),
-      playIcon.topAnchor.constraint(equalTo: indexSlot.topAnchor),
-      playIcon.bottomAnchor.constraint(equalTo: indexSlot.bottomAnchor),
+      playIcon.centerYAnchor.constraint(equalTo: indexSlot.centerYAnchor),
+      playIcon.widthAnchor.constraint(equalToConstant: 14),
+      playIcon.heightAnchor.constraint(equalToConstant: 14),
 
-      titleField.leadingAnchor.constraint(equalTo: indexSlot.trailingAnchor, constant: 10),
-      titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
+      titleField.leadingAnchor.constraint(
+        equalTo: indexSlot.trailingAnchor,
+        constant: MosaicTheme.standard.spacingS
+      ),
+      titleField.firstBaselineAnchor.constraint(equalTo: numberField.firstBaselineAnchor),
 
-      durationField.leadingAnchor.constraint(equalTo: titleField.trailingAnchor, constant: 8),
-      durationField.trailingAnchor.constraint(equalTo: trailingAnchor),
-      durationField.centerYAnchor.constraint(equalTo: centerYAnchor),
+      durationField.leadingAnchor.constraint(
+        equalTo: titleField.trailingAnchor,
+        constant: MosaicTheme.standard.spacingM
+      ),
+      durationField.trailingAnchor.constraint(
+        equalTo: trailingAnchor,
+        constant: -MosaicTheme.standard.spacingM
+      ),
+      durationField.firstBaselineAnchor.constraint(equalTo: numberField.firstBaselineAnchor),
       durationField.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
     ])
 
@@ -586,6 +605,10 @@ final class SoundtrackTrackRow: NSView {
   func apply(track: SoundtrackTrack, theme: MosaicTheme) {
     self.theme = theme
     trackNumber = track.trackNumber
+    numberField.font = .monospacedDigitSystemFont(ofSize: theme.fontSizeBody, weight: .regular)
+    titleField.font = .systemFont(ofSize: theme.fontSizeHeadline, weight: .regular)
+    durationField.font = .monospacedDigitSystemFont(ofSize: theme.fontSizeBody, weight: .regular)
+    playIcon.symbolConfiguration = .init(pointSize: theme.fontSizeBody, weight: .regular)
     numberField.stringValue = "\(track.trackNumber)"
     titleField.stringValue = track.title
     durationField.stringValue = track.durationText
@@ -627,6 +650,29 @@ final class SoundtrackTrackRow: NSView {
   var showsTrackNumberForTesting: Bool { !numberField.isHidden }
   var trackNumberFrameForTesting: NSRect { indexSlot.frame }
   var hoverPlayFrameForTesting: NSRect { indexSlot.frame }
+  var titleLeadingForTesting: CGFloat {
+    titleField.alignmentRect(forFrame: titleField.frame).minX
+  }
+  var numberLeadingForTesting: CGFloat {
+    let rect = numberField.alignmentRect(forFrame: numberField.bounds)
+    return numberField.convert(NSPoint(x: rect.minX, y: 0), to: self).x
+  }
+  var durationTrailingForTesting: CGFloat {
+    let rect = durationField.alignmentRect(forFrame: durationField.bounds)
+    return durationField.convert(NSPoint(x: rect.maxX, y: 0), to: self).x
+  }
+  var titleBaselineForTesting: CGFloat {
+    titleField.convert(
+      NSPoint(x: 0, y: titleField.firstBaselineOffsetFromTop),
+      to: self
+    ).y
+  }
+  var numberBaselineForTesting: CGFloat {
+    numberField.convert(
+      NSPoint(x: 0, y: numberField.firstBaselineOffsetFromTop),
+      to: self
+    ).y
+  }
 
   func setHoveredForTesting(_ hovered: Bool) {
     setHovered(hovered)

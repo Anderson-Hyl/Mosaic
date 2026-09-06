@@ -294,7 +294,9 @@ final class SoundtrackResultRow: NSView, SoundtrackArtworkHost {
   var isSelectedForTesting: Bool { isSelected }
   var posterForTesting: SoundtrackPosterView { poster }
   var posterLeadingForTesting: CGFloat { poster.frame.minX }
-  var titleLeadingForTesting: CGFloat { titleField.frame.minX }
+  var titleLeadingForTesting: CGFloat {
+    titleField.alignmentRect(forFrame: titleField.frame).minX
+  }
 
   func setHoveredForTesting(_ hovered: Bool) {
     setHovered(hovered)
@@ -533,7 +535,9 @@ final class SoundtrackFeedActionRow: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   var titleForTesting: String { field.stringValue }
-  var contentLeadingForTesting: CGFloat { field.frame.minX }
+  var contentLeadingForTesting: CGFloat {
+    field.alignmentRect(forFrame: field.frame).minX
+  }
   var isPressedForTesting: Bool { isPressed }
 }
 
@@ -781,90 +785,6 @@ final class SoundtrackResultListView: NSView {
       row.setHovered(row.frame.contains(point))
     }
   }
-}
-
-/// The bound soundtrack, as one line above the list. It is the only place the
-/// picker states what the room is on, so nothing else has to move to make room
-/// for it — it is simply detached from the header stack when nothing is bound.
-@MainActor
-final class SoundtrackNowPlayingRow: NSView {
-  var onClear: (() -> Void)?
-
-  private let poster = SoundtrackPosterView(frame: .zero)
-  private let captionField = NSTextField(labelWithString: "Now playing")
-  private let titleField = NSTextField(labelWithString: "")
-  private let clearButton = MosaicButton(title: "Clear", style: .plain)
-
-  static let artSize: CGFloat = 32
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-
-    poster.cornerRadius = 4
-    poster.translatesAutoresizingMaskIntoConstraints = false
-    captionField.translatesAutoresizingMaskIntoConstraints = false
-    titleField.lineBreakMode = .byTruncatingTail
-    titleField.translatesAutoresizingMaskIntoConstraints = false
-    titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    clearButton.translatesAutoresizingMaskIntoConstraints = false
-    clearButton.setContentHuggingPriority(.required, for: .horizontal)
-    clearButton.onActivate = { [weak self] in self?.onClear?() }
-
-    addSubview(poster)
-    addSubview(captionField)
-    addSubview(titleField)
-    addSubview(clearButton)
-
-    NSLayoutConstraint.activate([
-      heightAnchor.constraint(equalToConstant: 46),
-      poster.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-      poster.centerYAnchor.constraint(equalTo: centerYAnchor),
-      poster.widthAnchor.constraint(equalToConstant: Self.artSize),
-      poster.heightAnchor.constraint(equalToConstant: Self.artSize),
-
-      clearButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      clearButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-      captionField.leadingAnchor.constraint(equalTo: poster.trailingAnchor, constant: 10),
-      captionField.topAnchor.constraint(equalTo: poster.topAnchor),
-
-      titleField.leadingAnchor.constraint(equalTo: captionField.leadingAnchor),
-      titleField.trailingAnchor.constraint(
-        equalTo: clearButton.leadingAnchor,
-        constant: -10
-      ),
-      titleField.topAnchor.constraint(equalTo: captionField.bottomAnchor, constant: 1),
-    ])
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  func apply(_ soundtrack: RoomSoundtrack, theme: MosaicTheme) {
-    captionField.font = theme.fontCaption
-    captionField.textColor = theme.colors.grayText
-    titleField.font = theme.fontHeadline
-    titleField.textColor = theme.colors.text
-    titleField.stringValue = soundtrack.displayName
-    clearButton.theme = theme
-    poster.setArtwork(nil, placeholderTint: theme.colors.grayText)
-    withEffectiveAppearance {
-      layer?.backgroundColor = theme.colors.controlTrack.cgColor
-      layer?.cornerRadius = theme.cornerRadiusMedium
-    }
-  }
-
-  func setArtwork(_ image: NSImage?) {
-    poster.setArtwork(image)
-  }
-
-  var titleForTesting: String { titleField.stringValue }
-  var captionForTesting: String { captionField.stringValue }
-  var posterForTesting: SoundtrackPosterView { poster }
-  var clearButtonForTesting: MosaicButton { clearButton }
 }
 
 /// The trail back out of a record. Present only while one is open, so the list

@@ -1037,6 +1037,7 @@ public final class MosaicRootViewController: NSViewController {
       )
       install(sheet: picker)
       soundtrackPicker = picker
+      picker.applyPlayback(progress: musicSession.progress, artwork: transportArtwork)
     } else if !store.isSoundtrackPickerPresented, let picker = soundtrackPicker {
       dismiss(sheet: picker)
       soundtrackPicker = nil
@@ -2163,13 +2164,34 @@ public final class MosaicRootViewController: NSViewController {
 
   private func applySoundtrackTransport(_ soundtrack: RoomSoundtrack?) {
     let progress = musicSession.progress
-    // The container's own cover only stands in until the queue names a track:
-    // a mix walks past the row that was picked, and the chrome walks with it.
-    let artworkURL = progress.trackArtworkURL ?? soundtrack?.artworkURL
+    if soundtrack == nil {
+      transportArtworkURL = nil
+      transportArtwork = nil
+      canvasController?.applySoundtrackTransport(
+        soundtrack: nil,
+        artwork: nil,
+        phase: musicSession.phase,
+        progress: progress
+      )
+      soundtrackPicker?.applyPlayback(progress: .empty, artwork: nil)
+      return
+    }
+    // The container's own cover only stands in until the queue names a track.
+    // During skip, currentEntry (and its artwork URL) is briefly nil; falling
+    // back to the container URL or clearing the bitmap is what painted the
+    // chrome card Apple Music red between songs. Keep the last cover until
+    // the next track actually names a new one.
+    let artworkURL: URL?
+    if let trackURL = progress.trackArtworkURL {
+      artworkURL = trackURL
+    } else if transportArtwork != nil {
+      artworkURL = transportArtworkURL
+    } else {
+      artworkURL = soundtrack?.artworkURL
+    }
     let artworkChanged = artworkURL != transportArtworkURL
     if artworkChanged {
       transportArtworkURL = artworkURL
-      transportArtwork = nil
     }
     canvasController?.applySoundtrackTransport(
       soundtrack: soundtrack,
@@ -2177,15 +2199,21 @@ public final class MosaicRootViewController: NSViewController {
       phase: musicSession.phase,
       progress: progress
     )
+    soundtrackPicker?.applyPlayback(progress: progress, artwork: transportArtwork)
     guard artworkChanged else { return }
     posterLoader.applyThumb(url: artworkURL) { [weak self] image in
       guard let self, self.transportArtworkURL == artworkURL else { return }
+      guard let image else { return }
       self.transportArtwork = image
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,
         phase: self.musicSession.phase,
         progress: self.musicSession.progress
+      )
+      self.soundtrackPicker?.applyPlayback(
+        progress: self.musicSession.progress,
+        artwork: image
       )
     }
   }

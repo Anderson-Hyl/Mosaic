@@ -45,6 +45,113 @@ struct MosaicSheetTests {
     #expect(abs(gap - 16) < 1)
   }
 
+  @Test func headerCopyReplacesTheIdleTitle() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Soundtrack",
+      subtitle: "Plays while you work.",
+      systemImage: "music.note",
+      width: 520
+    )
+    _ = sheet.view
+    #expect(sheet.headerTitle == "Soundtrack")
+    #expect(sheet.headerSubtitle == "Plays while you work.")
+
+    sheet.setHeaderCopy(title: "Montezuma", subtitle: "Fleet Foxes")
+    #expect(sheet.headerTitle == "Montezuma")
+    #expect(sheet.headerSubtitle == "Fleet Foxes")
+
+    sheet.setHeaderCopy(title: "Soundtrack", subtitle: "Plays while you work.")
+    #expect(sheet.headerTitle == "Soundtrack")
+    #expect(sheet.headerSubtitle == "Plays while you work.")
+  }
+
+  @Test func headerArtworkReplacesTheSymbolAndDropsTheTint() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Soundtrack",
+      systemImage: "music.note",
+      width: 520
+    )
+    _ = sheet.view
+    sheet.headerUsesAccent = true
+    sheet.headerAccent = MosaicBrand.appleMusicTint
+    #expect(sheet.headerShowsArtworkForTesting == false)
+    #expect(sheet.headerIconTintForTesting != nil)
+
+    let artwork = NSImage(size: NSSize(width: 16, height: 16))
+    artwork.lockFocus()
+    NSColor.blue.setFill()
+    NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
+    artwork.unlockFocus()
+    sheet.setHeaderArtwork(artwork)
+    #expect(sheet.headerShowsArtworkForTesting)
+    #expect(sheet.headerIconTintForTesting == nil)
+
+    sheet.setHeaderArtwork(nil)
+    #expect(sheet.headerShowsArtworkForTesting == false)
+    #expect(sheet.headerIconTintForTesting != nil)
+  }
+
+  @Test func headerControlsShareTheContentTrailingEdge() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Soundtrack",
+      subtitle: "Plays while you work.",
+      systemImage: "music.note",
+      width: 520,
+      allowsMaximize: true
+    )
+    let probe = NSView(frame: .zero)
+    probe.translatesAutoresizingMaskIntoConstraints = false
+    sheet.contentView.addSubview(probe)
+    NSLayoutConstraint.activate([
+      probe.leadingAnchor.constraint(equalTo: sheet.contentView.leadingAnchor),
+      probe.trailingAnchor.constraint(equalTo: sheet.contentView.trailingAnchor),
+      probe.topAnchor.constraint(equalTo: sheet.contentView.topAnchor),
+      probe.heightAnchor.constraint(equalToConstant: 40),
+    ])
+    let host = sheet.view
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    #expect(
+      abs(sheet.closeButtonFrameForTesting.maxX - sheet.contentViewFrameForTesting.maxX) < 1
+    )
+    #expect(
+      abs(sheet.maximizeButtonFrameForTesting.midY - sheet.closeButtonFrameForTesting.midY)
+        < 1
+    )
+  }
+
+  @Test func headerAccessoryHugsInsteadOfTakingAFullRow() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Soundtrack",
+      width: 520,
+      allowsMaximize: true
+    )
+    let chip = NSView(frame: .zero)
+    chip.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      chip.widthAnchor.constraint(equalToConstant: 160),
+      chip.heightAnchor.constraint(equalToConstant: 28),
+    ])
+    _ = sheet.view
+    sheet.setHeaderAccessory(chip)
+    sheet.view.setFrameSize(NSSize(width: 900, height: 620))
+    sheet.view.layoutSubtreeIfNeeded()
+
+    #expect(sheet.headerAccessoryForTesting === chip)
+    #expect(chip.frame.width < sheet.contentViewFrameForTesting.width / 2)
+    let chipInPanel = chip.convert(chip.bounds, to: sheet.contentView.superview)
+    #expect(chipInPanel.maxX <= sheet.maximizeButtonFrameForTesting.minX + 0.5)
+
+    sheet.setHeaderAccessoryHidden(true)
+    sheet.view.layoutSubtreeIfNeeded()
+    #expect(chip.isHidden)
+  }
+
   @Test func maximizeExpandsAndRestoresThePanel() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 480, allowsMaximize: true)

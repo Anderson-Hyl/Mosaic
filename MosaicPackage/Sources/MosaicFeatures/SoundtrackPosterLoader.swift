@@ -84,10 +84,14 @@ private final class ArtworkImageCache {
       return
     }
     lastURL = url
-    lastImage = nil
     task?.cancel()
-    deliver(nil)
-    guard let url else { return }
+    guard let url else {
+      lastImage = nil
+      deliver(nil)
+      return
+    }
+    // Keep the last bitmap until the next one is in hand. Delivering nil here
+    // is what flashed the chrome card Apple Music red between queue entries.
     task = Task {
       let data: Data
       do {
