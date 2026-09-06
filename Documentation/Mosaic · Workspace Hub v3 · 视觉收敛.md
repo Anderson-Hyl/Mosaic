@@ -513,3 +513,18 @@ Empty 复用既有 Workspace 创建及持久化路径，不增加模型中的绑
 80 tests / 3 suites 与 Debug build 通过，覆盖创建后 Inspector、同组 / 无关选择、Empty 表单
 无需输入且忽略预填目录、无目录 / 无成员 / 不创建 Room，以及原有创建回归。日志
 `/tmp/mosaic-empty-inspector-tests.log`、`/tmp/mosaic-empty-inspector-build.log`。未自动重启。
+
+### V3r9 放射排列显式入口与旧 Layout 选项退场
+
+复用 V3r2 的放射算法 / nodesMoved 单次 Undo，在 Inspector Members 区增加直接的
+Arrange Radially 按钮，保留 More 和 ⌥⌘L；空 Workspace 禁用。圆形 / harness Workspace
+上下文菜单用 Arrange Radially 替换旧矩形 Layout 子菜单，按捕获的 Workspace ID 执行，
+不依赖 Inspector 恰好选中谁。既有 guard 检查 ready、modal、lock、overview、maximize。
+
+harness 拒绝旧 layoutPrefix 命令且不再打开矩形快捷布局面板。legacy renderer 的菜单、
+WorkspaceLayout 数据模型和持久化兼容保留，未进行破坏式删列或旧数据迁移。这是 UI 选项
+清理，不宣称整个矩形布局引擎已经移除。放射排列仍是显式一次操作，不引入持久布局模式。
+
+69 tests / 3 suites 与 Debug build 通过；涵盖新菜单无矩形选项、legacy 兼容、直接 Inspector
+按钮与旧目标保护、放射几何和单次撤销回归。日志 `/tmp/mosaic-radial-entries-tests.log`、
+`/tmp/mosaic-radial-entries-build.log`。尚未重启。

@@ -6,6 +6,21 @@ import Testing
 @testable import MosaicFeatures
 
 struct WorkspaceRadialLayoutTests {
+  @MainActor @Test func harnessMenuReplacesRectangularLayoutsWithRadialAction() {
+    let region = CanvasWorkspacePresentation(id: id, name: "Workspace",
+      frame: CanvasRect(x: 0, y: 0, width: 600, height: 400))
+    let items = CanvasWorkspaceViewController.createMenuEntries(region: region,
+      isPresentingMaximize: false, rendererMode: .harness).compactMap(\.item)
+    #expect(items.contains { $0.id == CanvasWorkspaceViewController.radialArrangementItemID })
+    #expect(!items.contains { $0.id == CanvasWorkspaceViewController.layoutMenuID })
+    #expect(!items.flatMap(\.submenu).compactMap(\.item).contains {
+      $0.id.hasPrefix(CanvasWorkspaceViewController.layoutPrefix)
+    })
+    let legacy = CanvasWorkspaceViewController.createMenuEntries(region: region,
+      isPresentingMaximize: false, rendererMode: .legacyRegions).compactMap(\.item)
+    #expect(legacy.contains { $0.id == CanvasWorkspaceViewController.layoutMenuID })
+  }
+
   private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
 
   @Test(arguments: [1, 2, 8, 32])

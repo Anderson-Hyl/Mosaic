@@ -16,6 +16,25 @@ import Testing
   try $0.bootstrapDatabase()
 })
 struct InspectorTests {
+  @Test func radialArrangementHasDirectInspectorActionAndRejectsEmptySubject() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    inspector.apply(subject: state().inspectorSubject, statusText: "", theme: .standard)
+    let button = inspector.arrangeRadiallyButton
+    #expect(button.isEnabled)
+    #expect(button.superview != nil)
+    var requests: [UUID] = []
+    inspector.onArrangeRadially = { requests.append($0) }
+    let action = try #require(button.action)
+    _ = NSApp.sendAction(action, to: button.target, from: button)
+    expectNoDifference(requests, [workspaceID])
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(!button.isEnabled)
+    _ = NSApp.sendAction(action, to: button.target, from: button)
+    expectNoDifference(requests, [workspaceID])
+  }
+
   @Test(arguments: CanvasNodeKind.allCases)
   func memberRowsUseCanonicalKindIcons(kind: CanvasNodeKind) throws {
     let list = InspectorMemberListView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))

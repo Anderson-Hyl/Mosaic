@@ -102,6 +102,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onWorkspaceHubNavigationRequested: ((UUID) -> Void)?
   public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onCircleWireCreateTileRequested: ((CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void)?
+  public var onWorkspaceRadialArrangementRequested: ((UUID) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
   public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
   public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
@@ -1007,7 +1008,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
     let entries = Self.createMenuEntries(
       region: region,
       isPresentingMaximize: store.isPresentingMaximize,
-      destinations: moveDestinations
+      destinations: moveDestinations,
+      rendererMode: workspaceRendererMode
     )
 
     MosaicContextMenu.present(
@@ -1216,6 +1218,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       }
       return
     }
+    if id == Self.radialArrangementItemID {
+      guard workspaceRendererMode == .harness, !store.isPresentingMaximize,
+        let workspaceID = contextRegionID,
+        store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
+      onWorkspaceRadialArrangementRequested?(workspaceID)
+      return
+    }
     if id == Self.openSpaceWorkspaceItemID {
       if let regionID = contextRegionID {
         performMoveToOpenSpace(.region(regionID))
@@ -1232,6 +1241,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       let regionID = contextRegionID,
       let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
     {
+      guard workspaceRendererMode == .legacyRegions else { return }
       store.send(.regionLayoutChanged(id: regionID, layout: layout))
       return
     }
@@ -1488,7 +1498,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static func createMenuEntries(
     region: CanvasWorkspacePresentation?,
     isPresentingMaximize: Bool,
-    destinations: [(id: UUID, name: String)] = []
+    destinations: [(id: UUID, name: String)] = [],
+    rendererMode: WorkspaceRendererMode = .legacyRegions
   ) -> [MosaicContextMenuEntry] {
     var entries = newItemEntries(isPresentingMaximize: isPresentingMaximize)
     guard let region else { return entries }
@@ -1530,10 +1541,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: Self.layoutMenuID,
-          title: "Layout",
+          id: rendererMode == .harness ? Self.radialArrangementItemID : Self.layoutMenuID,
+          title: rendererMode == .harness ? "Arrange Radially" : "Layout",
           systemImage: "square.grid.2x2",
-          submenu: Self.layoutEntries(current: region.layout)
+          submenu: rendererMode == .harness ? [] : Self.layoutEntries(current: region.layout)
         )
       )
     )
@@ -2294,6 +2305,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// The title strip's layout button: straight to the picker, no create menu
   /// around it. Works the same on the canvas and in the fullscreen header.
   private func presentLayoutMenu(forRegion regionID: UUID, event: NSEvent) {
+    guard workspaceRendererMode == .legacyRegions else { return }
     guard let canvasView = workspaceView?.canvasView,
       let region = store.workspaces.first(where: { $0.id == regionID })
     else { return }
@@ -2317,6 +2329,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let fitWorkspaceItemID = "mosaic.fit-workspace"
   static let renameWorkspaceItemID = "mosaic.rename-workspace"
   static let layoutMenuID = "mosaic.layout"
+  static let radialArrangementItemID = "mosaic.arrange-radially"
   static let layoutPrefix = "mosaic.layout."
   static let accentMenuID = "mosaic.accent"
   static let accentPrefix = "mosaic.accent."

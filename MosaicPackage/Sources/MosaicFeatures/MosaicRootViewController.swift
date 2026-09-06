@@ -457,6 +457,13 @@ public final class MosaicRootViewController: NSViewController {
     guard canArrangeInspectedWorkspaceRadially,
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID else { return }
+    arrangeWorkspaceRadially(workspaceID)
+  }
+
+  func arrangeWorkspaceRadially(_ workspaceID: UUID) {
+    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
+      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize else { return }
     guard let updates = WorkspaceRadialLayout.frames(workspaceID: workspaceID,
       nodes: Array(store.canvas.nodes), workspaces: store.canvas.workspaceDomains) else {
       showStatusToast("Could not find a safe radial arrangement for this workspace.", theme: MosaicTheme(tint: store.tint))
@@ -1043,6 +1050,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onCircleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
       self?.store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID, kind: kind, agent: agent, point: point))
+    }
+    canvas.onWorkspaceRadialArrangementRequested = { [weak self] workspaceID in
+      self?.arrangeWorkspaceRadially(workspaceID)
     }
     canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor, memberFrames in
       self?.store.send(
