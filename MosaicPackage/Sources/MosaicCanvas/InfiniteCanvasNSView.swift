@@ -2737,7 +2737,7 @@ public final class InfiniteCanvasNSView: NSView {
         maximizePresentation() == nil,
         hypot(point.x - pending.start.x, point.y - pending.start.y) <= dragActivationSlop,
         workspaceHarness.circlePreview.radialButtonHit(at: point) == pending.id {
-        callbacks.workspaceRadialArrangementRequested(pending.id)
+        callbacks.workspaceArrangementMenuRequested(pending.id, event)
       }
       return
     }

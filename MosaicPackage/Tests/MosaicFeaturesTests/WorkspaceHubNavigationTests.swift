@@ -20,12 +20,12 @@ import Testing
 )
 @MainActor
 struct WorkspaceHubNavigationTests {
-  @Test(arguments: [false, true])
-  func radialArrangementPersistsAsOneUndo(isFolded: Bool) async throws {
+  @Test(arguments: [false, true], WorkspaceArrangement.allCases)
+  func radialArrangementPersistsAsOneUndo(isFolded: Bool, arrangement: WorkspaceArrangement) async throws {
     let store = try await readyStore(isFolded: isFolded)
     let before = store.state
     let updates = try #require(WorkspaceRadialLayout.frames(workspaceID: workspaceID,
-      nodes: Array(before.canvas.nodes), workspaces: before.canvas.workspaceDomains))
+      nodes: Array(before.canvas.nodes), workspaces: before.canvas.workspaceDomains, arrangement: arrangement))
     await store.send(.canvas(.nodesMoved(updates)))
     await store.finish()
     let after = store.state

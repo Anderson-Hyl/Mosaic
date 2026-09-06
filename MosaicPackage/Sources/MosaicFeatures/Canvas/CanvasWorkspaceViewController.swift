@@ -103,6 +103,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onCircleWireCreateTileRequested: ((CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void)?
   public var onWorkspaceRadialArrangementRequested: ((UUID) -> Void)?
+  public var onWorkspaceArrangementRequested: ((UUID, WorkspaceArrangement) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
   public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
   public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
@@ -478,6 +479,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.workspaceRadialArrangementRequested = { [weak self] workspaceID in
       self?.onWorkspaceRadialArrangementRequested?(workspaceID)
+    }
+    workspace.canvasView.callbacks.workspaceArrangementMenuRequested = { [weak self] workspaceID, event in
+      self?.presentWorkspaceArrangementMenu(workspaceID: workspaceID, event: event)
     }
     workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
       self?.onWorkspaceHubFocusExitRequested?()
@@ -2307,6 +2311,30 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// The title strip's layout button: straight to the picker, no create menu
   /// around it. Works the same on the canvas and in the fullscreen header.
+  static var workspaceArrangementEntries: [MosaicContextMenuEntry] {
+    WorkspaceArrangement.allCases.map {
+      .item(MosaicContextMenuItem(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage))
+    }
+  }
+
+  private func presentWorkspaceArrangementMenu(workspaceID: UUID, event: NSEvent) {
+    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+      let canvasView = workspaceView?.canvasView,
+      store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
+    MosaicContextMenu.present(entries: Self.workspaceArrangementEntries, showsSearch: false,
+      theme: theme, relativeTo: canvasView, event: event,
+      onSelect: { [weak self] id in
+        self?.selectWorkspaceArrangement(id, workspaceID: workspaceID)
+      })
+  }
+
+  func selectWorkspaceArrangement(_ id: String, workspaceID: UUID) {
+    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+      let arrangement = WorkspaceArrangement(rawValue: id),
+      store.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
+    onWorkspaceArrangementRequested?(workspaceID, arrangement)
+  }
+
   private func presentLayoutMenu(forRegion regionID: UUID, event: NSEvent) {
     guard workspaceRendererMode == .legacyRegions else { return }
     guard let canvasView = workspaceView?.canvasView,

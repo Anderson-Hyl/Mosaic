@@ -3,7 +3,8 @@ import MosaicCanvas
 import MosaicCore
 
 enum WorkspaceRadialLayout {
-  static func frames(workspaceID: UUID, nodes: [CanvasNode], workspaces: [CanvasWorkspace]) -> [CanvasNodeFrameUpdate]? {
+  static func frames(workspaceID: UUID, nodes: [CanvasNode], workspaces: [CanvasWorkspace],
+    arrangement: WorkspaceArrangement = .radial) -> [CanvasNodeFrameUpdate]? {
     let matches = workspaces.filter { $0.id == workspaceID }
     guard matches.count == 1, let anchor = matches.first?.anchor,
       anchor.x.isFinite, anchor.y.isFinite,
@@ -25,7 +26,28 @@ enum WorkspaceRadialLayout {
     guard minimumRadius.isFinite else { return nil }
     for attempt in 0..<16 {
       let radius = minimumRadius + Double(attempt) * (diameter + spacing)
+      let vertical = arrangement == .left || arrangement == .right
+      let length = members.reduce(0.0) { $0 + (vertical ? $1.frame.height : $1.frame.width) }
+        + Double(members.count - 1) * spacing
+      var cursor = -length / 2
+      let edge = 80 + Double(attempt) * (diameter + spacing)
       let updates = members.enumerated().map { index, member in
+        if arrangement != .radial {
+          let width = member.frame.width, height = member.frame.height
+          let frame: CanvasRect
+          switch arrangement {
+          case .left:
+            frame = CanvasRect(x: anchor.x - edge - width, y: anchor.y + cursor, width: width, height: height)
+          case .right:
+            frame = CanvasRect(x: anchor.x + edge, y: anchor.y + cursor, width: width, height: height)
+          case .top:
+            frame = CanvasRect(x: anchor.x + cursor, y: anchor.y - edge - height, width: width, height: height)
+          case .bottom, .radial:
+            frame = CanvasRect(x: anchor.x + cursor, y: anchor.y + edge, width: width, height: height)
+          }
+          cursor += (vertical ? height : width) + spacing
+          return CanvasNodeFrameUpdate(id: member.id, frame: frame)
+        }
         let angle = Double(index) * 2 * .pi / Double(members.count)
         return CanvasNodeFrameUpdate(id: member.id, frame: CanvasRect(
           x: anchor.x + cos(angle) * radius - member.frame.width / 2,

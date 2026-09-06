@@ -6,6 +6,39 @@ import Testing
 @testable import MosaicFeatures
 
 struct WorkspaceRadialLayoutTests {
+  @Test(arguments: WorkspaceArrangement.allCases)
+  func arrangementPreservesSizesAndSeparatesMembers(arrangement: WorkspaceArrangement) throws {
+    let workspace = CanvasWorkspace(id: id, name: "Workspace", anchor: .zero)
+    let nodes = (0..<4).map { index in
+      CanvasNode(id: .init(rawValue: UUID(index)), kind: .note, title: "Member",
+        frame: CanvasRect(x: 900, y: 900, width: Double(200 + index * 30), height: Double(140 + index * 20)), workspaceID: id)
+    }
+    let updates = try #require(WorkspaceRadialLayout.frames(workspaceID: id, nodes: nodes,
+      workspaces: [workspace], arrangement: arrangement))
+    expectNoDifference(updates.count, nodes.count)
+    for (index, update) in updates.enumerated() {
+      expectNoDifference(update.frame.size, nodes[index].frame.size)
+      for other in updates.dropFirst(index + 1) { #expect(!update.frame.expanded(by: 24).intersects(other.frame)) }
+      switch arrangement {
+      case .left: #expect(update.frame.maxX <= -80)
+      case .right: #expect(update.frame.minX >= 80)
+      case .top: #expect(update.frame.maxY <= -80)
+      case .bottom: #expect(update.frame.minY >= 80)
+      case .radial: break
+      }
+    }
+    var arranged = nodes
+    for (index, update) in updates.enumerated() { arranged[index].frame = update.frame }
+    expectNoDifference(WorkspaceRadialLayout.frames(workspaceID: id, nodes: arranged,
+      workspaces: [workspace], arrangement: arrangement), [])
+  }
+
+  @MainActor @Test func arrangementMenuContainsAllDirectionsWithIcons() {
+    let items = CanvasWorkspaceViewController.workspaceArrangementEntries.compactMap(\.item)
+    expectNoDifference(items.map(\.id), WorkspaceArrangement.allCases.map(\.rawValue))
+    #expect(items.allSatisfy { $0.systemImage != nil && !$0.title.isEmpty })
+  }
+
   @MainActor @Test func harnessMenuReplacesRectangularLayoutsWithRadialAction() {
     let region = CanvasWorkspacePresentation(id: id, name: "Workspace",
       frame: CanvasRect(x: 0, y: 0, width: 600, height: 400))

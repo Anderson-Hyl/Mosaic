@@ -30,7 +30,7 @@ struct WorkspaceCircleSelectionTests {
     expectNoDifference(preview.radialButtonHit(at: point), nil)
     preview.updateHover(at: point)
     var requests: [UUID] = []
-    canvas.callbacks.workspaceRadialArrangementRequested = { requests.append($0) }
+    canvas.callbacks.workspaceArrangementMenuRequested = { workspaceID, _ in requests.append(workspaceID) }
     func mouse(_ type: NSEvent.EventType, _ position: CGPoint) throws -> NSEvent {
       try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(position, to: nil),
         modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,

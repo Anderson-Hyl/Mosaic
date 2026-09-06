@@ -154,7 +154,7 @@ final class WorkspaceCirclePreviewView: NSView {
               || Self.radialButton(for: $0)?.contains(point) == true)))
       }?.workspaceID
     }
-    toolTip = point.flatMap { radialButtonHit(at: $0) != nil ? "Arrange Radially (⌥⌘L)" : nil }
+    toolTip = point.flatMap { radialButtonHit(at: $0) != nil ? "Arrange Workspace" : nil }
     guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
     hoveredWorkspaceID = id
     revealedContextWorkspaceID = nil
@@ -291,7 +291,7 @@ final class WorkspaceCirclePreviewView: NSView {
   private var symbolInk: NSColor?
   private var coloredSymbol: NSImage?
   private var surfaceColors: [NSColor] = []
-  private var surfaceGradient: NSGradient?
+  private var surfaceGradients: [WorkspaceAccent: NSGradient] = [:]
 
   struct ContentLayout: Equatable {
     var symbol: CGRect?
@@ -458,7 +458,7 @@ final class WorkspaceCirclePreviewView: NSView {
       MosaicPalette.resolved(theme.colors.canvasBackground)]
     if surfaceColors != colors {
       surfaceColors = colors
-      surfaceGradient = NSGradient(starting: colors[0], ending: colors[1])
+      surfaceGradients.removeAll(keepingCapacity: true)
     }
     let identity = identitySymbol()
     for item in items where Self.drawingBounds(for: item, theme: theme, viewport: bounds).intersects(dirtyRect) {
@@ -481,7 +481,13 @@ final class WorkspaceCirclePreviewView: NSView {
         halo.stroke()
       }
       // Opaque two-stop surface, no backdrop sampling, blur or per-hub layers.
-      surfaceGradient?.draw(in: path, angle: 90)
+      if surfaceGradients[item.accent] == nil {
+        let identityColor = MosaicPalette.color(item.accent.rgba)
+        surfaceGradients[item.accent] = NSGradient(
+          starting: colors[0].blended(withFraction: 0.26, of: identityColor) ?? colors[0],
+          ending: colors[1].blended(withFraction: 0.12, of: identityColor) ?? colors[1])
+      }
+      surfaceGradients[item.accent]?.draw(in: path, angle: 90)
       MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()

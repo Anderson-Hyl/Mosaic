@@ -43,7 +43,7 @@ struct WorkspaceCircleAppearanceTests {
     let pink = try render(view)
     #expect(blue.colorAt(x: 80, y: 80) != pink.colorAt(x: 80, y: 80))
     #expect(blue.colorAt(x: 77, y: 80) != pink.colorAt(x: 77, y: 80))
-    expectNoDifference(blue.colorAt(x: 120, y: 48), pink.colorAt(x: 120, y: 48))
+    #expect(blue.colorAt(x: 120, y: 48) != pink.colorAt(x: 120, y: 48))
     expectNoDifference(blue.colorAt(x: 153, y: 47), pink.colorAt(x: 153, y: 47))
   }
 

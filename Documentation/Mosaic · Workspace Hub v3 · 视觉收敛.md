@@ -540,3 +540,21 @@ Hover 时在有成员、直径至少 56pt 的 Hub 左侧显示放射图标按钮
 28 tests / 3 suites 与 Debug build 通过，包括真实 mouseDown / drag / mouseUp / Esc
 分流、hover 入口、原拖线与放射几何回归。日志 `/tmp/mosaic-radial-hover-tests.log`、
 `/tmp/mosaic-radial-hover-build.log`。尚未重启。
+
+### V3r11 身份色渐变与方向排列菜单
+
+Hub 底面从中性渐变改为 identity color 与已有底色混合的静态双 stop 渐变（26% / 12%）。
+按六种身份色缓存 NSGradient，底色 / appearance 改变时清理缓存；不新增 view、layer、
+blur 或动画计时器。身份符号和数字保持原中性同色，选中双圈与 waiting 仍独立。
+
+左侧 Hover 按钮改为点击打开排列菜单，图标配短标签：Radial、All Top、All Left、All Right、
+All Down。不自动 hover 弹窗，不预览 mutation；选择时校验捕获的 Workspace ID，再进入
+Root 状态护栏。沿用现有直接 radial 按钮与 ⌥⌘L。
+新增非持久化 WorkspaceArrangement 操作类型；上下为横排，左右为竖排，整组沿 Hub 居中，
+保留成员尺寸 / 顺序 / 归属与 fold，避开其他 tile / Hub，最多 16 次向外寻找空位。
+所有排列复用 nodesMoved 单次 Undo / Redo，不保存模式，不自动重新排列后续新增成员。
+
+52 tests / 5 suites 与 Debug build 通过：六种色 × 深浅模式底面不透明、渐变及文字对比度
+至少 4.5；五种排列位置 / 间距 / 幂等性、fold 状态下保存与单步撤销；Hover 菜单点击分流。
+日志 `/tmp/mosaic-gradient-arrangement-tests.log`、`/tmp/mosaic-gradient-arrangement-build.log`。
+尚未重启，实际色彩强度和菜单交互待手动验收。
