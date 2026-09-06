@@ -349,3 +349,16 @@ https://developer.apple.com/documentation/appkit/nsaccessibility-c.protocol/acce
 不可 Sendable 的编译约束，改为仅把布尔计划经过 MainActor 隔离检查，不使用 unchecked。
 日志 `/tmp/mosaic-hub-context-action-tests.log`、`/tmp/mosaic-hub-context-action-build.log`。
 未重启应用，仍只用于 Debug circle preview。
+
+## V3p2 · 摘要视口边界
+
+上下文摘要仅做 screen-space 布局：保留正常下方位置，左右受窗口可用宽度约束；底部不足时
+放到 Hub / folded backplate 上方，并纳入绘制裁剪范围。上下都不足时不绘制摘要，不改变
+Hub / tile 世界几何、相机或命中。此时 AX 不提供无法显示的 Show Context，但 help 仍有
+完整摘要。窗口 resize 和视图卸载清理临时披露；陈旧动作不能操作卸载对象。
+
+22 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。涵盖左右底部边缘、
+折叠 backplate、正常位置不变、窄窗口截断与极小窗口退化。首轮新增测试误用了非公开的
+CGRect.center，改用 midX / midY 后通过。日志 `/tmp/mosaic-hub-context-layout-tests.log`、
+`/tmp/mosaic-hub-context-layout-build.log`。未重启，密集 Hub 互相遮挡与自动键盘焦点披露
+仍未宣称解决；这两个切片没有新增 hover 工具条或等待动效。

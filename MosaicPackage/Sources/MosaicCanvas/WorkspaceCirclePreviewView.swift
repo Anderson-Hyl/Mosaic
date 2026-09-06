@@ -44,14 +44,18 @@ final class WorkspaceCirclePreviewView: NSView {
   private(set) var hoveredWorkspaceID: UUID?
   private(set) var revealedContextWorkspaceID: UUID?
 
-  func isContextVisible(for item: Item) -> Bool {
+  private func canShowContext(for item: Item) -> Bool {
     accessibilityAvailable && item.circle.width >= 56 && !item.detailText.isEmpty
+      && Self.contextFrame(for: item, theme: theme, within: bounds) != nil
+  }
+
+  func isContextVisible(for item: Item) -> Bool {
+    canShowContext(for: item)
       && (hoveredWorkspaceID == item.workspaceID || revealedContextWorkspaceID == item.workspaceID)
   }
 
   private func setAccessibleContext(_ id: UUID, revealed: Bool) -> Bool {
-    guard let item = accessibleItem(id), item.circle.width >= 56,
-      !item.detailText.isEmpty else { return false }
+    guard let item = accessibleItem(id), canShowContext(for: item) else { return false }
     if revealed {
       hoveredWorkspaceID = nil
       revealedContextWorkspaceID = id
@@ -110,6 +114,16 @@ final class WorkspaceCirclePreviewView: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if superview == nil { updateHover(at: nil) }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    if frame.size != newSize { updateHover(at: nil) }
+    super.setFrameSize(newSize)
+  }
+
   private func accessibleItem(_ id: UUID) -> Item? {
     guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, superview != nil else { return nil }
     return items.first { $0.workspaceID == id && $0.circle.intersects(bounds) }
@@ -162,7 +176,7 @@ final class WorkspaceCirclePreviewView: NSView {
       guard Thread.isMainThread else { return nil }
       let state: (available: Bool, reveal: Bool?) = MainActor.assumeIsolated { [context] in
         guard let item = context.item else { return (false, nil) }
-        let reveal = item.circle.width >= 56 && !item.detailText.isEmpty
+        let reveal = context.owner?.canShowContext(for: item) == true
           ? context.owner?.isContextVisible(for: item) != true : nil
         return (true, reveal)
       }
@@ -245,7 +259,7 @@ final class WorkspaceCirclePreviewView: NSView {
     )
   }
 
-  static func drawingBounds(for item: Item, theme: MosaicTheme) -> CGRect {
+  static func drawingBounds(for item: Item, theme: MosaicTheme, viewport: CGRect? = nil) -> CGRect {
     var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread,
       dy: -MosaicSelectionChrome.haloSpread)
     guard item.circle.width >= 36 else { return result }
@@ -259,7 +273,10 @@ final class WorkspaceCirclePreviewView: NSView {
         width: name.width, height: 20))
     }
     if !item.detailText.isEmpty {
-      result = result.union(contextFrame(for: item, theme: theme))
+      let context: CGRect?
+      if let viewport { context = contextFrame(for: item, theme: theme, within: viewport) }
+      else { context = contextFrame(for: item, theme: theme) }
+      if let context { result = result.union(context) }
     }
     return result
   }
@@ -275,6 +292,21 @@ final class WorkspaceCirclePreviewView: NSView {
     return CGRect(x: item.circle.midX - 120,
       y: name.maxY + theme.spacingXS + (item.waitingCount > 0 ? 20 + theme.spacingXS : 0),
       width: 240, height: theme.fontSizeBody + theme.spacingXS)
+  }
+
+  static func contextFrame(for item: Item, theme: MosaicTheme, within viewport: CGRect) -> CGRect? {
+    let preferred = contextFrame(for: item, theme: theme)
+    let margin = theme.spacingS
+    guard [viewport.minX, viewport.minY, viewport.maxX, viewport.maxY].allSatisfy(\.isFinite),
+      viewport.width > margin * 2, viewport.height >= preferred.height + margin * 2 else { return nil }
+    let available = viewport.insetBy(dx: margin, dy: margin)
+    let width = min(preferred.width, available.width)
+    let x = max(available.minX, min(item.circle.midX - width / 2, available.maxX - width))
+    let below = CGRect(x: x, y: preferred.minY, width: width, height: preferred.height)
+    if available.contains(below) { return below }
+    let top = min(item.circle.minY, foldedBackplate(for: item, theme: theme)?.minY ?? item.circle.minY)
+    let above = CGRect(x: x, y: top - margin - preferred.height, width: width, height: preferred.height)
+    return available.contains(above) ? above : nil
   }
 
   // NSImage.draw does not inherit the text foreground like an NSImageView does.
@@ -327,7 +359,7 @@ final class WorkspaceCirclePreviewView: NSView {
       surfaceGradient = NSGradient(starting: colors[0], ending: colors[1])
     }
     let identity = identitySymbol()
-    for item in items where Self.drawingBounds(for: item, theme: theme).intersects(dirtyRect) {
+    for item in items where Self.drawingBounds(for: item, theme: theme, viewport: bounds).intersects(dirtyRect) {
       let path = NSBezierPath(ovalIn: item.circle)
       if let rect = Self.foldedBackplate(for: item, theme: theme) {
         let backplate = NSBezierPath(ovalIn: rect)
@@ -369,8 +401,8 @@ final class WorkspaceCirclePreviewView: NSView {
             .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
           ])
       }
-      if isContextVisible(for: item) {
-        (item.detailText as NSString).draw(in: Self.contextFrame(for: item, theme: theme),
+      if isContextVisible(for: item), let frame = Self.contextFrame(for: item, theme: theme, within: bounds) {
+        (item.detailText as NSString).draw(in: frame,
           withAttributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.grayText,
             .paragraphStyle: centered])
       }

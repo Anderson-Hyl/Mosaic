@@ -7,6 +7,60 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test func contextUnavailableInTinyViewportStillHasAccessibleHelp() throws {
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
+    let view = WorkspaceCirclePreviewView(frame: host.bounds)
+    host.addSubview(view)
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 8, y: 8, width: 64, height: 64), name: "Workspace", count: 8,
+      context: "Context remains readable")
+    view.apply(items: [item], theme: .standard)
+    let element = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+    expectNoDifference(element.accessibilityCustomActions()?.map(\.name), ["Fit Workspace"])
+    #expect(element.accessibilityHelp()?.contains(item.context) == true)
+    view.updateHover(at: CGPoint(x: item.circle.midX, y: item.circle.midY))
+    #expect(!view.isContextVisible(for: item))
+    view.frame.size = CGSize(width: 300, height: 240)
+    let show = try #require(element.accessibilityCustomActions()?.first { $0.name == "Show Context" })
+    #expect(show.handler?() == true)
+    view.removeFromSuperview()
+    expectNoDifference(view.revealedContextWorkspaceID, nil)
+    #expect(show.handler?() == false)
+  }
+
+  @Test(arguments: [CGFloat(0), 220], [false, true])
+  func contextStaysInsideViewportAndClearsHubAtBottom(x: CGFloat, folded: Bool) throws {
+    let viewport = CGRect(x: 0, y: 0, width: 300, height: 240)
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: x, y: 150, width: 80, height: 80), name: "Workspace", count: 8,
+      waitingCount: 2, context: "A long context", isFolded: folded, hiddenCount: 6)
+    let frame = try #require(WorkspaceCirclePreviewView.contextFrame(for: item, theme: .standard, within: viewport))
+    #expect(viewport.insetBy(dx: 8, dy: 8).contains(frame))
+    #expect(frame.maxY < item.circle.minY)
+    if let backplate = WorkspaceCirclePreviewView.foldedBackplate(for: item, theme: .standard) {
+      #expect(!frame.intersects(backplate))
+    }
+    #expect(WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard, viewport: viewport).contains(frame))
+  }
+
+  @Test func contextUsesAvailableWidthAndKeepsDefaultPositionWhenItFits() throws {
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 110, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      context: "Context")
+    let viewport = CGRect(x: 0, y: 0, width: 300, height: 240)
+    expectNoDifference(WorkspaceCirclePreviewView.contextFrame(for: item, theme: .standard, within: viewport),
+      WorkspaceCirclePreviewView.contextFrame(for: item, theme: .standard))
+    let narrow = CGRect(x: 80, y: 0, width: 140, height: 240)
+    let frame = try #require(WorkspaceCirclePreviewView.contextFrame(for: item, theme: .standard, within: narrow))
+    expectNoDifference(frame.width, 124)
+    #expect(narrow.contains(frame))
+    expectNoDifference(WorkspaceCirclePreviewView.contextFrame(for: item, theme: .standard,
+      within: CGRect(x: 0, y: 0, width: 10, height: 10)), nil)
+  }
+
   @Test func accessibleContextIsExplicitTransientAndDoesNotActivateWorkspace() throws {
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 240))
     let view = WorkspaceCirclePreviewView(frame: host.bounds)
