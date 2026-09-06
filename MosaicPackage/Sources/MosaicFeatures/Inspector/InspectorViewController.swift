@@ -10,6 +10,10 @@ final class InspectorViewController: NSViewController {
   var onFitWorkspace: ((UUID) -> Void)?
   var onEditIdentity: ((UUID) -> Void)?
   var onShortcutChanged: ((UUID, Int?) -> Void)?
+  var onAccentChanged: ((UUID, WorkspaceAccent) -> Void)?
+  let accentPicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  private var accentMenuWorkspaceID: UUID?
+  private var accentMenuValue: WorkspaceAccent?
   let shortcutPicker = NSPopUpButton(frame: .zero, pullsDown: true)
   private var shortcutMenuState: ShortcutMenuState?
   private struct ShortcutMenuState: Equatable {
@@ -32,6 +36,7 @@ final class InspectorViewController: NSViewController {
   private let summaryLabel = NSTextField(wrappingLabelWithString: "")
   private let directoryLabel = NSTextField(wrappingLabelWithString: "")
   private let shortcutLabel = NSTextField(wrappingLabelWithString: "")
+  private let accentLabel = NSTextField(wrappingLabelWithString: "")
   private let membersLabel = NSTextField(wrappingLabelWithString: "")
   private let attentionLabel = NSTextField(wrappingLabelWithString: "")
   private let details = InspectorDocumentStack()
@@ -62,6 +67,7 @@ final class InspectorViewController: NSViewController {
     for (label, identifier, captionText) in [
       (messageLabel, "message", ""), (nameLabel, "name", ""), (summaryLabel, "summary", ""),
       (directoryLabel, "directory", "Directory"), (shortcutLabel, "shortcut", "Shortcut"),
+      (accentLabel, "accent", "Identity Color"),
       (membersLabel, "members", "Members"),
       (attentionLabel, "attention", "Activity"),
     ] {
@@ -95,6 +101,7 @@ final class InspectorViewController: NSViewController {
         if label === shortcutLabel {
           row.addArrangedSubview(shortcutPicker)
         }
+        if label === accentLabel { row.addArrangedSubview(accentPicker) }
       }
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
@@ -103,6 +110,11 @@ final class InspectorViewController: NSViewController {
     shortcutPicker.action = #selector(changeShortcut(_:))
     shortcutPicker.setAccessibilityIdentifier("mosaic-inspector-shortcut-picker")
     shortcutPicker.setAccessibilityLabel("Change workspace shortcut")
+    accentPicker.target = self
+    accentPicker.action = #selector(changeAccent(_:))
+    accentPicker.setAccessibilityIdentifier("mosaic-inspector-accent-picker")
+    accentPicker.setAccessibilityLabel("Change workspace identity color")
+    accentPicker.toolTip = "Workspace identity color. Selection and attention use their own colors."
     memberList.onNavigate = { [weak self] id in
       guard let self, case let .workspace(workspace) = self.subject,
         workspace.members.contains(where: { $0.id == id }) else { return }
@@ -231,6 +243,37 @@ final class InspectorViewController: NSViewController {
     shortcutPicker.isEnabled = true
   }
 
+  @objc private func changeAccent(_ sender: Any?) {
+    guard let item = accentPicker.selectedItem,
+      let id = item.representedObject as? UUID,
+      case let .workspace(workspace) = subject, workspace.value.id == id,
+      let raw = item.identifier?.rawValue, let accent = WorkspaceAccent(rawValue: raw),
+      accent != workspace.value.accent else { return }
+    onAccentChanged?(id, accent)
+  }
+
+  private func updateAccentMenu() {
+    guard case let .workspace(workspace) = subject else {
+      accentMenuWorkspaceID = nil
+      accentMenuValue = nil
+      accentPicker.removeAllItems()
+      accentPicker.isEnabled = false
+      return
+    }
+    guard accentMenuWorkspaceID != workspace.value.id || accentMenuValue != workspace.value.accent else { return }
+    accentMenuWorkspaceID = workspace.value.id
+    accentMenuValue = workspace.value.accent
+    accentPicker.removeAllItems()
+    accentPicker.addItem(withTitle: "Change…")
+    for accent in WorkspaceAccent.allCases {
+      accentPicker.addItem(withTitle: accent.title)
+      accentPicker.lastItem?.identifier = .init(accent.rawValue)
+      accentPicker.lastItem?.representedObject = workspace.value.id
+      accentPicker.lastItem?.state = accent == workspace.value.accent ? .on : .off
+    }
+    accentPicker.isEnabled = true
+  }
+
   @objc private func changeWorkspaceFold(_ sender: Any?) {
     guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
     onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
@@ -239,7 +282,7 @@ final class InspectorViewController: NSViewController {
   private func render() {
     titleLabel.font = theme.fontRegular
     titleLabel.textColor = theme.colors.grayText
-    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, shortcutLabel, membersLabel, attentionLabel] {
+    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, shortcutLabel, accentLabel, membersLabel, attentionLabel] {
       label.font = theme.fontRegular
       label.textColor = label === messageLabel ? theme.colors.grayText : theme.colors.text
     }
@@ -249,7 +292,7 @@ final class InspectorViewController: NSViewController {
       property.caption.font = theme.fontCaption
       property.caption.textColor = theme.colors.grayText
     }
-    var message = "", name = "", summary = "", directory = "", shortcut = "", members = "", attention = ""
+    var message = "", name = "", summary = "", directory = "", shortcut = "", accent = "", members = "", attention = ""
     titleLabel.stringValue = "Inspector"
     directoryLabel.toolTip = nil
     fitButton.isHidden = true
@@ -284,6 +327,7 @@ final class InspectorViewController: NSViewController {
       summary = value.summary
       directory = value.directoryPath ?? ""
       directoryLabel.toolTip = value.directoryPath
+      accent = value.accent.title
       if let digit = value.shortcutDigit, CanvasWorkspace.isValidShortcut(digit) {
         shortcut = "⌘⇧\(digit)"
       } else {
@@ -295,6 +339,7 @@ final class InspectorViewController: NSViewController {
     for (label, text) in [
       (messageLabel, message), (nameLabel, name), (summaryLabel, summary),
       (directoryLabel, directory), (shortcutLabel, shortcut),
+      (accentLabel, accent),
       (membersLabel, members), (attentionLabel, attention),
     ] {
       // Runtime attention updates must not reset selection in an unchanged path.
@@ -304,6 +349,7 @@ final class InspectorViewController: NSViewController {
     for property in propertyRows { property.row.isHidden = property.value.isHidden }
     memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses)
     updateShortcutMenu()
+    updateAccentMenu()
   }
 }
 

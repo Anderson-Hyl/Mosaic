@@ -452,6 +452,13 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: digit))
   }
 
+  func setInspectedWorkspaceAccent(_ workspaceID: UUID, accent: WorkspaceAccent) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.accent != accent else { return }
+    store.send(.canvas(.regionAccentChanged(id: workspaceID, accent: accent)))
+  }
+
   func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
     guard store.overview == nil, !store.isAppLocked,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1124,6 +1131,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onShortcutChanged = { [weak self] id, digit in
       self?.setInspectedWorkspaceShortcut(id, digit: digit)
+    }
+    inspectorSplit.inspector.onAccentChanged = { [weak self] id, accent in
+      self?.setInspectedWorkspaceAccent(id, accent: accent)
     }
     inspectorSplit.inspector.onWorkspaceFoldChanged = { [weak self] id, folded in
       self?.setInspectedWorkspaceFolded(id, isFolded: folded)

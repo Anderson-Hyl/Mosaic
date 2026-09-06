@@ -20,6 +20,49 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorIdentityColorUsesExistingChoicesAndRejectsStaleTargets() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let initial = state()
+    inspector.apply(subject: initial.inspectorSubject, statusText: "", theme: .standard)
+    let picker = inspector.accentPicker
+    expectNoDifference(picker.numberOfItems, WorkspaceAccent.allCases.count + 1)
+    expectNoDifference(picker.itemArray.dropFirst().compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
+    expectNoDifference(label("accent", in: inspector.view)?.stringValue, "Blue")
+    var requested: [WorkspaceAccent] = []
+    inspector.onAccentChanged = { id, accent in
+      expectNoDifference(id, workspaceID)
+      requested.append(accent)
+    }
+    let action = try #require(picker.action)
+    for accent in WorkspaceAccent.allCases {
+      let item = try #require(picker.itemArray.first { $0.identifier?.rawValue == accent.rawValue })
+      picker.select(item)
+      _ = NSApp.sendAction(action, to: inspector, from: picker)
+    }
+    expectNoDifference(requested, WorkspaceAccent.allCases.filter { $0 != .blue })
+    let original = try #require(picker.itemArray.last)
+    inspector.apply(subject: initial.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(picker.itemArray.last === original)
+    original.representedObject = roomID
+    picker.select(original)
+    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    expectNoDifference(requested.count, 5)
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(!picker.isEnabled)
+    #expect(label("accent", in: inspector.view)?.superview?.isHidden == true)
+  }
+
+  @Test func inspectorAccentRootRejectsStaleAndUnchangedRequests() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.setInspectedWorkspaceAccent(roomID, accent: .pink)
+    root.setInspectedWorkspaceAccent(workspaceID, accent: .blue)
+    expectNoDifference(store.withState { $0 }, initial)
+  }
+
   @Test func inspectorShortcutPickerPreservesMenuDuringAttentionAndRejectsOccupiedChoices() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
@@ -48,9 +91,9 @@ struct InspectorTests {
     picker.select(currentItem)
     _ = NSApp.sendAction(action, to: inspector, from: picker)
     expectNoDifference(requests, [])
-    picker.select(try #require(picker.itemArray.first { $0.tag == 9 }))
+    picker.select(try #require(picker.itemArray.first(where: { $0.tag == 9 })))
     _ = NSApp.sendAction(action, to: inspector, from: picker)
-    picker.select(try #require(picker.itemArray.first { $0.tag == -1 }))
+    picker.select(try #require(picker.itemArray.first(where: { $0.tag == -1 })))
     _ = NSApp.sendAction(action, to: inspector, from: picker)
     expectNoDifference(requests, [9, nil])
     inspector.apply(subject: .empty, statusText: "", theme: .standard)

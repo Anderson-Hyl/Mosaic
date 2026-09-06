@@ -100,3 +100,15 @@ Inspector 添加原生 Edit Name and Summary… 按钮，接入既有 rename she
 
 24 tests / 2 suites 完整通过，含既有快捷键持久化/undo 回归；Debug build succeeded、diff check 通过。
 日志 `/tmp/mosaic-inspector-shortcut-edit-tests.log`、`/tmp/mosaic-inspector-shortcut-edit-build.log`。
+
+## V3e · 身份颜色
+
+Inspector 显示 Identity Color 并提供现有六色的原生菜单，不新增 palette。菜单沿用当前
+subject ID，拒绝 stale/无变化请求；状态刷新不重建菜单。最终发送既有 regionAccentChanged
+语义 action（名称仍为兼容旧接口），走已有持久化和 undo。
+身份色不覆盖 Hub 图标/计数的共同文字色，不覆盖 selection accent 或 waiting 琥珀。
+
+33 tests / 2 suites 完整通过（含 CanvasPersistenceTests 与颜色 reducer），Debug build
+succeeded、diff check 通过。首轮新增测试误把系统自动标识的菜单标题项算成颜色，已按原生
+pull-down 的标题/选项结构修正并重跑。日志 `/tmp/mosaic-inspector-accent-tests.log`、
+`/tmp/mosaic-inspector-accent-build.log`。未重启应用。
