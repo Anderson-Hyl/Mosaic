@@ -35,6 +35,12 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         },
         dismissUndoToast: { [weak windowController] in
           windowController?.rootController?.driverDismissUndoToast() ?? false
+        },
+        workspaceShortcut: { [weak windowController] digit in
+          windowController?.rootController?.driverSelectWorkspace(shortcutDigit: digit) ?? false
+        },
+        setInspectorPresented: { [weak windowController] presented in
+          windowController?.rootController?.driverSetInspectorPresented(presented)
         }
       )
       let control = ControlServer()

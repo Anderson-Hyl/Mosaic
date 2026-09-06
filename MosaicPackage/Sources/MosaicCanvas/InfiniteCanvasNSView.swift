@@ -1085,6 +1085,11 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.harnessLayer.frame = bounds
     workspaceHarness.footprintLayer.frame = bounds
     workspaceHarness.hubOverlay.frame = bounds
+#if DEBUG
+    // The circle layer draws unclipped, so a stale frame still looks right
+    // while hover and handles silently stop past the install-time size.
+    if workspaceHarness.circlePreview.frame != bounds { workspaceHarness.circlePreview.frame = bounds }
+#endif
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
       callbacks.viewSizeChanged(transform.viewSize)
@@ -1161,6 +1166,42 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public var cameraViewport: CanvasViewport { transform.viewport }
+
+  /// Tour driver: a pointer hover without a real cursor, so hub handles and
+  /// summaries appear for a scripted take. Synthesized keys and clicks reach
+  /// the window, but tracking-area hover never does. No-op outside Debug.
+  @discardableResult
+  public func synthesizePointerHover(at viewPoint: CGPoint) -> UUID? {
+#if DEBUG
+    guard let window else { return nil }
+    guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: convert(viewPoint, to: nil),
+      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+    else { return nil }
+    workspaceHarness.circlePreview.mouseMoved(with: event)
+    return workspaceHarness.circlePreview.hoveredWorkspaceID
+#else
+    return nil
+#endif
+  }
+
+  /// Why a hover did or did not light a hub, for the tour driver's error text.
+  public func pointerHoverDiagnostics(at viewPoint: CGPoint) -> [String: Any] {
+#if DEBUG
+    let preview = workspaceHarness.circlePreview
+    return [
+      "point": [viewPoint.x, viewPoint.y],
+      "previewBounds": [preview.bounds.width, preview.bounds.height],
+      "hidden": preview.isHiddenOrHasHiddenAncestor,
+      "available": preview.accessibilityAvailable,
+      "circlePreview": workspaceHarness.isCirclePreview,
+      "renderer": String(describing: workspaceRendererMode),
+      "circles": preview.items.map { [$0.name, $0.circle.midX, $0.circle.midY, $0.circle.width] },
+    ]
+#else
+    return [:]
+#endif
+  }
 #if DEBUG
   /// Exercises the actual synchronous camera path without a displayed window.
   func applyCameraForTesting(_ viewport: CanvasViewport) {

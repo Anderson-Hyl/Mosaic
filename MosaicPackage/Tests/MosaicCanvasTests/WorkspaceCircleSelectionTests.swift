@@ -109,6 +109,36 @@ struct WorkspaceCircleSelectionTests {
     #expect(!controller.isWiring)
   }
 
+  @Test func synthesizedHoverLightsTheHubLikeAPointer() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    canvas.workspaceHarnessController.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000978")!),
+      kind: .note, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Wire", anchor: .zero)],
+      nodes: [free], viewport: .default), forceViewport: true)
+    let center = canvas.viewPoint(forWorld: .zero)
+    expectNoDifference(canvas.synthesizePointerHover(at: center), id)
+    let preview = canvas.workspaceHarnessController.circlePreview
+    let item = try #require(preview.items.first)
+    #expect(WorkspaceCirclePreviewView.connectionHandle(for: item) != nil)
+    // Over a tile the pointer is the tile's; off the circle nothing is lit.
+    expectNoDifference(canvas.synthesizePointerHover(at: canvas.viewPoint(forWorld: CanvasPoint(x: 210, y: 90))), nil)
+    expectNoDifference(canvas.synthesizePointerHover(at: CGPoint(x: 20, y: 20)), nil)
+    // A window that grows after install must grow the hover surface with it.
+    window.setContentSize(CGSize(width: 1600, height: 1000))
+    canvas.layoutSubtreeIfNeeded()
+    expectNoDifference(preview.bounds.size, canvas.bounds.size)
+    let far = canvas.viewPoint(forWorld: .zero)
+    #expect(far.x > 700 && far.y > 400)
+    expectNoDifference(canvas.synthesizePointerHover(at: far), id)
+  }
+
   @Test(arguments: ["connect", "member", "escape"])
   func connectionPreviewOverFreeTileIsPendingConnectUntilRelease(gesture: String) throws {
     _ = NSApplication.shared

@@ -130,6 +130,15 @@ THREE_STRANDS_CONTROL_COMMANDS = REQUIRED_CONTROL_COMMANDS | {
     "toast.dismiss",
 }
 
+HUB_CONTROL_COMMANDS = REQUIRED_CONTROL_COMMANDS | {
+    "hover",
+    "drag",
+    "menu.select",
+    "workspace.shortcut",
+    "inspector.show",
+    "toast.dismiss",
+}
+
 REQUIRED_TOOLS = {
     "mosaic_overview",
     "mosaic_read_canvas",
@@ -189,6 +198,38 @@ THREE_STRANDS_RUNNING_ORDER = (
     ("Collect", "Real exit code on screen; a sticky where it happened", 20),
     ("Close", "Pull out; everything in its place; Mosaic locks and rains", 18),
 )
+
+HUB_ROOM = "Mosaic - Hub Tour"
+
+# The hub story: tiles are free, a hub says which ones share the work, and you
+# say it with one drag. No comparison, no pain-first — just the workspace.
+HUB_RUNNING_ORDER = (
+    ("Free tiles", "Three agents on one bug, each tile free; one hub holds one", 8),
+    ("The wire", "Hover the hub, pull the + wire onto two free tiles; they belong", 16),
+    ("On nothing", "Pull the wire to empty floor: a shell starts inside the hub", 12),
+    ("One circle", "Pull out; hover the summary; a real ask lights the waiting arc", 12),
+    ("Around the hub", "The hover menu arranges the members radially", 10),
+    ("Its color", "Inspector: identity color follows everywhere; Git only on ask", 12),
+    ("Fold, and back", "Fold the hub, look away, one key brings it back; unfold", 14),
+)
+
+HUB_CAPTIONS = {
+    "three": "Three agents on one bug. Each tile is free.",
+    "wire": "Pull the wire to a tile. Let go. It belongs.",
+    "nothing": "Drop it on nothing. What you start is already inside.",
+    "circle": "One circle. Who's in, what it's on, who's waiting.",
+    "arrange": "Arrange them around the hub.",
+    "color": "Give it a color. Everything that belongs follows.",
+    "fold": "Fold it away. The sessions keep running.",
+    "back": "One key, and it's back where it was.",
+}
+
+# The circle Hub is the Debug circle-preview renderer; the take launches the
+# app with it on. `open --args` only reaches a fresh launch, so a running copy
+# without these flags has to quit first (the stale-surface check says so).
+HUB_LAUNCH_ARGS = ["-MosaicDebugWorkspaceRenderer", "harness", "-MosaicDebugCirclePreview"]
+LAUNCH_EXTRA_ARGS: list[str] = []
+
 
 THREE_STRANDS_CAPTIONS = {
     "one": "Three sessions. One visible at a time.",
@@ -302,6 +343,34 @@ TS_FRAMES = {
     "cap_beside": Frame(-810, -240, 420, 55),
     "cap_seen": Frame(870, 260, 460, 55),
     "cap_final": Frame(-460, 860, 560, 55),
+}
+
+# World coordinates. The hub circle is 80 world points across; its + handle and
+# arrange button sit 6 screen points inside the rim, so their world offset
+# depends on the camera zoom (`hub_handle`).
+HUB_ANCHOR = (0.0, -40.0)
+# Same cure as the tmux prop (PROP_SHELL): starship rewrites PROMPT from a zle
+# hook, so the tile's shell is replaced by one that reads no rc file.
+PLAIN_PROMPT_COMMAND = "PS1='%1~ $ ' exec zsh -f"
+HUB_RADIUS = 40.0
+PORTAL_ANCHOR = (-220.0, 640.0)
+HUB_OPENING_CAMERA = (0.0, 80.0, 0.7)
+HUB_FRAMES = {
+    "login": Frame(-640, -390, 400, 260),
+    "refresh": Frame(240, -400, 400, 260),
+    "session": Frame(320, 130, 400, 260),
+    # Free tiles stay clear of the first radial ring (radius ~370 around the
+    # hub for four members), or the arrangement walks outward past them.
+    "tests": Frame(-1060, 150, 440, 270),
+    "scratch": Frame(800, -120, 280, 170),
+    "preview": Frame(-80, 520, 360, 230),
+    "drop": Frame(60, 200, 0, 0),
+    # Kept well below the top edge: a right-click that lands under the
+    # toolbar opens AppKit's toolbar menu and blocks the driver.
+    "cap_top": Frame(-280, -500, 560, 55),
+    "cap_bottom": Frame(-300, 380, 600, 55),
+    # Between the ring's top and right members, once the hub is arranged.
+    "cap_ring": Frame(230, -300, 520, 55),
 }
 
 
@@ -674,7 +743,7 @@ def discover_app(explicit: str | None) -> AppTarget:
 
 def launch_app(app: AppTarget) -> None:
     result = subprocess.run(
-        ["/usr/bin/open", str(app.path), "--args", "-MosaicSkipWhatsNew", "YES"],
+        ["/usr/bin/open", str(app.path), "--args", "-MosaicSkipWhatsNew", "YES", *LAUNCH_EXTRA_ARGS],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -4343,10 +4412,481 @@ def record_three_strands_take(
         director.beat("the rain has filled the lock screen")
 
 
+
+# ---------------------------------------------------------------------------
+# Hub story
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class HubStage:
+    workspace_ids: dict
+    tiles: dict
+    agent_a: tuple[str | None, str | None]
+    agent_b: tuple[str | None, str | None]
+    ready_a: bool
+    ready_b: bool
+
+
+def hub_handle(anchor: tuple[float, float], zoom: float, side: str = "right") -> tuple[float, float]:
+    """World point of the hub's + handle (right) or arrange button (left)."""
+    inset = HUB_RADIUS - 6.0 / max(0.2, zoom)
+    return (anchor[0] + inset if side == "right" else anchor[0] - inset, anchor[1])
+
+
+def hub_anchor(session: MCPSession, room_id: str, workspace_id: str) -> tuple[float, float] | None:
+    canvas = require_room(session, room_id, "reading a hub anchor")
+    for workspace in canvas.get("workspaces") or []:
+        if workspace.get("id") == workspace_id:
+            anchor = workspace.get("anchor")
+            if isinstance(anchor, dict):
+                return float(anchor["x"]), float(anchor["y"])
+            return None
+    return None
+
+
+def camera_zoom(control: Control) -> float:
+    return float(control.call("camera.info").get("zoom") or 1.0)
+
+
+def drag_world(control: Control, start: tuple[float, float], end: tuple[float, float], steps: int) -> None:
+    control.call(
+        "drag",
+        {
+            "worldFromX": start[0], "worldFromY": start[1],
+            "worldToX": end[0], "worldToY": end[1],
+            "steps": steps,
+        },
+        timeout=steps * 0.03 + 10,
+    )
+    score_event("drag", steps=steps)
+
+
+def place_hub(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    room_id: str,
+    workspace_id: str,
+    target: tuple[float, float],
+) -> None:
+    """A workspace created through MCP lands near the camera center; drag the
+    circle where the composition wants it and check what actually landed."""
+    anchor = hub_anchor(session, room_id, workspace_id)
+    if anchor is None:
+        raise TourError(f"workspace {workspace_id} has no hub anchor to place")
+    if math.hypot(anchor[0] - target[0], anchor[1] - target[1]) <= 24:
+        return
+    call_in_room(
+        session, room_id, "framing a hub for placement", "mosaic_set_camera",
+        {"center_x": (anchor[0] + target[0]) / 2, "center_y": (anchor[1] + target[1]) / 2,
+         "zoom": 1.0, "settled": True},
+    )
+    director.hold(0.3)
+    drag_world(control, anchor, target, steps=16)
+    director.hold(0.3)
+    landed = hub_anchor(session, room_id, workspace_id)
+    if landed is None or math.hypot(landed[0] - target[0], landed[1] - target[1]) > 24:
+        raise TourError(
+            f"hub {workspace_id} landed at {landed}, not {target}; the drag did not take"
+        )
+
+
+def tile_member_of(session: MCPSession, room_id: str, tile_id: str) -> str | None:
+    canvas = require_room(session, room_id, "reading a tile's workspace")
+    for tile in canvas.get("tiles") or []:
+        if tile.get("id") == tile_id:
+            return tile.get("workspace_id")
+    return None
+
+
+def hub_group_bounds(session: MCPSession, room_id: str, workspace_id: str, anchor: tuple[float, float]) -> Frame:
+    canvas = require_room(session, room_id, "reading the hub group")
+    bounds = Frame(anchor[0] - HUB_RADIUS, anchor[1] - HUB_RADIUS, HUB_RADIUS * 2, HUB_RADIUS * 2)
+    for tile in canvas.get("tiles") or []:
+        if tile.get("workspace_id") == workspace_id and isinstance(tile.get("frame"), dict):
+            bounds = bounds.union(Frame.from_json(tile["frame"]))
+    return bounds
+
+
+def caption_below(bounds: Frame, width: float = 600, gap: float = 60) -> Frame:
+    return Frame(bounds.center_x - width / 2, bounds.bottom + gap, width, 55)
+
+
+def stage_hub(
+    session: MCPSession,
+    control: Control,
+    director: Director,
+    room_id: str,
+    args: argparse.Namespace,
+) -> HubStage:
+    """One hub with one member, a second hub as scenery, four free tiles, two
+    live agent sessions. Everything the take touches is real."""
+    director.act("Staging the room (off camera)")
+    frames = HUB_FRAMES
+
+    # `mosaic_create_room` seeds a workspace named after the room; retire it.
+    staged = require_room(session, room_id, "clearing seeded workspaces")
+    for workspace in list(staged.get("workspaces") or []):
+        call_in_room(
+            session, room_id, "removing a seeded workspace", "mosaic_delete_workspace",
+            {"workspace_id": workspace["id"], "delete_tiles": True},
+        )
+        control.call("toast.dismiss")
+
+    workspace_ids: dict = {}
+    for key, name, summary, accent, digit, anchor in (
+        ("auth", "Auth timeout", "Investigate auth timeout", "blue", 1, HUB_ANCHOR),
+        ("portal", "Client portal", "Preview and sign-in", "orange", 2, PORTAL_ANCHOR),
+    ):
+        call_in_room(
+            session, room_id, "framing a new hub", "mosaic_set_camera",
+            {"center_x": anchor[0], "center_y": anchor[1], "zoom": 1.0, "settled": True},
+        )
+        created = call_in_room(
+            session, room_id, "creating a workspace", "mosaic_create_workspace",
+            {"name": name, "directory": str(REPO), "shortcut_digit": digit},
+        )
+        workspace_ids[key] = created["workspace_id"]
+        call_in_room(
+            session, room_id, "describing a workspace", "mosaic_update_workspace",
+            {"workspace_id": created["workspace_id"], "summary": summary, "accent": accent},
+        )
+        director.hold(0.3)
+        place_hub(session, control, director, room_id, created["workspace_id"], anchor)
+    director.beat("two hubs placed")
+
+    agent_a, agent_b = choose_two_agents(args.agent)
+    tiles: dict = {}
+    tiles["login"] = create_semantic_tile(
+        session, "agent" if agent_a[0] else "terminal",
+        f"{agent_a[0].title()} — login fix" if agent_a[0] else "Login fix",
+        frames["login"], room_id=room_id, workspace_id=workspace_ids["auth"], agent=agent_a[0],
+    )["tile_id"]
+    tiles["refresh"] = create_semantic_tile(
+        session, "agent" if agent_b[0] else "terminal",
+        f"{agent_b[0].title()} — refresh token" if agent_b[0] else "Refresh token",
+        frames["refresh"], room_id=room_id, agent=agent_b[0],
+    )["tile_id"]
+    tiles["session"] = create_semantic_tile(
+        session, "terminal", "Session expiry", frames["session"], room_id=room_id,
+    )["tile_id"]
+    tiles["tests"] = create_semantic_tile(
+        session, "terminal", "Tests", frames["tests"], room_id=room_id,
+    )["tile_id"]
+    tiles["scratch"] = create_semantic_tile(
+        session, "note", "Scratch", frames["scratch"], room_id=room_id,
+        content="Notes and ideas.\nThis isn't connected to anything.",
+    )["tile_id"]
+    tiles["preview"] = create_semantic_tile(
+        session, "web", "Preview", frames["preview"], room_id=room_id,
+        workspace_id=workspace_ids["portal"],
+    )["tile_id"]
+    call_in_room(
+        session, room_id, "binding the preview page", "mosaic_set_web_address",
+        {"tile_id": tiles["preview"], "url": args.web_url},
+    )
+    director.beat("tiles placed")
+
+    # Real work on the free terminals: one reads history, one watches the tree.
+    for key, command in (
+        ("session", "git --no-pager log --oneline -8 -- MosaicPackage/Sources/MosaicFeatures/Inspector"),
+        ("tests", "while true; do clear; git status --short --branch | head -12; sleep 2; done"),
+    ):
+        call_in_room(
+            session, room_id, f"starting the {key} terminal", "mosaic_start_terminal",
+            {"tile_id": tiles[key], "focus": False},
+        )
+        # A powerline prompt has no glyphs in the tile font; a plain one
+        # reads. Staging is off camera, so the setter never shows.
+        type_terminal(session, director, tiles[key], PLAIN_PROMPT_COMMAND, room_id)
+        type_terminal(session, director, tiles[key], command, room_id)
+
+    ready = {"a": False, "b": False}
+    for strand, (kind, _path), tile_key in (("a", agent_a, "login"), ("b", agent_b, "refresh")):
+        tile_id = tiles[tile_key]
+        call_in_room(
+            session, room_id, f"starting agent {strand.upper()}", "mosaic_start_terminal",
+            {"tile_id": tile_id, "focus": False},
+        )
+        if not kind:
+            type_terminal(session, director, tile_id, PLAIN_PROMPT_COMMAND, room_id)
+            type_terminal(session, director, tile_id, "git --no-pager show --stat --oneline HEAD", room_id)
+            continue
+        ready[strand] = wait_for_agent(
+            session, tile_id, kind, 3.0 if args.smoke else args.agent_timeout, director, room_id,
+        )
+        if ready[strand]:
+            director.beat(f"agent {strand.upper()} ({kind}) is at its prompt")
+        else:
+            director.warn(f"agent {strand.upper()} ({kind}) never reached a prompt")
+        # Startup bells would put the waiting arc on screen before its beat.
+        call_in_room(
+            session, room_id, f"clearing agent {strand.upper()} startup bell",
+            "mosaic_set_tile_status", {"tile_id": tile_id, "status": "clear"},
+        )
+    call_in_room(
+        session, room_id, "clearing selection", "mosaic_select_tiles", {"tile_ids": []},
+    )
+    return HubStage(
+        workspace_ids=workspace_ids, tiles=tiles, agent_a=agent_a, agent_b=agent_b,
+        ready_a=ready["a"], ready_b=ready["b"],
+    )
+
+
+def hub_ask_brief(tile_id: str) -> str:
+    return (
+        "Before doing anything, ask me one short yes/no question about the scope "
+        "of the auth timeout fix, and wait for my answer. When you ask, print the "
+        "terminal bell character (BEL, \\a); if Mosaic MCP tools are available, "
+        f'also call mosaic_set_tile_status with tile_id {tile_id} and status "waiting". '
+        "After my answer, print one concluding line and exit this CLI session. "
+        "Do not edit or create any file."
+    )
+
+
+def record_hub_take(
+    session: MCPSession,
+    control: Control,
+    camera: Camera,
+    director: Director,
+    args: argparse.Namespace,
+    room_id: str,
+    stage: HubStage,
+) -> None:
+    caps = HUB_CAPTIONS
+    frames = HUB_FRAMES
+    tiles = stage.tiles
+    auth = stage.workspace_ids["auth"]
+    muted = args.mute_typewriter
+    degradations: list[str] = []
+    standing_caption: str | None = None
+
+    def show_caption(text: str, frame: Frame, linger: float = 1.0) -> None:
+        nonlocal standing_caption
+        if standing_caption is not None:
+            strike_scenery(session, control, room_id, "retiring the standing caption", standing_caption)
+        standing_caption = create_caption(
+            session, control, director, text, frame, muted, room_id, linger=linger,
+        )["id"]
+
+    def hover_hub() -> float:
+        # A drag from the rim without a hover would move the hub instead of
+        # pulling a wire; refuse to film that.
+        reply = control.call("hover", {"worldX": HUB_ANCHOR[0], "worldY": HUB_ANCHOR[1]})
+        if str(reply.get("workspace") or "").casefold() != auth.casefold():
+            cam = control.call("camera.info")
+            raise TourError(
+                f"hovering the hub at {HUB_ANCHOR} lit no handle (camera "
+                f"{cam.get('x', 0):.0f},{cam.get('y', 0):.0f} zoom {cam.get('zoom', 0):.2f}; "
+                f"reply {reply})"
+            )
+        director.hold(0.7)
+        return camera_zoom(control)
+
+    def wire_to(tile_key: str, label: str) -> None:
+        zoom = hover_hub()
+        target = frames[tile_key]
+        drag_world(control, hub_handle(HUB_ANCHOR, zoom), (target.center_x, target.center_y), steps=90)
+        director.hold(0.8)
+        if tile_member_of(session, room_id, tiles[tile_key]) == auth:
+            director.beat(f"{label} belongs to the hub now")
+        else:
+            degradations.append(f"the wire to {label} did not connect")
+            director.warn(f"the wire to {label} did not connect; continuing")
+
+    def group_bounds() -> Frame:
+        return hub_group_bounds(session, room_id, auth, HUB_ANCHOR)
+
+    def reselect_hub() -> None:
+        call_in_room(session, room_id, "clearing selection", "mosaic_select_tiles", {"tile_ids": []})
+        control.call("click", {"worldX": HUB_ANCHOR[0], "worldY": HUB_ANCHOR[1]})
+        director.hold(0.5)
+
+    # -- Free tiles ---------------------------------------------------------
+    director.act("Free tiles")
+    director.hold(1.6)
+    show_caption(caps["three"], frames["cap_bottom"])
+    director.hold(1.4)
+
+    # -- The wire -----------------------------------------------------------
+    director.act("The wire")
+    hub_circle = Frame(HUB_ANCHOR[0] - HUB_RADIUS, HUB_ANCHOR[1] - HUB_RADIUS, HUB_RADIUS * 2, HUB_RADIUS * 2)
+    camera.frame(hub_circle.union(frames["login"]).union(frames["refresh"]), padding=150, seconds=1.4)
+    wire_to("refresh", "Refresh token")
+    if director.stills is not None:
+        director.stills.shot("first wire landed")
+    show_caption(caps["wire"], Frame(-240, -560, 480, 55))
+    camera.frame(
+        hub_circle.union(frames["login"]).union(frames["refresh"]).union(frames["session"]),
+        padding=130, seconds=1.3,
+    )
+    wire_to("session", "Session expiry")
+    director.hold(1.0)
+
+    # -- On nothing ---------------------------------------------------------
+    director.act("On nothing")
+    zoom = hover_hub()
+    before = {item["id"] for item in require_room(session, room_id, "the blank drop").get("tiles", [])}
+    drag_world(control, hub_handle(HUB_ANCHOR, zoom), (frames["drop"].x, frames["drop"].y), steps=80)
+    director.hold(0.5)
+    try:
+        control.call("menu.select", {"id": "terminal"})
+    except TourError as exc:
+        raise TourError(f"the blank drop opened no create menu: {exc}") from exc
+    shell = wait_for_new_item(session, "tiles", before, room_id, kind="terminal")
+    tiles["shell"] = shell["id"]
+    if shell.get("workspace_id") != auth:
+        degradations.append("the shell created from the wire is not a member")
+        director.warn("the shell created from the wire is not a member")
+    call_in_room(
+        session, room_id, "starting the new shell", "mosaic_start_terminal",
+        {"tile_id": shell["id"], "focus": False},
+    )
+    director.hold(0.6)
+    type_terminal(session, director, shell["id"], "git --no-pager log --oneline -5", room_id)
+    director.beat("a shell started inside the hub")
+    show_caption(caps["nothing"], frames["cap_bottom"])
+    director.hold(0.8)
+
+    # -- One circle ---------------------------------------------------------
+    director.act("One circle")
+    camera.move(0, 20, 0.74, seconds=1.6)
+    hover_hub()
+    director.hold(1.2)
+    # The waiting arc wants a real ask. The brief goes to the member agent on
+    # camera through MCP input (no keyboard); the arc lights on its clock.
+    asked = False
+    if stage.ready_a and stage.agent_a[0] and not args.smoke:
+        type_terminal(session, director, tiles["login"], hub_ask_brief(tiles["login"]), room_id, chunk=24)
+        deadline = time.monotonic() + args.ask_timeout
+        while time.monotonic() < deadline:
+            if tile_status(session, room_id, tiles["login"])[0] == "waiting":
+                asked = True
+                break
+            time.sleep(0.4)
+    if not asked:
+        degradations.append("agent A never asked; its waiting state was reported by the script")
+        call_in_room(
+            session, room_id, "reporting waiting for the arc", "mosaic_set_tile_status",
+            {"tile_id": tiles["login"], "status": "waiting", "note": "Asking about scope"},
+        )
+    if control.sounds is not None:
+        control.sounds.bell()
+    director.beat("one member is waiting; the arc says so")
+    hover_hub()
+    director.hold(1.4)
+    if director.stills is not None:
+        director.stills.shot("waiting arc on the hub")
+    show_caption(caps["circle"], frames["cap_top"])
+    director.hold(0.8)
+
+    # -- Around the hub -----------------------------------------------------
+    director.act("Around the hub")
+    # The standing caption is a tile, and the arrangement treats every tile
+    # outside the hub as an obstacle; retire it before the ring is laid.
+    if standing_caption is not None:
+        strike_scenery(session, control, room_id, "retiring the caption before arranging", standing_caption)
+        standing_caption = None
+    # Hover controls need the circle at 56 screen points or more (zoom >= 0.7).
+    camera.move(0, 40, 0.8, seconds=1.4)
+    zoom = hover_hub()
+    before_frames = {
+        item["id"]: item["frame"]
+        for item in require_room(session, room_id, "reading member frames").get("tiles", [])
+    }
+    button = hub_handle(HUB_ANCHOR, zoom, side="left")
+    control.call("click", {"worldX": button[0], "worldY": button[1]})
+    director.hold(0.5)
+    try:
+        control.call("menu.select", {"id": "radial"})
+    except TourError as exc:
+        raise TourError(f"the arrange button opened no menu: {exc}") from exc
+    director.hold(1.6)
+    after_frames = {
+        item["id"]: item["frame"]
+        for item in require_room(session, room_id, "reading arranged frames").get("tiles", [])
+    }
+    if all(before_frames.get(key) == after_frames.get(key) for key in (tiles["refresh"], tiles["session"], tiles["shell"])):
+        degradations.append("the radial arrangement moved nothing")
+        director.warn("the radial arrangement moved nothing")
+    else:
+        director.beat("members arranged around the hub")
+    camera.frame(group_bounds(), padding=60, seconds=1.2)
+    show_caption(caps["arrange"], frames["cap_ring"])
+    director.hold(0.6)
+
+    # -- Its color ----------------------------------------------------------
+    director.act("Its color")
+    control.call("click", {"worldX": HUB_ANCHOR[0], "worldY": HUB_ANCHOR[1]})
+    director.hold(0.6)
+    shown = control.call("inspector.show", {"presented": True})
+    if not shown.get("presented"):
+        raise TourError("the Inspector could not be shown")
+    director.hold(1.0)
+    control.call("control.click", {"id": "Orange"})
+    director.hold(1.4)
+    director.beat("the identity color follows the hub, its wires and its selection")
+    if director.stills is not None:
+        director.stills.shot("identity color changed")
+    control.call("control.click", {"id": "Load Git Context"})
+    director.hold(1.6)
+    show_caption(caps["color"], frames["cap_ring"])
+    director.hold(0.6)
+
+    # -- Fold, and back -----------------------------------------------------
+    director.act("Fold, and back")
+    # Answer the agent's question first so the session keeps running folded.
+    if asked:
+        type_terminal(session, director, tiles["login"], "yes", room_id, chunk=3)
+    # Typing the caption selected its tile; the Inspector follows selection,
+    # so the hub is picked again before its footer is pressed.
+    reselect_hub()
+    control.call("control.click", {"id": "Fold Workspace"})
+    director.hold(1.4)
+    show_caption(caps["fold"], frames["cap_ring"])
+    camera.move(PORTAL_ANCHOR[0], PORTAL_ANCHOR[1] - 60, 0.9, seconds=1.6)
+    director.hold(1.0)
+    control.call("workspace.shortcut", {"digit": 1})
+    director.beat("one key brings the hub back")
+    # The fit animation runs on the app's clock; wait it out before pressing on.
+    control.call("wait", {"seconds": 0.3 if args.smoke else 1.8})
+    reselect_hub()
+    control.call("control.click", {"id": "Unfold Workspace"})
+    director.hold(1.4)
+    director.beat("the sessions kept running while folded")
+    show_caption(caps["back"], frames["cap_ring"])
+    director.hold(1.0)
+
+    # -- Close --------------------------------------------------------------
+    director.act("Close")
+    control.call("inspector.show", {"presented": False})
+    all_frames = [
+        Frame.from_json(item["frame"])
+        for item in require_room(session, room_id, "framing the close").get("tiles", [])
+        if isinstance(item.get("frame"), dict)
+    ]
+    bounds = all_frames[0]
+    for item in all_frames[1:]:
+        bounds = bounds.union(item)
+    camera.frame(bounds, padding=110, seconds=2.0)
+    director.hold(1.5)
+    if degradations:
+        for line in degradations:
+            director.warn(f"[degraded] {line}")
+    if not args.no_lock:
+        director.beat("locking Mosaic")
+        require_room(session, room_id, "locking the tour Room")
+        session.call("mosaic_lock")
+        director.hold(3.0 if not args.smoke else 0.4)
+        director.beat("the lock screen has settled")
+
+
 def print_running_order(story: str) -> None:
     orders = {
         "rain-check": ("Rain Check", RAIN_CHECK_RUNNING_ORDER),
         "three-strands": ("Three Strands", THREE_STRANDS_RUNNING_ORDER),
+        "hub": ("Hub", HUB_RUNNING_ORDER),
     }
     name, order = orders[story]
     total = 0
@@ -4364,7 +4904,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--story",
-        choices=("three-strands", "rain-check"),
+        choices=("three-strands", "rain-check", "hub"),
         default=DEFAULT_STORY,
         help="which running order to record",
     )
@@ -4496,9 +5036,10 @@ def main() -> int:
     if args.countdown < 0:
         raise TourError("--countdown cannot be negative")
     if args.room_name is None:
-        args.room_name = (
-            THREE_STRANDS_ROOM if args.story == "three-strands" else DEFAULT_ROOM
-        )
+        args.room_name = {
+            "three-strands": THREE_STRANDS_ROOM,
+            "hub": HUB_ROOM,
+        }.get(args.story, DEFAULT_ROOM)
     if args.smoke:
         args.speed = max(args.speed, 24.0)
         args.agent = "none"
@@ -4523,6 +5064,9 @@ def main() -> int:
             )
         if args.width and args.height:
             verify_three_strands_composition(args.width, args.height)
+    if args.story == "hub" and not args.bench:
+        args.no_music = True
+        LAUNCH_EXTRA_ARGS[:] = HUB_LAUNCH_ARGS
     if args.bench:
         args.no_music = True
 
@@ -4535,11 +5079,10 @@ def main() -> int:
         )
     launch_app(app)
     control = wait_for_control(app)
-    required_commands = (
-        THREE_STRANDS_CONTROL_COMMANDS
-        if args.story == "three-strands"
-        else REQUIRED_CONTROL_COMMANDS
-    )
+    required_commands = {
+        "three-strands": THREE_STRANDS_CONTROL_COMMANDS,
+        "hub": HUB_CONTROL_COMMANDS,
+    }.get(args.story, REQUIRED_CONTROL_COMMANDS)
     if args.bench or args.stills:
         required_commands = required_commands | {"window.shot"}
     require_control_surface(control, required_commands)
@@ -4593,6 +5136,11 @@ def main() -> int:
                         await_fixture_build(warm_fixture_build(fixture), director)
                     else:
                         print(f"  fixture      MISSING ({FIXTURE_BRANCH})")
+            if args.story == "hub":
+                pair_a, pair_b = choose_two_agents(args.agent)
+                print(f"  agent A      {pair_a[0] or 'terminal fallback'}")
+                print(f"  agent B      {pair_b[0] or 'terminal fallback'}")
+                print(f"  launch args  {' '.join(HUB_LAUNCH_ARGS)}")
             return 0
 
         window_width, window_height = size_drive_window(control, args, director)
@@ -4604,9 +5152,12 @@ def main() -> int:
         existing = existing_tour_room(
             session, app, args.room_name, args.adopt_room
         )
-        if args.story == "three-strands":
-            verify_three_strands_composition(window_width, window_height, director)
-            opening = opening_camera_for_tmux(window_width, window_height)
+        if args.story in ("three-strands", "hub"):
+            if args.story == "three-strands":
+                verify_three_strands_composition(window_width, window_height, director)
+                opening = opening_camera_for_tmux(window_width, window_height)
+            else:
+                opening = HUB_OPENING_CAMERA
             create_room = False
             if existing:
                 room_id = existing["id"]
@@ -4662,6 +5213,7 @@ def main() -> int:
         )
 
         strand_stage: StrandStage | None = None
+        hub_stage: HubStage | None = None
         tmux_tile_id: str | None = None
         fixture_path: Path | None = None
         fixture_warm: "subprocess.Popen[bytes] | None" = None
@@ -4691,6 +5243,18 @@ def main() -> int:
             call_in_room(
                 session, room_id, "setting the opening camera",
                 "mosaic_set_camera",
+                {
+                    "center_x": opening[0],
+                    "center_y": opening[1],
+                    "zoom": opening[2],
+                    "settled": True,
+                },
+            )
+
+        if args.story == "hub":
+            hub_stage = stage_hub(session, control, director, room_id, args)
+            call_in_room(
+                session, room_id, "setting the opening camera", "mosaic_set_camera",
                 {
                     "center_x": opening[0],
                     "center_y": opening[1],
@@ -4748,6 +5312,9 @@ def main() -> int:
                 tmux_stage,
                 fixture_path,
             )
+        elif args.story == "hub":
+            assert hub_stage is not None
+            record_hub_take(session, control, camera, director, args, room_id, hub_stage)
         else:
             record_take(
                 session,

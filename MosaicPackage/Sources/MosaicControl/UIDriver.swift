@@ -455,6 +455,16 @@ public enum UIDriver {
     send(.init(down: right ? .rightMouseUp : .leftMouseUp), at: point, in: window, modifiers)
   }
 
+  /// Move the pointer without pressing: hub handles and hover summaries.
+  /// Returns the hovered workspace hub, if the pointer landed on one.
+  @discardableResult
+  public static func hover(x: Double, y: Double) throws -> UUID? {
+    let canvas = try canvas()
+    guard let window = canvas.window else { throw Failure.noWindow }
+    send(.init(down: .mouseMoved), at: windowPoint(x: x, y: y, in: canvas), in: window, [])
+    return canvas.synthesizePointerHover(at: CGPoint(x: x, y: y))
+  }
+
   /// Press, move in steps, release — a real drag, so the canvas sees the
   /// intermediate positions and can highlight what the drop would land in.
   public static func drag(
@@ -769,6 +779,13 @@ public enum UIDriver {
   private static func clickView(_ view: NSView, in window: NSWindow) {
     if let field = view as? MosaicTextField {
       field.focus()
+    }
+    // An AppKit button tracks the mouse in a nested loop until a real
+    // mouse-up arrives through the event queue; a synthesized pair never
+    // gets there. Press it the way a key equivalent would.
+    if let button = view as? NSButton, !(view is MosaicButton), !(view is MosaicGlyphButton) {
+      button.performClick(nil)
+      return
     }
     let local = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
     let point = view.convert(local, to: nil)

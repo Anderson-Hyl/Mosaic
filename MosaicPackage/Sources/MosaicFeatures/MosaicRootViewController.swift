@@ -307,8 +307,13 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func handleWorkspaceShortcut(_ event: NSEvent) -> Bool {
-    guard let digit = Self.workspaceShortcutDigit(from: event),
-      canvasKeyboardShortcutsAreAvailable(),
+    guard let digit = Self.workspaceShortcutDigit(from: event) else { return false }
+    return selectWorkspace(shortcutDigit: digit)
+  }
+
+  /// The ⌘⇧digit path, minus the key: the tour driver enters here too.
+  private func selectWorkspace(shortcutDigit digit: Int) -> Bool {
+    guard canvasKeyboardShortcutsAreAvailable(),
       store.usesWorkspaceHarness,
       let roomID = store.roomID
     else { return false }
@@ -2766,6 +2771,21 @@ public final class MosaicRootViewController: NSViewController {
       store.send(.undoToastDismissed)
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
       return true
+    }
+
+    public func driverSelectWorkspace(shortcutDigit digit: Int) -> Bool {
+      guard selectWorkspace(shortcutDigit: digit) else { return false }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+      return true
+    }
+
+    public func driverSetInspectorPresented(_ presented: Bool) -> Bool? {
+      guard canToggleInspector, let inspectorSplitController else { return nil }
+      if inspectorSplitController.isInspectorPresented != presented {
+        toggleMosaicInspector(nil)
+      }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+      return inspectorSplitController.isInspectorPresented
     }
   #endif
 

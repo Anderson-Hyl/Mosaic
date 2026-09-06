@@ -189,6 +189,7 @@ final class InspectorViewController: NSViewController {
     gitRefreshButton.target = self
     gitRefreshButton.action = #selector(refreshGit(_:))
     gitRefreshButton.setAccessibilityIdentifier("mosaic-inspector-git-refresh")
+    gitRefreshButton.setAccessibilityLabel(gitRefreshButton.title)
     gitRefreshButton.toolTip = "Read a local Git snapshot in the background. Refresh after repository changes."
     memberList.onNavigate = { [weak self] id in
       guard let self, case let .workspace(workspace) = self.subject,
@@ -555,6 +556,7 @@ final class InspectorViewController: NSViewController {
     gitLabel.font = theme.fontRegular
     gitLabel.textColor = theme.colors.grayText
     gitRefreshButton.title = gitMetadata.status == .empty ? "Load Git Context" : "Refresh Git Context"
+    gitRefreshButton.setAccessibilityLabel(gitRefreshButton.title)
     gitRefreshButton.isEnabled = hasContext && gitTask == nil && gitMetadata.status != .loading
     propertyRows.first(where: { $0.value === gitLabel })?.row.isHidden = !hasContext
   }
