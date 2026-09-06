@@ -113,6 +113,13 @@ enum MosaicApplication {
     )
     toggleSidebar.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(toggleSidebar)
+    let toggleInspector = NSMenuItem(
+      title: "Show Inspector",
+      action: #selector(MosaicRootViewController.toggleMosaicInspector(_:)),
+      keyEquivalent: "i"
+    )
+    toggleInspector.keyEquivalentModifierMask = [.option, .command]
+    viewMenu.addItem(toggleInspector)
     viewMenu.addItem(.separator())
     let zoomIn = NSMenuItem(
       title: "Zoom In",

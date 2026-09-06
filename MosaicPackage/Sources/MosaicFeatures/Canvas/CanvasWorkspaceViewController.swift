@@ -185,6 +185,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onJumpPalette = onJumpPalette }
   }
 
+  public var navigationIsInWindowToolbar = false {
+    didSet { workspaceView?.navigationIsInWindowToolbar = navigationIsInWindowToolbar }
+  }
+
   public var onGoHome: (() -> Void)? {
     didSet { workspaceView?.onGoHome = onGoHome }
   }
@@ -288,6 +292,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public func applyPathFocus(_ focus: RoomPathFocus?) {
     workspaceView?.applyPathFocus(focus)
+  }
+
+  func focusCanvas() {
+    guard let canvas = workspaceView?.canvasView else { return }
+    canvas.window?.makeFirstResponder(canvas)
   }
 
   public init(
@@ -480,21 +489,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.overviewWorkspacePickRequested = { [weak self] id in
       self?.onOverviewWorkspacePick?(id)
     }
-    workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
-      self?.store.send(.backgroundStyleChanged(style))
-    }
-    workspace.chromeView.onZoomIn = { [weak self] in
-      self?.performSteppedZoom(direction: .inward)
-    }
-    workspace.chromeView.onZoomOut = { [weak self] in
-      self?.performSteppedZoom(direction: .outward)
-    }
-    workspace.chromeView.onResetZoom = { [weak self] in
-      self?.performResetZoom()
-    }
-    workspace.chromeView.onFitAll = { [weak self] in
-      self?.performFitAllTiles()
-    }
+    configureCanvasControls(workspace.chromeView)
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
@@ -504,6 +499,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onJumpNextWaiting = onJumpNextWaiting
     workspace.onPathFocusActivate = onPathFocusActivate
     workspace.onJumpPalette = onJumpPalette
+    workspace.navigationIsInWindowToolbar = navigationIsInWindowToolbar
     workspace.onGoHome = onGoHome
     workspace.onQuickStartAction = { [weak self] id in
       self?.handleQuickStartAction(id)
@@ -531,6 +527,25 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.autoresizingMask = [.width, .height]
     container.addSubview(workspace)
     view = container
+  }
+
+  /// Both canvas fallback and toolbar popover use these existing operations.
+  func configureCanvasControls(_ controls: CanvasChromeView) {
+    controls.onBackgroundStyleChange = { [weak self] style in
+      self?.store.send(.backgroundStyleChanged(style))
+    }
+    controls.onZoomIn = { [weak self] in
+      self?.performSteppedZoom(direction: .inward)
+    }
+    controls.onZoomOut = { [weak self] in
+      self?.performSteppedZoom(direction: .outward)
+    }
+    controls.onResetZoom = { [weak self] in
+      self?.performResetZoom()
+    }
+    controls.onFitAll = { [weak self] in
+      self?.performFitAllTiles()
+    }
   }
 
   public override func viewDidLoad() {

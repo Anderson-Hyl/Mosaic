@@ -20,6 +20,7 @@ final class MosaicWindowController: NSWindowController {
     window.setFrameAutosaveName("Mosaic.MainWindow")
     window.title = "Mosaic"
     window.backgroundColor = theme.colors.elevatedBackground
+    rootController.configureWindowChrome(window)
 
     self.init(window: window)
   }

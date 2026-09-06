@@ -1566,6 +1566,10 @@ public final class InfiniteCanvasNSView: NSView {
       : nil
     if workspaceRendererMode == .legacyRegions {
       callbacks.regionSelected(bodyRegion?.id)
+    } else if !event.modifierFlags.contains(.shift) {
+      // A plain blank-floor selection leaves Hub focus, but retains the active
+      // directory context. This also empties an already-open Inspector.
+      callbacks.workspaceHubFocusExitRequested()
     }
     beginPan(at: viewPoint)
   }

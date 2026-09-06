@@ -702,7 +702,8 @@ I1 只实现 R1、R2；开始时先补与本切片直接相关的现状断言，
 I1a 验收通过后可以独立交付；I1b 完成前不能报告整个 I1 已完成。
 
 2026-09-06：I1a 已实现并通过定向自动化验证，见
-[`I1a 实施交接`](<Mosaic · Handoff · Workspace Hub v3 I1a.md>)；I1b 尚未实现。
+[`I1a 实施交接`](<Mosaic · Handoff · Workspace Hub v3 I1a.md>)；I1b 已实现并获用户窗口外观验收，见
+[`I1b 与窗口整合交接`](<Mosaic · Handoff · Workspace Hub v3 I1b.md>)。
 没有更改默认 renderer，也没有完成最终圆形外观或人工 VoiceOver 走查。
 
 **包含：**

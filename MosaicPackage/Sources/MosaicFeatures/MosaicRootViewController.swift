@@ -11,6 +11,11 @@ import MosaicPersistence
 public final class MosaicRootViewController: NSViewController {
   private let store: StoreOf<AppFeature>
   private var splitController: NSSplitViewController?
+  private var inspectorSplitController: InspectorSplitViewController?
+  private var toolbarVisibilityObservation: NSKeyValueObservation?
+  let canvasControlsPopover = CanvasControlsPopover()
+  let soundtrackPopover = SoundtrackPopover()
+  private var canvasPopoverRoomID: UUID?
   private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
   private var workspaceEditor: WorkspaceEditorViewController?
@@ -127,6 +132,8 @@ public final class MosaicRootViewController: NSViewController {
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.applyWorkspaceHubPresentation()
+      self.refreshInspector()
+      self.refreshToolbarContents()
       self.presentPendingContextNoticesIfNeeded()
       if let request = self.store.workspaceCameraRequest,
         self.canvasController?.consumeWorkspaceCameraRequest(request) == true
@@ -180,6 +187,7 @@ public final class MosaicRootViewController: NSViewController {
 
     attentionObserver = terminalSessions.attention.observeAll { [weak self] in
       self?.refreshAttentionPill()
+      self?.refreshInspector()
     }
     terminalSessions.attention.onBecameWaiting = { _ in NSSound.beep() }
     terminalSessions.boundAgentSessionIDs = { [weak self] in
@@ -398,6 +406,24 @@ public final class MosaicRootViewController: NSViewController {
       ),
       claimNavigationFocus: claimNavigationFocus
     )
+  }
+
+  private func refreshInspector() {
+    guard let inspectorSplitController else { return }
+    // Keep the native column's visibility stable through transient UI. Sheets
+    // already cover the split; overview temporarily shows no inspected object.
+    let subject: InspectorSubject = store.overview != nil || store.isAppLocked
+      ? .empty : store.inspectorSubject
+    inspectorSplitController.inspector.apply(
+      subject: subject,
+      statusText: InspectorViewController.attentionText(for: subject) { [terminalSessions] in
+        terminalSessions.attention.status(for: $0)
+      },
+      theme: MosaicTheme(tint: store.tint)
+    )
+    if !store.usesWorkspaceHarness {
+      inspectorSplitController.setInspectorPresented(false)
+    }
   }
 
   private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
@@ -692,13 +718,16 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func showLaunching(theme: MosaicTheme) {
-    if let splitController {
+    canvasControlsPopover.close()
+    soundtrackPopover.close()
+    if let inspectorSplitController {
       removeOverlayDismissMonitor()
       sidebarController?.view.removeFromSuperview()
       sidebarController?.removeFromParent()
-      splitController.view.removeFromSuperview()
-      splitController.removeFromParent()
+      inspectorSplitController.view.removeFromSuperview()
+      inspectorSplitController.removeFromParent()
       self.splitController = nil
+      self.inspectorSplitController = nil
       canvasController = nil
       sidebarController = nil
       isSidebarOverlayExpanded = false
@@ -969,8 +998,7 @@ public final class MosaicRootViewController: NSViewController {
       self?.store.send(.worktreeRequested(at: point))
     }
     canvas.onRoomSettings = { [weak self] in
-      guard let self, let roomID = self.store.roomID else { return }
-      self.store.send(.roomSettingsTapped(roomID: roomID))
+      self?.mosaicRoomInfo(nil)
     }
     canvas.onSoundtrackPicker = { [weak self] in
       self?.store.send(.soundtrackPickerTapped)
@@ -997,6 +1025,13 @@ public final class MosaicRootViewController: NSViewController {
       guard let self else { return }
       self.musicSession.seek(to: time)
       self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+    soundtrackPopover.transport.onTogglePlayback = canvas.onSoundtrackToggle
+    soundtrackPopover.transport.onSkipNext = canvas.onSoundtrackSkipNext
+    soundtrackPopover.transport.onSkipPrevious = canvas.onSoundtrackSkipPrevious
+    soundtrackPopover.transport.onSeek = canvas.onSoundtrackSeek
+    soundtrackPopover.onChangeSoundtrack = { [weak self] in
+      self?.openSoundtrackPickerFromKeyboard()
     }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
@@ -1035,6 +1070,10 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     let split = NSSplitViewController()
+    let inspectorSplit = InspectorSplitViewController(
+      content: split, autosaveName: "Mosaic.MainWindow.Inspector"
+    )
+    inspectorSplit.returnFocusToContent = { [weak canvas] in canvas?.focusCanvas() }
     let column = SidebarColumnController()
     let sidebarItem = NSSplitViewItem(viewController: column)
     sidebarItem.minimumThickness = 200
@@ -1047,22 +1086,25 @@ public final class MosaicRootViewController: NSViewController {
     split.splitView.dividerStyle = .thin
     split.splitView.autosaveName = "Mosaic.Sidebar"
 
-    addChild(split)
-    split.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(split.view)
+    addChild(inspectorSplit)
+    inspectorSplit.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(inspectorSplit.view)
     NSLayoutConstraint.activate([
-      split.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      split.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      split.view.topAnchor.constraint(equalTo: view.topAnchor),
-      split.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      inspectorSplit.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      inspectorSplit.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      inspectorSplit.view.topAnchor.constraint(equalTo: view.topAnchor),
+      inspectorSplit.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
       view.heightAnchor.constraint(greaterThanOrEqualToConstant: 600),
     ])
     installFocusSwitchHUD()
 
     splitController = split
+    inspectorSplitController = inspectorSplit
     sidebarController = sidebar
     canvasController = canvas
+    canvas.configureCanvasControls(canvasControlsPopover.controls)
+    canvas.navigationIsInWindowToolbar = view.window?.toolbar?.isVisible == true
     if isSidebarPinned {
       embedSidebarInColumn()
     }
@@ -1586,11 +1628,16 @@ public final class MosaicRootViewController: NSViewController {
   /// the responder chain. No-ops while pinned.
   @objc public func toggleMosaicSidebar(_ sender: Any?) {
     guard !isSidebarPinned else { return }
+    canvasControlsPopover.close()
     setSidebarOverlayExpanded(!isSidebarOverlayExpanded, animated: true)
   }
 
   public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
     switch menuItem.action {
+    case #selector(toggleMosaicInspector(_:)):
+      menuItem.title = inspectorSplitController?.isInspectorPresented == true
+        ? "Hide Inspector" : "Show Inspector"
+      return canToggleInspector
     case #selector(toggleMosaicSidebar(_:)):
       // TODO: localize once a String Catalog is in place.
       menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
@@ -1626,6 +1673,98 @@ public final class MosaicRootViewController: NSViewController {
     default:
       return true
     }
+  }
+
+  private var canToggleInspector: Bool {
+    store.phase == .ready && store.usesWorkspaceHarness && !store.isAppLocked
+      && !store.isModalSheetPresented && !store.canvas.isPresentingMaximize
+      && store.overview == nil && wallpaperSheet == nil
+  }
+
+  @objc public func toggleMosaicInspector(_ sender: Any?) {
+    guard canToggleInspector, let inspectorSplitController else { return }
+    refreshInspector()
+    inspectorSplitController.setInspectorPresented(!inspectorSplitController.isInspectorPresented)
+    view.window?.toolbar?.validateVisibleItems()
+  }
+
+  /// Window chrome is separate from canvas controls. Full-height Inspector
+  /// material and the tracking separator are owned by AppKit, not a drawn panel.
+  public func configureWindowChrome(_ window: NSWindow) {
+    window.styleMask.insert(.fullSizeContentView)
+    window.toolbarStyle = .unified
+    let toolbar = NSToolbar(identifier: "Mosaic.MainWindow.Toolbar")
+    toolbar.delegate = self
+    toolbar.displayMode = .iconOnly
+    toolbar.allowsUserCustomization = false
+    window.toolbar = toolbar
+    toolbarVisibilityObservation = toolbar.observe(\.isVisible, options: [.initial, .new]) { [weak self] toolbar, _ in
+      // AppKit toolbar mutations are confined to the UI thread.
+      MainActor.assumeIsolated {
+        self?.canvasController?.navigationIsInWindowToolbar = toolbar.isVisible
+        if !toolbar.isVisible {
+          self?.canvasControlsPopover.close()
+          self?.soundtrackPopover.close()
+        }
+      }
+    }
+    refreshToolbarContents()
+  }
+
+  private var canShowCanvasControls: Bool {
+    store.phase == .ready && store.roomID != nil && !store.isAppLocked
+      && !store.isModalSheetPresented && wallpaperSheet == nil
+      && !store.canvas.isPresentingMaximize && store.overview == nil
+  }
+
+  @objc public func mosaicRoomInfo(_ sender: Any?) {
+    guard canShowCanvasControls, let roomID = store.roomID else { return }
+    canvasControlsPopover.close()
+    soundtrackPopover.close()
+    setSidebarOverlayExpanded(false, animated: false)
+    store.send(.roomSettingsTapped(roomID: roomID))
+  }
+
+  @objc public func mosaicCanvasSettings(_ sender: Any?) {
+    guard canShowCanvasControls, let toolbar = view.window?.toolbar, toolbar.isVisible,
+      let item = toolbar.items.first(where: { $0.itemIdentifier == .mosaicCanvas })
+    else { return }
+    soundtrackPopover.close()
+    if canvasControlsPopover.isShown {
+      canvasControlsPopover.close()
+    } else {
+      setSidebarOverlayExpanded(false, animated: false)
+      refreshToolbarContents()
+      canvasPopoverRoomID = store.roomID
+      canvasControlsPopover.show(relativeTo: item)
+    }
+  }
+
+  private func refreshToolbarContents() {
+    if !canShowCanvasControls || store.soundtrack == nil { soundtrackPopover.close() }
+    let toolbar = view.window?.toolbar
+    if let roomButton = toolbar?.items.first(where: { $0.itemIdentifier == .mosaicRooms })?.view as? NSButton {
+      let name = store.roomName.flatMap { $0.isEmpty ? nil : $0 } ?? "Rooms"
+      if roomButton.title != name { roomButton.title = name }
+      roomButton.setAccessibilityLabel("Rooms: \(name)")
+      roomButton.toolTip = isSidebarPinned ? "\(name) — Rooms are pinned" : "\(name) — Show or Hide Rooms (⌘\\)"
+      roomButton.state = isSidebarPinned || isSidebarOverlayExpanded ? .on : .off
+    }
+    let zoom = "\(Int((store.canvas.viewport.zoom * 100).rounded()))%"
+    if let zoomButton = toolbar?.items.first(where: { $0.itemIdentifier == .mosaicCanvas })?.view as? NSButton,
+      zoomButton.title != zoom {
+      zoomButton.title = zoom
+    }
+    canvasControlsPopover.controls.apply(theme: MosaicTheme(tint: store.tint))
+    canvasControlsPopover.controls.update(
+      backgroundStyle: store.canvas.backgroundStyle, zoom: store.canvas.viewport.zoom,
+      nodeCount: store.canvas.nodes.count, selectionCount: store.canvas.selection.count
+    )
+    if canvasControlsPopover.isShown,
+      !canShowCanvasControls || canvasPopoverRoomID != store.roomID {
+      canvasControlsPopover.close()
+    }
+    toolbar?.validateVisibleItems()
   }
 
   /// Pin / unpin the sidebar for this session. Pinned: column stays open and
@@ -1727,7 +1866,26 @@ public final class MosaicRootViewController: NSViewController {
 
   private func openSoundtrackPickerFromKeyboard() {
     guard !store.isSoundtrackPickerPresented else { return }
+    soundtrackPopover.close()
     store.send(.soundtrackPickerTapped)
+  }
+
+  @objc public func mosaicNowPlaying(_ sender: Any?) {
+    guard canShowCanvasControls else { return }
+    canvasControlsPopover.close()
+    setSidebarOverlayExpanded(false, animated: false)
+    guard store.soundtrack != nil else {
+      openSoundtrackPickerFromKeyboard()
+      return
+    }
+    guard let toolbar = view.window?.toolbar, toolbar.isVisible,
+      let item = toolbar.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack })
+    else { return }
+    if soundtrackPopover.isShown { soundtrackPopover.close() }
+    else {
+      refreshSoundtrackPopover()
+      soundtrackPopover.show(relativeTo: item)
+    }
   }
 
   @objc public func mosaicWallpaper(_ sender: Any?) {
@@ -2479,12 +2637,14 @@ public final class MosaicRootViewController: NSViewController {
       phase: musicSession.phase,
       progress: progress
     )
+    refreshSoundtrackPopover()
     soundtrackPicker?.applyPlayback(progress: progress, artwork: transportArtwork)
     guard artworkChanged else { return }
     posterLoader.applyThumb(url: artworkURL) { [weak self] image in
       guard let self, self.transportArtworkURL == artworkURL else { return }
       guard let image else { return }
       self.transportArtwork = image
+      self.refreshSoundtrackPopover()
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,
@@ -2495,6 +2655,33 @@ public final class MosaicRootViewController: NSViewController {
         progress: self.musicSession.progress,
         artwork: image
       )
+    }
+  }
+
+  private func refreshSoundtrackPopover() {
+    let transport = soundtrackPopover.transport
+    transport.apply(soundtrack: musicSession.soundtrack, artwork: transportArtwork,
+      phase: musicSession.phase, theme: MosaicTheme(tint: store.tint), progress: musicSession.progress)
+    if let item = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack }) {
+      let playing = musicSession.phase == .playing
+      let status: String
+      switch musicSession.phase {
+      case .idle: status = "Stopped"
+      case .loading: status = "Loading"
+      case .playing: status = "Playing"
+      case .paused: status = "Paused"
+      case .ended: status = "Ended"
+      case .failed: status = "Couldn't Play"
+      }
+      // Do not forward a second image into the custom button's native cell.
+      SoundtrackToolbarButton.updateAppearance(of: item, playing: playing)
+      item.toolTip = musicSession.soundtrack == nil ? "Choose a Soundtrack (⌘U)"
+        : "\(transport.songTitleText) — \(status)"
+      if let button = item.view as? SoundtrackToolbarButton {
+        button.update(isPlaying: playing, tint: MosaicTheme(tint: store.tint).colors.accent)
+        button.toolTip = item.toolTip
+        button.setAccessibilityLabel("Soundtrack — \(status)")
+      }
     }
   }
 
@@ -2594,9 +2781,11 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func setSidebarOverlayExpanded(_ expanded: Bool, animated: Bool) {
+    if expanded { soundtrackPopover.close() }
     guard !isSidebarPinned, let sidebar = sidebarController else { return }
     guard expanded != isSidebarOverlayExpanded else { return }
     isSidebarOverlayExpanded = expanded
+    refreshToolbarContents()
     if expanded {
       sidebar.chromePresentation = .overlay
       canvasController?.attachSidebarOverlay(sidebar.view, animated: animated)
@@ -2612,15 +2801,24 @@ public final class MosaicRootViewController: NSViewController {
     overlayDismissMonitor = NSEvent.addLocalMonitorForEvents(
       matching: [.leftMouseDown, .rightMouseDown]
     ) { [weak self] event in
-      guard let self, self.isSidebarOverlayExpanded, let sidebar = self.sidebarController else {
-        return event
-      }
-      let point = sidebar.view.convert(event.locationInWindow, from: nil)
-      if !sidebar.view.bounds.contains(point), event.window === sidebar.view.window {
+      if let self, self.shouldDismissSidebarOverlay(for: event) {
         self.setSidebarOverlayExpanded(false, animated: true)
       }
       return event
     }
+  }
+
+  func shouldDismissSidebarOverlay(for event: NSEvent) -> Bool {
+    guard isSidebarOverlayExpanded, let sidebar = sidebarController,
+      event.window === sidebar.view.window else { return false }
+    // A second click on the opener must reach the toggle without the monitor
+    // first closing the Sidebar (which would make the action reopen it).
+    if let opener = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicRooms })?.view,
+      event.window === opener.window,
+      opener.bounds.contains(opener.convert(event.locationInWindow, from: nil)) {
+      return false
+    }
+    return !sidebar.view.bounds.contains(sidebar.view.convert(event.locationInWindow, from: nil))
   }
 
   private func removeOverlayDismissMonitor() {
@@ -2657,6 +2855,7 @@ public final class MosaicRootViewController: NSViewController {
   private func applySidebarPinToChrome() {
     sidebarController?.isSidebarPinned = isSidebarPinned
     canvasController?.isSidebarPinned = isSidebarPinned
+    refreshToolbarContents()
   }
 
   private func restoreNoiseSessions() {
@@ -2688,6 +2887,110 @@ public final class MosaicRootViewController: NSViewController {
       splitController.view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
     }
   }
+}
+
+extension MosaicRootViewController: NSToolbarDelegate, NSToolbarItemValidation {
+  public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [.mosaicLobby, .mosaicRooms, .mosaicCanvas, .mosaicJump, .flexibleSpace, .mosaicSoundtrack, .space, .mosaicRoomInfo, .inspectorTrackingSeparator, .flexibleSpace, .mosaicInspector]
+  }
+
+  public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    toolbarDefaultItemIdentifiers(toolbar)
+  }
+
+  public func toolbar(
+    _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+    willBeInsertedIntoToolbar flag: Bool
+  ) -> NSToolbarItem? {
+    let symbol: String
+    let label: String
+    let action: Selector
+    let help: String
+    switch identifier {
+    case .mosaicSoundtrack:
+      (symbol, label, action, help) = ("music.note", "Soundtrack", #selector(mosaicNowPlaying(_:)), "Show Now Playing; Choose a Soundtrack with ⌘U")
+    case .mosaicRoomInfo:
+      (symbol, label, action, help) = ("info.circle", "Room Info", #selector(mosaicRoomInfo(_:)), "Room Info and Settings")
+    case .mosaicRooms:
+      (symbol, label, action, help) = ("sidebar.leading", "Rooms", #selector(toggleMosaicSidebar(_:)), "Show or Hide Rooms (⌘\\)")
+    case .mosaicCanvas:
+      (symbol, label, action, help) = ("slider.horizontal.3", "Canvas", #selector(mosaicCanvasSettings(_:)), "Zoom and Canvas Settings")
+    case .mosaicLobby:
+      (symbol, label, action, help) = ("house", "Go to Lobby", #selector(mosaicGoHome(_:)), "Go to Lobby (⌥H)")
+    case .mosaicJump:
+      (symbol, label, action, help) = ("magnifyingglass", "Jump to…", #selector(mosaicJumpPalette(_:)), "Jump to a tile, room, or action (⌘K)")
+    case .mosaicInspector:
+      (symbol, label, action, help) = ("sidebar.trailing", "Show Inspector", #selector(toggleMosaicInspector(_:)), "Show or Hide Inspector (⌥⌘I)")
+    default:
+      return nil
+    }
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    item.label = label
+    item.isBordered = true
+    item.isNavigational = identifier == .mosaicLobby
+    // An explicit window-local target also works while a terminal or a field
+    // editor owns first responder; all entry points use the same guards.
+    item.target = self
+    item.action = action
+    item.toolTip = help
+    if identifier == .mosaicSoundtrack {
+      // AppKit owns the toolbar bezel; the custom view only supplies content.
+      let button = SoundtrackToolbarButton(target: self, action: action)
+      button.toolTip = help
+      item.view = button
+    }
+    if identifier == .mosaicRooms || identifier == .mosaicCanvas {
+      let button = NSButton(title: identifier == .mosaicRooms ? (store.roomName ?? "Rooms") : "100%", target: self, action: action)
+      button.image = item.image
+      button.bezelStyle = .automatic
+      button.imagePosition = .imageLeading
+      button.toolTip = help
+      button.setAccessibilityLabel(label)
+      if identifier == .mosaicRooms {
+        button.setButtonType(.pushOnPushOff)
+        button.cell?.lineBreakMode = .byTruncatingTail
+        button.widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
+      }
+      item.view = button
+    }
+    return item
+  }
+
+  public func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+    if item.itemIdentifier == .mosaicSoundtrack {
+      (item.view as? NSButton)?.isEnabled = canShowCanvasControls
+      return canShowCanvasControls
+    }
+    if item.itemIdentifier == .mosaicRoomInfo { return canShowCanvasControls }
+    if item.itemIdentifier == .mosaicRooms {
+      let enabled = canShowCanvasControls && !isSidebarPinned
+      (item.view as? NSButton)?.isEnabled = enabled
+      return enabled
+    }
+    if item.itemIdentifier == .mosaicCanvas {
+      (item.view as? NSButton)?.isEnabled = canShowCanvasControls
+      return canShowCanvasControls
+    }
+    if item.itemIdentifier == .mosaicLobby {
+      return store.phase == .ready && !store.isAppLocked && canGoHome
+    }
+    if item.itemIdentifier == .mosaicJump { return canOpenJumpPalette }
+    guard item.itemIdentifier == .mosaicInspector else { return true }
+    item.label = inspectorSplitController?.isInspectorPresented == true
+      ? "Hide Inspector" : "Show Inspector"
+    return canToggleInspector && inspectorSplitController != nil
+  }
+}
+
+extension NSToolbarItem.Identifier {
+  static let mosaicSoundtrack = Self("Mosaic.Soundtrack")
+  static let mosaicRoomInfo = Self("Mosaic.RoomInfo")
+  static let mosaicRooms = Self("Mosaic.Rooms")
+  static let mosaicCanvas = Self("Mosaic.CanvasControls")
+  static let mosaicLobby = Self("Mosaic.GoToLobby")
+  static let mosaicJump = Self("Mosaic.Jump")
+  static let mosaicInspector = Self("Mosaic.ToggleInspector")
 }
 
 @MainActor

@@ -1,0 +1,466 @@
+import AppKit
+import ComposableArchitecture
+import CustomDump
+import DependenciesTestSupport
+@testable import MosaicCanvas
+import MosaicCore
+import MosaicPersistence
+import Testing
+
+@testable import MosaicFeatures
+
+@MainActor
+@Suite(.serialized, .dependencies {
+  $0.uuid = .incrementing
+  $0.date = .constant(Date(timeIntervalSince1970: 1_700_000_000))
+  try $0.bootstrapDatabase()
+})
+struct InspectorTests {
+  private let roomID = UUID(uuidString: "00000000-0000-4000-8000-000000000901")!
+  private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
+  private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
+
+  private func state() -> AppFeature.State {
+    AppFeature.State(
+      phase: .ready,
+      canvas: CanvasFeature.State(
+        nodes: [CanvasNode(
+          id: tileID, kind: .terminal, title: "Shell",
+          frame: CanvasRect(x: 250, y: 0, width: 300, height: 200), workspaceID: workspaceID
+        )],
+        workspaceDomains: [CanvasWorkspace(
+          id: workspaceID, name: "Project", directory: "/tmp/project", anchor: .zero, isFolded: true
+        )]
+      ),
+      roomID: roomID,
+      activeWorkspaceID: workspaceID,
+      activeWorkspaceDirectory: "/tmp/project",
+      usesWorkspaceHarness: true,
+      expandedWorkspaceID: workspaceID
+    )
+  }
+
+  @Test
+  func subjectUsesSelectionNotRetainedDirectoryContext() async {
+    let store = TestStore(initialState: state()) { AppFeature() }
+    let selected = store.state.inspectorSubject
+    guard case let .workspace(workspace) = selected else {
+      Issue.record("Expected selected workspace")
+      return
+    }
+    expectNoDifference(workspace.memberCount, 1)
+    expectNoDifference(workspace.processMemberIDs, [tileID])
+    await store.send(.workspaceFocusExited) {
+      $0.expandedWorkspaceID = nil
+    }
+    expectNoDifference(store.state.inspectorSubject, .empty)
+    expectNoDifference(store.state.activeWorkspaceID, workspaceID)
+    await store.finish()
+  }
+
+  @Test
+  func tileSelectionReplacesWorkspaceSubjectAndMissingWorkspaceCannotLeak() async {
+    let store = TestStore(initialState: state()) { AppFeature() }
+    await store.send(.canvas(.selectionChanged([tileID]))) {
+      $0.canvas.selection = [self.tileID]
+    }
+    expectNoDifference(store.state.inspectorSubject, .unsupportedSelection)
+    var missing = state()
+    missing.canvas.workspaceDomains = []
+    expectNoDifference(missing.inspectorSubject, .empty)
+    missing = state()
+    missing.usesWorkspaceHarness = false
+    expectNoDifference(missing.inspectorSubject, .empty)
+    missing = state()
+    missing.pendingWorkspaceFocus = PendingWorkspaceFocus(roomID: roomID, workspaceID: workspaceID)
+    expectNoDifference(missing.inspectorSubject, .empty)
+    await store.finish()
+  }
+
+  @Test
+  func attentionReadsExistingRuntimeAndNeverAcknowledgesWaiting() {
+    let subject = state().inspectorSubject
+    let attention = TileAttentionStore()
+    attention.now = { Date(timeIntervalSince1970: 1_700_000_000) }
+    attention.bell(for: tileID)
+    let before = attention.record(for: tileID)
+    expectNoDifference(
+      InspectorViewController.attentionText(for: subject, status: attention.status), "1 waiting"
+    )
+    expectNoDifference(attention.record(for: tileID), before)
+    expectNoDifference(InspectorViewController.attentionText(for: .empty, status: attention.status), "")
+  }
+
+  @Test
+  func nativeInspectorChangesLayoutWithoutChangingCameraOrCanvasIdentity() throws {
+    _ = NSApplication.shared
+    var initial = state()
+    initial.canvas.nodes[id: tileID]?.kind = .note
+    let store = Store(initialState: initial.canvas) { CanvasFeature() }
+    let canvasController = CanvasWorkspaceViewController(store: store, terminalSessions: TerminalSessionStore())
+    let split = InspectorSplitViewController(content: canvasController)
+    split.returnFocusToContent = { [weak canvasController] in canvasController?.focusCanvas() }
+    let window = makeWindow(content: split)
+    defer { window.orderOut(nil) }
+    let canvas = try #require(findCanvas(in: canvasController.view))
+    canvas.workspaceRendererMode = .harness
+    let viewport = canvas.cameraViewport
+    let nodes = store.nodes
+    let domains = store.workspaceDomains
+    #expect(split.inspectorItem.behavior == .inspector)
+    #expect(!split.isInspectorPresented)
+    #expect(window.makeFirstResponder(canvas))
+
+    split.inspector.apply(subject: initial.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(!split.isInspectorPresented, "Selection never opens the Inspector")
+    split.setInspectorPresented(true)
+    window.layoutIfNeeded()
+    #expect(split.isInspectorPresented)
+    #expect(window.firstResponder === canvas, "Opening does not take the canvas keyboard")
+    #expect(split.inspector.view.frame.width > 0)
+    expectNoDifference(canvas.cameraViewport, viewport)
+    expectNoDifference(store.nodes, nodes)
+    expectNoDifference(store.workspaceDomains, domains)
+
+    split.inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(split.isInspectorPresented, "Clearing selection never closes the Inspector")
+    let message = try #require(label("message", in: split.inspector.view))
+    #expect(!message.isHidden)
+    let name = try #require(label("name", in: split.inspector.view))
+    #expect(name.stringValue.isEmpty && name.isHidden)
+    message.selectText(nil)
+    #expect(window.firstResponder is NSTextView)
+    split.setInspectorPresented(false)
+    window.layoutIfNeeded()
+    #expect(window.firstResponder === canvas, "Closing returns focus from hidden Inspector content")
+    #expect(findCanvas(in: canvasController.view) === canvas)
+    expectNoDifference(canvas.cameraViewport, viewport)
+
+    split.setInspectorPresented(true)
+    window.setContentSize(NSSize(width: 940, height: 620))
+    window.layoutIfNeeded()
+    expectNoDifference(canvas.cameraViewport, viewport)
+  }
+
+  @Test
+  func rootWindowConnectsSelectionMenuAndBlankCanvasWithoutFit() async throws {
+    _ = NSApplication.shared
+    _ = try await RoomStore.createRoom(
+      id: roomID, workspaceID: workspaceID, name: "Inspector QA", workspaceName: "Project",
+      frame: CanvasRect(x: -100, y: -100, width: 200, height: 200), workspaceAnchor: .zero
+    )
+    let secondID = UUID(uuidString: "00000000-0000-4000-8000-000000000904")!
+    _ = try await RoomStore.createWorkspace(
+      id: secondID, roomID: roomID, name: "Scratch", directoryPath: nil,
+      frame: .zero, anchor: CanvasPoint(x: 500, y: 0)
+    )
+    _ = try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
+    let store = Store(initialState: AppFeature.State()) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    let window = makeWindow(content: root)
+    root.configureWindowChrome(window)
+    defer { window.orderOut(nil) }
+    try await waitUntil { store.phase == .ready && store.roomID == roomID }
+    try await waitUntil { findCanvas(in: root.view) != nil }
+    let canvas = try #require(findCanvas(in: root.view))
+    canvas.workspaceRendererMode = .harness
+    try await waitUntil { store.usesWorkspaceHarness }
+    let split = try #require(root.children.compactMap { $0 as? InspectorSplitViewController }.first)
+    let sidebarSplit = try #require(split.content as? NSSplitViewController)
+    // Tests must not inherit or write the user's native split autosave state.
+    split.splitView.autosaveName = nil
+    sidebarSplit.splitView.autosaveName = nil
+    split.setInspectorPresented(false)
+    window.layoutIfNeeded()
+    let viewport = canvas.cameraViewport
+    let originalWorkspaces = store.canvas.workspaceDomains
+    store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas))
+    try await waitUntil { split.inspector.subject == store.inspectorSubject }
+    #expect(!split.isInspectorPresented)
+    #expect(store.workspaceCameraRequest == nil)
+    let menu = NSMenuItem(title: "", action: #selector(root.toggleMosaicInspector(_:)), keyEquivalent: "i")
+    #expect(root.validateMenuItem(menu))
+    expectNoDifference(menu.title, "Show Inspector")
+    let toolbar = try #require(window.toolbar)
+    let home = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicLobby })
+    let jump = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicJump })
+    #expect(home.target === root && jump.target === root)
+    expectNoDifference(home.action, #selector(root.mosaicGoHome(_:)))
+    expectNoDifference(jump.action, #selector(root.mosaicJumpPalette(_:)))
+    let canvasController = try #require(sidebarSplit.splitViewItems.last?.viewController as? CanvasWorkspaceViewController)
+    #expect(canvasController.navigationIsInWindowToolbar)
+    toolbar.isVisible = false
+    window.layoutIfNeeded()
+    #expect(!canvasController.navigationIsInWindowToolbar, "Hidden toolbar restores canvas navigation")
+    toolbar.isVisible = true
+    window.layoutIfNeeded()
+    #expect(canvasController.navigationIsInWindowToolbar)
+    let rooms = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicRooms })
+    let roomsButton = try #require(rooms.view as? NSButton)
+    let workspaceView = try #require(canvas.superview as? CanvasWorkspaceNSView)
+    #expect(root.validateToolbarItem(rooms))
+    expectNoDifference(roomsButton.title, store.roomName)
+    #expect(NSApp.sendAction(try #require(roomsButton.action), to: roomsButton.target, from: roomsButton))
+    #expect(workspaceView.isSidebarOverlayExpanded)
+    window.layoutIfNeeded()
+    let openerClick = try #require(NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: roomsButton.convert(CGPoint(x: roomsButton.bounds.midX, y: roomsButton.bounds.midY), to: nil),
+      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    ))
+    #expect(!root.shouldDismissSidebarOverlay(for: openerClick))
+    let outsideClick = try #require(NSEvent.mouseEvent(
+      with: .leftMouseDown,
+      location: canvas.convert(CGPoint(x: canvas.bounds.maxX - 20, y: 20), to: nil),
+      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    ))
+    #expect(root.shouldDismissSidebarOverlay(for: outsideClick))
+    #expect(NSApp.sendAction(try #require(roomsButton.action), to: roomsButton.target, from: roomsButton))
+    #expect(!workspaceView.isSidebarOverlayExpanded)
+    expectNoDifference(canvas.cameraViewport, viewport)
+
+    let canvasItem = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicCanvas })
+    let roomInfo = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicRoomInfo })
+    let music = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicSoundtrack })
+    #expect(music.target === root)
+    expectNoDifference(music.action, #selector(root.mosaicNowPlaying(_:)))
+    #expect(root.validateToolbarItem(music))
+    #expect(root.soundtrackPopover.transport.isExpanded)
+    #expect(!root.soundtrackPopover.isShown)
+    #expect(roomInfo.target === root)
+    expectNoDifference(roomInfo.action, #selector(root.mosaicRoomInfo(_:)))
+    #expect(root.validateToolbarItem(roomInfo))
+    let canvasButton = try #require(canvasItem.view as? NSButton)
+    #expect(root.validateToolbarItem(canvasItem))
+    expectNoDifference(canvasButton.title, "\(Int((store.canvas.viewport.zoom * 100).rounded()))%")
+    expectNoDifference(canvasButton.action, #selector(root.mosaicCanvasSettings(_:)))
+    #expect(canvasButton.target === root)
+    #expect(root.canvasControlsPopover.controls.isExpanded)
+    #expect(root.canvasControlsPopover.preferredContentSize.width > 0)
+    expectNoDifference(canvas.cameraViewport, viewport)
+    root.canvasControlsPopover.controls.onBackgroundStyleChange?(.dots)
+    expectNoDifference(store.canvas.backgroundStyle, .dots)
+    let toggle = try #require(toolbar.items.first { $0.itemIdentifier == .mosaicInspector })
+    #expect(toggle.target === root)
+    #expect(root.validateToolbarItem(toggle))
+    #expect(NSApp.sendAction(try #require(toggle.action), to: toggle.target, from: toggle))
+    window.layoutIfNeeded()
+    #expect(split.isInspectorPresented)
+    #expect(window.styleMask.contains(.fullSizeContentView))
+    #expect(toolbar.items.contains { $0.itemIdentifier == .inspectorTrackingSeparator })
+    let separator = try #require(toolbar.items.first {
+      $0.itemIdentifier == .inspectorTrackingSeparator
+    } as? NSTrackingSeparatorToolbarItem)
+    #expect(separator.splitView === split.splitView)
+    let inspectorFrame = split.inspector.view.convert(split.inspector.view.bounds, to: nil)
+    #expect(inspectorFrame.maxY > window.contentLayoutRect.maxY,
+      "Inspector material extends through the toolbar, not under it")
+    let inspectorTitle = try #require(split.inspector.view.subviews.compactMap { $0 as? NSStackView }.first)
+    #expect(inspectorTitle.convert(inspectorTitle.bounds, to: nil).maxY <= window.contentLayoutRect.maxY,
+      "Inspector text stays below window controls")
+    #expect(canvas.convert(canvas.bounds, to: nil).maxY <= window.contentLayoutRect.maxY,
+      "Canvas controls must not be hidden beneath the toolbar")
+    expectNoDifference(canvas.cameraViewport, viewport)
+
+    // The original Sidebar remains an independent two-column split, including
+    // its pin behavior and width limits, while the Inspector is open.
+    let sidebarItem = try #require(sidebarSplit.splitViewItems.first)
+    let wasCollapsed = sidebarItem.isCollapsed
+    root.toggleSidebarPin()
+    window.layoutIfNeeded()
+    #expect(sidebarItem.isCollapsed != wasCollapsed)
+    #expect(split.isInspectorPresented)
+    if !sidebarItem.isCollapsed {
+      expectNoDifference(sidebarItem.minimumThickness, 200)
+      expectNoDifference(sidebarItem.maximumThickness, 360)
+    }
+    window.setContentSize(NSSize(width: 940, height: 650))
+    window.layoutIfNeeded()
+    expectNoDifference(canvas.cameraViewport, viewport)
+    #expect(canvas.convert(canvas.bounds, to: nil).maxY <= window.contentLayoutRect.maxY)
+    root.toggleSidebarPin()
+    window.layoutIfNeeded()
+    #expect(sidebarItem.isCollapsed == wasCollapsed)
+    #expect(findCanvas(in: root.view) === canvas)
+
+    store.send(.workspaceSelected(roomID: roomID, workspaceID: secondID, source: .canvas))
+    try await waitUntil { label("name", in: split.inspector.view)?.stringValue == "Scratch" }
+    #expect(split.isInspectorPresented)
+    expectNoDifference(canvas.cameraViewport, viewport)
+
+    let point = canvas.convert(CGPoint(x: 30, y: 40), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try #require(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+      ))
+      if type == .leftMouseDown { canvas.mouseDown(with: event) }
+      else { canvas.mouseUp(with: event) }
+    }
+    try await waitUntil { split.inspector.subject == .empty }
+    #expect(split.isInspectorPresented)
+    expectNoDifference(store.activeWorkspaceID, secondID)
+    expectNoDifference(store.canvas.workspaceDomains, originalWorkspaces)
+    expectNoDifference(canvas.cameraViewport, viewport)
+    #expect(store.workspaceCameraRequest == nil)
+    #expect(root.validateMenuItem(menu))
+    expectNoDifference(menu.title, "Hide Inspector")
+    root.toggleMosaicInspector(nil)
+    #expect(!split.isInspectorPresented)
+    #expect(root.validateToolbarItem(toggle))
+    expectNoDifference(toggle.label, "Show Inspector")
+    #expect(toolbar.items.contains { $0 === toggle }, "The opener remains after closing")
+    #expect(findCanvas(in: root.view) === canvas)
+    store.send(.workspaceHarnessModeChanged(false))
+    #expect(!root.validateToolbarItem(toggle))
+    #expect(!root.validateMenuItem(menu))
+    root.toggleMosaicInspector(toggle)
+    #expect(!split.isInspectorPresented, "Legacy rendering cannot open the harness Inspector")
+
+    #expect(root.validateToolbarItem(jump))
+    #expect(NSApp.sendAction(try #require(jump.action), to: jump.target, from: jump))
+    #expect(store.isJumpPalettePresented)
+    #expect(NSApp.sendAction(try #require(jump.action), to: jump.target, from: jump))
+    #expect(!store.isJumpPalettePresented)
+    expectNoDifference(canvas.cameraViewport, viewport)
+    // The normal swift-test runner need not be the active application. Keep
+    // the existing key-window guard; do not activate the user's desktop merely
+    // to exercise the positive path (covered at reducer level by SidebarTests).
+    expectNoDifference(root.validateToolbarItem(home), NSApp.keyWindow === window)
+    if NSApp.keyWindow !== window {
+      #expect(NSApp.sendAction(try #require(home.action), to: home.target, from: home))
+      expectNoDifference(store.roomID, roomID)
+    }
+  }
+
+  @Test
+  func popoverTracksDisclosureSizeWithoutPresentingAnotherTestWindow() {
+    _ = NSApplication.shared
+    let host = CanvasControlsPopover()
+    let initial = host.preferredContentSize
+    host.controls.toggleShortcutsForTesting()
+    #expect(host.preferredContentSize.height > initial.height)
+    expectNoDifference(host.preferredContentSize.width, initial.width)
+    host.controls.toggleShortcutsForTesting()
+    expectNoDifference(host.preferredContentSize, initial)
+    #expect(!host.isShown)
+  }
+
+  @Test
+  func nativeAutosaveRestoresInspectorWithoutSharingVisibilityAcrossWindows() async throws {
+    _ = NSApplication.shared
+    let autosaveName = "Mosaic.Tests.Inspector.Restoration"
+    let preferenceKey = "NSSplitView Subview Frames \(autosaveName)"
+    defer { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+    func makeSplit(_ name: String?) -> InspectorSplitViewController {
+      let content = NSViewController()
+      content.view = NSView(frame: .zero)
+      return InspectorSplitViewController(content: content, autosaveName: name)
+    }
+    let first = makeSplit(autosaveName)
+    let window = makeWindow(content: first)
+    defer { window.orderOut(nil) }
+    first.setInspectorPresented(true)
+    window.layoutIfNeeded()
+    first.splitView.adjustSubviews()
+    try await Task.sleep(for: .milliseconds(100))
+
+    let other = makeSplit(nil)
+    let otherWindow = makeWindow(content: other)
+    defer { otherWindow.orderOut(nil) }
+    #expect(!other.isInspectorPresented, "A different window starts with independent chrome")
+
+    let restored = makeSplit(autosaveName)
+    let restoredWindow = makeWindow(content: restored)
+    defer { restoredWindow.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(restored.isInspectorPresented, "Native split autosave restores the user's open column")
+  }
+
+  @Test
+  func subjectUpdatesClearOptionalFieldsAndWrapLongText() throws {
+    _ = NSApplication.shared
+    let content = NSViewController()
+    content.view = NSView(frame: .zero)
+    let split = InspectorSplitViewController(content: content)
+    let window = makeWindow(content: split)
+    defer { window.orderOut(nil) }
+    var first = state()
+    first.canvas.workspaceDomains[0].name = "Workspace with a deliberately long name that wraps across lines"
+    first.canvas.workspaceDomains[0].summary = "A read-only view of the selected workspace. No navigation or edits."
+    first.canvas.workspaceDomains[0].directoryPath = "/Users/example/Developer/Projects/VeryLongDirectoryName/AnotherLongComponent/Workspace"
+    split.inspector.apply(subject: first.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    split.setInspectorPresented(true)
+    window.layoutIfNeeded()
+    let name = try #require(label("name", in: split.inspector.view))
+    #expect(name.frame.height > name.font!.pointSize * 2)
+    #expect(name.frame.width < split.inspector.view.bounds.width)
+    #expect(name.convert(name.bounds, to: split.inspector.view).maxY > split.inspector.view.bounds.midY)
+    name.selectText(nil)
+    let editor = try #require(window.firstResponder as? NSTextView)
+    let selectedRange = editor.selectedRange()
+    split.inspector.apply(subject: first.inspectorSubject, statusText: "1 running", theme: .standard)
+    expectNoDifference(editor.selectedRange(), selectedRange)
+    try dump(split.inspector.view, name: "inspector-long-dark", appearance: .darkAqua)
+    try dump(split.inspector.view, name: "inspector-long-light", appearance: .aqua)
+
+    first.canvas.workspaceDomains[0].name = "Scratch"
+    first.canvas.workspaceDomains[0].summary = ""
+    first.canvas.workspaceDomains[0].directoryPath = nil
+    split.inspector.apply(subject: first.inspectorSubject, statusText: "", theme: .standard)
+    let directory = try #require(label("directory", in: split.inspector.view))
+    #expect(directory.stringValue.isEmpty && directory.isHidden && directory.toolTip == nil)
+    #expect(directory.superview?.isHidden == true, "Absent fields also hide their captions")
+    expectNoDifference(name.stringValue, "Scratch")
+    split.inspector.apply(subject: .unsupportedSelection, statusText: "", theme: .standard)
+    #expect(name.stringValue.isEmpty && name.isHidden)
+    #expect(split.isInspectorPresented)
+    try dump(split.inspector.view, name: "inspector-empty", appearance: .darkAqua)
+  }
+
+  private func makeWindow(content: NSViewController) -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1120, height: 700),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = content
+    window.setContentSize(NSSize(width: 1120, height: 700))
+    window.makeKeyAndOrderFront(nil)
+    window.layoutIfNeeded()
+    return window
+  }
+
+  private func waitUntil(_ condition: () -> Bool) async throws {
+    for _ in 0..<100 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(condition(), "Timed out waiting for native observation/layout")
+  }
+
+  private func findCanvas(in view: NSView) -> InfiniteCanvasNSView? {
+    if let canvas = view as? InfiniteCanvasNSView { return canvas }
+    return view.subviews.lazy.compactMap { findCanvas(in: $0) }.first
+  }
+
+  private func label(_ name: String, in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.accessibilityIdentifier() == "mosaic-inspector-\(name)" {
+      return field
+    }
+    return view.subviews.lazy.compactMap { label(name, in: $0) }.first
+  }
+
+  private func dump(_ view: NSView, name: String, appearance: NSAppearance.Name) throws {
+    guard let directory = ProcessInfo.processInfo.environment["MOSAIC_INSPECTOR_SNAPSHOTS"] else { return }
+    view.appearance = NSAppearance(named: appearance)
+    view.layoutSubtreeIfNeeded()
+    view.window?.displayIfNeeded()
+    let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+  }
+}
