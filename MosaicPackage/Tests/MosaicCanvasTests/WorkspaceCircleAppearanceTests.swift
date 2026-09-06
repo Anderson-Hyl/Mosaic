@@ -7,6 +7,64 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test func hoverIsTransientDoesNotSelectAndExposesContextToAccessibility() throws {
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    let view = WorkspaceCirclePreviewView(frame: host.bounds)
+    host.addSubview(view)
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      context: "Fix timeout · ⌘⇧2")
+    view.apply(items: [item], theme: .standard)
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    view.updateHover(at: CGPoint(x: 120, y: 80))
+    expectNoDifference(view.hoveredWorkspaceID, item.workspaceID)
+    expectNoDifference(view.items, [item])
+    let accessible = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+    #expect(accessible.accessibilityHelp()?.contains(item.context) == true)
+    view.updateHover(at: CGPoint(x: 81, y: 41))
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    view.updateHover(at: CGPoint(x: 120, y: 80))
+    item.circle.origin.x += 1
+    view.apply(items: [item], theme: .standard)
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    view.updateHover(at: CGPoint(x: 120, y: 80))
+    view.accessibilityAvailable = false
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    view.updateHover(at: CGPoint(x: 120, y: 80))
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    view.accessibilityAvailable = true
+    view.updateHover(at: CGPoint(x: 120, y: 80))
+    view.apply(items: [], theme: .standard)
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+  }
+
+  @Test func hoverDoesNotAppearThroughAnOverlappingControl() throws {
+    _ = NSApplication.shared
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    let window = NSWindow(contentRect: host.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    let view = WorkspaceCirclePreviewView(frame: host.bounds)
+    host.addSubview(view)
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      context: "Context")
+    view.apply(items: [item], theme: .standard)
+    let point = CGPoint(x: 120, y: 80)
+    let event = try #require(NSEvent.mouseEvent(with: .mouseMoved,
+      location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+    view.mouseMoved(with: event)
+    expectNoDifference(view.hoveredWorkspaceID, item.workspaceID)
+    let control = NSButton(frame: view.convert(item.circle, to: host))
+    host.addSubview(control)
+    view.mouseMoved(with: event)
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+  }
+
   @Test func cullingIncludesNameAndWaitingButDoesNotExpandHitGeometry() {
     let item = WorkspaceCirclePreviewView.Item(
       workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,

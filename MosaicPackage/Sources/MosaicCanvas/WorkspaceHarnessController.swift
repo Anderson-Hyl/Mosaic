@@ -4014,7 +4014,10 @@ public final class WorkspaceHarnessController {
       let item = WorkspaceCirclePreviewView.Item(workspaceID: workspace.id, circle: circle, name: workspace.name,
           count: workspaceMembers.count,
           waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count,
-          isSelected: presentation.expandedWorkspaceID == workspace.id)
+          isSelected: presentation.expandedWorkspaceID == workspace.id,
+          context: [workspace.summary.isEmpty ? workspace.directoryPath ?? "" : workspace.summary,
+            workspace.shortcutDigit.map { "⌘⇧\($0)" } ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: " · "))
       if WorkspaceCirclePreviewView.drawingBounds(for: item, theme: theme).intersects(viewport) {
         items.append(item)
       }

@@ -13,12 +13,55 @@ final class WorkspaceCirclePreviewView: NSView {
     var count: Int
     var waitingCount: Int = 0
     var isSelected = false
+    var context = ""
   }
   var items: [Item] = []
   var theme = MosaicTheme.standard
-  var accessibilityAvailable = true
+  var accessibilityAvailable = true {
+    didSet {
+      if !accessibilityAvailable { updateHover(at: nil) }
+    }
+  }
   var onAccessibilityActivate: ((UUID, Bool) -> Void)?
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
+  private(set) var hoveredWorkspaceID: UUID?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(NSTrackingArea(rect: .zero,
+      options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+      owner: self, userInfo: nil))
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    var hit = superview?.hitTest(convert(point, to: superview?.superview))
+    while let candidate = hit, candidate !== superview {
+      if candidate is CanvasNodeHostView || candidate is NSControl {
+        updateHover(at: nil)
+        return
+      }
+      hit = candidate.superview
+    }
+    updateHover(at: point)
+  }
+
+  override func mouseExited(with event: NSEvent) { updateHover(at: nil) }
+  override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+  func updateHover(at point: CGPoint?) {
+    let id = point.flatMap { point in
+      guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, bounds.contains(point) else { return UUID?.none }
+      return items.last {
+        $0.circle.width >= 56
+          && hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
+      }?.workspaceID
+    }
+    guard hoveredWorkspaceID != id else { return }
+    hoveredWorkspaceID = id
+    needsDisplay = true
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -97,6 +140,15 @@ final class WorkspaceCirclePreviewView: NSView {
       return value
     }
 
+    override func accessibilityHelp() -> String? {
+      guard Thread.isMainThread else { return nil }
+      return MainActor.assumeIsolated { [context] in
+        guard let item = context.item else { return nil }
+        return [item.context, "Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection."]
+          .filter { !$0.isEmpty }.joined(separator: ". ")
+      }
+    }
+
     override func accessibilityFrameInParentSpace() -> NSRect {
       guard Thread.isMainThread else { return .zero }
       return MainActor.assumeIsolated { [context] in context.item?.circle ?? .zero }
@@ -146,7 +198,17 @@ final class WorkspaceCirclePreviewView: NSView {
       result = result.union(CGRect(x: name.minX, y: name.maxY + theme.spacingXS,
         width: name.width, height: 20))
     }
+    if !item.context.isEmpty {
+      result = result.union(contextFrame(for: item, theme: theme))
+    }
     return result
+  }
+
+  static func contextFrame(for item: Item, theme: MosaicTheme) -> CGRect {
+    let name = contentLayout(in: item.circle, theme: theme).name
+    return CGRect(x: item.circle.midX - 120,
+      y: name.maxY + theme.spacingXS + (item.waitingCount > 0 ? 20 + theme.spacingXS : 0),
+      width: 240, height: theme.fontSizeBody + theme.spacingXS)
   }
 
   // NSImage.draw does not inherit the text foreground like an NSImageView does.
@@ -173,6 +235,12 @@ final class WorkspaceCirclePreviewView: NSView {
   }()
   func apply(items: [Item], theme: MosaicTheme) {
     guard self.items != items || self.theme != theme else { return }
+    // Camera motion/drag invalidates hover; ordinary status/name changes do not.
+    if let id = hoveredWorkspaceID,
+      self.items.first(where: { $0.workspaceID == id })?.circle
+        != items.first(where: { $0.workspaceID == id })?.circle {
+      hoveredWorkspaceID = nil
+    }
     self.items = items
     self.theme = theme
     needsDisplay = true
@@ -221,6 +289,11 @@ final class WorkspaceCirclePreviewView: NSView {
           y: layout.name.maxY + theme.spacingXS, width: 200, height: 20), withAttributes: [
             .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
           ])
+      }
+      if hoveredWorkspaceID == item.workspaceID, accessibilityAvailable, !item.context.isEmpty {
+        (item.context as NSString).draw(in: Self.contextFrame(for: item, theme: theme),
+          withAttributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.grayText,
+            .paragraphStyle: centered])
       }
     }
   }

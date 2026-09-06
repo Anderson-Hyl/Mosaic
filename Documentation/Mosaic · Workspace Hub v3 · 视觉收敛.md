@@ -61,3 +61,21 @@ Shortcut 使用原生 Inspector 的 leading 属性行，展示 Workspace 的 `�
 
 19 tests / 1 suite 完整通过，Debug build succeeded，diff check 通过。
 日志 `/tmp/mosaic-inspector-shortcut-tests.log`、`/tmp/mosaic-inspector-shortcut-build.log`。
+
+## V3b · 最小 hover 摘要
+
+圆上 hover 显示一行摘要（没有摘要时用目录），可带既有 Workspace 快捷键。离开即隐藏，
+selected 不强制常驻该行；全部原始字段仍在 Inspector，VoiceOver help 同步这行内容。
+这是只读渐进披露切片，尚未实现 hover 工具条、分支查询或“键盘 focus 自动展开同一行”。
+键盘用户保留原生 Inspector 入口，不增加必须依靠 hover 才能执行的操作。
+
+- 一个共享 tracking area，不为每个 Hub 创建 NSView，不改变 hitTest=nil。
+- 命中按圆而不是外接矩形；小于 56pt 不展开上下文。控件/tile 在上方时不透过它们 hover。
+- 移动圆、删除、Overview/呈现模式退出摘要；普通状态刷新保留。相机移动后等待新的指针事件，
+  不每一帧做鼠标/窗口查询。
+- 绘制范围包含摘要，单行截断，不推动世界坐标或新增持久状态；无数据库、Git 或外部查询。
+- 真实窗口中的 hover 时机、密集 Hub 标签遮挡仍需手动验收。没有自动重启。
+
+验证：31 tests / 3 suites 完整通过（外观、circle 交互、Inspector），Debug build succeeded，
+diff check 通过。日志 `/tmp/mosaic-hub-hover-tests.log`、`/tmp/mosaic-hub-hover-build.log`。
+测试技能用于结构化状态断言与深浅色离屏像素检查；未采集用户屏幕。
