@@ -261,8 +261,8 @@ final class WorkspaceCirclePreviewView: NSView {
   }
 
   static func drawingBounds(for item: Item, theme: MosaicTheme, viewport: CGRect? = nil) -> CGRect {
-    var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread,
-      dy: -MosaicSelectionChrome.haloSpread)
+    var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread - 1,
+      dy: -MosaicSelectionChrome.haloSpread - 1)
     guard item.circle.width >= 36 else { return result }
     if let waiting = waitingArcFrame(for: item, theme: theme) {
       result = result.union(waiting.insetBy(dx: -2, dy: -2))
@@ -286,9 +286,17 @@ final class WorkspaceCirclePreviewView: NSView {
   }
 
   static func foldedBackplate(for item: Item, theme: MosaicTheme) -> CGRect? {
-    guard item.isFolded, item.circle.width >= 36 else { return nil }
-    return item.circle.insetBy(dx: theme.spacingXS, dy: theme.spacingXS)
-      .offsetBy(dx: 0, dy: -theme.spacingS)
+    foldedBackplates(for: item, theme: theme).reduce(nil as CGRect?) { result, rect in
+      result.map { $0.union(rect) } ?? rect
+    }
+  }
+
+  static func foldedBackplates(for item: Item, theme: MosaicTheme) -> [CGRect] {
+    guard item.isFolded, item.circle.width >= 36 else { return [] }
+    return [2.0, 1.0].map { level in
+      item.circle.insetBy(dx: theme.spacingXS * level, dy: theme.spacingXS * level)
+        .offsetBy(dx: 0, dy: -theme.spacingS * level)
+    }
   }
 
   static func waitingArcFrame(for item: Item, theme: MosaicTheme) -> CGRect? {
@@ -384,8 +392,8 @@ final class WorkspaceCirclePreviewView: NSView {
     let identity = identitySymbol()
     for item in items where Self.drawingBounds(for: item, theme: theme, viewport: bounds).intersects(dirtyRect) {
       let path = NSBezierPath(ovalIn: item.circle)
-      if let rect = Self.foldedBackplate(for: item, theme: theme) {
-        let backplate = NSBezierPath(ovalIn: rect)
+      for rect in Self.foldedBackplates(for: item, theme: theme) {
+        let backplate = NSBezierPath(roundedRect: rect, xRadius: theme.cornerRadiusSmall, yRadius: theme.cornerRadiusSmall)
         theme.colors.background.setFill()
         backplate.fill()
         theme.colors.grayText.setStroke()
@@ -397,6 +405,9 @@ final class WorkspaceCirclePreviewView: NSView {
           dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread))
         theme.colors.accentMuted.setFill()
         halo.fill()
+        theme.colors.accent.setStroke()
+        halo.lineWidth = 2
+        halo.stroke()
       }
       // Opaque two-stop surface, no backdrop sampling, blur or per-hub layers.
       surfaceGradient?.draw(in: path, angle: 90)

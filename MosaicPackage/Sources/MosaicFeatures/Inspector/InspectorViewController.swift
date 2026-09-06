@@ -89,6 +89,9 @@ final class InspectorViewController: NSViewController {
     view.addSubview(header)
     morePicker.setAccessibilityIdentifier("mosaic-inspector-more")
     morePicker.setAccessibilityLabel("More workspace actions")
+    morePicker.imagePosition = .imageOnly
+    morePicker.toolTip = "More workspace actions"
+    (morePicker.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
 
     let scroll = NSScrollView()
     scroll.drawsBackground = false
@@ -167,7 +170,7 @@ final class InspectorViewController: NSViewController {
     accentPicker.borderType = .noBorder
     accentPicker.hasHorizontalScroller = true
     accentPicker.autohidesScrollers = true
-    accentPicker.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    accentPicker.heightAnchor.constraint(equalToConstant: 32).isActive = true
     accentPicker.setAccessibilityIdentifier("mosaic-inspector-accent-picker")
     accentPicker.setAccessibilityLabel("Change workspace identity color")
     accentPicker.toolTip = "Workspace identity color. Selection and attention use their own colors."
@@ -327,6 +330,7 @@ final class InspectorViewController: NSViewController {
     moreMenuRooms = workspace.roomDestinations
     let menu = NSMenu()
     menu.addItem(withTitle: "More", action: nil, keyEquivalent: "")
+    menu.items.first?.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
     let move = NSMenuItem(title: "Move to Open Space", action: #selector(moveWorkspaceToOpenSpace(_:)), keyEquivalent: "")
     move.target = self
     move.representedObject = workspace.value.id
@@ -485,9 +489,9 @@ final class InspectorViewController: NSViewController {
       }
       accentButtons.append(button)
     }
-    let strip = NSView(frame: NSRect(x: 0, y: 0, width: accentButtons.count * 40, height: 36))
+    let strip = NSView(frame: NSRect(x: 0, y: 0, width: accentButtons.count * 40, height: 32))
     for (index, button) in accentButtons.enumerated() {
-      button.frame = NSRect(x: index * 40, y: 2, width: 32, height: 32)
+      button.frame = NSRect(x: index * 40, y: 0, width: 32, height: 32)
       strip.addSubview(button)
     }
     accentPicker.documentView = strip

@@ -417,6 +417,10 @@ struct InspectorTests {
     expectNoDifference(inspector.accentButtons.first { $0.state == .on }?.identifier?.rawValue, WorkspaceAccent.blue.rawValue)
     #expect(inspector.accentButtons.allSatisfy { $0.image != nil })
     #expect(picker.hasHorizontalScroller)
+    expectNoDifference(picker.constraints.first { $0.firstAttribute == .height }?.constant, 32)
+    expectNoDifference(inspector.morePicker.imagePosition, .imageOnly)
+    #expect(inspector.morePicker.itemArray.first?.image != nil)
+    expectNoDifference((inspector.morePicker.cell as? NSPopUpButtonCell)?.arrowPosition, .noArrow)
     expectNoDifference(picker.accessibilityValue() as? String, "Blue")
     var requested: [WorkspaceAccent] = []
     inspector.onAccentChanged = { id, accent in

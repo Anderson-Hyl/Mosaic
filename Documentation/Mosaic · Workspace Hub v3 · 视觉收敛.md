@@ -436,3 +436,18 @@ characters(byApplyingModifiers: []) 恢复当前键盘布局下未修饰的数�
 色样选择及旧目标保护；Debug build succeeded。日志
 `/tmp/mosaic-inspector-refinements-tests.log`、`/tmp/mosaic-inspector-refinements-build.log`。
 按 pfw-testing / CustomDump / Dependencies 规范补充回归；未自动重启，视觉待手动复核。
+
+### V3r4 选中 / Fold 辨识与 Inspector 收敛
+
+选中环在既有 muted halo 上增加独立 2pt app accent 外描边，身份色继续属于内轮廓。
+手动 Fold 改为两层小圆角卡片背板，替代原单层圆形背板；缩放聚合仍不产生 Fold 装饰。
+复用现有主题色 / cornerRadiusSmall，不新增图层、计时器或路线计算。扩大绘制裁剪范围，
+hover context 的上方避让使用两层并集，点击范围仍为原圆形。
+
+Inspector More 以 ellipsis 图标显示，保留 tooltip / AX 名称与原菜单；色样滚动区域与
+document 高度统一为 32pt，去除空白高度与按钮额外偏移。
+
+60 tests / 2 suites 通过，Debug build succeeded；深浅色检查分别验证外环、折叠背板、
+不变的圆心内容、waiting 和非 Fold 聚合。日志 `/tmp/mosaic-hub-fold-inspector-tests.log`、
+`/tmp/mosaic-hub-fold-inspector-build.log`。未重启。
+本切片仅落实静态形态，收拢动画和 Hub 拖线创建尚未实现，避免与缩放性能及既有拖动混在一起。
