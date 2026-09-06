@@ -362,3 +362,16 @@ Hub / tile 世界几何、相机或命中。此时 AX 不提供无法显示的 S
 CGRect.center，改用 midX / midY 后通过。日志 `/tmp/mosaic-hub-context-layout-tests.log`、
 `/tmp/mosaic-hub-context-layout-build.log`。未重启，密集 Hub 互相遮挡与自动键盘焦点披露
 仍未宣称解决；这两个切片没有新增 hover 工具条或等待动效。
+
+## V3q1 · Waiting 静态弧线
+
+明确 waitingCount > 0 的可读 Hub（直径至少 36pt）增加外侧 60° 琥珀弧线，使用 waiting
+token 与固定 2pt screen-space 线宽；和 selection halo 留出间距，保留 waiting 数量文字。
+图标 / 成员数仍使用同一中性 ink，不把整个 Hub 染黄。折叠状态不改变弧线语义，极小圆
+继续既有 LOD；远景聚合的 56pt Hub 可显示。命中与世界几何不扩大。
+
+裁剪与摘要上方避让使用纯 CGRect 外包范围，只有实际绘制 waiting Hub 时构造弧线；不加
+循环动画、timer、独立 layer 或第二个状态源。Reduce Motion 下同样是静态提示。
+24 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。含深浅色离屏像素、
+selection / identity 不变、LOD 与绘制范围回归。日志 `/tmp/mosaic-hub-waiting-arc-tests.log`、
+`/tmp/mosaic-hub-waiting-arc-build.log`。未重启，实际辨识度待手动验收；arrival 动效未实现。

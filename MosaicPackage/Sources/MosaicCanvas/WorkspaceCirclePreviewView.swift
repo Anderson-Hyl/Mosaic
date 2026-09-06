@@ -263,6 +263,9 @@ final class WorkspaceCirclePreviewView: NSView {
     var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread,
       dy: -MosaicSelectionChrome.haloSpread)
     guard item.circle.width >= 36 else { return result }
+    if let waiting = waitingArcFrame(for: item, theme: theme) {
+      result = result.union(waiting.insetBy(dx: -2, dy: -2))
+    }
     if let backplate = foldedBackplate(for: item, theme: theme) {
       result = result.union(backplate.insetBy(dx: -1, dy: -1))
     }
@@ -287,6 +290,22 @@ final class WorkspaceCirclePreviewView: NSView {
       .offsetBy(dx: 0, dy: -theme.spacingS)
   }
 
+  static func waitingArcFrame(for item: Item, theme: MosaicTheme) -> CGRect? {
+    guard item.waitingCount > 0, item.circle.width >= 36 else { return nil }
+    let spread = MosaicSelectionChrome.haloSpread + theme.spacingXS
+    return item.circle.insetBy(dx: -spread, dy: -spread)
+  }
+
+  static func waitingArc(for item: Item, theme: MosaicTheme) -> NSBezierPath? {
+    guard let frame = waitingArcFrame(for: item, theme: theme) else { return nil }
+    let arc = NSBezierPath()
+    arc.lineWidth = 2
+    arc.lineCapStyle = .round
+    arc.appendArc(withCenter: CGPoint(x: frame.midX, y: frame.midY), radius: frame.width / 2,
+      startAngle: 285, endAngle: 345, clockwise: false)
+    return arc
+  }
+
   static func contextFrame(for item: Item, theme: MosaicTheme) -> CGRect {
     let name = contentLayout(in: item.circle, theme: theme).name
     return CGRect(x: item.circle.midX - 120,
@@ -304,7 +323,10 @@ final class WorkspaceCirclePreviewView: NSView {
     let x = max(available.minX, min(item.circle.midX - width / 2, available.maxX - width))
     let below = CGRect(x: x, y: preferred.minY, width: width, height: preferred.height)
     if available.contains(below) { return below }
-    let top = min(item.circle.minY, foldedBackplate(for: item, theme: theme)?.minY ?? item.circle.minY)
+    var top = min(item.circle.minY, foldedBackplate(for: item, theme: theme)?.minY ?? item.circle.minY)
+    if let waiting = waitingArcFrame(for: item, theme: theme) {
+      top = min(top, waiting.minY - 2)
+    }
     let above = CGRect(x: x, y: top - margin - preferred.height, width: width, height: preferred.height)
     return available.contains(above) ? above : nil
   }
@@ -380,6 +402,10 @@ final class WorkspaceCirclePreviewView: NSView {
       (item.isSelected ? theme.colors.accent : theme.colors.grayText).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
+      if let waiting = Self.waitingArc(for: item, theme: theme) {
+        theme.colors.waiting.setStroke()
+        waiting.stroke()
+      }
       guard item.circle.width >= 36 else { continue }
       let layout = Self.contentLayout(in: item.circle, theme: theme)
       if let rect = layout.symbol, let identity {
