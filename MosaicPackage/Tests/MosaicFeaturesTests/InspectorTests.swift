@@ -20,6 +20,38 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorGitReadsOnlyOnRequestAndClearsWhenDirectoryChanges() async throws {
+    _ = NSApplication.shared
+    let model = InspectorGitMetadata { path in
+      expectNoDifference(path, "/tmp/project")
+      return "main · 2 changed"
+    }
+    let inspector = InspectorViewController(gitMetadata: model)
+    inspector.loadViewIfNeeded()
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let git = try #require(label("git", in: inspector.view))
+    expectNoDifference(git.stringValue, "Not loaded")
+    #expect(inspector.gitTask == nil)
+    let action = try #require(inspector.gitRefreshButton.action)
+    _ = NSApp.sendAction(action, to: inspector, from: inspector.gitRefreshButton)
+    let task = try #require(inspector.gitTask)
+    #expect(!inspector.gitRefreshButton.isEnabled)
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(!inspector.gitRefreshButton.isEnabled)
+    expectNoDifference(git.stringValue, "Loading…")
+    await task.value
+    expectNoDifference(git.stringValue, "main · 2 changed")
+    expectNoDifference(inspector.gitRefreshButton.title, "Refresh Git Context")
+    current.canvas.workspaceDomains[0].directoryPath = "/tmp/other"
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    expectNoDifference(git.stringValue, "Not loaded")
+    #expect(inspector.gitTask == nil)
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(git.superview?.isHidden == true)
+    #expect(!inspector.gitRefreshButton.isEnabled)
+  }
+
   @Test func inspectorIdentityColorUsesExistingChoicesAndRejectsStaleTargets() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()

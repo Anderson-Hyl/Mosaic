@@ -37,11 +37,24 @@ final class InspectorViewController: NSViewController {
   private let directoryLabel = NSTextField(wrappingLabelWithString: "")
   private let shortcutLabel = NSTextField(wrappingLabelWithString: "")
   private let accentLabel = NSTextField(wrappingLabelWithString: "")
+  private let gitLabel = NSTextField(wrappingLabelWithString: "")
+  let gitRefreshButton = NSButton(title: "Load Git Context", target: nil, action: nil)
+  let gitMetadata: InspectorGitMetadata
+  private(set) var gitTask: Task<Void, Never>?
   private let membersLabel = NSTextField(wrappingLabelWithString: "")
   private let attentionLabel = NSTextField(wrappingLabelWithString: "")
   private let details = InspectorDocumentStack()
   private let actions = NSStackView()
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
+
+  init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
+    self.gitMetadata = gitMetadata
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  deinit { gitTask?.cancel() }
 
   override func loadView() {
     view = NSView(frame: NSRect(x: 0, y: 0, width: 270, height: 600))
@@ -68,6 +81,7 @@ final class InspectorViewController: NSViewController {
       (messageLabel, "message", ""), (nameLabel, "name", ""), (summaryLabel, "summary", ""),
       (directoryLabel, "directory", "Directory"), (shortcutLabel, "shortcut", "Shortcut"),
       (accentLabel, "accent", "Identity Color"),
+      (gitLabel, "git", "Git Context"),
       (membersLabel, "members", "Members"),
       (attentionLabel, "attention", "Activity"),
     ] {
@@ -102,6 +116,7 @@ final class InspectorViewController: NSViewController {
           row.addArrangedSubview(shortcutPicker)
         }
         if label === accentLabel { row.addArrangedSubview(accentPicker) }
+        if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
@@ -115,6 +130,11 @@ final class InspectorViewController: NSViewController {
     accentPicker.setAccessibilityIdentifier("mosaic-inspector-accent-picker")
     accentPicker.setAccessibilityLabel("Change workspace identity color")
     accentPicker.toolTip = "Workspace identity color. Selection and attention use their own colors."
+    gitRefreshButton.bezelStyle = .rounded
+    gitRefreshButton.target = self
+    gitRefreshButton.action = #selector(refreshGit(_:))
+    gitRefreshButton.setAccessibilityIdentifier("mosaic-inspector-git-refresh")
+    gitRefreshButton.toolTip = "Read a local Git snapshot in the background. Refresh after repository changes."
     memberList.onNavigate = { [weak self] id in
       guard let self, case let .workspace(workspace) = self.subject,
         workspace.members.contains(where: { $0.id == id }) else { return }
@@ -274,6 +294,52 @@ final class InspectorViewController: NSViewController {
     accentPicker.isEnabled = true
   }
 
+  @objc private func refreshGit(_ sender: Any?) {
+    guard gitMetadata.context != nil, gitTask == nil, gitRefreshButton.isEnabled else { return }
+    gitRefreshButton.isEnabled = false
+    gitLabel.stringValue = "Loading…"
+    gitTask?.cancel()
+    gitTask = Task { [weak self, gitMetadata] in
+      await gitMetadata.refreshButtonTapped()
+      guard !Task.isCancelled else { return }
+      self?.gitTask = nil
+      self?.renderGitMetadata()
+    }
+  }
+
+  private func updateGitContext() {
+    let changed: Bool
+    if case let .workspace(workspace) = subject {
+      changed = gitMetadata.inspectedWorkspaceChanged(id: workspace.value.id, path: workspace.value.directoryPath)
+    } else {
+      changed = gitMetadata.inspectedWorkspaceChanged(id: nil, path: nil)
+    }
+    if changed {
+      gitTask?.cancel()
+      gitTask = nil
+    }
+    renderGitMetadata()
+  }
+
+  private func renderGitMetadata() {
+    let hasContext = gitMetadata.context != nil
+    let text: String
+    switch gitMetadata.status {
+    case .empty: text = hasContext ? "Not loaded" : ""
+    case .loading: text = "Loading…"
+    case .unavailable: text = "Unavailable"
+    case let .ready(caption): text = caption
+    }
+    let displayedText = gitTask == nil ? text : "Loading…"
+    if gitLabel.stringValue != displayedText { gitLabel.stringValue = displayedText }
+    gitLabel.toolTip = displayedText
+    gitLabel.font = theme.fontRegular
+    gitLabel.textColor = theme.colors.grayText
+    gitRefreshButton.title = gitMetadata.status == .empty ? "Load Git Context" : "Refresh Git Context"
+    gitRefreshButton.isEnabled = hasContext && gitTask == nil && gitMetadata.status != .loading
+    propertyRows.first(where: { $0.value === gitLabel })?.row.isHidden = !hasContext
+  }
+
   @objc private func changeWorkspaceFold(_ sender: Any?) {
     guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
     onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
@@ -350,6 +416,7 @@ final class InspectorViewController: NSViewController {
     memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses)
     updateShortcutMenu()
     updateAccentMenu()
+    updateGitContext()
   }
 }
 

@@ -112,3 +112,17 @@ subject ID，拒绝 stale/无变化请求；状态刷新不重建菜单。最终
 succeeded、diff check 通过。首轮新增测试误把系统自动标识的菜单标题项算成颜色，已按原生
 pull-down 的标题/选项结构修正并重跑。日志 `/tmp/mosaic-inspector-accent-tests.log`、
 `/tmp/mosaic-inspector-accent-build.log`。未重启应用。
+
+## V3f · 按需 Git 上下文
+
+独立 InspectorGitMetadata observable model 保存当前请求身份与状态。Inspector 的 Load Git
+Context / Refresh Git Context 显式触发读取；选中、hover、attention、相机更新均不自动读 Git。
+使用既有 GitInspect.hubCaption，在共享 worker actor 上串行读取，未新增 shell 拼接或网络请求。
+读取结果标为本次快照，可显式刷新；nil/空结果显示 Unavailable，不区分非仓库、权限或读取失败。
+
+更换 Workspace/目录、清空 subject 会取消任务并更换 revision，过期响应不能覆盖新内容。
+按钮从排队开始即禁用，防止 task 尚未运行时的状态刷新造成重复点击。图层和数据持久化不变。
+
+30 tests / 2 suites 完整通过，Debug build succeeded、diff check 通过。含控制响应先后次序的
+异步测试、取消前不读取、路径归一化、UI 按需读取与切换清空。测试未运行真实 Git 或打开窗口。
+日志 `/tmp/mosaic-inspector-git-tests.log`、`/tmp/mosaic-inspector-git-build.log`。
