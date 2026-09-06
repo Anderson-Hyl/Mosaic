@@ -303,3 +303,14 @@ tile，并使用主题字体。保留 Files / Git 成员时固定原继承目录
 以及空间耗尽后原 Room / Workspace / tiles 保持不变的测试。新测试首次把 async 查询放进
 同步断言 autoclosure，拆开查询后通过。日志 `/tmp/mosaic-workspace-room-move-tests.log`、
 `/tmp/mosaic-workspace-room-move-build.log`。本切片不新增 Inspector 入口。
+
+## V3o5 · Inspector 跨 Room 菜单
+
+More 增加 Move to Room 子菜单，来自实时 outline，排除当前 Room。改名/删除 Room 时更新
+菜单，attention 刷新不重建菜单。旧菜单若 subject 或目标失效则拒绝，root 再次检查 modal、
+锁定、总览、maximize 与唯一 Workspace。没有目标时显示不可操作的 No other rooms。
+沿用原跨 Room 动作：留在当前 Room，移动成功清空原有 undo/redo，不添加跨 Room undo 承诺。
+
+68 tests / 4 suites 完整通过，Debug build succeeded、diff check 通过。含目标刷新、过期目标、
+attention 下菜单身份稳定及 root 无效上下文回归。日志 `/tmp/mosaic-inspector-room-move-tests.log`、
+`/tmp/mosaic-inspector-room-move-build.log`。未重启 Mosaic。

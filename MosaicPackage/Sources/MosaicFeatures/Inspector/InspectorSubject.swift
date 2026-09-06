@@ -15,6 +15,7 @@ enum InspectorSubject: Equatable {
     var members: [Member] = []
     var shortcutOwners: [Int: String] = [:]
     var destinations: [Destination] = []
+    var roomDestinations: [Destination] = []
   }
 
   struct Destination: Equatable {
@@ -59,6 +60,9 @@ extension AppFeature.State {
       },
       destinations: canvas.workspaceDomains.filter { $0.id != workspace.id }.map {
         .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Workspace" : $0.name)
+      },
+      roomDestinations: outline.filter { $0.id != roomID }.map {
+        .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Room" : $0.name)
       }
     ))
   }

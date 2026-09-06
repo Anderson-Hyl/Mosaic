@@ -20,6 +20,55 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorRoomMenuRefreshesDestinationsAndRejectsRemovedRoom() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    let destinationID = UUID(-20)
+    current.outline = [
+      RoomOutline(id: roomID, name: "Current", workspaces: []),
+      RoomOutline(id: destinationID, name: "Destination", workspaces: [])
+    ]
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let submenu = try #require(inspector.morePicker.itemArray.first { $0.title == "Move to Room" }?.submenu)
+    expectNoDifference(submenu.items.map(\.title), ["Destination"])
+    let item = try #require(submenu.items.first)
+    var requests: [UUID] = []
+    inspector.onMoveToRoom = { id, destination in
+      expectNoDifference(id, workspaceID)
+      requests.append(destination)
+    }
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [destinationID])
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(inspector.morePicker.itemArray.first { $0.title == "Move to Room" }?.submenu === submenu)
+    current.outline[1].name = "Renamed"
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    expectNoDifference(inspector.morePicker.itemArray.first { $0.title == "Move to Room" }?.submenu?.items.map(\.title), ["Renamed"])
+    current.outline.removeLast()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [destinationID])
+    expectNoDifference(inspector.morePicker.itemArray.first { $0.title == "Move to Room" }?.submenu?.items.map(\.title), ["No other rooms"])
+  }
+
+  @Test func inspectorRoomMoveRejectsInvalidContextWithoutMutation() {
+    let destinationID = UUID(-20)
+    var initial = state()
+    initial.outline = [RoomOutline(id: destinationID, name: "Other", workspaces: [])]
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.moveInspectedWorkspaceToRoom(roomID, destinationRoomID: destinationID)
+    root.moveInspectedWorkspaceToRoom(workspaceID, destinationRoomID: roomID)
+    root.moveInspectedWorkspaceToRoom(workspaceID, destinationRoomID: UUID(-21))
+    expectNoDifference(store.state, initial)
+    store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    let confirming = store.state
+    root.moveInspectedWorkspaceToRoom(workspaceID, destinationRoomID: destinationID)
+    expectNoDifference(store.state, confirming)
+  }
+
   @Test func inspectorDeleteOnlyRequestsConfirmationAndCancelPreservesEverything() {
     let initial = state()
     let store = Store(initialState: initial) { AppFeature() }

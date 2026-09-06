@@ -10,8 +10,14 @@ final class InspectorViewController: NSViewController {
   var onFitWorkspace: ((UUID) -> Void)?
   var onMoveToOpenSpace: ((UUID) -> Void)?
   var onDeleteWorkspace: ((UUID) -> Void)?
+  var onMoveToRoom: ((UUID, UUID) -> Void)?
   let morePicker = NSPopUpButton(frame: .zero, pullsDown: true)
   private var moreMenuWorkspaceID: UUID?
+  private var moreMenuRooms: [InspectorSubject.Destination] = []
+  private struct RoomMoveTarget {
+    var workspaceID: UUID
+    var roomID: UUID
+  }
   var onEditIdentity: ((UUID) -> Void)?
   var onShortcutChanged: ((UUID, Int?) -> Void)?
   var onAccentChanged: ((UUID, WorkspaceAccent) -> Void)?
@@ -287,22 +293,46 @@ final class InspectorViewController: NSViewController {
     onDeleteWorkspace?(id)
   }
 
+  @objc private func moveWorkspaceToRoom(_ item: NSMenuItem) {
+    guard let target = item.representedObject as? RoomMoveTarget,
+      case let .workspace(workspace) = subject,
+      workspace.value.id == target.workspaceID,
+      workspace.roomDestinations.contains(where: { $0.id == target.roomID }) else { return }
+    onMoveToRoom?(target.workspaceID, target.roomID)
+  }
+
   private func updateMoreMenu() {
     guard case let .workspace(workspace) = subject else {
       moreMenuWorkspaceID = nil
+      moreMenuRooms = []
       morePicker.removeAllItems()
       morePicker.isHidden = true
       return
     }
     morePicker.isHidden = false
-    guard moreMenuWorkspaceID != workspace.value.id else { return }
+    guard moreMenuWorkspaceID != workspace.value.id
+      || moreMenuRooms != workspace.roomDestinations else { return }
     moreMenuWorkspaceID = workspace.value.id
+    moreMenuRooms = workspace.roomDestinations
     let menu = NSMenu()
     menu.addItem(withTitle: "More", action: nil, keyEquivalent: "")
     let move = NSMenuItem(title: "Move to Open Space", action: #selector(moveWorkspaceToOpenSpace(_:)), keyEquivalent: "")
     move.target = self
     move.representedObject = workspace.value.id
     menu.addItem(move)
+    let rooms = NSMenuItem(title: "Move to Room", action: nil, keyEquivalent: "")
+    let destinations = NSMenu()
+    for destination in workspace.roomDestinations {
+      let item = NSMenuItem(title: destination.name, action: #selector(moveWorkspaceToRoom(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = RoomMoveTarget(workspaceID: workspace.value.id, roomID: destination.id)
+      destinations.addItem(item)
+    }
+    if destinations.items.isEmpty {
+      destinations.addItem(withTitle: "No other rooms", action: nil, keyEquivalent: "")
+    }
+    rooms.submenu = destinations
+    menu.addItem(rooms)
     menu.addItem(.separator())
     let delete = NSMenuItem(title: "Delete Workspace…", action: #selector(deleteWorkspace(_:)), keyEquivalent: "")
     delete.target = self

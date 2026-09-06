@@ -451,6 +451,15 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
   }
 
+  func moveInspectedWorkspaceToRoom(_ workspaceID: UUID, destinationRoomID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject, subject.value.id == workspaceID,
+      subject.roomDestinations.contains(where: { $0.id == destinationRoomID }),
+      store.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
+    store.send(.moveWorkspaceToRoom(workspaceID: workspaceID, destinationRoomID: destinationRoomID))
+  }
+
   func editInspectedWorkspaceIdentity(_ workspaceID: UUID) {
     guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1206,6 +1215,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onDeleteWorkspace = { [weak self] workspaceID in
       self?.requestInspectedWorkspaceDeletion(workspaceID)
+    }
+    inspectorSplit.inspector.onMoveToRoom = { [weak self] workspaceID, roomID in
+      self?.moveInspectedWorkspaceToRoom(workspaceID, destinationRoomID: roomID)
     }
     inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
       self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)
