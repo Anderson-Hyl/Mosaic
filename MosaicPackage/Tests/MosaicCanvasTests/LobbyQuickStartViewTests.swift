@@ -55,6 +55,8 @@ struct LobbyQuickStartViewTests {
     #expect(view.actionIDsForTesting() == LobbyQuickStart.actions.map(\.id))
     #expect(view.roomIDsForTesting() == [mosaic])
     #expect(view.showsRecentForTesting)
+    #expect(view.showsShortcutsForTesting)
+    #expect(view.headlinePointSizeForTesting == MosaicTheme.standard.fontSizeLock)
     view.activateActionForTesting(CanvasNodeKind.terminal.rawValue)
     #expect(action == CanvasNodeKind.terminal.rawValue)
     view.activateRoomForTesting(mosaic)
@@ -66,6 +68,29 @@ struct LobbyQuickStartViewTests {
     let view = LobbyQuickStartView(frame: .zero)
     view.apply(rooms: [], theme: .standard)
     #expect(!view.showsRecentForTesting)
+    #expect(view.showsShortcutsForTesting)
+  }
+
+  @Test
+  func emptyLobbyPaintsAtmosphereBehindTheOverlay() {
+    let workspace = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    workspace.isLobby = true
+    workspace.layoutSubtreeIfNeeded()
+    let overlay = workspace.quickStartViewForTesting()
+    let atmosphere = workspace.subviews.compactMap { $0 as? LobbyAtmosphereView }.first
+    #expect(atmosphere != nil)
+    #expect(atmosphere?.superview === workspace)
+    #expect(atmosphere?.frame == workspace.bounds)
+    #expect(atmosphere?.hitTest(NSPoint(x: 12, y: 12)) == nil)
+    let overlayIndex = workspace.subviews.firstIndex(of: overlay)
+    let atmosphereIndex = atmosphere.flatMap { workspace.subviews.firstIndex(of: $0) }
+    let canvasIndex = workspace.subviews.firstIndex(of: workspace.canvasView)
+    if let canvasIndex, let atmosphereIndex, let overlayIndex {
+      #expect(canvasIndex < atmosphereIndex)
+      #expect(atmosphereIndex < overlayIndex)
+    } else {
+      Issue.record("canvas, atmosphere, and overlay should share a superview")
+    }
   }
 
   @Test
@@ -79,5 +104,7 @@ struct LobbyQuickStartViewTests {
     #expect(overlay.frame.height < workspace.bounds.height)
     let miss = NSPoint(x: 20, y: workspace.bounds.midY)
     #expect(!overlay.frame.contains(miss))
+    let local = overlay.convert(miss, from: workspace)
+    #expect(overlay.hitTest(local) == nil)
   }
 }

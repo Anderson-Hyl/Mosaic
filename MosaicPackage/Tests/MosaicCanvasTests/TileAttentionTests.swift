@@ -33,6 +33,21 @@ struct TileAttentionStoreTests {
     #expect(store.record(for: id)?.updatedAt == first?.updatedAt)
   }
 
+  @Test func becomingWaitingAlertsOnceUntilItClears() {
+    let store = TileAttentionStore()
+    let id = CanvasNodeID()
+    var alerts = 0
+    store.onBecameWaiting = { alerts += 1 }
+    store.bell(for: id)
+    store.bell(for: id)
+    #expect(alerts == 1)
+    store.report(.waiting, for: id, note: "still here")
+    #expect(alerts == 1)
+    store.userInput(for: id)
+    store.report(.waiting, for: id)
+    #expect(alerts == 2)
+  }
+
   @Test func userInputClearsWaitingOnly() {
     let store = TileAttentionStore()
     let waiting = CanvasNodeID()
@@ -446,6 +461,69 @@ struct TileAttentionCopyTests {
       updatedAt: Date()
     )
     #expect(TileAttentionCopy.tag(for: record, now: Date()) == "exit 65")
+  }
+
+  @Test func ageTicksOnTheDisplayedBoundary() {
+    let start = Date(timeIntervalSince1970: 1_000)
+    #expect(
+      abs(TileAttentionCopy.nextUpdateDelay(since: start, now: start) - 1) < 0.001
+    )
+    #expect(
+      abs(
+        TileAttentionCopy.nextUpdateDelay(since: start, now: start.addingTimeInterval(26.2)) - 0.8
+      ) < 0.001
+    )
+    #expect(
+      abs(TileAttentionCopy.nextUpdateDelay(since: start, now: start.addingTimeInterval(60)) - 60)
+        < 0.001
+    )
+    #expect(
+      abs(TileAttentionCopy.nextUpdateDelay(since: start, now: start.addingTimeInterval(90)) - 30)
+        < 0.001
+    )
+    #expect(
+      abs(
+        TileAttentionCopy.nextUpdateDelay(since: start, now: start.addingTimeInterval(3_600))
+          - 3_600
+      ) < 0.001
+    )
+  }
+}
+
+@MainActor
+@Suite
+struct TileAttentionTagTests {
+  @Test func waitingWithoutANoteSchedulesASecondTick() {
+    let tag = TileAttentionTag(frame: .zero)
+    let start = Date(timeIntervalSince1970: 1_000)
+    tag.apply(
+      record: TileAttentionStore.Record(status: .waiting, updatedAt: start),
+      now: start,
+      theme: .standard
+    )
+    #expect(tag.labelTextForTesting == "waiting · 1s")
+    let first = tag.ageTimerIntervalForTesting
+    #expect(first != nil)
+    #expect(first! <= 1.01)
+    #expect(first! >= 0.05)
+    tag.apply(
+      record: TileAttentionStore.Record(status: .waiting, updatedAt: start),
+      now: start.addingTimeInterval(0.4),
+      theme: .standard
+    )
+    #expect(tag.ageTimerIntervalForTesting == first)
+  }
+
+  @Test func aNoteStopsTheAgeTimer() {
+    let tag = TileAttentionTag(frame: .zero)
+    let start = Date()
+    tag.apply(
+      record: TileAttentionStore.Record(status: .waiting, note: "Allow?", updatedAt: start),
+      now: start,
+      theme: .standard
+    )
+    #expect(tag.labelTextForTesting == "Allow?")
+    #expect(tag.ageTimerIntervalForTesting == nil)
   }
 }
 

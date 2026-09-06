@@ -8,18 +8,26 @@ struct LobbyQuickStartTests {
   private let rain = UUID(uuidString: "00000000-0000-0000-0000-0000000000A3")!
 
   @Test
-  func actionsUseTheCreateMenuAndRecipeIDs() {
+  func actionsUseTheCreateMenuIDs() {
     #expect(LobbyQuickStart.actions.map(\.id) == [
       CanvasNodeKind.terminal.rawValue,
       LobbyQuickStart.agentActionID,
       CanvasNodeKind.note.rawValue,
       CanvasNodeKind.web.rawValue,
       LobbyQuickStart.worktreeActionID,
-      LobbyQuickStart.prReviewActionID,
     ])
     #expect(LobbyQuickStart.worktreeActionID == "mosaic.worktree")
     #expect(LobbyQuickStart.headline == "Drop something to start")
     #expect(LobbyQuickStart.subtitle == "Folder → workspace · URL → web tile · Paste → note")
+    #expect(
+      LobbyQuickStart.hints.map { "\($0.label) → \($0.result)" }.joined(separator: " · ")
+        == LobbyQuickStart.subtitle
+    )
+    #expect(LobbyQuickStart.hints.map(\.systemImage) == ["folder", "globe", "note.text"])
+    #expect(
+      LobbyQuickStart.shortcuts.map { "\($0.keys) \($0.meaning)" }
+        == ["⌘N create", "⌘K jump anywhere"]
+    )
   }
 
   @Test

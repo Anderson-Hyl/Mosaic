@@ -36,14 +36,14 @@ Room 与 Workspace 是**组织层**：回答「东西放在哪」，冷、持久
 - Anderson 的实际用法：长住**一间** room——多个 terminal、agent，加新闻等自由 tile；room/workspace 有用，但「总隐隐缺点什么」。
 - 同事（未用 Mosaic）：macOS 单屏 + Mission Control 上滑点选。几乎没人用 Spaces（≈ Room），人人每天上百次用 Mission Control / ⌘Tab（= 注意力层）。
 - 频率论证：换**项目**一天几次，换**注意力**一天几百次，差两个数量级。Room 切换（flush + load）服务低频；高频动作今天没有专门通道，只能手动 pan/zoom，于是一切都聚在一间房里——这是理性行为，不是工作流简单。
-- 已有的定向入口 ⌘1–9 是**预分配**（`MosaicCore/CanvasModels.swift:152`）：「切换前还需要思考一下」。预分配服务刻意布置的工位（prReview 已用 ⌘1/⌘2/⌘3），不服务未经布置的日常。
+- 已有的定向入口 ⌘1–9 是**预分配**（`MosaicCore/CanvasModels.swift:152`）：「切换前还需要思考一下」。预分配服务刻意布置的工位，不服务未经布置的日常。
 - 新闻、周刊这类内容不属于任何项目，天然不会为它建结构。
 
 ### 三层定位
 
 | 层 | 回答 | 性质 | 现状 |
 | --- | --- | --- | --- |
-| 组织层（Room / Workspace / tile） | 放在哪 | 冷、持久、SQLite | 完备；recipe 可一键生成（R1） |
+| 组织层（Room / Workspace / tile） | 放在哪 | 冷、持久、SQLite | 完备；Worktree… 可一键切 checkout |
 | 注意力层（本设计 A–D） | 看哪、谁在等我 | 热、瞬时、runtime | 空白 |
 | 地面（本设计 E） | 从哪开始 | 常驻、不可删 | 空白 |
 
@@ -140,7 +140,7 @@ MCP 增量：
 - app 级 runtime：每 room 一个 focus 栈（相邻去重、上限 10；跨房切换存活，不入库）。
 - 记账事件白名单：点击选中 tile、⌘digit、药丸 / 总览 / palette 跳入、`present` 目标。平移路过、框选**不记**。
 - 键：单击 = 栈顶两项互换 + 相机滑动（`moveCamera` glide，B7 先例）；按住修饰键连按 = HUD 走列表（glance 卡 + 状态点），松开提交，Esc 取消回原位。与 ⌘Tab 肌肉记忆同构。
-- 键位待定（straw man ⌥Tab）；审计时避开系统绑定与 app 现有的 ⌘± / ⇧⌘M（B7）、⌃⌘S（B6）、⌃⌘L（C16）、⇧⌘R（R1）。
+- 键位待定（straw man ⌥Tab）；审计时避开系统绑定与 app 现有的 ⌘± / ⇧⌘M（B7）、⌃⌘S（B6）、⌃⌘L（C16）。
 
 ### B · 总览（glance）
 
@@ -166,21 +166,21 @@ MCP 增量：
 Quick start 空态（0 节点时由 canvas 绘制，非 tile）：
 
 - 一句拖放邀请：文件夹 → 目录 workspace、网址 → 网页 tile、粘贴 → note——全是已 shipped 的路径（C17）。
-- 动作行 = ⌘N picker 的平铺（同 `NewItemSheetViewController` 词汇、同一 reducer 入口）+ Worktree…（C2）/ PR Review…（⇧⌘R，R1）。
+- 动作行 = ⌘N picker 的平铺（同 `NewItemSheetViewController` 词汇、同一 reducer 入口）+ Worktree…（C2）。
 - 「最近的房间」卡：需要 rooms 的 last-opened 时间（schema 若无则加列，见 Data Changes）；点击走现有 open room 流程。
 - 首个节点落地即整体退场；不与 tile 混排。
 
 毕业（「结构后置」的正门）：
 
 - 多选 → 右键：**拆成新 Room…**（默认高亮：建房 + 移入所选 tile；单 memento 撤销——M4 先例；PTY 会话按 tile id 存活不断线；git 身份靠 `rootPath` 跨房销钉——Decisions 既有语义）；**圈成 Workspace**（以选集外接矩形建区，成员按几何归属——既有规则）；**移入 Room ▸**。
-- 与 recipe 互补：recipe 是结构**预生成**，毕业是结构**涌现**；两条产房，一个组织层。
+- 毕业是结构**涌现**。不要再加一份「每任务预生成房间」的 recipe。
 
 C8 关系：门厅承担连续性之后，普通 room 的删除 / 归档才有安全的产品答案。本设计不实现删除，只解除前提障碍。
 
 ### D · 跳转面板
 
 - 行 = glance 卡的横排：图标 + 名 + 状态点 + ⌘digit / ↵。
-- 源顺序：已加载 room 的 tile → 后台 waiting tile（带 room 名）→ room → recipe 动作。
+- 源顺序：已加载 room 的 tile → 后台 waiting tile（带 room 名）→ room → 动作（Worktree）。
 - 入口：⌘K、View ▸ Jump to…、chrome 右侧放大镜。↵ 飞入；⌘↵ 最大化 tile；Esc 关闭。
 
 ---
@@ -205,9 +205,9 @@ Track 1（注意力）与 Track 2（地面）可并行。
 | **P0** | A：状态 + 药丸 + 跳转（本房） | TestStore 状态机单测（exit / bell / MCP → 状态与衰减）；thumbnail tier 仍见状态点；药丸计数 = waiting 数、0 隐藏；跳转落到最旧 waiting；重启后全部 quiet |
 | **P1** | C：MRU 弹跳 | 白名单事件才入栈；单击互换、按住走列表；Esc 取消回原位；栈不入库 |
 | **P2** | B：总览 | **Shipped 2026-08-19.** 进入快照 viewport、Esc 精确还原；glance 不渲染内容视图（live 视图 deactivate、会话不停）；点击飞入并退出；waiting 卡发光。**2026-08-20：** ⌥O 点按锁定、按住 peek（松手还原）。不做三指上滑。 |
-| **P3** | D：palette | **Shipped 2026-08-19.** ⌘K / View ▸ Jump to… / chrome search. Type-to-filter. Order: loaded-room tiles (waiting first) → background waiting (room name) → other rooms → recipe actions (PR Review, Worktree). ↵ flies in (`focusTile(fit:)`); ⌘↵ maximizes a tile; Esc / second ⌘K closes. Not persisted, not undo, no agent tool. |
+| **P3** | D：palette | **Shipped 2026-08-19.** ⌘K / View ▸ Jump to… / chrome search. Type-to-filter. Order: loaded-room tiles (waiting first) → background waiting (room name) → other rooms → actions (Worktree). ↵ flies in (`focusTile(fit:)`); ⌘↵ maximizes a tile; Esc / second ⌘K closes. Not persisted, not undo, no agent tool. **2026-08-31:** PR Review action removed. |
 | **L0** | E：isLobby + 置顶 + 不可删 + 小房子导航 | **Shipped 2026-08-19.** 迁移 v9 幂等；`RoomClose` / `deleteRoom` / 菜单跳过门厅；sidebar 恒第一（在 B6 pin 之上）；首启落门厅；恢复上次 room（`lastOpenedRoomID`）。Chrome 小房子 + View ▸ Go to Lobby；⌘0 是 Fit，straw man **⌥H**。 |
-| **L1** | E：quick-start 空态 | **Shipped 2026-08-19.** 0 节点 + 0 workspace 显示；首个 tile / workspace 退场。动作行是 mock 的精简集（Terminal / Agent / Note / Web / Worktree… / PR Review…），ID 走 ⌘N 的 `handleCreateMenuSelection`；Agent 打开同一工具菜单；PR Review 走 `prReviewTapped`。最近房间排除门厅、按 `lastOpenedAt` 排序。**2026-08-20：** 画布 ⌘V：文件/图片走 drop，http(s) 成 web tile，其余字符串成 note。 |
+| **L1** | E：quick-start 空态 | **Shipped 2026-08-19.** 0 节点 + 0 workspace 显示；首个 tile / workspace 退场。动作行是 mock 的精简集（Terminal / Agent / Note / Web / Worktree…），ID 走 ⌘N 的 `handleCreateMenuSelection`；Agent 打开同一工具菜单。最近房间排除门厅、按 `lastOpenedAt` 排序。**2026-08-20：** 画布 ⌘V：文件/图片走 drop，http(s) 成 web tile，其余字符串成 note。**2026-08-31:** PR Review… 已从动作行拿掉。 |
 | **L2** | E：毕业菜单 | **Shipped 2026-08-19.** 右键选中 tile：拆成新 Room…（复用 New Room sheet + 一次 `splitTilesToNewRoom`，留在本房，单 memento 撤销、PTY 按 tile id 不断线）/ 圈成 Workspace（选集外接矩形 + title inset + 12pt，成员按中心）/ 移入 Room（既有 submenu）。 |
 | **L3** | room 删除（C8） | **Shipped 2026-08-20.** Sidebar **Delete Room** + `mosaic_delete_room`。硬删除，不可撤销，不做归档。门厅拒绝。删房只关该房 tile 的会话，不 `closeAll`。 |
 
@@ -220,7 +220,7 @@ Track 1（注意力）与 Track 2（地面）可并行。
 - **系统通知代替药丸**：拒（v1）。Mosaic 是你住的地方，通知中心是离场信号；权限 + 噪音。app 在后台时的唤起留作后议。
 - **状态入库**：拒。重启即 quiet 是特性，不是缺陷。
 - **sidebar 每 tile 徽章**：拒。徽章墙违背衰减哲学；聚合到 room 行一个小计数为止（v2）。
-- **用「每任务临时 room」代替门厅**：拒。那是 recipe 的工作；门厅的价值恰是「未经预谋」。
+- **用「每任务临时 room」代替门厅**：拒。门厅的价值恰是「未经预谋」。需要独立地面时毕业成新 Room；checkout 用 Worktree…。
 - **总览开独立窗口 / Space**：拒。同一画布，只是相机 + 渲染换挡；开新窗口会把注意力层变成另一个要管理的地方。
 
 ---
@@ -246,4 +246,4 @@ Track 1（注意力）与 Track 2（地面）可并行。
 - `MosaicCanvas/TerminalSessionStore.swift:14,206,320` · `MosaicCanvas/TerminalNodeView.swift:181-185,455`
 - `MosaicFeatures/Canvas/CanvasWorkspaceViewController.swift:507-513` · `MosaicFeatures/AppFeature.swift:165,176,187` · `MosaicFeatures/Canvas/CanvasFeature.swift:140`
 - `MosaicFeatures/NewItemSheetViewController.swift`（⌘N 词汇）
-- Docs：`Mosaic · Open Issues.md`（T4 / C6 / C8 / C14 / C17 / M1 / B6 / B7 / R1）· `Mosaic · Workflow Recipes.md`（palette「Later」）· `Mosaic · User-bound Surfaces.md`（runtime / 库边界）· `Mosaic · Campus Feature Inventory.md`（AIWorkstation / cmux 的注意力参考）· `Mosaic · Decisions & Open Questions.md`（rootPath 跨房销钉）
+- Docs：`Mosaic · Open Issues.md`（T4 / C6 / C8 / C14 / C17 / M1 / B6 / B7）· `Mosaic · User-bound Surfaces.md`（runtime / 库边界）· `Mosaic · Campus Feature Inventory.md`（AIWorkstation / cmux 的注意力参考）· `Mosaic · Decisions & Open Questions.md`（rootPath 跨房销钉）

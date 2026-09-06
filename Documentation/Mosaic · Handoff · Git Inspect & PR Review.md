@@ -1,5 +1,9 @@
 # Handoff · Git inspect tile & PR Review recipe (R1)
 
+> **`prReview` was removed 2026-08-31.** Do not restore the menu, MCP tool,
+> sheet, or `Scripts/pr-review`. Git inspect below still stands. Tombstone:
+> [`Mosaic · Workflow Recipes.md`](./Mosaic%20%C2%B7%20Workflow%20Recipes.md).
+
 > **Session 2026-08-12.** After worktree create (`a92440f`), shipped a read-only
 > **Git inspect** tile and the first workflow recipe **`prReview`** (menu + MCP).
 
@@ -41,7 +45,7 @@ select and switch the canvas. See `GitWorktree.swift`.
 Code: `MosaicCore/GitTile.swift`, `MosaicCanvas/GitNodeView.swift`.  
 Tests: `MosaicCoreTests/GitInspectTests`, `MosaicFeaturesTests/GitTileTests`.
 
-### PR Review recipe (R1 — this commit)
+### PR Review recipe (R1 — this commit; later removed)
 
 | Entry | Path |
 | --- | --- |
@@ -73,7 +77,7 @@ Code pointers:
 
 ```sh
 # Package tests
-swift test --package-path MosaicPackage --filter 'Git|PRReview'
+swift test --package-path MosaicPackage --filter 'Git'
 
 # Debug app
 xcodegen generate
@@ -90,17 +94,13 @@ Bundle id Debug: `com.stareraadaspace.mosaic.debug`.
 **Smoke:**
 
 1. New workspace → Git worktree → create area on canvas.  
-2. Right-click → **Git** inside that area; confirm branch + dirty list.  
-3. File ▸ Open PR Review… with a real PR number + this repo path; confirm room layout.
+2. Right-click → **Git** inside that area; confirm branch + dirty list.
 
 ---
 
 ## Suggested next work
 
-1. **R2** — `mosaic_add_finding` / compile review (slot-aware findings).  
-2. Git tile empty state: move into a git workspace in this room, or bind the workspace/room folder. Gear shows the inherited path and **Follow workspace again** when pinned. Do not add a tile-level folder picker.  
-3. Optional: `prReview` worktree / `gh pr checkout` automation (create UI already exists).  
-4. Use a real PR room once; tune `PRReviewRecipe` geometry constants if needed.
+1. Git tile empty state: move into a git workspace in this room, or bind the workspace/room folder. Gear shows the inherited path and **Follow workspace again** when pinned. Do not add a tile-level folder picker.
 
 ---
 
@@ -109,4 +109,3 @@ Bundle id Debug: `com.stareraadaspace.mosaic.debug`.
 Already reflected in `Documentation/Mosaic · Open Issues.md` for this session:
 
 - C2 worktree create + git inspect tile marked fixed  
-- R1 marked fixed; R2/R3 still open  

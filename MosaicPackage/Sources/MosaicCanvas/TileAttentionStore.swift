@@ -34,6 +34,10 @@ public final class TileAttentionStore {
   /// wall time.
   public var now: () -> Date = Date.init
 
+  /// First transition into waiting (BEL or MCP). The app plays the system
+  /// alert; tests leave this nil so the suite stays silent.
+  public var onBecameWaiting: (() -> Void)?
+
   private var records: [CanvasNodeID: Record] = [:]
   private var observers: [CanvasNodeID: () -> Void] = [:]
   private var globalObservers: [UUID: () -> Void] = [:]
@@ -221,6 +225,7 @@ public final class TileAttentionStore {
     note: String? = nil,
     exitCode: Int32? = nil
   ) {
+    let wasWaiting = records[id]?.status == .waiting
     if status == .quiet {
       guard records[id] != nil else { return }
       records[id] = nil
@@ -248,6 +253,9 @@ public final class TileAttentionStore {
     observers[id]?()
     notifyGlobal()
     refreshDecayTimer()
+    if status == .waiting, !wasWaiting {
+      onBecameWaiting?()
+    }
   }
 
   private func refreshDecayTimer() {

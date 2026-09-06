@@ -29,7 +29,7 @@ existing host:
 
 Wonderful collisions come from sharing a **room**, not from official pairings
 (rain × Music). Plugin SDK stays an open question in Decisions — **do not
-invent one**. User-authored recipes stay open in Workflow Recipes.
+invent one**. Do not rebuild workflow recipes.
 
 **Soundtrack** is an **app property**: it keeps playing when you switch
 rooms. MusicKit is the implementation *for that*, not for a Music tile.
@@ -90,7 +90,7 @@ Tests: `BoundSurfaceTests`, `CanvasUndoSessionCloseTests`, plus updated
 Related `AppFeatureTests` / `AgentToolTests` / `UndoTests` still pass.
 
 `agent.createTile` **unchanged**. Empty web/window from MCP still works.
-`storedContent` still accepts a web URL (`prReview` depends on it). No schema
+`storedContent` still accepts a web URL. No schema
 change. No **Change page…** / **Unbind page**. No Bind submenu.
 
 ### PR 2 — agent one-shot

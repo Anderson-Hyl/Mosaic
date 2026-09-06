@@ -26,11 +26,11 @@ Mosaic 无法、也不该枚举每一种外部表面（Music、Calendar、Weathe
 - 官方 kind 保持短名单。不要长出一排 Apple 框架 tile。
 - 用户自由是 **binding a surface**，不是 authoring a renderer。
 - Mosaic 已有三个通用宿主：`windowStream`（任意 App 像素）、`web`（任意 URL）、`terminal` / `agent`（任意 CLI）。
-- 好的碰撞来自**共享一个房间**，不是官方配对（rain × Music）。已知碰撞以后由 workflow recipe 收编；用户随手绑的保持自由形。
+- 好的碰撞来自**共享一个房间**，不是官方配对（rain × Music）。用户随手绑的保持自由形。
 - 声音不是新 kind。白噪声仍是 Fun tile；配乐是应用属性，见
   `Documentation/Mosaic · Handoff · Room Soundtrack.md`。不要为 Music 长 kind。
 - 插件 SDK 在 `Documentation/Mosaic · Decisions & Open Questions.md` 仍是未决项（`是否支持插件/自定义 tile`）。`Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md` 写明 **do not invent a plugin system**。这里也不发明。
-- 用户自写 recipe 在 `Documentation/Mosaic · Workflow Recipes.md` 仍是开放项。这里不扩张。`prReview` 已经通过 `slot.content` + `storedContent` 种带 homepage 的 web tile；那条路保持不动。
+- 用户自写 recipe 已随 `prReview` 删除。这里不扩张、不重建 recipe 引擎。
 
 `Documentation/Mosaic · Campus Feature Inventory.md` 里「自定义 tile / extension」仍是未勾选项。本设计不把它勾上。
 
@@ -91,8 +91,8 @@ Agent 侧更裂：`AppFeature.storedContent(for:_:)` **已经**接受 web 的 UR
 | MusicKit / Now Playing tile | 配乐已是应用属性，不是 tile；不要为 Music 长 kind |
 | 插件 SDK / 自定义 tile / 用户写 renderer | Decisions 仍开放；rain handoff 禁止在这里发明 |
 | App Intents / Shortcuts 卡片 | 另一条系统集成，不是画布绑定 |
-| Tile-to-tile findings | Workflow Recipes 的后续阶段 |
-| 用户自写 recipe | 仍开放；不要在这里扩张 recipe 引擎。已有 `prReview` 种 web 的路不动 |
+| Tile-to-tile findings | 随 recipe 删除；不要在这里发明 |
+| 用户自写 recipe | 已删除；不要重建 recipe 引擎 |
 | 新 kind（`bound` / `card`） | 见 Alternatives；web + windowStream 扛得住 UX |
 | 点击穿透、真窗口 reparent | Window Stream Investigation 已结案 |
 | 把 `windowStream` 从第一性原理重设计 | 已结算：单窗口画面流，Focus source 回原 App |
@@ -369,14 +369,9 @@ case createBoundSurface(
    - web：`homepage`（规范化绝对 URL）、`host`
    - window：`app` / `bundle_id` / `window_title` / `status`（`windowRuntime.status(id)`，此时应已不是 `.unbound`）
 
-无绑定参数时行为不变：走 `agent.createTile`，window / web 为空。`content` 参数**继续**只表示 note/sticky 正文（以及 recipe 内部已经在用的 web URL，见下）。不要教 MCP 调用方用 `content` 传 URL。
+无绑定参数时行为不变：走 `agent.createTile`，window / web 为空。`content` 参数**继续**只表示 note/sticky 正文。不要教 MCP 调用方用 `content` 传 URL。
 
-**`prReview` / `storedContent`（第三条创建路，不要「修」）**
-
-`PRReviewRecipe` 经 `installPRReview` → `AppFeature.storedContent(for: .web, url)` 种带 homepage 的 web tile。它不是 `createBoundSurface`，也没有 sheet。
-
-- 不要改道到 `createBoundSurface`。
-- 不要从 `storedContent` 拿掉 web URL 接受。`mosaic_create_tile` 的 `content` 对 web 仍会被 `storedContent` 规范化——这是 recipe 和任何已有内部调用的后盾，不是 MCP 正路。
+`storedContent(for: .web, url)` 仍规范化 homepage。内部调用可以走它；MCP 正路是 `url` / `mosaic_set_web_address`。不要从 `storedContent` 拿掉 web URL 接受。
 
 **`mosaic_set_web_address`**（新，小，PR2）
 
@@ -525,8 +520,6 @@ Picker 取消继续 `windowPickerCancelled`。`isUndoableEdit` 只加入 `create
 
 克隆（`CanvasFeature.cloneTile`）已复制 `content`，因此绑定一起走。新 id 没有运行时会话——window 按 binding 再 resolve，web 再开 homepage。不要特殊处理。
 
-`installPRReview` 继续用 `storedContent(for: .web, slot.content)` 写 homepage。不是本功能的迁移对象。
-
 CloudKit：`content` 已在 tile 记录上。绑定是结构化文本，不是帧。无新同步字段。
 
 预计存储：每个绑定 < 500 字节。对本地 SQLite 可忽略。不要把缩略图或 pixel buffer 写入 `content`。
@@ -654,10 +647,10 @@ CloudKit：`content` 已在 tile 记录上。绑定是结构化文本，不是�
 | 扩 `mosaic_create_tile`，不造 `mosaic_bind_surface` | 语义工具保持小。`agent` / `url` / `window_id` 是按 kind 的一等字段。 |
 | 无绑定参数的 `mosaic_create_tile` 仍可建空宿主 | 现有测试和「稍后绑」依赖它。人的菜单默认一枪。 |
 | 加小工具 `mosaic_set_web_address` | 对称 `mosaic_bind_window`。否则 agent 无法重绑 web。 |
-| Recipe 继续走 `storedContent` | `prReview` 已经种 homepage。不要改道，也不要拿掉 web URL 接受。 |
+| `storedContent` 仍接受 web URL | 内部规范化 homepage 的后盾，不是 MCP 正路。 |
 | `read_canvas.web.homepage` 是库存地址 | 当前导航是 session，有意不暴露。 |
 | Terminal 不进绑定流 | 它绑的是容器目录和可选 CLI，不是用户挑的表面。 |
-| 无 schema、无插件、无 MusicKit、无 recipe 扩张 | 决策日志里这些仍开放或已推迟。MVP 只改创建顺序和语气。 |
+| 无 schema、无插件、无 MusicKit、无 recipe | 决策日志里插件仍开放。MVP 只改创建顺序和语气。 |
 | 画布热路径不进这条 feature | Sheet + persist 走 `AppFeature`，与其它用户编辑相同。 |
 
 ---
@@ -702,7 +695,7 @@ CloudKit：`content` 已在 tile 记录上。绑定是结构化文本，不是�
 - `MosaicFeaturesTests/AgentToolTests.swift` — 一枪 web/window；返回的 `status` 不是 unbound；非法 url；错 kind；create 失败不 bind；set address；read_canvas.homepage
 - `MosaicMCP` schema 辅助仅在现有 `createTileTool` 需要时
 
-**说明：** 人与 agent 同 reducer。保持 `mosaic_bind_window`。不新增通用 bind 工具。不改 `storedContent` 的 web 接受，以免弄坏 `prReview`。
+**说明：** 人与 agent 同 reducer。保持 `mosaic_bind_window`。不新增通用 bind 工具。不改 `storedContent` 的 web 接受。
 
 ---
 
@@ -728,13 +721,13 @@ CloudKit：`content` 已在 tile 记录上。绑定是结构化文本，不是�
 - `Documentation/Mosaic · Architecture & Data Model.md` — 持久化边界；binding 在 `content`
 - `Documentation/Mosaic · Decisions & Open Questions.md` — 插件问题仍开放；window stream 已结算
 - `Documentation/Mosaic · Window Stream Investigation.md` — 单窗口流；无 reparent；无点穿
-- `Documentation/Mosaic · Workflow Recipes.md` — 用户自写 recipe 仍开放；偏好语义动作
+- `Documentation/Mosaic · Workflow Recipes.md` — recipe 已删除；不要重建
 - `Documentation/Mosaic · Handoff · Alignment Guides & Digital Rain.md` — 不要发明插件系统
 - `Documentation/Mosaic · Open Issues.md` — W1–W5 window stream；C1 web 已修
 - `MosaicPackage/Sources/MosaicCore/CanvasModels.swift` — `CanvasNodeKind`
 - `MosaicPackage/Sources/MosaicCore/WindowStream.swift` — `WindowStreamBinding` / `WindowStreamCatalog`
 - `MosaicPackage/Sources/MosaicCore/Web.swift` — `WebAddress` / `WebPolicy`
-- `MosaicPackage/Sources/MosaicFeatures/AppFeature.swift` — `storedContent`、`windowPickerSubmitted`、`webAddressSubmitted`、`agent.createTile`、`installPRReview`
+- `MosaicPackage/Sources/MosaicFeatures/AppFeature.swift` — `storedContent`、`windowPickerSubmitted`、`webAddressSubmitted`、`agent.createTile`
 - `MosaicPackage/Sources/MosaicFeatures/Canvas/CanvasFeature.swift` — `createTile`、`placementFrame`、`defaultTitle`、`defaultSize`
 - `MosaicPackage/Sources/MosaicFeatures/Canvas/CanvasWorkspaceViewController.swift` — 创建菜单、齿轮
 - `MosaicPackage/Sources/MosaicFeatures/WindowPickerViewController.swift` — 自建选窗器

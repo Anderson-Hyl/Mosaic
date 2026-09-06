@@ -12,6 +12,28 @@ public struct LobbyQuickStartAction: Equatable, Identifiable, Sendable {
   }
 }
 
+public struct LobbyQuickStartHint: Equatable, Sendable {
+  public var label: String
+  public var result: String
+  public var systemImage: String
+
+  public init(label: String, result: String, systemImage: String) {
+    self.label = label
+    self.result = result
+    self.systemImage = systemImage
+  }
+}
+
+public struct LobbyQuickStartShortcut: Equatable, Sendable {
+  public var keys: String
+  public var meaning: String
+
+  public init(keys: String, meaning: String) {
+    self.keys = keys
+    self.meaning = meaning
+  }
+}
+
 public struct LobbyQuickStartRoom: Equatable, Identifiable, Sendable {
   public var id: UUID
   public var name: String
@@ -40,12 +62,22 @@ public struct LobbyQuickStartRoom: Equatable, Identifiable, Sendable {
 public enum LobbyQuickStart {
   public static let agentActionID = "mosaic.agent"
   public static let worktreeActionID = "mosaic.worktree"
-  public static let prReviewActionID = "mosaic.pr-review"
   public static let recentLimit = 4
 
   public static let headline = "Drop something to start"
   public static let subtitle = "Folder → workspace · URL → web tile · Paste → note"
   public static let recentHeading = "Recent rooms"
+
+  public static let hints: [LobbyQuickStartHint] = [
+    LobbyQuickStartHint(label: "Folder", result: "workspace", systemImage: "folder"),
+    LobbyQuickStartHint(label: "URL", result: "web tile", systemImage: "globe"),
+    LobbyQuickStartHint(label: "Paste", result: "note", systemImage: "note.text"),
+  ]
+
+  public static let shortcuts: [LobbyQuickStartShortcut] = [
+    LobbyQuickStartShortcut(keys: "⌘N", meaning: "create"),
+    LobbyQuickStartShortcut(keys: "⌘K", meaning: "jump anywhere"),
+  ]
 
   public static let actions: [LobbyQuickStartAction] = [
     LobbyQuickStartAction(
@@ -72,11 +104,6 @@ public enum LobbyQuickStart {
       id: worktreeActionID,
       title: "Worktree…",
       systemImage: "plus.rectangle.on.folder"
-    ),
-    LobbyQuickStartAction(
-      id: prReviewActionID,
-      title: "PR Review…",
-      systemImage: "text.badge.checkmark"
     ),
   ]
 

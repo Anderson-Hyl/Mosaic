@@ -89,8 +89,8 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **35** normal semantic tools (22 structure/presentation
-  /// + 1 lock + 1 workflow + 3 terminal runtime + 4 window runtime + 1 web
+  /// Canonical count: **34** normal semantic tools (22 structure/presentation
+  /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
   /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
   /// compiled in, are extra and must not be counted as part of that contract.
   func makeTools() -> [MCPTool] {
@@ -118,8 +118,6 @@ public final class MosaicAgentServer {
       focusTileTool(),
       setTileShortcutTool(),
       setTileStatusTool(),
-      // Workflows — semantic workstation bootstrap
-      runWorkflowTool(),
       // Presentation — what the user is looking at
       presentTool(),
       selectTilesTool(),
@@ -936,129 +934,6 @@ public final class MosaicAgentServer {
       }
       store.send(.agent(.focusWorkspace(workspaceID: id)))
       return .object(["workspace_id": .string(id.uuidString)])
-    }
-  }
-
-  // MARK: Workflows
-
-  private func runWorkflowTool() -> MCPTool {
-    MCPTool(
-      name: "mosaic_run_workflow",
-      description: """
-        Run a named workflow recipe that bootstraps a whole workstation \
-        (room, workspace, tiles) in one semantic action. Currently only \
-        `prReview`: opens a PR review room with Files, Review note, Tests/Git \
-        shells, triage stickies, and optional web/agent tiles. Never posts a \
-        GitHub review or mutates the remote PR.
-        """,
-      inputSchema: objectSchema(
-        properties: [
-          "recipe": enumProperty(
-            "Which recipe to run.",
-            values: [PRReviewRecipe.recipeId]
-          ),
-          "pr": stringProperty(
-            "Pull request number, owner/repo#n, or GitHub PR URL."
-          ),
-          "directory_path": stringProperty(
-            "Existing checkout / worktree root for the workstation."
-          ),
-          "include_web": booleanProperty(
-            "Place a web tile with the PR URL when known. Defaults to true."
-          ),
-          "include_agent": booleanProperty(
-            "Place an agent tile in the same directory. Defaults to false."
-          ),
-          "agent": enumProperty(
-            "Which agent CLI when include_agent is true.",
-            values: AgentTool.allCases.map(\.rawValue)
-          ),
-        ],
-        required: ["recipe", "pr", "directory_path"]
-      )
-    ) { @MainActor [store] arguments in
-      let recipe = try requireNonEmpty(arguments["recipe"], field: "recipe")
-      guard recipe == PRReviewRecipe.recipeId else {
-        throw MCPToolFailure(
-          "Unknown recipe \"\(recipe)\". Supported: \(PRReviewRecipe.recipeId)."
-        )
-      }
-      let rawPR = try requireNonEmpty(arguments["pr"], field: "pr")
-      guard let prNumber = PRReviewRecipe.parsePRNumber(rawPR) else {
-        throw MCPToolFailure("Could not parse pull request from: \(rawPR)")
-      }
-      let directory = try requireNonEmpty(arguments["directory_path"], field: "directory_path")
-      let standardized = (directory as NSString).standardizingPath
-      var isDirectory: ObjCBool = false
-      guard FileManager.default.fileExists(atPath: standardized, isDirectory: &isDirectory),
-        isDirectory.boolValue
-      else {
-        throw MCPToolFailure("directory_path is not a directory: \(directory)")
-      }
-      let includeWeb = arguments["include_web"]?.boolValue ?? true
-      let includeAgent = arguments["include_agent"]?.boolValue ?? false
-      let agent: AgentTool?
-      if includeAgent {
-        let raw = arguments["agent"]?.stringValue ?? AgentTool.claude.rawValue
-        agent = try parseCase(AgentTool.self, .string(raw), field: "agent")
-      } else {
-        agent = nil
-      }
-
-      let meta = PRReviewGitHub.fetchMeta(pr: prNumber, directory: standardized)
-      var url = meta.url
-      if url == nil, rawPR.contains("://") {
-        url = rawPR
-      }
-      let params = PRReviewParams(
-        prNumber: meta.number,
-        prTitle: meta.title,
-        prURL: url,
-        prBody: meta.body,
-        directoryPath: standardized,
-        includeWeb: includeWeb,
-        agent: agent
-      )
-      let plan = PRReviewRecipe.plan(params: params)
-      let roomID = UUID()
-      let workspaceID = UUID()
-      var slotTileIDs: [String: CanvasNodeID] = [:]
-      for slot in plan.slots {
-        slotTileIDs[slot.slotId] = CanvasNodeID(rawValue: UUID())
-      }
-      let spec = PRReviewRunSpec(
-        roomID: roomID,
-        workspaceID: workspaceID,
-        params: params,
-        slotTileIDs: slotTileIDs
-      )
-
-      store.send(.agent(.runPRReview(spec)))
-
-      try await waitFor("PR review room \(roomID.uuidString) to load") {
-        store.state.roomID == roomID && store.state.pendingPRReviewInstall == nil
-      }
-      try await waitFor("PR review slots to appear on the canvas") {
-        store.state.roomID == roomID
-          && PRReviewRecipe.requiredSlotIds.allSatisfy { slotId in
-            guard let id = slotTileIDs[slotId] else { return false }
-            return store.state.canvas.nodes[id: id] != nil
-          }
-      }
-
-      var slotsJSON: [String: JSONValue] = [:]
-      for (slotId, tileID) in slotTileIDs {
-        if store.state.canvas.nodes[id: tileID] != nil {
-          slotsJSON[slotId] = .string(tileID.rawValue.uuidString)
-        }
-      }
-      return .object([
-        "recipe": .string(PRReviewRecipe.recipeId),
-        "room_id": .string(roomID.uuidString),
-        "workspace_id": .string(workspaceID.uuidString),
-        "room_name": .string(plan.roomName),
-        "slots": .object(slotsJSON),
-      ])
     }
   }
 
