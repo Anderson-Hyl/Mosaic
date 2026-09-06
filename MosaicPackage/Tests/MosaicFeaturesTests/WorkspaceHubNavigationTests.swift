@@ -116,6 +116,58 @@ struct WorkspaceHubNavigationTests {
     return store
   }
 
+  @Test(arguments: [false, true], WorkspaceMemberCreation.choices)
+  func inspectorCreationPreservesExistingMembersAndIsOneUndo(isFolded: Bool, choice: WorkspaceMemberCreation.Choice) async throws {
+    let store = try await readyStore(isFolded: isFolded)
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas))
+    await store.finish()
+    let before = store.state
+    await store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: choice.kind, agent: choice.agent))
+    await store.finish()
+    let added = try #require(store.state.canvas.nodes.last)
+    expectNoDifference(Array(store.state.canvas.nodes.dropLast()), Array(before.canvas.nodes))
+    expectNoDifference(store.state.canvas.workspaceDomains, before.canvas.workspaceDomains)
+    expectNoDifference(added.workspaceID, workspaceID)
+    expectNoDifference(added.kind, choice.kind)
+    expectNoDifference(added.content, choice.agent?.rawValue ?? "")
+    expectNoDifference(TileDirectory.resolvedLaunch(node: added,
+      workspaces: store.state.canvas.workspaceDomains, room: store.state.roomDirectory), "/tmp/project")
+    expectNoDifference(store.state.canvas.selection, [added.id])
+    expectNoDifference(store.state.canvas.focusedNodeID, added.id)
+    expectNoDifference(store.state.revealedWorkspaceMemberIDs.contains(added.id), isFolded)
+    expectNoDifference(store.state.canvas.viewport, before.canvas.viewport)
+    expectNoDifference(store.state.workspaceCameraRequest?.target,
+      .revealMember(added.frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+    expectNoDifference(store.state.undoStack.count, before.undoStack.count + 1)
+    let saved = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(saved.nodes, Array(store.state.canvas.nodes))
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    #expect(!store.state.revealedWorkspaceMemberIDs.contains(added.id))
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes.last, added)
+  }
+
+  @Test func inspectorCreationRejectsStaleUnsupportedAndModalRequests() async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas))
+    await store.finish()
+    let before = store.state
+    await store.send(.inspectorAddTileTapped(workspaceID: roomID, kind: .note))
+    expectNoDifference(store.state, before)
+    await store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: .web))
+    expectNoDifference(store.state, before)
+    await store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: .agent))
+    expectNoDifference(store.state, before)
+    await store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
+    let editing = store.state
+    await store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: .note))
+    expectNoDifference(store.state, editing)
+    await store.finish()
+  }
+
   @Test
   func explicitHubNavigationAndSidebarUseCanonicalBoundsAndRefitOnRepeat() async throws {
     let store = try await readyStore()

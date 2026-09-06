@@ -749,6 +749,7 @@ public struct AppFeature {
     case workspaceMemberRevealToggled(workspaceID: UUID, nodeID: CanvasNodeID)
     /// Shared port/chip/signpost/Tab navigation route.
     case workspaceMemberNavigationRequested(workspaceID: UUID, nodeID: CanvasNodeID)
+    case inspectorAddTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool? = nil)
     case workspaceFocusAbandoned
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
@@ -959,6 +960,7 @@ public struct AppFeature {
   static func isUndoableEdit(_ action: Action) -> Bool {
     switch action {
     case .canvas(.createTile),
+      .inspectorAddTileTapped,
       .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
@@ -1329,6 +1331,27 @@ public struct AppFeature {
           state.revealedWorkspaceMemberIDs.insert(nodeID)
         }
         return .none
+
+      case let .inspectorAddTileTapped(workspaceID, kind, agent):
+        guard state.usesWorkspaceHarness, state.phase == .ready, !state.isAppLocked,
+          state.overview == nil, !state.isModalSheetPresented,
+          case let .workspace(subject) = state.inspectorSubject,
+          subject.value.id == workspaceID,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          WorkspaceMemberCreation.choices.contains(where: { $0.kind == kind && $0.agent == agent }),
+          let frame = WorkspaceMemberCreation.frame(kind: kind, workspace: subject.value,
+            workspaces: state.canvas.workspaceDomains, nodes: Array(state.canvas.nodes)) else { return .none }
+        @Dependency(\.uuid) var uuid
+        let id = CanvasNodeID(rawValue: uuid())
+        let node = CanvasFeature.newTile(id: id, kind: kind, frame: frame, agent: agent, workspaceID: workspaceID)
+        state.canvas.nodes.append(node)
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
+        state.canvas.maximizedNodeID = nil
+        state.canvas.maximizedRegionID = nil
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        state.issueWorkspaceCameraRequest(.revealMember(frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+        return persistCanvasEffect(state: state)
 
       case let .workspaceMemberNavigationRequested(workspaceID, nodeID):
         guard state.usesWorkspaceHarness,

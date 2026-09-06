@@ -491,6 +491,17 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID))
   }
 
+  func addInspectedTile(workspaceID: UUID, choice: WorkspaceMemberCreation.Choice) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject, subject.value.id == workspaceID,
+      WorkspaceMemberCreation.choices.contains(choice) else { return }
+    let count = store.canvas.nodes.count
+    store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: choice.kind, agent: choice.agent))
+    if store.canvas.nodes.count == count {
+      showStatusToast("Could not find a safe position for a new tile in this workspace.", theme: MosaicTheme(tint: store.tint))
+    }
+  }
+
   func moveInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID, destinationID: UUID) {
     guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1171,6 +1182,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onMemberHide = { [weak self] workspaceID, nodeID in
       self?.hideInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onAddTile = { [weak self] workspaceID, choice in
+      self?.addInspectedTile(workspaceID: workspaceID, choice: choice)
     }
     inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
       self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)

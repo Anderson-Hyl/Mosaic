@@ -230,3 +230,25 @@ Workspace 从 folded 改为 unfolded 时，即使 member value 数组未变，�
 runtime reveal、重复/过期/modal 拒绝、菜单可用性、fold-only 行刷新与原导航/圆形回归。
 日志 `/tmp/mosaic-inspector-rehide-tests.log`、`/tmp/mosaic-inspector-rehide-build.log`。
 未重启 Mosaic，真实菜单与 VoiceOver 体验待手动检查。
+
+## V3n · Inspector Add Tile
+
+Members 区域提供原生 Add Tile 菜单：Note、Shell、Files、Git 与既有 Agent 子菜单。
+选择后立即在 Hub 附近的默认空位创建，不恢复旧 front-column 或自动重排；交互式落点预览
+仍是后续独立切片。Web / window binding 继续使用专用流程，不在此处生成未绑定占位 tile。
+
+inspectorAddTileTapped 是单次领域动作，验证当前 subject、类型/Agent 配对、Room 状态、
+modal / 锁定 / 总览及唯一 Workspace。菜单捕获 Workspace ID，切换 subject 后的旧菜单失效。
+默认落点复用有界 freeFrame 搜索，所有 tile（含隐藏和未归属）及 80pt Hub 投影参与占位；
+无效几何或无空位时不创建，根控制器提供现有 toast。80pt 是当前 circle preview 的候选尺度。
+
+新 tile 使用与普通 createTile 相同的构造函数、目录解析和持久化链。创建 + workspaceID
+进入同一 undo；新成员被选中、聚焦，并发出 revealMember 相机请求。折叠组仅露出新成员，
+不改变 isFolded、不移动既有成员、不重启旧会话或发送 cd。临时 reveal 仍不写库/undo。
+Inspector 继续跟随真实 selection：选择新 tile 后显示现有 unsupported subject，不钉住旧 Hub。
+
+72 tests / 5 suites 完整通过，Debug build succeeded、diff check 通过。每种菜单类型均在
+folded / unfolded 下验证目录、内容、成员保存与单步 undo/redo；另测隐藏/未归属占位、
+非法配对、旧菜单、modal、空位确定性，以及普通 Note / CanvasPersistence 回归。
+日志 `/tmp/mosaic-inspector-add-tests.log`、`/tmp/mosaic-inspector-add-build.log`。
+测试不启动真实 PTY/Agent；未重启 Mosaic，真实菜单呈现仍待手动检查。

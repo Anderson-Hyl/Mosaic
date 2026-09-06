@@ -26,6 +26,13 @@ final class InspectorViewController: NSViewController {
   var onMemberDisconnect: ((UUID, CanvasNodeID) -> Void)?
   var onMemberMove: ((UUID, CanvasNodeID, UUID) -> Void)?
   var onMemberHide: ((UUID, CanvasNodeID) -> Void)?
+  var onAddTile: ((UUID, WorkspaceMemberCreation.Choice) -> Void)?
+  let addTilePicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  private var addMenuWorkspaceID: UUID?
+  private struct AddTileTarget {
+    var workspaceID: UUID
+    var choice: WorkspaceMemberCreation.Choice
+  }
   let memberList = InspectorMemberListView(frame: .zero)
   private(set) var fitButton = NSButton(title: "Fit", target: nil, action: nil)
   private(set) var editIdentityButton = NSButton(title: "Edit…", target: nil, action: nil)
@@ -111,6 +118,7 @@ final class InspectorViewController: NSViewController {
         ])
         propertyRows.append((label, caption, row))
         if label === membersLabel {
+          row.addArrangedSubview(addTilePicker)
           row.addArrangedSubview(memberList)
           memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         }
@@ -134,6 +142,9 @@ final class InspectorViewController: NSViewController {
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
     directoryLabel.lineBreakMode = .byCharWrapping
+    addTilePicker.setAccessibilityIdentifier("mosaic-inspector-add-tile")
+    addTilePicker.setAccessibilityLabel("Add tile to workspace")
+    addTilePicker.toolTip = "Create a member near this workspace without moving existing tiles."
     shortcutPicker.target = self
     shortcutPicker.action = #selector(changeShortcut(_:))
     shortcutPicker.setAccessibilityIdentifier("mosaic-inspector-shortcut-picker")
@@ -272,6 +283,38 @@ final class InspectorViewController: NSViewController {
     guard CanvasWorkspace.isValidShortcut(digit), digit != workspace.value.shortcutDigit,
       digit.map({ workspace.shortcutOwners[$0] == nil }) ?? true else { return }
     onShortcutChanged?(id, digit)
+  }
+
+  @objc private func addTile(_ item: NSMenuItem) {
+    guard let target = item.representedObject as? AddTileTarget,
+      case let .workspace(workspace) = subject, workspace.value.id == target.workspaceID,
+      WorkspaceMemberCreation.choices.contains(target.choice) else { return }
+    onAddTile?(target.workspaceID, target.choice)
+  }
+
+  private func updateAddMenu() {
+    guard case let .workspace(workspace) = subject else {
+      addMenuWorkspaceID = nil
+      addTilePicker.removeAllItems()
+      addTilePicker.isEnabled = false
+      return
+    }
+    guard addMenuWorkspaceID != workspace.value.id else { return }
+    addMenuWorkspaceID = workspace.value.id
+    let menu = NSMenu()
+    menu.addItem(withTitle: "Add Tile", action: nil, keyEquivalent: "")
+    let agents = NSMenu()
+    for choice in WorkspaceMemberCreation.choices {
+      let item = NSMenuItem(title: choice.title, action: #selector(addTile(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = AddTileTarget(workspaceID: workspace.value.id, choice: choice)
+      (choice.kind == .agent ? agents : menu).addItem(item)
+    }
+    let agentItem = NSMenuItem(title: "Agent", action: nil, keyEquivalent: "")
+    agentItem.submenu = agents
+    menu.addItem(agentItem)
+    addTilePicker.menu = menu
+    addTilePicker.isEnabled = true
   }
 
   private func updateShortcutMenu() {
@@ -469,6 +512,7 @@ final class InspectorViewController: NSViewController {
     memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses,
       workspaceID: memberWorkspaceID, destinations: destinations, isWorkspaceFolded: isWorkspaceFolded)
     updateShortcutMenu()
+    updateAddMenu()
     updateAccentMenu()
     updateGitContext()
   }

@@ -491,6 +491,19 @@ public struct CanvasFeature {
   }
 
   /// A sticky names itself from its first line. Notes have a real title.
+  static func newTile(id: CanvasNodeID, kind: CanvasNodeKind, frame: CanvasRect,
+    agent: AgentTool? = nil, content: String = "", workspaceID: UUID? = nil) -> CanvasNode {
+    let title: String
+    if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
+      title = noteTitle(for: content, kind: kind)
+    } else {
+      title = agent?.title ?? defaultTitle(for: kind)
+    }
+    return CanvasNode(id: id, kind: kind, title: title, frame: frame,
+      content: agent?.rawValue ?? content, workspaceID: workspaceID,
+      stickyColor: kind == .sticky ? .standard : nil)
+  }
+
   static func noteTitle(for content: String, kind: CanvasNodeKind = .note) -> String {
     let line =
       content
@@ -812,22 +825,8 @@ public struct CanvasFeature {
             occupiesSlot: shouldSnap
           )
         }
-        let body = agent?.rawValue ?? content
-        let title: String
-        if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
-          title = Self.noteTitle(for: content, kind: kind)
-        } else {
-          title = agent?.title ?? defaultTitle(for: kind)
-        }
-        let node = CanvasNode(
-          id: id,
-          kind: kind,
-          title: title,
-          frame: frame,
-          content: body,
-          workspaceID: workspaceID,
-          stickyColor: kind == .sticky ? .standard : nil
-        )
+        let node = Self.newTile(id: id, kind: kind, frame: frame, agent: agent,
+          content: content, workspaceID: workspaceID)
         state.nodes.append(node)
         state.selection = [id]
         state.focusedNodeID = id

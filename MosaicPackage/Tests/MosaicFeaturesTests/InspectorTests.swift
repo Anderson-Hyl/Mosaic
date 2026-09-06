@@ -20,6 +20,54 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorAddMenuUsesRealChoicesAndRejectsStaleSubject() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let picker = inspector.addTilePicker
+    expectNoDifference(picker.itemTitles, ["Add Tile", "Note", "Shell", "Files", "Git", "Agent"])
+    let agents = try #require(picker.lastItem?.submenu)
+    expectNoDifference(agents.items.map(\.title), AgentTool.allCases.map(\.title))
+    let items = Array(picker.itemArray.dropFirst().dropLast()) + agents.items
+    var requests: [WorkspaceMemberCreation.Choice] = []
+    inspector.onAddTile = { id, choice in
+      expectNoDifference(id, workspaceID)
+      requests.append(choice)
+    }
+    for item in items {
+      let action = try #require(item.action)
+      _ = NSApp.sendAction(action, to: item.target, from: item)
+    }
+    expectNoDifference(requests, WorkspaceMemberCreation.choices)
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(picker.itemArray[1] === items[0])
+    var other = current
+    other.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other", anchor: .zero))
+    other.expandedWorkspaceID = roomID
+    inspector.apply(subject: other.inspectorSubject, statusText: "", theme: .standard)
+    for item in items {
+      _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    }
+    expectNoDifference(requests, WorkspaceMemberCreation.choices)
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(!picker.isEnabled)
+    for item in items {
+      _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    }
+    expectNoDifference(requests, WorkspaceMemberCreation.choices)
+  }
+
+  @Test func inspectorAddRootRejectsWrongWorkspaceOrInvalidChoice() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.addInspectedTile(workspaceID: roomID, choice: .init(kind: .note, title: "Note"))
+    root.addInspectedTile(workspaceID: workspaceID, choice: .init(kind: .web, title: "Web"))
+    expectNoDifference(store.state, initial)
+  }
+
   @Test func inspectorCanRehideOnlyTemporarilyShownMembers() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
