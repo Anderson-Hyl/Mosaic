@@ -12,6 +12,15 @@ enum InspectorSubject: Equatable {
     var value: CanvasWorkspace
     var memberCount: Int
     var processMemberIDs: [CanvasNodeID]
+    var members: [Member] = []
+  }
+
+  struct Member: Equatable {
+    var id: CanvasNodeID
+    var title: String
+    var kind: CanvasNodeKind
+    /// Persistent fold/reveal only; camera aggregation is not membership state.
+    var isHidden: Bool
   }
 }
 
@@ -32,7 +41,11 @@ extension AppFeature.State {
     return .workspace(.init(
       value: workspace,
       memberCount: members.count,
-      processMemberIDs: members.filter(\.kind.carriesProcess).map(\.id)
+      processMemberIDs: members.filter(\.kind.carriesProcess).map(\.id),
+      members: members.map {
+        .init(id: $0.id, title: $0.title, kind: $0.kind,
+          isHidden: workspace.isFolded && !revealedWorkspaceMemberIDs.contains($0.id))
+      }
     ))
   }
 }

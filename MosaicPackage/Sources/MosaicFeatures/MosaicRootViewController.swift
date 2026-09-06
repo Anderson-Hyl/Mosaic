@@ -414,16 +414,42 @@ public final class MosaicRootViewController: NSViewController {
     // already cover the split; overview temporarily shows no inspected object.
     let subject: InspectorSubject = store.overview != nil || store.isAppLocked
       ? .empty : store.inspectorSubject
+    let memberStatuses = InspectorViewController.memberAttention(for: subject) { [terminalSessions] in
+      terminalSessions.attention.status(for: $0)
+    }
     inspectorSplitController.inspector.apply(
       subject: subject,
-      statusText: InspectorViewController.attentionText(for: subject) { [terminalSessions] in
-        terminalSessions.attention.status(for: $0)
+      statusText: InspectorViewController.attentionText(for: subject) {
+        memberStatuses[$0] ?? .quiet
       },
-      theme: MosaicTheme(tint: store.tint)
+      theme: MosaicTheme(tint: store.tint), memberStatuses: memberStatuses
     )
     if !store.usesWorkspaceHarness {
       inspectorSplitController.setInspectorPresented(false)
     }
+  }
+
+  func fitInspectedWorkspace(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
+  }
+
+  func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
+    guard store.overview == nil, !store.isAppLocked,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.memberCount > 0,
+      subject.value.isFolded != isFolded else { return }
+    store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+  }
+
+  func navigateToInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID,
+      subject.members.contains(where: { $0.id == nodeID }) else { return }
+    store.send(.workspaceMemberNavigationRequested(workspaceID: workspaceID, nodeID: nodeID))
   }
 
   private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
@@ -1074,6 +1100,15 @@ public final class MosaicRootViewController: NSViewController {
       content: split, autosaveName: "Mosaic.MainWindow.Inspector"
     )
     inspectorSplit.returnFocusToContent = { [weak canvas] in canvas?.focusCanvas() }
+    inspectorSplit.inspector.onFitWorkspace = { [weak self] id in
+      self?.fitInspectedWorkspace(id)
+    }
+    inspectorSplit.inspector.onWorkspaceFoldChanged = { [weak self] id, folded in
+      self?.setInspectedWorkspaceFolded(id, isFolded: folded)
+    }
+    inspectorSplit.inspector.onMemberNavigation = { [weak self] workspaceID, nodeID in
+      self?.navigateToInspectedMember(nodeID, workspaceID: workspaceID)
+    }
     let column = SidebarColumnController()
     let sidebarItem = NSSplitViewItem(viewController: column)
     sidebarItem.minimumThickness = 200

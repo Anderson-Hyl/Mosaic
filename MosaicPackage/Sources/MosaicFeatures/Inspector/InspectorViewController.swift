@@ -2,12 +2,19 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Content for the system Inspector. No editing, navigation, Git queries, or
-/// process inference lives here; attention is supplied by the existing runtime.
+/// Content for the system Inspector. Actions delegate to existing app semantics;
+/// attention is supplied by the existing runtime, not inferred here.
 @MainActor
 final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
+  var onFitWorkspace: ((UUID) -> Void)?
+  var onWorkspaceFoldChanged: ((UUID, Bool) -> Void)?
+  var onMemberNavigation: ((UUID, CanvasNodeID) -> Void)?
+  let memberList = InspectorMemberListView(frame: .zero)
+  private(set) var fitButton = NSButton(title: "Fit Workspace", target: nil, action: nil)
+  private(set) var foldButton = NSButton(title: "Fold Workspace", target: nil, action: nil)
   private var statusText = ""
+  private var memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]
   private var theme: MosaicTheme = .standard
   private let titleLabel = NSTextField(labelWithString: "Inspector")
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
@@ -17,6 +24,7 @@ final class InspectorViewController: NSViewController {
   private let membersLabel = NSTextField(wrappingLabelWithString: "")
   private let attentionLabel = NSTextField(wrappingLabelWithString: "")
   private let details = InspectorDocumentStack()
+  private let actions = NSStackView()
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
 
   override func loadView() {
@@ -37,16 +45,17 @@ final class InspectorViewController: NSViewController {
     view.addSubview(scroll)
     details.orientation = .vertical
     details.alignment = .leading
-    details.spacing = theme.spacingM
+    details.spacing = theme.spacingL
     details.translatesAutoresizingMaskIntoConstraints = false
     scroll.documentView = details
     for (label, identifier, captionText) in [
-      (messageLabel, "message", ""), (nameLabel, "name", "Name"), (summaryLabel, "summary", "About"),
+      (messageLabel, "message", ""), (nameLabel, "name", ""), (summaryLabel, "summary", ""),
       (directoryLabel, "directory", "Directory"), (membersLabel, "members", "Members"),
       (attentionLabel, "attention", "Activity"),
     ] {
       label.setAccessibilityIdentifier("mosaic-inspector-\(identifier)")
       label.maximumNumberOfLines = 0
+      label.alignment = .natural
       label.isSelectable = true
       label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       if captionText.isEmpty {
@@ -54,19 +63,55 @@ final class InspectorViewController: NSViewController {
         label.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
       } else {
         let caption = NSTextField(labelWithString: captionText)
-        caption.alignment = .right
+        caption.alignment = .natural
+        caption.setAccessibilityIdentifier("mosaic-inspector-\(identifier)-caption")
         let row = NSStackView(views: [caption, label])
-        row.orientation = .horizontal
-        row.alignment = .firstBaseline
-        row.spacing = theme.spacingS
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = theme.spacingXS
         details.addArrangedSubview(row)
         NSLayoutConstraint.activate([
-          caption.widthAnchor.constraint(equalToConstant: 64),
+          caption.widthAnchor.constraint(equalTo: row.widthAnchor),
+          label.widthAnchor.constraint(equalTo: row.widthAnchor),
           row.widthAnchor.constraint(equalTo: details.widthAnchor),
         ])
         propertyRows.append((label, caption, row))
+        if label === membersLabel {
+          row.addArrangedSubview(memberList)
+          memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
+        }
       }
     }
+    details.setCustomSpacing(theme.spacingS, after: nameLabel)
+    directoryLabel.lineBreakMode = .byCharWrapping
+    memberList.onNavigate = { [weak self] id in
+      guard let self, case let .workspace(workspace) = self.subject,
+        workspace.members.contains(where: { $0.id == id }) else { return }
+      self.onMemberNavigation?(workspace.value.id, id)
+    }
+    fitButton.bezelStyle = .rounded
+    fitButton.controlSize = .regular
+    fitButton.target = self
+    fitButton.action = #selector(fitWorkspace(_:))
+    fitButton.setAccessibilityIdentifier("mosaic-inspector-fit-workspace")
+    fitButton.toolTip = "Show this workspace on the canvas without changing its layout."
+    foldButton.bezelStyle = .rounded
+    foldButton.controlSize = .regular
+    foldButton.target = self
+    foldButton.action = #selector(changeWorkspaceFold(_:))
+    foldButton.setAccessibilityIdentifier("mosaic-inspector-fold-workspace")
+    let separator = NSBox()
+    separator.boxType = .separator
+    actions.orientation = .vertical
+    actions.alignment = .leading
+    actions.spacing = theme.spacingM
+    actions.setAccessibilityIdentifier("mosaic-inspector-actions")
+    actions.addArrangedSubview(separator)
+    actions.addArrangedSubview(fitButton)
+    actions.addArrangedSubview(foldButton)
+    details.addArrangedSubview(actions)
+    actions.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
+    separator.widthAnchor.constraint(equalTo: actions.widthAnchor).isActive = true
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: theme.spacingM),
       header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: theme.spacingL),
@@ -82,11 +127,14 @@ final class InspectorViewController: NSViewController {
     render()
   }
 
-  func apply(subject: InspectorSubject, statusText: String, theme: MosaicTheme) {
-    guard self.subject != subject || self.statusText != statusText || self.theme != theme else { return }
+  func apply(subject: InspectorSubject, statusText: String, theme: MosaicTheme,
+    memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]) {
+    guard self.subject != subject || self.statusText != statusText || self.theme != theme
+      || self.memberStatuses != memberStatuses else { return }
     self.subject = subject
     self.statusText = statusText
     self.theme = theme
+    self.memberStatuses = memberStatuses
     if isViewLoaded { render() }
   }
 
@@ -105,27 +153,61 @@ final class InspectorViewController: NSViewController {
     }.joined(separator: " · ")
   }
 
+  static func memberAttention(for subject: InspectorSubject,
+    status: (CanvasNodeID) -> TileAttentionStatus) -> [CanvasNodeID: TileAttentionStatus] {
+    guard case let .workspace(workspace) = subject else { return [:] }
+    return Dictionary(uniqueKeysWithValues: workspace.processMemberIDs.map { ($0, status($0)) })
+  }
+
+  @objc private func fitWorkspace(_ sender: Any?) {
+    guard case let .workspace(workspace) = subject else { return }
+    onFitWorkspace?(workspace.value.id)
+  }
+
+  @objc private func changeWorkspaceFold(_ sender: Any?) {
+    guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
+    onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
+  }
+
   private func render() {
-    titleLabel.font = theme.fontHeadline
-    titleLabel.textColor = theme.colors.text
+    titleLabel.font = theme.fontRegular
+    titleLabel.textColor = theme.colors.grayText
     for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, membersLabel, attentionLabel] {
       label.font = theme.fontRegular
       label.textColor = label === messageLabel ? theme.colors.grayText : theme.colors.text
     }
+    nameLabel.font = theme.fontTitle
+    summaryLabel.textColor = theme.colors.grayText
     for property in propertyRows {
-      property.caption.font = theme.fontRegular
+      property.caption.font = theme.fontCaption
       property.caption.textColor = theme.colors.grayText
     }
     var message = "", name = "", summary = "", directory = "", members = "", attention = ""
     titleLabel.stringValue = "Inspector"
     directoryLabel.toolTip = nil
+    fitButton.isHidden = true
+    actions.isHidden = true
+    fitButton.isEnabled = false
+    foldButton.isHidden = true
+    foldButton.isEnabled = false
+    var listedMembers: [InspectorSubject.Member] = []
     switch subject {
     case .empty:
       message = "Select a workspace to inspect its details."
     case .unsupportedSelection:
       message = "Tile details are not available in the Inspector yet. Select a workspace."
     case let .workspace(workspace):
+      fitButton.isHidden = false
+      actions.isHidden = false
+      fitButton.isEnabled = true
       let value = workspace.value
+      listedMembers = workspace.members
+      foldButton.isHidden = false
+      foldButton.isEnabled = workspace.memberCount > 0
+      foldButton.title = value.isFolded ? "Unfold Workspace" : "Fold Workspace"
+      foldButton.toolTip = value.isFolded
+        ? "Restore the member layout. Zoomed-out views may still aggregate tiles."
+        : "Hide member tiles without moving them or stopping their sessions."
       titleLabel.stringValue = "Workspace"
       name = value.name.isEmpty ? "Untitled Workspace" : value.name
       summary = value.summary
@@ -143,6 +225,7 @@ final class InspectorViewController: NSViewController {
       label.isHidden = text.isEmpty
     }
     for property in propertyRows { property.row.isHidden = property.value.isHidden }
+    memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses)
   }
 }
 

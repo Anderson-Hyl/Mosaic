@@ -20,6 +20,246 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorMemberAttentionReadsRuntimeWithoutAcknowledgingWaiting() {
+    let attention = TileAttentionStore()
+    attention.now = { Date(timeIntervalSince1970: 1_700_000_000) }
+    attention.bell(for: tileID)
+    let before = attention.record(for: tileID)
+    let statuses = InspectorViewController.memberAttention(for: state().inspectorSubject, status: attention.status)
+    expectNoDifference(statuses, [tileID: .waiting])
+    expectNoDifference(attention.record(for: tileID), before)
+    var note = state()
+    note.canvas.nodes[id: tileID]?.kind = .note
+    var reads = 0
+    let ignored = InspectorViewController.memberAttention(for: note.inspectorSubject) { _ in
+      reads += 1
+      return .waiting
+    }
+    #expect(ignored.isEmpty)
+    expectNoDifference(reads, 0)
+  }
+
+  @Test(arguments: [TileAttentionStatus.quiet, .running, .waiting, .succeeded, .failed])
+  func inspectorMemberStatusRefreshPreservesSelectionAndDoesNotNavigate(status: TileAttentionStatus) throws {
+    _ = NSApplication.shared
+    let list = InspectorMemberListView(frame: .init(x: 0, y: 0, width: 240, height: 88))
+    let noteID = CanvasNodeID(rawValue: roomID)
+    let members: [InspectorSubject.Member] = [
+      .init(id: tileID, title: "Shell", kind: .terminal, isHidden: true),
+      .init(id: noteID, title: "Notes", kind: .note, isHidden: false),
+    ]
+    list.apply(members: members, theme: .standard, statuses: [tileID: .quiet])
+    let table = try #require(list.documentView as? NSTableView)
+    table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    var navigations = 0
+    list.onNavigate = { _ in navigations += 1 }
+    list.apply(members: members, theme: .standard, statuses: [tileID: status, noteID: .waiting])
+    expectNoDifference(table.selectedRow, 1)
+    expectNoDifference(navigations, 0)
+    let shell = try #require(list.tableView(table, viewFor: nil, row: 0) as? NSTableCellView)
+    #expect(shell.textField?.stringValue.contains(status.rawValue.capitalized) == true)
+    #expect(shell.textField?.stringValue.contains("Folded") == true)
+    let note = try #require(list.tableView(table, viewFor: nil, row: 1) as? NSTableCellView)
+    #expect(note.textField?.stringValue.contains("Waiting") == false)
+    list.apply(members: members, theme: .standard)
+    let cleared = try #require(list.tableView(table, viewFor: nil, row: 0) as? NSTableCellView)
+    expectNoDifference(cleared.textField?.stringValue, "Shell\nTerminal · Folded")
+  }
+
+  @Test func inspectorMembersReflectMembershipFoldAndReveal() {
+    var current = state()
+    guard case let .workspace(folded) = current.inspectorSubject else { Issue.record("Missing workspace"); return }
+    expectNoDifference(folded.members, [.init(id: tileID, title: "Shell", kind: .terminal, isHidden: true)])
+    current.revealedWorkspaceMemberIDs = [tileID]
+    guard case let .workspace(revealed) = current.inspectorSubject else { Issue.record("Missing workspace"); return }
+    #expect(!revealed.members[0].isHidden)
+    current.canvas.nodes[id: tileID]?.workspaceID = nil
+    guard case let .workspace(empty) = current.inspectorSubject else { Issue.record("Missing workspace"); return }
+    #expect(empty.members.isEmpty)
+  }
+
+  @Test(arguments: [1, 1000])
+  func inspectorMemberListIsBoundedAndNavigationUsesCurrentMembers(count: Int) throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let members = (0..<count).map { index in
+      InspectorSubject.Member(id: .init(rawValue: UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", index + 10000))!),
+        title: "Member \(index)", kind: .note, isHidden: true)
+    }
+    let subject = InspectorSubject.workspace(.init(value: state().canvas.workspaceDomains[0],
+      memberCount: count, processMemberIDs: [], members: members))
+    inspector.apply(subject: subject, statusText: "", theme: .standard)
+    expectNoDifference(inspector.memberList.members, members)
+    let height = try #require(inspector.memberList.constraints.first { $0.firstAttribute == .height })
+    expectNoDifference(height.constant, CGFloat(min(6, count)) * 44)
+    var destinations: [CanvasNodeID] = []
+    inspector.onMemberNavigation = { id, memberID in
+      expectNoDifference(id, self.workspaceID)
+      destinations.append(memberID)
+    }
+    inspector.memberList.navigate(to: members.last!.id)
+    expectNoDifference(destinations, [members.last!.id])
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    inspector.memberList.navigate(to: members.last!.id)
+    expectNoDifference(destinations, [members.last!.id])
+    #expect(inspector.memberList.members.isEmpty && inspector.memberList.isHidden)
+  }
+
+  @Test func inspectorMemberNavigationRejectsWrongWorkspaceAndNonMember() {
+    _ = NSApplication.shared
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.navigateToInspectedMember(tileID, workspaceID: roomID)
+    root.navigateToInspectedMember(.init(rawValue: roomID), workspaceID: workspaceID)
+    expectNoDifference(store.withState { $0 }, initial)
+  }
+
+  @Test func inspectorFoldReflectsPersistentStateAndSendsExplicitIntent() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var requestedIDs: [UUID] = []
+    var requestedStates: [Bool] = []
+    inspector.onWorkspaceFoldChanged = { id, folded in
+      requestedIDs.append(id)
+      requestedStates.append(folded)
+    }
+    let action = try #require(inspector.foldButton.action)
+    #expect(inspector.foldButton.isHidden)
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    expectNoDifference(inspector.foldButton.title, "Unfold Workspace")
+    #expect(inspector.foldButton.isEnabled)
+    _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
+    expectNoDifference(requestedStates, [false])
+    current.canvas.workspaceDomains[0].isFolded = false
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    expectNoDifference(inspector.foldButton.title, "Fold Workspace")
+    _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
+    expectNoDifference(requestedIDs, [workspaceID, workspaceID])
+    expectNoDifference(requestedStates, [false, true])
+    current.canvas.nodes = []
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    #expect(!inspector.foldButton.isEnabled)
+    _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      #expect(inspector.foldButton.isHidden && !inspector.foldButton.isEnabled)
+      _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
+    }
+    expectNoDifference(requestedStates, [false, true])
+  }
+
+  @Test func inspectorFoldRejectsStaleAndAlreadySatisfiedRequests() {
+    _ = NSApplication.shared
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.setInspectedWorkspaceFolded(workspaceID, isFolded: true)
+    root.setInspectedWorkspaceFolded(roomID, isFolded: false)
+    expectNoDifference(store.withState { $0 }, initial)
+    var unsupported = initial
+    unsupported.canvas.selection = [tileID]
+    let unsupportedStore = Store(initialState: unsupported) { AppFeature() }
+    let unsupportedRoot = MosaicRootViewController(store: unsupportedStore)
+    unsupportedRoot.setInspectedWorkspaceFolded(workspaceID, isFolded: false)
+    expectNoDifference(unsupportedStore.withState { $0 }, unsupported)
+  }
+
+  @Test(arguments: [270.0, 320.0])
+  func inspectorDetailsUseLeadingSectionsAndFullWidthValues(width: Double) throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: width, height: 700),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = inspector
+    window.setContentSize(.init(width: width, height: 700))
+    defer { window.close() }
+    var initial = state()
+    initial.canvas.workspaceDomains[0].name = "A long workspace name that needs room to wrap without a redundant Name caption"
+    initial.canvas.workspaceDomains[0].summary = "Project context and purpose."
+    initial.canvas.workspaceDomains[0].directoryPath = "/Users/example/" + String(repeating: "LongPathComponent", count: 8)
+    inspector.apply(subject: initial.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    window.layoutIfNeeded()
+    inspector.view.layoutSubtreeIfNeeded()
+    let name = try #require(label("name", in: inspector.view))
+    #expect(name.font!.pointSize > (try #require(label("directory", in: inspector.view))).font!.pointSize)
+    #expect(name.frame.height > name.font!.pointSize * 2)
+    #expect(label("name-caption", in: inspector.view) == nil)
+    #expect(label("summary-caption", in: inspector.view) == nil)
+    for field in ["directory", "members", "attention"] {
+      let value = try #require(label(field, in: inspector.view))
+      let caption = try #require(label("\(field)-caption", in: inspector.view))
+      let section = try #require(value.superview as? NSStackView)
+      expectNoDifference(section.orientation, .vertical)
+      expectNoDifference(section.alignment, .leading)
+      expectNoDifference(caption.alignment, .natural)
+      // Auto Layout constrains the alignment rect; NSTextField's drawing
+      // frame includes native text overhang and is intentionally wider.
+      #expect(abs(value.alignmentRect(forFrame: value.frame).width - section.frame.width) < 0.5)
+      let valueRect = value.convert(value.bounds, to: inspector.view)
+      let captionRect = caption.convert(caption.bounds, to: inspector.view)
+      #expect(abs(valueRect.minX - captionRect.minX) < 0.5)
+      #expect(captionRect.minY >= valueRect.maxY)
+    }
+    let directory = try #require(label("directory", in: inspector.view))
+    #expect(directory.frame.height > directory.font!.pointSize * 2)
+    #expect(inspector.fitButton.superview?.isHidden == false)
+    initial.canvas.workspaceDomains[0].directoryPath = nil
+    initial.canvas.workspaceDomains[0].summary = ""
+    inspector.apply(subject: initial.inspectorSubject, statusText: "", theme: .standard)
+    #expect(directory.superview?.isHidden == true)
+    #expect(label("summary", in: inspector.view)?.isHidden == true)
+    #expect(label("attention", in: inspector.view)?.superview?.isHidden == true)
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(inspector.fitButton.superview?.isHidden == true)
+  }
+
+  @Test func inspectorFitUsesCurrentSubjectAndRejectsEmptySelection() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var requested: [UUID] = []
+    inspector.onFitWorkspace = { requested.append($0) }
+    let action = try #require(inspector.fitButton.action)
+    #expect(inspector.fitButton.isHidden)
+    inspector.apply(subject: state().inspectorSubject, statusText: "", theme: .standard)
+    #expect(!inspector.fitButton.isHidden && inspector.fitButton.isEnabled)
+    #expect(NSApp.sendAction(action, to: inspector.fitButton.target, from: inspector.fitButton))
+    expectNoDifference(requested, [workspaceID])
+    var changed = state()
+    let nextID = UUID(uuidString: "00000000-0000-4000-8000-000000000905")!
+    changed.canvas.workspaceDomains[0].id = nextID
+    changed.expandedWorkspaceID = nextID
+    inspector.apply(subject: changed.inspectorSubject, statusText: "", theme: .standard)
+    #expect(NSApp.sendAction(action, to: inspector.fitButton.target, from: inspector.fitButton))
+    expectNoDifference(requested, [workspaceID, nextID])
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      #expect(inspector.fitButton.isHidden && !inspector.fitButton.isEnabled)
+      _ = NSApp.sendAction(action, to: inspector.fitButton.target, from: inspector.fitButton)
+    }
+    expectNoDifference(requested, [workspaceID, nextID])
+  }
+
+  @Test func inspectorFitRejectsStaleTargetBeforeSendingNavigation() {
+    _ = NSApplication.shared
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.fitInspectedWorkspace(UUID(uuidString: "00000000-0000-4000-8000-000000000906")!)
+    expectNoDifference(store.withState { $0 }, initial)
+    var unsupported = state()
+    unsupported.canvas.selection = [tileID]
+    let unsupportedStore = Store(initialState: unsupported) { AppFeature() }
+    let unsupportedRoot = MosaicRootViewController(store: unsupportedStore)
+    unsupportedRoot.fitInspectedWorkspace(workspaceID)
+    expectNoDifference(unsupportedStore.withState { $0 }, unsupported)
+  }
+
   private func state() -> AppFeature.State {
     AppFeature.State(
       phase: .ready,
