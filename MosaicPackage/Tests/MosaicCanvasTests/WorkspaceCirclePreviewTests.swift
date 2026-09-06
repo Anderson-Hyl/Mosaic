@@ -7,6 +7,42 @@ import Testing
 
 @MainActor
 struct WorkspaceCirclePreviewTests {
+  @Test func foldedCountsUseExplicitMembershipAndRuntimeRevealWithoutRerouting() throws {
+    let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = true
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
+    var workspace = CanvasWorkspace(id: id, name: "Folded", anchor: .zero)
+    workspace.isFolded = true
+    let member = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000912")!),
+      kind: .note, title: "Member", frame: CanvasRect(x: 180, y: 0, width: 160, height: 100),
+      workspaceID: id)
+    let free = CanvasNode(
+      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000913")!),
+      kind: .note, title: "Free", frame: CanvasRect(x: 180, y: 140, width: 160, height: 100))
+    controller.apply(workspaces: [workspace], nodes: [member, free])
+    let size = CanvasSize(width: 1000, height: 800)
+    controller.project(viewport: .default, viewSize: size)
+    expectNoDifference(controller.circlePreview.items.first?.visibilityText, "Folded · 1 hidden")
+    let routes = controller.circleRouteCache.recomputeCount
+    controller.presentation = .init(revealedMemberIDs: [member.id, free.id])
+    expectNoDifference(controller.circlePreview.items.first?.visibilityText, "Folded · 1 shown · 0 hidden")
+    expectNoDifference(controller.circleRouteCache.recomputeCount, routes)
+    expectNoDifference(controller.nodes, [member, free])
+    workspace.isFolded = false
+    controller.apply(workspaces: [workspace], nodes: [member, free])
+    controller.circleAggregatedWorkspaceIDs = [id]
+    controller.project(viewport: CanvasViewport(zoom: 0.1), viewSize: size)
+    let item = try #require(controller.circlePreview.items.first)
+    expectNoDifference(item.circle.width, 56)
+    #expect(!item.isFolded)
+    expectNoDifference(item.visibilityText, "")
+    expectNoDifference(controller.circleRouteCache.recomputeCount, routes)
+  }
+
   @Test(arguments: [12, 50, 1000])
   func cameraOnlyProjectionReusesWorldRoutes(count: Int) throws {
     let controller = WorkspaceHarnessController()

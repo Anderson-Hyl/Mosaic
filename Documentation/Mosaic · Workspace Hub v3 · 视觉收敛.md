@@ -199,3 +199,18 @@ Circle / Zoom 独立回归 17 tests / 4 suites 完整通过，日志
 仍提前结束（最后输出为 canvasEscapeRespectsEditingBeforeExitingWorkspaceFocus），不能据此
 归因于单个 harness 测试；相关日志 `/tmp/mosaic-workspace-canvas-regression-tests.log`。
 上述 163 + 17 项为不重复的通过分组，不能替代完整原生窗口测试验收。
+
+## V3l · 折叠身份与按需显隐摘要
+
+圆形 Hub 在持久 isFolded 为真时增加一层中性背板轮廓；圆内仍只保留同色 glyph / 总数，
+名称与 waiting 层级不变。背板沿用现有 spacing 和颜色，不加实时材质、持续动画或新 palette。
+36pt 以下不绘制背板，56pt 以下仍不展开 hover 摘要。背板计入绘制裁剪但不扩大圆形命中。
+
+Hover 摘要前置 Folded / shown / hidden，完整文字也进入现有 VoiceOver label/help。
+隐藏数来自 explicit membership 与 runtime reveal，不把未归组 tile、屏幕外成员或缩放聚合
+混为持久折叠；reveal 改变摘要但不改变路线几何。waiting / hidden 单次遍历统计，无临时筛选数组。
+
+60 tests / 8 suites 完整通过，Debug build succeeded、diff check 通过。新增深浅色真实像素、
+selection 保留、背板非命中、36pt 降级、空组、露出与远景聚合隔离、路线缓存回归。
+日志 `/tmp/mosaic-circle-fold-identity-tests.log`、`/tmp/mosaic-circle-fold-identity-build.log`。
+未重启 Mosaic；新背板的实际观感仍待手动检查。

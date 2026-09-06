@@ -7,6 +7,67 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func foldedBackplateChangesShapeWithoutChangingCoreOrSelection(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = NSAppearance(named: appearance)
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8,
+      waitingCount: 1, isSelected: true)
+    view.apply(items: [item], theme: .standard)
+    let expanded = try render(view)
+    item.isFolded = true
+    item.hiddenCount = 7
+    view.apply(items: [item], theme: .standard)
+    let folded = try render(view)
+    let backplate = try #require(WorkspaceCirclePreviewView.foldedBackplate(for: item, theme: .standard))
+    #expect(backplate.minY < item.circle.minY)
+    #expect(WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard).contains(backplate))
+    #expect(try #require(expanded.colorAt(x: 120, y: 36)).alphaComponent < 0.01)
+    #expect(try #require(folded.colorAt(x: 120, y: 36)).alphaComponent > 0.1)
+    expectNoDifference(folded.colorAt(x: 120, y: 48), expanded.colorAt(x: 120, y: 48))
+    expectNoDifference(folded.colorAt(x: 78, y: 80), expanded.colorAt(x: 78, y: 80))
+    expectNoDifference(view.items.first?.circle, item.circle)
+    #expect(view.hitTest(CGPoint(x: 120, y: 36)) == nil)
+    view.updateHover(at: CGPoint(x: 120, y: 36))
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    expectNoDifference(item.detailText, "Folded · 1 shown · 7 hidden")
+  }
+
+  @Test(arguments: [28.0, 36, 56, 80])
+  func foldDecorationKeepsSmallCircleDegradation(diameter: Double) {
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: diameter, height: diameter), name: "Workspace", count: 0)
+    #expect(WorkspaceCirclePreviewView.foldedBackplate(for: item, theme: .standard) == nil)
+    item.isFolded = true
+    expectNoDifference(WorkspaceCirclePreviewView.foldedBackplate(for: item, theme: .standard) != nil, diameter >= 36)
+    expectNoDifference(item.visibilityText, "Folded · 0 hidden")
+  }
+
+  @Test func foldDetailsAreAvailableWithoutHoverAndDoNotImplyAggregationIsFolded() throws {
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    let view = WorkspaceCirclePreviewView(frame: host.bounds)
+    host.addSubview(view)
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 56, height: 56), name: "Workspace", count: 8,
+      context: "Project", isFolded: true, hiddenCount: 8)
+    view.apply(items: [item], theme: .standard)
+    let accessible = try #require(view.accessibilityChildren()?.first as? NSAccessibilityElement)
+    #expect(accessible.accessibilityLabel()?.contains("Folded · 8 hidden") == true)
+    #expect(accessible.accessibilityHelp()?.contains("Folded · 8 hidden · Project") == true)
+    expectNoDifference(view.hoveredWorkspaceID, nil)
+    item.hiddenCount = 6
+    view.apply(items: [item], theme: .standard)
+    #expect(accessible.accessibilityLabel()?.contains("2 shown · 6 hidden") == true)
+    item.isFolded = false
+    view.apply(items: [item], theme: .standard)
+    expectNoDifference(item.detailText, "Project")
+    #expect(accessible.accessibilityLabel()?.contains("Folded") == false)
+  }
+
   @Test func hoverIsTransientDoesNotSelectAndExposesContextToAccessibility() throws {
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
     let view = WorkspaceCirclePreviewView(frame: host.bounds)

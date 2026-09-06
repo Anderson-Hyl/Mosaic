@@ -14,6 +14,19 @@ final class WorkspaceCirclePreviewView: NSView {
     var waitingCount: Int = 0
     var isSelected = false
     var context = ""
+    var isFolded = false
+    var hiddenCount = 0
+
+    var visibilityText: String {
+      guard isFolded else { return "" }
+      let hidden = min(max(0, hiddenCount), max(0, count))
+      let shown = max(0, count - hidden)
+      return shown > 0 ? "Folded · \(shown) shown · \(hidden) hidden" : "Folded · \(hidden) hidden"
+    }
+
+    var detailText: String {
+      [visibilityText, context].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
   }
   var items: [Item] = []
   var theme = MosaicTheme.standard
@@ -128,7 +141,8 @@ final class WorkspaceCirclePreviewView: NSView {
       guard Thread.isMainThread else { return nil }
       return MainActor.assumeIsolated { [context] in
         guard let item = context.item else { return nil }
-        return "\(item.name), \(item.count) tiles, \(item.waitingCount) waiting"
+        return ["\(item.name), \(item.count) tiles, \(item.waitingCount) waiting", item.visibilityText]
+          .filter { !$0.isEmpty }.joined(separator: ". ")
       }
     }
 
@@ -144,7 +158,7 @@ final class WorkspaceCirclePreviewView: NSView {
       guard Thread.isMainThread else { return nil }
       return MainActor.assumeIsolated { [context] in
         guard let item = context.item else { return nil }
-        return [item.context, "Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection."]
+        return [item.detailText, "Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection."]
           .filter { !$0.isEmpty }.joined(separator: ". ")
       }
     }
@@ -192,16 +206,25 @@ final class WorkspaceCirclePreviewView: NSView {
     var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread,
       dy: -MosaicSelectionChrome.haloSpread)
     guard item.circle.width >= 36 else { return result }
+    if let backplate = foldedBackplate(for: item, theme: theme) {
+      result = result.union(backplate.insetBy(dx: -1, dy: -1))
+    }
     let name = contentLayout(in: item.circle, theme: theme).name
     result = result.union(name)
     if item.waitingCount > 0 {
       result = result.union(CGRect(x: name.minX, y: name.maxY + theme.spacingXS,
         width: name.width, height: 20))
     }
-    if !item.context.isEmpty {
+    if !item.detailText.isEmpty {
       result = result.union(contextFrame(for: item, theme: theme))
     }
     return result
+  }
+
+  static func foldedBackplate(for item: Item, theme: MosaicTheme) -> CGRect? {
+    guard item.isFolded, item.circle.width >= 36 else { return nil }
+    return item.circle.insetBy(dx: theme.spacingXS, dy: theme.spacingXS)
+      .offsetBy(dx: 0, dy: -theme.spacingS)
   }
 
   static func contextFrame(for item: Item, theme: MosaicTheme) -> CGRect {
@@ -258,6 +281,14 @@ final class WorkspaceCirclePreviewView: NSView {
     let identity = identitySymbol()
     for item in items where Self.drawingBounds(for: item, theme: theme).intersects(dirtyRect) {
       let path = NSBezierPath(ovalIn: item.circle)
+      if let rect = Self.foldedBackplate(for: item, theme: theme) {
+        let backplate = NSBezierPath(ovalIn: rect)
+        theme.colors.background.setFill()
+        backplate.fill()
+        theme.colors.grayText.setStroke()
+        backplate.lineWidth = 1
+        backplate.stroke()
+      }
       if item.isSelected {
         let halo = NSBezierPath(ovalIn: item.circle.insetBy(
           dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread))
@@ -290,8 +321,8 @@ final class WorkspaceCirclePreviewView: NSView {
             .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
           ])
       }
-      if hoveredWorkspaceID == item.workspaceID, accessibilityAvailable, !item.context.isEmpty {
-        (item.context as NSString).draw(in: Self.contextFrame(for: item, theme: theme),
+      if hoveredWorkspaceID == item.workspaceID, accessibilityAvailable, !item.detailText.isEmpty {
+        (item.detailText as NSString).draw(in: Self.contextFrame(for: item, theme: theme),
           withAttributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.grayText,
             .paragraphStyle: centered])
       }

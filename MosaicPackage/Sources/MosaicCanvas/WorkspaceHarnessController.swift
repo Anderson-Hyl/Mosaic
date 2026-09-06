@@ -4011,13 +4011,19 @@ public final class WorkspaceHarnessController {
         circle = CGRect(x: circle.midX - diameter / 2, y: circle.midY - diameter / 2, width: diameter, height: diameter)
       }
       let workspaceMembers = members[workspace.id] ?? []
+      let memberCounts = workspaceMembers.reduce(into: (waiting: 0, hidden: 0)) { counts, member in
+        if waiting.contains(member.id) { counts.waiting += 1 }
+        if hidden.contains(member.id) { counts.hidden += 1 }
+      }
       let item = WorkspaceCirclePreviewView.Item(workspaceID: workspace.id, circle: circle, name: workspace.name,
           count: workspaceMembers.count,
-          waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count,
+          waitingCount: memberCounts.waiting,
           isSelected: presentation.expandedWorkspaceID == workspace.id,
           context: [workspace.summary.isEmpty ? workspace.directoryPath ?? "" : workspace.summary,
             workspace.shortcutDigit.map { "⌘⇧\($0)" } ?? ""]
-            .filter { !$0.isEmpty }.joined(separator: " · "))
+            .filter { !$0.isEmpty }.joined(separator: " · "),
+          isFolded: workspace.isFolded,
+          hiddenCount: memberCounts.hidden)
       if WorkspaceCirclePreviewView.drawingBounds(for: item, theme: theme).intersects(viewport) {
         items.append(item)
       }
