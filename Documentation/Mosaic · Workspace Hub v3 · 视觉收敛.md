@@ -52,3 +52,12 @@ V2 含裁剪的外观/交互 10 tests / 2 suites 通过，Debug build succeeded�
 日志 `/tmp/mosaic-hub-ink-tests.log`、`/tmp/mosaic-hub-checkpoint-tests.log`、
 `/tmp/mosaic-hub-surface-tests.log`、`/tmp/mosaic-hub-surface-build.log`。
 没有启动应用、采集用户桌面或运行 Instruments；不能据此声称新材质已通过用户视觉/整帧性能验收。
+
+## V3a · Inspector 快捷键
+
+Shortcut 使用原生 Inspector 的 leading 属性行，展示 Workspace 的 `⌘⇧digit`（0–9），
+不误用 tile 的 `⌘digit`。未绑定显示 Not assigned；空/不支持 subject 清空并隐藏整行。
+不添加新快捷键注册、编辑副作用或 Hub 常驻文本。
+
+19 tests / 1 suite 完整通过，Debug build succeeded，diff check 通过。
+日志 `/tmp/mosaic-inspector-shortcut-tests.log`、`/tmp/mosaic-inspector-shortcut-build.log`。

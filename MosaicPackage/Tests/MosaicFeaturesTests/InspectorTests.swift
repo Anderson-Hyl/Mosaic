@@ -20,6 +20,29 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorShortcutTracksSubjectAndUsesWorkspaceChord() throws {
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let shortcut = try #require(label("shortcut", in: inspector.view))
+    var current = state()
+    for digit in [0, 9] {
+      current.canvas.workspaceDomains[0].shortcutDigit = digit
+      inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+      expectNoDifference(shortcut.stringValue, "⌘⇧\(digit)")
+      #expect(!shortcut.isHidden)
+      #expect(shortcut.isSelectable)
+      expectNoDifference(shortcut.alignment, .natural)
+    }
+    current.canvas.workspaceDomains[0].shortcutDigit = nil
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    expectNoDifference(shortcut.stringValue, "Not assigned")
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      expectNoDifference(shortcut.stringValue, "")
+      #expect(shortcut.superview?.isHidden == true)
+    }
+  }
+
   @Test func inspectorMemberAttentionReadsRuntimeWithoutAcknowledgingWaiting() {
     let attention = TileAttentionStore()
     attention.now = { Date(timeIntervalSince1970: 1_700_000_000) }

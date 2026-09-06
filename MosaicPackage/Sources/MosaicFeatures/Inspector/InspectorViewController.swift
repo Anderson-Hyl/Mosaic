@@ -21,6 +21,7 @@ final class InspectorViewController: NSViewController {
   private let nameLabel = NSTextField(wrappingLabelWithString: "")
   private let summaryLabel = NSTextField(wrappingLabelWithString: "")
   private let directoryLabel = NSTextField(wrappingLabelWithString: "")
+  private let shortcutLabel = NSTextField(wrappingLabelWithString: "")
   private let membersLabel = NSTextField(wrappingLabelWithString: "")
   private let attentionLabel = NSTextField(wrappingLabelWithString: "")
   private let details = InspectorDocumentStack()
@@ -50,7 +51,8 @@ final class InspectorViewController: NSViewController {
     scroll.documentView = details
     for (label, identifier, captionText) in [
       (messageLabel, "message", ""), (nameLabel, "name", ""), (summaryLabel, "summary", ""),
-      (directoryLabel, "directory", "Directory"), (membersLabel, "members", "Members"),
+      (directoryLabel, "directory", "Directory"), (shortcutLabel, "shortcut", "Shortcut"),
+      (membersLabel, "members", "Members"),
       (attentionLabel, "attention", "Activity"),
     ] {
       label.setAccessibilityIdentifier("mosaic-inspector-\(identifier)")
@@ -172,7 +174,7 @@ final class InspectorViewController: NSViewController {
   private func render() {
     titleLabel.font = theme.fontRegular
     titleLabel.textColor = theme.colors.grayText
-    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, membersLabel, attentionLabel] {
+    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, shortcutLabel, membersLabel, attentionLabel] {
       label.font = theme.fontRegular
       label.textColor = label === messageLabel ? theme.colors.grayText : theme.colors.text
     }
@@ -182,7 +184,7 @@ final class InspectorViewController: NSViewController {
       property.caption.font = theme.fontCaption
       property.caption.textColor = theme.colors.grayText
     }
-    var message = "", name = "", summary = "", directory = "", members = "", attention = ""
+    var message = "", name = "", summary = "", directory = "", shortcut = "", members = "", attention = ""
     titleLabel.stringValue = "Inspector"
     directoryLabel.toolTip = nil
     fitButton.isHidden = true
@@ -213,12 +215,18 @@ final class InspectorViewController: NSViewController {
       summary = value.summary
       directory = value.directoryPath ?? ""
       directoryLabel.toolTip = value.directoryPath
+      if let digit = value.shortcutDigit, CanvasWorkspace.isValidShortcut(digit) {
+        shortcut = "⌘⇧\(digit)"
+      } else {
+        shortcut = "Not assigned"
+      }
       members = "\(workspace.memberCount) \(workspace.memberCount == 1 ? "tile" : "tiles") · \(value.isFolded ? "Folded" : "Unfolded")"
       attention = statusText
     }
     for (label, text) in [
       (messageLabel, message), (nameLabel, name), (summaryLabel, summary),
-      (directoryLabel, directory), (membersLabel, members), (attentionLabel, attention),
+      (directoryLabel, directory), (shortcutLabel, shortcut),
+      (membersLabel, members), (attentionLabel, attention),
     ] {
       // Runtime attention updates must not reset selection in an unchanged path.
       if label.stringValue != text { label.stringValue = text }
