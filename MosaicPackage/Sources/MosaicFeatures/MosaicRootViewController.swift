@@ -483,6 +483,14 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: nil))
   }
 
+  func hideInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.isFolded,
+      subject.members.contains(where: { $0.id == nodeID && !$0.isHidden }) else { return }
+    store.send(.workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID))
+  }
+
   func moveInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID, destinationID: UUID) {
     guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1160,6 +1168,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onMemberDisconnect = { [weak self] workspaceID, nodeID in
       self?.disconnectInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onMemberHide = { [weak self] workspaceID, nodeID in
+      self?.hideInspectedMember(nodeID, workspaceID: workspaceID)
     }
     inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
       self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)

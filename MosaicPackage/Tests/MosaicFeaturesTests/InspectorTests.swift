@@ -20,6 +20,93 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorCanRehideOnlyTemporarilyShownMembers() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    #expect(inspector.memberList.menu(forMember: tileID)?.items.contains { $0.title == "Hide on Canvas" } == false)
+    current.revealedWorkspaceMemberIDs = [tileID]
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let menu = try #require(inspector.memberList.menu(forMember: tileID))
+    let hide = try #require(menu.items.first { $0.title == "Hide on Canvas" })
+    let action = try #require(hide.action)
+    var hidden: [CanvasNodeID] = []
+    inspector.onMemberHide = { id, member in
+      expectNoDifference(id, workspaceID)
+      hidden.append(member)
+    }
+    let table = try #require(inspector.memberList.documentView as? NSTableView)
+    let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+    #expect(cell.accessibilityCustomActions()?.contains { $0.name == "Hide on Canvas" } == true)
+    #expect(cell.accessibilityLabel()?.contains("Shown temporarily") == true)
+    _ = NSApp.sendAction(action, to: hide.target, from: hide)
+    expectNoDifference(hidden, [tileID])
+    current.revealedWorkspaceMemberIDs = []
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(action, to: hide.target, from: hide)
+    expectNoDifference(hidden, [tileID])
+    current.revealedWorkspaceMemberIDs = [tileID]
+    current.canvas.workspaceDomains[0].isFolded = false
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    #expect(inspector.memberList.menu(forMember: tileID)?.items.contains { $0.title == "Hide on Canvas" } == false)
+    _ = NSApp.sendAction(action, to: hide.target, from: hide)
+    expectNoDifference(hidden, [tileID])
+  }
+
+  @Test func unfoldingRefreshesMemberActionsEvenWhenMemberValuesAreUnchanged() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    current.revealedWorkspaceMemberIDs = [tileID]
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let table = try #require(inspector.memberList.documentView as? NSTableView)
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    let members = inspector.memberList.members
+    current.canvas.workspaceDomains[0].isFolded = false
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    expectNoDifference(inspector.memberList.members, members)
+    expectNoDifference(table.selectedRow, 0)
+    let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+    #expect(cell.accessibilityLabel()?.contains("Shown temporarily") == false)
+    #expect(cell.accessibilityCustomActions()?.contains { $0.name == "Hide on Canvas" } == false)
+  }
+
+  @Test func inspectorHideChangesOnlyRuntimeRevealAndRejectsRepeatOrStaleRequests() {
+    var initial = state()
+    initial.revealedWorkspaceMemberIDs = [tileID]
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.hideInspectedMember(tileID, workspaceID: roomID)
+    expectNoDifference(store.state, initial)
+    expectDifference(store.state) {
+      root.hideInspectedMember(tileID, workspaceID: workspaceID)
+    } changes: {
+      $0.revealedWorkspaceMemberIDs = []
+    }
+    let hidden = store.state
+    root.hideInspectedMember(tileID, workspaceID: workspaceID)
+    expectNoDifference(store.state, hidden)
+  }
+
+  @Test func inspectorHideRejectsUnfoldedAndModalSubjects() {
+    var initial = state()
+    initial.canvas.workspaceDomains[0].isFolded = false
+    initial.revealedWorkspaceMemberIDs = [tileID]
+    let unfolded = Store(initialState: initial) { AppFeature() }
+    MosaicRootViewController(store: unfolded).hideInspectedMember(tileID, workspaceID: workspaceID)
+    expectNoDifference(unfolded.state, initial)
+    initial.canvas.workspaceDomains[0].isFolded = true
+    let modal = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: modal)
+    root.editInspectedWorkspaceIdentity(workspaceID)
+    let editing = modal.state
+    root.hideInspectedMember(tileID, workspaceID: workspaceID)
+    expectNoDifference(modal.state, editing)
+  }
+
   @Test func inspectorMoveMenuUsesOnlyCurrentRoomDestinationsAndRejectsRemovedTargets() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()

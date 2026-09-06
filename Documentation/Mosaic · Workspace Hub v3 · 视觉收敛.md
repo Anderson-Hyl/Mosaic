@@ -214,3 +214,19 @@ Hover 摘要前置 Folded / shown / hidden，完整文字也进入现有 VoiceOv
 selection 保留、背板非命中、36pt 降级、空组、露出与远景聚合隔离、路线缓存回归。
 日志 `/tmp/mosaic-circle-fold-identity-tests.log`、`/tmp/mosaic-circle-fold-identity-build.log`。
 未重启 Mosaic；新背板的实际观感仍待手动检查。
+
+## V3m · 从 Inspector 重新隐藏临时露出成员
+
+仅在 Workspace 持久折叠且成员当前已露出时，成员菜单与 VoiceOver 自定义操作提供
+Hide on Canvas。行详情显示 Shown temporarily；未折叠组不提供逐 tile 持久隐藏。
+调用既有 workspaceMemberRevealToggled，但根控制器先核对当前 subject、fold、成员可见性、
+modal / 锁定 / 总览，确保这是明确的 hide 而非过期回调意外 reveal。
+
+不停止 session、不修改 membership / frame / undo / DB。重复执行不反向露出成员。
+Workspace 从 folded 改为 unfolded 时，即使 member value 数组未变，也刷新行说明与无障碍
+操作，但不重置列表选行。旧菜单执行前重新检查当前 fold 与归属。
+
+78 tests / 9 suites 完整通过，Debug build succeeded、diff check 通过。含完整状态差异仅
+runtime reveal、重复/过期/modal 拒绝、菜单可用性、fold-only 行刷新与原导航/圆形回归。
+日志 `/tmp/mosaic-inspector-rehide-tests.log`、`/tmp/mosaic-inspector-rehide-build.log`。
+未重启 Mosaic，真实菜单与 VoiceOver 体验待手动检查。

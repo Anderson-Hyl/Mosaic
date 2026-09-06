@@ -9,6 +9,8 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   var onNavigate: ((CanvasNodeID) -> Void)?
   var onDisconnect: ((CanvasNodeID) -> Void)?
   var onMove: ((CanvasNodeID, UUID) -> Void)?
+  var onHide: ((CanvasNodeID) -> Void)?
+  private var isWorkspaceFolded = false
   private var destinations: [InspectorSubject.Destination] = []
   private(set) var workspaceID: UUID?
   private struct CommandContext {
@@ -58,14 +60,16 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
 
   func apply(members: [InspectorSubject.Member], theme: MosaicTheme,
     statuses: [CanvasNodeID: TileAttentionStatus] = [:], workspaceID: UUID? = nil,
-    destinations: [InspectorSubject.Destination] = []) {
+    destinations: [InspectorSubject.Destination] = [], isWorkspaceFolded: Bool = false) {
     let destinationsChanged = self.destinations != destinations
+    let foldChanged = self.isWorkspaceFolded != isWorkspaceFolded
     self.destinations = destinations
+    self.isWorkspaceFolded = isWorkspaceFolded
     guard self.members != members || self.theme != theme || self.statuses != statuses
-      || self.workspaceID != workspaceID || destinationsChanged else { return }
+      || self.workspaceID != workspaceID || destinationsChanged || foldChanged else { return }
     if self.members == members, self.theme == theme, self.workspaceID == workspaceID {
       let changed = IndexSet(members.indices.filter {
-        destinationsChanged || (members[$0].kind.carriesProcess
+        destinationsChanged || foldChanged || (members[$0].kind.carriesProcess
           && self.statuses[members[$0].id] != statuses[members[$0].id])
       })
       self.statuses = statuses
@@ -108,6 +112,13 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
       item.representedObject = context
       menu.addItem(item)
     }
+    if canHide(id) {
+      let item = NSMenuItem(title: "Hide on Canvas", action: #selector(hideMenuMember(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = context
+      item.toolTip = "Hide this temporarily shown member. Its session keeps running."
+      menu.insertItem(item, at: 1)
+    }
     if !destinations.isEmpty {
       let move = NSMenuItem(title: "Move to Workspace", action: nil, keyEquivalent: "")
       let submenu = NSMenu()
@@ -139,6 +150,15 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   @objc private func disconnectMenuMember(_ item: NSMenuItem) {
     guard let id = currentMember(from: item) else { return }
     onDisconnect?(id)
+  }
+
+  private func canHide(_ id: CanvasNodeID) -> Bool {
+    isWorkspaceFolded && members.contains { $0.id == id && !$0.isHidden }
+  }
+
+  @objc private func hideMenuMember(_ item: NSMenuItem) {
+    guard let id = currentMember(from: item), canHide(id) else { return }
+    onHide?(id)
   }
 
   @objc private func moveMenuMember(_ item: NSMenuItem) {
@@ -178,7 +198,8 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
     let kind = member.kind == .windowStream ? "Window" : member.kind == .git ? "Git" : member.kind.rawValue.capitalized
     let name = member.title.isEmpty ? "Untitled \(kind)" : member.title
     let status = member.kind.carriesProcess ? statuses[member.id] : nil
-    let detail = [kind, status?.rawValue.capitalized, member.isHidden ? "Folded" : nil]
+    let visibility = member.isHidden ? "Folded" : canHide(member.id) ? "Shown temporarily" : nil
+    let detail = [kind, status?.rawValue.capitalized, visibility]
       .compactMap { $0 }.joined(separator: " · ")
     let text = NSMutableAttributedString(string: name + "\n", attributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.text])
     text.append(NSAttributedString(string: detail, attributes: [.font: theme.fontCaption,
@@ -195,6 +216,14 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
           return true
         })
       ]
+      if canHide(member.id) {
+        actions.append(NSAccessibilityCustomAction(name: "Hide on Canvas", handler: { [weak self, id = member.id] in
+          guard let self, self.workspaceID == workspaceID, self.canHide(id),
+            let hide = self.onHide else { return false }
+          hide(id)
+          return true
+        }))
+      }
       if !destinations.isEmpty {
         actions.append(NSAccessibilityCustomAction(name: "Move to Workspace", handler: { [weak self, weak cell, id = member.id] in
           guard let self, let cell, self.workspaceID == workspaceID,

@@ -25,6 +25,7 @@ final class InspectorViewController: NSViewController {
   var onMemberNavigation: ((UUID, CanvasNodeID) -> Void)?
   var onMemberDisconnect: ((UUID, CanvasNodeID) -> Void)?
   var onMemberMove: ((UUID, CanvasNodeID, UUID) -> Void)?
+  var onMemberHide: ((UUID, CanvasNodeID) -> Void)?
   let memberList = InspectorMemberListView(frame: .zero)
   private(set) var fitButton = NSButton(title: "Fit", target: nil, action: nil)
   private(set) var editIdentityButton = NSButton(title: "Edit…", target: nil, action: nil)
@@ -156,6 +157,11 @@ final class InspectorViewController: NSViewController {
       guard let self, case let .workspace(workspace) = self.subject,
         workspace.members.contains(where: { $0.id == id }) else { return }
       self.onMemberDisconnect?(workspace.value.id, id)
+    }
+    memberList.onHide = { [weak self] id in
+      guard let self, case let .workspace(workspace) = self.subject, workspace.value.isFolded,
+        workspace.members.contains(where: { $0.id == id && !$0.isHidden }) else { return }
+      self.onMemberHide?(workspace.value.id, id)
     }
     memberList.onMove = { [weak self] id, destination in
       guard let self, case let .workspace(workspace) = self.subject,
@@ -450,15 +456,18 @@ final class InspectorViewController: NSViewController {
     for property in propertyRows { property.row.isHidden = property.value.isHidden }
     let memberWorkspaceID: UUID?
     let destinations: [InspectorSubject.Destination]
+    let isWorkspaceFolded: Bool
     if case let .workspace(workspace) = subject {
       memberWorkspaceID = workspace.value.id
       destinations = workspace.destinations
+      isWorkspaceFolded = workspace.value.isFolded
     } else {
       memberWorkspaceID = nil
       destinations = []
+      isWorkspaceFolded = false
     }
     memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses,
-      workspaceID: memberWorkspaceID, destinations: destinations)
+      workspaceID: memberWorkspaceID, destinations: destinations, isWorkspaceFolded: isWorkspaceFolded)
     updateShortcutMenu()
     updateAccentMenu()
     updateGitContext()
