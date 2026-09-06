@@ -115,6 +115,11 @@ public enum WorkspaceActivationError: Error, Equatable, Sendable {
   case workspaceNotInRoom(workspaceID: UUID, roomID: UUID, actualRoomID: UUID)
 }
 
+public enum WorkspaceRoomMoveError: Error, Equatable, Sendable {
+  case invalidGeometry
+  case noAvailableSpace
+}
+
 extension RoomStore {
   /// The whole Room → Workspace tree, with tile counts.
   public static func loadOutline() async throws -> [RoomOutline] {
@@ -465,15 +470,22 @@ extension RoomStore {
       // The anchor is the only active position. Legacy origin columns may
       // retain the old rectangle for presentation sizing, but must never be
       // used as the source of a move or as a replacement anchor on reload.
-      let sourceFrame = RoomStore.compatibilityFrame(for: workspace)
-      let size =
-        workspace.width > 0 && workspace.height > 0
-        ? CanvasSize(width: workspace.width, height: workspace.height)
-        : defaultRoomWorkspaceFrame.size
-      let placed = cascadeFrame(size: size, avoiding: &occupied)
+      let compatibilityFrame = RoomStore.compatibilityFrame(for: workspace)
+      let sourceFrame = compatibilityFrame.isEmpty ? defaultRoomWorkspaceFrame : compatibilityFrame
+      let frames = [sourceFrame] + tiles.map(\.frame) + occupied
+      guard frames.allSatisfy({
+        [$0.minX, $0.minY, $0.maxX, $0.maxY].allSatisfy(\.isFinite)
+          && $0.size.width >= 0 && $0.size.height >= 0
+      }) else { throw WorkspaceRoomMoveError.invalidGeometry }
+      let sourceBounds = tiles.reduce(sourceFrame) { $0.union($1.frame) }
+      let obstacles = occupied
+      let placed = cascadeFrame(size: sourceBounds.size, avoiding: &occupied)
+      guard !obstacles.contains(where: { $0.intersects(placed.expanded(by: 24)) }) else {
+        throw WorkspaceRoomMoveError.noAvailableSpace
+      }
       let delta = CanvasPoint(
-        x: placed.origin.x - sourceFrame.origin.x,
-        y: placed.origin.y - sourceFrame.origin.y
+        x: placed.origin.x - sourceBounds.origin.x,
+        y: placed.origin.y - sourceBounds.origin.y
       )
 
       if var source = try Room.find(workspace.roomID).fetchOne(db),
@@ -487,7 +499,8 @@ extension RoomStore {
       workspace.roomID = destinationRoomID
       // The old rectangle remains untouched as a presentation adapter. The
       // active workspace identity has one durable position: its anchor.
-      workspace.anchor = placed.center
+      let sourceAnchor = workspace.anchor ?? sourceFrame.center
+      workspace.anchor = CanvasPoint(x: sourceAnchor.x + delta.x, y: sourceAnchor.y + delta.y)
       let destinationWorkspaceShortcuts = Set(
         try Workspace
           .where { $0.roomID.eq(destinationRoomID) }

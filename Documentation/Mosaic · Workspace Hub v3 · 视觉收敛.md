@@ -291,3 +291,15 @@ tile，并使用主题字体。保留 Files / Git 成员时固定原继承目录
 拒绝、目录保留与数据库重载。新测试首次误写类型名，修正为 CanvasNodeKind 后重跑通过。
 日志 `/tmp/mosaic-inspector-delete-tests.log`、`/tmp/mosaic-inspector-delete-build.log`。
 未重启 Mosaic，未删除用户 Workspace 或结束真实会话。
+
+## V3o4 · 跨 Room 整组占位保护
+
+移动 Workspace 的占位范围纳入全部显式成员，包括远离 Hub 与折叠隐藏成员；Hub anchor
+和成员采用同一 delta，不把新包围框中心误写为 Hub 位置。保留原 compatibility footprint
+以兼容 legacy，不修改目录、成员内容或折叠状态。既有有界 cascade 搜索耗尽时抛出明确错误，
+整笔事务不写入，避免默认接受重叠落点；非法几何同样拒绝。
+
+30 tests / 3 suites 完整通过，Debug build succeeded。新增两种折叠状态下的远成员障碍测试，
+以及空间耗尽后原 Room / Workspace / tiles 保持不变的测试。新测试首次把 async 查询放进
+同步断言 autoclosure，拆开查询后通过。日志 `/tmp/mosaic-workspace-room-move-tests.log`、
+`/tmp/mosaic-workspace-room-move-build.log`。本切片不新增 Inspector 入口。
