@@ -141,9 +141,9 @@ struct InspectorTests {
     let initial = state()
     inspector.apply(subject: initial.inspectorSubject, statusText: "", theme: .standard)
     let picker = inspector.accentPicker
-    expectNoDifference(picker.numberOfItems, WorkspaceAccent.allCases.count + 1)
-    expectNoDifference(picker.itemArray.dropFirst().compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
-    expectNoDifference(label("accent", in: inspector.view)?.stringValue, "Blue")
+    expectNoDifference(picker.numberOfItems, WorkspaceAccent.allCases.count)
+    expectNoDifference(picker.itemArray.compactMap { $0.identifier?.rawValue }, WorkspaceAccent.allCases.map(\.rawValue))
+    expectNoDifference(picker.titleOfSelectedItem, "Blue")
     var requested: [WorkspaceAccent] = []
     inspector.onAccentChanged = { id, accent in
       expectNoDifference(id, workspaceID)
@@ -163,9 +163,10 @@ struct InspectorTests {
     picker.select(original)
     _ = NSApp.sendAction(action, to: inspector, from: picker)
     expectNoDifference(requested.count, 5)
+    expectNoDifference(picker.titleOfSelectedItem, "Blue")
     inspector.apply(subject: .empty, statusText: "", theme: .standard)
     #expect(!picker.isEnabled)
-    #expect(label("accent", in: inspector.view)?.superview?.isHidden == true)
+    #expect(picker.superview?.isHidden == true)
   }
 
   @Test func inspectorAccentRootRejectsStaleAndUnchangedRequests() {
@@ -186,7 +187,7 @@ struct InspectorTests {
     current.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other", shortcut: 3))
     inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
     let picker = inspector.shortcutPicker
-    expectNoDifference(picker.numberOfItems, 12)
+    expectNoDifference(picker.numberOfItems, 11)
     let occupied = try #require(picker.itemArray.first { $0.tag == 3 })
     #expect(!occupied.isEnabled)
     #expect(occupied.title.contains("Other"))
@@ -202,6 +203,7 @@ struct InspectorTests {
     let action = try #require(picker.action)
     picker.select(occupied)
     _ = NSApp.sendAction(action, to: inspector, from: picker)
+    expectNoDifference(picker.titleOfSelectedItem, "⌘⇧0")
     picker.select(currentItem)
     _ = NSApp.sendAction(action, to: inspector, from: picker)
     expectNoDifference(requests, [])
@@ -276,22 +278,21 @@ struct InspectorTests {
   @Test func inspectorShortcutTracksSubjectAndUsesWorkspaceChord() throws {
     let inspector = InspectorViewController()
     inspector.loadViewIfNeeded()
-    let shortcut = try #require(label("shortcut", in: inspector.view))
+    let shortcut = inspector.shortcutPicker
     var current = state()
     for digit in [0, 9] {
       current.canvas.workspaceDomains[0].shortcutDigit = digit
       inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
-      expectNoDifference(shortcut.stringValue, "⌘⇧\(digit)")
-      #expect(!shortcut.isHidden)
-      #expect(shortcut.isSelectable)
-      expectNoDifference(shortcut.alignment, .natural)
+      expectNoDifference(shortcut.titleOfSelectedItem, "⌘⇧\(digit)")
+      #expect(shortcut.superview?.isHidden == false)
+      #expect(!shortcut.pullsDown)
     }
     current.canvas.workspaceDomains[0].shortcutDigit = nil
     inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
-    expectNoDifference(shortcut.stringValue, "Not assigned")
+    expectNoDifference(shortcut.titleOfSelectedItem, "None")
     for subject in [InspectorSubject.empty, .unsupportedSelection] {
       inspector.apply(subject: subject, statusText: "", theme: .standard)
-      expectNoDifference(shortcut.stringValue, "")
+      expectNoDifference(shortcut.numberOfItems, 0)
       #expect(shortcut.superview?.isHidden == true)
     }
   }
@@ -496,6 +497,12 @@ struct InspectorTests {
       let frame = button.convert(button.bounds, to: inspector.view)
       #expect(frame.minX >= 0 && frame.maxX <= width)
       #expect(frame.minY >= 0 && frame.height > 0)
+    }
+    for picker in [inspector.shortcutPicker, inspector.accentPicker] {
+      let row = try #require(picker.superview as? NSStackView)
+      expectNoDifference(row.arrangedSubviews.count, 2)
+      let frame = picker.convert(picker.bounds, to: inspector.view)
+      #expect(frame.minX >= 0 && frame.maxX <= width)
     }
     scroll.contentView.scroll(to: .init(x: 0, y: 150))
     inspector.view.layoutSubtreeIfNeeded()

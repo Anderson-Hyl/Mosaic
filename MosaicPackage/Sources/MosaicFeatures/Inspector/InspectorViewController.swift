@@ -11,10 +11,10 @@ final class InspectorViewController: NSViewController {
   var onEditIdentity: ((UUID) -> Void)?
   var onShortcutChanged: ((UUID, Int?) -> Void)?
   var onAccentChanged: ((UUID, WorkspaceAccent) -> Void)?
-  let accentPicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  let accentPicker = NSPopUpButton(frame: .zero, pullsDown: false)
   private var accentMenuWorkspaceID: UUID?
   private var accentMenuValue: WorkspaceAccent?
-  let shortcutPicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  let shortcutPicker = NSPopUpButton(frame: .zero, pullsDown: false)
   private var shortcutMenuState: ShortcutMenuState?
   private struct ShortcutMenuState: Equatable {
     var id: UUID
@@ -37,8 +37,6 @@ final class InspectorViewController: NSViewController {
   private let nameLabel = NSTextField(wrappingLabelWithString: "")
   private let summaryLabel = NSTextField(wrappingLabelWithString: "")
   private let directoryLabel = NSTextField(wrappingLabelWithString: "")
-  private let shortcutLabel = NSTextField(wrappingLabelWithString: "")
-  private let accentLabel = NSTextField(wrappingLabelWithString: "")
   private let gitLabel = NSTextField(wrappingLabelWithString: "")
   let gitRefreshButton = NSButton(title: "Load Git Context", target: nil, action: nil)
   let gitMetadata: InspectorGitMetadata
@@ -49,6 +47,7 @@ final class InspectorViewController: NSViewController {
   private let actions = NSStackView()
   private let actionSeparator = NSBox()
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
+  private var pickerRows: [(caption: NSTextField, row: NSStackView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
     self.gitMetadata = gitMetadata
@@ -82,8 +81,7 @@ final class InspectorViewController: NSViewController {
     scroll.documentView = details
     for (label, identifier, captionText) in [
       (messageLabel, "message", ""), (nameLabel, "name", ""), (summaryLabel, "summary", ""),
-      (directoryLabel, "directory", "Directory"), (shortcutLabel, "shortcut", "Shortcut"),
-      (accentLabel, "accent", "Identity Color"),
+      (directoryLabel, "directory", "Directory"),
       (gitLabel, "git", "Git Context"),
       (membersLabel, "members", "Members"),
       (attentionLabel, "attention", "Activity"),
@@ -115,10 +113,21 @@ final class InspectorViewController: NSViewController {
           row.addArrangedSubview(memberList)
           memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         }
-        if label === shortcutLabel {
-          row.addArrangedSubview(shortcutPicker)
+        if label === directoryLabel {
+          for (picker, title) in [(shortcutPicker, "Shortcut"), (accentPicker, "Identity Color")] {
+            let caption = NSTextField(labelWithString: title)
+            let pickerRow = NSStackView(views: [caption, picker])
+            pickerRow.orientation = .vertical
+            pickerRow.alignment = .leading
+            pickerRow.spacing = theme.spacingXS
+            details.addArrangedSubview(pickerRow)
+            NSLayoutConstraint.activate([
+              pickerRow.widthAnchor.constraint(equalTo: details.widthAnchor),
+              picker.widthAnchor.constraint(equalTo: pickerRow.widthAnchor),
+            ])
+            pickerRows.append((caption, pickerRow))
+          }
         }
-        if label === accentLabel { row.addArrangedSubview(accentPicker) }
         if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
     }
@@ -249,6 +258,7 @@ final class InspectorViewController: NSViewController {
   }
 
   @objc private func changeShortcut(_ sender: Any?) {
+    defer { updateShortcutMenu() }
     guard let item = shortcutPicker.selectedItem,
       let id = item.representedObject as? UUID,
       case let .workspace(workspace) = subject, workspace.value.id == id else { return }
@@ -267,10 +277,10 @@ final class InspectorViewController: NSViewController {
     }
     let state = ShortcutMenuState(id: workspace.value.id, digit: workspace.value.shortcutDigit,
       owners: workspace.shortcutOwners)
+    defer { shortcutPicker.selectItem(withTag: state.digit ?? -1) }
     guard shortcutMenuState != state else { return }
     shortcutMenuState = state
     shortcutPicker.removeAllItems()
-    shortcutPicker.addItem(withTitle: "Change…")
     shortcutPicker.menu?.autoenablesItems = false
     for digit in [Int?.none] + CanvasWorkspace.shortcutDigits.map(Optional.some) {
       let owner = digit.flatMap { state.owners[$0] }
@@ -286,6 +296,7 @@ final class InspectorViewController: NSViewController {
   }
 
   @objc private func changeAccent(_ sender: Any?) {
+    defer { updateAccentMenu() }
     guard let item = accentPicker.selectedItem,
       let id = item.representedObject as? UUID,
       case let .workspace(workspace) = subject, workspace.value.id == id,
@@ -302,11 +313,11 @@ final class InspectorViewController: NSViewController {
       accentPicker.isEnabled = false
       return
     }
+    defer { accentPicker.selectItem(withTitle: workspace.value.accent.title) }
     guard accentMenuWorkspaceID != workspace.value.id || accentMenuValue != workspace.value.accent else { return }
     accentMenuWorkspaceID = workspace.value.id
     accentMenuValue = workspace.value.accent
     accentPicker.removeAllItems()
-    accentPicker.addItem(withTitle: "Change…")
     for accent in WorkspaceAccent.allCases {
       accentPicker.addItem(withTitle: accent.title)
       accentPicker.lastItem?.identifier = .init(accent.rawValue)
@@ -370,7 +381,7 @@ final class InspectorViewController: NSViewController {
   private func render() {
     titleLabel.font = theme.fontRegular
     titleLabel.textColor = theme.colors.grayText
-    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, shortcutLabel, accentLabel, membersLabel, attentionLabel] {
+    for label in [messageLabel, nameLabel, summaryLabel, directoryLabel, membersLabel, attentionLabel] {
       label.font = theme.fontRegular
       label.textColor = label === messageLabel ? theme.colors.grayText : theme.colors.text
     }
@@ -380,7 +391,12 @@ final class InspectorViewController: NSViewController {
       property.caption.font = theme.fontCaption
       property.caption.textColor = theme.colors.grayText
     }
-    var message = "", name = "", summary = "", directory = "", shortcut = "", accent = "", members = "", attention = ""
+    for property in pickerRows {
+      property.caption.font = theme.fontCaption
+      property.caption.textColor = theme.colors.grayText
+      property.row.isHidden = true
+    }
+    var message = "", name = "", summary = "", directory = "", members = "", attention = ""
     titleLabel.stringValue = "Inspector"
     directoryLabel.toolTip = nil
     fitButton.isHidden = true
@@ -398,6 +414,7 @@ final class InspectorViewController: NSViewController {
     case .unsupportedSelection:
       message = "Tile details are not available in the Inspector yet. Select a workspace."
     case let .workspace(workspace):
+      for property in pickerRows { property.row.isHidden = false }
       fitButton.isHidden = false
       actions.isHidden = false
       actionSeparator.isHidden = false
@@ -418,19 +435,12 @@ final class InspectorViewController: NSViewController {
       summary = value.summary
       directory = value.directoryPath ?? ""
       directoryLabel.toolTip = value.directoryPath
-      accent = value.accent.title
-      if let digit = value.shortcutDigit, CanvasWorkspace.isValidShortcut(digit) {
-        shortcut = "⌘⇧\(digit)"
-      } else {
-        shortcut = "Not assigned"
-      }
       members = "\(workspace.memberCount) \(workspace.memberCount == 1 ? "tile" : "tiles") · \(value.isFolded ? "Folded" : "Unfolded")"
       attention = statusText
     }
     for (label, text) in [
       (messageLabel, message), (nameLabel, name), (summaryLabel, summary),
-      (directoryLabel, directory), (shortcutLabel, shortcut),
-      (accentLabel, accent),
+      (directoryLabel, directory),
       (membersLabel, members), (attentionLabel, attention),
     ] {
       // Runtime attention updates must not reset selection in an unchanged path.

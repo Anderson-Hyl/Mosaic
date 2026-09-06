@@ -161,3 +161,15 @@ Fit、Fold / Unfold、Edit… 移出滚动详情，固定为底部原生横向�
 折叠辅助功能名称与 Circle 外观/选择回归。Debug build succeeded、diff check 通过。
 日志 `/tmp/mosaic-inspector-footer-tests.log`、`/tmp/mosaic-inspector-footer-build.log`。
 未重启应用，真实系统呈现待集中手动检查。
+
+## V3j · 直接值选择器
+
+Shortcut 与 Identity Color 改为原生 pop-up：标题下直接显示当前选项，去掉重复值文本和
+Change… pull-down。占用快捷键仍禁用并显示所属 Workspace；无绑定显示 None。
+注意力刷新不重建菜单；被拒绝或尚未保存的选择恢复当前 subject 值，避免控件伪装已保存。
+空 subject 隐藏整行。选择器使用全宽，保持与其他属性 leading 对齐。
+
+60 tests / 5 suites 完整通过，Debug build succeeded、diff check 通过。
+包含窄面板宽度、每行仅标题/控件、当前值同步、拒绝请求恢复与既有成员操作回归。
+日志 `/tmp/mosaic-inspector-pickers-tests.log`、`/tmp/mosaic-inspector-pickers-build.log`。
+未重启应用。
