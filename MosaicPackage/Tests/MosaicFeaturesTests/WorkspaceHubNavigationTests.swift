@@ -214,6 +214,12 @@ struct WorkspaceHubNavigationTests {
     expectNoDifference(added.kind, choice.kind)
     expectNoDifference(added.content, choice.agent?.rawValue ?? "")
     expectNoDifference(added.frame.center, point)
+    guard case let .workspace(inspected) = store.state.inspectorSubject else {
+      Issue.record("Created member must retain its Hub Inspector")
+      return
+    }
+    expectNoDifference(inspected.value.id, workspaceID)
+    expectNoDifference(inspected.memberCount, before.canvas.nodes.count + 1)
     expectNoDifference(store.state.canvas.workspaceDomains, before.canvas.workspaceDomains)
     expectNoDifference(store.state.revealedWorkspaceMemberIDs.contains(added.id), true)
     expectNoDifference(store.state.undoStack.count, before.undoStack.count + 1)

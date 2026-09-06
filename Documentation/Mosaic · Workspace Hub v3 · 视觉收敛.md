@@ -497,3 +497,19 @@ WorkspaceMemberCreation 支持可选 near point：无碰撞时 tile 中心在落
 fold reveal、数据库保存、单步 Undo / Redo、非法目标 / 坐标零 mutation，以及松手目标
 与菜单分发、Esc 取消。日志 `/tmp/mosaic-circle-create-integration-tests.log`、
 `/tmp/mosaic-circle-create-build.log`。尚未重启，实际类型菜单与交互待用户手动验收。
+
+### V3r8 创建后 Inspector 与 Empty Workspace
+
+创建成员会选择 / focus 新 tile；旧 InspectorSubject 无条件把 tile selection 视为 unsupported，
+导致仍选中的 Hub 和空白 Inspector 不一致。现以当前 expandedWorkspaceID 为唯一 Hub
+上下文：当前选中 / focused IDs 全属此 Workspace 时保留 Workspace Inspector；无关、混合、
+失效成员仍 unsupported，不回退到旧 active directory。拖线创建显式保留来源 Hub presentation。
+
+Workspace 创建面板新增 Empty 类型，名称可留空；WorkspaceDraft.Source.empty 明确映射 nil
+directory，不读取隐藏 folder 字段，不执行 worktree 创建，且不允许 Open as new room。
+不自动创建成员；成员自行指定目录或继承 Room。Folder / Git worktree 默认行为不变。
+Empty 复用既有 Workspace 创建及持久化路径，不增加模型中的绑定类型字段。
+
+80 tests / 3 suites 与 Debug build 通过，覆盖创建后 Inspector、同组 / 无关选择、Empty 表单
+无需输入且忽略预填目录、无目录 / 无成员 / 不创建 Room，以及原有创建回归。日志
+`/tmp/mosaic-empty-inspector-tests.log`、`/tmp/mosaic-empty-inspector-build.log`。未自动重启。

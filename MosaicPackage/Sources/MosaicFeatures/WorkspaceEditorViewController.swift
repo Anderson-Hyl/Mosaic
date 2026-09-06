@@ -5,6 +5,7 @@ import MosaicCore
 /// What the workspace sheet collects.
 public struct WorkspaceDraft: Equatable, Sendable {
   public enum Source: Equatable, Sendable {
+    case empty
     /// Bind an existing folder.
     case folder(path: String?)
     /// Run `git worktree add`, then bind the new checkout.
@@ -33,6 +34,7 @@ public struct WorkspaceDraft: Equatable, Sendable {
   /// (the feature layer resolves the sibling checkout when creating).
   public var directoryPath: String? {
     switch source {
+    case .empty: nil
     case let .folder(path): path
     case let .gitWorktree(repositoryPath, _, _): repositoryPath
     }
@@ -48,6 +50,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
   private enum SourceKind: Int {
     case folder = 0
     case worktree = 1
+    case empty = 2
   }
 
   private let typeLabel = NSTextField(labelWithString: "Type")
@@ -89,6 +92,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
 
   private var folderBottom: NSLayoutConstraint?
   private var worktreeBottom: NSLayoutConstraint?
+  private var emptyBottom: NSLayoutConstraint?
 
   private let onSubmit: (WorkspaceDraft) -> Void
   private let onCancelled: () -> Void
@@ -158,7 +162,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
 
   public override func viewDidAppear() {
     super.viewDidAppear()
-    if kind == .folder {
+    if kind != .worktree {
       nameField.focus()
     } else {
       worktreeNameField.focus()
@@ -168,6 +172,10 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
   /// Test/preview hook: shows the worktree fields without a click.
   func selectWorktreeForPreview() {
     applyKind(.worktree)
+  }
+
+  func selectEmptyForPreview() {
+    applyKind(.empty)
   }
 
   /// Surfaces a failure from the feature layer when create did not dismiss the sheet.
@@ -216,6 +224,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
     }
 
     typeControl.items = [
+      MosaicSegmentItem(title: "Empty", systemImage: "square.dashed", tag: SourceKind.empty.rawValue),
       MosaicSegmentItem(title: "Folder", systemImage: "folder", tag: SourceKind.folder.rawValue),
       MosaicSegmentItem(
         title: "Git worktree",
@@ -404,6 +413,7 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
       equalTo: worktreeNotice.bottomAnchor,
       constant: 16
     )
+    emptyBottom = roomOptionBox.topAnchor.constraint(equalTo: nameField.bottomAnchor, constant: 16)
     roomOptionBox.bottomAnchor.constraint(equalTo: contentView.bottomAnchor).isActive = true
 
     applySheetColors()
@@ -415,12 +425,20 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
 
     let showFolder = kind == .folder
     folderViews.forEach { $0.isHidden = !showFolder }
-    worktreeViews.forEach { $0.isHidden = showFolder }
+    worktreeViews.forEach { $0.isHidden = kind != .worktree }
+    nameLabel.isHidden = kind == .worktree
+    nameField.isHidden = kind == .worktree
+    emptyBottom?.isActive = false
     folderBottom?.isActive = showFolder
-    worktreeBottom?.isActive = !showFolder
+    worktreeBottom?.isActive = kind == .worktree
+    emptyBottom?.isActive = kind == .empty
+    roomToggle.isHidden = kind == .empty
+    roomOptionTitle.stringValue = kind == .empty ? "No directory binding" : "Open as new room"
 
     // Title / subtitle / room copy track Campus wording for the worktree path.
-    if showFolder {
+    if kind == .empty {
+      roomOptionDetail.stringValue = "Tiles can use their own directory or inherit the room default. No folder or Git worktree is created."
+    } else if showFolder {
       // MosaicSheetViewController title is fixed at init; labels on fields carry meaning.
       roomOptionDetail.stringValue =
         "Create a room bound to this folder instead of adding a workspace to the current one."
@@ -495,6 +513,8 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
       return
     }
     switch kind {
+    case .empty:
+      confirmButton?.isEnabled = true
     case .folder:
       let path = directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines)
       var isDirectory: ObjCBool = false
@@ -582,6 +602,9 @@ public final class WorkspaceEditorViewController: MosaicSheetViewController {
   private func submit() {
     guard confirmButton?.isEnabled ?? false, !isSubmitting else { return }
     switch kind {
+    case .empty:
+      onSubmit(WorkspaceDraft(name: nameField.text.trimmingCharacters(in: .whitespacesAndNewlines),
+        source: .empty, opensAsNewRoom: false))
     case .folder:
       let path = directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines)
       onSubmit(

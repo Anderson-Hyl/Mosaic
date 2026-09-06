@@ -1351,6 +1351,7 @@ public struct AppFeature {
         let id = CanvasNodeID(rawValue: uuid())
         state.canvas.nodes.append(CanvasFeature.newTile(id: id, kind: kind, frame: frame,
           agent: agent, workspaceID: workspaceID))
+        state.expandedWorkspaceID = workspaceID
         state.canvas.selection = [id]
         state.canvas.focusedNodeID = id
         Self.ensureFocusedMemberIsPresented(state: &state)
@@ -1811,10 +1812,10 @@ public struct AppFeature {
         }
         state.workspaceEditorError = nil
         switch draft.source {
-        case .folder:
+        case .empty, .folder:
           let name = draft.name
           let path = draft.directoryPath
-          let opensAsNewRoom = draft.opensAsNewRoom
+          let opensAsNewRoom = draft.source == .empty ? false : draft.opensAsNewRoom
           return finishWorkspaceEditor(
             state: &state,
             name: name,

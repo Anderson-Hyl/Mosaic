@@ -733,7 +733,7 @@ struct InspectorTests {
     root.setInspectedWorkspaceFolded(roomID, isFolded: false)
     expectNoDifference(store.withState { $0 }, initial)
     var unsupported = initial
-    unsupported.canvas.selection = [tileID]
+    unsupported.canvas.selection = [CanvasNodeID(rawValue: roomID)]
     let unsupportedStore = Store(initialState: unsupported) { AppFeature() }
     let unsupportedRoot = MosaicRootViewController(store: unsupportedStore)
     unsupportedRoot.setInspectedWorkspaceFolded(workspaceID, isFolded: false)
@@ -845,7 +845,7 @@ struct InspectorTests {
     root.fitInspectedWorkspace(UUID(uuidString: "00000000-0000-4000-8000-000000000906")!)
     expectNoDifference(store.withState { $0 }, initial)
     var unsupported = state()
-    unsupported.canvas.selection = [tileID]
+    unsupported.canvas.selection = [CanvasNodeID(rawValue: roomID)]
     let unsupportedStore = Store(initialState: unsupported) { AppFeature() }
     let unsupportedRoot = MosaicRootViewController(store: unsupportedStore)
     unsupportedRoot.fitInspectedWorkspace(workspaceID)
@@ -891,12 +891,13 @@ struct InspectorTests {
   }
 
   @Test
-  func tileSelectionReplacesWorkspaceSubjectAndMissingWorkspaceCannotLeak() async {
+  func sameWorkspaceTileSelectionPreservesSubjectAndMissingWorkspaceCannotLeak() async {
     let store = TestStore(initialState: state()) { AppFeature() }
+    let original = store.state.inspectorSubject
     await store.send(.canvas(.selectionChanged([tileID]))) {
       $0.canvas.selection = [self.tileID]
     }
-    expectNoDifference(store.state.inspectorSubject, .unsupportedSelection)
+    expectNoDifference(store.state.inspectorSubject, original)
     var missing = state()
     missing.canvas.workspaceDomains = []
     expectNoDifference(missing.inspectorSubject, .empty)

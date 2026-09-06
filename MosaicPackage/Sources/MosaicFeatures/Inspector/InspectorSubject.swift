@@ -37,14 +37,15 @@ extension AppFeature.State {
     guard usesWorkspaceHarness, phase == .ready, roomID != nil,
       pendingWorkspaceFocus == nil
     else { return .empty }
-    guard canvas.selection.isEmpty, canvas.focusedNodeID == nil else {
-      return .unsupportedSelection
-    }
     // activeWorkspaceID survives Escape and room restoration as directory
     // context. Only the current Hub presentation is an inspected selection.
     guard let expandedWorkspaceID,
       let workspace = canvas.workspaceDomains.first(where: { $0.id == expandedWorkspaceID })
-    else { return .empty }
+    else { return canvas.selection.isEmpty && canvas.focusedNodeID == nil ? .empty : .unsupportedSelection }
+    let selectedIDs = canvas.selection.union(canvas.focusedNodeID.map { [$0] } ?? [])
+    guard selectedIDs.allSatisfy({ canvas.nodes[id: $0]?.workspaceID == workspace.id }) else {
+      return .unsupportedSelection
+    }
     let members = canvas.nodes.filter { $0.workspaceID == workspace.id }
     return .workspace(.init(
       value: workspace,

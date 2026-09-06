@@ -1,4 +1,6 @@
+import AppKit
 import ComposableArchitecture
+import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -17,6 +19,37 @@ import Testing
 )
 @MainActor
 struct WorkspaceEditorTests {
+  @Test func emptyEditorIgnoresPrefilledFolderAndNeedsNoInput() throws {
+    _ = NSApplication.shared
+    var submitted: [WorkspaceDraft] = []
+    let editor = WorkspaceEditorViewController(theme: .standard,
+      defaultDirectory: "/not-a-real-directory", onSubmit: { submitted.append($0) }, onCancel: {})
+    editor.loadViewIfNeeded()
+    editor.selectEmptyForPreview()
+    editor.view.layoutSubtreeIfNeeded()
+    let button = try #require(editor.confirmButton)
+    #expect(button.isEnabled)
+    button.onActivate?()
+    expectNoDifference(submitted, [WorkspaceDraft(name: "", source: .empty, opensAsNewRoom: false)])
+    expectNoDifference(submitted.first?.directoryPath, nil)
+  }
+
+  @Test func emptyWorkspaceDoesNotInheritEditorDirectoryOrCreateRoom() async throws {
+    let store = try await readyStore()
+    let roomID = try #require(store.state.roomID)
+    let roomCount = store.state.outline.count
+    await store.send(.createWorkspaceTapped(roomID: roomID, frame: nil))
+    await store.send(.workspaceEditorSubmitted(WorkspaceDraft(name: "Empty", source: .empty, opensAsNewRoom: true)))
+    await store.finish()
+    let room = try #require(store.state.outline.first { $0.id == roomID })
+    let created = try #require(room.workspaces.last)
+    expectNoDifference(created.name, "Empty")
+    expectNoDifference(created.directoryPath, nil)
+    expectNoDifference(store.state.outline.count, roomCount)
+    expectNoDifference(store.state.roomID, roomID)
+    expectNoDifference(store.state.canvas.nodes.filter { $0.workspaceID == created.id }.count, 0)
+  }
+
   private func readyStore() async throws -> TestStoreOf<AppFeature> {
     _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
