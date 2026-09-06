@@ -89,3 +89,14 @@ Inspector 添加原生 Edit Name and Summary… 按钮，接入既有 rename she
 21 tests / 1 suite 完整通过，Debug build succeeded，diff check 通过。
 日志 `/tmp/mosaic-inspector-edit-tests.log`、`/tmp/mosaic-inspector-edit-build.log`。
 测试只检查 action/state 和取消，不实际打开用户编辑窗口。完成后提交并继续下一切片。
+
+## V3d · Inspector 快捷键配置
+
+在现有 Shortcut 属性行下提供原生 Change… 下拉菜单，含 None 与 ⌘⇧0–9，标记当前值；
+同房间其他 Workspace 占用项显示名称并禁用，不抢占、不依赖 tile 快捷键集合。
+菜单携带 Workspace ID，UI 和根控制器均校验当前 subject；根控制器再校验 modal、锁定、
+非法值、冲突和无变化请求。最终调用既有 setWorkspaceShortcut，保持同一 undo/持久化路线。
+菜单只在 ID/当前值/占用变化时重建，不因 attention 更新抹掉菜单状态。
+
+24 tests / 2 suites 完整通过，含既有快捷键持久化/undo 回归；Debug build succeeded、diff check 通过。
+日志 `/tmp/mosaic-inspector-shortcut-edit-tests.log`、`/tmp/mosaic-inspector-shortcut-edit-build.log`。

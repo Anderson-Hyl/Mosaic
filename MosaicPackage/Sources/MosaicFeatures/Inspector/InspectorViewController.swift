@@ -9,6 +9,14 @@ final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
   var onFitWorkspace: ((UUID) -> Void)?
   var onEditIdentity: ((UUID) -> Void)?
+  var onShortcutChanged: ((UUID, Int?) -> Void)?
+  let shortcutPicker = NSPopUpButton(frame: .zero, pullsDown: true)
+  private var shortcutMenuState: ShortcutMenuState?
+  private struct ShortcutMenuState: Equatable {
+    var id: UUID
+    var digit: Int?
+    var owners: [Int: String]
+  }
   var onWorkspaceFoldChanged: ((UUID, Bool) -> Void)?
   var onMemberNavigation: ((UUID, CanvasNodeID) -> Void)?
   let memberList = InspectorMemberListView(frame: .zero)
@@ -84,10 +92,17 @@ final class InspectorViewController: NSViewController {
           row.addArrangedSubview(memberList)
           memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         }
+        if label === shortcutLabel {
+          row.addArrangedSubview(shortcutPicker)
+        }
       }
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
     directoryLabel.lineBreakMode = .byCharWrapping
+    shortcutPicker.target = self
+    shortcutPicker.action = #selector(changeShortcut(_:))
+    shortcutPicker.setAccessibilityIdentifier("mosaic-inspector-shortcut-picker")
+    shortcutPicker.setAccessibilityLabel("Change workspace shortcut")
     memberList.onNavigate = { [weak self] id in
       guard let self, case let .workspace(workspace) = self.subject,
         workspace.members.contains(where: { $0.id == id }) else { return }
@@ -179,6 +194,43 @@ final class InspectorViewController: NSViewController {
     onEditIdentity?(workspace.value.id)
   }
 
+  @objc private func changeShortcut(_ sender: Any?) {
+    guard let item = shortcutPicker.selectedItem,
+      let id = item.representedObject as? UUID,
+      case let .workspace(workspace) = subject, workspace.value.id == id else { return }
+    let digit: Int? = item.tag == -1 ? nil : item.tag
+    guard CanvasWorkspace.isValidShortcut(digit), digit != workspace.value.shortcutDigit,
+      digit.map({ workspace.shortcutOwners[$0] == nil }) ?? true else { return }
+    onShortcutChanged?(id, digit)
+  }
+
+  private func updateShortcutMenu() {
+    guard case let .workspace(workspace) = subject else {
+      shortcutMenuState = nil
+      shortcutPicker.removeAllItems()
+      shortcutPicker.isEnabled = false
+      return
+    }
+    let state = ShortcutMenuState(id: workspace.value.id, digit: workspace.value.shortcutDigit,
+      owners: workspace.shortcutOwners)
+    guard shortcutMenuState != state else { return }
+    shortcutMenuState = state
+    shortcutPicker.removeAllItems()
+    shortcutPicker.addItem(withTitle: "Change…")
+    shortcutPicker.menu?.autoenablesItems = false
+    for digit in [Int?.none] + CanvasWorkspace.shortcutDigits.map(Optional.some) {
+      let owner = digit.flatMap { state.owners[$0] }
+      let title = digit.map { "⌘⇧\($0)" } ?? "None"
+      shortcutPicker.addItem(withTitle: title + (owner.map { " — \($0)" } ?? ""))
+      guard let item = shortcutPicker.lastItem else { continue }
+      item.tag = digit ?? -1
+      item.representedObject = state.id
+      item.state = digit == state.digit ? .on : .off
+      item.isEnabled = owner == nil
+    }
+    shortcutPicker.isEnabled = true
+  }
+
   @objc private func changeWorkspaceFold(_ sender: Any?) {
     guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
     onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
@@ -251,6 +303,7 @@ final class InspectorViewController: NSViewController {
     }
     for property in propertyRows { property.row.isHidden = property.value.isHidden }
     memberList.apply(members: listedMembers, theme: theme, statuses: memberStatuses)
+    updateShortcutMenu()
   }
 }
 

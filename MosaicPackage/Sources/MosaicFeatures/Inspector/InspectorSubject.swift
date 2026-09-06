@@ -13,6 +13,7 @@ enum InspectorSubject: Equatable {
     var memberCount: Int
     var processMemberIDs: [CanvasNodeID]
     var members: [Member] = []
+    var shortcutOwners: [Int: String] = [:]
   }
 
   struct Member: Equatable {
@@ -45,6 +46,10 @@ extension AppFeature.State {
       members: members.map {
         .init(id: $0.id, title: $0.title, kind: $0.kind,
           isHidden: workspace.isFolded && !revealedWorkspaceMemberIDs.contains($0.id))
+      },
+      shortcutOwners: canvas.workspaceDomains.reduce(into: [:]) { result, other in
+        guard other.id != workspace.id, let digit = other.shortcutDigit else { return }
+        result[digit] = other.name.isEmpty ? "Untitled Workspace" : other.name
       }
     ))
   }

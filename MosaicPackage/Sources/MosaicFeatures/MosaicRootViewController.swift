@@ -443,6 +443,15 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
   }
 
+  func setInspectedWorkspaceShortcut(_ workspaceID: UUID, digit: Int?) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      CanvasWorkspace.isValidShortcut(digit),
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.shortcutDigit != digit,
+      digit.map({ subject.shortcutOwners[$0] == nil }) ?? true else { return }
+    store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: digit))
+  }
+
   func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
     guard store.overview == nil, !store.isAppLocked,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1112,6 +1121,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onEditIdentity = { [weak self] id in
       self?.editInspectedWorkspaceIdentity(id)
+    }
+    inspectorSplit.inspector.onShortcutChanged = { [weak self] id, digit in
+      self?.setInspectedWorkspaceShortcut(id, digit: digit)
     }
     inspectorSplit.inspector.onWorkspaceFoldChanged = { [weak self] id, folded in
       self?.setInspectedWorkspaceFolded(id, isFolded: folded)

@@ -20,6 +20,56 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorShortcutPickerPreservesMenuDuringAttentionAndRejectsOccupiedChoices() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    current.canvas.workspaceDomains[0].shortcutDigit = 0
+    current.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other", shortcut: 3))
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    let picker = inspector.shortcutPicker
+    expectNoDifference(picker.numberOfItems, 12)
+    let occupied = try #require(picker.itemArray.first { $0.tag == 3 })
+    #expect(!occupied.isEnabled)
+    #expect(occupied.title.contains("Other"))
+    let currentItem = try #require(picker.itemArray.first { $0.tag == 0 && $0.representedObject != nil })
+    expectNoDifference(currentItem.state, .on)
+    inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
+    #expect(picker.itemArray.contains { $0 === occupied })
+    var requests: [Int?] = []
+    inspector.onShortcutChanged = { id, digit in
+      expectNoDifference(id, workspaceID)
+      requests.append(digit)
+    }
+    let action = try #require(picker.action)
+    picker.select(occupied)
+    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    picker.select(currentItem)
+    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    expectNoDifference(requests, [])
+    picker.select(try #require(picker.itemArray.first { $0.tag == 9 }))
+    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    picker.select(try #require(picker.itemArray.first { $0.tag == -1 }))
+    _ = NSApp.sendAction(action, to: inspector, from: picker)
+    expectNoDifference(requests, [9, nil])
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    #expect(!picker.isEnabled)
+    expectNoDifference(picker.numberOfItems, 0)
+  }
+
+  @Test func inspectorShortcutRootRejectsInvalidOccupiedAndStaleChanges() {
+    var initial = state()
+    initial.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other", shortcut: 3))
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.setInspectedWorkspaceShortcut(roomID, digit: 2)
+    root.setInspectedWorkspaceShortcut(workspaceID, digit: 10)
+    root.setInspectedWorkspaceShortcut(workspaceID, digit: 3)
+    root.setInspectedWorkspaceShortcut(workspaceID, digit: nil)
+    expectNoDifference(store.withState { $0 }, initial)
+  }
+
   @Test func inspectorIdentityEditUsesCurrentSubjectAndClearsForTiles() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
