@@ -79,3 +79,13 @@ selected 不强制常驻该行；全部原始字段仍在 Inspector，VoiceOver 
 验证：31 tests / 3 suites 完整通过（外观、circle 交互、Inspector），Debug build succeeded，
 diff check 通过。日志 `/tmp/mosaic-hub-hover-tests.log`、`/tmp/mosaic-hub-hover-build.log`。
 测试技能用于结构化状态断言与深浅色离屏像素检查；未采集用户屏幕。
+
+## V3c · 编辑名称与摘要
+
+Inspector 添加原生 Edit Name and Summary… 按钮，接入既有 rename sheet 与保存/取消链，
+不新增草稿或持久化渠道。按当前 subject 发送 ID；根控制器拒绝 stale subject、锁定、总览和
+已有 modal，避免旧 Inspector 回调改到另一组或覆盖未提交表单。
+
+21 tests / 1 suite 完整通过，Debug build succeeded，diff check 通过。
+日志 `/tmp/mosaic-inspector-edit-tests.log`、`/tmp/mosaic-inspector-edit-build.log`。
+测试只检查 action/state 和取消，不实际打开用户编辑窗口。完成后提交并继续下一切片。

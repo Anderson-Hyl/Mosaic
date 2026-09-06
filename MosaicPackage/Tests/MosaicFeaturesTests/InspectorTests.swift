@@ -20,6 +20,52 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorIdentityEditUsesCurrentSubjectAndClearsForTiles() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var requested: [UUID] = []
+    inspector.onEditIdentity = { requested.append($0) }
+    let action = try #require(inspector.editIdentityButton.action)
+    var current = state()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    #expect(inspector.editIdentityButton.isEnabled)
+    #expect(NSApp.sendAction(action, to: inspector, from: inspector.editIdentityButton))
+    let second = UUID(uuidString: "00000000-0000-4000-8000-000000000907")!
+    current.canvas.workspaceDomains[0].id = second
+    current.expandedWorkspaceID = second
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    #expect(NSApp.sendAction(action, to: inspector, from: inspector.editIdentityButton))
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      #expect(inspector.editIdentityButton.isHidden && !inspector.editIdentityButton.isEnabled)
+      _ = NSApp.sendAction(action, to: inspector, from: inspector.editIdentityButton)
+    }
+    expectNoDifference(requested, [workspaceID, second])
+  }
+
+  @Test func inspectorIdentityEditReusesRenameAndRejectsStaleOrModalRequests() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.editInspectedWorkspaceIdentity(roomID)
+    expectNoDifference(store.withState { $0 }, initial)
+    root.editInspectedWorkspaceIdentity(workspaceID)
+    let opened = store.withState { $0 }
+    expectNoDifference(opened.workspaceRename?.workspaceID, workspaceID)
+    expectNoDifference(opened.workspaceRename?.name, initial.canvas.workspaceDomains[0].name)
+    expectNoDifference(opened.canvas, initial.canvas)
+    root.editInspectedWorkspaceIdentity(workspaceID)
+    expectNoDifference(store.withState { $0 }, opened)
+    store.send(.workspaceRenameCancelled)
+    expectNoDifference(store.withState { $0 }, initial)
+    var locked = initial
+    locked.isAppLocked = true
+    let lockedStore = Store(initialState: locked) { AppFeature() }
+    MosaicRootViewController(store: lockedStore).editInspectedWorkspaceIdentity(workspaceID)
+    expectNoDifference(lockedStore.withState { $0 }, locked)
+  }
+
   @Test func inspectorShortcutTracksSubjectAndUsesWorkspaceChord() throws {
     let inspector = InspectorViewController()
     inspector.loadViewIfNeeded()

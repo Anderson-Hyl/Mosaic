@@ -8,10 +8,12 @@ import MosaicCore
 final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
   var onFitWorkspace: ((UUID) -> Void)?
+  var onEditIdentity: ((UUID) -> Void)?
   var onWorkspaceFoldChanged: ((UUID, Bool) -> Void)?
   var onMemberNavigation: ((UUID, CanvasNodeID) -> Void)?
   let memberList = InspectorMemberListView(frame: .zero)
   private(set) var fitButton = NSButton(title: "Fit Workspace", target: nil, action: nil)
+  private(set) var editIdentityButton = NSButton(title: "Edit Name and Summary…", target: nil, action: nil)
   private(set) var foldButton = NSButton(title: "Fold Workspace", target: nil, action: nil)
   private var statusText = ""
   private var memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]
@@ -102,6 +104,11 @@ final class InspectorViewController: NSViewController {
     foldButton.target = self
     foldButton.action = #selector(changeWorkspaceFold(_:))
     foldButton.setAccessibilityIdentifier("mosaic-inspector-fold-workspace")
+    editIdentityButton.bezelStyle = .rounded
+    editIdentityButton.controlSize = .regular
+    editIdentityButton.target = self
+    editIdentityButton.action = #selector(editIdentity(_:))
+    editIdentityButton.setAccessibilityIdentifier("mosaic-inspector-edit-identity")
     let separator = NSBox()
     separator.boxType = .separator
     actions.orientation = .vertical
@@ -111,6 +118,7 @@ final class InspectorViewController: NSViewController {
     actions.addArrangedSubview(separator)
     actions.addArrangedSubview(fitButton)
     actions.addArrangedSubview(foldButton)
+    actions.addArrangedSubview(editIdentityButton)
     details.addArrangedSubview(actions)
     actions.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
     separator.widthAnchor.constraint(equalTo: actions.widthAnchor).isActive = true
@@ -166,6 +174,11 @@ final class InspectorViewController: NSViewController {
     onFitWorkspace?(workspace.value.id)
   }
 
+  @objc private func editIdentity(_ sender: Any?) {
+    guard case let .workspace(workspace) = subject else { return }
+    onEditIdentity?(workspace.value.id)
+  }
+
   @objc private func changeWorkspaceFold(_ sender: Any?) {
     guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
     onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
@@ -192,6 +205,8 @@ final class InspectorViewController: NSViewController {
     fitButton.isEnabled = false
     foldButton.isHidden = true
     foldButton.isEnabled = false
+    editIdentityButton.isHidden = true
+    editIdentityButton.isEnabled = false
     var listedMembers: [InspectorSubject.Member] = []
     switch subject {
     case .empty:
@@ -202,6 +217,8 @@ final class InspectorViewController: NSViewController {
       fitButton.isHidden = false
       actions.isHidden = false
       fitButton.isEnabled = true
+      editIdentityButton.isHidden = false
+      editIdentityButton.isEnabled = true
       let value = workspace.value
       listedMembers = workspace.members
       foldButton.isHidden = false

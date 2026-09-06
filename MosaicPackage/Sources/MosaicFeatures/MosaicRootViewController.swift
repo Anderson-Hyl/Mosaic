@@ -436,6 +436,13 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
   }
 
+  func editInspectedWorkspaceIdentity(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
+  }
+
   func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
     guard store.overview == nil, !store.isAppLocked,
       case let .workspace(subject) = store.inspectorSubject,
@@ -1102,6 +1109,9 @@ public final class MosaicRootViewController: NSViewController {
     inspectorSplit.returnFocusToContent = { [weak canvas] in canvas?.focusCanvas() }
     inspectorSplit.inspector.onFitWorkspace = { [weak self] id in
       self?.fitInspectedWorkspace(id)
+    }
+    inspectorSplit.inspector.onEditIdentity = { [weak self] id in
+      self?.editInspectedWorkspaceIdentity(id)
     }
     inspectorSplit.inspector.onWorkspaceFoldChanged = { [weak self] id, folded in
       self?.setInspectedWorkspaceFolded(id, isFolded: folded)
