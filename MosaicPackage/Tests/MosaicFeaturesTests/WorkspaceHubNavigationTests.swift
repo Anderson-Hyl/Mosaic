@@ -20,6 +20,30 @@ import Testing
 )
 @MainActor
 struct WorkspaceHubNavigationTests {
+  @Test(arguments: [false, true])
+  func radialArrangementPersistsAsOneUndo(isFolded: Bool) async throws {
+    let store = try await readyStore(isFolded: isFolded)
+    let before = store.state
+    let updates = try #require(WorkspaceRadialLayout.frames(workspaceID: workspaceID,
+      nodes: Array(before.canvas.nodes), workspaces: before.canvas.workspaceDomains))
+    await store.send(.canvas(.nodesMoved(updates)))
+    await store.finish()
+    let after = store.state
+    expectNoDifference(after.undoStack.count, before.undoStack.count + 1)
+    expectNoDifference(after.canvas.workspaceDomains, before.canvas.workspaceDomains)
+    expectNoDifference(after.canvas.selection, before.canvas.selection)
+    expectNoDifference(after.canvas.viewport, before.canvas.viewport)
+    expectNoDifference(after.canvas.nodes[id: nodeID]?.frame, updates.first?.frame)
+    let saved = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(saved.nodes, Array(after.canvas.nodes))
+    await store.send(.undoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, before.canvas.nodes)
+    await store.send(.redoRequested)
+    await store.finish()
+    expectNoDifference(store.state.canvas.nodes, after.canvas.nodes)
+  }
+
   @Test func rejectedRoomMovePreservesCanvasAndReportsRecoverableFailure() async throws {
     let store = try await readyStore(isFolded: true)
     let destination = try #require(

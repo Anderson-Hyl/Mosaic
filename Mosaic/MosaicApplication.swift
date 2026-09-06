@@ -184,6 +184,13 @@ enum MosaicApplication {
     )
     moveToOpenSpace.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(moveToOpenSpace)
+    let radial = NSMenuItem(
+      title: "Arrange Workspace Radially",
+      action: #selector(MosaicRootViewController.mosaicArrangeWorkspaceRadially(_:)),
+      keyEquivalent: "l"
+    )
+    radial.keyEquivalentModifierMask = [.command, .option]
+    viewMenu.addItem(radial)
     viewMenu.addItem(.separator())
     let soundtrack = NSMenuItem(
       title: "Soundtrack…",

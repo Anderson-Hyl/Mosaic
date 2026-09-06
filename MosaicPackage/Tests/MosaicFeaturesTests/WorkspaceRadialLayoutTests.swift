@@ -1,0 +1,48 @@
+import CustomDump
+import Dependencies
+import Foundation
+import MosaicCore
+import Testing
+@testable import MosaicFeatures
+
+struct WorkspaceRadialLayoutTests {
+  private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
+
+  @Test(arguments: [1, 2, 8, 32])
+  func radialLayoutPreservesSizesAndAvoidsMembersAndHub(count: Int) throws {
+    let workspace = CanvasWorkspace(id: id, name: "Workspace", anchor: CanvasPoint(x: 90, y: -50))
+    let nodes = (0..<count).map { index in
+      CanvasNode(id: CanvasNodeID(rawValue: UUID(index)), kind: .note, title: "\(index)",
+        frame: CanvasRect(x: 300, y: Double(index) * 400, width: 200 + Double(index % 3) * 100, height: 300),
+        workspaceID: id)
+    }
+    let updates = try #require(WorkspaceRadialLayout.frames(workspaceID: id, nodes: nodes, workspaces: [workspace]))
+    expectNoDifference(updates.map(\.id), nodes.map(\.id))
+    let hub = CanvasRect(x: 50, y: -90, width: 80, height: 80)
+    for (index, update) in updates.enumerated() {
+      expectNoDifference(update.frame.size, nodes[index].frame.size)
+      #expect(!update.frame.intersects(hub))
+      for other in updates.dropFirst(index + 1) { #expect(!update.frame.expanded(by: 24).intersects(other.frame)) }
+    }
+    var arranged = nodes
+    for (index, update) in updates.enumerated() { arranged[index].frame = update.frame }
+    expectNoDifference(WorkspaceRadialLayout.frames(workspaceID: id, nodes: arranged, workspaces: [workspace]), [])
+    var folded = workspace
+    folded.isFolded = true
+    expectNoDifference(WorkspaceRadialLayout.frames(workspaceID: id, nodes: nodes, workspaces: [folded]), updates)
+  }
+
+  @Test func occupiedDestinationExpandsRadiusAndNeverMovesFreeTiles() throws {
+    let workspace = CanvasWorkspace(id: id, name: "Workspace", anchor: .zero)
+    let member = CanvasNode(id: CanvasNodeID(rawValue: UUID(0)), kind: .note, title: "Member", frame: CanvasRect(x: 900, y: 900, width: 200, height: 200), workspaceID: id)
+    let initial = try #require(WorkspaceRadialLayout.frames(workspaceID: id, nodes: [member], workspaces: [workspace])?.first)
+    let obstacle = CanvasNode(id: CanvasNodeID(rawValue: UUID(1)), kind: .note, title: "Free", frame: initial.frame)
+    let updates = try #require(WorkspaceRadialLayout.frames(workspaceID: id, nodes: [member, obstacle], workspaces: [workspace]))
+    expectNoDifference(updates.map(\.id), [member.id])
+    #expect(!updates[0].frame.expanded(by: 24).intersects(obstacle.frame))
+    var blocked = obstacle
+    blocked.frame = CanvasRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000)
+    expectNoDifference(WorkspaceRadialLayout.frames(workspaceID: id, nodes: [member, blocked], workspaces: [workspace]), nil)
+    expectNoDifference(WorkspaceRadialLayout.frames(workspaceID: id, nodes: [member], workspaces: [workspace, workspace]), nil)
+  }
+}

@@ -369,6 +369,8 @@ public final class MosaicRootViewController: NSViewController {
       toggleMaximizeFromKeyboard()
     case .moveToOpenSpace:
       performMoveToOpenSpaceFromKeyboard()
+    case .arrangeWorkspaceRadially:
+      mosaicArrangeWorkspaceRadially(nil)
     case .fit:
       performFitFromKeyboard()
     case .newItem:
@@ -449,6 +451,27 @@ public final class MosaicRootViewController: NSViewController {
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID else { return }
     canvasController?.performMoveToOpenSpace(.workspace(workspaceID))
+  }
+
+  func arrangeInspectedWorkspaceRadially(_ workspaceID: UUID) {
+    guard canArrangeInspectedWorkspaceRadially,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    guard let updates = WorkspaceRadialLayout.frames(workspaceID: workspaceID,
+      nodes: Array(store.canvas.nodes), workspaces: store.canvas.workspaceDomains) else {
+      showStatusToast("Could not find a safe radial arrangement for this workspace.", theme: MosaicTheme(tint: store.tint))
+      return
+    }
+    guard !updates.isEmpty else { return }
+    store.send(.canvas(.nodesMoved(updates)))
+  }
+
+  private var canArrangeInspectedWorkspaceRadially: Bool {
+    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
+      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject else { return false }
+    return store.canvas.nodes.contains { $0.workspaceID == subject.value.id }
   }
 
   func requestInspectedWorkspaceDeletion(_ workspaceID: UUID) {
@@ -690,6 +713,7 @@ public final class MosaicRootViewController: NSViewController {
     case zoomOut
     case toggleMaximize
     case moveToOpenSpace
+    case arrangeWorkspaceRadially
     case fit
     case newItem
     case openSoundtrack
@@ -720,6 +744,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == [.command, .shift], scalar == "e" || scalar == "E" {
       return .moveToOpenSpace
+    }
+    if flags == [.command, .option], scalar == "l" || scalar == "L" {
+      return .arrangeWorkspaceRadially
     }
     if flags == .option, scalar == "`" {
       return .jumpNextWaiting
@@ -1219,6 +1246,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onMoveToOpenSpace = { [weak self] workspaceID in
       self?.moveInspectedWorkspaceToOpenSpace(workspaceID)
+    }
+    inspectorSplit.inspector.onArrangeRadially = { [weak self] workspaceID in
+      self?.arrangeInspectedWorkspaceRadially(workspaceID)
     }
     inspectorSplit.inspector.onDeleteWorkspace = { [weak self] workspaceID in
       self?.requestInspectedWorkspaceDeletion(workspaceID)
@@ -1790,6 +1820,8 @@ public final class MosaicRootViewController: NSViewController {
 
   public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
     switch menuItem.action {
+    case #selector(mosaicArrangeWorkspaceRadially(_:)):
+      return canArrangeInspectedWorkspaceRadially
     case #selector(toggleMosaicInspector(_:)):
       menuItem.title = inspectorSplitController?.isInspectorPresented == true
         ? "Hide Inspector" : "Show Inspector"
@@ -1972,6 +2004,11 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {
     performMoveToOpenSpaceFromKeyboard()
+  }
+
+  @objc public func mosaicArrangeWorkspaceRadially(_ sender: Any?) {
+    guard case let .workspace(subject) = store.inspectorSubject else { return }
+    arrangeInspectedWorkspaceRadially(subject.value.id)
   }
 
   @objc public func mosaicFit(_ sender: Any?) {

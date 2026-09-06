@@ -325,6 +325,10 @@ struct TileShortcutTests {
   @Test
   func canvasChromeChordsParseZoomAndMaximize() {
     _ = NSApplication.shared
+    expectNoDifference(MosaicRootViewController.canvasChromeChord(
+      from: keyEvent(characters: "l", modifiers: [.command, .option])), .arrangeWorkspaceRadially)
+    expectNoDifference(MosaicRootViewController.canvasChromeChord(
+      from: keyEvent(characters: "l", modifiers: [.command, .control])), nil)
     #expect(
       MosaicRootViewController.canvasChromeChord(
         from: keyEvent(characters: "=", modifiers: .command)

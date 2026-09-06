@@ -83,6 +83,18 @@ struct InspectorTests {
     expectNoDifference(store.state, confirming)
   }
 
+  @Test func radialArrangementRejectsStaleAndModalContexts() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.arrangeInspectedWorkspaceRadially(roomID)
+    expectNoDifference(store.state, initial)
+    store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+    let confirming = store.state
+    root.arrangeInspectedWorkspaceRadially(workspaceID)
+    expectNoDifference(store.state, confirming)
+  }
+
   @Test func inspectorDeleteOnlyRequestsConfirmationAndCancelPreservesEverything() {
     let initial = state()
     let store = Store(initialState: initial) { AppFeature() }
@@ -116,15 +128,17 @@ struct InspectorTests {
     expectNoDifference(requests, [workspaceID])
   }
 
-  @Test func inspectorMoreMenuCapturesWorkspaceAndRejectsStaleActions() throws {
+  @Test(arguments: [false, true])
+  func inspectorMoreMenuCapturesWorkspaceAndRejectsStaleActions(radial: Bool) throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
     inspector.loadViewIfNeeded()
     var current = state()
     inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
-    let item = try #require(inspector.morePicker.itemArray.first { $0.title == "Move to Open Space" })
+    let item = try #require(inspector.morePicker.itemArray.first { $0.title == (radial ? "Arrange Radially" : "Move to Open Space") })
     var requests: [UUID] = []
     inspector.onMoveToOpenSpace = { requests.append($0) }
+    inspector.onArrangeRadially = { requests.append($0) }
     _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
     expectNoDifference(requests, [workspaceID])
     inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)

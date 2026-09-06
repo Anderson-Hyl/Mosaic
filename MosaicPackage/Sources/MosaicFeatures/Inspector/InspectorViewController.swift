@@ -9,6 +9,7 @@ final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
   var onFitWorkspace: ((UUID) -> Void)?
   var onMoveToOpenSpace: ((UUID) -> Void)?
+  var onArrangeRadially: ((UUID) -> Void)?
   var onDeleteWorkspace: ((UUID) -> Void)?
   var onMoveToRoom: ((UUID, UUID) -> Void)?
   let morePicker = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -288,6 +289,12 @@ final class InspectorViewController: NSViewController {
     onMoveToOpenSpace?(id)
   }
 
+  @objc private func arrangeWorkspaceRadially(_ item: NSMenuItem) {
+    guard let id = item.representedObject as? UUID,
+      case let .workspace(workspace) = subject, workspace.value.id == id else { return }
+    onArrangeRadially?(id)
+  }
+
   @objc private func deleteWorkspace(_ item: NSMenuItem) {
     guard let id = item.representedObject as? UUID,
       case let .workspace(workspace) = subject, workspace.value.id == id else { return }
@@ -321,6 +328,10 @@ final class InspectorViewController: NSViewController {
     move.target = self
     move.representedObject = workspace.value.id
     menu.addItem(move)
+    let radial = NSMenuItem(title: "Arrange Radially", action: #selector(arrangeWorkspaceRadially(_:)), keyEquivalent: "")
+    radial.target = self
+    radial.representedObject = workspace.value.id
+    menu.addItem(radial)
     let rooms = NSMenuItem(title: "Move to Room", action: nil, keyEquivalent: "")
     let destinations = NSMenu()
     for destination in workspace.roomDestinations {

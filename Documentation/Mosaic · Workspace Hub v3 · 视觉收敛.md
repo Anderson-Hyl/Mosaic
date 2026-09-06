@@ -402,3 +402,19 @@ AX value 与 tooltip 保留可读名称；不扩展 palette，不引入自由颜
 64 tests / 3 suites 完整通过，Debug build succeeded。含深浅色改色像素、选中/身份/waiting
 隔离、路线缓存，以及所有 tile kind 的图标映射。日志 `/tmp/mosaic-identity-member-icons-tests.log`、
 `/tmp/mosaic-identity-member-icons-build.log`。未重启，原生色样实际显示仍待手动验收。
+
+### V3r2 用户反馈：显式放射排列
+
+Inspector More 增加 Arrange Radially，View 菜单提供 Arrange Workspace Radially（⌥⌘L）。
+作用于当前 Inspector 的 Workspace，不把保留的 active directory 当作选中对象；旧目标、
+锁定、模态、overview、maximize 和非 harness 状态不执行。默认新建仍在 Hub 右侧。
+
+独立计算按成员顺序绕固定 Hub 排列，保留尺寸与归属，包括 folded 成员；不改变折叠状态。
+使用成员包围圆保证间距，避开其他 tile / 已放置 Hub，最多尝试 16 个半径。
+无安全位置或非法几何时拒绝；重复执行已满足的排列不写入。提交沿用 nodesMoved，
+一次 Undo / Redo 与既有持久化，不引入持久 layout mode 或自动重排。
+
+81 tests / 4 suites 通过；补充旧目标/模态保护 1 test 通过；Debug build succeeded。
+日志 `/tmp/mosaic-radial-integration-tests.log`、`/tmp/mosaic-radial-gates-tests.log`、
+`/tmp/mosaic-radial-build.log`。未重启，视觉密度仍待手动验收。
+Hub 拖线创建仍是后续独立手势切片，本步未实现。
