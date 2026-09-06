@@ -35,3 +35,20 @@
 - V3：渐进披露与 Inspector 信息补齐，按字段/动作逐个切片，不整体重写。
 
 完成一组相关切片并验证后提交；不把一次测试通过当作所有视觉、性能和无障碍验收通过。
+
+## V1 / V2 实现记录
+
+- V1 同色修复已落地；用真实 symbol 离屏像素验证 aqua / darkAqua，缓存不随相机重复创建。
+- V2 改用 `square.grid.2x2` 表达平等成员，避免叠层图标暗示堆叠/折叠；不使用生成图的自造 glyph。
+- 底面使用 background → canvasBackground 两个不透明 token，渐变按解析颜色缓存；没有模糊、
+  阴影采样、计时器或逐 Hub layer。普通细边与选中 2pt accent + 3pt 外圈分层。
+- 图标保持宽高比并按 flipped 坐标绘制；图标+计数整体居中。56pt 以下隐藏图标、保留计数，
+  36pt 以下沿用极远景圆形降级。名称使用 headline，waiting 使用 caption + waiting token。
+- 标签和外圈纳入绘制裁剪范围，不扩大圆形命中、世界 frame、Fit 或成员路由。
+- 完整 Inspector 和 hover 摘要仍按 V3 逐项补齐，不在此切片冒充完成。
+
+验证：V1 深浅色像素测试通过；阶段回归 24 tests / 2 suites 通过，Debug build succeeded。
+V2 含裁剪的外观/交互 10 tests / 2 suites 通过，Debug build succeeded，diff check 通过。
+日志 `/tmp/mosaic-hub-ink-tests.log`、`/tmp/mosaic-hub-checkpoint-tests.log`、
+`/tmp/mosaic-hub-surface-tests.log`、`/tmp/mosaic-hub-surface-build.log`。
+没有启动应用、采集用户桌面或运行 Instruments；不能据此声称新材质已通过用户视觉/整帧性能验收。

@@ -107,10 +107,47 @@ final class WorkspaceCirclePreviewView: NSView {
       return MainActor.assumeIsolated { [context] in context.activate(navigate: false) }
     }
   }
-  private let symbol = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)?
+  private let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)?
     .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
   private var symbolInk: NSColor?
   private var coloredSymbol: NSImage?
+  private var surfaceColors: [NSColor] = []
+  private var surfaceGradient: NSGradient?
+
+  struct ContentLayout: Equatable {
+    var symbol: CGRect?
+    var count: CGRect
+    var name: CGRect
+  }
+
+  static func contentLayout(in circle: CGRect, theme: MosaicTheme) -> ContentLayout {
+    let countHeight = theme.fontSizeHeadline + theme.spacingXS
+    let showsSymbol = circle.width >= 56
+    let symbolSize: CGFloat = 20
+    let groupHeight = countHeight + (showsSymbol ? symbolSize + theme.spacingXS : 0)
+    let top = circle.midY - groupHeight / 2
+    return ContentLayout(
+      symbol: showsSymbol ? CGRect(x: circle.midX - symbolSize / 2, y: top,
+        width: symbolSize, height: symbolSize) : nil,
+      count: CGRect(x: circle.minX, y: top + groupHeight - countHeight,
+        width: circle.width, height: countHeight),
+      name: CGRect(x: circle.midX - 100, y: circle.maxY + theme.spacingS,
+        width: 200, height: theme.fontSizeHeadline + theme.spacingXS)
+    )
+  }
+
+  static func drawingBounds(for item: Item, theme: MosaicTheme) -> CGRect {
+    var result = item.circle.insetBy(dx: -MosaicSelectionChrome.haloSpread,
+      dy: -MosaicSelectionChrome.haloSpread)
+    guard item.circle.width >= 36 else { return result }
+    let name = contentLayout(in: item.circle, theme: theme).name
+    result = result.union(name)
+    if item.waitingCount > 0 {
+      result = result.union(CGRect(x: name.minX, y: name.maxY + theme.spacingXS,
+        width: name.width, height: 20))
+    }
+    return result
+  }
 
   // NSImage.draw does not inherit the text foreground like an NSImageView does.
   // Resolve the dynamic ink per appearance, but reuse the symbol across camera ticks.
@@ -144,26 +181,46 @@ final class WorkspaceCirclePreviewView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   override func draw(_ dirtyRect: NSRect) {
-    for item in items {
+    let colors = [MosaicPalette.resolved(theme.colors.background),
+      MosaicPalette.resolved(theme.colors.canvasBackground)]
+    if surfaceColors != colors {
+      surfaceColors = colors
+      surfaceGradient = NSGradient(starting: colors[0], ending: colors[1])
+    }
+    let identity = identitySymbol()
+    for item in items where Self.drawingBounds(for: item, theme: theme).intersects(dirtyRect) {
       let path = NSBezierPath(ovalIn: item.circle)
-      theme.colors.panelBackground.setFill()
-      path.fill()
-      (item.isSelected ? theme.colors.accent : theme.colors.grayText.withAlphaComponent(0.5)).setStroke()
+      if item.isSelected {
+        let halo = NSBezierPath(ovalIn: item.circle.insetBy(
+          dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread))
+        theme.colors.accentMuted.setFill()
+        halo.fill()
+      }
+      // Opaque two-stop surface, no backdrop sampling, blur or per-hub layers.
+      surfaceGradient?.draw(in: path, angle: 90)
+      (item.isSelected ? theme.colors.accent : theme.colors.grayText).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
       guard item.circle.width >= 36 else { continue }
-      identitySymbol()?.draw(in: CGRect(x: item.circle.midX - 10, y: item.circle.midY - 20, width: 20, height: 20))
+      let layout = Self.contentLayout(in: item.circle, theme: theme)
+      if let rect = layout.symbol, let identity {
+        let scale = min(rect.width / identity.size.width, rect.height / identity.size.height)
+        let size = CGSize(width: identity.size.width * scale, height: identity.size.height * scale)
+        identity.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+          width: size.width, height: size.height), from: .zero, operation: .sourceOver,
+          fraction: 1, respectFlipped: true, hints: nil)
+      }
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .font: theme.fontHeadline,
         .foregroundColor: theme.colors.text, .paragraphStyle: centered,
       ]
-      ("\(item.count)" as NSString).draw(in: CGRect(x: item.circle.minX, y: item.circle.midY + 2,
-        width: item.circle.width, height: 18), withAttributes: attributes)
-      (item.name as NSString).draw(in: CGRect(x: item.circle.midX - 100, y: item.circle.maxY + 6,
-        width: 200, height: 20), withAttributes: attributes)
+      ("\(item.count)" as NSString).draw(in: layout.count, withAttributes: attributes)
+      (item.name as NSString).draw(in: layout.name, withAttributes: attributes)
       if item.waitingCount > 0 {
         ("\(item.waitingCount) waiting" as NSString).draw(in: CGRect(x: item.circle.midX - 100,
-          y: item.circle.maxY + 24, width: 200, height: 20), withAttributes: attributes)
+          y: layout.name.maxY + theme.spacingXS, width: 200, height: 20), withAttributes: [
+            .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
+          ])
       }
     }
   }

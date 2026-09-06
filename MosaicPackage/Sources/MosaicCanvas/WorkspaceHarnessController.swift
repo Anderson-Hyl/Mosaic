@@ -4011,11 +4011,12 @@ public final class WorkspaceHarnessController {
         circle = CGRect(x: circle.midX - diameter / 2, y: circle.midY - diameter / 2, width: diameter, height: diameter)
       }
       let workspaceMembers = members[workspace.id] ?? []
-      if circle.insetBy(dx: -100, dy: -26).intersects(viewport) {
-        items.append(.init(workspaceID: workspace.id, circle: circle, name: workspace.name,
+      let item = WorkspaceCirclePreviewView.Item(workspaceID: workspace.id, circle: circle, name: workspace.name,
           count: workspaceMembers.count,
           waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count,
-          isSelected: presentation.expandedWorkspaceID == workspace.id))
+          isSelected: presentation.expandedWorkspaceID == workspace.id)
+      if WorkspaceCirclePreviewView.drawingBounds(for: item, theme: theme).intersects(viewport) {
+        items.append(item)
       }
       guard !currentOverviewing, !aggregated else { continue }
       for node in workspaceMembers where !hidden.contains(node.id) {
