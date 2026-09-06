@@ -7,6 +7,27 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test func connectionHandleRequiresHoverAndInvalidatesWithGeometry() throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8)
+    view.apply(items: [item], theme: .standard)
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: item))
+    let point = CGPoint(x: handle.midX, y: handle.midY)
+    #expect(!view.beginConnectionPreview(at: point))
+    view.updateHover(at: point)
+    #expect(view.beginConnectionPreview(at: point))
+    expectNoDifference(view.connectionPreview?.workspaceID, item.workspaceID)
+    item.circle.origin.x += 10
+    view.apply(items: [item], theme: .standard)
+    expectNoDifference(view.connectionPreview, nil)
+    view.updateConnectionPreview(at: .zero)
+    expectNoDifference(view.connectionPreview, nil)
+    item.circle.size = CGSize(width: 40, height: 40)
+    #expect(WorkspaceCirclePreviewView.connectionHandle(for: item) == nil)
+  }
+
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func identityColorChangesSelectedOutlineWithoutRecoloringContent(appearance: NSAppearance.Name) throws {
     let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))

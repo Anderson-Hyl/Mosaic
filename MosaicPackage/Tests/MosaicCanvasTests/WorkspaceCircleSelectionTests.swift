@@ -9,6 +9,52 @@ import Testing
 struct WorkspaceCircleSelectionTests {
   private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000971")!
 
+  @Test(arguments: [false, true])
+  func connectionPreviewNeverCommitsAndEscapeDoesNotResume(cancel: Bool) throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let controller = canvas.workspaceHarnessController
+    controller.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Wire", anchor: .zero)],
+      nodes: [], viewport: .default), forceViewport: true)
+    let original = canvas.currentSnapshot
+    let preview = controller.circlePreview
+    preview.updateHover(at: CGPoint(x: 400, y: 300))
+    let item = try #require(preview.items.first)
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: item))
+    var commits = 0
+    controller.onWireCreateAtBlank = { _, _, _ in commits += 1 }
+    controller.onWorkspaceMembershipAssigned = { _, _, _ in commits += 1 }
+    controller.onWorkspaceAnchorCommitted = { _, _, _ in commits += 1 }
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+    canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: handle.midX, y: handle.midY)))
+    expectNoDifference(preview.connectionPreview?.workspaceID, id)
+    let end = CGPoint(x: 600, y: 400)
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
+    expectNoDifference(preview.connectionPreview?.pointer, end)
+    if cancel {
+      canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
+      expectNoDifference(preview.connectionPreview, nil)
+    }
+    canvas.mouseUp(with: try mouse(.leftMouseUp, end))
+    expectNoDifference(preview.connectionPreview, nil)
+    expectNoDifference(commits, 0)
+    expectNoDifference(canvas.currentSnapshot, original)
+    #expect(!controller.isWiring)
+  }
+
   @Test func accessibleCircleHasStableIdentityAndSeparateSelectAndFit() throws {
     let controller = WorkspaceHarnessController()
     controller.circlePreviewEnabled = true

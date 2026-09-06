@@ -34,6 +34,7 @@ final class WorkspaceCirclePreviewView: NSView {
   var accessibilityAvailable = true {
     didSet {
       if !accessibilityAvailable {
+        cancelConnectionPreview()
         updateHover(at: nil)
         revealedContextWorkspaceID = nil
         needsDisplay = true
@@ -44,6 +45,43 @@ final class WorkspaceCirclePreviewView: NSView {
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
   private(set) var hoveredWorkspaceID: UUID?
   private(set) var revealedContextWorkspaceID: UUID?
+  struct ConnectionPreview: Equatable {
+    var workspaceID: UUID
+    var pointer: CGPoint
+  }
+  private(set) var connectionPreview: ConnectionPreview?
+
+  static func connectionHandle(for item: Item) -> CGRect? {
+    guard item.circle.width >= 56 else { return nil }
+    return CGRect(x: item.circle.maxX - 14, y: item.circle.midY - 8, width: 16, height: 16)
+  }
+
+  func connectionHandleHit(at point: CGPoint) -> UUID? {
+    guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor else { return nil }
+    return items.last { item in
+      guard item.workspaceID == hoveredWorkspaceID,
+        let handle = Self.connectionHandle(for: item) else { return false }
+      return hypot(point.x - handle.midX, point.y - handle.midY) <= handle.width / 2
+    }?.workspaceID
+  }
+
+  func beginConnectionPreview(at point: CGPoint) -> Bool {
+    guard let id = connectionHandleHit(at: point) else { return false }
+    connectionPreview = ConnectionPreview(workspaceID: id, pointer: point)
+    needsDisplay = true
+    return true
+  }
+
+  func updateConnectionPreview(at point: CGPoint) {
+    guard connectionPreview != nil else { return }
+    connectionPreview?.pointer = point
+    needsDisplay = true
+  }
+
+  func cancelConnectionPreview() {
+    connectionPreview = nil
+    needsDisplay = true
+  }
 
   private func canShowContext(for item: Item) -> Bool {
     accessibilityAvailable && item.circle.width >= 56 && !item.detailText.isEmpty
@@ -97,7 +135,8 @@ final class WorkspaceCirclePreviewView: NSView {
       guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, bounds.contains(point) else { return UUID?.none }
       return items.last {
         $0.circle.width >= 56
-          && hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
+          && (hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
+            || ($0.workspaceID == hoveredWorkspaceID && Self.connectionHandle(for: $0)?.contains(point) == true))
       }?.workspaceID
     }
     guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
@@ -117,11 +156,11 @@ final class WorkspaceCirclePreviewView: NSView {
 
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
-    if superview == nil { updateHover(at: nil) }
+    if superview == nil { updateHover(at: nil); cancelConnectionPreview() }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
-    if frame.size != newSize { updateHover(at: nil) }
+    if frame.size != newSize { updateHover(at: nil); cancelConnectionPreview() }
     super.setFrameSize(newSize)
   }
 
@@ -364,6 +403,11 @@ final class WorkspaceCirclePreviewView: NSView {
   }()
   func apply(items: [Item], theme: MosaicTheme) {
     guard self.items != items || self.theme != theme else { return }
+    if let id = connectionPreview?.workspaceID,
+      self.items.first(where: { $0.workspaceID == id })?.circle
+        != items.first(where: { $0.workspaceID == id })?.circle {
+      cancelConnectionPreview()
+    }
     // Camera motion/drag invalidates hover; ordinary status/name changes do not.
     if let id = hoveredWorkspaceID,
       self.items.first(where: { $0.workspaceID == id })?.circle
@@ -383,6 +427,16 @@ final class WorkspaceCirclePreviewView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   override func draw(_ dirtyRect: NSRect) {
+    if let preview = connectionPreview,
+      let item = items.first(where: { $0.workspaceID == preview.workspaceID }),
+      let handle = Self.connectionHandle(for: item) {
+      let line = NSBezierPath()
+      line.move(to: CGPoint(x: handle.midX, y: handle.midY))
+      line.line(to: preview.pointer)
+      line.lineWidth = 2
+      MosaicPalette.color(item.accent.rgba).setStroke()
+      line.stroke()
+    }
     let colors = [MosaicPalette.resolved(theme.colors.background),
       MosaicPalette.resolved(theme.colors.canvasBackground)]
     if surfaceColors != colors {
@@ -414,6 +468,23 @@ final class WorkspaceCirclePreviewView: NSView {
       MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
+      if (hoveredWorkspaceID == item.workspaceID || connectionPreview?.workspaceID == item.workspaceID),
+        let handle = Self.connectionHandle(for: item) {
+        let port = NSBezierPath(ovalIn: handle)
+        theme.colors.background.setFill()
+        port.fill()
+        MosaicPalette.color(item.accent.rgba).setStroke()
+        port.lineWidth = 2
+        port.stroke()
+        let plus = NSBezierPath()
+        plus.move(to: CGPoint(x: handle.midX - 3, y: handle.midY))
+        plus.line(to: CGPoint(x: handle.midX + 3, y: handle.midY))
+        plus.move(to: CGPoint(x: handle.midX, y: handle.midY - 3))
+        plus.line(to: CGPoint(x: handle.midX, y: handle.midY + 3))
+        theme.colors.text.setStroke()
+        plus.lineWidth = 1
+        plus.stroke()
+      }
       if let waiting = Self.waitingArc(for: item, theme: theme) {
         theme.colors.waiting.setStroke()
         waiting.stroke()

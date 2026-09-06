@@ -459,3 +459,18 @@ document 高度统一为 32pt，去除空白高度与按钮额外偏移。
 此条替代 V3r4 的 app accent 外环约定，选中辨识依靠双圈形状而非第二种色相。
 60 tests / 2 suites 与 Debug build 通过；日志 `/tmp/mosaic-identity-rings-tests.log`、
 `/tmp/mosaic-identity-rings-build.log`。尚未重启，圆形系统控件待手动验收。
+
+### V3r6 圆形 Hub 连接入口：仅预览
+
+用户同意先做连接入口与预览，尚不创建成员。Hover 的 Hub（直径至少 56pt）右侧出现
+16pt 加号连接手柄；无 modifier 从手柄拖动显示身份色直线预览。仍在单一圆形绘制层内，
+不新增 per-Hub view、路线重算或持久状态。Tile / resize 命中优先，Option 等修饰键不进入
+新手势；圆心普通拖动及现有整组拖动保留。
+
+使用独立 preview 状态，不调用旧 harness finishWire，防止提前触发创建 / membership。
+松手取消；Esc 后维持本次鼠标序列已取消，继续移动不恢复。Hub 几何变化、移除、视图
+resize / detach、交互不可用时清理预览。功能仅位于现有 DEBUG circle preview 路径。
+
+29 tests / 3 suites 通过，Debug build succeeded；覆盖事件级取消 / 松手零提交、原快照
+不变，以及 hover、尺寸与几何失效护栏。日志 `/tmp/mosaic-circle-wire-preview-tests.log`、
+`/tmp/mosaic-circle-wire-preview-build.log`。未重启，尚无类型菜单、落点创建或已有 tile 吸附。
