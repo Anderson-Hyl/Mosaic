@@ -314,3 +314,13 @@ More 增加 Move to Room 子菜单，来自实时 outline，排除当前 Room。
 68 tests / 4 suites 完整通过，Debug build succeeded、diff check 通过。含目标刷新、过期目标、
 attention 下菜单身份稳定及 root 无效上下文回归。日志 `/tmp/mosaic-inspector-room-move-tests.log`、
 `/tmp/mosaic-inspector-room-move-build.log`。未重启 Mosaic。
+
+## V3o6 · 跨 Room 失败反馈
+
+安全落点搜索耗尽 / 非法几何通过 runtime failure 状态交给既有 status toast 显示“未移动”，
+显示后消费；过期消费不能清除另一种失败。可预期的空间不足不报程序异常，其他底层异常
+仍沿用 IssueReporting。失败不触发 movedToRoom，不清空 undo/redo，也不重载当前画布。
+
+62 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。新增 reducer 集成测试
+验证真实数据库拒绝后完整 AppFeature state 可恢复为原值，无部分画布 / 选择 / 历史修改。
+日志 `/tmp/mosaic-room-move-feedback-tests.log`、`/tmp/mosaic-room-move-feedback-build.log`。

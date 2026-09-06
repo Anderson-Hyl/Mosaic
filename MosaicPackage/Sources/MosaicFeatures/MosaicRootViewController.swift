@@ -135,6 +135,13 @@ public final class MosaicRootViewController: NSViewController {
       self.refreshInspector()
       self.refreshToolbarContents()
       self.presentPendingContextNoticesIfNeeded()
+      if let failure = self.store.workspaceRoomMoveFailure {
+        let message = failure == .noAvailableSpace
+          ? "Workspace was not moved. Could not find a safe position in the destination room."
+          : "Workspace was not moved because its canvas geometry is invalid."
+        self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
+        self.store.send(.workspaceRoomMoveFailureConsumed(failure))
+      }
       if let request = self.store.workspaceCameraRequest,
         self.canvasController?.consumeWorkspaceCameraRequest(request) == true
       {

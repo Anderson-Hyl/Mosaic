@@ -462,6 +462,7 @@ public struct AppFeature {
     public var pendingContextNoticeProbe: ContextNoticeProbe?
     /// Active directory-mismatch toast payload for the root to present.
     public var contextNotice: WorkspaceContextNotice?
+    public var workspaceRoomMoveFailure: WorkspaceRoomMoveError?
     /// Pre-edit snapshot for the action currently running the reducer chain.
     /// Staged before child reducers; committed only if structure changed.
     var pendingUndoCapture: PendingUndoCapture?
@@ -818,6 +819,8 @@ public struct AppFeature {
     case moveTilesToRoom(tileIDs: [CanvasNodeID], destinationRoomID: UUID)
     case moveWorkspaceToRoom(workspaceID: UUID, destinationRoomID: UUID)
     case movedToRoom([RoomOutline])
+    case workspaceRoomMoveFailed(WorkspaceRoomMoveError)
+    case workspaceRoomMoveFailureConsumed(WorkspaceRoomMoveError)
     /// A window-stream tile asking which window to show — its centre button,
     /// or "Change window…" in its settings menu.
     case windowPickerRequested(CanvasNodeID)
@@ -1895,6 +1898,16 @@ public struct AppFeature {
         state.undoStack = []
         state.redoStack = []
         state.pendingUndoCapture = nil
+        return .none
+
+      case let .workspaceRoomMoveFailed(failure):
+        state.workspaceRoomMoveFailure = failure
+        return .none
+
+      case let .workspaceRoomMoveFailureConsumed(failure):
+        if state.workspaceRoomMoveFailure == failure {
+          state.workspaceRoomMoveFailure = nil
+        }
         return .none
 
       case .encloseSelectionAsWorkspace:
@@ -3454,10 +3467,16 @@ public struct AppFeature {
     let currentRoomID = state.roomID
     let nextActive = nextActiveWorkspaceID
     let apply: Effect<Action> = .run { send in
-      let outline = await withErrorReporting {
-        try await move()
+      let outline: [RoomOutline]
+      do {
+        outline = try await move()
+      } catch let failure as WorkspaceRoomMoveError {
+        await send(.workspaceRoomMoveFailed(failure))
+        return
+      } catch {
+        reportIssue(error)
+        return
       }
-      guard let outline else { return }
       await send(.movedToRoom(outline))
       guard let currentRoomID else { return }
       let snapshot = await withErrorReporting {

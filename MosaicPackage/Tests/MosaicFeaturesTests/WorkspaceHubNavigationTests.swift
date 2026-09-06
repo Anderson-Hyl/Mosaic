@@ -20,6 +20,32 @@ import Testing
 )
 @MainActor
 struct WorkspaceHubNavigationTests {
+  @Test func rejectedRoomMovePreservesCanvasAndReportsRecoverableFailure() async throws {
+    let store = try await readyStore(isFolded: true)
+    let destination = try #require(
+      (try await RoomStore.createRoom(name: "Blocked", includeStarterWorkspace: false))
+        .first { $0.name == "Blocked" }
+    )
+    try await RoomStore.persistCanvas(
+      roomID: destination.id, viewport: .default, backgroundStyle: .grid,
+      workspaces: [], nodes: [CanvasNode(
+        id: CanvasNodeID(rawValue: UUID(-1)), kind: .note, title: "Obstacle",
+        frame: CanvasRect(x: -100_000, y: -100_000, width: 200_000, height: 200_000)
+      )]
+    )
+    let original = store.state
+    await store.send(.moveWorkspaceToRoom(workspaceID: workspaceID, destinationRoomID: destination.id))
+    await store.receive(\.workspaceRoomMoveFailed) {
+      $0.workspaceRoomMoveFailure = .noAvailableSpace
+    }
+    await store.send(.workspaceRoomMoveFailureConsumed(.invalidGeometry))
+    await store.send(.workspaceRoomMoveFailureConsumed(.noAvailableSpace)) {
+      $0.workspaceRoomMoveFailure = nil
+    }
+    await store.finish()
+    expectNoDifference(store.state, original)
+  }
+
   private let roomID = UUID(uuidString: "00000000-0000-4000-8000-000000000501")!
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000502")!
   private let nodeID = CanvasNodeID(
