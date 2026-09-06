@@ -403,9 +403,9 @@ final class WorkspaceCirclePreviewView: NSView {
       if item.isSelected {
         let halo = NSBezierPath(ovalIn: item.circle.insetBy(
           dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread))
-        theme.colors.accentMuted.setFill()
+        MosaicPalette.color(item.accent.rgba).withAlphaComponent(0.18).setFill()
         halo.fill()
-        theme.colors.accent.setStroke()
+        MosaicPalette.color(item.accent.rgba).setStroke()
         halo.lineWidth = 2
         halo.stroke()
       }

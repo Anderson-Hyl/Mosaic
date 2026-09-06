@@ -90,6 +90,11 @@ final class InspectorViewController: NSViewController {
     morePicker.setAccessibilityIdentifier("mosaic-inspector-more")
     morePicker.setAccessibilityLabel("More workspace actions")
     morePicker.imagePosition = .imageOnly
+    morePicker.bezelStyle = .circular
+    NSLayoutConstraint.activate([
+      morePicker.widthAnchor.constraint(equalToConstant: 32),
+      morePicker.heightAnchor.constraint(equalToConstant: 32),
+    ])
     morePicker.toolTip = "More workspace actions"
     (morePicker.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
 

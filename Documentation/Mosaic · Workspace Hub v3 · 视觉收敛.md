@@ -451,3 +451,11 @@ document 高度统一为 32pt，去除空白高度与按钮额外偏移。
 不变的圆心内容、waiting 和非 Fold 聚合。日志 `/tmp/mosaic-hub-fold-inspector-tests.log`、
 `/tmp/mosaic-hub-fold-inspector-build.log`。未重启。
 本切片仅落实静态形态，收拢动画和 Hub 拖线创建尚未实现，避免与缩放性能及既有拖动混在一起。
+
+### V3r5 双圈身份色与圆形 More
+
+按手动反馈，More 使用原生 circular bezel，约束为 32 × 32，保留原菜单与辅助功能名称。
+选中 Hub 的外环及圈间淡色改用 Workspace identity color，内外双圈同色；Waiting 不变。
+此条替代 V3r4 的 app accent 外环约定，选中辨识依靠双圈形状而非第二种色相。
+60 tests / 2 suites 与 Debug build 通过；日志 `/tmp/mosaic-identity-rings-tests.log`、
+`/tmp/mosaic-identity-rings-build.log`。尚未重启，圆形系统控件待手动验收。
