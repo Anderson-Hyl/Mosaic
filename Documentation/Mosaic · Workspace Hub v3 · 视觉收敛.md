@@ -181,3 +181,15 @@ Fit、Fold / Unfold 与成员导航现在与编辑/换接入口一样检查 isMo
 61 tests / 5 suites 完整通过，Debug build succeeded、diff check 通过。
 新增测试逐个触发上述入口并比较完整 AppFeature.State，确认未打断编辑草稿。
 日志 `/tmp/mosaic-inspector-modal-tests.log`、`/tmp/mosaic-inspector-modal-build.log`。
+
+## 扩大回归与旧测试修正
+
+WorkspaceRegionTests 的 viewport 创建测试仍等待 outlineLoaded，但当前房间的创建路径已同步
+更新 outline，随后 persistCanvasEffect；移除过时 receive，保留 finish 与数据库几何检查。
+单组 6 tests 通过；Core / Persistence / Features 的 Workspace 与 Inspector 联合回归
+163 tests / 23 suites 通过。日志 `/tmp/mosaic-workspace-region-isolated-tests.log`、
+`/tmp/mosaic-workspace-model-regression-tests.log`。
+
+最初跨全部相关原生视图的组合运行没有完成汇总，退出码 0 不算通过；最后输出在 harness
+原生窗口动画测试附近，提前结束的具体原因尚未定位。改为分组回归，不声称全套通过。
+日志 `/tmp/mosaic-workspace-v3-regression-tests.log`、`/tmp/mosaic-workspace-only-regression-tests.log`。

@@ -163,7 +163,6 @@ struct WorkspaceRegionTests {
         WorkspaceDraft(name: "Placed", directoryPath: nil, opensAsNewRoom: false)
       )
     )
-    await store.receive(\.outlineLoaded)
     await store.finish()
 
     let regions = try await RoomStore.loadRegions(roomID: roomID)
