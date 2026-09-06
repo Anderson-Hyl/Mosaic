@@ -65,7 +65,7 @@ public final class WorkspaceDeleteViewController: MosaicSheetViewController {
       tileCount > 0
       ? "Tiles keep their place on the canvas unless you delete them too."
       : "The workspace is empty — nothing else is affected."
-    detailLabel.font = .systemFont(ofSize: 12, weight: .regular)
+    detailLabel.font = theme.fontRegular
     detailLabel.translatesAutoresizingMaskIntoConstraints = false
     contentView.addSubview(detailLabel)
 
@@ -74,17 +74,17 @@ public final class WorkspaceDeleteViewController: MosaicSheetViewController {
     tilesBox.isHidden = tileCount == 0
 
     tilesTitle.stringValue =
-      tileCount == 1 ? "Also delete 1 tile inside" : "Also delete \(tileCount) tiles inside"
-    tilesTitle.font = .systemFont(ofSize: 13, weight: .medium)
+      tileCount == 1 ? "Also delete 1 member tile" : "Also delete \(tileCount) member tiles"
+    tilesTitle.font = theme.fontHeadline
     tilesTitle.translatesAutoresizingMaskIntoConstraints = false
 
-    tilesDetail.stringValue = "Terminal tiles end their shells when deleted."
-    tilesDetail.font = .systemFont(ofSize: 12, weight: .regular)
+    tilesDetail.stringValue = "Deleting members ends their terminal and agent sessions."
+    tilesDetail.font = theme.fontRegular
     tilesDetail.translatesAutoresizingMaskIntoConstraints = false
 
     tilesToggle.theme = theme
     tilesToggle.translatesAutoresizingMaskIntoConstraints = false
-    tilesToggle.setAccessibilityLabel("Also delete tiles inside")
+    tilesToggle.setAccessibilityLabel("Also delete member tiles")
 
     tilesBox.addSubview(tilesTitle)
     tilesBox.addSubview(tilesDetail)

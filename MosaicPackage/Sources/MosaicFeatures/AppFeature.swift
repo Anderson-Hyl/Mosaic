@@ -2000,9 +2000,19 @@ public struct AppFeature {
           ? state.canvas.nodes.filter { $0.workspaceID == target.workspaceID }.map(\.id)
           : []
         if !deleteTiles {
+          let inheritedDirectory = TileDirectory.inherited(
+            workspaceID: target.workspaceID,
+            workspaces: state.canvas.workspaceDomains,
+            room: state.roomDirectory
+          )
           for id in state.canvas.nodes.map(\.id) {
             guard var node = state.canvas.nodes[id: id], node.workspaceID == target.workspaceID
             else { continue }
+            if let inheritedDirectory {
+              node.content = TileDirectory.pinningInherited(
+                kind: node.kind, content: node.content, directory: inheritedDirectory
+              )
+            }
             node.workspaceID = nil
             state.canvas.nodes[id: id] = node
           }

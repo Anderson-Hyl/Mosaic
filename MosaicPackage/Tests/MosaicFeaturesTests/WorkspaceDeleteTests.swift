@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -20,6 +21,52 @@ import Testing
 )
 @MainActor
 struct WorkspaceDeleteTests {
+  @Test(arguments: [0, 1, 4])
+  func confirmationKeepsMembersByDefault(tileCount: Int) throws {
+    var requestedDeletion: Bool?
+    let controller = WorkspaceDeleteViewController(
+      theme: .standard, workspaceName: "Workspace", tileCount: tileCount,
+      onConfirm: { requestedDeletion = $0 }, onCancel: {}
+    )
+    controller.loadViewIfNeeded()
+    let confirm = try #require(controller.confirmButton)
+    expectDifference(requestedDeletion) {
+      confirm.onActivate?()
+    } changes: {
+      $0 = false
+    }
+  }
+
+  @Test(arguments: [CanvasNodeKind.files, .git])
+  func keepingMembersPinsTheirInheritedDirectory(kind: CanvasNodeKind) async throws {
+    let store = try await readyStore()
+    let workspace = try #require(store.state.canvas.workspaces.first)
+    let directory = try #require(workspace.directoryPath)
+    await store.send(.canvas(.createTile(
+      kind: kind, at: CanvasPoint(x: 2_500, y: 2_500),
+      workspaceID: workspace.id, snapToWorkspaceLayout: false
+    )))
+    let id = try #require(store.state.canvas.selection.first)
+    let original = try #require(store.state.canvas.nodes[id: id])
+    await store.send(.closeWorkspaceTapped(workspaceID: workspace.id))
+    await expectDifference(store.state.canvas.nodes) {
+      await store.send(.workspaceDeleteConfirmed(deleteTiles: false))
+    } changes: {
+      for memberID in $0.ids {
+        if $0[id: memberID]?.workspaceID == workspace.id {
+          $0[id: memberID]?.workspaceID = nil
+        }
+      }
+      $0[id: id]?.content = TileDirectory.pinningInherited(
+        kind: kind, content: original.content, directory: directory
+      )
+    }
+    await store.receive(\.outlineLoaded)
+    await store.finish()
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(reloaded.nodes.first { $0.id == id }, store.state.canvas.nodes[id: id])
+  }
+
   private func readyStore() async throws -> TestStoreOf<AppFeature> {
     _ = try await RoomStore.seedDemoRoom()
     let store = TestStore(initialState: AppFeature.State()) { AppFeature() }

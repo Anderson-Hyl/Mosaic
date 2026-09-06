@@ -9,6 +9,7 @@ final class InspectorViewController: NSViewController {
   private(set) var subject: InspectorSubject = .empty
   var onFitWorkspace: ((UUID) -> Void)?
   var onMoveToOpenSpace: ((UUID) -> Void)?
+  var onDeleteWorkspace: ((UUID) -> Void)?
   let morePicker = NSPopUpButton(frame: .zero, pullsDown: true)
   private var moreMenuWorkspaceID: UUID?
   var onEditIdentity: ((UUID) -> Void)?
@@ -280,6 +281,12 @@ final class InspectorViewController: NSViewController {
     onMoveToOpenSpace?(id)
   }
 
+  @objc private func deleteWorkspace(_ item: NSMenuItem) {
+    guard let id = item.representedObject as? UUID,
+      case let .workspace(workspace) = subject, workspace.value.id == id else { return }
+    onDeleteWorkspace?(id)
+  }
+
   private func updateMoreMenu() {
     guard case let .workspace(workspace) = subject else {
       moreMenuWorkspaceID = nil
@@ -296,6 +303,11 @@ final class InspectorViewController: NSViewController {
     move.target = self
     move.representedObject = workspace.value.id
     menu.addItem(move)
+    menu.addItem(.separator())
+    let delete = NSMenuItem(title: "Delete Workspace…", action: #selector(deleteWorkspace(_:)), keyEquivalent: "")
+    delete.target = self
+    delete.representedObject = workspace.value.id
+    menu.addItem(delete)
     morePicker.menu = menu
   }
 

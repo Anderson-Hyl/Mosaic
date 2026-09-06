@@ -279,3 +279,15 @@ Workspace 移动先同步提交一次结构变化，再把相机移动至实际�
 隐藏成员/anchor 保存、单步 undo/redo、目标模式分流、菜单过期与原 Inspector 布局回归。
 日志 `/tmp/mosaic-inspector-open-space-tests.log`、`/tmp/mosaic-inspector-open-space-build.log`。
 未重启 Mosaic，真实组移动观感待手动验收。
+
+## V3o3 · Inspector 删除确认
+
+More 增加 Delete Workspace…，只打开既有确认面板，不直接删除。菜单与 root 双重验证当前
+subject，modal / 锁定 / 总览时拒绝。确认默认保留全部成员，文案改为成员而非几何上的内部
+tile，并使用主题字体。保留 Files / Git 成员时固定原继承目录，与 Disconnect 一致；已有
+显式目录由公共 helper 保留，其他 tile 内容不变。
+
+60 tests / 3 suites 完整通过，Debug build succeeded。覆盖默认未勾选、取消无变化、旧菜单
+拒绝、目录保留与数据库重载。新测试首次误写类型名，修正为 CanvasNodeKind 后重跑通过。
+日志 `/tmp/mosaic-inspector-delete-tests.log`、`/tmp/mosaic-inspector-delete-build.log`。
+未重启 Mosaic，未删除用户 Workspace 或结束真实会话。

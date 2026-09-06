@@ -20,6 +20,39 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorDeleteOnlyRequestsConfirmationAndCancelPreservesEverything() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.requestInspectedWorkspaceDeletion(roomID)
+    expectNoDifference(store.state, initial)
+    expectDifference(store.state) {
+      root.requestInspectedWorkspaceDeletion(workspaceID)
+    } changes: {
+      $0.workspaceDelete = WorkspaceDeleteTarget(workspaceID: workspaceID, name: "Project", tileCount: 1)
+    }
+    let confirming = store.state
+    root.requestInspectedWorkspaceDeletion(workspaceID)
+    expectNoDifference(store.state, confirming)
+    store.send(.workspaceDeleteCancelled)
+    expectNoDifference(store.state, initial)
+  }
+
+  @Test func inspectorDeleteMenuRejectsOldSubject() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    inspector.apply(subject: state().inspectorSubject, statusText: "", theme: .standard)
+    let item = try #require(inspector.morePicker.itemArray.first { $0.title == "Delete Workspace…" })
+    var requests: [UUID] = []
+    inspector.onDeleteWorkspace = { requests.append($0) }
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [workspaceID])
+    inspector.apply(subject: .unsupportedSelection, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    expectNoDifference(requests, [workspaceID])
+  }
+
   @Test func inspectorMoreMenuCapturesWorkspaceAndRejectsStaleActions() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
