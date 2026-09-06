@@ -29,6 +29,7 @@ public final class InfiniteCanvasNSView: NSView {
 #if DEBUG
   private var zoomAggregation = WorkspaceZoomAggregation()
   private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
+  private var pendingCircleClick: (id: UUID, point: CGPoint, cancelled: Bool, dragging: Bool)?
   private(set) var cameraUpdateMilliseconds: [Double] = []
 #endif
 
@@ -1446,6 +1447,10 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Input
 
   public override func mouseDown(with event: NSEvent) {
+#if DEBUG
+    if pendingCircleClick?.dragging == true { _ = workspaceHarness.cancelActiveHubDrag() }
+    pendingCircleClick = nil
+#endif
     onCanvasFloorClick?()
     if event.modifierFlags.contains(.control) {
       // macOS convention: control-click is the context-menu gesture.
@@ -1544,6 +1549,13 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
+#if DEBUG
+    if workspaceRendererMode == .harness, let id = workspaceHarness.circleHubHit(at: viewPoint) {
+      pendingCircleClick = (id, viewPoint, false, false)
+      return
+    }
+#endif
+
     if workspaceRendererMode == .legacyRegions,
       let region = hitTestRegionButton(regionCloseButtonRect, at: worldPoint)
     {
@@ -1622,6 +1634,11 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Workspace marquee (⌘-drag)
 
   private func isMarqueeFloor(at viewPoint: CGPoint, worldPoint: CanvasPoint) -> Bool {
+#if DEBUG
+    if workspaceRendererMode == .harness, workspaceHarness.circleHubHit(at: viewPoint) != nil {
+      return false
+    }
+#endif
     guard hitTestNode(at: worldPoint) == nil,
       hitTestResizeHandle(at: worldPoint) == nil,
       hitTestWorkspaceTilePort(at: viewPoint) == nil,
@@ -2326,6 +2343,21 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func mouseDragged(with event: NSEvent) {
+#if DEBUG
+    if let pending = pendingCircleClick {
+      let point = convert(event.locationInWindow, from: nil)
+      let delta = CGPoint(x: point.x - pending.point.x, y: point.y - pending.point.y)
+      if !pending.cancelled, hypot(delta.x, delta.y) > dragActivationSlop {
+        pendingCircleClick?.cancelled = true
+        pendingCircleClick?.dragging = workspaceHarness.beginCircleHubDrag(pending.id,
+          movesMembers: event.modifierFlags.contains(.option))
+      }
+      if pendingCircleClick?.dragging == true {
+        workspaceHarness.updateCircleHubDrag(pending.id, delta: delta)
+      }
+      return
+    }
+#endif
     let viewPoint = convert(event.locationInWindow, from: nil)
     // Fullscreen drags speak the projection's language; canvas drags speak the
     // viewport's. Everything downstream is world-space either way.
@@ -2633,6 +2665,27 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func mouseUp(with event: NSEvent) {
+#if DEBUG
+    if let pending = pendingCircleClick {
+      pendingCircleClick = nil
+      let point = convert(event.locationInWindow, from: nil)
+      if pending.dragging {
+        workspaceHarness.updateCircleHubDrag(pending.id,
+          delta: CGPoint(x: point.x - pending.point.x, y: point.y - pending.point.y))
+        workspaceHarness.finishCircleHubDrag(pending.id)
+        return
+      }
+      if workspaceRendererMode == .harness, !snapshot.isOverviewing, maximizePresentation() == nil,
+        !pending.cancelled,
+        hypot(point.x - pending.point.x, point.y - pending.point.y) <= dragActivationSlop,
+        workspaceHarness.circleHubHit(at: point) == pending.id,
+        hitTestNode(at: transform.worldPoint(for: point)) == nil,
+        event.clickCount == 1 || event.clickCount == 2 {
+        workspaceHarness.activateCircleHub(pending.id, navigate: event.clickCount == 2)
+      }
+      return
+    }
+#endif
     if wireDragActive {
       let viewPoint = convert(event.locationInWindow, from: nil)
       let moved: CGFloat
@@ -2903,6 +2956,28 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func keyDown(with event: NSEvent) {
+#if DEBUG
+    let circleKeyFlags = event.modifierFlags.intersection([.shift, .command, .option, .control])
+    if event.keyCode == 48, circleKeyFlags.isEmpty || circleKeyFlags == .shift,
+      pendingCircleClick == nil, workspaceRendererMode == .harness,
+      !snapshot.isOverviewing, maximizePresentation() == nil,
+      workspaceHarness.traverseCircleHub(backwards: circleKeyFlags == .shift) {
+      return
+    }
+    if event.keyCode == 53, pendingCircleClick != nil {
+      if pendingCircleClick?.dragging == true { _ = workspaceHarness.cancelActiveHubDrag() }
+      pendingCircleClick = nil
+      return
+    }
+    if (event.keyCode == 36 || event.keyCode == 76),
+      event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+      workspaceRendererMode == .harness, workspaceHarness.isCirclePreview,
+      !snapshot.isOverviewing, maximizePresentation() == nil,
+      let id = workspaceHubPresentation.expandedWorkspaceID {
+      if !event.isARepeat { workspaceHarness.activateCircleHub(id, navigate: true) }
+      return
+    }
+#endif
     if event.keyCode == 49 {
       // Space-pan has nothing to pan while fullscreen.
       guard maximizePresentation() == nil else { return }

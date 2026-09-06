@@ -1,0 +1,256 @@
+#if DEBUG
+import AppKit
+import CustomDump
+import MosaicCore
+import Testing
+@testable import MosaicCanvas
+
+@MainActor
+struct WorkspaceCircleSelectionTests {
+  private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000971")!
+
+  @Test func accessibleCircleHasStableIdentityAndSeparateSelectAndFit() throws {
+    let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = true
+    let host = NSView(frame: .init(x: 0, y: 0, width: 800, height: 600))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    controller.apply(workspaces: [.init(id: id, name: "Accessible", anchor: .zero)], nodes: [])
+    controller.project(viewport: .default, viewSize: .init(width: 800, height: 600))
+    let element = try #require(controller.circlePreview.accessibilityChildren()?.first as? NSAccessibilityElement)
+    expectNoDifference(element.accessibilityLabel(), "Accessible, 0 tiles, 0 waiting")
+    expectNoDifference(element.accessibilityRole(), .button)
+    expectNoDifference(element.accessibilityFrameInParentSpace(), CGRect(x: 360, y: 260, width: 80, height: 80))
+    var selected: [UUID] = []
+    var navigated: [UUID] = []
+    controller.onWorkspaceSelected = { selected.append($0) }
+    controller.onWorkspaceNavigationRequested = { navigated.append($0) }
+    #expect(element.accessibilityPerformPress())
+    expectNoDifference(selected, [id])
+    expectNoDifference(navigated, [])
+    let fit = try #require(element.accessibilityCustomActions()?.first)
+    #expect(fit.handler?() == true)
+    expectNoDifference(navigated, [id])
+    controller.presentation = .init(expandedWorkspaceID: id)
+    controller.project(viewport: .init(center: .init(x: 20, y: 0)), viewSize: .init(width: 800, height: 600))
+    let updated = try #require(controller.circlePreview.accessibilityChildren()?.first as? NSAccessibilityElement)
+    #expect(updated === element)
+    expectNoDifference(element.accessibilityValue() as? String, "Selected")
+    expectNoDifference(element.accessibilityFrameInParentSpace().minX, 340)
+    controller.project(viewport: .default, viewSize: .init(width: 800, height: 600), isOverviewing: true)
+    #expect(controller.circlePreview.accessibilityChildren()?.isEmpty == true)
+    #expect(!element.accessibilityPerformPress())
+    #expect(fit.handler?() == false)
+    controller.apply(workspaces: [], nodes: [])
+    #expect(!element.accessibilityPerformPress())
+    expectNoDifference(selected, [id])
+  }
+
+  @Test func circleKeyboardTraversalUsesCanonicalOrderAndDoesNotStealFocusOnRefresh() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let controller = canvas.workspaceHarnessController
+    controller.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    let nodes = (0..<2).map { index in
+      CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-00000000098\(index)")!),
+        kind: .note, title: "Member", frame: .init(x: 180, y: Double(index) * 140, width: 160, height: 100),
+        workspaceID: id)
+    }
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Keys", anchor: .zero)],
+      nodes: nodes, viewport: .default), forceViewport: true)
+    canvas.workspaceHubPresentation = .init(expandedWorkspaceID: id)
+    let order = try #require(controller.worldScene.expandedLayouts[id]?.memberIDs)
+    var navigated: [CanvasNodeID] = []
+    controller.onMemberNavigationRequested = { _, member in navigated.append(member) }
+    #expect(controller.claimNavigationFocus())
+    #expect(window.firstResponder === canvas)
+    for flags: NSEvent.ModifierFlags in [[], [], [], .shift] {
+      let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\t",
+        charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+      canvas.keyDown(with: event)
+    }
+    expectNoDifference(navigated, [order[0], order[1], order[0], order[1]])
+    let editor = NSTextView(frame: .init(x: 0, y: 0, width: 100, height: 50))
+    canvas.addSubview(editor)
+    #expect(window.makeFirstResponder(editor))
+    controller.project(viewport: .default, viewSize: .init(width: 800, height: 600))
+    #expect(window.firstResponder === editor)
+    controller.project(viewport: .init(zoom: 0.2), viewSize: .init(width: 800, height: 600))
+    #expect(!controller.traverseCircleHub(backwards: false))
+    controller.circleAggregatedWorkspaceIDs = [id]
+    controller.project(viewport: .init(zoom: 0.2), viewSize: .init(width: 800, height: 600))
+    #expect(controller.traverseCircleHub(backwards: true))
+    controller.project(viewport: .default, viewSize: .init(width: 800, height: 600), isOverviewing: true)
+    #expect(!controller.traverseCircleHub(backwards: false))
+    controller.presentation = .empty
+    #expect(!controller.claimNavigationFocus())
+  }
+
+  @Test func optionDragKeepsHubInSyncWithCanvasMemberPreview() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    let workspace = CanvasWorkspace(id: id, name: "Drag", anchor: .zero)
+    let node = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000973")!),
+      kind: .note, title: "Member", frame: .init(x: 180, y: 0, width: 160, height: 100), workspaceID: id)
+    canvas.apply(snapshot: .init(workspaceDomains: [workspace], nodes: [node], viewport: .default),
+      forceViewport: true)
+    let controller = canvas.workspaceHarnessController
+    #expect(controller.beginCircleHubDrag(id, movesMembers: true))
+    for delta in [20.0, 40, 60] {
+      controller.updateCircleHubDrag(id, delta: CGPoint(x: delta, y: 0))
+      expectNoDifference(controller.workspaceValues.first?.anchor, CanvasPoint(x: delta, y: 0))
+      expectNoDifference(controller.circlePreview.items.first?.circle.midX, 400 + delta)
+      expectNoDifference(canvas.currentSnapshot.nodes.first?.frame.origin.x, 180 + delta)
+      // The domain anchor remains uncommitted throughout the gesture.
+      expectNoDifference(canvas.currentSnapshot.workspaces.first?.workspace.anchor, .zero)
+    }
+    #expect(controller.cancelActiveHubDrag())
+    expectNoDifference(controller.workspaceValues, [workspace])
+    expectNoDifference(canvas.currentSnapshot.nodes, [node])
+    expectNoDifference(controller.circlePreview.items.first?.circle.midX, 400)
+  }
+
+  @Test(arguments: [false, true])
+  func dragPreservesMembershipAndSupportsCancel(movesMembers: Bool) throws {
+    let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = true
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    let workspace = CanvasWorkspace(id: id, name: "Drag", anchor: .zero)
+    let node = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000972")!),
+      kind: .note, title: "Member", frame: .init(x: 180, y: 0, width: 160, height: 100), workspaceID: id)
+    controller.apply(workspaces: [workspace], nodes: [node])
+    controller.project(viewport: .init(zoom: 0.5), viewSize: .init(width: 800, height: 600))
+    let connection = ConnectionID(workspaceID: id, nodeID: node.id)
+    let originalRoute = controller.circleRouteCache.entries[connection]?.result
+    var commits = 0
+    var committedAnchor: CanvasPoint?
+    var committedMembers: [CanvasNodeFrameUpdate] = []
+    controller.onWorkspaceAnchorCommitted = { _, anchor, updates in
+      commits += 1
+      committedAnchor = anchor
+      committedMembers = updates
+    }
+    #expect(controller.beginCircleHubDrag(id, movesMembers: movesMembers))
+    controller.updateCircleHubDrag(id, delta: CGPoint(x: 30, y: 20))
+    expectNoDifference(controller.workspaceValues.first?.anchor, CanvasPoint(x: 60, y: 40))
+    #expect(controller.circleRouteCache.entries[connection]?.result != originalRoute)
+    var moved = node
+    if movesMembers { moved.frame = node.frame.offset(by: .init(x: 60, y: 40)) }
+    expectNoDifference(controller.nodes, [moved])
+    expectNoDifference(commits, 0)
+    #expect(controller.cancelActiveHubDrag())
+    expectNoDifference(controller.workspaceValues, [workspace])
+    expectNoDifference(controller.nodes, [node])
+    expectNoDifference(controller.circleRouteCache.entries[connection]?.result, originalRoute)
+    expectNoDifference(commits, 0)
+    // Folded members participate in Option movement, although not presented.
+    var folded = workspace
+    folded.isFolded = true
+    controller.apply(workspaces: [folded], nodes: [node])
+    #expect(controller.beginCircleHubDrag(id, movesMembers: movesMembers))
+    controller.updateCircleHubDrag(id, delta: CGPoint(x: 30, y: 20))
+    controller.finishCircleHubDrag(id)
+    controller.finishCircleHubDrag(id)
+    expectNoDifference(commits, 1)
+    expectNoDifference(committedAnchor, CanvasPoint(x: 60, y: 40))
+    expectNoDifference(committedMembers, movesMembers ? [.init(id: node.id, frame: moved.frame)] : [])
+  }
+
+  @Test func circleHitUsesDrawnGeometryAndSelectionDoesNotNavigate() {
+    let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = true
+    let host = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    controller.apply(workspaces: [.init(id: id, name: "Circle", anchor: .zero)], nodes: [])
+    controller.project(viewport: .default, viewSize: .init(width: 800, height: 600))
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 400, y: 300)), id)
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 439, y: 339)), nil)
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 400, y: 350)), nil)
+    var selected: [UUID] = []
+    var navigated: [UUID] = []
+    controller.onWorkspaceSelected = { selected.append($0) }
+    controller.onWorkspaceNavigationRequested = { navigated.append($0) }
+    controller.activateCircleHub(id, navigate: false)
+    expectNoDifference(selected, [id])
+    expectNoDifference(navigated, [])
+    controller.presentation = .init(expandedWorkspaceID: id)
+    #expect(controller.circlePreview.items.first?.isSelected == true)
+    controller.activateCircleHub(id, navigate: true)
+    expectNoDifference(navigated, [id])
+    controller.circleAggregatedWorkspaceIDs = [id]
+    controller.project(viewport: .init(zoom: 0.2), viewSize: .init(width: 800, height: 600))
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 426, y: 300)), id)
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 429, y: 300)), nil)
+    controller.isEnabled = false
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 400, y: 300)), nil)
+    controller.activateCircleHub(id, navigate: true)
+    expectNoDifference(navigated, [id])
+  }
+
+  @Test func canvasClickCancelDragAndReturnRespectExistingContracts() throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    canvas.workspaceHarnessController.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    let snapshot = CanvasSceneSnapshot(workspaceDomains: [.init(id: id, name: "Circle", anchor: .zero)],
+      nodes: [], viewport: .default)
+    canvas.apply(snapshot: snapshot, forceViewport: true)
+    var selected: [UUID] = []
+    var navigated: [UUID] = []
+    canvas.callbacks.workspaceHubSelected = { selected.append($0) }
+    canvas.callbacks.workspaceHubNavigationRequested = { navigated.append($0) }
+    func mouse(_ type: NSEvent.EventType, x: CGFloat = 400, count: Int = 1) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(CGPoint(x: x, y: 300), to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+    func key(_ code: UInt16, repeatKey: Bool = false) throws -> NSEvent {
+      try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+        isARepeat: repeatKey, keyCode: code))
+    }
+    for count in [1, 2, 3] {
+      canvas.mouseDown(with: try mouse(.leftMouseDown, count: count))
+      canvas.mouseUp(with: try mouse(.leftMouseUp, count: count))
+    }
+    expectNoDifference(selected, [id])
+    expectNoDifference(navigated, [id])
+    canvas.mouseDown(with: try mouse(.leftMouseDown))
+    canvas.mouseDragged(with: try mouse(.leftMouseDragged, x: 410))
+    canvas.mouseUp(with: try mouse(.leftMouseUp))
+    canvas.mouseDown(with: try mouse(.leftMouseDown))
+    canvas.keyDown(with: try key(53))
+    canvas.mouseUp(with: try mouse(.leftMouseUp))
+    expectNoDifference(selected, [id])
+    expectNoDifference(canvas.currentSnapshot.viewport, snapshot.viewport)
+    canvas.workspaceHubPresentation = .init(expandedWorkspaceID: id)
+    canvas.keyDown(with: try key(36))
+    canvas.keyDown(with: try key(76))
+    canvas.keyDown(with: try key(36, repeatKey: true))
+    expectNoDifference(navigated, [id, id, id])
+    // A presented tile over the circle must retain pointer priority.
+    var overlapping = snapshot
+    overlapping.nodes = [.init(kind: .note, title: "Foreground",
+      frame: .init(x: -60, y: -40, width: 120, height: 80))]
+    canvas.apply(snapshot: overlapping, forceViewport: true)
+    canvas.mouseDown(with: try mouse(.leftMouseDown))
+    canvas.mouseUp(with: try mouse(.leftMouseUp))
+    expectNoDifference(selected, [id])
+  }
+}
+#endif

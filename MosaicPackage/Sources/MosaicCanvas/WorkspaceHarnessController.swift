@@ -2008,6 +2008,10 @@ public final class WorkspaceHarnessController {
     circlePreview.autoresizingMask = [.width, .height]
     circlePreview.wantsLayer = true
     circlePreview.layer?.zPosition = -0.4
+    circlePreview.onAccessibilityActivate = { [weak self] id, navigate in
+      self?.activateCircleHub(id, navigate: navigate)
+      _ = self?.claimNavigationFocus()
+    }
     circlePreview.isHidden = true
 #endif
   }
@@ -2052,6 +2056,15 @@ public final class WorkspaceHarnessController {
     diff: SceneDiff? = nil,
     forceGeometry: Bool = false
   ) {
+    // Member preview updates re-enter through the canvas snapshot, whose
+    // workspace anchor is still committed state. Keep the gesture-owned
+    // anchor until commit/cancel; do not let that echo rewind the hub.
+    let workspaces = workspaces.map { workspace in
+      guard let drag = hubDrag, drag.workspaceID == workspace.id else { return workspace }
+      var projected = workspace
+      projected.anchor = drag.latestAnchor
+      return projected
+    }
     let priorFold = workspaceValues.reduce(into: [UUID: Bool]()) {
       if $0[$1.id] == nil { $0[$1.id] = $1.isFolded }
     }
@@ -2096,6 +2109,9 @@ public final class WorkspaceHarnessController {
   }
 
   private func resolveCurrentGeometry(fingerprint: GeometryFingerprint? = nil) {
+#if DEBUG
+    circleRoutesDirty = true
+#endif
     let fingerprint = fingerprint ?? GeometryFingerprint(
       workspaces: workspaceValues,
       nodes: nodes
@@ -2189,6 +2205,12 @@ public final class WorkspaceHarnessController {
   /// hub. Thumbnail presentation deliberately cannot own traversal focus.
   @discardableResult
   public func claimNavigationFocus() -> Bool {
+#if DEBUG
+    if isCirclePreview {
+      guard circleNavigationAvailable, let host = installedIn, let window = host.window else { return false }
+      return window.makeFirstResponder(host)
+    }
+#endif
     guard let id = presentation.expandedWorkspaceID,
       let layout = worldScene.expandedLayouts[id],
       !WorkspaceHubProjection.isThumbnail(
@@ -3138,6 +3160,12 @@ public final class WorkspaceHarnessController {
     dismissPreview()
     navigationCursor = nodeID
     onMemberNavigationRequested?(workspaceID, nodeID)
+#if DEBUG
+    if isCirclePreview {
+      _ = claimNavigationFocus()
+      return
+    }
+#endif
     if let view = hubViews[workspaceID], view.mode.isExpanded {
       _ = view.window?.makeFirstResponder(view)
     }
@@ -3155,10 +3183,17 @@ public final class WorkspaceHarnessController {
   private func traverse(_ workspaceID: UUID, backwards: Bool) {
     guard presentation.expandedWorkspaceID == workspaceID,
       let order = worldScene.expandedLayouts[workspaceID]?.memberIDs,
-      !order.isEmpty,
-      let view = hubViews[workspaceID],
-      view.mode.isExpanded
+      !order.isEmpty
     else { return }
+#if DEBUG
+    if isCirclePreview {
+      guard circleNavigationAvailable else { return }
+    } else {
+      guard hubViews[workspaceID]?.mode.isExpanded == true else { return }
+    }
+#else
+    guard hubViews[workspaceID]?.mode.isExpanded == true else { return }
+#endif
     let target: CanvasNodeID
     let seed = navigationCursor ?? currentFocusedNodeID
     if let seed, let index = order.firstIndex(of: seed) {
@@ -3897,6 +3932,54 @@ public final class WorkspaceHarnessController {
   }
 
 #if DEBUG
+  private var circleNavigationAvailable: Bool {
+    guard isEnabled, isCirclePreview, !circlePreview.isHidden,
+      !currentOverviewing, !currentPresenting,
+      let id = presentation.expandedWorkspaceID else { return false }
+    return circlePreview.items.contains {
+      $0.workspaceID == id && $0.circle.width >= 36 && $0.circle.intersects(circlePreview.bounds)
+    }
+  }
+
+  @discardableResult
+  func traverseCircleHub(backwards: Bool) -> Bool {
+    guard circleNavigationAvailable, let id = presentation.expandedWorkspaceID,
+      worldScene.expandedLayouts[id]?.memberIDs.isEmpty == false else { return false }
+    traverse(id, backwards: backwards)
+    return true
+  }
+
+  func beginCircleHubDrag(_ id: UUID, movesMembers: Bool) -> Bool {
+    guard isEnabled, isCirclePreview, !circlePreview.isHidden,
+      !currentOverviewing, !currentPresenting else { return false }
+    beginHubDrag(id, movesMembers: movesMembers)
+    return hubDrag?.workspaceID == id
+  }
+
+  func updateCircleHubDrag(_ id: UUID, delta: CGPoint) {
+    updateHubDrag(id, delta: delta)
+  }
+
+  func finishCircleHubDrag(_ id: UUID) {
+    finishHubDrag(id)
+  }
+
+  func circleHubHit(at point: CGPoint) -> UUID? {
+    guard isEnabled, isCirclePreview, !circlePreview.isHidden,
+      !currentOverviewing, circlePreview.bounds.contains(point) else { return nil }
+    return circlePreview.items.last { item in
+      let radius = max(12, item.circle.width / 2)
+      return hypot(point.x - item.circle.midX, point.y - item.circle.midY) <= radius
+    }?.workspaceID
+  }
+
+  func activateCircleHub(_ id: UUID, navigate: Bool) {
+    guard isEnabled, isCirclePreview, !circlePreview.isHidden, !currentOverviewing,
+      workspaceValues.contains(where: { $0.id == id }) else { return }
+    if navigate { requestWorkspaceNavigation(id) }
+    else { selectWorkspace(id) }
+  }
+
   private func projectCirclePreview() {
     let started = CACurrentMediaTime()
     defer {
@@ -3929,8 +4012,10 @@ public final class WorkspaceHarnessController {
       }
       let workspaceMembers = members[workspace.id] ?? []
       if circle.insetBy(dx: -100, dy: -26).intersects(viewport) {
-        items.append(.init(circle: circle, name: workspace.name, count: workspaceMembers.count,
-          waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count))
+        items.append(.init(workspaceID: workspace.id, circle: circle, name: workspace.name,
+          count: workspaceMembers.count,
+          waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count,
+          isSelected: presentation.expandedWorkspaceID == workspace.id))
       }
       guard !currentOverviewing, !aggregated else { continue }
       for node in workspaceMembers where !hidden.contains(node.id) {
@@ -3949,6 +4034,7 @@ public final class WorkspaceHarnessController {
         })
       }
     }
+    circlePreview.accessibilityAvailable = !currentOverviewing && !currentPresenting
     circlePreview.apply(items: items, theme: theme)
     circlePreview.isHidden = false
     harnessLayer.frame = viewport
