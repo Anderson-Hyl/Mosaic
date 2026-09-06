@@ -528,3 +528,15 @@ WorkspaceLayout 数据模型和持久化兼容保留，未进行破坏式删列�
 69 tests / 3 suites 与 Debug build 通过；涵盖新菜单无矩形选项、legacy 兼容、直接 Inspector
 按钮与旧目标保护、放射几何和单次撤销回归。日志 `/tmp/mosaic-radial-entries-tests.log`、
 `/tmp/mosaic-radial-entries-build.log`。尚未重启。
+
+### V3r10 Hub Hover 放射快捷按钮
+
+Hover 时在有成员、直径至少 56pt 的 Hub 左侧显示放射图标按钮，与右侧加号连接手柄
+分开。保持批量绘制，不增加每 Hub 子视图；tooltip 标明 Arrange Radially / ⌥⌘L。
+点击通过既有 radial callback / Root guard 执行原排列与 Undo。超过拖动 slop 或 Esc
+取消本次点击，不转为 Hub 拖动或创建；tile 命中和 Option 原路径优先。连接预览期间隐藏
+放射按钮，避免操作交叠。
+
+28 tests / 3 suites 与 Debug build 通过，包括真实 mouseDown / drag / mouseUp / Esc
+分流、hover 入口、原拖线与放射几何回归。日志 `/tmp/mosaic-radial-hover-tests.log`、
+`/tmp/mosaic-radial-hover-build.log`。尚未重启。

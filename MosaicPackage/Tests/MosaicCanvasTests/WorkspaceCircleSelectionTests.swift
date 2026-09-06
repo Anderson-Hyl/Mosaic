@@ -9,6 +9,46 @@ import Testing
 struct WorkspaceCircleSelectionTests {
   private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000971")!
 
+  @Test(arguments: ["click", "drag", "escape"])
+  func radialHoverButtonCommitsOnlyAClick(gesture: String) throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let controller = canvas.workspaceHarnessController
+    controller.circlePreviewEnabled = true
+    canvas.workspaceRendererMode = .harness
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Radial", anchor: .zero)],
+      nodes: [.init(id: .init(rawValue: id), kind: .note, title: "Member",
+        frame: .init(x: 200, y: 100, width: 100, height: 100), workspaceID: id)], viewport: .default), forceViewport: true)
+    let preview = controller.circlePreview
+    let item = try #require(preview.items.first)
+    let rect = try #require(WorkspaceCirclePreviewView.radialButton(for: item))
+    let point = CGPoint(x: rect.midX, y: rect.midY)
+    expectNoDifference(preview.radialButtonHit(at: point), nil)
+    preview.updateHover(at: point)
+    var requests: [UUID] = []
+    canvas.callbacks.workspaceRadialArrangementRequested = { requests.append($0) }
+    func mouse(_ type: NSEvent.EventType, _ position: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(position, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    canvas.mouseDown(with: try mouse(.leftMouseDown, point))
+    if gesture == "drag" {
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: point.x + 10, y: point.y)))
+    } else if gesture == "escape" {
+      canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
+    }
+    canvas.mouseUp(with: try mouse(.leftMouseUp, point))
+    expectNoDifference(requests, gesture == "click" ? [id] : [])
+    expectNoDifference(preview.connectionPreview, nil)
+  }
+
   @Test(arguments: [false, true])
   func connectionPreviewNeverCommitsAndEscapeDoesNotResume(cancel: Bool) throws {
     _ = NSApplication.shared

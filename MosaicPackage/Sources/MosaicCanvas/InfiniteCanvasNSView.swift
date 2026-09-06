@@ -31,6 +31,7 @@ public final class InfiniteCanvasNSView: NSView {
   private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
   private var pendingCircleClick: (id: UUID, point: CGPoint, cancelled: Bool, dragging: Bool)?
   private var circleConnectionDragActive = false
+  private var pendingCircleRadialClick: (id: UUID, start: CGPoint, cancelled: Bool)?
   private(set) var cameraUpdateMilliseconds: [Double] = []
 #endif
 
@@ -1484,6 +1485,7 @@ public final class InfiniteCanvasNSView: NSView {
   public override func mouseDown(with event: NSEvent) {
 #if DEBUG
     circleConnectionDragActive = false
+    pendingCircleRadialClick = nil
     workspaceHarness.circlePreview.cancelConnectionPreview()
     if pendingCircleClick?.dragging == true { _ = workspaceHarness.cancelActiveHubDrag() }
     pendingCircleClick = nil
@@ -1587,6 +1589,13 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
 #if DEBUG
+    if workspaceRendererMode == .harness, workspaceHarness.isCirclePreview,
+      !snapshot.isOverviewing,
+      event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+      let id = workspaceHarness.circlePreview.radialButtonHit(at: viewPoint) {
+      pendingCircleRadialClick = (id, viewPoint, false)
+      return
+    }
     if workspaceRendererMode == .harness, workspaceHarness.isCirclePreview,
       !snapshot.isOverviewing,
       event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
@@ -2388,6 +2397,13 @@ public final class InfiniteCanvasNSView: NSView {
 
   public override func mouseDragged(with event: NSEvent) {
 #if DEBUG
+    if let pending = pendingCircleRadialClick {
+      let point = convert(event.locationInWindow, from: nil)
+      if hypot(point.x - pending.start.x, point.y - pending.start.y) > dragActivationSlop {
+        pendingCircleRadialClick?.cancelled = true
+      }
+      return
+    }
     if circleConnectionDragActive {
       workspaceHarness.circlePreview.updateConnectionPreview(at: convert(event.locationInWindow, from: nil))
       return
@@ -2714,6 +2730,17 @@ public final class InfiniteCanvasNSView: NSView {
 
   public override func mouseUp(with event: NSEvent) {
 #if DEBUG
+    if let pending = pendingCircleRadialClick {
+      pendingCircleRadialClick = nil
+      let point = convert(event.locationInWindow, from: nil)
+      if !pending.cancelled, workspaceRendererMode == .harness, !snapshot.isOverviewing,
+        maximizePresentation() == nil,
+        hypot(point.x - pending.start.x, point.y - pending.start.y) <= dragActivationSlop,
+        workspaceHarness.circlePreview.radialButtonHit(at: point) == pending.id {
+        callbacks.workspaceRadialArrangementRequested(pending.id)
+      }
+      return
+    }
     if circleConnectionDragActive {
       circleConnectionDragActive = false
       if let target = finishCircleConnectionPreview(at: convert(event.locationInWindow, from: nil)) {
@@ -3014,6 +3041,10 @@ public final class InfiniteCanvasNSView: NSView {
 
   public override func keyDown(with event: NSEvent) {
 #if DEBUG
+    if event.keyCode == 53, pendingCircleRadialClick != nil {
+      pendingCircleRadialClick?.cancelled = true
+      return
+    }
     if event.keyCode == 53, circleConnectionDragActive {
       workspaceHarness.circlePreview.cancelConnectionPreview()
       return

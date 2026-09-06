@@ -476,6 +476,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.circleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
       self?.onCircleWireCreateTileRequested?(kind, agent, point, workspaceID)
     }
+    workspace.canvasView.callbacks.workspaceRadialArrangementRequested = { [weak self] workspaceID in
+      self?.onWorkspaceRadialArrangementRequested?(workspaceID)
+    }
     workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
       self?.onWorkspaceHubFocusExitRequested?()
     }

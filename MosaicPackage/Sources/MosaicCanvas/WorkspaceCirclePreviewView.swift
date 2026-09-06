@@ -56,6 +56,20 @@ final class WorkspaceCirclePreviewView: NSView {
     return CGRect(x: item.circle.maxX - 14, y: item.circle.midY - 8, width: 16, height: 16)
   }
 
+  static func radialButton(for item: Item) -> CGRect? {
+    guard item.count > 0, item.circle.width >= 56 else { return nil }
+    return CGRect(x: item.circle.minX - 2, y: item.circle.midY - 8, width: 16, height: 16)
+  }
+
+  func radialButtonHit(at point: CGPoint) -> UUID? {
+    guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, connectionPreview == nil else { return nil }
+    return items.last { item in
+      guard item.workspaceID == hoveredWorkspaceID,
+        let button = Self.radialButton(for: item) else { return false }
+      return hypot(point.x - button.midX, point.y - button.midY) <= button.width / 2
+    }?.workspaceID
+  }
+
   func connectionHandleHit(at point: CGPoint) -> UUID? {
     guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor else { return nil }
     return items.last { item in
@@ -136,9 +150,11 @@ final class WorkspaceCirclePreviewView: NSView {
       return items.last {
         $0.circle.width >= 56
           && (hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
-            || ($0.workspaceID == hoveredWorkspaceID && Self.connectionHandle(for: $0)?.contains(point) == true))
+            || ($0.workspaceID == hoveredWorkspaceID && (Self.connectionHandle(for: $0)?.contains(point) == true
+              || Self.radialButton(for: $0)?.contains(point) == true)))
       }?.workspaceID
     }
+    toolTip = point.flatMap { radialButtonHit(at: $0) != nil ? "Arrange Radially (⌥⌘L)" : nil }
     guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
     hoveredWorkspaceID = id
     revealedContextWorkspaceID = nil
@@ -469,6 +485,24 @@ final class WorkspaceCirclePreviewView: NSView {
       MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
+      if hoveredWorkspaceID == item.workspaceID, connectionPreview == nil,
+        let button = Self.radialButton(for: item) {
+        let outline = NSBezierPath(ovalIn: button)
+        theme.colors.background.setFill()
+        outline.fill()
+        MosaicPalette.color(item.accent.rgba).setStroke()
+        outline.lineWidth = 2
+        outline.stroke()
+        let spokes = NSBezierPath()
+        for offset in [CGPoint(x: -4, y: 0), CGPoint(x: 4, y: 0), CGPoint(x: 0, y: -4), CGPoint(x: 0, y: 4)] {
+          spokes.move(to: CGPoint(x: button.midX, y: button.midY))
+          spokes.line(to: CGPoint(x: button.midX + offset.x, y: button.midY + offset.y))
+          spokes.appendOval(in: CGRect(x: button.midX + offset.x - 1, y: button.midY + offset.y - 1, width: 2, height: 2))
+        }
+        theme.colors.text.setStroke()
+        spokes.lineWidth = 1
+        spokes.stroke()
+      }
       if (hoveredWorkspaceID == item.workspaceID || connectionPreview?.workspaceID == item.workspaceID),
         let handle = Self.connectionHandle(for: item) {
         let port = NSBezierPath(ovalIn: handle)
