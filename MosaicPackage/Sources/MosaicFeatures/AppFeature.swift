@@ -730,6 +730,8 @@ public struct AppFeature {
     /// `workspaceID` nil focuses the room without an active workspace (free
     /// tiles only, or an explicit deselect of the region highlight).
     case workspaceSelected(roomID: UUID, workspaceID: UUID?, source: WorkspaceSelectionSource)
+    /// Explicit navigation from a Hub double-click or Return, separate from selection.
+    case workspaceHubNavigationRequested(workspaceID: UUID)
     /// One finite mouse-up from a controller-local hub drag.
     case workspaceHubMoveCommitted(
       workspaceID: UUID,
@@ -1184,7 +1186,11 @@ public struct AppFeature {
       case let .workspaceSelected(roomID, workspaceID, source):
         if state.usesWorkspaceHarness, let workspaceID {
           if roomID == state.roomID {
-            return focusWorkspaceInLoadedRoom(workspaceID, state: &state)
+            return focusWorkspaceInLoadedRoom(
+              workspaceID,
+              state: &state,
+              fit: source == .sidebar
+            )
           }
           state.pendingWorkspaceFocus = PendingWorkspaceFocus(
             roomID: roomID,
@@ -1224,6 +1230,9 @@ public struct AppFeature {
       case .workspaceFocusAbandoned:
         state.pendingWorkspaceFocus = nil
         return .none
+
+      case let .workspaceHubNavigationRequested(workspaceID):
+        return focusWorkspaceInLoadedRoom(workspaceID, state: &state)
 
       case let .workspaceHubMoveCommitted(workspaceID, anchor, memberFrameUpdates):
         guard state.usesWorkspaceHarness,
@@ -3443,12 +3452,12 @@ public struct AppFeature {
     )
   }
 
-  /// The only harness workspace-focus transition. Every producer supplies an
-  /// identity; this helper alone validates clean anchored state, derives the
-  /// canonical expanded bounds, and publishes camera intent.
+  /// Validates and activates a harness workspace. Canvas selection keeps the
+  /// camera still; explicit navigation also publishes the canonical Fit intent.
   private func focusWorkspaceInLoadedRoom(
     _ workspaceID: UUID,
     state: inout State,
+    fit: Bool = true,
     persistIdentity: Bool = true
   ) -> Effect<Action> {
     guard state.usesWorkspaceHarness, let roomID = state.roomID else { return .none }
@@ -3472,7 +3481,13 @@ public struct AppFeature {
     state.activeWorkspaceID = workspaceID
     state.activeWorkspaceDirectory = workspace.directoryPath
     state.expandedWorkspaceID = workspaceID
-    state.issueWorkspaceCameraRequest(.fitWorkspace(bounds))
+    if fit {
+      state.issueWorkspaceCameraRequest(.fitWorkspace(bounds))
+    } else {
+      state.canvas.selection.removeAll()
+      // A selection supersedes any Fit that has not reached a mounted canvas yet.
+      state.workspaceCameraRequest = nil
+    }
 
     guard persistIdentity else { return .none }
     return persistActiveWorkspaceEffect(roomID: roomID, workspaceID: workspaceID)

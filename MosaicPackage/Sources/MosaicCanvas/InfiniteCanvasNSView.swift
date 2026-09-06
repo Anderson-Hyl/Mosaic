@@ -381,6 +381,9 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.onWorkspaceSelected = { [weak self] id in
       self?.callbacks.workspaceHubSelected(id)
     }
+    workspaceHarness.onWorkspaceNavigationRequested = { [weak self] id in
+      self?.callbacks.workspaceHubNavigationRequested(id)
+    }
     workspaceHarness.onWorkspaceAnchorCommitted = { [weak self] id, anchor, memberFrames in
       self?.callbacks.workspaceHubAnchorCommitted(id, anchor, memberFrames)
     }

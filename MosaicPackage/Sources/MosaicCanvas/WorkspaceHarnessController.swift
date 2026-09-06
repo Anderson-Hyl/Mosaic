@@ -681,6 +681,7 @@ public final class WorkspaceHubView: NSView {
   public private(set) var isClampedProxy = false
 
   public var onSelect: ((UUID) -> Void)?
+  public var onNavigationRequested: ((UUID) -> Void)?
   public var onOverviewSelect: ((UUID) -> Void)?
   public var onFold: ((UUID) -> Void)?
   public var onNavigate: ((UUID, CanvasNodeID) -> Void)?
@@ -1025,8 +1026,19 @@ public final class WorkspaceHubView: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(titleLabel.stringValue)
     setAccessibilityHelp(
-      mode == .overview ? "Focus this workspace" : "Focus and expand this workspace"
+      mode == .overview
+        ? "Focus this workspace"
+        : "Select this workspace. Double-click or press Return to fit."
     )
+    setAccessibilityCustomActions(mode == .overview ? [] : [
+      NSAccessibilityCustomAction(name: "Fit Workspace", handler: { [weak self] in
+        guard let self, let hubID = self.hubID, let navigate = self.onNavigationRequested else {
+          return false
+        }
+        navigate(hubID)
+        return true
+      })
+    ])
     var accessValue = "\(countLabel.stringValue), \(folded ? "folded" : "unfolded")"
     if let digit = hub.shortcutDigit {
       accessValue += ", ⌘⇧\(digit)"
@@ -1085,7 +1097,13 @@ public final class WorkspaceHubView: NSView {
       return
     }
     guard !isClampedProxy else {
-      if let hubID { onSelect?(hubID) }
+      if let hubID {
+        if event.clickCount == 2 {
+          onNavigationRequested?(hubID)
+        } else if event.clickCount == 1 {
+          onSelect?(hubID)
+        }
+      }
       return
     }
     downPoint = superview?.convert(event.locationInWindow, from: nil)
@@ -1115,13 +1133,24 @@ public final class WorkspaceHubView: NSView {
     }
     if dragStarted {
       onDragEnded?(hubID)
-    } else {
+    } else if event.clickCount == 2 {
+      onNavigationRequested?(hubID)
+    } else if event.clickCount == 1 {
       onSelect?(hubID)
     }
   }
 
   public override func keyDown(with event: NSEvent) {
     let flags = event.modifierFlags.intersection([.shift, .command, .option, .control])
+    if (event.keyCode == 36 || event.keyCode == 76), flags.isEmpty, let hubID {
+      guard !event.isARepeat else { return }
+      if mode == .overview {
+        onOverviewSelect?(hubID)
+      } else {
+        onNavigationRequested?(hubID)
+      }
+      return
+    }
     if event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" {
       guard flags.isEmpty || flags == .shift, let hubID else {
         super.keyDown(with: event)
@@ -1852,6 +1881,7 @@ public final class WorkspaceHarnessController {
 
   public var onAttentionChanged: (() -> Void)?
   public var onWorkspaceSelected: ((UUID) -> Void)?
+  public var onWorkspaceNavigationRequested: ((UUID) -> Void)?
   public var onWorkspaceAnchorCommitted:
     ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onWorkspaceFocusExitRequested: (() -> Void)?
@@ -3041,6 +3071,12 @@ public final class WorkspaceHarnessController {
     onWorkspaceSelected?(id)
   }
 
+  private func requestWorkspaceNavigation(_ id: UUID) {
+    dismissPreview()
+    navigationCursor = nil
+    onWorkspaceNavigationRequested?(id)
+  }
+
   private func selectOverviewWorkspace(_ id: UUID) {
     dismissPreview()
     onOverviewWorkspacePickRequested?(id)
@@ -3732,6 +3768,7 @@ public final class WorkspaceHarnessController {
   private func makeHubView(id: UUID) -> WorkspaceHubView {
     let view = WorkspaceHubView(frame: .zero)
     view.onSelect = { [weak self] id in self?.selectWorkspace(id) }
+    view.onNavigationRequested = { [weak self] id in self?.requestWorkspaceNavigation(id) }
     view.onOverviewSelect = { [weak self] id in self?.selectOverviewWorkspace(id) }
     view.onFold = { [weak self] id in self?.requestFold(id) }
     view.onNavigate = { [weak self] id, nodeID in self?.navigate(id, to: nodeID) }

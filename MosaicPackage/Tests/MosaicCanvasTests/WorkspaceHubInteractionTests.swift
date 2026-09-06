@@ -81,7 +81,8 @@ struct WorkspaceHubInteractionTests {
   private func mouse(
     _ type: NSEvent.EventType,
     atWindowPoint point: CGPoint,
-    window: NSWindow
+    window: NSWindow,
+    clickCount: Int = 1
   ) -> NSEvent {
     NSEvent.mouseEvent(
       with: type,
@@ -91,7 +92,7 @@ struct WorkspaceHubInteractionTests {
       windowNumber: window.windowNumber,
       context: nil,
       eventNumber: 0,
-      clickCount: 1,
+      clickCount: clickCount,
       pressure: 1
     )!
   }
@@ -186,6 +187,98 @@ struct WorkspaceHubInteractionTests {
     hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: windowPoint, window: window))
     hub.mouseUp(with: mouse(.leftMouseUp, atWindowPoint: windowPoint, window: window))
     #expect(selected == [workspaceID])
+  }
+
+  @Test
+  func singleAndDoubleClickHaveSeparateSelectionAndNavigationIntents() throws {
+    let (window, controller) = installedController()
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    var selections: [UUID] = []
+    var navigations: [UUID] = []
+    controller.onWorkspaceSelected = { selections.append($0) }
+    controller.onWorkspaceNavigationRequested = { navigations.append($0) }
+    let point = hub.convert(CGPoint(x: 20, y: hub.bounds.midY), to: nil)
+
+    for count in 1...3 {
+      hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: point, window: window, clickCount: count))
+      hub.mouseUp(with: mouse(.leftMouseUp, atWindowPoint: point, window: window, clickCount: count))
+    }
+    #expect(selections == [workspaceID])
+    #expect(navigations == [workspaceID])
+  }
+
+  @Test
+  func accessibilityPressSelectsAndCustomFitNavigates() throws {
+    let (window, controller) = installedController()
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    var selections: [UUID] = []
+    var navigations: [UUID] = []
+    controller.onWorkspaceSelected = { selections.append($0) }
+    controller.onWorkspaceNavigationRequested = { navigations.append($0) }
+
+    #expect(hub.accessibilityPerformPress())
+    #expect(selections == [workspaceID])
+    #expect(navigations.isEmpty)
+    let fit = try #require(hub.accessibilityCustomActions()?.first)
+    #expect(fit.name == "Fit Workspace")
+    #expect(fit.handler?() == true)
+    #expect(navigations == [workspaceID])
+    #expect(selections == [workspaceID])
+  }
+
+  @Test
+  func clampedProxyDoubleClickNavigatesExactlyOnce() throws {
+    let (window, controller) = installedController(
+      workspace: workspace(anchor: CanvasPoint(x: 10_000, y: -10_000)),
+      presentation: WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID)
+    )
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(hub.isClampedProxy)
+    var selections = 0
+    var navigations = 0
+    controller.onWorkspaceSelected = { _ in selections += 1 }
+    controller.onWorkspaceNavigationRequested = { _ in navigations += 1 }
+    let point = hub.convert(CGPoint(x: 20, y: hub.bounds.midY), to: nil)
+
+    for count in 1...2 {
+      hub.mouseDown(with: mouse(.leftMouseDown, atWindowPoint: point, window: window, clickCount: count))
+      hub.mouseUp(with: mouse(.leftMouseUp, atWindowPoint: point, window: window, clickCount: count))
+    }
+    #expect(selections == 1)
+    #expect(navigations == 1)
+  }
+
+  @Test(arguments: [UInt16(36), UInt16(76)])
+  func returnAndKeypadEnterNavigateWithoutRepeating(keyCode: UInt16) throws {
+    let (window, controller) = installedController(
+      presentation: WorkspaceHubRuntimePresentation(
+        activeWorkspaceID: workspaceID,
+        expandedWorkspaceID: workspaceID
+      )
+    )
+    defer { window.orderOut(nil) }
+    let hub = try #require(controller.visibleHubViews.first)
+    #expect(controller.claimNavigationFocus())
+    #expect(window.firstResponder === hub)
+    var navigations: [UUID] = []
+    var selections = 0
+    controller.onWorkspaceNavigationRequested = { navigations.append($0) }
+    controller.onWorkspaceSelected = { _ in selections += 1 }
+
+    for repeating in [false, true] {
+      let event = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil,
+        characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: repeating,
+        keyCode: keyCode
+      ))
+      hub.keyDown(with: event)
+    }
+    #expect(navigations == [workspaceID])
+    #expect(selections == 0)
   }
 
   @Test

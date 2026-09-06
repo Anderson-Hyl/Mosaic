@@ -8,6 +8,11 @@
 
 ## 1. 从哪里继续
 
+实施进展（2026-09-06）：设计基线已提交为 `a443e5e`；I1a 已实现 selection/navigation
+分离，下一步是 I1b 原生 Inspector。具体改动、验证与已知基线失败见
+[`I1a 交接`](<Mosaic · Handoff · Workspace Hub v3 I1a.md>)。本文后面的“本次文档交接”
+和构建记录描述设计基线阶段，不代表后续实现阶段没有构建或提交。
+
 先按 `AGENTS.md` 读取项目基础文档，再读本文、原重构路线和 S5b / S6 / S7 交接。
 本文覆盖本轮会话认可的探索方向；旧文档保留为历史与实现索引。交互提案仍需按
 [`Mosaic · Workspace Hub v3 · 设计契约与实施路线.md`](<Mosaic · Workspace Hub v3 · 设计契约与实施路线.md>)

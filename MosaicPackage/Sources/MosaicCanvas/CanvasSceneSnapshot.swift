@@ -201,6 +201,7 @@ public struct CanvasSceneCallbacks: Sendable {
   /// or the one completed anchor edit; feature state remains the sole owner of
   /// focus, fold, reveal, and persistence decisions.
   public var workspaceHubSelected: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceHubNavigationRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceHubAnchorCommitted:
     @MainActor @Sendable (UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void = { _, _, _ in }
   public var workspaceHubFocusExitRequested: @MainActor @Sendable () -> Void = {}

@@ -99,6 +99,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
   public var onOverviewWorkspacePick: ((UUID) -> Void)?
   public var onWorkspaceHubSelected: ((UUID) -> Void)?
+  public var onWorkspaceHubNavigationRequested: ((UUID) -> Void)?
   public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
   public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
@@ -443,6 +444,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.workspaceHubSelected = { [weak self] id in
       self?.onWorkspaceHubSelected?(id)
     }
+    workspace.canvasView.callbacks.workspaceHubNavigationRequested = { [weak self] id in
+      self?.onWorkspaceHubNavigationRequested?(id)
+    }
     workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor, frames in
       self?.onWorkspaceHubAnchorCommitted?(id, anchor, frames)
     }
@@ -690,9 +694,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public func applyWorkspaceHubPresentation(
-    _ presentation: WorkspaceHubRuntimePresentation
+    _ presentation: WorkspaceHubRuntimePresentation,
+    claimNavigationFocus: Bool = false
   ) {
     workspaceView?.canvasView.workspaceHubPresentation = presentation
+    if claimNavigationFocus {
+      _ = workspaceView?.canvasView.workspaceHarnessController.claimNavigationFocus()
+    }
   }
 
   /// Consumes feature-owned camera intent using live AppKit camera context.

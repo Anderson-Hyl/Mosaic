@@ -126,14 +126,7 @@ public final class MosaicRootViewController: NSViewController {
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
-      self.canvasController?.applyWorkspaceHubPresentation(
-        WorkspaceHubRuntimePresentation(
-          activeWorkspaceID: self.store.activeWorkspaceID,
-          expandedWorkspaceID: self.store.expandedWorkspaceID,
-          revealedMemberIDs: self.store.revealedWorkspaceMemberIDs,
-          laggingMemberIDs: self.directoryLaggingMemberIDs()
-        )
-      )
+      self.applyWorkspaceHubPresentation()
       self.presentPendingContextNoticesIfNeeded()
       if let request = self.store.workspaceCameraRequest,
         self.canvasController?.consumeWorkspaceCameraRequest(request) == true
@@ -393,6 +386,18 @@ public final class MosaicRootViewController: NSViewController {
       !store.canvas.selection.isEmpty
     else { return }
     store.send(.encloseSelectionAsWorkspace)
+  }
+
+  private func applyWorkspaceHubPresentation(claimNavigationFocus: Bool = false) {
+    canvasController?.applyWorkspaceHubPresentation(
+      WorkspaceHubRuntimePresentation(
+        activeWorkspaceID: store.activeWorkspaceID,
+        expandedWorkspaceID: store.expandedWorkspaceID,
+        revealedMemberIDs: store.revealedWorkspaceMemberIDs,
+        laggingMemberIDs: directoryLaggingMemberIDs()
+      ),
+      claimNavigationFocus: claimNavigationFocus
+    )
   }
 
   private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
@@ -857,6 +862,12 @@ public final class MosaicRootViewController: NSViewController {
       self.store.send(
         .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
       )
+      // Apply synchronously so a newly expanded Hub can own Return/Tab without
+      // waiting for a camera animation or a later observation turn.
+      self.applyWorkspaceHubPresentation(claimNavigationFocus: true)
+    }
+    canvas.onWorkspaceHubNavigationRequested = { [weak self] workspaceID in
+      self?.store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
     }
     canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor, memberFrames in
       self?.store.send(

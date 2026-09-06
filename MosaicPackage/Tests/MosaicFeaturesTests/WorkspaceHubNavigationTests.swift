@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -27,7 +28,9 @@ struct WorkspaceHubNavigationTests {
 
   private func readyStore(
     anchor: CanvasPoint? = CanvasPoint(x: 20, y: 30),
-    isFolded: Bool = false
+    isFolded: Bool = false,
+    selectMember: Bool = false,
+    hasActiveWorkspace: Bool = true
   ) async throws -> TestStoreOf<AppFeature> {
     if let anchor {
       _ = try await RoomStore.createRoom(
@@ -88,12 +91,14 @@ struct WorkspaceHubNavigationTests {
         workspaceDomains: snapshot.workspaces,
         workspacePresentations: snapshot.workspacePresentations,
         viewport: snapshot.viewport,
+        selection: selectMember ? [nodeID] : [],
+        focusedNodeID: selectMember ? nodeID : nil,
         viewSize: CanvasSize(width: 1_000, height: 700)
       ),
       roomID: snapshot.roomID,
       roomName: snapshot.roomName,
-      activeWorkspaceID: snapshot.workspaceID,
-      activeWorkspaceDirectory: snapshot.workspaceDirectory,
+      activeWorkspaceID: hasActiveWorkspace ? snapshot.workspaceID : nil,
+      activeWorkspaceDirectory: hasActiveWorkspace ? snapshot.workspaceDirectory : nil,
       roomDirectory: snapshot.roomDirectory,
       outline: outline,
       usesWorkspaceHarness: true
@@ -112,7 +117,7 @@ struct WorkspaceHubNavigationTests {
   }
 
   @Test
-  func canonicalFocusUsesExpandedBoundsForEverySourceAndRefitsOnRepeat() async throws {
+  func explicitHubNavigationAndSidebarUseCanonicalBoundsAndRefitOnRepeat() async throws {
     let store = try await readyStore()
     let originalViewport = store.state.canvas.viewport
     let expected = try #require(
@@ -123,7 +128,7 @@ struct WorkspaceHubNavigationTests {
     )
 
     await store.send(
-      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+      .workspaceHubNavigationRequested(workspaceID: workspaceID)
     )
     #expect(store.state.activeWorkspaceID == workspaceID)
     #expect(store.state.expandedWorkspaceID == workspaceID)
@@ -146,6 +151,68 @@ struct WorkspaceHubNavigationTests {
       store.state.workspaceCameraRequest
         == WorkspaceCameraRequest(revision: 2, target: .fitWorkspace(expected))
     )
+    await store.finish()
+  }
+
+  @Test(arguments: [false, true])
+  func canvasSelectionKeepsCameraGeometryAndFoldWhileTakingSelection(isFolded: Bool) async throws {
+    let store = try await readyStore(isFolded: isFolded, selectMember: true)
+    store.exhaustivity = .on
+
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    ) {
+      $0.canvas.focusedNodeID = nil
+      $0.canvas.selection = []
+      $0.expandedWorkspaceID = self.workspaceID
+    }
+    // Repeated selection must not enqueue a camera request or add undo history.
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    )
+    await store.finish()
+  }
+
+  @Test
+  func canvasSelectionActivatesWorkspaceContextWithoutFit() async throws {
+    let store = try await readyStore(hasActiveWorkspace: false)
+    store.exhaustivity = .on
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    ) {
+      $0.activeWorkspaceID = self.workspaceID
+      $0.activeWorkspaceDirectory = "/tmp/project"
+      $0.expandedWorkspaceID = self.workspaceID
+    }
+    await store.finish()
+  }
+
+  @Test
+  func canvasSelectionSupersedesAnUnconsumedFitWithoutIssuingAnother() async throws {
+    let store = try await readyStore()
+    await store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
+    #expect(store.state.workspaceCameraRequest != nil)
+    let revision = store.state.workspaceCameraRevision
+    store.exhaustivity = .on
+
+    await store.send(
+      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+    ) {
+      $0.workspaceCameraRequest = nil
+    }
+    expectNoDifference(store.state.workspaceCameraRevision, revision)
+    await store.finish()
+  }
+
+  @Test
+  func explicitHubNavigationRejectsMissingWorkspaceAndLegacyMode() async throws {
+    let store = try await readyStore()
+    store.exhaustivity = .on
+    await store.send(.workspaceHubNavigationRequested(workspaceID: roomID))
+    await store.send(.workspaceHarnessModeChanged(false)) {
+      $0.usesWorkspaceHarness = false
+    }
+    await store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
     await store.finish()
   }
 
