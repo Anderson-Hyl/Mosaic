@@ -2,6 +2,20 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
+/// Serialize blocking, read-only git probes off the main actor. Superseded
+/// queued tasks are skipped; an already-running process is allowed to finish.
+private actor GitSnapshotWorker {
+  static let shared = GitSnapshotWorker()
+  func load(path: String, base: String?) -> GitSnapshot {
+    guard !Task.isCancelled else { return GitSnapshot(repositoryRoot: path) }
+    return GitInspect.snapshot(probePath: path, preferredBase: base)
+  }
+  func preview(root: String, selection: GitSelection) -> GitPreview? {
+    guard !Task.isCancelled else { return nil }
+    return GitInspect.preview(repositoryRoot: root, selection: selection)
+  }
+}
+
 @MainActor
 final class GitNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
@@ -23,6 +37,13 @@ final class GitNodeView: NSView {
   private var isMaximized = false
   private var configuration = GitTileConfiguration()
   private var snapshot: GitSnapshot?
+  private var snapshotTask: Task<Void, Never>?
+  private var snapshotRevision = 0
+  private var previewTask: Task<Void, Never>?
+  private var previewRevision = 0
+  private let loadSnapshot: @Sendable (String, String?) async -> GitSnapshot
+  var snapshotForTesting: GitSnapshot? { snapshot }
+  var pendingSnapshotForTesting: Task<Void, Never>? { snapshotTask }
   private var lastProbePath = ""
   private var lastPreferredBase: String?
   private var previewedItem: String?
@@ -74,7 +95,11 @@ final class GitNodeView: NSView {
   private let titleToBody: CGFloat = 6
   private let treeFraction: CGFloat = 0.38
 
-  init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
+  init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme,
+    loadSnapshot: @escaping @Sendable (String, String?) async -> GitSnapshot = { path, base in
+      await GitSnapshotWorker.shared.load(path: path, base: base)
+    }) {
+    self.loadSnapshot = loadSnapshot
     self.nodeID = node.id
     self.tier = tier
     self.theme = theme
@@ -300,7 +325,16 @@ final class GitNodeView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  deinit {
+    snapshotTask?.cancel()
+    previewTask?.cancel()
+  }
+
   func detachOutline() {
+    snapshotTask?.cancel()
+    snapshotTask = nil
+    snapshotRevision += 1
+    invalidatePreview()
     outline.dataSource = nil
     outline.delegate = nil
     outline.removeFromSuperview()
@@ -378,6 +412,10 @@ final class GitNodeView: NSView {
     )
 
     reload(force: false)
+    renderCurrentState()
+  }
+
+  private func renderCurrentState() {
     let placement = currentPlacement()
     let showPlacement = tier != .thumbnail && placement != nil
     let bodyHidden = tier == .thumbnail || showPlacement
@@ -466,11 +504,25 @@ final class GitNodeView: NSView {
       ?? FileManager.default.homeDirectoryForCurrentUser.path
     let probe = configuration.resolvedProbePath(base: base)
     let preferred = configuration.baseRef
-    if !force, probe == lastProbePath, preferred == lastPreferredBase, snapshot != nil { return }
+    if !force, probe == lastProbePath, preferred == lastPreferredBase,
+      snapshot != nil || snapshotTask != nil { return }
+    snapshotTask?.cancel()
+    snapshotRevision += 1
+    let revision = snapshotRevision
     lastProbePath = probe
     lastPreferredBase = preferred
-    snapshot = GitInspect.snapshot(probePath: probe, preferredBase: preferred)
+    snapshot = nil
     invalidatePreview()
+    let load = loadSnapshot
+    snapshotTask = Task { [weak self] in
+      guard !Task.isCancelled else { return }
+      let result = await load(probe, preferred)
+      guard !Task.isCancelled, let self, self.snapshotRevision == revision else { return }
+      self.snapshotTask = nil
+      self.snapshot = result
+      self.invalidatePreview()
+      self.renderCurrentState()
+    }
   }
 
   private func renderHeaders() {
@@ -640,6 +692,9 @@ final class GitNodeView: NSView {
   private func renderPreview() {
     let itemID = resolvedSelectionID()
     guard itemID != previewedItem else { return }
+    previewTask?.cancel()
+    previewRevision += 1
+    let revision = previewRevision
     previewedItem = itemID
     cachedPreview = nil
 
@@ -664,12 +719,15 @@ final class GitNodeView: NSView {
       return
     }
 
-    let preview = GitInspect.preview(
-      repositoryRoot: snapshot.repositoryRoot,
-      selection: selection
-    )
-    cachedPreview = preview
-    paintPreview(preview)
+    let root = snapshot.repositoryRoot
+    previewPlaceholder.stringValue = "Loading…"
+    previewTask = Task { [weak self] in
+      guard let preview = await GitSnapshotWorker.shared.preview(root: root, selection: selection),
+        !Task.isCancelled, let self, self.previewRevision == revision else { return }
+      self.previewTask = nil
+      self.cachedPreview = preview
+      self.paintPreview(preview)
+    }
   }
 
   private func restyleCachedPreview() {
@@ -713,6 +771,9 @@ final class GitNodeView: NSView {
   }
 
   private func invalidatePreview() {
+    previewTask?.cancel()
+    previewTask = nil
+    previewRevision += 1
     previewedItem = nil
     cachedPreview = nil
   }

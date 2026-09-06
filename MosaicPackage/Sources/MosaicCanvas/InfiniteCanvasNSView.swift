@@ -26,6 +26,11 @@ public final class InfiniteCanvasNSView: NSView {
   public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)?
 
   private let workspaceHarness = WorkspaceHarnessController()
+#if DEBUG
+  private var zoomAggregation = WorkspaceZoomAggregation()
+  private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
+  private(set) var cameraUpdateMilliseconds: [Double] = []
+#endif
 
   public var workspaceHarnessController: WorkspaceHarnessController {
     workspaceHarness
@@ -682,6 +687,9 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
+#if DEBUG
+    workspaceHarness.circleAggregatedWorkspaceIDs = zoomAggregatedWorkspaceIDs
+#endif
     // During a local drag the canvas snapshot owns the transient frame until
     // mouse-up persistence. Compare that source fingerprint before projecting
     // so a wire follows the tile without making camera work rebuild content.
@@ -701,7 +709,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func syncWorkspaceHarnessPorts() {
-    guard workspaceRendererMode == .harness, maximizePresentation() == nil else {
+    guard workspaceRendererMode == .harness, !workspaceHarness.isCirclePreview, maximizePresentation() == nil else {
       clearWorkspacePorts()
       return
     }
@@ -747,6 +755,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func hitTestWorkspaceTilePort(at viewPoint: CGPoint) -> (nodeID: CanvasNodeID, edge: PortEdge)? {
+    guard !workspaceHarness.isCirclePreview else { return nil }
     var best: (CanvasNodeID, PortEdge, CGFloat)?
     for (id, host) in hostViews {
       guard let edge = host.workspacePortEdgeForHitTest,
@@ -871,6 +880,10 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func refreshSuppressedWorkspaceMembers() {
+#if DEBUG
+    let previouslyAggregatedIDs = zoomAggregatedWorkspaceIDs
+    zoomAggregatedWorkspaceIDs = []
+#endif
     guard workspaceRendererMode == .harness else {
       suppressedNodeIDs = []
       return
@@ -890,6 +903,21 @@ public final class InfiniteCanvasNSView: NSView {
       nodes: snapshot.nodes,
       revealedIDs: workspaceHubPresentation.revealedMemberIDs
     )
+#if DEBUG
+    if workspaceHarness.isCirclePreview, maximizePresentation() == nil {
+      zoomAggregation.update(zoom: transform.viewport.zoom)
+      var protected = workspaceHubPresentation.revealedMemberIDs
+      if let focused = snapshot.focusedNodeID { protected.insert(focused) }
+      zoomAggregatedWorkspaceIDs = zoomAggregation.workspaceIDs(
+        workspaces: snapshot.workspaces.map(\.workspace), nodes: snapshot.nodes,
+        visibleWorld: transform.viewport.visibleWorldRect(viewSize: CanvasSize(width: bounds.width, height: bounds.height)),
+        protectedNodeIDs: protected, zoom: transform.viewport.zoom,
+        previouslyAggregatedIDs: previouslyAggregatedIDs)
+      suppressedNodeIDs.formUnion(snapshot.nodes.compactMap { node in
+        node.workspaceID.map { zoomAggregatedWorkspaceIDs.contains($0) } == true ? node.id : nil
+      })
+    }
+#endif
   }
 
   /// Shared presentation gate used by host materialization and every node hit
@@ -942,7 +970,9 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func releaseNewlySuppressedNodePresentation() {
     guard workspaceRendererMode == .harness, !snapshot.isOverviewing else { return }
-    let hidden = suppressedNodeIDs
+    // Camera aggregation preserves selection; only explicit folding releases it.
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(workspaces: snapshot.workspaces.map(\.workspace),
+      nodes: snapshot.nodes, revealedIDs: workspaceHubPresentation.revealedMemberIDs)
     guard !hidden.isEmpty else { return }
     if let focused = snapshot.focusedNodeID, hidden.contains(focused) {
       endEditing()
@@ -1077,6 +1107,12 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public var cameraViewport: CanvasViewport { transform.viewport }
+#if DEBUG
+  /// Exercises the actual synchronous camera path without a displayed window.
+  func applyCameraForTesting(_ viewport: CanvasViewport) {
+    applyInteractiveViewport(viewport)
+  }
+#endif
 
   /// Where a point on the canvas currently sits on screen. A script composes in
   /// world coordinates — a layout of the canvas outlives any one framing — and
@@ -1217,8 +1253,6 @@ public final class InfiniteCanvasNSView: NSView {
     if nodesChanged {
       rebuildSpatialIndex()
     }
-    refreshSuppressedWorkspaceMembers()
-    releaseNewlySuppressedNodePresentation()
     if regionsChanged {
       // Workspace directory lookup follows explicit node membership; a region
       // frame edit only changes its compatibility projection.
@@ -1229,6 +1263,8 @@ public final class InfiniteCanvasNSView: NSView {
       self.snapshot.viewport = snapshot.viewport
       transform.viewport = snapshot.viewport
     }
+    refreshSuppressedWorkspaceMembers()
+    releaseNewlySuppressedNodePresentation()
 
     // Harness geometry consumes the clean workspace membership/anchor model;
     // the compatibility regions above remain solely for the legacy renderer.
@@ -3029,6 +3065,13 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func applyInteractiveViewport(_ viewport: CanvasViewport) {
+#if DEBUG
+    let started = CACurrentMediaTime()
+    defer {
+      cameraUpdateMilliseconds.append((CACurrentMediaTime() - started) * 1000)
+      if cameraUpdateMilliseconds.count > 120 { cameraUpdateMilliseconds.removeFirst() }
+    }
+#endif
     isInteracting = true
     if cameraGestureStartZoom == nil {
       cameraGestureStartZoom = transform.viewport.zoom
@@ -3037,6 +3080,7 @@ public final class InfiniteCanvasNSView: NSView {
     cameraHostContainer.frame = bounds
     transform.viewport = viewport.clamped()
     snapshot.viewport = transform.viewport
+    if workspaceHarness.isCirclePreview { refreshSuppressedWorkspaceMembers() }
 
     // Single coordinate path for tiles + plates: recompute view geometry every
     // frame with implicit CA actions disabled.
@@ -3096,7 +3140,7 @@ public final class InfiniteCanvasNSView: NSView {
       if let departing = departingHostViews.removeValue(forKey: id) {
         removeHost(departing)
       }
-      let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory)
+      let host = CanvasNodeHostView(node: node, tier: tier, contentFactory: contentFactory, deferContent: true)
       host.frame = viewRect
       cameraHostContainer.addSubview(host)
       host.update(
@@ -3104,7 +3148,8 @@ public final class InfiniteCanvasNSView: NSView {
         tier: tier,
         isSelected: isSelected,
         zoom: transform.zoom,
-        theme: theme
+        theme: theme,
+        deferContent: true
       )
       hostViews[id] = host
     }
@@ -3165,7 +3210,7 @@ public final class InfiniteCanvasNSView: NSView {
       // already set by syncHostsForCamera; zoom still needs a content pass.
       let zoomChanged =
         startZoom.map { abs($0 - self.transform.viewport.zoom) > 0.02 } ?? true
-      if zoomChanged {
+      if zoomChanged || self.hostViews.values.contains(where: { $0.needsContentMaterialization }) {
         self.syncHostViews()
       } else {
         self.window?.invalidateCursorRects(for: self)
@@ -3311,6 +3356,7 @@ public final class InfiniteCanvasNSView: NSView {
 
       let isModelInsert = diff?.insertedNodeIDs.contains(id) == true
       let isModelMove = diff?.movedNodeIDs.contains(id) == true
+      let deferNewContent = cameraGestureStartZoom != nil && presentation == nil
 
       if let host = hostViews[id] {
         host.update(
@@ -3320,7 +3366,8 @@ public final class InfiniteCanvasNSView: NSView {
           zoom: zoom,
           theme: theme,
           isOverviewing: snapshot.isOverviewing,
-          attention: overviewAttentionStore()
+          attention: overviewAttentionStore(),
+          deferContent: deferNewContent
         )
         if animate, isModelMove, duration > 0, !rectsNearlyEqual(host.frame, viewRect) {
           NSAnimationContext.runAnimationGroup { context in
@@ -3337,7 +3384,8 @@ public final class InfiniteCanvasNSView: NSView {
         if let departing = departingHostViews.removeValue(forKey: id) {
           removeHost(departing)
         }
-        let host = CanvasNodeHostView(node: layoutNode, tier: tier, contentFactory: contentFactory)
+        let host = CanvasNodeHostView(node: layoutNode, tier: tier, contentFactory: contentFactory,
+          deferContent: deferNewContent)
         host.frame = viewRect
         // Into the window *before* the update, so content views see a real
         // window and can restore state that only exists there — first responder.
@@ -3349,7 +3397,8 @@ public final class InfiniteCanvasNSView: NSView {
           zoom: zoom,
           theme: theme,
           isOverviewing: snapshot.isOverviewing,
-          attention: overviewAttentionStore()
+          attention: overviewAttentionStore(),
+          deferContent: deferNewContent
         )
         hostViews[id] = host
         // Culling attach (node already in the model) must not fade in — only

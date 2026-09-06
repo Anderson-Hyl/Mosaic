@@ -25,3 +25,22 @@ D2 明确保留：空选区轻提示、就地改名、辅助点击入口精简�
 验证结果：14 项测试 / 3 个 suite 完整通过（射线测试包含 16 个方向），涵盖新端点与旧
 WorkspaceBirth、WorkspaceHarnessGeometry 回归；Swift package 编译通过，diff check 通过。
 本步未另跑 Xcode app build，也未运行全量 package tests。
+
+## H2b · 独立曲线路由
+
+- 复用 CubicBezier、ConnectionID，不引入第二套关系 identity。Route 的值比较包含控制点与 bounds，
+  同一关系移动后 ID 不变、几何结果变化，可供后续 renderer 增量失效使用；本步不接缓存。
+- 普通关系一段 cubic，控制点全部限制在接收边外侧半平面；由凸包性质保证不进入目标 tile。
+- Hub 在 tile 正下方时，覆盖 H2a 的最近锚点选择，改取最近侧边标题栏端点（等距取左），
+  从下方绕到侧面。两段 cubic 在连接处位置与一阶切向连续；第一段控制点均在 tile 下方，
+  第二段均在侧面。出线初始切向沿圆周外向射线，不反向扎入 Hub。
+- circle/tile 重叠返回 occluded；无效参数返回 invalid，两者都不制造路径。仍待短颈/proxy 设计。
+- bounds 使用控制点凸包的保守轴对齐包围盒，不依赖采样 extrema；不包含屏幕 stroke/hit halo。
+  当前保证针对目标 tile，不是全画布障碍物路由，也不声称已完成 Hub 自遮挡或相邻连线排布。
+- 这仍是并行纯几何实验：旧 renderer、hit testing、tile frame、membership 和持久化不变。
+
+测试包括 32 个环绕方向、目标 tile 内部避让、bounds 包含、确定性、下方双段连续性、移动 identity、
+重叠/非法输入与圆周出线初始方向。日志 `/tmp/mosaic-h2b-tests.log`。
+未重启、未提交，视觉上的柔和程度与密集关系可读性必须在 H3 gated renderer 中再确认。
+验证结果：17 项测试 / 4 个 suite 完整通过（路由参数化覆盖 32 个方向），Swift package 编译通过，
+diff check 通过。没有另跑 Xcode app build 或全量 package tests。

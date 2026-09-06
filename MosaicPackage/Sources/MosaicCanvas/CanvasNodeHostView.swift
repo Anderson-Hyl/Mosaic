@@ -43,7 +43,7 @@ final class CanvasNodeHostView: NSView {
     (contentView as? FilesNodeView)?.detachOutline()
   }
 
-  init(node: CanvasNode, tier: NodeRenderTier, contentFactory: CanvasNodeContentFactory) {
+  init(node: CanvasNode, tier: NodeRenderTier, contentFactory: CanvasNodeContentFactory, deferContent: Bool = false) {
     self.nodeID = node.id
     self.tier = tier
     self.contentFactory = contentFactory
@@ -78,7 +78,7 @@ final class CanvasNodeHostView: NSView {
         userInfo: nil
       )
     )
-    update(node: node, tier: tier, isSelected: false, zoom: 1)
+    update(node: node, tier: tier, isSelected: false, zoom: 1, deferContent: deferContent)
   }
 
   @available(*, unavailable)
@@ -110,6 +110,9 @@ final class CanvasNodeHostView: NSView {
   }
 
   var terminalText: String? { (contentView as? TerminalNodeView)?.terminalText }
+  var needsContentMaterialization: Bool {
+    contentView == nil && tier != .thumbnail && !isOverviewing
+  }
 
   func update(
     node: CanvasNode,
@@ -118,7 +121,8 @@ final class CanvasNodeHostView: NSView {
     zoom: Double,
     theme: MosaicTheme = .standard,
     isOverviewing: Bool = false,
-    attention: TileAttentionStore? = nil
+    attention: TileAttentionStore? = nil,
+    deferContent: Bool = false
   ) {
     // Skip until the host has been updated in a window — first responder
     // restore only works after addSubview.
@@ -143,8 +147,9 @@ final class CanvasNodeHostView: NSView {
     self.isOverviewing = isOverviewing
     worldSize = CGSize(width: node.frame.width, height: node.frame.height)
     cameraScalesContent = false
-    scaleView.isHidden = isOverviewing
-    if isOverviewing {
+    let lightweight = isOverviewing || (contentView == nil && (tier == .thumbnail || (deferContent && tier != .live)))
+    scaleView.isHidden = lightweight
+    if lightweight {
       if glanceView.superview !== self {
         addSubview(glanceView)
       }
@@ -160,7 +165,7 @@ final class CanvasNodeHostView: NSView {
     // for a text view, a terminal attaches or detaches its session), so the view
     // is kept across tier changes. Rebuilding it here made terminals blink and
     // cost notes their keyboard focus.
-    if contentView == nil {
+    if contentView == nil, !lightweight {
       let view = contentFactory.makeContentView(for: node, tier: tier)
       view.translatesAutoresizingMaskIntoConstraints = true
       view.autoresizingMask = []
@@ -172,8 +177,8 @@ final class CanvasNodeHostView: NSView {
     // Size first, then fill: content that lays itself out from its own bounds
     // (the terminal picks its rows and columns that way) must never see a
     // placeholder size first, or it appears at the wrong size for a frame.
-    layoutContent()
-    if let contentView {
+    if !lightweight { layoutContent() }
+    if let contentView, !lightweight {
       contentView.layoutSubtreeIfNeeded()
       let contentTier = isOverviewing ? NodeRenderTier.thumbnail : tier
       contentFactory.updateContentView(contentView, node: node, tier: contentTier)

@@ -1797,6 +1797,23 @@ public final class WorkspaceHarnessController {
   public let harnessLayer = WorkspaceHarnessLayer()
   public let footprintLayer = WorkspaceFootprintLayer()
   public let hubOverlay = WorkspaceHubOverlayView(frame: .zero)
+  public var isCirclePreview: Bool {
+#if DEBUG
+    circlePreviewEnabled
+#else
+    false
+#endif
+  }
+#if DEBUG
+  var circlePreviewEnabled = ProcessInfo.processInfo.arguments.contains("-MosaicDebugCirclePreview")
+  let circlePreview = WorkspaceCirclePreviewView(frame: .zero)
+  var circleAggregatedWorkspaceIDs: Set<UUID> = []
+  private(set) var circleRouteCache = WorkspaceCircleRouteCache()
+  private var circleRoutesDirty = true
+  private var circleCommands: [WorkspaceHarnessWireCommand] = []
+  private var circleCommandScale: CGFloat = 0
+  private(set) var circleProjectionMilliseconds: [Double] = []
+#endif
   public var wireLayer: WorkspaceHarnessLayer { harnessLayer }
 
   /// Standalone controller instances are enabled by default for focused
@@ -1985,9 +2002,23 @@ public final class WorkspaceHarnessController {
     previewView.isHidden = true
     hubOverlay.isHidden = true
     wireChrome.install(in: view)
+#if DEBUG
+    if circlePreview.superview !== view { view.addSubview(circlePreview) }
+    circlePreview.frame = view.bounds
+    circlePreview.autoresizingMask = [.width, .height]
+    circlePreview.wantsLayer = true
+    circlePreview.layer?.zPosition = -0.4
+    circlePreview.isHidden = true
+#endif
   }
 
   public func uninstall() {
+#if DEBUG
+    circlePreview.removeFromSuperview()
+    circleRouteCache = WorkspaceCircleRouteCache()
+    circleRoutesDirty = true
+    circleProjectionMilliseconds = []
+#endif
     hubOverlay.removeFromSuperview()
     harnessLayer.removeFromSuperlayer()
     footprintLayer.removeFromSuperlayer()
@@ -2036,6 +2067,9 @@ public final class WorkspaceHarnessController {
     // force a world-path walk.
     _ = diff
     let shouldResolve = forceGeometry || geometryFingerprint != fingerprint
+#if DEBUG
+    if shouldResolve { circleRoutesDirty = true }
+#endif
     self.workspaceValues = workspaces
     self.nodes = nodes
     guard isEnabled else {
@@ -2176,6 +2210,9 @@ public final class WorkspaceHarnessController {
   }
 
   private func projectCurrentFrame() {
+#if DEBUG
+    if !circlePreviewEnabled { circlePreview.isHidden = true }
+#endif
     guard isEnabled, !currentViewSize.isEmpty else {
       clearProjectedPresentation()
       return
@@ -2185,6 +2222,12 @@ public final class WorkspaceHarnessController {
       clearProjectedPresentation()
       return
     }
+#if DEBUG
+    if circlePreviewEnabled {
+      projectCirclePreview()
+      return
+    }
+#endif
 
     let waiting = Set(attention?.allWaitingIDs() ?? [])
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
@@ -3266,6 +3309,7 @@ public final class WorkspaceHarnessController {
     atViewPoint point: CGPoint,
     transform: CanvasTransform
   ) -> (workspaceID: UUID, nodeID: CanvasNodeID)? {
+    guard !isCirclePreview else { return nil }
     guard !currentOverviewing, !currentPresenting,
       let expandedID = presentation.expandedWorkspaceID,
       let view = hubViews[expandedID],
@@ -3835,6 +3879,11 @@ public final class WorkspaceHarnessController {
   }
 
   private func clearProjectedPresentation() {
+#if DEBUG
+    circlePreview.isHidden = true
+    circleCommands = []
+    circleCommandScale = 0
+#endif
     visibility = Visibility()
     harnessLayer.isHidden = true
     footprintLayer.isHidden = true
@@ -3846,6 +3895,77 @@ public final class WorkspaceHarnessController {
     metrics.visibleWireCount = 0
     metrics.visiblePortCount = 0
   }
+
+#if DEBUG
+  private func projectCirclePreview() {
+    let started = CACurrentMediaTime()
+    defer {
+      circleProjectionMilliseconds.append((CACurrentMediaTime() - started) * 1000)
+      if circleProjectionMilliseconds.count > 120 { circleProjectionMilliseconds.removeFirst() }
+    }
+    // Clear the old renderer once when entering preview, not on every camera tick.
+    if circlePreview.isHidden { clearProjectedPresentation() }
+    metrics.projectionPassCount += 1
+    let titleHeight = Double(TileChrome.titleBarHeight(theme: theme))
+    if circleRoutesDirty || circleRouteCache.titleHeight != titleHeight {
+      circleRouteCache.update(workspaces: workspaceValues, nodes: nodes, titleHeight: titleHeight)
+      circleRoutesDirty = false
+    }
+    let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
+    let viewport = CGRect(x: 0, y: 0, width: currentViewSize.width, height: currentViewSize.height)
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(workspaces: workspaceValues, nodes: nodes,
+      revealedIDs: presentation.revealedMemberIDs)
+    var items: [WorkspaceCirclePreviewView.Item] = []
+    var commands: [WorkspaceHarnessWireCommand] = []
+    let members = circleRouteCache.members
+    let waiting = Set(attention?.allWaitingIDs() ?? [])
+    for workspace in workspaceValues {
+      guard let anchor = workspace.anchor else { continue }
+      var circle = transform.viewRect(for: CanvasRect(x: anchor.x - 40, y: anchor.y - 40, width: 80, height: 80))
+      let aggregated = circleAggregatedWorkspaceIDs.contains(workspace.id)
+      if aggregated {
+        let diameter = max(56, circle.width)
+        circle = CGRect(x: circle.midX - diameter / 2, y: circle.midY - diameter / 2, width: diameter, height: diameter)
+      }
+      let workspaceMembers = members[workspace.id] ?? []
+      if circle.insetBy(dx: -100, dy: -26).intersects(viewport) {
+        items.append(.init(circle: circle, name: workspace.name, count: workspaceMembers.count,
+          waitingCount: workspaceMembers.filter { waiting.contains($0.id) }.count))
+      }
+      guard !currentOverviewing, !aggregated else { continue }
+      for node in workspaceMembers where !hidden.contains(node.id) {
+        let opacity = max(0.14, WorkspaceRelationLOD.opacity(tileHeight: node.frame.height, zoom: currentViewport.zoom,
+          isImportant: currentSelection.contains(node.id) || currentFocusedNodeID == node.id
+            || presentation.expandedWorkspaceID == workspace.id || waiting.contains(node.id),
+          isOverviewing: currentOverviewing))
+        guard opacity > 0 else { continue }
+        let result = circleRouteCache.entries[ConnectionID(workspaceID: workspace.id, nodeID: node.id)]?.result
+        guard case let .routed(route) = result,
+          transform.viewRect(for: route.bounds).insetBy(dx: -2, dy: -2).intersects(viewport)
+        else { continue }
+        commands.append(contentsOf: route.segments.map {
+          WorkspaceHarnessWireCommand(curve: transform.curve(for: $0),
+            color: theme.colors.grayText.withAlphaComponent(opacity).cgColor, lineWidth: 1.5)
+        })
+      }
+    }
+    circlePreview.apply(items: items, theme: theme)
+    circlePreview.isHidden = false
+    harnessLayer.frame = viewport
+    harnessLayer.isHidden = false
+    let scale = installedIn?.window?.backingScaleFactor ?? 2
+    if scale != circleCommandScale || commands.count != circleCommands.count
+      || !zip(commands, circleCommands).allSatisfy({
+        $0.curve == $1.curve && $0.color == $1.color && $0.lineWidth == $1.lineWidth
+      }) {
+      harnessLayer.setCommands(commands, scale: scale)
+      circleCommands = commands
+      circleCommandScale = scale
+    }
+    metrics.visibleHubCount = items.count
+    metrics.visibleWireCount = commands.count
+  }
+#endif
 
   private func restyleHubs() {
     guard !currentViewSize.isEmpty else { return }

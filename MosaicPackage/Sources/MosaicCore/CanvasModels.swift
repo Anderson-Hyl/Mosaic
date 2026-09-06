@@ -376,6 +376,8 @@ public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
 }
 
 public enum NodeRenderTierResolver {
+  public static let previewMinimumZoom = 0.35
+  public static let previewMinimumScreenHeight = 48.0
   public static func tier(
     for node: CanvasNode,
     viewport: CanvasViewport,
@@ -391,7 +393,7 @@ public enum NodeRenderTierResolver {
     }
 
     let screenHeight = node.frame.height * viewport.zoom
-    if viewport.zoom < 0.35 || screenHeight < 48 {
+    if viewport.zoom < previewMinimumZoom || screenHeight < previewMinimumScreenHeight {
       return .thumbnail
     }
     return .preview
