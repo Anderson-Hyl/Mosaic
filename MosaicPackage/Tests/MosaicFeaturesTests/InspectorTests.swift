@@ -20,6 +20,46 @@ struct InspectorTests {
   private let workspaceID = UUID(uuidString: "00000000-0000-4000-8000-000000000902")!
   private let tileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000903")!)
 
+  @Test func inspectorMoveMenuUsesOnlyCurrentRoomDestinationsAndRejectsRemovedTargets() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var current = state()
+    current.canvas.workspaceDomains.append(CanvasWorkspace(id: roomID, name: "Other"))
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    var requests: [UUID] = []
+    inspector.onMemberMove = { source, member, destination in
+      expectNoDifference(source, workspaceID)
+      expectNoDifference(member, tileID)
+      requests.append(destination)
+    }
+    let menu = try #require(inspector.memberList.menu(forMember: tileID))
+    let submenu = try #require(menu.items.last?.submenu)
+    expectNoDifference(submenu.items.map(\.title), ["Other"])
+    let move = try #require(submenu.items.first)
+    let table = try #require(inspector.memberList.documentView as? NSTableView)
+    let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+    #expect(cell.accessibilityCustomActions()?.contains(where: { $0.name == "Move to Workspace" }) == true)
+    let action = try #require(move.action)
+    _ = NSApp.sendAction(action, to: move.target, from: move)
+    expectNoDifference(requests, [roomID])
+    current.canvas.workspaceDomains.removeLast()
+    inspector.apply(subject: current.inspectorSubject, statusText: "", theme: .standard)
+    _ = NSApp.sendAction(action, to: move.target, from: move)
+    expectNoDifference(requests, [roomID])
+    #expect(inspector.memberList.menu(forMember: tileID)?.items.last?.submenu == nil)
+  }
+
+  @Test func inspectorMoveRejectsStaleSourceNonMemberAndSameOrMissingDestination() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    root.moveInspectedMember(tileID, workspaceID: workspaceID, destinationID: workspaceID)
+    root.moveInspectedMember(tileID, workspaceID: workspaceID, destinationID: roomID)
+    root.moveInspectedMember(tileID, workspaceID: roomID, destinationID: workspaceID)
+    expectNoDifference(store.withState { $0 }, initial)
+  }
+
   @Test func inspectorMemberMenuUsesCapturedWorkspaceAndDoesNotNavigateOnDisconnect() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()

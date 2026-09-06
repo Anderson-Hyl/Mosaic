@@ -14,6 +14,12 @@ enum InspectorSubject: Equatable {
     var processMemberIDs: [CanvasNodeID]
     var members: [Member] = []
     var shortcutOwners: [Int: String] = [:]
+    var destinations: [Destination] = []
+  }
+
+  struct Destination: Equatable {
+    var id: UUID
+    var name: String
   }
 
   struct Member: Equatable {
@@ -50,6 +56,9 @@ extension AppFeature.State {
       shortcutOwners: canvas.workspaceDomains.reduce(into: [:]) { result, other in
         guard other.id != workspace.id, let digit = other.shortcutDigit else { return }
         result[digit] = other.name.isEmpty ? "Untitled Workspace" : other.name
+      },
+      destinations: canvas.workspaceDomains.filter { $0.id != workspace.id }.map {
+        .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Workspace" : $0.name)
       }
     ))
   }

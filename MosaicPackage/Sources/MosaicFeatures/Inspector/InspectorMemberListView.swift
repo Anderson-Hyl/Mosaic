@@ -8,10 +8,13 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   private(set) var members: [InspectorSubject.Member] = []
   var onNavigate: ((CanvasNodeID) -> Void)?
   var onDisconnect: ((CanvasNodeID) -> Void)?
+  var onMove: ((CanvasNodeID, UUID) -> Void)?
+  private var destinations: [InspectorSubject.Destination] = []
   private(set) var workspaceID: UUID?
   private struct CommandContext {
     var workspaceID: UUID
     var nodeID: CanvasNodeID
+    var destinationID: UUID?
   }
   private let table = MemberTableView()
   private var theme = MosaicTheme.standard
@@ -54,12 +57,16 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func apply(members: [InspectorSubject.Member], theme: MosaicTheme,
-    statuses: [CanvasNodeID: TileAttentionStatus] = [:], workspaceID: UUID? = nil) {
+    statuses: [CanvasNodeID: TileAttentionStatus] = [:], workspaceID: UUID? = nil,
+    destinations: [InspectorSubject.Destination] = []) {
+    let destinationsChanged = self.destinations != destinations
+    self.destinations = destinations
     guard self.members != members || self.theme != theme || self.statuses != statuses
-      || self.workspaceID != workspaceID else { return }
+      || self.workspaceID != workspaceID || destinationsChanged else { return }
     if self.members == members, self.theme == theme, self.workspaceID == workspaceID {
       let changed = IndexSet(members.indices.filter {
-        members[$0].kind.carriesProcess && self.statuses[members[$0].id] != statuses[members[$0].id]
+        destinationsChanged || (members[$0].kind.carriesProcess
+          && self.statuses[members[$0].id] != statuses[members[$0].id])
       })
       self.statuses = statuses
       // Runtime status refresh must not move the user's list selection or scroll position.
@@ -90,7 +97,7 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
 
   func menu(forMember id: CanvasNodeID) -> NSMenu? {
     guard let workspaceID, members.contains(where: { $0.id == id }) else { return nil }
-    let context = CommandContext(workspaceID: workspaceID, nodeID: id)
+    let context = CommandContext(workspaceID: workspaceID, nodeID: id, destinationID: nil)
     let menu = NSMenu()
     for (title, action) in [
       ("Show on Canvas", #selector(showMenuMember(_:))),
@@ -100,6 +107,19 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
       item.target = self
       item.representedObject = context
       menu.addItem(item)
+    }
+    if !destinations.isEmpty {
+      let move = NSMenuItem(title: "Move to Workspace", action: nil, keyEquivalent: "")
+      let submenu = NSMenu()
+      for destination in destinations {
+        let item = NSMenuItem(title: destination.name, action: #selector(moveMenuMember(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = CommandContext(workspaceID: workspaceID, nodeID: id,
+          destinationID: destination.id)
+        submenu.addItem(item)
+      }
+      move.submenu = submenu
+      menu.addItem(move)
     }
     return menu
   }
@@ -119,6 +139,14 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
   @objc private func disconnectMenuMember(_ item: NSMenuItem) {
     guard let id = currentMember(from: item) else { return }
     onDisconnect?(id)
+  }
+
+  @objc private func moveMenuMember(_ item: NSMenuItem) {
+    guard let id = currentMember(from: item),
+      let context = item.representedObject as? CommandContext,
+      let destination = context.destinationID, destination != workspaceID,
+      destinations.contains(where: { $0.id == destination }) else { return }
+    onMove?(id, destination)
   }
 
   @objc private func activateSelectedMember(_ sender: Any?) {
@@ -159,14 +187,23 @@ final class InspectorMemberListView: NSScrollView, NSTableViewDataSource, NSTabl
     cell.toolTip = "\(name) — \(detail). Click or press Return to navigate. Right-click for member actions."
     cell.setAccessibilityLabel("\(name), \(detail)")
     if let workspaceID {
-      cell.setAccessibilityCustomActions([
+      var actions = [
         NSAccessibilityCustomAction(name: "Disconnect from Workspace", handler: { [weak self, id = member.id] in
           guard let self, self.workspaceID == workspaceID,
             self.members.contains(where: { $0.id == id }), let disconnect = self.onDisconnect else { return false }
           disconnect(id)
           return true
         })
-      ])
+      ]
+      if !destinations.isEmpty {
+        actions.append(NSAccessibilityCustomAction(name: "Move to Workspace", handler: { [weak self, weak cell, id = member.id] in
+          guard let self, let cell, self.workspaceID == workspaceID,
+            let menu = self.menu(forMember: id), let destinations = menu.items.last?.submenu else { return false }
+          destinations.popUp(positioning: nil, at: CGPoint(x: 0, y: cell.bounds.maxY), in: cell)
+          return true
+        }))
+      }
+      cell.setAccessibilityCustomActions(actions)
     } else {
       cell.setAccessibilityCustomActions([])
     }

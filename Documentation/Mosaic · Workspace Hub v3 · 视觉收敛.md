@@ -139,3 +139,14 @@ Context / Refresh Git Context 显式触发读取；选中、hover、attention、
 42 tests / 2 suites 完整通过（Inspector + WorkspaceMembershipFeatureTests），Debug build
 succeeded、diff check 通过。包含既有连接/断开/换接的单次 undo、目录保留、几何和持久化回归。
 日志 `/tmp/mosaic-inspector-member-actions-tests.log`、`/tmp/mosaic-inspector-member-actions-build.log`。
+
+## V3h · 成员换接
+
+成员原生菜单按当前 Room 的 Workspace 列表生成 Move to Workspace 子菜单，排除自身。
+执行前验证源 Workspace、成员与目标仍存在；目标删除或选中对象切换后，旧菜单失效。
+复用 setWorkspaceMembership，既有 tile 几何、runtime、上下文与 undo 规则不变。
+无障碍操作可打开同一目标菜单。目标列表变动刷新 cell 的无障碍操作，不重置选行。
+
+44 tests / 2 suites 完整通过，Debug build succeeded、diff check 通过。
+日志 `/tmp/mosaic-inspector-member-move-tests.log`、`/tmp/mosaic-inspector-member-move-build.log`。
+未打开真实菜单或重启应用，键盘/VoiceOver 的最终系统呈现仍待手动检查。

@@ -483,6 +483,15 @@ public final class MosaicRootViewController: NSViewController {
     store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: nil))
   }
 
+  func moveInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID, destinationID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID,
+      subject.members.contains(where: { $0.id == nodeID }),
+      subject.destinations.contains(where: { $0.id == destinationID }) else { return }
+    store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: destinationID))
+  }
+
   private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
     let workspaces = store.canvas.workspaceDomains
     var lagging = Set<CanvasNodeID>()
@@ -1151,6 +1160,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onMemberDisconnect = { [weak self] workspaceID, nodeID in
       self?.disconnectInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
+      self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)
     }
     let column = SidebarColumnController()
     let sidebarItem = NSSplitViewItem(viewController: column)
