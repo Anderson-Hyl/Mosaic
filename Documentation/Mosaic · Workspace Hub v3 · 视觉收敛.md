@@ -375,3 +375,15 @@ token 与固定 2pt screen-space 线宽；和 selection halo 留出间距，保�
 24 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。含深浅色离屏像素、
 selection / identity 不变、LOD 与绘制范围回归。日志 `/tmp/mosaic-hub-waiting-arc-tests.log`、
 `/tmp/mosaic-hub-waiting-arc-build.log`。未重启，实际辨识度待手动验收；arrival 动效未实现。
+
+## V3q2 · Waiting 投影与旧脉冲隔离
+
+检查发现旧 pulseWaitingWire 仍可能在 circle preview 中沿兼容矩形的曲线播放。圆形模式
+现在拒绝该旧动画，进入圆形投影时也移除残留 pulse layer；legacy 路径仍保留原 S7 行为。
+当前圆形用静态弧线 + waiting 文本提供状态，arrival one-shot 待独立设计，不叠加旧路径。
+
+24 tests / 3 suites 完整通过，Debug build succeeded、diff check 通过。新增明确成员 / 重叠
+free tile、folded / revealed、56pt 聚合、running / succeeded / failed / clear、路线缓存不变
+与 legacy → circle 清理回归；并重跑旧 renderer 的沿线脉冲测试。固定测试时钟，无真实 PTY、
+BEL 声音或用户数据修改。日志 `/tmp/mosaic-hub-waiting-projection-tests.log`、
+`/tmp/mosaic-hub-waiting-projection-build.log`。未重启应用或切换默认 renderer。

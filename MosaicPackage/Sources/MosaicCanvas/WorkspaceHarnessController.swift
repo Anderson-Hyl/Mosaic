@@ -3059,6 +3059,11 @@ public final class WorkspaceHarnessController {
   }
 
   public func pulseWaitingWire(for nodeID: CanvasNodeID) {
+    if isCirclePreview {
+      pulseLayer?.removeFromSuperlayer()
+      pulseLayer = nil
+      return
+    }
     guard isEnabled else { return }
     guard let host = installedIn else { return }
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
@@ -3981,6 +3986,10 @@ public final class WorkspaceHarnessController {
   }
 
   private func projectCirclePreview() {
+    if pulseLayer != nil {
+      pulseLayer?.removeFromSuperlayer()
+      pulseLayer = nil
+    }
     let started = CACurrentMediaTime()
     defer {
       circleProjectionMilliseconds.append((CACurrentMediaTime() - started) * 1000)
