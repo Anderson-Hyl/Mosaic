@@ -482,10 +482,7 @@ final class WorkspaceCirclePreviewView: NSView {
       }
       // Opaque two-stop surface, no backdrop sampling, blur or per-hub layers.
       if surfaceGradients[item.accent] == nil {
-        let identityColor = MosaicPalette.color(item.accent.rgba)
-        surfaceGradients[item.accent] = NSGradient(
-          starting: colors[0].blended(withFraction: 0.26, of: identityColor) ?? colors[0],
-          ending: colors[1].blended(withFraction: 0.12, of: identityColor) ?? colors[1])
+        surfaceGradients[item.accent] = WorkspaceIdentityGradient.make(accent: item.accent, baseColors: colors)
       }
       surfaceGradients[item.accent]?.draw(in: path, angle: 90)
       MosaicPalette.color(item.accent.rgba).setStroke()

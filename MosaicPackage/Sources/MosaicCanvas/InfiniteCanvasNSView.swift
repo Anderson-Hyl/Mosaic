@@ -47,6 +47,7 @@ public final class InfiniteCanvasNSView: NSView {
       releaseNewlySuppressedNodePresentation()
       syncWorkspaceHarnessProjection()
       syncHostViews()
+      onSceneUpdated?(currentSnapshot)
     }
   }
 
@@ -2418,6 +2419,7 @@ public final class InfiniteCanvasNSView: NSView {
       }
       if pendingCircleClick?.dragging == true {
         workspaceHarness.updateCircleHubDrag(pending.id, delta: delta)
+        scheduleInteractiveScenePublish()
       }
       return
     }
@@ -2757,6 +2759,7 @@ public final class InfiniteCanvasNSView: NSView {
         workspaceHarness.updateCircleHubDrag(pending.id,
           delta: CGPoint(x: point.x - pending.point.x, y: point.y - pending.point.y))
         workspaceHarness.finishCircleHubDrag(pending.id)
+        flushInteractiveScenePublish()
         return
       }
       if workspaceRendererMode == .harness, !snapshot.isOverviewing, maximizePresentation() == nil,

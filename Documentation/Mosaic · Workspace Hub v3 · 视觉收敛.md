@@ -558,3 +558,19 @@ Root 状态护栏。沿用现有直接 radial 按钮与 ⌥⌘L。
 至少 4.5；五种排列位置 / 间距 / 幂等性、fold 状态下保存与单步撤销；Hover 菜单点击分流。
 日志 `/tmp/mosaic-gradient-arrangement-tests.log`、`/tmp/mosaic-gradient-arrangement-build.log`。
 尚未重启，实际色彩强度和菜单交互待手动验收。
+
+### V3r12 小地图 Hub 标记
+
+Circle preview 的小地图改为真实 Hub 锚点上的圆形标记，复用主画布 identity 渐变，
+直径限制在 8–14 pt，身份色描边，选中追加外圈并绘制在其他 Hub 上方。
+Tile 标记先画，Hub 后画，不追加标题、数量或连接线；密集时不人为移动锚点。
+旧矩形不再参与 circle 小地图的绘制或范围计算，legacy 路径保持原样。
+
+范围仍包含全部成员，fold 只隐藏成员标记（runtime reveal 除外），避免折叠时地图比例跳变。
+选中 / reveal 变化即时同步；Hub 拖动沿用交互发布节流，结束时刷新最终位置。
+保持被动概览，不增加点击导航。未改变默认 renderer。
+
+21 tests / 3 suites 与 Debug build 通过，覆盖尺寸上下限 / 边缘、矩形范围隔离、
+fold 与 reveal、深浅模式颜色，以及原 Hub 外观回归。日志
+`/tmp/mosaic-minimap-hub-tests.log`、`/tmp/mosaic-minimap-hub-build.log`。
+尚未重启，密集场景下实际辨识度待手动验收。

@@ -320,6 +320,13 @@ public final class CanvasWorkspaceNSView: NSView {
     // follows the canvas directly.
     canvasView.onSceneUpdated = { [weak self] snapshot in
       guard let self else { return }
+      var hubs: [CanvasWorkspace]?
+#if DEBUG
+      if self.canvasView.workspaceRendererMode == .harness,
+        self.canvasView.workspaceHarnessController.isCirclePreview {
+        hubs = self.canvasView.workspaceHarnessController.workspaceValues
+      }
+#endif
       self.minimapView.apply(
         snapshot: snapshot,
         canvasViewSize: CanvasSize(
@@ -327,7 +334,9 @@ public final class CanvasWorkspaceNSView: NSView {
           height: self.canvasView.bounds.height
         ),
         theme: self.theme,
-        activeWorkspaceID: self.canvasView.activeWorkspaceID
+        activeWorkspaceID: hubs == nil ? self.canvasView.activeWorkspaceID : self.canvasView.workspaceHubPresentation.expandedWorkspaceID,
+        hubWorkspaces: hubs,
+        revealedMemberIDs: self.canvasView.workspaceHubPresentation.revealedMemberIDs
       )
     }
 
