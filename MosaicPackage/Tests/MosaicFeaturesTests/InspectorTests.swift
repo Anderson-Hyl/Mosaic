@@ -406,13 +406,15 @@ struct InspectorTests {
     #expect(inspector.foldButton.isHidden)
     var current = state()
     inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
-    expectNoDifference(inspector.foldButton.title, "Unfold Workspace")
+    expectNoDifference(inspector.foldButton.title, "Unfold")
+    expectNoDifference(inspector.foldButton.accessibilityLabel(), "Unfold Workspace")
     #expect(inspector.foldButton.isEnabled)
     _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
     expectNoDifference(requestedStates, [false])
     current.canvas.workspaceDomains[0].isFolded = false
     inspector.apply(subject: current.inspectorSubject, statusText: "1 waiting", theme: .standard)
-    expectNoDifference(inspector.foldButton.title, "Fold Workspace")
+    expectNoDifference(inspector.foldButton.title, "Fold")
+    expectNoDifference(inspector.foldButton.accessibilityLabel(), "Fold Workspace")
     _ = NSApp.sendAction(action, to: inspector.foldButton.target, from: inspector.foldButton)
     expectNoDifference(requestedIDs, [workspaceID, workspaceID])
     expectNoDifference(requestedStates, [false, true])
@@ -484,6 +486,20 @@ struct InspectorTests {
     let directory = try #require(label("directory", in: inspector.view))
     #expect(directory.frame.height > directory.font!.pointSize * 2)
     #expect(inspector.fitButton.superview?.isHidden == false)
+    let actions = try #require(inspector.fitButton.superview as? NSStackView)
+    #expect(actions.superview === inspector.view)
+    expectNoDifference(actions.orientation, .horizontal)
+    let scroll = try #require(inspector.view.subviews.compactMap { $0 as? NSScrollView }.first)
+    let actionFrame = actions.convert(actions.bounds, to: inspector.view)
+    #expect(actionFrame.maxY < scroll.frame.minY)
+    for button in [inspector.fitButton, inspector.foldButton, inspector.editIdentityButton] {
+      let frame = button.convert(button.bounds, to: inspector.view)
+      #expect(frame.minX >= 0 && frame.maxX <= width)
+      #expect(frame.minY >= 0 && frame.height > 0)
+    }
+    scroll.contentView.scroll(to: .init(x: 0, y: 150))
+    inspector.view.layoutSubtreeIfNeeded()
+    expectNoDifference(actions.convert(actions.bounds, to: inspector.view), actionFrame)
     initial.canvas.workspaceDomains[0].directoryPath = nil
     initial.canvas.workspaceDomains[0].summary = ""
     inspector.apply(subject: initial.inspectorSubject, statusText: "", theme: .standard)

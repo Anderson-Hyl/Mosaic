@@ -150,3 +150,14 @@ succeeded、diff check 通过。包含既有连接/断开/换接的单次 undo�
 44 tests / 2 suites 完整通过，Debug build succeeded、diff check 通过。
 日志 `/tmp/mosaic-inspector-member-move-tests.log`、`/tmp/mosaic-inspector-member-move-build.log`。
 未打开真实菜单或重启应用，键盘/VoiceOver 的最终系统呈现仍待手动检查。
+
+## V3i · 固定常用操作
+
+Fit、Fold / Unfold、Edit… 移出滚动详情，固定为底部原生横向按钮组；分隔线区分操作与信息。
+短标题减少窄 Inspector 的拥挤，辅助功能仍使用完整 Workspace 操作名称，Edit 提供说明。
+无 Workspace subject 时隐藏按钮组与分隔线。未改变操作、相机、持久化或 undo 语义。
+
+46 tests / 4 suites 完整通过，包含 270 / 320pt 布局、长内容滚动后按钮位置不变、
+折叠辅助功能名称与 Circle 外观/选择回归。Debug build succeeded、diff check 通过。
+日志 `/tmp/mosaic-inspector-footer-tests.log`、`/tmp/mosaic-inspector-footer-build.log`。
+未重启应用，真实系统呈现待集中手动检查。

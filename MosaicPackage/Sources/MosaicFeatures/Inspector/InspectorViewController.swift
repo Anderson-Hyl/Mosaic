@@ -26,9 +26,9 @@ final class InspectorViewController: NSViewController {
   var onMemberDisconnect: ((UUID, CanvasNodeID) -> Void)?
   var onMemberMove: ((UUID, CanvasNodeID, UUID) -> Void)?
   let memberList = InspectorMemberListView(frame: .zero)
-  private(set) var fitButton = NSButton(title: "Fit Workspace", target: nil, action: nil)
-  private(set) var editIdentityButton = NSButton(title: "Edit Name and Summary…", target: nil, action: nil)
-  private(set) var foldButton = NSButton(title: "Fold Workspace", target: nil, action: nil)
+  private(set) var fitButton = NSButton(title: "Fit", target: nil, action: nil)
+  private(set) var editIdentityButton = NSButton(title: "Edit…", target: nil, action: nil)
+  private(set) var foldButton = NSButton(title: "Fold", target: nil, action: nil)
   private var statusText = ""
   private var memberStatuses: [CanvasNodeID: TileAttentionStatus] = [:]
   private var theme: MosaicTheme = .standard
@@ -47,6 +47,7 @@ final class InspectorViewController: NSViewController {
   private let attentionLabel = NSTextField(wrappingLabelWithString: "")
   private let details = InspectorDocumentStack()
   private let actions = NSStackView()
+  private let actionSeparator = NSBox()
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
@@ -158,6 +159,7 @@ final class InspectorViewController: NSViewController {
     fitButton.target = self
     fitButton.action = #selector(fitWorkspace(_:))
     fitButton.setAccessibilityIdentifier("mosaic-inspector-fit-workspace")
+    fitButton.setAccessibilityLabel("Fit Workspace")
     fitButton.toolTip = "Show this workspace on the canvas without changing its layout."
     foldButton.bezelStyle = .rounded
     foldButton.controlSize = .regular
@@ -169,19 +171,20 @@ final class InspectorViewController: NSViewController {
     editIdentityButton.target = self
     editIdentityButton.action = #selector(editIdentity(_:))
     editIdentityButton.setAccessibilityIdentifier("mosaic-inspector-edit-identity")
-    let separator = NSBox()
-    separator.boxType = .separator
-    actions.orientation = .vertical
-    actions.alignment = .leading
+    editIdentityButton.setAccessibilityLabel("Edit Name and Summary")
+    editIdentityButton.toolTip = "Edit workspace name and summary."
+    actionSeparator.boxType = .separator
+    actionSeparator.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(actionSeparator)
+    actions.orientation = .horizontal
+    actions.alignment = .centerY
     actions.spacing = theme.spacingM
+    actions.translatesAutoresizingMaskIntoConstraints = false
     actions.setAccessibilityIdentifier("mosaic-inspector-actions")
-    actions.addArrangedSubview(separator)
     actions.addArrangedSubview(fitButton)
     actions.addArrangedSubview(foldButton)
     actions.addArrangedSubview(editIdentityButton)
-    details.addArrangedSubview(actions)
-    actions.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
-    separator.widthAnchor.constraint(equalTo: actions.widthAnchor).isActive = true
+    view.addSubview(actions)
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: theme.spacingM),
       header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: theme.spacingL),
@@ -189,7 +192,13 @@ final class InspectorViewController: NSViewController {
       scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: theme.spacingL),
       scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: theme.spacingL),
       scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -theme.spacingL),
-      scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -theme.spacingL),
+      scroll.bottomAnchor.constraint(equalTo: actionSeparator.topAnchor, constant: -theme.spacingM),
+      actionSeparator.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+      actionSeparator.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+      actionSeparator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -theme.spacingM),
+      actions.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+      actions.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor),
+      actions.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -theme.spacingM),
       details.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
       details.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
       details.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
@@ -376,6 +385,7 @@ final class InspectorViewController: NSViewController {
     directoryLabel.toolTip = nil
     fitButton.isHidden = true
     actions.isHidden = true
+    actionSeparator.isHidden = true
     fitButton.isEnabled = false
     foldButton.isHidden = true
     foldButton.isEnabled = false
@@ -390,6 +400,7 @@ final class InspectorViewController: NSViewController {
     case let .workspace(workspace):
       fitButton.isHidden = false
       actions.isHidden = false
+      actionSeparator.isHidden = false
       fitButton.isEnabled = true
       editIdentityButton.isHidden = false
       editIdentityButton.isEnabled = true
@@ -397,7 +408,8 @@ final class InspectorViewController: NSViewController {
       listedMembers = workspace.members
       foldButton.isHidden = false
       foldButton.isEnabled = workspace.memberCount > 0
-      foldButton.title = value.isFolded ? "Unfold Workspace" : "Fold Workspace"
+      foldButton.title = value.isFolded ? "Unfold" : "Fold"
+      foldButton.setAccessibilityLabel(value.isFolded ? "Unfold Workspace" : "Fold Workspace")
       foldButton.toolTip = value.isFolded
         ? "Restore the member layout. Zoomed-out views may still aggregate tiles."
         : "Hide member tiles without moving them or stopping their sessions."
