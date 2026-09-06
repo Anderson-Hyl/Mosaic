@@ -592,3 +592,12 @@ maximize、唯一 Workspace 与 tile 当前无归属，复用 applyWorkspaceMemb
 他组成员、Esc）、候选进出、线端吸附几何、深浅色描边像素与清除、folded / unfolded 下数据库
 保存与单步撤销、成员 / 未知目标零 mutation。日志 `/tmp/mosaic-wire-connect-tests.log`、
 `/tmp/mosaic-wire-connect-build.log`。未重启，真实观感待手动验收；tile 拖到 Hub 上的反向手势未做。
+
+### V3r14 Hub tour 实拍与驱动修正
+
+按 main 的 `Scripts/tour` 流程新增 `--story hub`，用真实 app 录制 Hub 讲解片（见 Product Tour 第三部分）。
+实拍暴露并修掉一个真实 bug：圆形层 `circlePreview` 的 frame 停在安装时的尺寸，绘制不裁剪所以看不出，
+但 hover / 手柄 / 摘要在初始尺寸之外全部失效；现在随画布 layout 同步（含回归测试）。
+驱动面新增 hover / workspace.shortcut / inspector.show / window.record，NSButton 用 performClick。
+Inspector 的 Git 按钮补 accessibility label。相关测试 10 tests / 1 suite 通过，Debug build 通过；
+smoke 与真实 take 各跑通一次，日志 `/tmp/mosaic-hub-tour-smoke.log`、`/tmp/mosaic-hub-tour-take1.log`。

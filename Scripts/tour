@@ -5023,6 +5023,14 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="do not hide and reactivate Mosaic after staging",
     )
+    parser.add_argument(
+        "--record",
+        nargs="?",
+        const="auto",
+        default=None,
+        help="film the take from inside the app (ScreenCaptureKit, no operator); "
+        "optional .mp4 path, default a fresh file under $TMPDIR",
+    )
     return parser.parse_args()
 
 
@@ -5085,6 +5093,8 @@ def main() -> int:
     }.get(args.story, REQUIRED_CONTROL_COMMANDS)
     if args.bench or args.stills:
         required_commands = required_commands | {"window.shot"}
+    if args.record:
+        required_commands = required_commands | {"window.record", "window.record.stop"}
     require_control_surface(control, required_commands)
     control.sounds = TourSound(muted=args.mute_clicks)
     session = wait_for_mcp(app)
@@ -5269,6 +5279,27 @@ def main() -> int:
             # on SwiftPM's lock instead of running tests.
             await_fixture_build(fixture_warm, director)
 
+        recording: str | None = None
+        if args.record:
+            # A window capture cannot film the window coming forward, so the
+            # take opens on the staged canvas instead of the hide/appear beat.
+            args.no_open_shot = True
+            recording = (
+                str(Path(tempfile.gettempdir()) / ("mosaic-tour-" + args.story + "-" + time.strftime("%Y%m%d-%H%M%S") + ".mp4"))
+                if args.record == "auto" else str(Path(args.record).expanduser())
+            )
+            bring_app_forward(app)
+            await_control(control)
+            try:
+                control.call("app.activate")
+            except TourError:
+                pass
+            started = control.call("window.record", {"path": recording}, timeout=20)
+            score_event("record", path=recording)
+            director.beat(f"recording {started.get('width')}x{started.get('height')} to {recording}")
+            time.sleep(0.6)
+            score_event("roll")
+            director.hold(1.2)
         if not args.no_open_shot:
             try:
                 try:
@@ -5333,9 +5364,19 @@ def main() -> int:
         if director.stills is not None:
             director.stills.shot("final")
         print("\ncut", flush=True)
+        if recording is not None:
+            stopped = control.call("window.record.stop", timeout=30)
+            score_event("cut")
+            print(f"recording: {recording} ({stopped.get('frames')} frames)", flush=True)
         score_path = write_score_log()
         if score_path is not None:
             print(f"score log: {score_path}", flush=True)
+        if recording is not None and score_path is not None:
+            print(
+                "soundtrack: Scripts/tour-audio --score "
+                f"{shlex.quote(str(score_path))} --mux {shlex.quote(recording)}",
+                flush=True,
+            )
         if args.keep:
             print(f"Tour room kept open: {args.room_name}", flush=True)
         else:

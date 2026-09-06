@@ -19,6 +19,8 @@ public enum ControlCommand {
     "canvas.info",
     "window.size",
     "window.shot",
+    "window.record",
+    "window.record.stop",
     "canvas.tiles",
     "tile.text",
     "wait.text",
@@ -211,6 +213,14 @@ public enum ControlCommand {
       let path = try string("path")
       let size = try UIDriver.captureWindow(to: path)
       return ["ok": true, "path": path, "width": size.width, "height": size.height]
+
+    // The app films its own window (ScreenCaptureKit → H.264), so a take
+    // needs no operator at the screen recorder and no trim afterwards.
+    case "window.record":
+      return try UIDriver.startRecording(to: try string("path"))
+
+    case "window.record.stop":
+      return try UIDriver.stopRecording()
 
     // What actually landed, in world coordinates — the only way a script can
     // check its own composition instead of trusting the numbers it sent.
