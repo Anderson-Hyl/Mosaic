@@ -42,7 +42,8 @@ surface onto it.
 | `Design/Redesign/Canvas Chrome 提案（离线版）.html` | Step 8: zoom pill → Canvas panel (zoom row, readings, shortcuts, grow) |
 | `Design/Redesign/Sidebar 设计（离线版）.html` | Step 9: sidebar modes, rows, menus, overlay |
 | `Design/Redesign/Soundtrack Picker 提案（离线版）.html` | Soundtrack sheet: brand red as identity, accent on controls, maximized toolbar |
-| `Documentation/Mosaic · Handoff · Workspace Hub v2 设计规范.md` | 2026-09-04 Hub visual baseline: square core, neutral relation ring, radial states, density and acceptance |
+| `Documentation/Mosaic · Handoff · Workspace Hub v2 设计规范.md` | Historical 2026-09-04 square-core candidate; superseded by v3 below |
+| [Workspace Hub v3 会话交接](<Mosaic · Handoff · Workspace Hub v3 会话交接.md>) | 2026-09-06 accepted circular constellation direction, repo-owned concepts, feature mapping and pending implementation checks; not yet implemented |
 | `Design/Mosaic Design Audit.dc.html` | Repo-owned tracker: citations re-checked on `ui-design`, step status |
 | `Design/Audit/` | Screenshots used by the tracker page |
 

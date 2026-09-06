@@ -1,5 +1,8 @@
 # Mosaic · Workspace Hub Refactor
 
+> **2026-09-06 接续入口：[Workspace Hub v3 会话交接](<Mosaic · Handoff · Workspace Hub v3 会话交接.md>)。**
+> 本文保留原阶段路线；单侧梳、正面列归位等旧显示/手势结论已被圆形 Hub、直接连线和自由几何原则更新。不要按历史“Decided”状态恢复冲突行为。v3 尚未实现。
+
 | 字段 | 值 |
 | --- | --- |
 | 日期 | 2026-09-02 · 更新 2026-09-03 |
