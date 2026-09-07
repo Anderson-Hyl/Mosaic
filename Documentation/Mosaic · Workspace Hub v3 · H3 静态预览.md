@@ -4,6 +4,7 @@
 
 - 曾用启动参数 `-MosaicDebugCirclePreview` 打开 Debug 预览；圆形 Hub 现为产品默认（Debug / Release），不再依赖该参数。
 - 80 world-point 圆、glyph、数量与独立单行名称；使用 MosaicTheme 现有颜色，不引入新 palette。
+  （2026-09-07 R4：圆内改为两行名称，glyph 与数量退场，见 D4 圆内名称；本节其余为 H3 当时的记录。）
 - 使用 H2 路由与中性 wire；圆和线位于 tile 下方。重叠路由暂不画，不能因此推断关系已断开。
 - 仅静态观感实验：Hub 不接收鼠标，不启用旧 Hub 卡片、port 或 wire 命中，不提供 hover、
   waiting 动画、拖动、Add、Inspector 行为。Sidebar/既有快捷路径未被重写。
@@ -11,7 +12,7 @@
 - 屏幕圆宽小于 36pt 时只画圆，Overview 不画关系线；这只是预览降级，不代表 H4 LOD 定案。
 - 节点按 Workspace 分组，关系先算保守 bounds 再屏幕裁剪；仍逐投影重算预览路径，
   还没有接入增量路径缓存或证明大规模性能。不将这一步标为完整 H3/H4 验收通过。
-- 名称单行截断，固定 200pt 标签空间；颜色/层次、密集线可读性和真实遮挡必须手动查看。
+- 名称单行截断，固定 200pt 标签空间（R4 起名称在圆内，200pt 槽改给 caption）；颜色/层次、密集线可读性和真实遮挡必须手动查看。
 
 测试使用不显示的 NSView，覆盖 0/1/2/8/16 成员、静态数量/命令、fold 隐藏线、无命中、
 不修改成员数据、停用与卸载；不录屏、不自动截屏。
@@ -52,7 +53,7 @@ Debug app build succeeded，diff check 通过。未运行全量测试，未确�
 - selected tile、focused tile、当前选中 Workspace、显式 waiting 关系保持中性可读线；
   不添加 waiting 动画或新状态源。folded/hidden 仍先过滤，Overview 仍使用原独立入口规则。
 - 不自动收起 tile、不修改位置或持久 isFolded；相机手势期间既有 tile host 的内容更新节流不变。
-  本步是按同一尺度协调连线，不宣称 tile 内容也已实现逐帧交叉渐变。Hub 小尺寸 glyph/name 门限仍待完善。
+  本步是按同一尺度协调连线，不宣称 tile 内容也已实现逐帧交叉渐变。Hub 小尺寸 glyph/name 门限仍待完善（R4 定为 64 / 36，见 D4 圆内名称）。
 - 这仅作用于 Debug circle preview，非预览 renderer 不变。未重启、未提交。
 
 验证日志：`/tmp/mosaic-h4b-tests.log`、`/tmp/mosaic-h4b-build.log`。

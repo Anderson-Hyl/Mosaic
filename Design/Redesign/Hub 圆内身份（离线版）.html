@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hub 圆内身份</title>
+<style>
+:root {
+  --canvas: #15191F;
+  --surface: #1E242B;
+  --plate: #29303A;
+  --ink: #F2F5FA;
+  --muted: #A2ABB8;
+  --tertiary: #818B99;
+  --line: #38404D;
+  --accent: #2D74CC;
+  --waiting: #F5B441;
+  --ok: #6FBF8A;
+  --bad: #F26D6A;
+  --blue: #2D74CC;
+  --teal: #3E9294;
+  --orange: #D29752;
+  --green: #7CB878;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--canvas); color: var(--ink); }
+body {
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 96px; }
+.eyebrow {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--tertiary);
+}
+h1 { font-size: 28px; line-height: 1.25; font-weight: 600; margin: 12px 0 14px; text-wrap: balance; }
+h2 {
+  font-size: 18px; font-weight: 600; margin: 56px 0 12px; padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+p { margin: 0 0 12px; }
+.lead { font-size: 17px; line-height: 1.6; max-width: 44em; color: var(--muted); }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--tertiary);
+}
+.verdict {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px 20px; margin: 20px 0 8px; max-width: 46em;
+}
+.verdict b { color: var(--ok); }
+.callout {
+  border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 12px 0 16px; max-width: 46em;
+}
+.scene {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 22px 20px; margin: 16px 0 8px; overflow: hidden;
+}
+.scene-label {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary);
+  margin-bottom: 16px;
+}
+.canvas {
+  position: relative; height: 300px;
+  background: radial-gradient(circle at 1px 1px, #29303A 1px, transparent 0) 0 0 / 16px 16px;
+  border-radius: 10px; border: 1px solid #29303A;
+}
+.tile {
+  position: absolute; background: var(--plate); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; font-size: 12px; color: var(--muted);
+}
+.tile .bar { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; margin-bottom: 8px; }
+.tile .cmd {
+  margin-left: auto; font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--tertiary); background: #15191F; border: 1px solid var(--line);
+  border-radius: 4px; padding: 2px 5px;
+}
+.tile .body { height: 48px; border-radius: 6px; background: #15191F; }
+.wire { position: absolute; inset: 0; pointer-events: none; }
+.hub {
+  width: 80px; height: 80px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border: 1.5px solid var(--c, var(--blue));
+  background: radial-gradient(circle at 50% 38%,
+    color-mix(in srgb, var(--c, var(--blue)) 22%, #1E242B),
+    color-mix(in srgb, var(--c, var(--blue)) 10%, #15191F));
+}
+.hub.quiet { gap: 0; }
+.hub .grid { width: 20px; height: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.hub .grid i { display: block; background: var(--ink); border-radius: 2px; }
+.hub .num {
+  font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.hub .mono {
+  font: 600 22px/1 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  color: var(--ink);
+}
+.hub-wrap {
+  position: absolute; display: flex; flex-direction: column; align-items: center; width: 180px;
+}
+.hub-wrap .name {
+  margin-top: 8px; font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center;
+}
+.hub-wrap .cap {
+  margin-top: 4px; font: 400 11px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--tertiary); text-align: center;
+}
+.hub-wrap .cap .wait { color: var(--waiting); }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+  display: flex; flex-direction: column; align-items: center; min-height: 248px;
+}
+.card.pick { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(45,116,204,.24); }
+.card .tag {
+  align-self: stretch; font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary); margin-bottom: 16px;
+}
+.card .tag.rec { color: var(--accent); }
+.stage { height: 148px; display: flex; align-items: flex-start; justify-content: center; }
+.note { font-size: 13px; color: var(--muted); margin: 8px 0 0; text-align: left; align-self: stretch; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th {
+  font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary);
+}
+ul.plain { max-width: 46em; padding-left: 1.2em; margin: 0 0 12px; }
+ul.plain li { margin: 0 0 6px; }
+.dont { color: var(--bad); }
+.do { color: var(--ok); }
+code {
+  font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  background: #1B2A3E; color: #C5CCD6; padding: 1px 5px; border-radius: 4px;
+}
+@media (max-width: 860px) {
+  .grid-4, .grid-3 { grid-template-columns: 1fr; }
+  .canvas { height: 460px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Mosaic · Workspace Hub · 讨论稿 · 2026-09-07</div>
+  <h1>圆里现在没有身份，只有装饰</h1>
+  <p class="lead">数字会被看成序号，图标也不能区分不同 Hub：每个圆都是同一套 <code>square.grid.2x2</code>。上一稿只处理了数字。这一稿把圆内整组拿出来看——它其实在说“这是一个装了 N 样东西的文件夹”，而这正是 v3 要离开的容器隐喻。</p>
+  <div class="meta">
+    <span>只讨论，不改产品代码</span>
+    <span>修订上一稿的 B（保留图标 + <code>N tiles</code>）</span>
+    <span>80pt 几何、命中、连线先不动</span>
+  </div>
+</header>
+
+<div class="verdict">
+  <b>建议。</b> 圆是端口，不是卡片。拿掉图标和光数字。常驻身份只留：颜色、名称、关系线。个数只在成员看不见时出现（折叠 / 远景 caption <code>N tiles</code>）。空 Workspace 继续空着，不写 0。
+</div>
+
+<h2>圆内现在承担什么</h2>
+<p>能把两个 Hub 分开的，从来不在圆心里。</p>
+<div class="scene">
+  <div class="scene-label">现行 · 两个 Hub 的圆内几乎一样</div>
+  <div class="canvas" aria-label="Two hubs with identical interiors">
+    <svg class="wire" viewBox="0 0 980 300" width="100%" height="300" preserveAspectRatio="none">
+      <path d="M250 110 C 320 110, 360 80, 430 140" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M250 110 C 300 180, 340 200, 430 210" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M730 110 C 660 110, 620 80, 550 140" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+    </svg>
+    <div class="hub-wrap" style="left:160px;top:50px">
+      <div class="hub" style="--c:var(--blue)">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="num">2</span>
+      </div>
+      <div class="name">Auth timeout</div>
+    </div>
+    <div class="hub-wrap" style="left:640px;top:50px">
+      <div class="hub" style="--c:var(--orange)">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="num">2</span>
+      </div>
+      <div class="name">Client portal</div>
+    </div>
+    <div class="tile" style="left:24px;top:176px;width:190px">
+      <div class="bar">Fix timeout <span class="cmd">⌘1</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:390px;top:176px;width:190px">
+      <div class="bar">Regression <span class="cmd">⌘2</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:760px;top:88px;width:190px">
+      <div class="bar">Preview <span class="cmd">⌘3</span></div>
+      <div class="body"></div>
+    </div>
+  </div>
+</div>
+<p>颜色、名称、线、位置在区分。圆心里的格子和 <code>2</code> 是重复的。两个 Hub 成员数相同的时候，圆内完全同构，只剩描边色不同——而描边本来就能出现在空圆上。</p>
+
+<div style="overflow-x:auto;margin:12px 0">
+<table>
+  <thead>
+    <tr><th>信号</th><th>能否区分 Hub</th><th>现在放在哪</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>名称</td><td>能</td><td>圆外</td></tr>
+    <tr><td>身份色（六色，可撞车）</td><td>辅助</td><td>细描边 + 很淡的填充</td></tr>
+    <tr><td>位置</td><td>能</td><td>画布</td></tr>
+    <tr><td>关系线 / 成员</td><td>能，而且是归属本身</td><td>圆周到标题栏</td></tr>
+    <tr><td><code>square.grid.2x2</code></td><td>不能，每个 Hub 都一样</td><td>圆心</td></tr>
+    <tr><td>成员个数</td><td>不能当身份，还像序号</td><td>圆心</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>格子图标不只是“没用”</h2>
+<p>V2 选用 <code>square.grid.2x2</code>，是为了表达“平等成员”、避免叠层图标被读成折叠。意图是类型标记。但 Workspace 没有类型：每个 Hub 都是同一种分组锚点。Tile 才有 Terminal / Agent / Note 那些真正不同的 SF Symbol。</p>
+<p>格子加上数字，读出来是<strong>装了 N 样东西的文件夹</strong>。v3 的起点恰恰是：Hub 不是容器，membership 不是包围矩形。圆内这组符号把容器隐喻又请了回来。</p>
+<div class="callout">
+  圆形轮廓已经在说“我不是一张 tile”。圆心不必再放一个“集合”glyph 来证明自己是 Hub。
+</div>
+
+<h2>四种圆内</h2>
+<p>80pt 外框、命中、连线、waiting 弧先不动。变的是圆里有没有字和图。</p>
+<div class="grid-4">
+  <article class="card">
+    <div class="tag">A · 现行</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="num">4</span>
+        </div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">图标无区分度。数字占身份槽。整体像文件夹。</p>
+  </article>
+  <article class="card">
+    <div class="tag">B · 上一稿</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles</div>
+      </div>
+    </div>
+    <p class="note">数字离开圆心，但仍留着不能区分 Hub 的格子。文件夹感还在。</p>
+  </article>
+  <article class="card pick">
+    <div class="tag rec">C · 建议 · 端口</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet"></div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">圆只做颜色锚点。名称是身份，线是归属。个数让给折叠 / 远景 / Inspector。</p>
+  </article>
+  <article class="card">
+    <div class="tag">D · 字母</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet"><span class="mono">A</span></div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">能区分，但仍是“圆里一个记号”。和球衣同源，也和名称抢戏。</p>
+  </article>
+</div>
+
+<div class="scene">
+  <div class="scene-label">C 放进同一房间 · 身份回到名称和颜色</div>
+  <div class="canvas" aria-label="Empty colored hubs with names">
+    <svg class="wire" viewBox="0 0 980 300" width="100%" height="300" preserveAspectRatio="none">
+      <path d="M250 110 C 320 110, 360 80, 430 140" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M250 110 C 300 180, 340 200, 430 210" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M730 110 C 660 110, 620 80, 550 140" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+    </svg>
+    <div class="hub-wrap" style="left:160px;top:50px">
+      <div class="hub quiet" style="--c:var(--blue)"></div>
+      <div class="name">Auth timeout</div>
+      <div class="cap"><span class="wait">1 waiting</span></div>
+    </div>
+    <div class="hub-wrap" style="left:640px;top:50px">
+      <div class="hub quiet" style="--c:var(--orange)"></div>
+      <div class="name">Client portal</div>
+    </div>
+    <div class="tile" style="left:24px;top:176px;width:190px">
+      <div class="bar">Fix timeout <span class="cmd">⌘1</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:390px;top:176px;width:190px">
+      <div class="bar">Regression <span class="cmd">⌘2</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:760px;top:88px;width:190px">
+      <div class="bar">Preview <span class="cmd">⌘3</span></div>
+      <div class="body"></div>
+    </div>
+  </div>
+</div>
+
+<h2>若采用 C，各状态</h2>
+<div class="grid-3">
+  <article class="card">
+    <div class="tag">展开</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet"></div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">不写个数。星座就是个数。颜色填充比现在略实一点，避免空圆像缺了资源。</p>
+  </article>
+  <article class="card">
+    <div class="tag">有 waiting</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet" style="box-shadow: 12px -20px 0 -18px var(--waiting);"></div>
+        <div class="name">Auth timeout</div>
+        <div class="cap"><span class="wait">1 waiting</span></div>
+      </div>
+    </div>
+    <p class="note">waiting 仍走琥珀弧 + 名称下 caption。不和身份色抢圆周。</p>
+  </article>
+  <article class="card">
+    <div class="tag">空</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet" style="--c:var(--teal)"></div>
+        <div class="name">Scratch</div>
+      </div>
+    </div>
+    <p class="note">空圆不再是缺陷，而是空组。不写 <code>0</code>。</p>
+  </article>
+  <article class="card">
+    <div class="tag">折叠</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet" style="box-shadow: 0 6px 0 -1px #1E242B, 0 6px 0 0 #818B99, 0 11px 0 -1px #1E242B, 0 11px 0 0 #818B99;"></div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles</div>
+      </div>
+    </div>
+    <p class="note">成员离开画面，caption 才值钱。Hover 继续用现成 Folded · n hidden。</p>
+  </article>
+  <article class="card">
+    <div class="tag">远景 · ~56pt</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub quiet" style="width:56px;height:56px"></div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">现行这一档藏图标、留光数字，序号感最强。改为色点 + 名称。</p>
+  </article>
+  <article class="card">
+    <div class="tag">极远 · &lt;36pt</div>
+    <div class="stage" style="align-items:center">
+      <div class="hub quiet" style="width:28px;height:28px"></div>
+    </div>
+    <p class="note">色点。身份靠颜色和位置。比留一个 <code>4</code> 干净。</p>
+  </article>
+</div>
+
+<h2>颜色要稍微站出来</h2>
+<p>现在身份色很克制：1px 描边，填充只有约 12–26% 的混合。圆心被中性图标和数字占满，颜色几乎只是边。圆内空掉之后，填充需要比现在实一点，空圆才像刻意的锚点，而不是缺素材。</p>
+<ul class="plain">
+  <li><span class="do">要</span> 略加强身份色 wash，描边仍用 Workspace 色。</li>
+  <li><span class="dont">不</span> 做成实心糖果色圆——那会像按钮或 app 图标。</li>
+  <li><span class="dont">不</span> 用身份色当选中。选中继续是系统 accent 外圈。</li>
+  <li><span class="dont">不</span> 让颜色成为唯一身份。名称仍常驻。六色本来就会撞车，默认还都是蓝。</li>
+</ul>
+
+<h2>不做什么</h2>
+<ul class="plain">
+  <li><span class="dont">不</span> 用首字母填圆。那是同一套“圆 = 号码牌”，只是把 <code>4</code> 换成 <code>A</code>。</li>
+  <li><span class="dont">不</span> 把长名称塞进 80pt 圆里。</li>
+  <li><span class="dont">不</span> 本轮改直径、命中、连线几何。空掉圆内之后，以后可以再问 80pt 是否偏大；那是下一拍。</li>
+  <li><span class="dont">不</span> 新 palette、10pt、通知角标、圆周刻度。</li>
+  <li><span class="dont">不</span> 改 sidebar 行尾数字。列表尾部仍是数量位。</li>
+  <li><span class="do">要</span> Inspector 那颗示意圆跟画布同一套：色圆，不要再画格子和 <code>2</code>。</li>
+</ul>
+
+<h2>和既有契约</h2>
+<p>视觉收敛把“图标 + 计数”写成居中身份组。这次是在纠正那句话：它们不是身份。渐进披露里的“常驻成员总数”改成：展开时由星座承担，折叠 / 远景再用 caption。名称、waiting 弧、hover 摘要、Inspector、单击选择 / 双击 Fit，都不变。</p>
+<p>总览刚接上“点 hub 飞入”。空的色圆加名称，比格子加 <code>4</code> 更像在点 <em>Auth timeout</em>，而不是在点 4 号。</p>
+
+<div class="verdict">
+  <b>待你拍板。</b> 推荐 <strong>C</strong>：圆内空，颜色略实，名称在外；折叠才写 <code>N tiles</code>。若空圆看起来缺一块，再考虑 D 的字母——但那是退路，不是首选。上一稿的 B 不再推荐。直径是否缩小，空圆落地后再看。
+</div>
+</div>
+</body>
+</html>

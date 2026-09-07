@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hub 名称入圆</title>
+<style>
+:root {
+  --canvas: #15191F;
+  --surface: #1E242B;
+  --plate: #29303A;
+  --ink: #F2F5FA;
+  --muted: #A2ABB8;
+  --tertiary: #818B99;
+  --line: #38404D;
+  --accent: #2D74CC;
+  --waiting: #F5B441;
+  --ok: #6FBF8A;
+  --bad: #F26D6A;
+  --blue: #2D74CC;
+  --teal: #3E9294;
+  --orange: #D29752;
+  --green: #7CB878;
+  --pink: #C98BC4;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--canvas); color: var(--ink); }
+body {
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 96px; }
+.eyebrow {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--tertiary);
+}
+h1 { font-size: 28px; line-height: 1.25; font-weight: 600; margin: 12px 0 14px; text-wrap: balance; }
+h2 {
+  font-size: 18px; font-weight: 600; margin: 56px 0 12px; padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+p { margin: 0 0 12px; }
+.lead { font-size: 17px; line-height: 1.6; max-width: 44em; color: var(--muted); }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--tertiary);
+}
+.verdict {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px 20px; margin: 20px 0 8px; max-width: 46em;
+}
+.verdict b { color: var(--ok); }
+.callout {
+  border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 12px 0 16px; max-width: 46em;
+}
+.scene {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 22px 20px; margin: 16px 0 8px;
+}
+.scene-label {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary);
+  margin-bottom: 16px;
+}
+.row { display: flex; flex-wrap: wrap; gap: 28px 32px; align-items: flex-start; }
+.hub {
+  --c: var(--blue);
+  width: 80px; height: 80px; border-radius: 50%;
+  border: 1.5px solid var(--c);
+  background: radial-gradient(circle at 50% 38%,
+    color-mix(in srgb, var(--c) 26%, #1E242B),
+    color-mix(in srgb, var(--c) 11%, #15191F));
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px 10px;
+  flex: none;
+}
+.hub.sm { width: 56px; height: 56px; padding: 8px 6px; }
+.hub.xs { width: 28px; height: 28px; padding: 0; }
+.label {
+  font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  max-width: 100%;
+  color: var(--ink);
+}
+.hub.sm .label { font-size: 11px; font-weight: 600; line-height: 1.15; -webkit-line-clamp: 2; }
+.grid { width: 20px; height: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.grid i { background: var(--ink); border-radius: 2px; }
+.num { font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif; }
+.stack { display: flex; flex-direction: column; align-items: center; width: 140px; }
+.outside {
+  margin-top: 8px; font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center;
+}
+.cap {
+  margin-top: 4px; font: 400 11px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--tertiary); text-align: center;
+}
+.cap .wait { color: var(--waiting); }
+.unit {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.unit .k {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--tertiary); letter-spacing: .06em; text-transform: uppercase;
+}
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+  min-height: 240px;
+}
+.card.pick { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(45,116,204,.24); }
+.card .tag {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary); margin-bottom: 16px;
+}
+.card .tag.rec { color: var(--accent); }
+.stage { display: flex; justify-content: center; min-height: 130px; }
+.note { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th {
+  font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary);
+}
+ul.plain { max-width: 46em; padding-left: 1.2em; margin: 0 0 12px; }
+ul.plain li { margin: 0 0 6px; }
+.dont { color: var(--bad); }
+.do { color: var(--ok); }
+a { color: var(--accent); }
+code {
+  font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  background: #1B2A3E; color: #C5CCD6; padding: 1px 5px; border-radius: 4px;
+}
+.canvas {
+  position: relative; height: 280px;
+  background: radial-gradient(circle at 1px 1px, #29303A 1px, transparent 0) 0 0 / 16px 16px;
+  border-radius: 10px; border: 1px solid #29303A;
+}
+.tile {
+  position: absolute; background: var(--plate); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; font-size: 12px; color: var(--muted);
+}
+.tile .bar { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; margin-bottom: 8px; }
+.tile .cmd {
+  margin-left: auto; font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--tertiary); background: #15191F; border: 1px solid var(--line);
+  border-radius: 4px; padding: 2px 5px;
+}
+.tile .body { height: 44px; border-radius: 6px; background: #15191F; }
+.pin { position: absolute; display: flex; flex-direction: column; align-items: center; width: 160px; }
+@media (max-width: 860px) { .grid-3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Mosaic · Workspace Hub · 讨论稿 · 2026-09-07</div>
+  <h1>视线落在圆里，就把名称放进去</h1>
+  <p class="lead">图标和数字会抢走第一眼，因为圆心是 Hub 上对比最高、最居中的一块。那一块现在放的不是身份。名称才是身份——它现在写在圆下面，等于让眼睛先看错的东西，再补看对的东西。</p>
+  <div class="meta">
+    <span>只讨论，不改产品代码</span>
+    <span>圆仍是 80pt，名称不得撑大圆</span>
+    <span>类型阶：11 / 12 / 13，不用 10pt</span>
+  </div>
+</header>
+
+<div class="verdict">
+  <b>建议采纳。</b> 正常尺度下，名称进入圆心，最多两行、居中、截断；圆外不再重复名称。waiting 和折叠时的 <code>N tiles</code> 仍留在圆下。远景字不够放时，退回色点，不把长名字写小到 10pt。
+  <p class="note">本页是讨论稿，内边距 12 / 10 只留 60pt 框。最终数值与断行见 <a href="Hub%20D4%20%E5%9C%86%E5%86%85%E5%90%8D%E7%A7%B0%EF%BC%88%E7%A6%BB%E7%BA%BF%E7%89%88%EF%BC%89.html">Hub D4 圆内名称（离线版）</a>。</p>
+</div>
+
+<h2>为什么这比空圆更对</h2>
+<p>上一稿把圆空掉，是因为格子和数字都不是身份。空圆在结构上成立，但扫视路径没改：眼睛还是先落到圆心，那里却是一块安静的色。名称入圆是顺着这条扫视，而不是再要求眼睛往下走一步。</p>
+<div class="callout">
+  圆外名称适合“读完 Hub 再读标签”。实际使用是“看这个节点是谁”。身份应该在节点上。
+</div>
+
+<h2>真实尺寸 · 这些名字进不进得去</h2>
+<p>下面每颗都是 80×80 逻辑点，13pt semibold，最多两行。内边距 12 / 10，长词允许断行，超出截断。这就是落地时的字号和行数，不是示意缩小图。</p>
+<div class="scene">
+  <div class="scene-label">80pt · 名称在圆内</div>
+  <div class="row">
+    <div class="unit">
+      <div class="hub"><span class="label">Auth timeout</span></div>
+      <div class="k">两词，折行</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--orange)"><span class="label">Client portal</span></div>
+      <div class="k">两词，折行</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--teal)"><span class="label">Scratch</span></div>
+      <div class="k">一词，居中</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--green)"><span class="label">认证超时</span></div>
+      <div class="k">四字，一行</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--pink)"><span class="label">Investigate authentication timeout</span></div>
+      <div class="k">长句，两行截断</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--orange)"><span class="label">New workspace</span></div>
+      <div class="k">默认名</div>
+    </div>
+  </div>
+</div>
+<p>两三个词的英文会折成两行，这是可接受的节点标题，不是缺陷。真正的长句截断，完整名称仍在 Inspector 和 hover 摘要。契约本来就不允许长名称撑圆。</p>
+
+<h2>和另外两种放在一起看</h2>
+<div class="grid-3">
+  <article class="card">
+    <div class="tag">现行</div>
+    <div class="stage">
+      <div class="stack">
+        <div class="hub" style="flex-direction:column;gap:4px;padding:0">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="num">4</span>
+        </div>
+        <div class="outside">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">第一眼是格子和 4。名称在第二跳。</p>
+  </article>
+  <article class="card">
+    <div class="tag">空圆 + 名称在外</div>
+    <div class="stage">
+      <div class="stack">
+        <div class="hub"></div>
+        <div class="outside">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">圆不再骗人，但第一眼仍是空的色块。</p>
+  </article>
+  <article class="card pick">
+    <div class="tag rec">名称入圆</div>
+    <div class="stage">
+      <div class="stack">
+        <div class="hub"><span class="label">Auth timeout</span></div>
+      </div>
+    </div>
+    <p class="note">第一眼就是身份。圆外不再重复。</p>
+  </article>
+</div>
+
+<div class="scene">
+  <div class="scene-label">两个 Hub · 名称在圆里之后，序号冲突也一起消失</div>
+  <div class="canvas">
+    <svg style="position:absolute;inset:0;width:100%;height:100%" viewBox="0 0 980 280" preserveAspectRatio="none">
+      <path d="M250 100 C 330 100, 380 70, 450 130" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M250 100 C 310 170, 360 200, 450 200" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M720 100 C 640 100, 600 70, 530 130" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+    </svg>
+    <div class="pin" style="left:160px;top:40px">
+      <div class="hub"><span class="label">Auth timeout</span></div>
+      <div class="cap"><span class="wait">1 waiting</span></div>
+    </div>
+    <div class="pin" style="left:630px;top:40px">
+      <div class="hub" style="--c:var(--orange)"><span class="label">Client portal</span></div>
+    </div>
+    <div class="tile" style="left:24px;top:168px;width:190px">
+      <div class="bar">Fix timeout <span class="cmd">⌘1</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:390px;top:168px;width:190px">
+      <div class="bar">Regression <span class="cmd">⌘2</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:760px;top:78px;width:190px">
+      <div class="bar">Preview <span class="cmd">⌘3</span></div>
+      <div class="body"></div>
+    </div>
+  </div>
+</div>
+
+<h2>字号、行数、LOD</h2>
+<div style="overflow-x:auto;margin:12px 0">
+<table>
+  <thead>
+    <tr><th>尺度</th><th>圆内</th><th>圆外</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>≥ 56pt（含 80pt 常态）</td>
+      <td>名称，13pt semibold，最多两行，居中截断</td>
+      <td>无名称。有 waiting 则 <code>1 waiting</code>；折叠则 <code>N tiles</code></td>
+    </tr>
+    <tr>
+      <td>~ 56pt 远景聚合</td>
+      <td>11pt，仍最多两行</td>
+      <td>同上，不重复名称</td>
+    </tr>
+    <tr>
+      <td>&lt; 36pt</td>
+      <td>不写字，只留色点</td>
+      <td>无。不把 13pt 名称缩小到 10pt 硬塞</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<div class="scene">
+  <div class="scene-label">同一名称的三档</div>
+  <div class="row">
+    <div class="unit">
+      <div class="hub"><span class="label">Auth timeout</span></div>
+      <div class="k">80pt</div>
+    </div>
+    <div class="unit">
+      <div class="hub sm"><span class="label">Auth timeout</span></div>
+      <div class="k">56pt</div>
+    </div>
+    <div class="unit">
+      <div class="hub xs"></div>
+      <div class="k">28pt</div>
+    </div>
+    <div class="unit">
+      <div class="hub" style="--c:var(--green)"><span class="label">Auth timeout</span></div>
+      <div class="k">折叠 · 圆下才写个数</div>
+      <div class="cap">4 tiles</div>
+    </div>
+  </div>
+</div>
+
+<h2>约束</h2>
+<ul class="plain">
+  <li><span class="do">要</span> 圆外不再画第二份名称。身份只出现一次。</li>
+  <li><span class="do">要</span> 长名称截断，不撑圆、不降到 10pt。</li>
+  <li><span class="do">要</span> 文字用 <code>theme.colors.text</code>，坐在现有身份色 wash 上；对比不够就略收 wash，不要把字涂成身份色。</li>
+  <li><span class="dont">不</span> 名称和格子、数字并存。入圆是替换，不是再加一行。</li>
+  <li><span class="dont">不</span> 首字母方案。有了完整名称，字母是倒退。</li>
+  <li><span class="dont">不</span> 本轮改 80pt、命中或连线。</li>
+  <li><span class="do">要</span> Inspector 示意圆用同一套：圆内名称，不要格子加 <code>2</code>。</li>
+</ul>
+<p>Hover 的 + / 径向按钮仍在圆周左右。两行标题宽度大约落在圆内中带，一般碰不上这两个 16pt 控件；真重叠时控件可以盖在字上，因为它们只在 hover 出现。</p>
+
+<div class="verdict">
+  <b>若你点头，下一拍只改绘制：</b> 圆内改画最多两行的名称；去掉 symbol 和 headline 数字；名称布局从圆外收回；折叠 / waiting 的 caption 仍在圆下；56pt 换 11pt，36pt 以下无字。命中、路由、总览点击都不动。
+</div>
+</div>
+</body>
+</html>

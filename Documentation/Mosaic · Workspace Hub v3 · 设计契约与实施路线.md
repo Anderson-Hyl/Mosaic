@@ -73,11 +73,13 @@ Hub 不是：
 | P6 | 建议 | 普通拖 Hub 只移动 anchor，Option 拖动整组 | 已有行为方向；需保留隐藏成员与 undo 语义 |
 | P7 | 建议 | 退出线段拖动与双击归位 | 减少命中冲突且符合自由几何；仍需核对是否失去必要入口 |
 | R3 | **已决定** | wire 线形为 circuit 圆角正交 | 2026-09-07；16 直颈、转角 14、Z/L/D 三族最多三个直角、错位 12、`canvasBackground` 4pt knockout；curve 仅 DEBUG 对照，不做用户设置；规则见 [D3 连接线](<Mosaic · Workspace Hub v3 · D3 连接线.md>)，实现另行授权 |
+| R4 | **已决定** | Workspace 名称在圆内；圆内不放 glyph 与计数 | 2026-09-07；最多两行、居中、按弦长取框宽（80pt → 72）、整词不拆；≥ 64pt 13pt、36–64pt 11pt、< 36pt 无字；个数只在折叠时以圆下 `N tiles` 常驻，waiting 仍 `N waiting`；规则见 [D4 圆内名称](<Mosaic · Workspace Hub v3 · D4 圆内名称.md>)；圆内绘制已落地 |
 
 D1 审议新增 R1、R2 两项“已决定”，对应 I1 实现卡已获逐步开发授权；P1–P7 与后续
 D2–D4 保留各自状态。后续仍每次只确认少量 ID，不整章打包批准。
 D3 线形审议（2026-09-07）新增 R3；D3 的圆尺寸、状态矩阵与真机验收仍未完成，R3 只决定线形，
 不附带实现授权。
+D4 圆内名称审议（2026-09-07）新增 R4；R4 只决定圆内与圆下的内容，不改直径、命中与线形。圆内绘制已落地。
 
 ### 2.3 与 S1–S7 的兼容矩阵
 
@@ -108,15 +110,15 @@ Hub 的信息分成四层，避免所有内容永久堆在圆形附近。
 
 正常可读缩放下始终显示：
 
-- 约 80pt 的圆形 Hub；
-- Workspace 身份 glyph；
-- 圆内成员总数；
-- 圆下方 Workspace 名称；
+- 约 80pt 的圆形 Hub，身份色描边与 wash；
+- 圆内 Workspace 名称，最多两行、居中截断（R4）；
 - 中性、低对比度的成员关系线；
-- 有 waiting 时的琥珀角标或圆周状态弧。
+- 有 waiting 时的圆周状态弧与圆下 `N waiting`；
+- 折叠时圆下 `N tiles`；展开时个数由成员与关系线本身承担，不写在圆里。
 
 常驻层不显示：
 
+- 圆内 glyph 或光数字；
 - 完整目录；
 - Git branch / dirty；
 - running 数量；
@@ -182,14 +184,14 @@ hover 摘要中显示，但不与 waiting 争夺主视觉。
 
 | 状态 | Hub | 邻近信息 | Wire | Inspector | 持久化 |
 | --- | --- | --- | --- | --- | --- |
-| Resting | 圆、glyph、数量 | 名称 | 中性低对比 | 关 | 否 |
+| Resting | 圆、圆内名称 | 无 | 中性低对比 | 关 | 否 |
 | Hover / Focus | 轻浮起、端点出现 | 摘要 + 工具条 | 本组提升 | 不自动开 | 否 |
-| Selected | accent ring + halo | 名称；可省工具条 | 本组清晰 | 若已开则跟随 | 否 |
+| Selected | accent ring + halo | 可省工具条 | 本组清晰 | 若已开则跟随 | 否 |
 | Waiting | 静态琥珀标记；到达时一次涟漪 | `N waiting` | 对应成员增强 | 不强制开 | 否 |
-| Folded | 轻双层背板 | `N hidden` + waiting | 隐藏成员不画 | 可开 | `isFolded` |
+| Folded | 轻双层背板 | 圆下 `N tiles` + waiting；shown / hidden 在 hover | 隐藏成员不画 | 可开 | `isFolded` |
 | Revealed | Folded Hub 保持 | `1 shown · N hidden` | 只画已露出成员 | 可开 | 否 |
-| Empty | 圆内 `0` | 名称 | 无 | 可开 | Workspace 本身 |
-| Overview | 简化身份 + waiting | 短名称 | 普通线隐藏 | 关 | 否 |
+| Empty | 圆内名称，不写 `0` | 无 | 无 | 可开 | Workspace 本身 |
+| Overview | 同 Resting（同一渲染器）+ waiting | 无 | 普通线隐藏 | 关 | 否 |
 
 状态可以组合，视觉优先级为：
 
@@ -198,7 +200,7 @@ hover 摘要中显示，但不与 waiting 争夺主视觉。
           ↓
 waiting 状态弧与角标
           ↓
-Workspace 身份 glyph
+圆内 Workspace 名称
           ↓
 普通 hover 与 resting chrome
 ```
@@ -212,7 +214,7 @@ selected 与 waiting 同时存在时，两者必须同时可辨：外侧使用 s
 
 - 设计起点：直径 80pt；验证范围 76–84pt。
 - 尺寸不随成员数量增长。
-- 名称使用独立的邻近信息层，长名称不撑大圆。
+- 名称在圆内，最多两行、按弦长取框宽并截断；长名称不撑大圆（R4）。
 - 可见端点约 8–10pt；命中区不小于 24pt screen-space。
 
 最终直径在真实 Debug renderer 中根据空 Workspace、1、2、8、16 个成员共同确定，
@@ -414,8 +416,8 @@ Add 只在 Hub hover/focus、Inspector 和上下文菜单中出现，不作为�
 - 单成员眼睛操作只修改 runtime reveal，不给 tile 增加 `isHidden`；
 - Overview 不写 `isFolded`。
 
-Folded Hub 常驻显示成员总数、隐藏数和 waiting 数，但不在圆内塞入成员 chip 列表；成员
-列表由 Inspector 承担。
+Folded Hub 在圆下常驻 `N tiles`（含隐藏成员）与 waiting 数，隐藏数在 hover 摘要与 VoiceOver；
+不在圆内塞入成员 chip 列表；成员列表由 Inspector 承担。
 
 ## 10. 相机与导航
 
@@ -442,22 +444,22 @@ Workspace Fit，除非未来单独提供 `Fit visible members`，本轮不新增
 
 ### Preview / Live 范围
 
-- 完整圆、名称、普通 wire；
+- 完整圆、圆内名称（≥ 64pt 13pt，36–64pt 11pt）、普通 wire；
 - hover/focus 信息层；
 - selected 与 waiting；
 - 可交互端点。
 
 ### Thumbnail 范围
 
-- 屏幕空间最小身份标记；
-- 短名称按碰撞策略保留或抑制；
+- 屏幕空间最小身份标记：36pt 以下只留色圆，不写字；
+- 名称只在圆内，不做圆外短名称与碰撞抑制；
 - waiting 与 selected 穿透；
 - 普通端点和普通 wire 退场；
 - 不激活 live tile view。
 
 ### Overview
 
-- 每 Workspace 一个 glance 身份；
+- 每 Workspace 一个 glance 身份：同一渲染器的圆内名称；
 - waiting 聚合保留；
 - 普通成员只用现有 footprint/identity 表达；
 - 不打开 Inspector；
@@ -784,7 +786,7 @@ I1a、I1b 各自形成可单独回退的改动，不迁移数据，也不要求�
 
 使用 Debug-only v3 gate 接入 resting presentation，不增加用户可见的风格开关：
 
-- 圆、glyph、数量、名称；
+- 圆、glyph、数量、名称（2026-09-07 R4 起改为圆内名称，见 D4）；
 - 中性 wire；
 - 无 hover、Inspector、创建和 attention 动效；
 - S3/S7 当前 harness 在通过 smoke 前仍可回退。

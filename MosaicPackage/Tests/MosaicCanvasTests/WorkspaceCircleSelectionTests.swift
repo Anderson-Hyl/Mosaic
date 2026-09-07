@@ -9,8 +9,10 @@ import Testing
 struct WorkspaceCircleSelectionTests {
   private let id = UUID(uuidString: "00000000-0000-4000-8000-000000000971")!
 
-  @Test(arguments: ["click", "drag", "escape"])
-  func radialHoverButtonCommitsOnlyAClick(gesture: String) throws {
+  @Test(arguments: WorkspaceCirclePreviewView.HoverAction.allCases, ["click", "drag", "escape"])
+  func hoverActionCommitsOnlyAClick(
+    action: WorkspaceCirclePreviewView.HoverAction, gesture: String
+  ) throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -18,17 +20,23 @@ struct WorkspaceCircleSelectionTests {
     window.contentView = canvas
     defer { window.close() }
     let controller = canvas.workspaceHarnessController
-    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Radial", anchor: .zero)],
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Hover", anchor: .zero)],
       nodes: [.init(id: .init(rawValue: id), kind: .note, title: "Member",
         frame: .init(x: 200, y: 100, width: 100, height: 100), workspaceID: id)], viewport: .default), forceViewport: true)
     let preview = controller.circlePreview
     let item = try #require(preview.items.first)
-    let rect = try #require(WorkspaceCirclePreviewView.radialButton(for: item))
+    let rect = try #require(WorkspaceCirclePreviewView.hoverActions(for: item).first { $0.action == action }?.frame)
     let point = CGPoint(x: rect.midX, y: rect.midY)
-    expectNoDifference(preview.radialButtonHit(at: point), nil)
+    expectNoDifference(preview.hoverActionHit(at: point)?.0, nil)
     preview.updateHover(at: point)
-    var requests: [UUID] = []
-    canvas.callbacks.workspaceArrangementMenuRequested = { workspaceID, _ in requests.append(workspaceID) }
+    var fit: [UUID] = []
+    var fold: [UUID] = []
+    var edit: [UUID] = []
+    var arrange: [UUID] = []
+    canvas.callbacks.workspaceHubNavigationRequested = { fit.append($0) }
+    canvas.callbacks.workspaceFoldToggleRequested = { fold.append($0) }
+    canvas.callbacks.workspaceIdentityEditRequested = { edit.append($0) }
+    canvas.callbacks.workspaceArrangementMenuRequested = { workspaceID, _ in arrange.append(workspaceID) }
     func mouse(_ type: NSEvent.EventType, _ position: CGPoint) throws -> NSEvent {
       try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(position, to: nil),
         modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -43,7 +51,11 @@ struct WorkspaceCircleSelectionTests {
         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
     }
     canvas.mouseUp(with: try mouse(.leftMouseUp, point))
-    expectNoDifference(requests, gesture == "click" ? [id] : [])
+    let expected = gesture == "click" ? [id] : []
+    expectNoDifference(fit, action == .fit ? expected : [])
+    expectNoDifference(fold, action == .fold ? expected : [])
+    expectNoDifference(edit, action == .edit ? expected : [])
+    expectNoDifference(arrange, action == .arrange ? expected : [])
     expectNoDifference(preview.connectionPreview, nil)
   }
 

@@ -16,22 +16,23 @@ import Testing
   try $0.bootstrapDatabase()
 })
 struct InspectorTests {
-  @Test func radialArrangementHasDirectInspectorActionAndRejectsEmptySubject() throws {
+  @Test func inspectorKeepsRadialArrangementInMoreMenuWithoutADirectButton() throws {
     _ = NSApplication.shared
     let inspector = InspectorViewController()
     inspector.loadViewIfNeeded()
     inspector.apply(subject: state().inspectorSubject, statusText: "", theme: .standard)
-    let button = inspector.arrangeRadiallyButton
-    #expect(button.isEnabled)
-    #expect(button.superview != nil)
+    func buttons(in view: NSView) -> [NSButton] {
+      ([view].compactMap { $0 as? NSButton } + view.subviews.flatMap(buttons))
+        .filter { !($0 is NSPopUpButton) }
+    }
+    #expect(!buttons(in: inspector.view).contains { $0.title == "Arrange Radially" })
+    let item = try #require(inspector.morePicker.itemArray.first { $0.title == "Arrange Radially" })
     var requests: [UUID] = []
     inspector.onArrangeRadially = { requests.append($0) }
-    let action = try #require(button.action)
-    _ = NSApp.sendAction(action, to: button.target, from: button)
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
     expectNoDifference(requests, [workspaceID])
     inspector.apply(subject: .empty, statusText: "", theme: .standard)
-    #expect(!button.isEnabled)
-    _ = NSApp.sendAction(action, to: button.target, from: button)
+    _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
     expectNoDifference(requests, [workspaceID])
   }
 

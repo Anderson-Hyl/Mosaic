@@ -40,7 +40,6 @@ final class InspectorViewController: NSViewController {
   var onMemberHide: ((UUID, CanvasNodeID) -> Void)?
   var onAddTile: ((UUID, WorkspaceMemberCreation.Choice) -> Void)?
   let addTilePicker = NSPopUpButton(frame: .zero, pullsDown: true)
-  let arrangeRadiallyButton = NSButton(title: "Arrange Radially", target: nil, action: nil)
   private var addMenuWorkspaceID: UUID?
   private struct AddTileTarget {
     var workspaceID: UUID
@@ -142,7 +141,6 @@ final class InspectorViewController: NSViewController {
         propertyRows.append((label, caption, row))
         if label === membersLabel {
           row.addArrangedSubview(addTilePicker)
-          row.addArrangedSubview(arrangeRadiallyButton)
           row.addArrangedSubview(memberList)
           memberList.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
         }
@@ -168,10 +166,6 @@ final class InspectorViewController: NSViewController {
     directoryLabel.lineBreakMode = .byCharWrapping
     addTilePicker.setAccessibilityIdentifier("mosaic-inspector-add-tile")
     addTilePicker.setAccessibilityLabel("Add tile to workspace")
-    arrangeRadiallyButton.bezelStyle = .rounded
-    arrangeRadiallyButton.target = self
-    arrangeRadiallyButton.action = #selector(arrangeCurrentWorkspaceRadially(_:))
-    arrangeRadiallyButton.toolTip = "Arrange members around the Hub (⌥⌘L). Undo restores their previous positions."
     addTilePicker.toolTip = "Create a member near this workspace without moving existing tiles."
     shortcutPicker.target = self
     shortcutPicker.action = #selector(changeShortcut(_:))
@@ -311,11 +305,6 @@ final class InspectorViewController: NSViewController {
     guard let id = item.representedObject as? UUID,
       case let .workspace(workspace) = subject, workspace.value.id == id else { return }
     onArrangeRadially?(id)
-  }
-
-  @objc private func arrangeCurrentWorkspaceRadially(_ sender: Any?) {
-    guard case let .workspace(workspace) = subject, workspace.memberCount > 0 else { return }
-    onArrangeRadially?(workspace.value.id)
   }
 
   @objc private func deleteWorkspace(_ item: NSMenuItem) {
@@ -591,7 +580,6 @@ final class InspectorViewController: NSViewController {
     actions.isHidden = true
     actionSeparator.isHidden = true
     fitButton.isEnabled = false
-    arrangeRadiallyButton.isEnabled = false
     foldButton.isHidden = true
     foldButton.isEnabled = false
     editIdentityButton.isHidden = true
@@ -614,7 +602,6 @@ final class InspectorViewController: NSViewController {
       listedMembers = workspace.members
       foldButton.isHidden = false
       foldButton.isEnabled = workspace.memberCount > 0
-      arrangeRadiallyButton.isEnabled = workspace.memberCount > 0
       foldButton.title = value.isFolded ? "Unfold" : "Fold"
       foldButton.setAccessibilityLabel(value.isFolded ? "Unfold Workspace" : "Fold Workspace")
       foldButton.toolTip = value.isFolded

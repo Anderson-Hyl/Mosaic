@@ -13,14 +13,15 @@
   与成员计数共享 `theme.colors.text`，按 appearance 解析并缓存配置后的 symbol。
 - 表面：概念中是轻薄、有轮廓的空间锚点，而非浮动菜单的实心按钮。采用现有中性色阶的
   克制明暗过渡；不引入另一套 palette、实时模糊、逐 Hub 子视图或持续动画。
-- 排版：图标和计数是一组居中的身份，名称在圆外；不用所有文字同样字号/权重。
+- 排版：圆内是名称，不再有图标和计数（2026-09-07 R4 改写；原文「图标和计数是一组居中的身份，名称在圆外」）；
+  名称与 caption 不用同样字号/权重。
   保持 80 world-point 几何和 56 screen-point 远景聚合，不借放大 Hub 修饰布局问题。
 - 状态：selection 和 waiting 分开表达，不能互相覆盖，也不能把 reading 当成确认 waiting。
 - 这些是实现候选，不是已通过真实窗口视觉验收；不追求复制生成图中的装饰纹理或错误控件。
 
 ## 渐进披露契约（用户再次确认）
 
-1. 常驻：圆形身份、成员总数、正常尺度下名称、必要的 waiting 提示及关系。
+1. 常驻：圆形身份与圆内名称、必要的 waiting 提示及关系；成员总数展开时由星座承担，折叠时圆下 `N tiles`（2026-09-07 R4）。
 2. Hover / 键盘等价入口：上下文摘要、路径/分支、常用操作；不改变世界几何或自动打开 Inspector。
 3. 原生右侧 Inspector：完整 Workspace 信息与操作。保留用户控制显隐、selection 更新 subject。
 
@@ -40,10 +41,12 @@
 
 - V1 同色修复已落地；用真实 symbol 离屏像素验证 aqua / darkAqua，缓存不随相机重复创建。
 - V2 改用 `square.grid.2x2` 表达平等成员，避免叠层图标暗示堆叠/折叠；不使用生成图的自造 glyph。
+  （2026-09-07 R4：圆内不再有图标，见 D4 圆内名称。）
 - 底面使用 background → canvasBackground 两个不透明 token，渐变按解析颜色缓存；没有模糊、
   阴影采样、计时器或逐 Hub layer。普通细边与选中 2pt accent + 3pt 外圈分层。
 - 图标保持宽高比并按 flipped 坐标绘制；图标+计数整体居中。56pt 以下隐藏图标、保留计数，
   36pt 以下沿用极远景圆形降级。名称使用 headline，waiting 使用 caption + waiting token。
+  （2026-09-07 R4：以上圆内排版已被圆内两行名称取代，字号三档 64 / 36；见 D4 圆内名称。）
 - 标签和外圈纳入绘制裁剪范围，不扩大圆形命中、世界 frame、Fit 或成员路由。
 - 完整 Inspector 和 hover 摘要仍按 V3 逐项补齐，不在此切片冒充完成。
 
@@ -203,7 +206,7 @@ Circle / Zoom 独立回归 17 tests / 4 suites 完整通过，日志
 ## V3l · 折叠身份与按需显隐摘要
 
 圆形 Hub 在持久 isFolded 为真时增加一层中性背板轮廓；圆内仍只保留同色 glyph / 总数，
-名称与 waiting 层级不变。背板沿用现有 spacing 和颜色，不加实时材质、持续动画或新 palette。
+名称与 waiting 层级不变。（2026-09-07 R4：圆内改为名称，折叠个数写在圆下 `N tiles`；背板规则不变。）背板沿用现有 spacing 和颜色，不加实时材质、持续动画或新 palette。
 36pt 以下不绘制背板，56pt 以下仍不展开 hover 摘要。背板计入绘制裁剪但不扩大圆形命中。
 
 Hover 摘要前置 Folded / shown / hidden，完整文字也进入现有 VoiceOver label/help。
@@ -367,7 +370,7 @@ CGRect.center，改用 midX / midY 后通过。日志 `/tmp/mosaic-hub-context-l
 
 明确 waitingCount > 0 的可读 Hub（直径至少 36pt）增加外侧 60° 琥珀弧线，使用 waiting
 token 与固定 2pt screen-space 线宽；和 selection halo 留出间距，保留 waiting 数量文字。
-图标 / 成员数仍使用同一中性 ink，不把整个 Hub 染黄。折叠状态不改变弧线语义，极小圆
+图标 / 成员数仍使用同一中性 ink，不把整个 Hub 染黄。（2026-09-07 R4：圆内文字改为名称，同一中性 ink；弧线与 caption 规则不变。）折叠状态不改变弧线语义，极小圆
 继续既有 LOD；远景聚合的 56pt Hub 可显示。命中与世界几何不扩大。
 
 裁剪与摘要上方避让使用纯 CGRect 外包范围，只有实际绘制 waiting Hub 时构造弧线；不加
@@ -601,3 +604,14 @@ maximize、唯一 Workspace 与 tile 当前无归属，复用 applyWorkspaceMemb
 驱动面新增 hover / workspace.shortcut / inspector.show / window.record，NSButton 用 performClick。
 Inspector 的 Git 按钮补 accessibility label。相关测试 10 tests / 1 suite 通过，Debug build 通过；
 smoke 与真实 take 各跑通一次，日志 `/tmp/mosaic-hub-tour-smoke.log`、`/tmp/mosaic-hub-tour-take1.log`。
+
+## 2026-09-07 · R4 圆内名称
+
+圆内改画最多两行的 Workspace 名称，去掉 `square.grid.2x2` 与圆心计数；圆外不重复名称，折叠才写 `N tiles`，
+waiting 仍 `N waiting`。名称框按弦长取宽（80pt → 72），整词不拆；≥ 64pt 13pt、36–64pt 11pt、36pt 以下无字。
+上面 V2、V3l、V3q1 中关于圆内图标与计数的句子以 [D4 圆内名称](<Mosaic · Workspace Hub v3 · D4 圆内名称.md>) 为准。
+
+绘制已落地：`WorkspaceCirclePreviewView` 按弦长取框、按词断行；空名称画 `Untitled Workspace`；
+截断名称进入 hover 摘要。Inspector 底部仍有 Fit / Fold / Edit；hover 在直径 ≥ 56pt 时提供同一组
+动作加原有 Arrange，Members 区不再放 Arrange Radially 按钮（More 与 ⌥⌘L 保留）。
+拖出 slop 或 Esc 取消 hover 点击。90 tests / 5 suites（WorkspaceCircle + Inspector）通过。

@@ -463,6 +463,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.workspaceArrangementMenuRequested = { [weak self] workspaceID, event in
       self?.presentWorkspaceArrangementMenu(workspaceID: workspaceID, event: event)
     }
+    workspace.canvasView.callbacks.workspaceIdentityEditRequested = { [weak self] workspaceID in
+      self?.onRenameWorkspace?(workspaceID)
+    }
     workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
       self?.onWorkspaceHubFocusExitRequested?()
     }

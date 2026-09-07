@@ -249,6 +249,43 @@ struct WorkspaceCircleAppearanceTests {
     #expect(accessible.accessibilityLabel()?.contains("Folded") == false)
   }
 
+  @Test func hoverActionsFollowMembershipAndStayOffTinyCircles() {
+    var item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 0)
+    expectNoDifference(WorkspaceCirclePreviewView.hoverActions(for: item).map(\.action), [.fit, .edit])
+    item.count = 3
+    expectNoDifference(
+      WorkspaceCirclePreviewView.hoverActions(for: item).map(\.action),
+      [.fit, .edit, .fold, .arrange])
+    item.isFolded = true
+    expectNoDifference(WorkspaceCirclePreviewView.hoverActionTooltip(for: .fold, item: item), "Unfold Workspace")
+    expectNoDifference(WorkspaceCirclePreviewView.hoverActionTooltip(for: .fit, item: item), "Fit Workspace")
+    let bounds = WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard)
+    for action in WorkspaceCirclePreviewView.hoverActions(for: item) {
+      #expect(bounds.contains(action.frame))
+    }
+    item.circle.size = CGSize(width: 40, height: 40)
+    expectNoDifference(WorkspaceCirclePreviewView.hoverActions(for: item).isEmpty, true)
+  }
+
+  @Test func hoverActionHitRequiresHoverAndHidesDuringConnectionPreview() throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 2)
+    view.apply(items: [item], theme: .standard)
+    let fit = try #require(WorkspaceCirclePreviewView.hoverActions(for: item).first { $0.action == .fit })
+    let point = CGPoint(x: fit.frame.midX, y: fit.frame.midY)
+    expectNoDifference(view.hoverActionHit(at: point)?.1, nil)
+    view.updateHover(at: point)
+    expectNoDifference(view.hoverActionHit(at: point)?.1, .fit)
+    expectNoDifference(view.toolTip, "Fit Workspace")
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: item))
+    #expect(view.beginConnectionPreview(at: CGPoint(x: handle.midX, y: handle.midY)))
+    expectNoDifference(view.hoverActionHit(at: point)?.1, nil)
+  }
+
   @Test func hoverIsTransientDoesNotSelectAndExposesContextToAccessibility() throws {
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
     let view = WorkspaceCirclePreviewView(frame: host.bounds)
@@ -307,27 +344,51 @@ struct WorkspaceCircleAppearanceTests {
     expectNoDifference(view.hoveredWorkspaceID, nil)
   }
 
-  @Test func cullingIncludesNameAndWaitingButDoesNotExpandHitGeometry() {
+  @Test func cullingIncludesCaptionButDoesNotExpandHitGeometry() {
     let item = WorkspaceCirclePreviewView.Item(
       workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
-      circle: CGRect(x: 80, y: -116, width: 80, height: 80), name: "Workspace", count: 8,
+      circle: CGRect(x: 80, y: -90, width: 80, height: 80), name: "Workspace", count: 8,
       waitingCount: 1)
     let viewport = CGRect(x: 0, y: 0, width: 240, height: 180)
     #expect(!item.circle.intersects(viewport))
-    #expect(WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard).intersects(viewport))
-    expectNoDifference(item.circle, CGRect(x: 80, y: -116, width: 80, height: 80))
+    let bounds = WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard)
+    #expect(bounds.intersects(viewport))
+    let caption = WorkspaceCirclePreviewView.contentLayout(in: item.circle, theme: .standard).caption
+    #expect(bounds.contains(caption))
+    expectNoDifference(item.circle, CGRect(x: 80, y: -90, width: 80, height: 80))
   }
 
-  @Test(arguments: [36.0, 48, 56, 80, 160])
-  func identityGroupStaysCenteredAndNameStaysOutside(diameter: Double) {
+  @Test(arguments: [28.0, 36, 48, 56, 80, 160])
+  func nameStaysInsideCenteredCircle(diameter: Double) {
     let circle = CGRect(x: 40, y: 40, width: diameter, height: diameter)
     let layout = WorkspaceCirclePreviewView.contentLayout(in: circle, theme: .standard)
-    let group = layout.symbol.map { $0.union(layout.count) } ?? layout.count
-    expectNoDifference(group.midY, circle.midY)
-    expectNoDifference(layout.count.midX, circle.midX)
-    #expect(circle.contains(group))
-    #expect(layout.name.minY > circle.maxY)
-    expectNoDifference(layout.symbol != nil, diameter >= 56)
+    if diameter < 36 {
+      expectNoDifference(layout.tier, WorkspaceCirclePreviewView.NameTier.none)
+      expectNoDifference(layout.name, .zero)
+      expectNoDifference(layout.caption, .zero)
+      return
+    }
+    expectNoDifference(layout.tier, diameter >= 64
+      ? WorkspaceCirclePreviewView.NameTier.headline
+      : .compact)
+    expectNoDifference(layout.name.midX, circle.midX)
+    expectNoDifference(layout.name.midY, circle.midY)
+    #expect(circle.contains(layout.name.insetBy(dx: 0.5, dy: 0.5)))
+    #expect(layout.caption.minY >= circle.maxY)
+  }
+
+  @Test func nameFrameWidthFollowsChordTable() {
+    let theme = MosaicTheme.standard
+    expectNoDifference(WorkspaceCirclePreviewView.lineHeight(for: theme.fontHeadline), 16)
+    expectNoDifference(WorkspaceCirclePreviewView.lineHeight(for: theme.fontCaptionSemibold), 13)
+    func width(_ diameter: CGFloat) -> CGFloat {
+      WorkspaceCirclePreviewView.contentLayout(
+        in: CGRect(x: 0, y: 0, width: diameter, height: diameter), theme: theme).name.width
+    }
+    expectNoDifference(width(80), 72)
+    expectNoDifference(width(64), 54)
+    expectNoDifference(width(56), 48)
+    expectNoDifference(width(160), 156)
   }
 
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
@@ -429,36 +490,114 @@ struct WorkspaceCircleAppearanceTests {
     return bitmap
   }
 
+  @Test func nameLinesWrapsWordsAndCJKWithoutSplittingLatin() {
+    let theme = MosaicTheme.standard
+    let headline = theme.fontHeadline
+    func lines(_ text: String, width: CGFloat = 72, font: NSFont? = nil)
+      -> WorkspaceCirclePreviewView.NameLines {
+      WorkspaceCirclePreviewView.nameLines(text, width: width, font: font ?? headline)
+    }
+    let stacked = lines("New Workspace")
+    expectNoDifference(stacked.lines, ["New", "Workspace"])
+    #expect(!stacked.isTruncated)
+    expectNoDifference(lines("Fix timeout").lines, ["Fix timeout"])
+    #expect(!lines("Fix timeout").isTruncated)
+    let onboard = lines("Onboarding")
+    expectNoDifference(onboard.lines, ["Onboarding"])
+    #expect(onboard.isTruncated)
+    let investigate = lines("Investigate authentication timeout")
+    expectNoDifference(investigate.lines.first, "Investigate")
+    expectNoDifference(investigate.lines.count, 2)
+    #expect(investigate.isTruncated)
+    let cjk = lines("认证超时排查与修复")
+    expectNoDifference(cjk.lines.count, 2)
+    expectNoDifference(cjk.lines.joined(), "认证超时排查与修复")
+    #expect(!cjk.isTruncated)
+    let compact = lines("Auth timeout", width: 48, font: theme.fontCaptionSemibold)
+    expectNoDifference(compact.lines, ["Auth", "timeout"])
+    #expect(!compact.isTruncated)
+    let clipped = lines("New Workspace", width: 48, font: theme.fontCaptionSemibold)
+    expectNoDifference(clipped.lines.first, "New")
+    #expect(clipped.isTruncated)
+    let numbered = lines("Workspace 1", width: 48, font: theme.fontCaptionSemibold)
+    expectNoDifference(numbered.lines, ["Workspace", "1"])
+    #expect(numbered.isTruncated)
+    expectNoDifference(WorkspaceCirclePreviewView.displayName(""), "Untitled Workspace")
+    expectNoDifference(WorkspaceCirclePreviewView.displayName("  "), "Untitled Workspace")
+  }
+
+  @Test func captionAppearsOnlyWhenFoldedOrWaiting() {
+    func item(
+      count: Int = 8, waiting: Int = 0, folded: Bool = false, diameter: CGFloat = 80
+    ) -> WorkspaceCirclePreviewView.Item {
+      WorkspaceCirclePreviewView.Item(
+        workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+        circle: CGRect(x: 80, y: 40, width: diameter, height: diameter),
+        name: "Workspace", count: count, waitingCount: waiting, isFolded: folded)
+    }
+    expectNoDifference(WorkspaceCirclePreviewView.captionText(for: item()),
+      WorkspaceCirclePreviewView.CaptionText(tiles: nil, waiting: nil))
+    expectNoDifference(WorkspaceCirclePreviewView.captionText(for: item(folded: true)),
+      .init(tiles: "8 tiles", waiting: nil))
+    expectNoDifference(WorkspaceCirclePreviewView.captionText(for: item(count: 1, folded: true)),
+      .init(tiles: "1 tile", waiting: nil))
+    expectNoDifference(WorkspaceCirclePreviewView.captionText(for: item(waiting: 2)),
+      .init(tiles: nil, waiting: "2 waiting"))
+    expectNoDifference(
+      WorkspaceCirclePreviewView.captionText(for: item(count: 4, waiting: 1, folded: true)),
+      .init(tiles: "4 tiles", waiting: "1 waiting"))
+    expectNoDifference(WorkspaceCirclePreviewView.captionText(for: item(count: 0, folded: true)),
+      .init(tiles: nil, waiting: nil))
+    expectNoDifference(
+      WorkspaceCirclePreviewView.captionText(for: item(waiting: 1, diameter: 28)),
+      .init(tiles: nil, waiting: nil))
+  }
+
+  @Test func truncatedHoverSummaryLeadsWithFullName() {
+    let theme = MosaicTheme.standard
+    let circle = CGRect(x: 80, y: 40, width: 80, height: 80)
+    let long = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: circle, name: "Investigate authentication timeout", count: 2,
+      context: "Project")
+    let summary = WorkspaceCirclePreviewView.hoverSummary(for: long, theme: theme)
+    #expect(summary.hasPrefix("Investigate authentication timeout"))
+    #expect(summary.contains("Project"))
+    let short = WorkspaceCirclePreviewView.Item(
+      workspaceID: long.workspaceID, circle: circle, name: "Workspace", count: 2,
+      context: "Project")
+    expectNoDifference(WorkspaceCirclePreviewView.hoverSummary(for: short, theme: theme), "Project")
+    let empty = WorkspaceCirclePreviewView.Item(
+      workspaceID: long.workspaceID, circle: circle, name: "", count: 0)
+    expectNoDifference(WorkspaceCirclePreviewView.hoverSummary(for: empty, theme: theme), "")
+  }
+
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
-  func symbolPixelsUseCountInk(appearance: NSAppearance.Name) throws {
-    let view = WorkspaceCirclePreviewView(frame: .zero)
-    let appearance = try #require(NSAppearance(named: appearance))
+  func namePixelsUseTextInk(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = try #require(NSAppearance(named: appearance))
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8)
+    view.apply(items: [item], theme: .standard)
+    let bitmap = try render(view)
+    let layout = WorkspaceCirclePreviewView.contentLayout(in: item.circle, theme: .standard)
     var result: Result<Void, Error> = .success(())
-    appearance.performAsCurrentDrawingAppearance {
+    view.appearance?.performAsCurrentDrawingAppearance {
       result = Result {
-      let symbol = try #require(view.identitySymbol())
-      #expect(view.identitySymbol() === symbol)
-      let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64,
-        pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-      let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
-      NSGraphicsContext.saveGraphicsState()
-      NSGraphicsContext.current = context
-      symbol.draw(in: CGRect(x: 0, y: 0, width: 64, height: 64))
-      NSGraphicsContext.restoreGraphicsState()
-      let ink = try #require(MosaicPalette.resolved(view.theme.colors.text).usingColorSpace(.deviceRGB))
-      var solidPixels = 0
-      for y in 0..<64 {
-        for x in 0..<64 {
-          guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-            pixel.alphaComponent > 0.95 else { continue }
-          solidPixels += 1
-          #expect(abs(pixel.redComponent - ink.redComponent) < 0.025)
-          #expect(abs(pixel.greenComponent - ink.greenComponent) < 0.025)
-          #expect(abs(pixel.blueComponent - ink.blueComponent) < 0.025)
+        let ink = try #require(MosaicPalette.resolved(view.theme.colors.text).usingColorSpace(.deviceRGB))
+        var solidPixels = 0
+        for y in Int(layout.name.minY)..<Int(layout.name.maxY) {
+          for x in Int(layout.name.minX)..<Int(layout.name.maxX) {
+            guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+              pixel.alphaComponent > 0.95 else { continue }
+            let close = abs(pixel.redComponent - ink.redComponent) < 0.05
+              && abs(pixel.greenComponent - ink.greenComponent) < 0.05
+              && abs(pixel.blueComponent - ink.blueComponent) < 0.05
+            if close { solidPixels += 1 }
+          }
         }
-      }
-      #expect(solidPixels > 20)
+        #expect(solidPixels > 20)
       }
     }
     try result.get()

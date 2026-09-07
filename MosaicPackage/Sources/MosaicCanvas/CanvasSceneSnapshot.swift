@@ -220,6 +220,7 @@ public struct CanvasSceneCallbacks: Sendable {
     @MainActor @Sendable (CanvasNodeID, UUID) -> Void = { _, _ in }
   public var workspaceRadialArrangementRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceArrangementMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in }
+  public var workspaceIdentityEditRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

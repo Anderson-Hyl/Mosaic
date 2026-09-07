@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hub 计数语义</title>
+<style>
+:root {
+  --canvas: #15191F;
+  --surface: #1E242B;
+  --plate: #29303A;
+  --ink: #F2F5FA;
+  --muted: #A2ABB8;
+  --tertiary: #818B99;
+  --line: #38404D;
+  --accent: #2D74CC;
+  --waiting: #F5B441;
+  --ok: #6FBF8A;
+  --bad: #F26D6A;
+  --hub-a: #6FADF7;
+  --hub-b: #EDD147;
+  --hub-c: #6FBF8A;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--canvas); color: var(--ink); }
+body {
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 96px; }
+.eyebrow {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--tertiary);
+}
+h1 { font-size: 28px; line-height: 1.25; font-weight: 600; margin: 12px 0 14px; text-wrap: balance; }
+h2 {
+  font-size: 18px; font-weight: 600; margin: 56px 0 12px; padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+h3 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+p { margin: 0 0 12px; }
+.lead { font-size: 17px; line-height: 1.6; max-width: 42em; color: var(--muted); }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--tertiary);
+}
+.verdict {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px 20px; margin: 20px 0 8px; max-width: 46em;
+}
+.verdict b { color: var(--ok); }
+.scene {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 28px 20px 22px; margin: 16px 0 8px; overflow: hidden;
+}
+.scene-label {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary);
+  margin-bottom: 18px;
+}
+.canvas {
+  position: relative; height: 280px;
+  background:
+    radial-gradient(circle at 1px 1px, #29303A 1px, transparent 0) 0 0 / 16px 16px;
+  border-radius: 10px; border: 1px solid #29303A;
+}
+.tile {
+  position: absolute; background: var(--plate); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; font-size: 12px; color: var(--muted);
+}
+.tile .bar { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; margin-bottom: 8px; }
+.tile .cmd {
+  margin-left: auto; font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--tertiary); background: #15191F; border: 1px solid var(--line);
+  border-radius: 4px; padding: 2px 5px;
+}
+.tile .body { height: 54px; border-radius: 6px; background: #15191F; }
+.wire { position: absolute; pointer-events: none; }
+.hub {
+  width: 80px; height: 80px; border-radius: 50%;
+  background: linear-gradient(#1E242B, #15191F);
+  border: 1px solid var(--hub-a);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  position: relative;
+}
+.hub.b { border-color: var(--hub-b); }
+.hub.c { border-color: var(--hub-c); }
+.hub .grid { width: 20px; height: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.hub .grid i { display: block; background: var(--ink); border-radius: 2px; }
+.hub .num {
+  font: 600 13px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.hub .times {
+  font: 400 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--tertiary); font-variant-numeric: tabular-nums;
+}
+.hub-wrap { position: absolute; display: flex; flex-direction: column; align-items: center; width: 160px; }
+.hub-wrap .name { margin-top: 8px; font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; }
+.hub-wrap .cap {
+  margin-top: 4px; font: 400 11px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--tertiary); text-align: center;
+}
+.hub-wrap .cap .wait { color: var(--waiting); }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+  display: flex; flex-direction: column; align-items: center; min-height: 250px;
+}
+.card.pick { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(45,116,204,.24); }
+.card .tag {
+  align-self: stretch; font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary); margin-bottom: 16px;
+}
+.card .tag.rec { color: var(--accent); }
+.stage { height: 150px; display: flex; align-items: flex-start; justify-content: center; }
+.note { font-size: 13px; color: var(--muted); margin: 8px 0 0; text-align: left; align-self: stretch; }
+.tablewrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th {
+  font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tertiary); white-space: nowrap;
+}
+code {
+  font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  background: #1B2A3E; color: #C5CCD6; padding: 1px 5px; border-radius: 4px;
+}
+ul.plain { max-width: 46em; padding-left: 1.2em; margin: 0 0 12px; }
+ul.plain li { margin: 0 0 6px; }
+.dont { color: var(--bad); }
+.do { color: var(--ok); }
+.callout {
+  border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 12px 0 8px; max-width: 46em;
+}
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 860px) {
+  .grid-3, .grid-4, .pair { grid-template-columns: 1fr; }
+  .canvas { height: 420px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="eyebrow">Mosaic · Workspace Hub · 讨论稿 · 2026-09-07</div>
+  <h1>圆心里的数字会被读成序号</h1>
+  <p class="lead">Hub 里的数字是成员个数，但单独放在圆里、用标题字重画出来之后，它更像球衣号码，而不像数量。先定视觉语法，再改绘制。</p>
+  <div class="meta">
+    <span>只讨论，不改产品代码</span>
+    <span>对照：现行 circle renderer</span>
+    <span>数量语法已有：<code>N tiles</code> / <code>N waiting</code></span>
+  </div>
+</header>
+
+<div class="verdict">
+  <b>建议。</b> 圆只承担身份（图标 + 颜色）。数量离开圆心，改成名称下方的 caption：<code>4 tiles</code>，11pt、grayText，和画布 chrome、waiting 药丸同一套计数语言。空 Workspace 不写 <code>0</code>。远景若还要数量，用 <code>×4</code>，不要再画光数字。
+</div>
+
+<h2>为什么会看成序号</h2>
+<p>问题不在“要不要告诉用户有几张 tile”，而在<strong>数字占用了身份槽</strong>。圆形物体上的大号光数字，在几乎所有界面里都是序号：步骤、球衣、标签页、快捷键。</p>
+
+<div class="scene">
+  <div class="scene-label">现行 · 同一画面里的三种“1”</div>
+  <div class="canvas" aria-label="Current hub count colliding with shortcut digits">
+    <svg class="wire" viewBox="0 0 980 280" width="100%" height="280" preserveAspectRatio="none">
+      <path d="M210 92 C 300 92, 360 70, 430 118" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M530 92 C 620 92, 680 70, 750 118" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M210 168 C 280 210, 330 210, 430 168" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+    </svg>
+    <div class="hub-wrap" style="left:130px;top:52px">
+      <div class="hub">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="num">1</span>
+      </div>
+      <div class="name">Client portal</div>
+    </div>
+    <div class="hub-wrap" style="left:410px;top:52px">
+      <div class="hub b">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="num">2</span>
+      </div>
+      <div class="name">Auth timeout</div>
+    </div>
+    <div class="tile" style="left:24px;top:168px;width:200px">
+      <div class="bar">Web Preview <span class="cmd">⌘1</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:390px;top:168px;width:200px">
+      <div class="bar">Fix timeout <span class="cmd">⌘2</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:720px;top:88px;width:200px">
+      <div class="bar">Regression <span class="cmd">⌘3</span></div>
+      <div class="body"></div>
+    </div>
+  </div>
+</div>
+<p>房间里并排出现 <code>1</code> / <code>2</code> 的 Hub，旁边 tile 标题栏是 <code>⌘1</code> / <code>⌘2</code>。数字序列会压过“这是个数”的意图。两个 Hub 都是 2 张 tile 时，又会看成重复编号。</p>
+
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr><th>表面</th><th>写法</th><th>语义</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Tile 标题栏</td><td><code>⌘1</code> … <code>⌘9</code></td><td>序号 / 快捷键</td></tr>
+    <tr><td>Workspace 快捷键</td><td><code>⌘⇧0</code> … <code>⌘⇧9</code></td><td>序号 / 快捷键</td></tr>
+    <tr><td>注意力药丸</td><td><code>2 waiting</code></td><td>带单位的数量</td></tr>
+    <tr><td>画布 chrome</td><td><code>1 tile</code> / <code>4 tiles</code></td><td>带单位的数量</td></tr>
+    <tr><td>VoiceOver（Hub）</td><td><code>Auth timeout, 4 tiles, 1 waiting</code></td><td>已经正确</td></tr>
+    <tr><td>Hub 圆心（现行）</td><td><code>4</code>，headline 13pt semibold</td><td>数量，但长得像序号</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Mosaic 自己已经有一条规则：<strong>光数字是序号，数字加单位才是数量。</strong> Hub 是唯一把光数字放进身份位的地方。视觉收敛把“图标 + 计数”做成居中身份组，等于让个数参与命名。</p>
+
+<h2>数量什么时候真正有用</h2>
+<p>展开、线可见时，星座本身就是个数。数字在这时候是重复信息，还抢身份。真正需要个数的是成员看不见的时候。</p>
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr><th>状态</th><th>个数是否必要</th><th>原因</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>展开，线可见</td><td>低</td><td>tile 和线已经在数</td></tr>
+    <tr><td>折叠</td><td>高</td><td>成员离开画面</td></tr>
+    <tr><td>远景聚合（约 56pt）</td><td>高</td><td>成员被临时收起</td></tr>
+    <tr><td>空 Workspace</td><td>不要写 0</td><td><code>0</code> 是最像编号的数字</td></tr>
+    <tr><td>Hover / Inspector</td><td>已有</td><td>hover 摘要、Members (N)</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>四种画法</h2>
+<p>80 逻辑点的圆不放大。不新开 palette，不回到 10pt，不把身份色涂在数字上。</p>
+
+<div class="grid-4">
+  <article class="card">
+    <div class="tag">A · 现行</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="num">4</span>
+        </div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">图标和数字并列当身份。圆 = 号码牌。远景藏图标、留数字，序号感更强。</p>
+  </article>
+  <article class="card pick">
+    <div class="tag rec">B · 建议</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles</div>
+      </div>
+    </div>
+    <p class="note">圆只放图标。名称下用 chrome 同一句 <code>N tiles</code>。数字不再占身份槽，个数仍然一眼能看。</p>
+  </article>
+  <article class="card">
+    <div class="tag">C · 圆内 ×N</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="times">×4</span>
+        </div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">乘法号标明这是数量。紧凑，适合坚持把个数留在圆里。但 <code>×N</code> 是新方言，chrome 并不这么写。</p>
+  </article>
+  <article class="card">
+    <div class="tag">D · 展开时不写</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">展开靠线表达个数；折叠 / 远景 / hover 再写出数量。最干净，但个数不再常驻。</p>
+  </article>
+</div>
+
+<div class="scene">
+  <div class="scene-label">B 放进同一房间 · 序号冲突消失</div>
+  <div class="canvas" aria-label="Proposed labeled counts beside shortcut badges">
+    <svg class="wire" viewBox="0 0 980 280" width="100%" height="280" preserveAspectRatio="none">
+      <path d="M210 92 C 300 92, 360 70, 430 118" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M530 92 C 620 92, 680 70, 750 118" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+      <path d="M210 168 C 280 210, 330 210, 430 168" fill="none" stroke="#4A5361" stroke-width="1.5"/>
+    </svg>
+    <div class="hub-wrap" style="left:130px;top:40px">
+      <div class="hub">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="name">Client portal</div>
+      <div class="cap">1 tile</div>
+    </div>
+    <div class="hub-wrap" style="left:410px;top:40px">
+      <div class="hub b">
+        <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="name">Auth timeout</div>
+      <div class="cap">4 tiles · <span class="wait">1 waiting</span></div>
+    </div>
+    <div class="tile" style="left:24px;top:176px;width:200px">
+      <div class="bar">Web Preview <span class="cmd">⌘1</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:390px;top:176px;width:200px">
+      <div class="bar">Fix timeout <span class="cmd">⌘2</span></div>
+      <div class="body"></div>
+    </div>
+    <div class="tile" style="left:720px;top:88px;width:200px">
+      <div class="bar">Regression <span class="cmd">⌘3</span></div>
+      <div class="body"></div>
+    </div>
+  </div>
+</div>
+
+<h2>若采用 B，各状态怎么画</h2>
+<div class="grid-3">
+  <article class="card">
+    <div class="tag">展开 · ≥56pt</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles</div>
+      </div>
+    </div>
+    <p class="note">圆内图标略居中（数字让出空间）。名称 headline，数量 caption。</p>
+  </article>
+  <article class="card">
+    <div class="tag">有 waiting</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub" style="box-shadow: 10px -18px 0 -17px var(--waiting);">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles · <span class="wait">1 waiting</span></div>
+      </div>
+    </div>
+    <p class="note">个数和 waiting 共用一行 caption，避免名称下再堆两行。琥珀只涂 waiting 片段。</p>
+  </article>
+  <article class="card">
+    <div class="tag">空</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub c">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Scratch</div>
+      </div>
+    </div>
+    <p class="note">不写 <code>0</code>，不写 <code>0 tiles</code>。空圆 + 名称足够。Inspector 仍可显示 Members (0)。</p>
+  </article>
+  <article class="card">
+    <div class="tag">折叠</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub" style="box-shadow: 0 6px 0 -1px #1E242B, 0 6px 0 0 #818B99, 0 11px 0 -1px #1E242B, 0 11px 0 0 #818B99;">
+          <span class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <div class="name">Auth timeout</div>
+        <div class="cap">4 tiles</div>
+      </div>
+    </div>
+    <p class="note">成员不在了，这句 caption 才真正值钱。Hover 继续用现成 <code>Folded · n shown · n hidden</code>。</p>
+  </article>
+  <article class="card">
+    <div class="tag">远景 · ~56pt</div>
+    <div class="stage">
+      <div class="hub-wrap" style="position:relative;width:auto">
+        <div class="hub" style="width:56px;height:56px">
+          <span class="times">×4</span>
+        </div>
+        <div class="name">Auth timeout</div>
+      </div>
+    </div>
+    <p class="note">现行是藏图标、留光数字——序号感最强的一档。改为 compact <code>×4</code>，或保留名称下的 <code>4 tiles</code>。</p>
+  </article>
+  <article class="card">
+    <div class="tag">极远 · &lt;36pt</div>
+    <div class="stage" style="align-items:center">
+      <div class="hub" style="width:28px;height:28px"></div>
+    </div>
+    <p class="note">沿用现在的圆点降级。身份靠颜色和位置，不再塞字。</p>
+  </article>
+</div>
+
+<div class="callout">
+  图标可以比现在略大（约 24pt）：数字让出圆心之后，身份更清楚。不放大 80pt 外框，不改命中、Fit、路由。
+</div>
+
+<h2>不做什么</h2>
+<ul class="plain">
+  <li><span class="dont">不</span> 把数字涂成 Workspace 身份色——那是更明显的球衣。</li>
+  <li><span class="dont">不</span> 在圆里写 13pt 的 <code>4 tiles</code>——80pt 圆装不下，还会撑破居中组。</li>
+  <li><span class="dont">不</span> 用圆周刻度 / 小点代替数字。waiting 弧和关系线已经占用圆环。</li>
+  <li><span class="dont">不</span> 用通知角标挂在图标上。waiting 已经是“需要你看一眼”的标记。</li>
+  <li><span class="dont">不</span> 本轮改 sidebar 行尾的 <code>2</code>。列表尾部数字是成熟的数量位置，和圆心号码不是同一个问题。</li>
+  <li><span class="dont">不</span> 改 VoiceOver：它已经在说 <code>N tiles</code>。</li>
+  <li><span class="do">要</span> 让 Inspector 里那颗示意圆跟画布同一套语法，避免一边是 <code>4 tiles</code>、一边还是光数字 <code>2</code>。</li>
+</ul>
+
+<h2>和既有契约的关系</h2>
+<ul class="plain">
+  <li>渐进披露的“常驻成员总数”仍然成立，只是从圆心身份改成 caption。</li>
+  <li>个数继续包含隐藏成员；caption 说的是成员总数，不是可见张数。折叠细节留在 hover。</li>
+  <li>名称仍在圆外；长名称继续截断，不撑圆。</li>
+  <li>56pt / 36pt 几何门限不动。变的是 56pt 那一档不再把光数字当唯一内容。</li>
+</ul>
+
+<div class="verdict">
+  <b>待你拍板。</b> 推荐 <strong>B</strong>：圆 = 图标；名称下 <code>N tiles</code>；空不写 0；远景用 <code>×4</code> 或同一句 caption。若希望圆里始终有个数，用 <strong>C</strong>（<code>×N</code>，caption，不是 headline）。若希望展开时更干净，用 <strong>D</strong>，折叠和远景再写出数量。确定后再改 <code>WorkspaceCirclePreviewView</code> 的 layout / draw，以及 Inspector 那颗示意圆。
+</div>
+</div>
+</body>
+</html>

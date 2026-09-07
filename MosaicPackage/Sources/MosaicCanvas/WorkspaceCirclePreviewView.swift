@@ -79,18 +79,53 @@ final class WorkspaceCirclePreviewView: NSView {
     return CGRect(x: item.circle.maxX - 14, y: item.circle.midY - 8, width: 16, height: 16)
   }
 
+  enum HoverAction: Equatable, CaseIterable {
+    case fit, fold, edit, arrange
+  }
+
+  static func hoverActions(for item: Item) -> [(action: HoverAction, frame: CGRect)] {
+    guard item.circle.width >= 56 else { return [] }
+    let circle = item.circle
+    var result: [(action: HoverAction, frame: CGRect)] = [
+      (.fit, CGRect(x: circle.midX - 8, y: circle.minY - 2, width: 16, height: 16)),
+      (.edit, CGRect(x: circle.midX - 28, y: circle.minY - 2, width: 16, height: 16)),
+    ]
+    if item.count > 0 {
+      result.append((.fold, CGRect(x: circle.midX - 8, y: circle.maxY - 14, width: 16, height: 16)))
+      result.append((.arrange, CGRect(x: circle.minX - 2, y: circle.midY - 8, width: 16, height: 16)))
+    }
+    return result
+  }
+
   static func radialButton(for item: Item) -> CGRect? {
-    guard item.count > 0, item.circle.width >= 56 else { return nil }
-    return CGRect(x: item.circle.minX - 2, y: item.circle.midY - 8, width: 16, height: 16)
+    hoverActions(for: item).first { $0.action == .arrange }?.frame
+  }
+
+  static func hoverActionTooltip(for action: HoverAction, item: Item) -> String {
+    switch action {
+    case .fit: "Fit Workspace"
+    case .fold: item.isFolded ? "Unfold Workspace" : "Fold Workspace"
+    case .edit: "Edit Name and Summary"
+    case .arrange: "Arrange Workspace"
+    }
+  }
+
+  func hoverActionHit(at point: CGPoint) -> (UUID, HoverAction)? {
+    guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, connectionPreview == nil else { return nil }
+    for item in items.reversed() {
+      guard item.workspaceID == hoveredWorkspaceID else { continue }
+      if let action = Self.hoverActions(for: item).last(where: {
+        hypot(point.x - $0.frame.midX, point.y - $0.frame.midY) <= $0.frame.width / 2
+      }) {
+        return (item.workspaceID, action.action)
+      }
+    }
+    return nil
   }
 
   func radialButtonHit(at point: CGPoint) -> UUID? {
-    guard accessibilityAvailable, !isHiddenOrHasHiddenAncestor, connectionPreview == nil else { return nil }
-    return items.last { item in
-      guard item.workspaceID == hoveredWorkspaceID,
-        let button = Self.radialButton(for: item) else { return false }
-      return hypot(point.x - button.midX, point.y - button.midY) <= button.width / 2
-    }?.workspaceID
+    guard let hit = hoverActionHit(at: point), hit.1 == .arrange else { return nil }
+    return hit.0
   }
 
   func connectionHandleHit(at point: CGPoint) -> UUID? {
@@ -122,7 +157,8 @@ final class WorkspaceCirclePreviewView: NSView {
   }
 
   private func canShowContext(for item: Item) -> Bool {
-    accessibilityAvailable && item.circle.width >= 56 && !item.detailText.isEmpty
+    accessibilityAvailable && item.circle.width >= 56
+      && !Self.hoverSummary(for: item, theme: theme).isEmpty
       && Self.contextFrame(for: item, theme: theme, within: bounds) != nil
   }
 
@@ -175,16 +211,21 @@ final class WorkspaceCirclePreviewView: NSView {
         $0.circle.width >= 56
           && (hypot(point.x - $0.circle.midX, point.y - $0.circle.midY) <= $0.circle.width / 2
             || ($0.workspaceID == hoveredWorkspaceID && (Self.connectionHandle(for: $0)?.contains(point) == true
-              || Self.radialButton(for: $0)?.contains(point) == true)))
+              || Self.hoverActions(for: $0).contains { $0.frame.contains(point) })))
       }?.workspaceID
     }
-    toolTip = point.flatMap { radialButtonHit(at: $0) != nil ? "Arrange Workspace" : nil }
-    guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
     let previous = hoveredWorkspaceID
-    hoveredWorkspaceID = id
-    revealedContextWorkspaceID = nil
-    needsDisplay = true
-    if previous != id { onHoverChanged?(id) }
+    if hoveredWorkspaceID != id || revealedContextWorkspaceID != nil {
+      hoveredWorkspaceID = id
+      revealedContextWorkspaceID = nil
+      needsDisplay = true
+      if previous != id { onHoverChanged?(id) }
+    }
+    toolTip = point.flatMap { point in
+      guard let hit = hoverActionHit(at: point),
+        let item = items.first(where: { $0.workspaceID == hit.0 }) else { return nil }
+      return Self.hoverActionTooltip(for: hit.1, item: item)
+    }
   }
 
   override init(frame frameRect: NSRect) {
@@ -296,9 +337,12 @@ final class WorkspaceCirclePreviewView: NSView {
     override func accessibilityHelp() -> String? {
       guard Thread.isMainThread else { return nil }
       return MainActor.assumeIsolated { [context] in
-        guard let item = context.item else { return nil }
-        return [item.detailText, "Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection."]
-          .filter { !$0.isEmpty }.joined(separator: ". ")
+        guard let item = context.item, let owner = context.owner else { return nil }
+        return [
+          WorkspaceCirclePreviewView.hoverSummary(for: item, theme: owner.theme),
+          "Select workspace. Use Fit Workspace to navigate; Tab and Shift-Tab browse members after selection.",
+        ]
+        .filter { !$0.isEmpty }.joined(separator: ". ")
       }
     }
 
@@ -312,33 +356,186 @@ final class WorkspaceCirclePreviewView: NSView {
       return MainActor.assumeIsolated { [context] in context.activate(navigate: false) }
     }
   }
-  private let symbol = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)?
-    .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
-  private var symbolInk: NSColor?
-  private var coloredSymbol: NSImage?
   private var surfaceColors: [NSColor] = []
   private var surfaceGradients: [WorkspaceAccent: NSGradient] = [:]
+  private var hoverSymbolInk: NSColor?
+  private var hoverSymbols: [String: NSImage] = [:]
+
+  enum NameTier: Equatable, Sendable {
+    case headline
+    case compact
+    case none
+  }
+
+  struct NameLines: Equatable {
+    var lines: [String]
+    var isTruncated: Bool
+  }
+
+  struct CaptionText: Equatable {
+    var tiles: String?
+    var waiting: String?
+  }
 
   struct ContentLayout: Equatable {
-    var symbol: CGRect?
-    var count: CGRect
+    var tier: NameTier
     var name: CGRect
+    var caption: CGRect
+  }
+
+  static func nameTier(for circle: CGRect) -> NameTier {
+    switch circle.width {
+    case 64...: .headline
+    case 36..<64: .compact
+    default: .none
+    }
+  }
+
+  static func nameFont(for tier: NameTier, theme: MosaicTheme) -> NSFont? {
+    switch tier {
+    case .headline: theme.fontHeadline
+    case .compact: theme.fontCaptionSemibold
+    case .none: nil
+    }
+  }
+
+  static func lineHeight(for font: NSFont) -> CGFloat {
+    ceil(font.ascender - font.descender + font.leading)
+  }
+
+  static func nameFrame(in circle: CGRect, lineHeight: CGFloat) -> CGRect {
+    let radius = Double(circle.width / 2)
+    let usable = max(0, radius * radius - Double(lineHeight * lineHeight))
+    let width = 2 * floor(sqrt(usable))
+    guard width > 0, lineHeight > 0 else { return .zero }
+    let height = 2 * lineHeight
+    return CGRect(
+      x: circle.midX - width / 2, y: circle.midY - height / 2,
+      width: width, height: height)
+  }
+
+  static func displayName(_ name: String) -> String {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? "Untitled Workspace" : trimmed
+  }
+
+  static func measure(_ string: String, font: NSFont) -> CGFloat {
+    (string as NSString).size(withAttributes: [.font: font]).width
+  }
+
+  static func nameLines(_ text: String, width: CGFloat, font: NSFont) -> NameLines {
+    nameLines(text, width: width, measure: { measure($0, font: font) })
+  }
+
+  static func nameLines(_ text: String, width: CGFloat, measure: (String) -> CGFloat) -> NameLines {
+    let pieces = namePieces(text)
+    guard !pieces.isEmpty else { return NameLines(lines: [], isTruncated: false) }
+    var remaining = pieces[...]
+    var lines: [String] = []
+    var truncated = false
+    for lineNumber in 0..<2 {
+      let last = lineNumber == 1
+      var line = ""
+      if last {
+        line = joined(remaining)
+        truncated = truncated || measure(line) > width
+        remaining = []
+      } else {
+        while let piece = remaining.first {
+          let candidate = joined(line, piece)
+          if measure(candidate) <= width {
+            line = candidate
+            remaining = remaining.dropFirst()
+            continue
+          }
+          if line.isEmpty {
+            line = piece.text
+            remaining = remaining.dropFirst()
+            truncated = measure(line) > width
+          }
+          break
+        }
+      }
+      if !line.isEmpty { lines.append(line) }
+      if remaining.isEmpty { break }
+    }
+    if !remaining.isEmpty { truncated = true }
+    return NameLines(lines: lines, isTruncated: truncated)
+  }
+
+  static func captionText(for item: Item) -> CaptionText {
+    guard nameTier(for: item.circle) != .none else { return CaptionText(tiles: nil, waiting: nil) }
+    let tiles = item.isFolded && item.count > 0
+      ? (item.count == 1 ? "1 tile" : "\(item.count) tiles")
+      : nil
+    let waiting = item.waitingCount > 0 ? "\(item.waitingCount) waiting" : nil
+    return CaptionText(tiles: tiles, waiting: waiting)
+  }
+
+  static func hoverSummary(for item: Item, theme: MosaicTheme) -> String {
+    var parts: [String] = []
+    let name = displayName(item.name)
+    if let font = nameFont(for: nameTier(for: item.circle), theme: theme) {
+      let frame = nameFrame(in: item.circle, lineHeight: lineHeight(for: font))
+      if nameLines(name, width: frame.width, font: font).isTruncated {
+        parts.append(name)
+      }
+    }
+    if !item.detailText.isEmpty { parts.append(item.detailText) }
+    return parts.joined(separator: " · ")
   }
 
   static func contentLayout(in circle: CGRect, theme: MosaicTheme) -> ContentLayout {
-    let countHeight = theme.fontSizeHeadline + theme.spacingXS
-    let showsSymbol = circle.width >= 56
-    let symbolSize: CGFloat = 20
-    let groupHeight = countHeight + (showsSymbol ? symbolSize + theme.spacingXS : 0)
-    let top = circle.midY - groupHeight / 2
+    let tier = nameTier(for: circle)
+    guard let font = nameFont(for: tier, theme: theme) else {
+      return ContentLayout(tier: .none, name: .zero, caption: .zero)
+    }
     return ContentLayout(
-      symbol: showsSymbol ? CGRect(x: circle.midX - symbolSize / 2, y: top,
-        width: symbolSize, height: symbolSize) : nil,
-      count: CGRect(x: circle.minX, y: top + groupHeight - countHeight,
-        width: circle.width, height: countHeight),
-      name: CGRect(x: circle.midX - 100, y: circle.maxY + theme.spacingS,
-        width: 200, height: theme.fontSizeHeadline + theme.spacingXS)
-    )
+      tier: tier,
+      name: nameFrame(in: circle, lineHeight: lineHeight(for: font)),
+      caption: CGRect(
+        x: circle.midX - 100, y: circle.maxY + theme.spacingS,
+        width: 200, height: lineHeight(for: theme.fontCaption)))
+  }
+
+  private enum NamePiece {
+    case word(String)
+    case glyph(String)
+    var text: String {
+      switch self {
+      case .word(let text), .glyph(let text): text
+      }
+    }
+    var isWord: Bool {
+      if case .word = self { true } else { false }
+    }
+  }
+
+  private static func isCJK(_ character: Character) -> Bool {
+    character.unicodeScalars.contains { scalar in
+      switch scalar.value {
+      case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF,
+        0x3040...0x30FF, 0xAC00...0xD7AF: true
+      default: false
+      }
+    }
+  }
+
+  private static func namePieces(_ text: String) -> [NamePiece] {
+    text.split(whereSeparator: \.isWhitespace).flatMap { token -> [NamePiece] in
+      let token = String(token)
+      if token.contains(where: isCJK) { return token.map { .glyph(String($0)) } }
+      return [.word(token)]
+    }
+  }
+
+  private static func joined(_ line: String, _ piece: NamePiece) -> String {
+    if line.isEmpty { return piece.text }
+    return piece.isWord ? line + " " + piece.text : line + piece.text
+  }
+
+  private static func joined(_ pieces: ArraySlice<NamePiece>) -> String {
+    pieces.reduce(into: "") { $0 = joined($0, $1) }
   }
 
   static func drawingBounds(for item: Item, theme: MosaicTheme, viewport: CGRect? = nil) -> CGRect {
@@ -351,17 +548,19 @@ final class WorkspaceCirclePreviewView: NSView {
     if let backplate = foldedBackplate(for: item, theme: theme) {
       result = result.union(backplate.insetBy(dx: -1, dy: -1))
     }
-    let name = contentLayout(in: item.circle, theme: theme).name
-    result = result.union(name)
-    if item.waitingCount > 0 {
-      result = result.union(CGRect(x: name.minX, y: name.maxY + theme.spacingXS,
-        width: name.width, height: 20))
+    let layout = contentLayout(in: item.circle, theme: theme)
+    let caption = captionText(for: item)
+    if caption.tiles != nil || caption.waiting != nil {
+      result = result.union(layout.caption)
     }
-    if !item.detailText.isEmpty {
+    if !hoverSummary(for: item, theme: theme).isEmpty {
       let context: CGRect?
       if let viewport { context = contextFrame(for: item, theme: theme, within: viewport) }
       else { context = contextFrame(for: item, theme: theme) }
       if let context { result = result.union(context) }
+    }
+    for action in hoverActions(for: item) {
+      result = result.union(action.frame.insetBy(dx: -1, dy: -1))
     }
     return result
   }
@@ -397,9 +596,17 @@ final class WorkspaceCirclePreviewView: NSView {
   }
 
   static func contextFrame(for item: Item, theme: MosaicTheme) -> CGRect {
-    let name = contentLayout(in: item.circle, theme: theme).name
-    return CGRect(x: item.circle.midX - 120,
-      y: name.maxY + theme.spacingXS + (item.waitingCount > 0 ? 20 + theme.spacingXS : 0),
+    let layout = contentLayout(in: item.circle, theme: theme)
+    let caption = captionText(for: item)
+    let y: CGFloat
+    if caption.tiles != nil || caption.waiting != nil {
+      y = layout.caption.maxY + theme.spacingXS
+    } else if layout.caption != .zero {
+      y = layout.caption.minY
+    } else {
+      y = item.circle.maxY + theme.spacingS
+    }
+    return CGRect(x: item.circle.midX - 120, y: y,
       width: 240, height: theme.fontSizeBody + theme.spacingXS)
   }
 
@@ -417,24 +624,17 @@ final class WorkspaceCirclePreviewView: NSView {
     if let waiting = waitingArcFrame(for: item, theme: theme) {
       top = min(top, waiting.minY - 2)
     }
+    for action in hoverActions(for: item) {
+      top = min(top, action.frame.minY)
+    }
     let above = CGRect(x: x, y: top - margin - preferred.height, width: width, height: preferred.height)
     return available.contains(above) ? above : nil
   }
 
-  // NSImage.draw does not inherit the text foreground like an NSImageView does.
-  // Resolve the dynamic ink per appearance, but reuse the symbol across camera ticks.
-  func identitySymbol() -> NSImage? {
-    let ink = MosaicPalette.resolved(theme.colors.text)
-    if symbolInk != ink || coloredSymbol == nil {
-      symbolInk = ink
-      coloredSymbol = symbol?.withSymbolConfiguration(.init(paletteColors: [ink]))
-    }
-    return coloredSymbol
-  }
-
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    symbolInk = nil
+    hoverSymbolInk = nil
+    hoverSymbols.removeAll(keepingCapacity: true)
     needsDisplay = true
   }
   private let centered: NSMutableParagraphStyle = {
@@ -510,7 +710,6 @@ final class WorkspaceCirclePreviewView: NSView {
       surfaceColors = colors
       surfaceGradients.removeAll(keepingCapacity: true)
     }
-    let identity = identitySymbol()
     for item in items where Self.drawingBounds(for: item, theme: theme, viewport: bounds).intersects(dirtyRect) {
       let path = NSBezierPath(ovalIn: item.circle)
       for rect in Self.foldedBackplates(for: item, theme: theme) {
@@ -538,23 +737,10 @@ final class WorkspaceCirclePreviewView: NSView {
       MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
-      if hoveredWorkspaceID == item.workspaceID, connectionPreview == nil,
-        let button = Self.radialButton(for: item) {
-        let outline = NSBezierPath(ovalIn: button)
-        theme.colors.background.setFill()
-        outline.fill()
-        MosaicPalette.color(item.accent.rgba).setStroke()
-        outline.lineWidth = 2
-        outline.stroke()
-        let spokes = NSBezierPath()
-        for offset in [CGPoint(x: -4, y: 0), CGPoint(x: 4, y: 0), CGPoint(x: 0, y: -4), CGPoint(x: 0, y: 4)] {
-          spokes.move(to: CGPoint(x: button.midX, y: button.midY))
-          spokes.line(to: CGPoint(x: button.midX + offset.x, y: button.midY + offset.y))
-          spokes.appendOval(in: CGRect(x: button.midX + offset.x - 1, y: button.midY + offset.y - 1, width: 2, height: 2))
+      if hoveredWorkspaceID == item.workspaceID, connectionPreview == nil {
+        for action in Self.hoverActions(for: item) {
+          drawHoverAction(action.action, in: action.frame, item: item)
         }
-        theme.colors.text.setStroke()
-        spokes.lineWidth = 1
-        spokes.stroke()
       }
       if (hoveredWorkspaceID == item.workspaceID || connectionPreview?.workspaceID == item.workspaceID),
         let handle = Self.connectionHandle(for: item) {
@@ -579,30 +765,102 @@ final class WorkspaceCirclePreviewView: NSView {
       }
       guard item.circle.width >= 36 else { continue }
       let layout = Self.contentLayout(in: item.circle, theme: theme)
-      if let rect = layout.symbol, let identity {
-        let scale = min(rect.width / identity.size.width, rect.height / identity.size.height)
-        let size = CGSize(width: identity.size.width * scale, height: identity.size.height * scale)
-        identity.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-          width: size.width, height: size.height), from: .zero, operation: .sourceOver,
-          fraction: 1, respectFlipped: true, hints: nil)
+      if let font = Self.nameFont(for: layout.tier, theme: theme) {
+        let name = Self.displayName(item.name)
+        let lines = Self.nameLines(name, width: layout.name.width, font: font)
+        let nameHeight = Self.lineHeight(for: font)
+        let used = CGFloat(lines.lines.count) * nameHeight
+        var y = layout.name.midY - used / 2
+        let attributes: [NSAttributedString.Key: Any] = [
+          .font: font, .foregroundColor: theme.colors.text, .paragraphStyle: centered,
+        ]
+        for line in lines.lines {
+          (line as NSString).draw(
+            in: CGRect(x: layout.name.minX, y: y, width: layout.name.width, height: nameHeight),
+            withAttributes: attributes)
+          y += nameHeight
+        }
       }
-      let attributes: [NSAttributedString.Key: Any] = [
-        .font: theme.fontHeadline,
-        .foregroundColor: theme.colors.text, .paragraphStyle: centered,
-      ]
-      ("\(item.count)" as NSString).draw(in: layout.count, withAttributes: attributes)
-      (item.name as NSString).draw(in: layout.name, withAttributes: attributes)
-      if item.waitingCount > 0 {
-        ("\(item.waitingCount) waiting" as NSString).draw(in: CGRect(x: item.circle.midX - 100,
-          y: layout.name.maxY + theme.spacingXS, width: 200, height: 20), withAttributes: [
-            .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: centered,
-          ])
+      if let caption = Self.captionAttributedString(for: item, theme: theme, paragraphStyle: centered) {
+        caption.draw(in: layout.caption)
       }
       if isContextVisible(for: item), let frame = Self.contextFrame(for: item, theme: theme, within: bounds) {
-        (item.detailText as NSString).draw(in: frame,
+        (Self.hoverSummary(for: item, theme: theme) as NSString).draw(in: frame,
           withAttributes: [.font: theme.fontRegular, .foregroundColor: theme.colors.grayText,
             .paragraphStyle: centered])
       }
     }
+  }
+
+  private func hoverSymbol(named name: String) -> NSImage? {
+    let ink = MosaicPalette.resolved(theme.colors.text)
+    if hoverSymbolInk != ink {
+      hoverSymbolInk = ink
+      hoverSymbols.removeAll(keepingCapacity: true)
+    }
+    if let cached = hoverSymbols[name] { return cached }
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+      .flatMap {
+        $0.withSymbolConfiguration(
+          NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
+            .applying(.init(paletteColors: [ink])))
+      }
+    hoverSymbols[name] = image
+    return image
+  }
+
+  private func drawHoverAction(_ action: HoverAction, in button: CGRect, item: Item) {
+    let outline = NSBezierPath(ovalIn: button)
+    theme.colors.background.setFill()
+    outline.fill()
+    MosaicPalette.color(item.accent.rgba).setStroke()
+    outline.lineWidth = 2
+    outline.stroke()
+    switch action {
+    case .arrange:
+      let spokes = NSBezierPath()
+      for offset in [CGPoint(x: -4, y: 0), CGPoint(x: 4, y: 0), CGPoint(x: 0, y: -4), CGPoint(x: 0, y: 4)] {
+        spokes.move(to: CGPoint(x: button.midX, y: button.midY))
+        spokes.line(to: CGPoint(x: button.midX + offset.x, y: button.midY + offset.y))
+        spokes.appendOval(in: CGRect(x: button.midX + offset.x - 1, y: button.midY + offset.y - 1, width: 2, height: 2))
+      }
+      theme.colors.text.setStroke()
+      spokes.lineWidth = 1
+      spokes.stroke()
+    case .fit, .fold, .edit:
+      let name: String
+      switch action {
+      case .fit: name = "rectangle.center.inset.filled"
+      case .fold: name = item.isFolded ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
+      default: name = "pencil"
+      }
+      hoverSymbol(named: name)?.draw(
+        in: button.insetBy(dx: 3, dy: 3), from: .zero, operation: .sourceOver,
+        fraction: 1, respectFlipped: true, hints: nil)
+    }
+  }
+
+  static func captionAttributedString(
+    for item: Item, theme: MosaicTheme, paragraphStyle: NSParagraphStyle
+  ) -> NSAttributedString? {
+    let caption = captionText(for: item)
+    guard caption.tiles != nil || caption.waiting != nil else { return nil }
+    let result = NSMutableAttributedString()
+    if let tiles = caption.tiles {
+      result.append(NSAttributedString(string: tiles, attributes: [
+        .font: theme.fontCaption, .foregroundColor: theme.colors.grayText, .paragraphStyle: paragraphStyle,
+      ]))
+    }
+    if let waiting = caption.waiting {
+      if result.length > 0 {
+        result.append(NSAttributedString(string: " · ", attributes: [
+          .font: theme.fontCaption, .foregroundColor: theme.colors.grayText, .paragraphStyle: paragraphStyle,
+        ]))
+      }
+      result.append(NSAttributedString(string: waiting, attributes: [
+        .font: theme.fontCaption, .foregroundColor: theme.colors.waiting, .paragraphStyle: paragraphStyle,
+      ]))
+    }
+    return result
   }
 }

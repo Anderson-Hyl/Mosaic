@@ -24,6 +24,7 @@ struct MosaicThemeScaleTests {
     #expect(theme.fontSizeDisplay == 22)
     #expect(theme.fontSizeLock == 28)
     #expect(theme.fontCaption.pointSize == 11)
+    #expect(theme.fontCaptionSemibold.pointSize == 11)
     #expect(theme.fontTitle.pointSize == 16)
     #expect(theme.fontMonoCaption.pointSize == 11)
   }

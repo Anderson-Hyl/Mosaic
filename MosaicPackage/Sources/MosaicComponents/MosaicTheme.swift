@@ -392,6 +392,10 @@ public extension MosaicTheme {
     .systemFont(ofSize: fontSizeCaption, weight: .regular)
   }
 
+  var fontCaptionSemibold: NSFont {
+    .systemFont(ofSize: fontSizeCaption, weight: .semibold)
+  }
+
   var fontHeadline: NSFont {
     .systemFont(ofSize: fontSizeHeadline, weight: .semibold)
   }
