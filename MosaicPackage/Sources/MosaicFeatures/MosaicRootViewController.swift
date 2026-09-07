@@ -2817,9 +2817,11 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func refreshSoundtrackPopover() {
+    let theme = MosaicTheme(tint: store.tint)
     let transport = soundtrackPopover.transport
+    soundtrackPopover.apply(theme: theme)
     transport.apply(soundtrack: musicSession.soundtrack, artwork: transportArtwork,
-      phase: musicSession.phase, theme: MosaicTheme(tint: store.tint), progress: musicSession.progress)
+      phase: musicSession.phase, theme: theme, progress: musicSession.progress)
     if let item = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack }) {
       let phase = musicSession.phase
       let hasSoundtrack = musicSession.soundtrack != nil
