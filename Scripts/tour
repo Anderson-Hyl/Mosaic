@@ -224,10 +224,6 @@ HUB_CAPTIONS = {
     "back": "One key, and it's back where it was.",
 }
 
-# The circle Hub is the Debug circle-preview renderer; the take launches the
-# app with it on. `open --args` only reaches a fresh launch, so a running copy
-# without these flags has to quit first (the stale-surface check says so).
-HUB_LAUNCH_ARGS = ["-MosaicDebugCirclePreview"]
 LAUNCH_EXTRA_ARGS: list[str] = []
 
 
@@ -5074,7 +5070,6 @@ def main() -> int:
             verify_three_strands_composition(args.width, args.height)
     if args.story == "hub" and not args.bench:
         args.no_music = True
-        LAUNCH_EXTRA_ARGS[:] = HUB_LAUNCH_ARGS
     if args.bench:
         args.no_music = True
 
@@ -5150,7 +5145,6 @@ def main() -> int:
                 pair_a, pair_b = choose_two_agents(args.agent)
                 print(f"  agent A      {pair_a[0] or 'terminal fallback'}")
                 print(f"  agent B      {pair_b[0] or 'terminal fallback'}")
-                print(f"  launch args  {' '.join(HUB_LAUNCH_ARGS)}")
             return 0
 
         window_width, window_height = size_drive_window(control, args, director)

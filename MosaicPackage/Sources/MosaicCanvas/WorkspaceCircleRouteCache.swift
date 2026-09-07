@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import MosaicCore
 
@@ -39,4 +38,3 @@ struct WorkspaceCircleRouteCache {
     entries = entries.filter { retained.contains($0.key) }
   }
 }
-#endif

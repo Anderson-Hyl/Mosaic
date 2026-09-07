@@ -1789,14 +1789,9 @@ public final class WorkspaceHarnessController {
   public let footprintLayer = WorkspaceFootprintLayer()
   public let hubOverlay = WorkspaceHubOverlayView(frame: .zero)
   public var isCirclePreview: Bool {
-#if DEBUG
     circlePreviewEnabled
-#else
-    false
-#endif
   }
-#if DEBUG
-  var circlePreviewEnabled = ProcessInfo.processInfo.arguments.contains("-MosaicDebugCirclePreview")
+  public var circlePreviewEnabled = true
   let circlePreview = WorkspaceCirclePreviewView(frame: .zero)
   var circleAggregatedWorkspaceIDs: Set<UUID> = []
   private(set) var circleRouteCache = WorkspaceCircleRouteCache()
@@ -1804,7 +1799,6 @@ public final class WorkspaceHarnessController {
   private var circleCommands: [WorkspaceHarnessWireCommand] = []
   private var circleCommandScale: CGFloat = 0
   private(set) var circleProjectionMilliseconds: [Double] = []
-#endif
   public var wireLayer: WorkspaceHarnessLayer { harnessLayer }
 
   public var isEnabled = true {
@@ -1989,7 +1983,6 @@ public final class WorkspaceHarnessController {
     previewView.isHidden = true
     hubOverlay.isHidden = true
     wireChrome.install(in: view)
-#if DEBUG
     if circlePreview.superview !== view { view.addSubview(circlePreview) }
     circlePreview.frame = view.bounds
     circlePreview.autoresizingMask = [.width, .height]
@@ -2000,16 +1993,13 @@ public final class WorkspaceHarnessController {
       _ = self?.claimNavigationFocus()
     }
     circlePreview.isHidden = true
-#endif
   }
 
   public func uninstall() {
-#if DEBUG
     circlePreview.removeFromSuperview()
     circleRouteCache = WorkspaceCircleRouteCache()
     circleRoutesDirty = true
     circleProjectionMilliseconds = []
-#endif
     hubOverlay.removeFromSuperview()
     harnessLayer.removeFromSuperlayer()
     footprintLayer.removeFromSuperlayer()
@@ -2067,9 +2057,7 @@ public final class WorkspaceHarnessController {
     // force a world-path walk.
     _ = diff
     let shouldResolve = forceGeometry || geometryFingerprint != fingerprint
-#if DEBUG
     if shouldResolve { circleRoutesDirty = true }
-#endif
     self.workspaceValues = workspaces
     self.nodes = nodes
     guard isEnabled else {
@@ -2096,9 +2084,7 @@ public final class WorkspaceHarnessController {
   }
 
   private func resolveCurrentGeometry(fingerprint: GeometryFingerprint? = nil) {
-#if DEBUG
     circleRoutesDirty = true
-#endif
     let fingerprint = fingerprint ?? GeometryFingerprint(
       workspaces: workspaceValues,
       nodes: nodes
@@ -2192,12 +2178,10 @@ public final class WorkspaceHarnessController {
   /// hub. Thumbnail presentation deliberately cannot own traversal focus.
   @discardableResult
   public func claimNavigationFocus() -> Bool {
-#if DEBUG
     if isCirclePreview {
       guard circleNavigationAvailable, let host = installedIn, let window = host.window else { return false }
       return window.makeFirstResponder(host)
     }
-#endif
     guard let id = presentation.expandedWorkspaceID,
       let layout = worldScene.expandedLayouts[id],
       !WorkspaceHubProjection.isThumbnail(
@@ -2219,9 +2203,7 @@ public final class WorkspaceHarnessController {
   }
 
   private func projectCurrentFrame() {
-#if DEBUG
     if !circlePreviewEnabled { circlePreview.isHidden = true }
-#endif
     guard isEnabled, !currentViewSize.isEmpty else {
       clearProjectedPresentation()
       return
@@ -2231,12 +2213,10 @@ public final class WorkspaceHarnessController {
       clearProjectedPresentation()
       return
     }
-#if DEBUG
     if circlePreviewEnabled {
       projectCirclePreview()
       return
     }
-#endif
 
     let waiting = Set(attention?.allWaitingIDs() ?? [])
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
@@ -3152,12 +3132,10 @@ public final class WorkspaceHarnessController {
     dismissPreview()
     navigationCursor = nodeID
     onMemberNavigationRequested?(workspaceID, nodeID)
-#if DEBUG
     if isCirclePreview {
       _ = claimNavigationFocus()
       return
     }
-#endif
     if let view = hubViews[workspaceID], view.mode.isExpanded {
       _ = view.window?.makeFirstResponder(view)
     }
@@ -3177,15 +3155,11 @@ public final class WorkspaceHarnessController {
       let order = worldScene.expandedLayouts[workspaceID]?.memberIDs,
       !order.isEmpty
     else { return }
-#if DEBUG
     if isCirclePreview {
       guard circleNavigationAvailable else { return }
     } else {
       guard hubViews[workspaceID]?.mode.isExpanded == true else { return }
     }
-#else
-    guard hubViews[workspaceID]?.mode.isExpanded == true else { return }
-#endif
     let target: CanvasNodeID
     let seed = navigationCursor ?? currentFocusedNodeID
     if let seed, let index = order.firstIndex(of: seed) {
@@ -3906,11 +3880,9 @@ public final class WorkspaceHarnessController {
   }
 
   private func clearProjectedPresentation() {
-#if DEBUG
     circlePreview.isHidden = true
     circleCommands = []
     circleCommandScale = 0
-#endif
     visibility = Visibility()
     harnessLayer.isHidden = true
     footprintLayer.isHidden = true
@@ -3923,7 +3895,6 @@ public final class WorkspaceHarnessController {
     metrics.visiblePortCount = 0
   }
 
-#if DEBUG
   private var circleNavigationAvailable: Bool {
     guard isEnabled, isCirclePreview, !circlePreview.isHidden,
       !currentOverviewing, !currentPresenting,
@@ -4058,7 +4029,6 @@ public final class WorkspaceHarnessController {
     metrics.visibleHubCount = items.count
     metrics.visibleWireCount = commands.count
   }
-#endif
 
   private func restyleHubs() {
     guard !currentViewSize.isEmpty else { return }

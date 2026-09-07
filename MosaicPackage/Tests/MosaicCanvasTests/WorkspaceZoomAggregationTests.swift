@@ -11,7 +11,6 @@ struct WorkspaceZoomAggregationTests {
   func denseCameraPathRemovesHostsAtDistantZoom(count: Int) {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 800))
-    canvas.workspaceHarnessController.circlePreviewEnabled = true
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000953")!
     let workspace = CanvasWorkspace(id: id, name: "Dense", anchor: .zero)
     let nodes = (0..<count).map { index in
@@ -34,7 +33,6 @@ struct WorkspaceZoomAggregationTests {
   @Test func aggregationRestoresLayoutAndKeepsSessionAndSelection() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-    canvas.workspaceHarnessController.circlePreviewEnabled = true
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000951")!
     let workspace = CanvasWorkspace(id: id, name: "Aggregate", anchor: .zero)
     let member = CanvasNode(kind: .terminal, title: "Shell",

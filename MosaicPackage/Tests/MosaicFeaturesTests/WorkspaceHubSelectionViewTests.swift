@@ -36,6 +36,7 @@ struct WorkspaceHubSelectionViewTests {
       return view.subviews.lazy.compactMap { findCanvas(in: $0) }.first
     }
     let canvas = try #require(findCanvas(in: controller.view))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     canvas.apply(snapshot: store.sceneSnapshot, forceViewport: true)
     window.layoutIfNeeded()
     let hub = try #require(canvas.workspaceHarnessController.visibleHubViews.first)

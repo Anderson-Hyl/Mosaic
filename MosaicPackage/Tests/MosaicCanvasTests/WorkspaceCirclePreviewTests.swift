@@ -39,7 +39,6 @@ struct WorkspaceCirclePreviewTests {
   @Test(arguments: [false, true])
   func waitingUsesExplicitMembersAcrossFoldAndAggregationWithoutLegacyPulse(folded: Bool) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     host.wantsLayer = true
     controller.install(in: host)
@@ -87,7 +86,6 @@ struct WorkspaceCirclePreviewTests {
 
   @Test func foldedCountsUseExplicitMembershipAndRuntimeRevealWithoutRerouting() throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     defer { controller.uninstall() }
@@ -124,7 +122,6 @@ struct WorkspaceCirclePreviewTests {
   @Test(arguments: [12, 50, 1000])
   func cameraOnlyProjectionReusesWorldRoutes(count: Int) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
@@ -168,7 +165,6 @@ struct WorkspaceCirclePreviewTests {
   @Test(arguments: [0, 1, 2, 8, 16])
   func previewIsPassiveAndDoesNotChangeMembership(count: Int) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000901")!

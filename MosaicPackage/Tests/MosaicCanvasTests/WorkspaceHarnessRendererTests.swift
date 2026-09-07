@@ -58,6 +58,7 @@ struct WorkspaceHarnessRendererTests {
   @Test
   func foldingRemovesPreviouslyHittableWireWithoutChangingMembership() throws {
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     controller.install(in: host)
@@ -84,6 +85,7 @@ struct WorkspaceHarnessRendererTests {
   @Test
   func controllerCachesWorldGeometryAcrossProjectionOnlyChanges() {
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     controller.install(in: host)
@@ -111,6 +113,7 @@ struct WorkspaceHarnessRendererTests {
   func waitingProjectionRestylesWithoutChangingWorldGeometry() {
     let attention = TileAttentionStore()
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.attention = attention
     controller.apply(workspaces: [workspace()], nodes: [node()])
     controller.project(
@@ -130,6 +133,7 @@ struct WorkspaceHarnessRendererTests {
   func runningAloneDoesNotCreateWaitingStyleOrAggregate() {
     let attention = TileAttentionStore()
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.attention = attention
     controller.apply(workspaces: [workspace()], nodes: [node()])
     controller.project(
@@ -153,6 +157,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.attention = attention
     let member = node(kind: .terminal, title: "Agent", shortcutDigit: 2)
@@ -183,6 +188,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.attention = attention
     controller.apply(workspaces: [workspace()], nodes: [node()])
@@ -203,6 +209,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.attention = attention
     controller.apply(workspaces: [workspace()], nodes: [node(kind: .terminal)])
@@ -249,6 +256,7 @@ struct WorkspaceHarnessRendererTests {
     defer { window.orderOut(nil) }
 
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.attention = attention
     controller.apply(
@@ -279,6 +287,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     final class Counter: @unchecked Sendable {
       var value = 0
@@ -321,6 +330,7 @@ struct WorkspaceHarnessRendererTests {
   @Test
   func transientMemberFrameRefreshesWorldCurveBeforeStoreEcho() {
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.apply(workspaces: [workspace()], nodes: [node()])
     let before = controller.worldScene
     let initialMetrics = controller.metrics
@@ -356,6 +366,7 @@ struct WorkspaceHarnessRendererTests {
       workspaceID: orphanWorkspaceID
     )
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.apply(workspaces: [workspace()], nodes: [member, free, orphan])
     let initialCount = controller.metrics.worldRecomputeCount
 
@@ -488,6 +499,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     let secondID = CanvasNodeID(
       rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000218")!
@@ -519,6 +531,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.gitCaptionProvider = { _ in "main · 14" }
     let secondID = CanvasNodeID(
@@ -585,6 +598,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     let secondID = CanvasNodeID(
       rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000217")!
@@ -643,6 +657,7 @@ struct WorkspaceHarnessRendererTests {
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     host.wantsLayer = true
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     let ids = (0..<4).map { index in
       CanvasNodeID(
@@ -681,6 +696,7 @@ struct WorkspaceHarnessRendererTests {
   @Test
   func refreshGeometryCopiesShortcutAndSubtitleWithoutRecompute() {
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     var hubWorkspace = workspace(shortcut: 1)
     hubWorkspace.directoryPath = "/tmp/a"
     controller.apply(workspaces: [hubWorkspace], nodes: [node()])
@@ -701,6 +717,7 @@ struct WorkspaceHarnessRendererTests {
     #expect(attention.globalObserverCountForTesting == 0)
     do {
       let controller = WorkspaceHarnessController()
+      controller.circlePreviewEnabled = false
       controller.attention = attention
       #expect(attention.globalObserverCountForTesting == 1)
     }
@@ -718,6 +735,7 @@ struct WorkspaceHarnessRendererTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     canvas.sceneAnimationDuration = 0.22
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
@@ -777,6 +795,7 @@ struct WorkspaceHarnessRendererTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     canvas.contentFactory = factory
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)

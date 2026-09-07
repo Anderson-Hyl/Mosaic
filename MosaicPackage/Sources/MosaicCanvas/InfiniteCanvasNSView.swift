@@ -16,12 +16,12 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private let workspaceHarness = WorkspaceHarnessController()
-#if DEBUG
   private var zoomAggregation = WorkspaceZoomAggregation()
   private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
   private var pendingCircleClick: (id: UUID, point: CGPoint, cancelled: Bool, dragging: Bool)?
   private var circleConnectionDragActive = false
   private var pendingCircleRadialClick: (id: UUID, start: CGPoint, cancelled: Bool)?
+#if DEBUG
   private(set) var cameraUpdateMilliseconds: [Double] = []
 #endif
 
@@ -521,9 +521,7 @@ public final class InfiniteCanvasNSView: NSView {
 
   private func syncWorkspaceHarnessProjection() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
-#if DEBUG
     workspaceHarness.circleAggregatedWorkspaceIDs = zoomAggregatedWorkspaceIDs
-#endif
     // During a local drag the canvas snapshot owns the transient frame until
     // mouse-up persistence. Compare that source fingerprint before projecting
     // so a wire follows the tile without making camera work rebuild content.
@@ -731,7 +729,6 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
-#if DEBUG
   enum CircleWireDrop: Equatable {
     case blank(workspaceID: UUID, point: CanvasPoint)
     case tile(workspaceID: UUID, nodeID: CanvasNodeID)
@@ -761,13 +758,10 @@ public final class InfiniteCanvasNSView: NSView {
     guard hitTestNode(at: transform.worldPoint(for: point)) == nil else { return nil }
     return .blank(workspaceID: session.workspaceID, point: transform.worldPoint(for: point))
   }
-#endif
 
   private func refreshSuppressedWorkspaceMembers() {
-#if DEBUG
     let previouslyAggregatedIDs = zoomAggregatedWorkspaceIDs
     zoomAggregatedWorkspaceIDs = []
-#endif
     if snapshot.isOverviewing {
       let workspaceIDs = Set(snapshot.workspaces.map(\.id))
       suppressedNodeIDs = Set(snapshot.nodes.compactMap { node in
@@ -783,7 +777,6 @@ public final class InfiniteCanvasNSView: NSView {
       nodes: snapshot.nodes,
       revealedIDs: workspaceHubPresentation.revealedMemberIDs
     )
-#if DEBUG
     if workspaceHarness.isCirclePreview, maximizePresentation() == nil {
       zoomAggregation.update(zoom: transform.viewport.zoom)
       var protected = workspaceHubPresentation.revealedMemberIDs
@@ -797,7 +790,6 @@ public final class InfiniteCanvasNSView: NSView {
         node.workspaceID.map { zoomAggregatedWorkspaceIDs.contains($0) } == true ? node.id : nil
       })
     }
-#endif
   }
 
   /// Shared presentation gate used by host materialization and every node hit
@@ -909,11 +901,9 @@ public final class InfiniteCanvasNSView: NSView {
     workspaceHarness.harnessLayer.frame = bounds
     workspaceHarness.footprintLayer.frame = bounds
     workspaceHarness.hubOverlay.frame = bounds
-#if DEBUG
     // The circle layer draws unclipped, so a stale frame still looks right
     // while hover and handles silently stop past the install-time size.
     if workspaceHarness.circlePreview.frame != bounds { workspaceHarness.circlePreview.frame = bounds }
-#endif
     if reportedViewSize != transform.viewSize, !transform.viewSize.isEmpty {
       reportedViewSize = transform.viewSize
       callbacks.viewSizeChanged(transform.viewSize)
@@ -1337,13 +1327,11 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Input
 
   public override func mouseDown(with event: NSEvent) {
-#if DEBUG
     circleConnectionDragActive = false
     pendingCircleRadialClick = nil
     workspaceHarness.circlePreview.cancelConnectionPreview()
     if pendingCircleClick?.dragging == true { _ = workspaceHarness.cancelActiveHubDrag() }
     pendingCircleClick = nil
-#endif
     onCanvasFloorClick?()
     if event.modifierFlags.contains(.control) {
       // macOS convention: control-click is the context-menu gesture.
@@ -1439,7 +1427,6 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
-#if DEBUG
     if workspaceHarness.isCirclePreview,
       !snapshot.isOverviewing,
       event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
@@ -1458,7 +1445,6 @@ public final class InfiniteCanvasNSView: NSView {
       pendingCircleClick = (id, viewPoint, false, false)
       return
     }
-#endif
 
     if snapshot.focusedNodeID != nil {
       endEditing()
@@ -1473,11 +1459,9 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Workspace marquee (⌘-drag)
 
   private func isMarqueeFloor(at viewPoint: CGPoint, worldPoint: CanvasPoint) -> Bool {
-#if DEBUG
     if workspaceHarness.circleHubHit(at: viewPoint) != nil {
       return false
     }
-#endif
     guard hitTestNode(at: worldPoint) == nil,
       hitTestResizeHandle(at: worldPoint) == nil,
       hitTestWorkspaceTilePort(at: viewPoint) == nil,
@@ -1870,7 +1854,6 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func mouseDragged(with event: NSEvent) {
-#if DEBUG
     if let pending = pendingCircleRadialClick {
       let point = convert(event.locationInWindow, from: nil)
       if hypot(point.x - pending.start.x, point.y - pending.start.y) > dragActivationSlop {
@@ -1898,7 +1881,6 @@ public final class InfiniteCanvasNSView: NSView {
       }
       return
     }
-#endif
     let viewPoint = convert(event.locationInWindow, from: nil)
 
     if wireDragActive, workspaceHarness.isWiring {
@@ -2075,7 +2057,6 @@ public final class InfiniteCanvasNSView: NSView {
 
 
   public override func mouseUp(with event: NSEvent) {
-#if DEBUG
     if let pending = pendingCircleRadialClick {
       pendingCircleRadialClick = nil
       let point = convert(event.locationInWindow, from: nil)
@@ -2099,8 +2080,6 @@ public final class InfiniteCanvasNSView: NSView {
       }
       return
     }
-#endif
-#if DEBUG
     if let pending = pendingCircleClick {
       pendingCircleClick = nil
       let point = convert(event.locationInWindow, from: nil)
@@ -2121,7 +2100,6 @@ public final class InfiniteCanvasNSView: NSView {
       }
       return
     }
-#endif
     if wireDragActive {
       let viewPoint = convert(event.locationInWindow, from: nil)
       let moved: CGFloat
@@ -2335,7 +2313,6 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public override func keyDown(with event: NSEvent) {
-#if DEBUG
     if event.keyCode == 53, pendingCircleRadialClick != nil {
       pendingCircleRadialClick?.cancelled = true
       return
@@ -2364,7 +2341,6 @@ public final class InfiniteCanvasNSView: NSView {
       if !event.isARepeat { workspaceHarness.activateCircleHub(id, navigate: true) }
       return
     }
-#endif
     if event.keyCode == 49 {
       // Space-pan has nothing to pan while fullscreen.
       guard maximizePresentation() == nil else { return }

@@ -39,7 +39,7 @@
 | Live Terminal/Agent context toasts | once per notice value |
 | Hollow lagging ports | waiting amber wins; no S7 lamps |
 
-Harness is the sole workspace renderer; circle preview still needs `-MosaicDebugCirclePreview`.
+Harness is the sole workspace renderer; circular Hub is the product default in Debug and Release.
 
 ---
 

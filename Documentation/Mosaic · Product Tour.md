@@ -358,8 +358,7 @@ One key, and it's back where it was.
   （`window.record` / `window.record.stop`，H.264，仅在画面变化时出帧，停机时补最后一帧）。
   score log 多一个 `record` 标记，`Scripts/tour-audio` 据此自动算 `--lead`，不再需要 `tour-cut`。
   开场的隐藏/浮现镜头因此不拍（窗口录制拍不到窗口出现）。
-- 圆形 Hub 需要 Debug 圆形预览：tour 以 `-MosaicDebugCirclePreview`
-  启动 app；已在跑的旧实例要先退出（`open --args` 只对新启动生效，控制面命令检查会直接拒绝旧二进制）。
+- 圆形 Hub 是产品默认（Debug / Release）；已在跑的旧实例要先退出（`open --args` 只对新启动生效，控制面命令检查会直接拒绝旧二进制）。
 - 驱动面新增 `hover`（tracking area 收不到合成事件）、`workspace.shortcut`（⌘⇧数字挂在本地监视器上）、
   `inspector.show`（工具栏项不在 contentView 里）；`control.click` 对 NSButton 改用 `performClick`，
   否则合成 mouseDown 会卡在 AppKit 的追踪循环里直到真实鼠标事件到来。

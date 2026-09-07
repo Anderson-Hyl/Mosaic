@@ -67,6 +67,7 @@ struct WorkspaceHubInteractionTests {
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
     let controller = WorkspaceHarnessController()
+    controller.circlePreviewEnabled = false
     controller.install(in: host)
     controller.presentation = presentation
     controller.apply(
@@ -418,6 +419,7 @@ struct WorkspaceHubInteractionTests {
   func overviewPortsDoNotPresentMemberMenu() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     let window = NSWindow(
       contentRect: canvas.frame,
       styleMask: [.titled],
@@ -493,6 +495,7 @@ struct WorkspaceHubInteractionTests {
   func passivePreviewTextIsBoundedIdentityOrExcerptWithoutASession() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     let note = CanvasNode(
       id: firstID,
       kind: .note,
@@ -625,6 +628,7 @@ struct WorkspaceHubInteractionTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: window.contentView?.bounds ?? .zero)
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer {
@@ -690,6 +694,7 @@ struct WorkspaceHubInteractionTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: window.contentView?.bounds ?? .zero)
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
@@ -731,6 +736,7 @@ struct WorkspaceHubInteractionTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
@@ -1167,6 +1173,7 @@ struct WorkspaceHubInteractionTests {
     )
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    canvas.workspaceHarnessController.circlePreviewEnabled = false
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }

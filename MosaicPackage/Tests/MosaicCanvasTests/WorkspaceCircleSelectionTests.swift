@@ -18,7 +18,6 @@ struct WorkspaceCircleSelectionTests {
     window.contentView = canvas
     defer { window.close() }
     let controller = canvas.workspaceHarnessController
-    controller.circlePreviewEnabled = true
     canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Radial", anchor: .zero)],
       nodes: [.init(id: .init(rawValue: id), kind: .note, title: "Member",
         frame: .init(x: 200, y: 100, width: 100, height: 100), workspaceID: id)], viewport: .default), forceViewport: true)
@@ -57,7 +56,6 @@ struct WorkspaceCircleSelectionTests {
     window.contentView = canvas
     defer { window.close() }
     let controller = canvas.workspaceHarnessController
-    controller.circlePreviewEnabled = true
     canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Wire", anchor: .zero)],
       nodes: [], viewport: .default), forceViewport: true)
     let original = canvas.currentSnapshot
@@ -114,7 +112,6 @@ struct WorkspaceCircleSelectionTests {
     window.isReleasedWhenClosed = false
     window.contentView = canvas
     defer { window.close() }
-    canvas.workspaceHarnessController.circlePreviewEnabled = true
     let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000978")!),
       kind: .note, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
     canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Wire", anchor: .zero)],
@@ -145,7 +142,6 @@ struct WorkspaceCircleSelectionTests {
     window.contentView = canvas
     defer { window.close() }
     let controller = canvas.workspaceHarnessController
-    controller.circlePreviewEnabled = true
     let other = UUID(uuidString: "00000000-0000-4000-8000-000000000975")!
     let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000976")!),
       kind: .terminal, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
@@ -213,7 +209,6 @@ struct WorkspaceCircleSelectionTests {
 
   @Test func accessibleCircleHasStableIdentityAndSeparateSelectAndFit() throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: .init(x: 0, y: 0, width: 800, height: 600))
     controller.install(in: host)
     defer { controller.uninstall() }
@@ -256,7 +251,6 @@ struct WorkspaceCircleSelectionTests {
     window.contentView = canvas
     defer { window.close() }
     let controller = canvas.workspaceHarnessController
-    controller.circlePreviewEnabled = true
     let nodes = (0..<2).map { index in
       CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-00000000098\(index)")!),
         kind: .note, title: "Member", frame: .init(x: 180, y: Double(index) * 140, width: 160, height: 100),
@@ -296,7 +290,6 @@ struct WorkspaceCircleSelectionTests {
   @Test func optionDragKeepsHubInSyncWithCanvasMemberPreview() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-    canvas.workspaceHarnessController.circlePreviewEnabled = true
     let workspace = CanvasWorkspace(id: id, name: "Drag", anchor: .zero)
     let node = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000973")!),
       kind: .note, title: "Member", frame: .init(x: 180, y: 0, width: 160, height: 100), workspaceID: id)
@@ -321,7 +314,6 @@ struct WorkspaceCircleSelectionTests {
   @Test(arguments: [false, true])
   func dragPreservesMembershipAndSupportsCancel(movesMembers: Bool) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     controller.install(in: host)
     defer { controller.uninstall() }
@@ -368,7 +360,6 @@ struct WorkspaceCircleSelectionTests {
 
   @Test func circleHitUsesDrawnGeometryAndSelectionDoesNotNavigate() {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     controller.install(in: host)
     defer { controller.uninstall() }
@@ -405,7 +396,6 @@ struct WorkspaceCircleSelectionTests {
     window.isReleasedWhenClosed = false
     window.contentView = canvas
     defer { window.close() }
-    canvas.workspaceHarnessController.circlePreviewEnabled = true
     let snapshot = CanvasSceneSnapshot(workspaceDomains: [.init(id: id, name: "Circle", anchor: .zero)],
       nodes: [], viewport: .default)
     canvas.apply(snapshot: snapshot, forceViewport: true)
