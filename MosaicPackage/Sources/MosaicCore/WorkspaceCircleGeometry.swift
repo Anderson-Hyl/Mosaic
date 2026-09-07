@@ -1,6 +1,5 @@
 import Foundation
 
-/// Parallel v3 geometry experiment. Not used by the shipping harness renderer.
 public enum WorkspaceCircleGeometry {
   public struct Endpoints: Equatable, Sendable {
     public var hub: CanvasPoint
@@ -35,24 +34,32 @@ public enum WorkspaceCircleGeometry {
       cornerInset.isFinite, cornerInset >= 0,
       cornerInset * 2 < tile.width, cornerInset * 2 < titleBarHeight
     else { return nil }
-    let titleBottom = tile.minY + titleBarHeight
-    func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
-      min(max(value, low), high)
-    }
-    let candidates: [(CanvasPoint, PortEdge)] = [
-      (CanvasPoint(x: clamp(center.x, tile.minX + cornerInset, tile.maxX - cornerInset), y: tile.minY), .top),
-      (CanvasPoint(x: tile.minX, y: clamp(center.y, tile.minY + cornerInset, titleBottom - cornerInset)), .left),
-      (CanvasPoint(x: tile.maxX, y: clamp(center.y, tile.minY + cornerInset, titleBottom - cornerInset)), .right),
-    ]
-    // Strict comparison preserves top/left/right order for exact ties.
+    let candidates = anchorCandidates(
+      center: center, tile: tile, titleBarHeight: titleBarHeight, cornerInset: cornerInset)
     let destination = candidates.dropFirst().reduce(candidates[0]) { best, next in
       hypot(next.0.x - center.x, next.0.y - center.y)
         < hypot(best.0.x - center.x, best.0.y - center.y) ? next : best
     }
     guard let hub = circlePoint(center: center, radius: radius, toward: destination.0) else { return nil }
-    let nearest = CanvasPoint(x: clamp(center.x, tile.minX, tile.maxX), y: clamp(center.y, tile.minY, tile.maxY))
+    let nearest = CanvasPoint(
+      x: min(max(center.x, tile.minX), tile.maxX),
+      y: min(max(center.y, tile.minY), tile.maxY))
     let overlaps = hypot(nearest.x - center.x, nearest.y - center.y) <= radius
     return Endpoints(hub: hub, tile: destination.0, tileEdge: destination.1, overlapsTile: overlaps)
+  }
+
+  public static func anchorCandidates(
+    center: CanvasPoint, tile: CanvasRect, titleBarHeight: Double, cornerInset: Double
+  ) -> [(CanvasPoint, PortEdge)] {
+    let titleBottom = tile.minY + titleBarHeight
+    func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
+      min(max(value, low), high)
+    }
+    return [
+      (CanvasPoint(x: clamp(center.x, tile.minX + cornerInset, tile.maxX - cornerInset), y: tile.minY), .top),
+      (CanvasPoint(x: tile.minX, y: clamp(center.y, tile.minY + cornerInset, titleBottom - cornerInset)), .left),
+      (CanvasPoint(x: tile.maxX, y: clamp(center.y, tile.minY + cornerInset, titleBottom - cornerInset)), .right),
+    ]
   }
 
   private static func finite(_ point: CanvasPoint) -> Bool {

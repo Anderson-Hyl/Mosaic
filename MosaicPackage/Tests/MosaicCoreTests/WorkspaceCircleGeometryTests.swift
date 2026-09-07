@@ -36,6 +36,10 @@ struct WorkspaceCircleGeometryTests {
     let overlap = try endpoints(CanvasPoint(x: 250, y: 200))
     #expect(overlap.overlapsTile)
     expectNoDifference(try endpoints(CanvasPoint(x: 250, y: 200)), overlap)
+    let candidates = WorkspaceCircleGeometry.anchorCandidates(
+      center: CanvasPoint(x: 0, y: 116), tile: tile, titleBarHeight: 32, cornerInset: 6)
+    expectNoDifference(candidates.map(\.1), [PortEdge.top, .left, .right])
+    expectNoDifference(try endpoints(CanvasPoint(x: 0, y: 116)).tile, candidates[1].0)
   }
 
   @Test func rejectsDegenerateAndNonFiniteInputs() {

@@ -167,18 +167,22 @@ struct WorkspaceCircleSelectionTests {
     }
     let overFree = CGPoint(x: 600, y: 400)
     let overMember = CGPoint(x: 160, y: 400)
-    let candidate = WorkspaceCirclePreviewView.ConnectionCandidate(
-      nodeID: free.id, frame: CGRect(x: 550, y: 350, width: 120, height: 80))
     canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: handle.midX, y: handle.midY)))
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, overFree))
-    expectNoDifference(preview.connectionPreview, .init(workspaceID: id, pointer: overFree, candidate: candidate))
-    // Leaving the tile drops the pending state; another workspace's member is never a target.
+    let pending = try #require(preview.connectionPreview)
+    expectNoDifference(pending.workspaceID, id)
+    expectNoDifference(pending.pointer, overFree)
+    expectNoDifference(pending.candidate?.nodeID, free.id)
+    expectNoDifference(pending.candidate?.frame, CGRect(x: 550, y: 350, width: 120, height: 80))
+    #expect(!(pending.candidate?.segments.isEmpty ?? true))
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 600, y: 150)))
     expectNoDifference(preview.connectionPreview?.candidate, nil)
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, overMember))
     expectNoDifference(preview.connectionPreview?.candidate, nil)
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, overFree))
-    expectNoDifference(preview.connectionPreview?.candidate, candidate)
+    expectNoDifference(preview.connectionPreview?.candidate?.nodeID, free.id)
+    expectNoDifference(preview.connectionPreview?.candidate?.frame, CGRect(x: 550, y: 350, width: 120, height: 80))
+    #expect(!(preview.connectionPreview?.candidate?.segments.isEmpty ?? true))
     switch gesture {
     case "connect":
       canvas.mouseUp(with: try mouse(.leftMouseUp, overFree))
@@ -331,7 +335,11 @@ struct WorkspaceCircleSelectionTests {
     #expect(controller.beginCircleHubDrag(id, movesMembers: movesMembers))
     controller.updateCircleHubDrag(id, delta: CGPoint(x: 30, y: 20))
     expectNoDifference(controller.workspaceValues.first?.anchor, CanvasPoint(x: 60, y: 40))
-    #expect(controller.circleRouteCache.entries[connection]?.result != originalRoute)
+    if case let .routed(before) = originalRoute, case let .routed(during) = controller.circleRouteCache.entries[connection]?.result {
+      #expect(during.hubPoint != before.hubPoint || during.tilePoint != before.tilePoint || during.tileEdge != before.tileEdge)
+    } else {
+      #expect(controller.circleRouteCache.entries[connection]?.result != originalRoute)
+    }
     var moved = node
     if movesMembers { moved.frame = node.frame.offset(by: .init(x: 60, y: 40)) }
     expectNoDifference(controller.nodes, [moved])
@@ -339,7 +347,13 @@ struct WorkspaceCircleSelectionTests {
     #expect(controller.cancelActiveHubDrag())
     expectNoDifference(controller.workspaceValues, [workspace])
     expectNoDifference(controller.nodes, [node])
-    expectNoDifference(controller.circleRouteCache.entries[connection]?.result, originalRoute)
+    if case let .routed(before) = originalRoute, case let .routed(after) = controller.circleRouteCache.entries[connection]?.result {
+      expectNoDifference(after.hubPoint, before.hubPoint)
+      expectNoDifference(after.tilePoint, before.tilePoint)
+      expectNoDifference(after.tileEdge, before.tileEdge)
+    } else {
+      expectNoDifference(controller.circleRouteCache.entries[connection]?.result, originalRoute)
+    }
     expectNoDifference(commits, 0)
     // Folded members participate in Option movement, although not presented.
     var folded = workspace

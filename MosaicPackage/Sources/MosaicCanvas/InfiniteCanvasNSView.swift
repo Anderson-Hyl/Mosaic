@@ -598,7 +598,12 @@ public final class InfiniteCanvasNSView: NSView {
   func circleConnectionCandidate(at point: CGPoint) -> WorkspaceCirclePreviewView.ConnectionCandidate? {
     guard bounds.contains(point), workspaceHarness.circleHubHit(at: point) == nil,
       let node = hitTestNode(at: transform.worldPoint(for: point)), node.workspaceID == nil else { return nil }
-    return .init(nodeID: node.id, frame: transform.viewRect(for: node.frame))
+    let frame = transform.viewRect(for: node.frame)
+    let segments = workspaceHarness.circlePreview.connectionPreview.map {
+      workspaceHarness.circleConnectionPreviewSegments(
+        workspaceID: $0.workspaceID, tile: node.frame, transform: transform)
+    } ?? []
+    return .init(nodeID: node.id, frame: frame, segments: segments)
   }
 
   func finishCircleConnectionPreview(at point: CGPoint) -> CircleWireDrop? {

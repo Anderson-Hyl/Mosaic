@@ -114,7 +114,6 @@ struct WorkspaceCirclePreviewTests {
     print("Circle projection \(count) members: median \(samples[30]) ms, p95 \(samples[57]) ms (CPU only)")
     nodes[0].frame.origin.x += 10
     controller.apply(workspaces: [workspace], nodes: nodes)
-    // Low zoom does not defer invalidation until the line becomes visible again.
     expectNoDifference(controller.circleRouteCache.recomputeCount, count + 1)
     workspace.name = "Renamed"
     workspace.accent = .pink
@@ -122,12 +121,14 @@ struct WorkspaceCirclePreviewTests {
     controller.apply(workspaces: [workspace], nodes: nodes)
     expectNoDifference(controller.circlePreview.items.first?.accent, .pink)
     expectNoDifference(controller.circleRouteCache.recomputeCount, count + 1)
-    nodes.removeLast()
+    let removed = nodes.max { $0.id.rawValue.uuidString < $1.id.rawValue.uuidString }
+    nodes.removeAll { $0.id == removed?.id }
     controller.apply(workspaces: [workspace], nodes: nodes)
     expectNoDifference(controller.circleRouteCache.entries.count, count - 1)
+    expectNoDifference(controller.circleRouteCache.recomputeCount, count * 2)
     workspace.anchor = CanvasPoint(x: 10, y: 10)
     controller.apply(workspaces: [workspace], nodes: nodes)
-    expectNoDifference(controller.circleRouteCache.recomputeCount, count * 2)
+    expectNoDifference(controller.circleRouteCache.recomputeCount, count * 3 - 1)
     controller.uninstall()
     #expect(controller.circleRouteCache.entries.isEmpty)
   }
@@ -177,6 +178,49 @@ struct WorkspaceCirclePreviewTests {
     #expect(controller.wireLayer.isHidden)
     controller.uninstall()
     #expect(controller.circlePreview.superview == nil)
+  }
+
+  @Test func hoverElevatesTheWorkspaceWires() throws {
+    let controller = WorkspaceHarnessController()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
+    controller.apply(
+      workspaces: [CanvasWorkspace(id: id, name: "Hover", anchor: .zero)],
+      nodes: [CanvasNode(
+        id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000912")!),
+        kind: .note, title: "Member",
+        frame: CanvasRect(x: 180, y: 0, width: 160, height: 100), workspaceID: id)])
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    let resting = try #require(controller.wireLayer.commandsForTesting.first)
+    #expect(resting.color.alpha < 0.65)
+    controller.circlePreview.updateHover(at: CGPoint(x: 400, y: 300))
+    let hovered = try #require(controller.wireLayer.commandsForTesting.first)
+    expectNoDifference(hovered.color.alpha, 0.65)
+    expectNoDifference(hovered.isElevated, true)
+  }
+
+  @Test func wireShapeSwitchRecomputesRoutes() {
+    let controller = WorkspaceHarnessController()
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    controller.install(in: host)
+    defer { controller.uninstall() }
+    let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
+    let nodes = (0..<3).map { index in
+      CanvasNode(
+        id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-00000000091\(index)")!),
+        kind: .note, title: "Member",
+        frame: CanvasRect(x: 180, y: Double(index) * 140, width: 160, height: 100), workspaceID: id)
+    }
+    controller.apply(workspaces: [CanvasWorkspace(id: id, name: "Shape", anchor: .zero)], nodes: nodes)
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    expectNoDifference(controller.circleRouteCache.recomputeCount, 3)
+    expectNoDifference(controller.circleRouteCache.shape, .circuit)
+    controller.wireShapeOverride = .curve
+    controller.project(viewport: .default, viewSize: CanvasSize(width: 800, height: 600))
+    expectNoDifference(controller.circleRouteCache.shape, .curve)
+    expectNoDifference(controller.circleRouteCache.recomputeCount, 6)
   }
 }
 #endif

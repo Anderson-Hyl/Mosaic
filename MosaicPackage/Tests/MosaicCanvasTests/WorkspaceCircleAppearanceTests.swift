@@ -392,6 +392,35 @@ struct WorkspaceCircleAppearanceTests {
     expectNoDifference(cleared.alphaComponent, 0)
   }
 
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func pendingConnectFollowsRoutedSegments(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = try #require(NSAppearance(named: appearance))
+    let circle = CGRect(x: 20, y: 70, width: 80, height: 80)
+    view.apply(
+      items: [.init(workspaceID: UUID(), circle: circle, name: "Wire", count: 1, accent: .orange)],
+      theme: .standard)
+    view.updateHover(at: CGPoint(x: circle.midX, y: circle.midY))
+    let handle = try #require(WorkspaceCirclePreviewView.connectionHandle(for: view.items[0]))
+    #expect(view.beginConnectionPreview(at: CGPoint(x: handle.midX, y: handle.midY)))
+    let frame = CGRect(x: 160, y: 80, width: 50, height: 40)
+    let segments = [
+      CubicBezier(
+        start: CanvasPoint(x: 10, y: 20),
+        control1: CanvasPoint(x: 50, y: 20),
+        control2: CanvasPoint(x: 90, y: 20),
+        end: CanvasPoint(x: 140, y: 20))
+    ]
+    view.updateConnectionPreview(
+      at: CGPoint(x: 185, y: 100),
+      candidate: .init(nodeID: .init(rawValue: UUID()), frame: frame, segments: segments))
+    let bitmap = try render(view)
+    let onPath = try #require(bitmap.colorAt(x: 13, y: 20)?.usingColorSpace(.deviceRGB))
+    #expect(onPath.alphaComponent > 0.2)
+    let offPath = try #require(bitmap.colorAt(x: 13, y: 40))
+    #expect(offPath.alphaComponent < 0.01)
+  }
+
   private func render(_ view: NSView) throws -> NSBitmapImageRep {
     let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 240,
       pixelsHigh: 180, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,

@@ -27,49 +27,64 @@ struct WorkspaceHarnessSnapshotDump {
       _ = NSApplication.shared
       NSApp.appearance = appearance
       for room in roomDefinitions {
-        let size = NSSize(width: 1_400, height: 900)
-        let window = NSWindow(
-          contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
-          styleMask: [.titled, .resizable],
-          backing: .buffered,
-          defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.appearance = appearance
+        for shape in [WorkspaceWireRouter.Shape.circuit, .curve] {
+          let size = NSSize(width: 1_400, height: 900)
+          let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+          )
+          window.isReleasedWhenClosed = false
+          window.appearance = appearance
 
-        let workspace = CanvasWorkspaceNSView(frame: NSRect(origin: .zero, size: size))
-        window.contentView = workspace
-        window.makeKeyAndOrderFront(nil)
+          let workspace = CanvasWorkspaceNSView(frame: NSRect(origin: .zero, size: size))
+          window.contentView = workspace
+          window.makeKeyAndOrderFront(nil)
+          workspace.canvasView.workspaceHarnessController.wireShapeOverride = shape
 
-        let snapshot = CanvasSceneSnapshot(
-          workspaces: room.workspaces,
-          nodes: room.nodes,
-          viewport: CanvasViewport(center: .zero, zoom: 0.72),
-          backgroundStyle: .grid
-        )
-        workspace.apply(snapshot: snapshot, forceViewport: true)
-        // Keep one explicit waiter in the visual gate so the amber ring,
-        // thicker wire, and textual waiting count are reviewed alongside the
-        // ordinary relations. Attention is runtime-only and never persisted.
-        if let waitingNode = room.nodes.first {
-          workspace.canvasView.terminalSessions.attention.bell(for: waitingNode.id)
-        }
-        window.layoutIfNeeded()
-        workspace.layoutSubtreeIfNeeded()
+          let free = CanvasNode(
+            kind: .note, title: "Free",
+            frame: CanvasRect(x: 40, y: -520, width: 160, height: 100))
+          let snapshot = CanvasSceneSnapshot(
+            workspaces: room.workspaces,
+            nodes: room.nodes + [free],
+            viewport: CanvasViewport(center: .zero, zoom: 0.72),
+            backgroundStyle: .grid
+          )
+          workspace.apply(snapshot: snapshot, forceViewport: true)
+          if let waitingNode = room.nodes.first {
+            workspace.canvasView.terminalSessions.attention.bell(for: waitingNode.id)
+          }
+          let preview = workspace.canvasView.workspaceHarnessController.circlePreview
+          if let item = preview.items.first,
+            let handle = WorkspaceCirclePreviewView.connectionHandle(for: item)
+          {
+            preview.updateHover(at: CGPoint(x: item.circle.midX, y: item.circle.midY))
+            _ = preview.beginConnectionPreview(at: CGPoint(x: handle.midX, y: handle.midY))
+            let candidate = workspace.canvasView.circleConnectionCandidate(
+              at: workspace.canvasView.viewPoint(forWorld: free.frame.center))
+            preview.updateConnectionPreview(
+              at: workspace.canvasView.viewPoint(forWorld: free.frame.center), candidate: candidate)
+          }
+          window.layoutIfNeeded()
+          workspace.layoutSubtreeIfNeeded()
 
-        guard let representation = workspace.bitmapImageRepForCachingDisplay(in: workspace.bounds) else {
+          guard let representation = workspace.bitmapImageRepForCachingDisplay(in: workspace.bounds) else {
+            window.orderOut(nil)
+            continue
+          }
+          workspace.cacheDisplay(in: workspace.bounds, to: representation)
+          guard let png = representation.representation(using: .png, properties: [:]) else {
+            window.orderOut(nil)
+            continue
+          }
+          let shapeName = shape == .circuit ? "circuit" : "curve"
+          let path = "\(directory)/harness-\(room.name)-\(shapeName)-\(appearanceName).png"
+          try png.write(to: URL(fileURLWithPath: path))
+          print("wrote \(path)")
           window.orderOut(nil)
-          continue
         }
-        workspace.cacheDisplay(in: workspace.bounds, to: representation)
-        guard let png = representation.representation(using: .png, properties: [:]) else {
-          window.orderOut(nil)
-          continue
-        }
-        let path = "\(directory)/harness-\(room.name)-\(appearanceName).png"
-        try png.write(to: URL(fileURLWithPath: path))
-        print("wrote \(path)")
-        window.orderOut(nil)
       }
     }
   }

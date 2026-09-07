@@ -2,23 +2,41 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// One view-space command consumed by the harness' single Core Graphics pass.
-public struct WorkspaceHarnessWireCommand {
-  public var curve: CubicBezier
+public struct WorkspaceHarnessWireCommand: Equatable {
+  public var segments: [CubicBezier]
   public var color: CGColor
   public var lineWidth: CGFloat
+  public var knockoutColor: CGColor?
+  public var knockoutWidth: CGFloat
   public var isWaiting: Bool
+  public var isElevated: Bool
 
   public init(
-    curve: CubicBezier,
+    segments: [CubicBezier],
     color: CGColor,
     lineWidth: CGFloat,
-    isWaiting: Bool = false
+    knockoutColor: CGColor? = nil,
+    knockoutWidth: CGFloat = 4,
+    isWaiting: Bool = false,
+    isElevated: Bool = false
   ) {
-    self.curve = curve
+    self.segments = segments
     self.color = color
     self.lineWidth = lineWidth
+    self.knockoutColor = knockoutColor
+    self.knockoutWidth = knockoutWidth
     self.isWaiting = isWaiting
+    self.isElevated = isElevated
+  }
+
+  public static func == (lhs: WorkspaceHarnessWireCommand, rhs: WorkspaceHarnessWireCommand) -> Bool {
+    lhs.segments == rhs.segments
+      && lhs.lineWidth == rhs.lineWidth
+      && lhs.knockoutWidth == rhs.knockoutWidth
+      && lhs.isWaiting == rhs.isWaiting
+      && lhs.isElevated == rhs.isElevated
+      && lhs.color == rhs.color
+      && lhs.knockoutColor == rhs.knockoutColor
   }
 }
 
@@ -28,6 +46,8 @@ public final class WorkspaceHarnessLayer: CALayer {
   private var commands: [WorkspaceHarnessWireCommand] = []
   private var drawingScale: CGFloat = 2
   private(set) public var displayPassCount = 0
+  private(set) public var lastDrawStrokeCount = 0
+  private(set) var lastDrawStrokes: [(knockout: Bool, waiting: Bool, elevated: Bool)] = []
 
   public override init() {
     super.init()
@@ -41,6 +61,8 @@ public final class WorkspaceHarnessLayer: CALayer {
       commands = other.commands
       drawingScale = other.drawingScale
       displayPassCount = other.displayPassCount
+      lastDrawStrokeCount = other.lastDrawStrokeCount
+      lastDrawStrokes = other.lastDrawStrokes
     }
     super.init(layer: layer)
   }
@@ -68,23 +90,39 @@ public final class WorkspaceHarnessLayer: CALayer {
 
   public override func draw(in context: CGContext) {
     displayPassCount += 1
+    lastDrawStrokeCount = 0
+    lastDrawStrokes = []
     context.saveGState()
     defer { context.restoreGState() }
     context.setAllowsAntialiasing(true)
     context.setShouldAntialias(true)
     context.setLineCap(.round)
-    for command in commands {
+    context.setLineJoin(.round)
+    func stroke(_ command: WorkspaceHarnessWireCommand, color: CGColor, width: CGFloat, knockout: Bool) {
+      guard let first = command.segments.first else { return }
       let path = CGMutablePath()
-      path.move(to: cgPoint(command.curve.start))
-      path.addCurve(
-        to: cgPoint(command.curve.end),
-        control1: cgPoint(command.curve.control1),
-        control2: cgPoint(command.curve.control2)
-      )
+      path.move(to: cgPoint(first.start))
+      for segment in command.segments {
+        path.addCurve(
+          to: cgPoint(segment.end),
+          control1: cgPoint(segment.control1),
+          control2: cgPoint(segment.control2)
+        )
+      }
       context.addPath(path)
-      context.setStrokeColor(command.color)
-      context.setLineWidth(max(1, command.lineWidth))
+      context.setStrokeColor(color)
+      context.setLineWidth(max(1, width))
       context.strokePath()
+      lastDrawStrokeCount += 1
+      lastDrawStrokes.append((knockout: knockout, waiting: command.isWaiting, elevated: command.isElevated))
+    }
+    for command in commands {
+      if let knockout = command.knockoutColor {
+        stroke(command, color: knockout, width: command.knockoutWidth, knockout: true)
+      }
+    }
+    for command in commands {
+      stroke(command, color: command.color, width: command.lineWidth, knockout: false)
     }
   }
 
@@ -207,6 +245,7 @@ public final class WorkspaceHarnessController {
   public var onWorkspaceMembershipAssigned:
     (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate]) -> Void)?
   public var onTransientMemberFramesChanged: (([CanvasNodeFrameUpdate]) -> Void)?
+  var wireShapeOverride: WorkspaceWireRouter.Shape?
 
   public private(set) var navigationCursor: CanvasNodeID?
 
@@ -251,6 +290,9 @@ public final class WorkspaceHarnessController {
     circlePreview.onAccessibilityActivate = { [weak self] id, navigate in
       self?.activateCircleHub(id, navigate: navigate)
       _ = self?.claimNavigationFocus()
+    }
+    circlePreview.onHoverChanged = { [weak self] _ in
+      self?.projectCurrentFrame()
     }
     circlePreview.isHidden = true
   }
@@ -667,18 +709,55 @@ public final class WorkspaceHarnessController {
     else { selectWorkspace(id) }
   }
 
+  func circleConnectionPreviewSegments(
+    workspaceID: UUID, tile: CanvasRect, transform: CanvasTransform
+  ) -> [CubicBezier] {
+    guard let workspace = workspaceValues.first(where: { $0.id == workspaceID }),
+      let anchor = workspace.anchor
+    else { return [] }
+    var parameters = WorkspaceWireRouter.Parameters.dragging
+    parameters.titleBarHeight = min(Double(TileChrome.titleBarHeight(theme: theme)), tile.height)
+    let result = WorkspaceWireRouter.route(
+      id: ConnectionID(workspaceID: workspaceID, nodeID: CanvasNodeID(rawValue: workspaceID)),
+      center: anchor,
+      tile: tile,
+      siblingIndex: 0,
+      siblingCount: 1,
+      previous: nil,
+      shape: resolvedWireShape(),
+      parameters: parameters)
+    guard case let .routed(route) = result else { return [] }
+    return route.segments.map { transform.curve(for: $0) }
+  }
+
+  private func resolvedWireShape() -> WorkspaceWireRouter.Shape {
+    if let wireShapeOverride { return wireShapeOverride }
+#if DEBUG
+    if UserDefaults.standard.string(forKey: "MosaicDebugWireShape") == "curve" { return .curve }
+#endif
+    return .circuit
+  }
+
+  private func wireParameters(titleHeight: Double) -> WorkspaceWireRouter.Parameters {
+    var parameters = WorkspaceWireRouter.Parameters.standard
+    parameters.titleBarHeight = titleHeight
+    return parameters
+  }
+
   private func projectCirclePreview() {
     let started = CACurrentMediaTime()
     defer {
       circleProjectionMilliseconds.append((CACurrentMediaTime() - started) * 1000)
       if circleProjectionMilliseconds.count > 120 { circleProjectionMilliseconds.removeFirst() }
     }
-    // Clear the old renderer once when entering preview, not on every camera tick.
     if circlePreview.isHidden { clearProjectedPresentation() }
     metrics.projectionPassCount += 1
     let titleHeight = Double(TileChrome.titleBarHeight(theme: theme))
-    if circleRoutesDirty || circleRouteCache.titleHeight != titleHeight {
-      circleRouteCache.update(workspaces: workspaceValues, nodes: nodes, titleHeight: titleHeight)
+    let shape = resolvedWireShape()
+    if circleRoutesDirty || circleRouteCache.titleHeight != titleHeight || circleRouteCache.shape != shape {
+      circleRouteCache.update(
+        workspaces: workspaceValues, nodes: nodes, titleHeight: titleHeight, shape: shape,
+        parameters: wireParameters(titleHeight: titleHeight))
       circleRoutesDirty = false
     }
     let transform = CanvasTransform(viewport: currentViewport, viewSize: currentViewSize)
@@ -686,7 +765,7 @@ public final class WorkspaceHarnessController {
     let hidden = WorkspaceHubProjection.hiddenMemberIDs(workspaces: workspaceValues, nodes: nodes,
       revealedIDs: presentation.revealedMemberIDs)
     var items: [WorkspaceCirclePreviewView.Item] = []
-    var commands: [WorkspaceHarnessWireCommand] = []
+    var pending: [(workspace: CanvasWorkspace, node: CanvasNode)] = []
     let members = circleRouteCache.members
     let waiting = Set(attention?.allWaitingIDs() ?? [])
     for workspace in workspaceValues {
@@ -717,31 +796,52 @@ public final class WorkspaceHarnessController {
       }
       guard !currentOverviewing, !aggregated else { continue }
       for node in workspaceMembers where !hidden.contains(node.id) {
-        let opacity = max(0.14, WorkspaceRelationLOD.opacity(tileHeight: node.frame.height, zoom: currentViewport.zoom,
-          isImportant: currentSelection.contains(node.id) || currentFocusedNodeID == node.id
-            || presentation.expandedWorkspaceID == workspace.id || waiting.contains(node.id),
-          isOverviewing: currentOverviewing))
-        guard opacity > 0 else { continue }
-        let result = circleRouteCache.entries[ConnectionID(workspaceID: workspace.id, nodeID: node.id)]?.result
-        guard case let .routed(route) = result,
-          transform.viewRect(for: route.bounds).insetBy(dx: -2, dy: -2).intersects(viewport)
-        else { continue }
-        commands.append(contentsOf: route.segments.map {
-          WorkspaceHarnessWireCommand(curve: transform.curve(for: $0),
-            color: theme.colors.grayText.withAlphaComponent(opacity).cgColor, lineWidth: 1.5)
-        })
+        pending.append((workspace, node))
       }
     }
     circlePreview.accessibilityAvailable = !currentOverviewing && !currentPresenting
     circlePreview.apply(items: items, theme: theme)
     circlePreview.isHidden = false
+    let hoveredID = circlePreview.hoveredWorkspaceID
+    let knockout = theme.colors.canvasBackground.cgColor
+    var commands: [WorkspaceHarnessWireCommand] = []
+    for item in pending {
+      let isWaiting = waiting.contains(item.node.id)
+      let isImportant = hoveredID == item.workspace.id
+        || currentSelection.contains(item.node.id)
+        || currentFocusedNodeID == item.node.id
+        || presentation.expandedWorkspaceID == item.workspace.id
+        || isWaiting
+      let opacity = max(0.14, WorkspaceRelationLOD.opacity(
+        tileHeight: item.node.frame.height, zoom: currentViewport.zoom,
+        isImportant: isImportant, isOverviewing: currentOverviewing))
+      guard opacity > 0 else { continue }
+      let result = circleRouteCache.entries[ConnectionID(workspaceID: item.workspace.id, nodeID: item.node.id)]?.result
+      guard case let .routed(route) = result,
+        transform.viewRect(for: route.bounds).insetBy(dx: -3, dy: -3).intersects(viewport)
+      else { continue }
+      commands.append(
+        WorkspaceHarnessWireCommand(
+          segments: route.segments.map { transform.curve(for: $0) },
+          color: theme.colors.grayText.withAlphaComponent(opacity).cgColor,
+          lineWidth: 1.5,
+          knockoutColor: knockout,
+          knockoutWidth: 4,
+          isWaiting: isWaiting,
+          isElevated: isImportant && !isWaiting))
+    }
+    commands.sort { lhs, rhs in
+      func rank(_ command: WorkspaceHarnessWireCommand) -> Int {
+        if command.isWaiting { return 2 }
+        if command.isElevated { return 1 }
+        return 0
+      }
+      return rank(lhs) < rank(rhs)
+    }
     harnessLayer.frame = viewport
     harnessLayer.isHidden = false
     let scale = installedIn?.window?.backingScaleFactor ?? 2
-    if scale != circleCommandScale || commands.count != circleCommands.count
-      || !zip(commands, circleCommands).allSatisfy({
-        $0.curve == $1.curve && $0.color == $1.color && $0.lineWidth == $1.lineWidth
-      }) {
+    if scale != circleCommandScale || commands != circleCommands {
       harnessLayer.setCommands(commands, scale: scale)
       circleCommands = commands
       circleCommandScale = scale

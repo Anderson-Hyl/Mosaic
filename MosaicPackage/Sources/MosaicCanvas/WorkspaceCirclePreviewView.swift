@@ -41,6 +41,7 @@ final class WorkspaceCirclePreviewView: NSView {
     }
   }
   var onAccessibilityActivate: ((UUID, Bool) -> Void)?
+  var onHoverChanged: ((UUID?) -> Void)?
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
   private(set) var hoveredWorkspaceID: UUID?
   private(set) var revealedContextWorkspaceID: UUID?
@@ -48,6 +49,7 @@ final class WorkspaceCirclePreviewView: NSView {
   struct ConnectionCandidate: Equatable {
     var nodeID: CanvasNodeID
     var frame: CGRect
+    var segments: [CubicBezier] = []
   }
   struct ConnectionPreview: Equatable {
     var workspaceID: UUID
@@ -178,9 +180,11 @@ final class WorkspaceCirclePreviewView: NSView {
     }
     toolTip = point.flatMap { radialButtonHit(at: $0) != nil ? "Arrange Workspace" : nil }
     guard hoveredWorkspaceID != id || revealedContextWorkspaceID != nil else { return }
+    let previous = hoveredWorkspaceID
     hoveredWorkspaceID = id
     revealedContextWorkspaceID = nil
     needsDisplay = true
+    if previous != id { onHoverChanged?(id) }
   }
 
   override init(frame frameRect: NSRect) {
@@ -471,9 +475,21 @@ final class WorkspaceCirclePreviewView: NSView {
       let origin = CGPoint(x: handle.midX, y: handle.midY)
       let accent = MosaicPalette.color(item.accent.rgba)
       let line = NSBezierPath()
-      line.move(to: origin)
-      line.line(to: preview.candidate.map { Self.wireEnd(from: origin, to: $0) } ?? preview.pointer)
+      if let segments = preview.candidate?.segments, let first = segments.first {
+        line.move(to: CGPoint(x: first.start.x, y: first.start.y))
+        for segment in segments {
+          line.curve(
+            to: CGPoint(x: segment.end.x, y: segment.end.y),
+            controlPoint1: CGPoint(x: segment.control1.x, y: segment.control1.y),
+            controlPoint2: CGPoint(x: segment.control2.x, y: segment.control2.y))
+        }
+      } else {
+        line.move(to: origin)
+        line.line(to: preview.candidate.map { Self.wireEnd(from: origin, to: $0) } ?? preview.pointer)
+      }
       line.lineWidth = 2
+      line.lineCapStyle = .round
+      line.lineJoinStyle = .round
       line.setLineDash([6, 4], count: 2, phase: 0)
       accent.setStroke()
       line.stroke()
