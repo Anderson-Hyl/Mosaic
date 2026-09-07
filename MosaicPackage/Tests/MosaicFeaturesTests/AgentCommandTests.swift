@@ -157,14 +157,19 @@ struct AgentCommandTests {
   }
 
   @Test
-  func focusWorkspaceCentersTheViewport() async throws {
+  func focusWorkspaceFitsTheHubAndMembers() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
+    try #require(region.anchor != nil)
 
     await store.send(.agent(.focusWorkspace(workspaceID: region.id)))
-    await store.receive(\.canvas.focusRegion)
 
-    #expect(store.state.canvas.viewport.center == region.frame.center)
+    #expect(store.state.activeWorkspaceID == region.id)
+    #expect(store.state.expandedWorkspaceID == region.id)
+    if case .fitWorkspace = store.state.workspaceCameraRequest?.target {
+    } else {
+      Issue.record("focus should request a hub-and-members fit")
+    }
   }
 
   /// A settled camera cut is durable; a transient frame is not. Both update
@@ -335,7 +340,7 @@ struct AgentCommandTests {
   }
 
   @Test
-  func moveTileChangesWorkspaceMembershipByGeometry() async throws {
+  func moveTileDoesNotChangeExplicitMembership() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
     let id = try #require(store.state.canvas.nodes.first { $0.workspaceID == region.id }?.id)
@@ -385,12 +390,13 @@ struct AgentCommandTests {
   }
 
   @Test
-  func presentingAWorkspaceIsANoOp() async throws {
+  func presentingAWorkspaceFocusesTheHub() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
 
     await store.send(.agent(.present(.workspace(region.id))))
     #expect(store.state.canvas.maximizedRegionID == nil)
+    #expect(store.state.activeWorkspaceID == region.id)
     await store.finish()
   }
 

@@ -122,17 +122,19 @@ do — the durable structure, and the *presentation*: what the user is looking a
 | Tool | Effect |
 | ---- | ------ |
 | `mosaic_create_workspace` | add a workspace, placed on free canvas |
-| `mosaic_update_workspace` | rename, re-summarize, arrange (layout), recolor, move/resize |
-| `mosaic_delete_workspace` | remove a region, freeing or deleting the tiles inside |
-| `mosaic_focus_workspace` | move the user's camera to a workspace and fit it |
+| `mosaic_update_workspace` | rename, summary, accent, shortcut, fold, or hub anchor |
+| `mosaic_delete_workspace` | remove a workspace, freeing or deleting its explicit member tiles |
+| `mosaic_focus_workspace` | move the camera to fit the hub and its member tiles |
+| `mosaic_set_workspace_shortcut` | assign or remove a workspace's ⌘⇧-digit shortcut |
+| `mosaic_set_tile_workspace` | connect, disconnect, or atomically replug tiles by membership |
 
 **Tiles**
 
 | Tool | Effect |
 | ---- | ------ |
-| `mosaic_create_tile` | add a tile of any kind, snapping into a workspace's layout; `agent` says which CLI an agent tile opens |
+| `mosaic_create_tile` | add a tile of any kind; `workspace_id` writes explicit membership; `agent` says which CLI an agent tile opens |
 | `mosaic_update_tile` | retitle any tile; rewrite a note's body |
-| `mosaic_move_tile` | move, resize or raise — geometry decides workspace membership |
+| `mosaic_move_tile` | move, resize or raise — geometry never changes membership |
 | `mosaic_delete_tile` | remove a tile (its shell too, for a terminal) |
 | `mosaic_focus_tile` | move the user's camera to a tile (maximizes it while fullscreen) |
 | `mosaic_set_tile_shortcut` | assign or remove a tile's ⌘-digit camera shortcut |
@@ -151,13 +153,13 @@ through a flow instead of only leaving results behind.
 
 | Tool | Effect |
 | ---- | ------ |
-| `mosaic_present` | fill the window with a tile or workspace, or return to the canvas |
+| `mosaic_present` | fill the window with a tile, or return to the canvas; `workspace_id` focuses the hub |
 | `mosaic_select_tiles` | set the selection — point at what you are talking about |
 | `mosaic_set_camera` | pan and zoom directly (`settled=false` for transient frames) |
 | `mosaic_set_background_style` | grid / dots / blank |
 | `mosaic_undo` · `mosaic_redo` | walk the room's history — the same one ⌘Z walks |
 
-Closed sets (tile kinds, layouts, accents, background styles) are spelled out
+Closed sets (tile kinds, accents, background styles) are spelled out
 as JSON Schema `enum`s, so an agent never has to guess them from whatever
 happens to be on the canvas.
 

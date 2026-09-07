@@ -244,7 +244,9 @@ public enum AgentCommand: Equatable, Sendable {
   case updateWorkspace(
     id: UUID, name: String?, summary: String?,
     accent: WorkspaceAccent?,
-    shortcutDigit: Int? = nil
+    shortcutDigit: Int? = nil,
+    isFolded: Bool? = nil,
+    anchor: CanvasPoint? = nil
   )
   case deleteWorkspace(id: UUID, deleteTiles: Bool)
   case focusWorkspace(workspaceID: UUID)
@@ -263,8 +265,8 @@ public enum AgentCommand: Equatable, Sendable {
   case setTileShortcut(id: CanvasNodeID, digit: Int?)
 
   // MARK: Presentation
-  /// What the user is looking at: a tile fullscreen, a workspace fullscreen,
-  /// or (nil) the canvas itself.
+  /// What the user is looking at: a tile fullscreen, or (nil) the canvas.
+  /// Workspace ids are accepted by the MCP tool as focus/open compatibility.
   case present(FullscreenTarget?)
   case selectTiles(ids: Set<CanvasNodeID>)
   /// Moves the canvas camera. `settled` true (the default for a single cut)
@@ -619,6 +621,9 @@ public struct AppFeature {
         room.workspaces = room.workspaces.map { workspace in
           var workspace = workspace
           workspace.tileCount = counts[workspace.id] ?? 0
+          if let folded = canvas.workspaceDomains.first(where: { $0.id == workspace.id })?.isFolded {
+            workspace.isFolded = folded
+          }
           return workspace
         }
         var free: [FreeTileOutline] = []
@@ -667,6 +672,7 @@ public struct AppFeature {
             directoryPath: workspace.directoryPath,
             anchor: workspace.anchor,
             shortcutDigit: workspace.shortcutDigit,
+            isFolded: workspace.isFolded,
             tileCount: memberCounts[workspace.id] ?? 0,
             accent: workspace.accent
           )
@@ -1495,25 +1501,34 @@ public struct AppFeature {
         guard CanvasWorkspace.isValidShortcut(digit),
           let index = state.canvas.workspaces.firstIndex(where: { $0.id == workspaceID })
         else { return .none }
-        if let digit,
-          state.canvas.workspaces.contains(where: {
-            $0.id != workspaceID && $0.shortcutDigit == digit
-          })
-        {
-          return .none
+        let previousIndex =
+          digit.flatMap { assigned in
+            state.canvas.workspaces.firstIndex(where: {
+              $0.id != workspaceID && $0.shortcutDigit == assigned
+            })
+          }
+        guard state.canvas.workspaces[index].shortcutDigit != digit || previousIndex != nil
+        else { return .none }
+        if let previousIndex {
+          state.canvas.workspaces[previousIndex].shortcutDigit = nil
         }
-        guard state.canvas.workspaces[index].shortcutDigit != digit else { return .none }
         state.canvas.workspaces[index].shortcutDigit = digit
-        // The full-canvas save is the one transaction for this edit. Keeping
-        // the outline projection in sync here avoids a second shortcut-only
-        // store write while the sidebar still updates immediately.
         if let roomID = state.roomID,
-          let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }),
-          let outlineIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
-            $0.id == workspaceID
-          })
+          let roomIndex = state.outline.firstIndex(where: { $0.id == roomID })
         {
-          state.outline[roomIndex].workspaces[outlineIndex].shortcutDigit = digit
+          if let previousIndex {
+            let previousID = state.canvas.workspaces[previousIndex].id
+            if let outlineIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
+              $0.id == previousID
+            }) {
+              state.outline[roomIndex].workspaces[outlineIndex].shortcutDigit = nil
+            }
+          }
+          if let outlineIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
+            $0.id == workspaceID
+          }) {
+            state.outline[roomIndex].workspaces[outlineIndex].shortcutDigit = digit
+          }
         }
         return persistCanvasEffect(state: state)
 
@@ -2656,9 +2671,7 @@ public struct AppFeature {
         }
 
       case let .agent(.focusWorkspace(workspaceID)):
-        guard let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
-        else { return .none }
-        return .send(.canvas(.focusRegion(region, fit: true)))
+        return focusWorkspaceInLoadedRoom(workspaceID, state: &state)
 
       case let .agent(.focusTile(id)):
         guard state.canvas.nodes[id: id] != nil else { return .none }
@@ -2720,7 +2733,7 @@ public struct AppFeature {
         state.roomClose = nil
         return deleteRoom(id: roomID, wasActive: wasActive)
 
-      case let .agent(.updateWorkspace(id, name, summary, accent, shortcutDigit)):
+      case let .agent(.updateWorkspace(id, name, summary, accent, shortcutDigit, isFolded, anchor)):
         guard let region = state.canvas.workspaces.first(where: { $0.id == id })
         else { return .none }
         var effects: [Effect<Action>] = []
@@ -2746,6 +2759,20 @@ public struct AppFeature {
               .workspaceRenameSubmitted(
                 name: name ?? region.name,
                 summary: summary ?? region.summary
+              )
+            )
+          )
+        }
+        if let isFolded, isFolded != region.isFolded {
+          effects.append(.send(.workspaceFoldToggleRequested(workspaceID: id)))
+        }
+        if let anchor, region.anchor != anchor {
+          effects.append(
+            .send(
+              .workspaceHubMoveCommitted(
+                workspaceID: id,
+                anchor: anchor,
+                memberFrameUpdates: []
               )
             )
           )
@@ -2792,8 +2819,8 @@ public struct AppFeature {
           // for fullscreen must not close it because it happens to be up.
           guard state.canvas.maximizedNodeID != id else { return .none }
           return .send(.canvas(.toggleMaximized(id)))
-        case .workspace:
-          return .none
+        case let .workspace(id):
+          return focusWorkspaceInLoadedRoom(id, state: &state)
         case .none:
           guard state.canvas.isPresentingMaximize else { return .none }
           return .send(.canvas(.exitMaximized))
@@ -3342,6 +3369,7 @@ public struct AppFeature {
           name: name,
           directoryPath: directoryPath,
           anchor: anchor,
+          isFolded: false,
           tileCount: tileCount,
           accent: .standard
         )

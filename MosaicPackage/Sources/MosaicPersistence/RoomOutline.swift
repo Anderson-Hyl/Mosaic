@@ -13,6 +13,7 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
   public var directoryPath: String?
   public var anchor: CanvasPoint?
   public var shortcutDigit: Int?
+  public var isFolded: Bool
   public var tileCount: Int
   /// Title-strip color — the sidebar folder glyph uses the same swatch.
   public var accent: WorkspaceAccent
@@ -25,6 +26,7 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
     directoryPath: String? = nil,
     anchor: CanvasPoint? = nil,
     shortcutDigit: Int? = nil,
+    isFolded: Bool = false,
     tileCount: Int,
     accent: WorkspaceAccent = .standard
   ) {
@@ -35,6 +37,7 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
     self.directoryPath = directoryPath
     self.anchor = anchor
     self.shortcutDigit = shortcutDigit
+    self.isFolded = isFolded
     self.tileCount = tileCount
     self.accent = accent
   }
@@ -865,6 +868,7 @@ extension RoomStore {
                 directoryPath: workspace.directoryPath,
                 anchor: workspace.anchor,
                 shortcutDigit: workspace.shortcutDigit,
+                isFolded: workspace.isFolded,
                 tileCount: counts[workspace.id] ?? 0,
                 accent: workspace.accent
               )
