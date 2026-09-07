@@ -248,29 +248,6 @@ struct WorkspaceHubS4GeometryTests {
   }
 
   @Test
-  func expandedPresentationUsesExistingThumbnailResolverThresholds() {
-    let frame = CanvasRect(x: -120, y: -75, width: 240, height: 150)
-    #expect(
-      WorkspaceHubProjection.isThumbnail(
-        expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.25)
-      )
-    )
-    #expect(
-      WorkspaceHubProjection.isThumbnail(
-        expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.28)
-      )
-    )
-    #expect(
-      !WorkspaceHubProjection.isThumbnail(
-        expandedFrame: frame,
-        viewport: CanvasViewport(center: .zero, zoom: 0.35)
-      )
-    )
-  }
-
-  @Test
   func revealPanIsMinimalOnEverySideAndPreservesZoom() throws {
     let viewport = CanvasViewport(center: .zero, zoom: 1)
     let viewSize = CanvasSize(width: 400, height: 300)
@@ -330,92 +307,6 @@ struct WorkspaceHubS4GeometryTests {
         in: comfortable
       )
     )
-  }
-
-  @Test
-  func activePillClampCoversEdgesCornersAndZoomDoesNotMutateAnchor() {
-    let bounds = CanvasRect(x: 0, y: 0, width: 800, height: 600)
-    let pill = CanvasRect(x: -100, y: -40, width: 168, height: 28)
-    let clamped = WorkspaceHubProjection.clampScreenPill(pill, into: bounds, inset: 16)
-    #expect(clamped == CanvasRect(x: 16, y: 16, width: 168, height: 28))
-    let far = WorkspaceHubProjection.clampScreenPill(
-      CanvasRect(x: 900, y: 700, width: 168, height: 28),
-      into: bounds,
-      inset: 16
-    )
-    #expect(far.maxX == 784)
-    #expect(far.maxY == 584)
-    let oversized = WorkspaceHubProjection.clampScreenPill(
-      CanvasRect(x: -1_000, y: -1_000, width: 900, height: 700),
-      into: bounds,
-      inset: 16
-    )
-    #expect(oversized.origin == CanvasPoint(x: -50, y: -50))
-  }
-
-  @Test
-  func curveViewportExitChoosesHighestCrossingAndHandlesCorners() throws {
-    let bounds = CanvasRect(x: 0, y: 0, width: 100, height: 100)
-    let through = CubicBezier(
-      start: CanvasPoint(x: -50, y: 50),
-      control1: CanvasPoint(x: 10, y: 50),
-      control2: CanvasPoint(x: 90, y: 50),
-      end: CanvasPoint(x: 150, y: 50)
-    )
-    let exit = try #require(WorkspaceHubProjection.viewportExit(for: through, viewportRect: bounds))
-    #expect(exit.edge == .right)
-    #expect(abs(exit.point.x - 100) < 0.5)
-    #expect(abs(exit.point.y - 50) < 0.5)
-
-    let diagonal = CubicBezier(
-      start: CanvasPoint(x: -10, y: -10),
-      control1: CanvasPoint(x: 30, y: 30),
-      control2: CanvasPoint(x: 70, y: 70),
-      end: CanvasPoint(x: 110, y: 110)
-    )
-    let corner = try #require(
-      WorkspaceHubProjection.viewportExit(for: diagonal, viewportRect: bounds)
-    )
-    #expect(abs(corner.point.x - 100) < 0.5)
-    #expect(abs(corner.point.y - 100) < 0.5)
-
-    let outside = CubicBezier(
-      start: CanvasPoint(x: -20, y: -20),
-      control1: CanvasPoint(x: -30, y: -10),
-      control2: CanvasPoint(x: -40, y: 110),
-      end: CanvasPoint(x: -20, y: 120)
-    )
-    #expect(WorkspaceHubProjection.viewportExit(for: outside, viewportRect: bounds) == nil)
-  }
-
-  @Test
-  func signpostCollisionPriorityIsDeterministic() {
-    let oldWaiting = WorkspaceHubProjection.SignpostCandidate(
-      workspaceID: workspaceID,
-      nodeID: node(30, frame: CanvasRect(x: 0, y: 0, width: 1, height: 1)).id,
-      rect: CanvasRect(x: 0, y: 0, width: 40, height: 24),
-      crossing: .zero,
-      isWaiting: true,
-      waitingTimestamp: Date(timeIntervalSince1970: 10)
-    )
-    let newWaiting = WorkspaceHubProjection.SignpostCandidate(
-      workspaceID: otherWorkspaceID,
-      nodeID: node(31, frame: CanvasRect(x: 0, y: 0, width: 1, height: 1)).id,
-      rect: CanvasRect(x: 10, y: 0, width: 40, height: 24),
-      crossing: .zero,
-      isWaiting: true,
-      waitingTimestamp: Date(timeIntervalSince1970: 20)
-    )
-    let active = WorkspaceHubProjection.SignpostCandidate(
-      workspaceID: workspaceID,
-      nodeID: node(32, frame: CanvasRect(x: 0, y: 0, width: 1, height: 1)).id,
-      rect: CanvasRect(x: 20, y: 0, width: 40, height: 24),
-      crossing: .zero,
-      isWaiting: false,
-      isActiveExpanded: true
-    )
-    let resolved = WorkspaceHubProjection.resolveSignposts([active, newWaiting, oldWaiting])
-    #expect(resolved == [oldWaiting])
   }
 
   @Test

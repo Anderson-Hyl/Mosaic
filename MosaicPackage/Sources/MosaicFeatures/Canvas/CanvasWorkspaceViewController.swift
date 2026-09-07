@@ -451,18 +451,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor, frames in
       self?.onWorkspaceHubAnchorCommitted?(id, anchor, frames)
     }
-    workspace.canvasView.callbacks.wireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
-      self?.store.send(
-        .createTile(
-          kind: kind,
-          at: point,
-          agent: agent,
-          workspaceID: workspaceID,
-          snapToWorkspaceLayout: false,
-          placeInFrontColumn: true
-        )
-      )
-    }
     workspace.canvasView.callbacks.circleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
       self?.onCircleWireCreateTileRequested?(kind, agent, point, workspaceID)
     }

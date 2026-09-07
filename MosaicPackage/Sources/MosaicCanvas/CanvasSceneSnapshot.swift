@@ -213,13 +213,6 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceMemberMenuRequested:
     @MainActor @Sendable (UUID, CanvasNodeID, NSEvent) -> Void = { _, _, _ in }
   public var overviewWorkspacePickRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
-  public var wireCreateTileRequested:
-    @MainActor @Sendable (
-      _ kind: CanvasNodeKind,
-      _ agent: AgentTool?,
-      _ point: CanvasPoint,
-      _ workspaceID: UUID
-    ) -> Void = { _, _, _, _ in }
   public var circleWireCreateTileRequested:
     @MainActor @Sendable (CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void = { _, _, _, _ in }
   /// The circle wire was released on a free tile: connect it to the workspace.

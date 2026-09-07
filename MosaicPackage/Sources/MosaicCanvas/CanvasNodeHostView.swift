@@ -10,9 +10,6 @@ final class CanvasNodeHostView: NSView {
   private let scaleView = FlippedView(frame: .zero)
   private let glanceView = GlanceNodeView(frame: .zero)
   private let haloChrome = CALayer()
-  private let workspacePortLayer = CAShapeLayer()
-  private let workspacePortHaloLayer = CAShapeLayer()
-  private let workspacePortRingLayer = CAShapeLayer()
   private let contentFactory: CanvasNodeContentFactory
   private var worldSize: CGSize = .zero
   private var zoom: Double = 1
@@ -24,11 +21,6 @@ final class CanvasNodeHostView: NSView {
   private var appliedNode: CanvasNode?
   private var appliedIsSelected = false
   private var appliedInWindow = false
-  private var workspacePortEdge: PortEdge?
-  private var workspacePortAccent: WorkspaceAccent = .standard
-  private var workspacePortWaiting = false
-  private var workspacePortDirectoryLagging = false
-  private var workspacePortLamp: WorkspacePortLampKind = .idle
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
     contentView is GitNodeView || contentView is FilesNodeView
@@ -61,15 +53,6 @@ final class CanvasNodeHostView: NSView {
     haloChrome.masksToBounds = false
     haloChrome.isHidden = true
     layer?.insertSublayer(haloChrome, at: 0)
-    workspacePortLayer.name = "mosaic.workspacePort"
-    workspacePortHaloLayer.name = "mosaic.workspacePort.halo"
-    workspacePortRingLayer.name = "mosaic.workspacePort.ring"
-    for portLayer in [workspacePortHaloLayer, workspacePortLayer, workspacePortRingLayer] {
-      portLayer.fillColor = nil
-      portLayer.strokeColor = nil
-      portLayer.masksToBounds = false
-      layer?.addSublayer(portLayer)
-    }
     addTrackingArea(
       NSTrackingArea(
         rect: .zero,
@@ -90,13 +73,6 @@ final class CanvasNodeHostView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     if isDeparting { return nil }
-    if let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 {
-      let local = convert(point, from: superview)
-      let center = workspacePortLocalCenter(edge: edge)
-      if hypot(local.x - center.x, local.y - center.y) <= 12 {
-        return nil
-      }
-    }
     return super.hitTest(point)
   }
 
@@ -222,7 +198,6 @@ final class CanvasNodeHostView: NSView {
     }
     layoutGlance()
     applyFocusHalo()
-    applyWorkspacePort()
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -243,37 +218,6 @@ final class CanvasNodeHostView: NSView {
     isSettingCameraFrame = false
   }
 
-  func updateWorkspacePort(
-    _ edge: PortEdge?,
-    accent: WorkspaceAccent = .standard,
-    waiting: Bool = false,
-    directoryLagging: Bool = false,
-    lamp: WorkspacePortLampKind? = nil
-  ) {
-    workspacePortEdge = edge
-    workspacePortAccent = accent
-    workspacePortWaiting = waiting
-    workspacePortDirectoryLagging = directoryLagging
-    if let lamp {
-      workspacePortLamp = lamp
-    } else if waiting {
-      workspacePortLamp = .waiting
-    } else if directoryLagging {
-      workspacePortLamp = .lagging
-    } else {
-      workspacePortLamp = .idle
-    }
-    applyWorkspacePort()
-  }
-
-  var workspacePortEdgeForHitTest: PortEdge? { workspacePortEdge }
-
-  func workspacePortCenterInCanvas(_ canvas: NSView) -> CGPoint? {
-    guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else { return nil }
-    let local = workspacePortLocalCenter(edge: edge)
-    return canvas.convert(local, from: self)
-  }
-
   /// Content follows the host's size the moment it changes, not at the next
   /// layout pass. The canvas sets `update(node:…)` and `frame` in that order,
   /// so on the way into fullscreen the update would otherwise size the content
@@ -288,7 +232,6 @@ final class CanvasNodeHostView: NSView {
     }
     layoutGlance()
     applyFocusHalo()
-    applyWorkspacePort()
   }
 
   private var hasSettledContentGeometry: Bool {
@@ -374,55 +317,6 @@ final class CanvasNodeHostView: NSView {
       }
     }
     CATransaction.commit()
-  }
-
-  private func workspacePortLocalCenter(edge: PortEdge) -> CGPoint {
-    let titleInset: CGFloat
-    if worldSize.height > 0 {
-      titleInset = CGFloat(ExpandedWorkspaceLayout.tileTitlePortInset)
-        * (bounds.height / worldSize.height)
-    } else {
-      titleInset = min(bounds.height / 2, TileChrome.titleBarHeight(theme: theme) * 0.5)
-    }
-    switch edge {
-    case .left:
-      return CGPoint(x: 0, y: titleInset)
-    case .right:
-      return CGPoint(x: bounds.width, y: titleInset)
-    case .top:
-      return CGPoint(x: bounds.midX, y: 0)
-    case .bottom:
-      return CGPoint(x: bounds.midX, y: bounds.height)
-    }
-  }
-
-  private func applyWorkspacePort() {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
-    let portLayers = [workspacePortHaloLayer, workspacePortLayer, workspacePortRingLayer]
-    guard let edge = workspacePortEdge, bounds.width > 0, bounds.height > 0 else {
-      for portLayer in portLayers {
-        portLayer.isHidden = true
-        portLayer.path = nil
-      }
-      return
-    }
-    let scale = window?.backingScaleFactor ?? 2
-    for portLayer in portLayers {
-      portLayer.isHidden = false
-      portLayer.frame = bounds
-      portLayer.contentsScale = scale
-    }
-    WorkspacePortLampChrome.paint(
-      lamp: workspacePortLamp,
-      core: workspacePortLayer,
-      halo: workspacePortHaloLayer,
-      ring: workspacePortRingLayer,
-      at: workspacePortLocalCenter(edge: edge),
-      theme: theme,
-      accent: workspacePortAccent.rgba
-    )
   }
 
   override func rightMouseDown(with event: NSEvent) {

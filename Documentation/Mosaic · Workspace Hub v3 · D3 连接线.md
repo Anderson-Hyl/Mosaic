@@ -217,8 +217,8 @@ Stitch 的边是 SwiftUI 视图：每条边一个 `Shape`，在 body 里按当�
    waiting 最后）；更新 `WorkspaceHarnessRendererTests` 的 `collapsedWiresConvergeAtFacingCapsuleEdge` 读 `segments[0]`；
    `WorkspaceCirclePreviewTests` 的相机缓存测试改为删除 UUID 最大的成员，另加只重算一条 / hover 提升 / 线形切换重算；
    `WorkspaceCircleAppearanceTests` 增加沿段虚线像素断言；`WorkspaceCircleSelectionTests` 比较 candidate 的 nodeID / frame。
-8. 快照：`WorkspaceHarnessSnapshotDump` 目前只渲染 comb；在 `dumpHarnessRooms` 内循环 comb / circuit / curve，
-   翻转 `circlePreviewEnabled` 与 `circleWireShape`，每个 room 加一张 free tile 并触发拖线候选，文件名带线形。
+8. 快照：`WorkspaceHarnessSnapshotDump` 目前只渲染 circular hubs；在 `dumpHarnessRooms` 内循环 circuit / curve，
+   每个 room 加一张 free tile 并触发拖线候选，文件名带线形。
    运行：`MOSAIC_DUMP_WORKSPACE_HARNESS=<dir> swift test --filter WorkspaceHarnessSnapshotDump`。
 
 风险：迟滞让路由依赖历史，`WorkspaceCircleSelectionTests` 的拖动前后相等断言可能变脆，必要时比较 hubPoint / tilePoint / tileEdge；
