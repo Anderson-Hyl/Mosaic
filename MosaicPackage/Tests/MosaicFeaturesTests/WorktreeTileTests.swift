@@ -82,14 +82,13 @@ struct WorktreeTileTests {
       $0.worktreeSheet = nil
     }
     await store.receive(\.canvas.focusRegion)
-    await store.receive(\.outlineLoaded)
 
     let region = try #require(store.state.canvas.workspaces.first { $0.name == "feature-login" })
     #expect(region.directoryPath == path)
     #expect(store.state.activeWorkspaceID == region.id)
     #expect(store.state.activeWorkspaceDirectory == path)
 
-    let inside = store.state.canvas.nodes.filter { region.contains($0.frame) }
+    let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }
     let filesTile = try #require(inside.first { $0.kind == .files })
     let gitTile = try #require(inside.first { $0.kind == .git })
     let shell = try #require(inside.first { $0.kind == .terminal })
@@ -113,10 +112,9 @@ struct WorktreeTileTests {
       $0.worktreeSheet = nil
     }
     await store.receive(\.canvas.focusRegion)
-    await store.receive(\.outlineLoaded)
 
     let region = try #require(store.state.canvas.workspaces.first { $0.name == "feature-agent" })
-    let inside = store.state.canvas.nodes.filter { region.contains($0.frame) }
+    let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }
     let agent = try #require(inside.first { $0.kind == .agent })
     #expect(inside.contains { $0.kind == .terminal } == false)
     #expect(agent.title == AgentTool.claude.title)
@@ -142,14 +140,13 @@ struct WorktreeTileTests {
       )
       await store.receive(\.worktreeReady)
       await store.receive(\.canvas.focusRegion)
-      await store.receive(\.outlineLoaded)
       let expected = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
         worktreeName: "feature-tile"
       )
       #expect(FileManager.default.fileExists(atPath: expected))
       let region = try #require(store.state.canvas.workspaces.first { $0.directoryPath == expected })
-      let inside = store.state.canvas.nodes.filter { region.contains($0.frame) }
+      let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }
       #expect(inside.contains { $0.kind == .files })
       #expect(inside.contains { $0.kind == .git })
       #expect(inside.contains { $0.kind == .terminal })
@@ -179,13 +176,12 @@ struct WorktreeTileTests {
       )
       await store.receive(\.worktreeReady)
       await store.receive(\.canvas.focusRegion)
-      await store.receive(\.outlineLoaded)
       let expected = try GitWorktree.path(
         repositoryRoot: try GitWorktree.repositoryRoot(at: repo.path),
         worktreeName: "feature-grok"
       )
       let region = try #require(store.state.canvas.workspaces.first { $0.directoryPath == expected })
-      let inside = store.state.canvas.nodes.filter { region.contains($0.frame) }
+      let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }
       let agent = try #require(inside.first { $0.kind == .agent })
       #expect(inside.contains { $0.kind == .terminal } == false)
       #expect(agent.content == AgentTool.grok.rawValue)

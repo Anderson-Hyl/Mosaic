@@ -116,6 +116,50 @@ struct CanvasChromeViewTests {
   }
 
   @Test
+  func windowNavigationRemovesDuplicatesAndClosesTheLeadingGap() {
+    _ = NSApplication.shared
+    let view = CanvasWorkspaceNSView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+    view.navigationIsInWindowToolbar = true
+    view.layoutSubtreeIfNeeded()
+    #expect(view.lobbyButton.isHidden && view.jumpPaletteButton.isHidden)
+    #expect(view.roomPill.isHidden && view.chromeView.isHidden)
+    #expect(abs(view.soundtrackTransport.frame.maxX - (view.bounds.maxX - 12)) < 0.5)
+    #expect(abs(view.roomPill.frame.minX - 12) < 0.5)
+    #expect(abs(view.chromeView.frame.minX - view.roomPill.frame.maxX - 8) < 0.5)
+
+    view.isSidebarPinned = true
+    view.layoutSubtreeIfNeeded()
+    #expect(view.roomPill.isHidden)
+    #expect(abs(view.chromeView.frame.minX - 12) < 0.5)
+
+    view.navigationIsInWindowToolbar = false
+    view.isSidebarPinned = false
+    view.layoutSubtreeIfNeeded()
+    #expect(!view.lobbyButton.isHidden && !view.jumpPaletteButton.isHidden)
+    #expect(!view.roomPill.isHidden && !view.chromeView.isHidden)
+    #expect(view.soundtrackTransport.frame.maxX < view.bounds.maxX - 20)
+    #expect(abs(view.roomPill.frame.minX - view.lobbyButton.frame.maxX - 8) < 0.5)
+  }
+
+  @Test
+  func popoverContentUsesHostChromeAndDoesNotCollapseIntoAPill() {
+    let chrome = makeChrome()
+    chrome.usePopoverPresentation()
+    chrome.setExpanded(false, animated: false)
+    #expect(chrome.isExpanded)
+    #expect(chrome.plateLayerForTesting?.backgroundColor == nil)
+    #expect(chrome.plateLayerForTesting?.borderWidth == 0)
+    #expect(chrome.plateLayerForTesting?.shadowOpacity == 0)
+    let before = chrome.fittingSize.height
+    var notified = false
+    chrome.onPreferredSizeChange = { notified = true }
+    chrome.toggleShortcutsForTesting()
+    #expect(notified)
+    #expect(chrome.fittingSize.height > before)
+    #expect(chrome.zoomPercentTextForTesting == "112%")
+  }
+
+  @Test
   func zoomRowFiresTheVisibleCommands() {
     let chrome = makeChrome()
     var zoomIn = 0

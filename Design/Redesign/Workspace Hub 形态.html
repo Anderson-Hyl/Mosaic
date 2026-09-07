@@ -1,0 +1,878 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace Hub 形态</title>
+</head>
+<body>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{--bg:#EEF1F5;--surface:#FFFFFF;--ink:#15191F;--muted:#5B6572;--line:#D3DAE3;--accent:#2D74CC;--accent-soft:#E3EDF9;--ok:#2F7A3D;--bad:#B23A3A;--sketch-border:#2A323D;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0F1216;--surface:#171B21;--ink:#F2F5FA;--muted:#98A2AE;--line:#2A313A;--accent:#5C9BEA;--accent-soft:#1B2A3E;--ok:#7CB878;--bad:#E07070;--sketch-border:#3A4350}}
+:root[data-theme="dark"]{--bg:#0F1216;--surface:#171B21;--ink:#F2F5FA;--muted:#98A2AE;--line:#2A313A;--accent:#5C9BEA;--accent-soft:#1B2A3E;--ok:#7CB878;--bad:#E07070;--sketch-border:#3A4350}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 "IBM Plex Sans","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:40px 24px 80px}
+.eyebrow{font:500 11px/1 "IBM Plex Mono",Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:30px;line-height:1.25;margin:12px 0 16px;font-weight:600;text-wrap:balance;max-width:20em}
+h2{font-size:20px;line-height:1.3;margin:56px 0 12px;font-weight:600;padding-top:20px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:0 0 4px;font-weight:600}
+p{margin:0 0 12px}
+.prose{max-width:42em}
+.lead{font-size:17px;line-height:1.65;max-width:42em;margin-bottom:12px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;font:12px/1.6 "IBM Plex Mono",Menlo,monospace;color:var(--muted)}
+.board{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px 28px;padding:24px 0}
+.board + .board{border-top:1px solid var(--line)}
+figure{margin:0}
+figure svg{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--sketch-border)}
+figcaption{font:12px/1.5 "IBM Plex Mono",Menlo,monospace;color:var(--muted);margin-top:8px}
+.letter{font:500 11px/1 "IBM Plex Mono",Menlo,monospace;letter-spacing:.1em;color:var(--accent);margin-right:8px}
+.desc{color:var(--muted);margin-bottom:10px}
+ul.pc{list-style:none;padding:0;margin:0 0 10px}
+ul.pc li{position:relative;padding-left:18px;margin-bottom:4px}
+ul.pro li::before{content:"+";position:absolute;left:0;color:var(--ok);font-weight:600}
+ul.con li::before{content:"−";position:absolute;left:0;color:var(--bad);font-weight:600}
+.verdict{border-left:2px solid var(--accent);padding:2px 0 2px 12px;margin-top:8px}
+.verdict b{color:var(--accent)}
+.states{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0 8px}
+ul.rules{padding-left:0;list-style:none;max-width:46em;margin:12px 0}
+ul.rules li{padding:8px 0;border-bottom:1px solid var(--line)}
+ul.rules li:last-child{border-bottom:0}
+ul.plain{max-width:42em;padding-left:1.2em;margin:0 0 12px}
+ul.plain li{margin-bottom:6px}
+.tablewrap{overflow-x:auto;margin:12px 0 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font:500 11px/1.4 "IBM Plex Mono",Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+code{font:13px "IBM Plex Mono",Menlo,monospace;background:var(--accent-soft);padding:1px 5px;border-radius:3px}
+.reco{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-top:16px}
+.wide{margin:16px 0 4px}
+@media (max-width:860px){.board{grid-template-columns:1fr}.states{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+<div class="wrap">
+<header>
+<div class="eyebrow">Mosaic · Workspace hub · 讨论稿 · 2026-09-03</div>
+<h1>配置好的 Workspace 该长什么样</h1>
+<p class="lead">先说结论：不做章鱼，也不做会自动排版的一列。hub 是成员列的"列首"，端口沿朝向成员的那条边排成一列，线是横向的短 S 曲线；静止时只剩一枚胶囊和 tile 上的端点。放射只在用户自己把 tile 摆成一圈时才出现，它是退化形态，不是默认形态。</p>
+<div class="meta"><span>输入：设计稿 round 5a 线束</span><span>文档状态：v1 形态推演</span><span>最新视觉基线：Workspace Hub v2 设计规范</span><span>只讨论，不改代码</span></div>
+<div class="reco"><b>版本提示。</b>本页保留“单侧梳 / 静止即标记”的形态比较、交互发散和折叠讨论。2026-09-04 新概念图对应的方形 Hub、连接环、关系线状态和多 Workspace 视觉，以 <code>Documentation/Mosaic · Handoff · Workspace Hub v2 设计规范.md</code> 为准。</div>
+</header>
+
+<section class="prose">
+<h2>先把"形态"拆成三件事</h2>
+<p>文档已经定了 open = highlight, not reflow：hub 永远不搬 tile，tile 的位置永远是用户的。所以"章鱼还是一列"不是一个布局开关，而是三个默认值叠加出来的结果：</p>
+<ul class="plain">
+<li><b>hub 落在哪。</b>⌘G、Worktree… 和拖入文件夹创建时，hub 相对成员放在哪；quick add 出来的新 tile 落在哪。</li>
+<li><b>端口怎么排。</b>绕 hub 一周按极角排，还是沿一条边按位置排成列表。</li>
+<li><b>线怎么走。</b>直线、横向 S 曲线，还是正交的短 stub。</li>
+</ul>
+<p>下面五种形态是这三个默认值的不同组合。用户随后怎么摆 tile，形态就跟着变；方案决定的只是"大多数时候长什么样"。</p>
+</section>
+
+<section>
+<h2>五种形态</h2>
+
+<div class="board">
+<figure data-scene="A" data-alt="放射形态：hub 在中间，六张 tile 环绕，线从四边直出"><figcaption>A · 放射。hub 在成员中间，端口散在四边，线按极角直出。</figcaption></figure>
+<div>
+<h3><span class="letter">A</span>放射（章鱼）</h3>
+<p class="desc">hub 在成员中间，端口散在四边，线按极角直出。</p>
+<ul class="pc pro">
+<li>hub 是显然的中心，任何方向都能长。</li>
+<li>不假设方向，hub 怎么拖都不用翻面。</li>
+<li>⌘G 圈住一圈 tile 时，天然就是这个样子。</li>
+</ul>
+<ul class="pc con">
+<li>中心是主角 tile（Agent）想待的位置；hub 一占，Agent 只能靠边。</li>
+<li>端口没有顺序，也没有一个固定的"下一个空口"可拖。</li>
+<li>四边都是线。蜘蛛感来自方向而不是数量，这正是旧方案的噪音换了个形状。</li>
+<li>同一 Room 里两三个 hub 的星会互相交错；展开的卡片在中心长大会压住 tile。</li>
+</ul>
+<p class="verdict"><b>判断</b>：作为退化形态可以接受，作为默认形态不行。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="B" data-alt="单侧梳形态：hub 竖卡在左，端口排成一列，线向右接到两列 tile"><figcaption>B · 单侧梳。hub 是竖卡，端口沿正面排成列表，线是横向 S 曲线。</figcaption></figure>
+<div>
+<h3><span class="letter">B</span>单侧梳</h3>
+<p class="desc">hub 是一张竖卡，端口沿朝向成员的一条边排成列表，线是横向 S 曲线。</p>
+<ul class="pc pro">
+<li>端口就是成员列表：哪根变琥珀一眼看到，顺序与 sidebar、⌘K 同构。</li>
+<li>列尾固定一个空口，拖线有固定起点。</li>
+<li>hub 在纵向有生长空间，不和 tile 争位；多个 hub 像多张工作台上下排开。</li>
+<li>成员紧贴时，线只在缝隙里露出一小段。</li>
+</ul>
+<ul class="pc con">
+<li>假定了"正面"：hub 拖到成员另一侧要翻面，需要迟滞。</li>
+<li>tile 放到背面或上下时要走背面、顶、底边端口，线会绕。</li>
+<li>端口列有容量，超过 8 个要压缩间距。</li>
+</ul>
+<p class="verdict"><b>判断</b>：推荐。它把噪音限制在一个方向和一小段缝隙里。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="C" data-alt="母线形态：胶囊在脊线一端，tile 分布在脊线两侧，各用短 stub 接上"><figcaption>C · 母线。hub 在脊线一端，tile 沿脊线两侧用短 stub 接上。</figcaption></figure>
+<div>
+<h3><span class="letter">C</span>母线</h3>
+<p class="desc">hub 在一条脊线的一端，tile 沿脊线两侧各用一小段 stub 接上。</p>
+<ul class="pc pro">
+<li>每张 tile 只有一小段线，零交叉，线性增长。</li>
+<li>从远处只是一根线；脊线本身是天然的放置目标。</li>
+</ul>
+<ul class="pc con">
+<li>脊线又是一个要摆放、要维护的几何，旧 Region 边框的影子回来了。</li>
+<li>离脊远的 tile 要拉长 stub，"沿脊排列"变成隐性的布局要求。</li>
+<li>两个 hub 的脊会交叉；一条横线容易被读成时间轴或数据流。</li>
+</ul>
+<p class="verdict"><b>判断</b>：不推荐。它用几何换整洁，而几何正是这次要拿掉的东西。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="D" data-alt="集束形态：一根主干从 hub 出发，在两个分叉点分出支线到各 tile"><figcaption>D · 集束。线先合成一根主干，靠近 tile 再分叉。</figcaption></figure>
+<div>
+<h3><span class="letter">D</span>集束</h3>
+<p class="desc">线先合成一根主干，靠近 tile 时再分叉，线束的字面画法。</p>
+<ul class="pc pro">
+<li>静止时只有一根线，用墨最少。</li>
+<li>"线束"隐喻最直白。</li>
+</ul>
+<ul class="pc con">
+<li>分叉点随 tile 移动而跳，需要路由；文档已否决 obstacle routing。</li>
+<li>tile 分布两侧时要两根主干。</li>
+<li>从单根支线拔掉 tile 的可供性弱；琥珀在主干段分不清是哪一根。</li>
+</ul>
+<p class="verdict"><b>判断</b>：不推荐。好看的静态图，做不好的动态图。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="E" data-alt="只标记形态：没有常显的线，每张 tile 标题栏带 workspace 标签，hover 时才出现一根虚线"><figcaption>E · 只标记。静止时没有线，tile 端点带颜色与名字。</figcaption></figure>
+<div>
+<h3><span class="letter">E</span>只标记</h3>
+<p class="desc">静止时没有线。tile 端点带 workspace 颜色与名字，hub 是胶囊；线只在 hover、展开、拖线和 waiting 时出现。</p>
+<ul class="pc pro">
+<li>零静态噪音，50 张 tile 也不乱。</li>
+<li>归属在 tile 本地就能读，不用顺线找；没有路由问题。</li>
+</ul>
+<ul class="pc con">
+<li>关系不能一眼扫出来，要靠颜色和名字记忆；不能只靠颜色，端点上必须有名字或形状。</li>
+<li>"拖线连接"失去了静止时的可供性。</li>
+<li>设计稿"顺着琥珀线看过去"的叙事要展开后才成立。</li>
+</ul>
+<p class="verdict"><b>判断</b>：它不是独立方案，而是 collapsed 状态该有的样子。文档里的渐进显隐已经在往这里走。</p>
+</div>
+</div>
+</section>
+
+<section>
+<h2>建议：梳为默认，放射为退化，静止即标记</h2>
+<p class="prose">三个默认值分别取：hub 放在成员一侧、端口沿正面一条边排成列表、线是横向 S 曲线。放射不被禁止，只在用户自己把 tile 摆成一圈时出现；静止状态就是方案 E。三个状态如下。</p>
+<div class="states">
+<figure data-scene="rest" data-alt="静止状态：胶囊加紧贴的五张 tile，线几乎看不见"><figcaption>静止：胶囊 + tile 端点，线几乎只在缝隙里；waiting 的琥珀端点仍可见。</figcaption></figure>
+<figure data-scene="expanded" data-alt="展开状态：hub 卡片带端口列表，线满亮"><figcaption>展开：端口列表、线满亮、相机 fit 到 hub ∪ 成员。</figcaption></figure>
+<figure data-scene="spread" data-alt="拖散状态：一张 tile 被拖远，线变长；一张 tile 在 hub 背面，走背面端口"><figcaption>拖散：线随离散变长；背面端口只在有成员真在那边时出现。</figcaption></figure>
+</div>
+<ul class="rules">
+<li><b>出生位置。</b>quick add、Worktree… 和拖入文件夹生成的 tile 落在 hub 正面的一列，下一个空位。文档里"放在 hub 周围"改为"放在 hub 正面成列"。</li>
+<li><b>⌘G 的 hub 落点。</b>选集包围盒的左侧、与顶部对齐；左侧没空间依次试上、右、下。不用"附近的 free point"或质心，质心几乎总是压在 tile 上。</li>
+<li><b>端口是一条边上的列表。</b>正面由成员多数决定，默认右侧（sidebar 在左，阅读从左到右）。端口按成员在这条边上的投影位置排序，同一条边上的线永不交叉；列尾固定一个空口作为拖线起点。背面、顶、底边的端口只在有成员真在那边时出现。若成员多在下方（一排宽终端），正面就是底边，端口横排，同一个模型，不需要第二种 hub。</li>
+<li><b>线的画法。</b>横向 S 曲线，画在 tile 下面，端点落在 tile 标题栏靠近 hub 的那个角。成员紧贴时只剩缝隙里的一小段。</li>
+<li><b>翻面有迟滞。</b>hub 越过成员包围盒中线约四分之一 tile 宽才翻；翻面动画受 Reduce Motion 约束。</li>
+<li><b>收起即汇拢。</b>收起时线汇到胶囊右端，展开就是扇开。这是这套形态里唯一的动效。</li>
+<li><b>不做手动排序。</b>v1 端口顺序随 tile 位置变化，交换时动画；手动排序留给以后。</li>
+</ul>
+<figure class="wide" data-scene="multi" data-alt="同一 Room 里三个 hub：两张展开的工作台上下排开，第三个收起成胶囊"><figcaption>同一 Room 里三个 worktree hub：三张工作台上下排开，互不交错。这正是 v1 的成功标准场景。</figcaption></figure>
+</section>
+
+<section>
+<h2>把 B 做到眼前一亮：线能做的事</h2>
+<p class="prose">"原来还可以这样"来自交互，不来自动效。线和端口不只是表示归属，它们是可以拿在手里用的东西。下面每一条都是一个新的动作，用一次就明白 hub 替你做了什么。动效只在最后负责解释这些动作。</p>
+
+<div class="board">
+<figure data-scene="panel" data-alt="hub 正面是一条面板：每个端口是一盏灯并标有 ⌘数字，hover Agent 的端口弹出预览小窗"><figcaption>面板。端口 = 灯 + ⌘数字 + hover 预览 + 点击跳转 + 右键成员菜单。</figcaption></figure>
+<div>
+<h3>面板：站在 hub 上操作五个终端</h3>
+<p class="desc">端口列不只是接线的地方，它是这组 tile 的面板和遥控器。</p>
+<ul class="plain">
+<li>每个端口是一盏灯，沿用 TileAttentionDot 的语义：运行实心，空闲半透明，waiting 琥珀加一圈晕，已退出灰环，目录没跟上空心。</li>
+<li>端口旁标 ⌘数字。点端口等于按 ⌘数字，镜头跳到那张 tile；hover 端口弹出 preview 档的小窗，看 agent 最后两行不用移镜头。</li>
+<li>右键端口是成员菜单：Restart here、Send cd…、Disconnect、Move to…。不用先找到 tile 再右键。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：不用去找 tile，站在 hub 上就能看完、操作完五个终端。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="grow" data-alt="从 hub 列尾的空口拉出一根虚线到空白处，指针处弹出 Shell、Agent、Files、Git 四项小菜单，下面有一张虚线的新 tile"><figcaption>拉线到空白处。松手就在那里新建一张 tile，并且已经接上。</figcaption></figure>
+<div>
+<h3>拉线到空白处：在那里长出一张 tile</h3>
+<p class="desc">从列尾空口拉线，落点是 tile 就接上；落点是空白，就在那里新建一张并接上。</p>
+<ul class="plain">
+<li>松手时弹一个四项小菜单：Shell、Agent、Files、Git，回车选第一个。目录已经是 workspace 的。</li>
+<li>一个手势同时决定"接到哪个 hub"和"放在哪里"。quick add 按钮只是它的快捷版，落在列尾。</li>
+<li>落点：connecting 状态多一个分支，走同一条 createTile(workspaceID:)。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：想要一个终端，从 hub 拉一根线到你想放的地方就行。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="toss" data-alt="一张 Shell tile 被拖到 hub 卡片上，卡片亮起并显示"接到 mosaic · 松手"，右侧列尾有一个虚线的归位空位"><figcaption>扔到 hub 上。接上，并归位到列尾的空位。</figcaption></figure>
+<div>
+<h3>扔到 hub 上：接上并归位</h3>
+<p class="desc">把任何 tile 拖到 hub 卡片上松手，它接上这个 workspace，并落到列尾的空位。</p>
+<ul class="plain">
+<li>只有 hub 卡片这一块是目标：指针进入卡片 250 ms 后卡片亮起并显示"接到 mosaic"，Esc 取消，一次 undo 还原。tile 从 hub 旁边经过，什么也不会发生。</li>
+<li>这是对文档里"tile 拖动永远只改 frame"的唯一显式例外，范围只有卡片本身，不是区域。</li>
+<li>多张 tile 仍用 ⌘G。这个手势是给"顺手扔一张"的。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：像把文件扔进文件夹一样，把 tile 扔进 workspace。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="leash" data-alt="一根长线连到远处的 Shell tile，指针抓住线段中间往 hub 方向拖"><figcaption>线是牵引绳。抓住线段拖，远处的 tile 跟着回来。</figcaption></figure>
+<div>
+<h3>线是牵引绳：把跑远的 tile 拽回来</h3>
+<p class="desc">线可以拿在手里。拖线段，另一端的 tile 跟着走；双击线，tile 直接收回列尾的空位。</p>
+<ul class="plain">
+<li>这解决了"成员离得太远，fit 过度缩小"的问题（异议 6），而且不是自动布局，是你自己拉的。</li>
+<li>线的命中范围是可见段的 8 px，只在 hub 展开时可拖，避免误碰。</li>
+<li>拽回的 tile 只改 frame，大小不变。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：原来线是可以拉的。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="tab" data-alt="Git tile 带焦点环，hub 上对应端口有高亮圈，端口列旁标着 Tab 方向，底部一排按键说明"><figcaption>Tab 沿线走。⌘⇧1 进入，Tab 沿端口顺序移动焦点。</figcaption></figure>
+<div>
+<h3>Tab 沿线走：键盘在成员间轮换</h3>
+<p class="desc">⌘⇧1 进入 workspace 后，Tab 和 ⇧Tab 沿端口顺序在成员间移动焦点，⏎ 进入 tile 内容，Esc 收起。</p>
+<ul class="plain">
+<li>端口顺序就是 Tab 顺序。这是 B 独有的资产，放射形态没有顺序可循。</li>
+<li>焦点移动时镜头只在目标出画时才平移，不来回跳。</li>
+<li>和 tile 的 ⌘数字并存：⌘数字是直达，Tab 是顺着看。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：五个终端之间不用碰鼠标。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="wayfind" data-alt="两根线在视口边缘停下，各挂一枚带名字和 ⌘数字的指路牌，等待中的那枚是琥珀色"><figcaption>指路牌。线出画的地方挂一枚牌，点一下镜头过去。</figcaption></figure>
+<div>
+<h3>指路牌：线出画的地方</h3>
+<p class="desc">成员在画外时，线在视口边缘停下，挂一枚牌：名字、⌘数字，waiting 时整枚变琥珀。点一下镜头过去。</p>
+<ul class="plain">
+<li>只给展开的 workspace 和 waiting 的线挂牌，其余线到边缘就淡出。</li>
+<li>⌥` 的 inbox 仍是 Room 级，指路牌是 workspace 级，两者不重复。</li>
+<li>落点：wire path 与 viewport 的交点在重画剔除时已经算过，牌是 screen-space 的小 view。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：无限画布上第一次有了"顺着线走"的方向感。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="dock" data-alt="镜头钻进一张 Agent tile，hub 的胶囊贴在视口左边，胶囊里有五盏灯"><figcaption>跟随。当前 workspace 的胶囊永不出画。</figcaption></figure>
+<div>
+<h3>跟随：胶囊永不出画</h3>
+<p class="desc">规则只有一条：当前 workspace 的胶囊 clamp 在视口内。</p>
+<ul class="plain">
+<li>锚点出画时它贴到最近的边跟着你走，镜头回来它回到锚点。</li>
+<li>胶囊里五盏灯就是五张 tile，和面板同一套状态。点灯同样是跳转。</li>
+<li>只对 active workspace 做，其他 hub 的胶囊照旧留在锚点。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：workspace 的上下文永远离你一次点击。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="carry" data-alt="按住 ⌥ 拖 hub，hub 和三张成员 tile 一起移动，原位置留下虚线轮廓"><figcaption>⌥ 拖 hub。整组一起走，相对位置不变。</figcaption></figure>
+<div>
+<h3>⌥ 拖 hub：整组搬走</h3>
+<p class="desc">普通拖 hub 只动 hub（已定）。按住 ⌥ 拖，hub 和所有成员一起走，相对位置不变。</p>
+<ul class="plain">
+<li>这是 Move Workspace to Room 的同 Room 版本，用同一段"保持相对位置"的代码。</li>
+<li>旧 Region 拖框会带着 tile 走。这个习惯用一个修饰键找回来，而且是显式的。</li>
+<li>拖动中只平移 harness 容器，松手才提交一次 action。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：hub 是整张工作台的把手。</p>
+</div>
+</div>
+
+<h3 style="margin-top:24px">手势语法</h3>
+<p class="prose">所有动作都是"从哪里拖到哪里"，一张表说完。同一个起点在不同落点上做不同的事，没有第二套手势要学。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>起点</th><th>落点或动作</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>列尾空口</td><td>拖到 tile</td><td>连接</td></tr>
+<tr><td>列尾空口</td><td>拖到空白</td><td>在那里新建并连接（Shell / Agent / Files / Git）</td></tr>
+<tr><td>tile 端点</td><td>拖到空白</td><td>断开，原目录 pin 住</td></tr>
+<tr><td>tile 端点</td><td>拖到另一个 hub 的空口</td><td>换接，"Move from A to B"</td></tr>
+<tr><td>tile</td><td>拖到 hub 卡片</td><td>连接并归位到列尾</td></tr>
+<tr><td>tile</td><td>拖到其他任何地方</td><td>只移动，归属不变</td></tr>
+<tr><td>线段</td><td>拖</td><td>另一端的 tile 跟着走</td></tr>
+<tr><td>线段</td><td>双击</td><td>tile 收回列尾空位</td></tr>
+<tr><td>hub</td><td>拖</td><td>只动 hub</td></tr>
+<tr><td>hub</td><td>⌥ 拖</td><td>整组一起走</td></tr>
+<tr><td>端口</td><td>点 / hover / 右键</td><td>跳转 / 预览 / 成员菜单</td></tr>
+<tr><td>键盘</td><td>⌘⇧n · Tab · ⇧Tab · ⏎ · Esc</td><td>进入 · 下一个 · 上一个 · 进内容 · 收起</td></tr>
+<tr><td>hub</td><td>折叠按钮 / 右键 / ⌘⇧H</td><td>整组收进 hub，再按展开</td></tr>
+<tr><td>折叠卡片上的芯片</td><td>点</td><td>只露出那一张并跳过去</td></tr>
+<tr><td>⌥O</td><td>轻点锁定 / 按住即松开退出</td><td>俯瞰：成员收进 hub，只剩卡片</td></tr>
+</tbody></table></div>
+
+<h3 style="margin-top:24px">动效只负责解释这些动作</h3>
+<div class="tablewrap"><table>
+<thead><tr><th>动效</th><th>触发</th><th>时长</th><th>Reduce Motion</th><th>落点</th></tr></thead>
+<tbody>
+<tr><td>扇开</td><td>点胶囊、⌘⇧数字、⌘K</td><td>220 ms，端口错开 30 ms</td><td>直接展开</td><td>WorkspaceHubView + harness layer</td></tr>
+<tr><td>吸附</td><td>拖线进入 tile 24 px</td><td>120 ms，一次 haptic</td><td>直接吸附，无 haptic</td><td>WorkspaceHarnessController</td></tr>
+<tr><td>回缩</td><td>断开松手</td><td>200 ms</td><td>直接消失</td><td>harness layer</td></tr>
+<tr><td>出生</td><td>quick add、拉线到空白</td><td>260 ms</td><td>直接出现</td><td>createTile(workspaceID:) 完成后</td></tr>
+<tr><td>脉冲</td><td>waiting 开始</td><td>600 ms，一次</td><td>直接点亮</td><td>TileAttentionStore → CAShapeLayer</td></tr>
+<tr><td>拎起</td><td>拖 hub、⌥ 拖 hub</td><td>线滞后不超过 60 ms</td><td>无滞后</td><td>mouseDragged 的 transient state</td></tr>
+</tbody></table></div>
+<p class="prose"><b>不做的事。</b>没有常驻呼吸，没有电流流动（设计稿异议 5 已否决数据流暗示），没有声音，指路牌不叠加。眼前一亮来自这些动作本身，动效只是让动作被看见。</p>
+</section>
+
+<section>
+<h2>收进来：一键折叠，俯瞰只看 hub</h2>
+<p class="prose">两条都基于同一个能力：hub 可以把成员收进来。折叠是持久的、按 workspace 的；俯瞰是临时的、全 Room 的。它们共用一种收起态的画法，也共用一条规则：收进来的 tile 会话照跑、注意力照报，只是不占你的视线。</p>
+
+<div class="board">
+<figure data-scene="fold" data-alt="hub 卡片处于折叠态，显示已收起和一排成员芯片，原来 tile 的位置只剩极淡的虚线脚印"><figcaption>折叠。成员隐藏但占位，卡片上留一排芯片。</figcaption></figure>
+<div>
+<h3>一键折叠：把整组收进 hub</h3>
+<p class="desc">折叠后成员 tile 隐藏，hub 卡片上多一排成员芯片；会话不中断。</p>
+<ul class="plain">
+<li>触发：卡片上的折叠按钮、hub 右键菜单、当前 workspace 时按 ⌘⇧H（键位待与菜单核对）。再按一次展开。</li>
+<li>隐藏 = 成员 ∧ hub 已折叠 ∧ 未被露出。它是推导出来的，不是每张 tile 一个 flag：断开、换接、删除 workspace 都自然让 tile 重新可见。持久化只加一列 workspaces.isFolded。</li>
+<li>隐藏的 tile 仍占位：open-space 找空位时把它们算作已占，展开时不会叠在别人身上。</li>
+<li>隐藏的 tile 不进框选、不进命中，但进 ⌘K、⌘数字和 ⌥` inbox：跳过去就露出它。MCP 的 list_tiles 回 hidden: true。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：不用的 worktree 一键收起，画布只剩一张卡片，终端还在后台跑。上一轮"折"的想法换成 hub 之后终于有地方放。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="reveal" data-alt="折叠卡片上 Agent 芯片被点亮，只有 Agent tile 露出并连着一根琥珀线，其余成员仍是脚印"><figcaption>露出一张。点芯片只露出那一张，其余仍隐藏。</figcaption></figure>
+<div>
+<h3>露出一张：折叠时也能只看一个</h3>
+<p class="desc">折叠卡片上的成员芯片可以点：只露出那一张，其余仍隐藏。</p>
+<ul class="plain">
+<li>芯片 = 名字 + ⌘数字 + 灯。点芯片露出并跳过去，再点收回。</li>
+<li>⌥` 跳到折叠中的 waiting 成员，走同一条"露出一张"路径，不会把整组都打开。</li>
+<li>露出是运行时状态，重开 Room 回到全折叠。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：折叠不是全有全无。</p>
+</div>
+</div>
+
+<div class="board">
+<figure data-scene="overview" data-alt="Room 俯瞰：三张 hub 卡片和两张自由 tile 的身份卡，成员只剩淡淡的脚印，右上角是 ⌥` 的 inbox"><figcaption>⌥O 俯瞰。成员收进各自的 hub，只剩 hub 卡片和自由 tile。</figcaption></figure>
+<div>
+<h3>⌥O 俯瞰：房间变成项目地图</h3>
+<p class="desc">俯瞰时成员收进各自的 hub，画面上只剩 hub 卡片和自由 tile。</p>
+<ul class="plain">
+<li>hub 在俯瞰里画成 glance 尺寸的卡片：名字、路径、成员数、一排灯。自由 tile 照旧是 glance 身份卡。</li>
+<li>成员留一层很淡的脚印，保住空间记忆；"只显示 hub"作为一个旋钮。</li>
+<li>点 hub 卡片 = 退出俯瞰并 fit 到那个 workspace，和 ⌘⇧n 同一条路径；Esc 照旧恢复原视口。</li>
+<li>俯瞰的收起是临时的，不写 isFolded；已折叠的 hub 在俯瞰里没有脚印。⌥O 轻点锁定、按住即松开退出的现有行为不变。</li>
+</ul>
+<p class="verdict"><b>亮点</b>：三个 worktree 的房间，俯瞰就是三张卡片。</p>
+</div>
+</div>
+
+<div class="tablewrap"><table>
+<thead><tr><th></th><th>折叠</th><th>俯瞰收起</th></tr></thead>
+<tbody>
+<tr><td>范围</td><td>一个 workspace</td><td>整个 Room</td></tr>
+<tr><td>持久</td><td>是，workspaces.isFolded</td><td>否，随 overview 结束</td></tr>
+<tr><td>触发</td><td>折叠按钮、右键、⌘⇧H</td><td>⌥O</td></tr>
+<tr><td>成员画法</td><td>隐藏且占位，芯片可露出一张</td><td>淡脚印，点卡片进入</td></tr>
+<tr><td>注意力</td><td>灯、脉冲、指路牌照常</td><td>灯照常，inbox 照常</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="prose">
+<h2>要不要把五种都做出来让用户选</h2>
+<p>技术上可行，产品上不建议。五种形态的差别在三个默认值，不在数据，所以"风格"开关意味着五套创建落点、五套端口命中、五套路由和五份测试矩阵，还要处理同一 Room 里一个母线 hub 挨着一个放射 hub 的混排。更重要的是，C 和 D 的弱点在设计阶段就能看见，把它们作为选项交出去，等于让用户把这次评审的结论再踩一遍。</p>
+<p>可行的做法是给旋钮，不给风格。B 的几何保持一份，只在呈现层开三个开关，它们已经覆盖了 A、B、E 之间合理的区间：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>旋钮</th><th>取值</th><th>覆盖的口味</th><th>成本</th></tr></thead>
+<tbody>
+<tr><td>线的显示</td><td>常显 · 只在展开时 · 从不（只留端点）</td><td>B 到 E 之间</td><td>呈现层一个枚举，几何不变</td></tr>
+<tr><td>正面方向</td><td>自动 · 左 · 右 · 上 · 下</td><td>梳的朝向；把 hub 拖到成员中间，就是 A</td><td>覆盖多数决的一行判断</td></tr>
+<tr><td>线的形状</td><td>曲线 · 直线</td><td>喜欢章鱼那种直出的观感</td><td>path builder 一个分支</td></tr>
+</tbody></table></div>
+<p>C 和 D 不进旋钮，它们各自需要一套路由，不是同一几何的参数。动效不做逐项开关，只跟随系统的 Reduce Motion，最多保留一个"线束动效"总开关。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>代价</th><th>五种风格可选</th><th>一种几何 + 三个旋钮</th></tr></thead>
+<tbody>
+<tr><td>创建落点、端口命中、路由</td><td>各五套</td><td>各一套</td></tr>
+<tr><td>seed room 密度门</td><td>3/12、4/20、8/50 各跑五遍</td><td>跑一遍，旋钮组合只做快照</td></tr>
+<tr><td>混排</td><td>要定义不同风格 hub 之间的关系</td><td>不存在</td></tr>
+<tr><td>用户要理解的东西</td><td>五种形态的取舍</td><td>三个一看就懂的开关</td></tr>
+<tr><td>无障碍</td><td>五套端口与线的可达性</td><td>一套</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>推荐形态下的交互</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>动作</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>点 hub、⌘⇧数字、⌘K 选 Workspace</td><td>展开，相机 fit hub ∪ 成员，其余 tile 降对比。Esc 收起、不回滚相机（已定）。</td></tr>
+<tr><td>从列尾空口拖出</td><td>进入 connecting。落在目标 tile 的任何位置都算命中，边缘亮出目标端点，不要求对准 6 px 圆点。</td></tr>
+<tr><td>拔 tile 端点到空白</td><td>断开，tile 原地不动；原先继承的目录 pin 住（见下一节）。</td></tr>
+<tr><td>拔 tile 端点到另一个 hub 的空口</td><td>换接，反馈 "Move from A to B"，一次 undo 还原（已定）。</td></tr>
+<tr><td>拖 hub</td><td>只动 hub，线实时跟随；越过成员中线才翻面。</td></tr>
+<tr><td>hover 端口或 tile 端点</td><td>那根线与那张 tile 增强，显示名字与目录；tile 端点上显示 hub 名。</td></tr>
+<tr><td>quick add（+ Shell、+ Agent、+ Files）</td><td>新 tile 落在正面列的下一个空位，线是最短的一段；目录来自 workspaceID（已定）。</td></tr>
+<tr><td>拖 tile</td><td>只改 frame；线跟随；同一边端口按投影位置重排，交换有动画。</td></tr>
+<tr><td>收起（Esc 或点空白）</td><td>卡片缩回胶囊，线汇到胶囊右端并降到低对比；waiting 的线与端点保持可见（已定）。</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>已经在别处运行的 Terminal 和 Agent 接进来</h2>
+<p class="prose">原则只有一句：连接改变的是"继承"，不是"覆盖"，也改不了正在运行的进程。tile 按当前状态分三类，每类的行为都不一样。</p>
+<ul class="plain">
+<li><b>继承中的视图。</b>Files、Git 的 rootPath 为空时，连接立即切到 workspace 目录；断开时把原来继承到的目录 pin 进 rootPath。跨 Room 移动今天已经这么做（RoomOutline.swift:737），复用同一条规则。</li>
+<li><b>显式覆盖。</b>Files、Git 有 rootPath，或 Agent 设了 configuration.workingDirectory 时，连接后保持覆盖，端点画成空心表示"目录还没跟上"，菜单提供 Use workspace folder 清掉覆盖。</li>
+<li><b>正在运行的进程。</b>Terminal、Agent 已启动时，进程 cwd 不变，连接只改变持久上下文和下次启动目录；启动目录不等于 workspace 目录时，端点空心，再给一条 toast。</li>
+</ul>
+<div class="tablewrap"><table>
+<thead><tr><th>tile 当前状态</th><th>连接到目录不同的 hub</th><th>断开或换接</th><th>标记与出口</th></tr></thead>
+<tbody>
+<tr><td>Files / Git，rootPath 为空</td><td>立刻切到 workspace 目录</td><td>把原来继承到的目录 pin 进 rootPath</td><td>无</td></tr>
+<tr><td>Files / Git，rootPath 已设（拖入文件夹形成的覆盖）</td><td>保持覆盖</td><td>保持</td><td>端点空心；菜单 Use workspace folder</td></tr>
+<tr><td>Terminal 未启动或已退出</td><td>下次启动即在 workspace 目录</td><td>下次启动回到 Room 目录</td><td>无</td></tr>
+<tr><td>Terminal 运行中，启动目录 ≠ workspace 目录</td><td>进程不动；持久上下文与下次启动目录改变</td><td>同上，不发 cd</td><td>端点空心；toast "Shell started in ~/Notes · Restart here"；菜单 Send cd… 并写明副作用</td></tr>
+<tr><td>Agent 未启动，workingDirectory 为空</td><td>下次启动在 workspace 目录</td><td>同 Terminal</td><td>无</td></tr>
+<tr><td>Agent，workingDirectory 已设</td><td>保持</td><td>保持</td><td>端点空心；菜单 Use workspace folder</td></tr>
+<tr><td>Agent 运行中，目录 ≠ workspace 目录</td><td>进程不动</td><td>不动</td><td>端点空心；toast "Agent keeps ~/Notes · Start a new agent here"，新会话而不是搬家</td></tr>
+</tbody></table></div>
+<figure class="wide" data-scene="mismatch" data-alt="hub 端口列表中一个空心端口对应启动在其他目录的 Shell，画布上有一条 Restart here 的 toast"><figcaption>空心端点标记"目录还没跟上"；琥珀留给 waiting，不混用。</figcaption></figure>
+<div class="prose">
+<p><b>Agent 的特殊之处。</b>claude 的会话记录按项目目录存放，AgentSessionLocator 查找 transcript 时就带着 workingDirectory。所以"在新目录重启"对 agent 意味着新会话，不是搬家。agent 的 toast 不写 Restart here，写 Start a new agent here：走同一个 hub 的 quick add 新建一张 agent tile，旧的留着，直到用户自己关。终端可以 Restart here，shell 重启丢历史是用户能预期的。</p>
+<p><b>怎么判定"目录不同"。</b>Mosaic 今天不追踪 shell 的实时 cwd，既没有 OSC 7，也没有 proc_pidinfo。v1 比较的是启动目录和 workspace 目录，标记直到重启才消失。文案要写 started in ~/Notes，不能写 is in。实时 cwd 以后可以用 proc_pidinfo 的 PROC_PIDVNODEPATHINFO 补上。</p>
+<p><b>⌘G 时目录从哪来。</b>设计稿说"取自 Shell 的 cwd"，实际能取到的是各 tile 解析出的目录。取多数作为 sheet 的默认值，少数几张按上表处理，端点空心。</p>
+</div>
+</section>
+
+<section class="prose">
+<h2>若采纳，文档要改的地方</h2>
+<ul class="plain">
+<li>创建与可发现性：quick add 落点从"hub 周围"改为"正面成列"；⌘G 的 hub 落点改为包围盒左侧、顶部对齐。</li>
+<li>Wire 路由：端口从"按极角或边方向排序"改为"正面一条边的列表 + 列尾空口，其他边按需"；tile 端点落在标题栏近 hub 的角。</li>
+<li>Hub 状态表：collapsed 时线汇到胶囊右端。</li>
+<li>上下文与目录语义：加入上面的三类矩阵；agent 用 Start a new agent here；目录不同用空心端点，不用琥珀；判定基于启动目录。</li>
+<li>测试矩阵：同边端口按投影排序的无交叉断言；翻面迟滞；断开时 pin 目录。</li>
+<li>交互设计：加入手势语法表；拖 tile 到 hub 卡片 = 连接并归位，作为"tile 拖动只改 frame"的唯一显式例外；从空口拉线到空白 = 新建并连接；线段可拖、双击收回；⌥ 拖 hub 整组走；⌘⇧n 之后 Tab / ⇧Tab 沿端口顺序。</li>
+<li>折叠与俯瞰：schema v10 加 workspaces.isFolded；隐藏由"成员 ∧ 折叠 ∧ 未露出"推导，不加 per-tile flag；open-space 把隐藏 tile 算作已占；Overview 把成员收进 hub 卡片，成员画淡脚印；list_tiles 回 hidden。</li>
+<li>S3、S4、S7：面板灯态、指路牌、跟随和各动效的 Reduce Motion 退化写进验收；haptic 只在 Force Touch 上启用。</li>
+</ul>
+</section>
+</div>
+<script>
+(function(){
+var NS='http://www.w3.org/2000/svg';
+var FS='"IBM Plex Sans","PingFang SC","Hiragino Sans GB",system-ui,sans-serif';
+var FM='"IBM Plex Mono","SF Mono",Menlo,monospace';
+var C={canvas:'#151A21',grid:'#232B35',tile:'#222932',tileStroke:'#3A4350',header:'#2A323D',text:'#E2E8F0',muted:'#8C96A4',blue:'#4C8FE6',amber:'#F5B441',green:'#7CB878',violet:'#B48BE6',hub:'#1B232E',toast:'#2B333F',callout:'#0E1218'};
+function el(tag,attrs,children){var e=document.createElementNS(NS,tag);if(attrs){for(var k in attrs){var v=attrs[k];if(v!==null&&v!==undefined){e.setAttribute(k,v);}}}if(children){children.forEach(function(c){e.appendChild(c);});}return e;}
+function measure(s,size){var w=0;for(var i=0;i<s.length;i++){w+=s.charCodeAt(i)>255?size:size*0.58;}return w;}
+function txt(x,y,s,o){o=o||{};var t=el('text',{x:x,y:y,fill:o.fill||C.text,'font-size':o.size||9,'font-family':o.mono?FM:FS,'text-anchor':o.anchor||'start','font-weight':o.weight||400});t.textContent=s;return t;}
+function center(r){return [r.x+r.w/2,r.y+r.h/2];}
+function rayPoint(r,target){var cx=r.x+r.w/2,cy=r.y+r.h/2;var dx=target[0]-cx,dy=target[1]-cy;var tx=dx?(r.w/2)/Math.abs(dx):Infinity;var ty=dy?(r.h/2)/Math.abs(dy):Infinity;var t=Math.min(tx,ty);return [cx+dx*t,cy+dy*t];}
+function sPath(p1,p2,d1,d2){if(d1==null)d1=1;if(d2==null)d2=-1;var k=Math.max(16,Math.abs(p2[0]-p1[0])*0.45);return 'M'+p1[0]+' '+p1[1]+' C'+(p1[0]+d1*k)+' '+p1[1]+', '+(p2[0]+d2*k)+' '+p2[1]+', '+p2[0]+' '+p2[1];}
+function vPath(p1,p2){var s=(p2[1]>=p1[1])?1:-1;var k=Math.max(12,Math.abs(p2[1]-p1[1])*0.5);return 'M'+p1[0]+' '+p1[1]+' C'+p1[0]+' '+(p1[1]+s*k)+', '+p2[0]+' '+(p2[1]-s*k)+', '+p2[0]+' '+p2[1];}
+function line(p1,p2){return 'M'+p1[0]+' '+p1[1]+' L'+p2[0]+' '+p2[1];}
+function wire(d,o){o=o||{};return el('path',{d:d,fill:'none',stroke:o.color||C.blue,'stroke-width':o.width||1.4,'stroke-opacity':o.opacity==null?0.8:o.opacity,'stroke-dasharray':o.dash||(o.dashed?'4 3':null),'stroke-dashoffset':o.offset==null?null:o.offset,'stroke-linecap':'round'});}
+function dot(p,color,r){return el('circle',{cx:p[0],cy:p[1],r:r||2.5,fill:color||C.blue});}
+function tile(t){var g=el('g',{opacity:t.dim?0.35:(t.exited?0.6:1)});
+if(t.drag)g.appendChild(el('rect',{x:t.x+4,y:t.y+6,width:t.w,height:t.h,rx:5,fill:'#000','fill-opacity':0.4}));
+if(t.focus)g.appendChild(el('rect',{x:t.x-2.5,y:t.y-2.5,width:t.w+5,height:t.h+5,rx:6.5,fill:'none',stroke:C.blue,'stroke-width':1.5}));
+g.appendChild(el('rect',{x:t.x,y:t.y,width:t.w,height:t.h,rx:5,fill:C.tile,'fill-opacity':t.ghost?0.5:1,stroke:(t.ghost||t.drag)?C.blue:C.tileStroke,'stroke-dasharray':t.ghost?'3 2':null,'stroke-opacity':t.ghost?0.8:1}));
+g.appendChild(el('line',{x1:t.x,y1:t.y+14,x2:t.x+t.w,y2:t.y+14,stroke:C.tileStroke}));
+var shift=t.portPoint&&t.portPoint[0]===t.x&&Math.abs(t.portPoint[1]-(t.y+7))<1;
+g.appendChild(txt(t.x+(shift?12:8),t.y+10,t.label,{mono:true,size:8}));
+if(t.key)g.appendChild(txt(t.x+t.w-6,t.y+10,t.key,{mono:true,size:7,fill:C.muted,anchor:'end'}));
+if(t.lines){t.lines.forEach(function(s,i){g.appendChild(txt(t.x+8,t.y+27+i*10,s,{mono:true,size:7,fill:C.muted}));});}
+if(t.tag){var tw=measure(t.tag.name,7)+16;var tx=t.x+t.w-tw-4,ty=t.y+2.5;g.appendChild(el('rect',{x:tx,y:ty,width:tw,height:9.5,rx:4.75,fill:C.header,stroke:t.tag.color,'stroke-opacity':0.7}));g.appendChild(el('circle',{cx:tx+5.5,cy:ty+4.75,r:2,fill:t.tag.dot||t.tag.color}));g.appendChild(txt(tx+10.5,ty+7.3,t.tag.name,{mono:true,size:7}));}
+if(t.portPoint){var p=t.portPoint;g.appendChild(el('circle',{cx:p[0],cy:p[1],r:3,fill:t.hollow?C.tile:(t.portColor||C.blue),stroke:t.portColor||C.blue,'stroke-width':1.5}));}
+return g;}
+function hubCard(h){var color=h.color||C.blue;var g=el('g');
+g.appendChild(el('rect',{x:h.x,y:h.y,width:h.w,height:h.h,rx:6,fill:C.hub,stroke:color,'stroke-width':h.highlight?2:1.25,'stroke-opacity':h.highlight?1:0.9}));
+if(h.highlight)g.appendChild(el('rect',{x:h.x+3,y:h.y+3,width:h.w-6,height:h.h-6,rx:4,fill:color,'fill-opacity':0.07}));
+g.appendChild(el('circle',{cx:h.x+11,cy:h.y+13,r:3.5,fill:color}));
+g.appendChild(txt(h.x+19,h.y+16.5,h.name,{size:9.5,weight:600}));
+if(h.key)g.appendChild(txt(h.panel?h.x+h.w-34:h.x+h.w-8,h.y+16.5,h.key,{mono:true,size:7,fill:C.muted,anchor:'end'}));
+if(h.path)g.appendChild(txt(h.x+10,h.y+30,h.path,{mono:true,size:7,fill:C.muted}));
+if(h.waiting)g.appendChild(txt(h.x+10,h.y+42,h.waiting,{mono:true,size:7,fill:C.amber}));
+var quick=h.quick!==false&&h.h>=90;
+if(quick){var qx=h.x+10;['+ Shell','+ Agent','+ Files'].forEach(function(s,i){var w=measure(s,7)+10;var on=h.pressed===i;g.appendChild(el('rect',{x:qx,y:h.y+h.h-24,width:w,height:14,rx:3,fill:on?'#1E2C40':C.header,stroke:on?C.blue:C.tileStroke}));g.appendChild(txt(qx+5,h.y+h.h-14,s,{mono:true,size:7,fill:on?C.blue:C.text}));qx+=w+4;});}
+if(h.count)g.appendChild(txt(h.panel?h.x+h.w-34:h.x+h.w-8,quick?h.y+42:h.y+h.h-10,h.count,{mono:true,size:7,fill:C.muted,anchor:'end'}));
+if(h.chips){var cxp=h.x+10,cyp=h.y+56;h.chips.forEach(function(ch){var cw=measure(ch.label,7)+(ch.key?measure(ch.key,6)+8:0)+20;if(cxp+cw>h.x+h.w-10){cxp=h.x+10;cyp+=18;}var on=ch.on;g.appendChild(el('rect',{x:cxp,y:cyp,width:cw,height:14,rx:7,fill:on?'#1E2C40':C.header,stroke:on?C.blue:C.tileStroke}));g.appendChild(el('circle',{cx:cxp+8,cy:cyp+7,r:2.5,fill:ch.ring?C.hub:(ch.color||color),'fill-opacity':ch.idle?0.45:1,stroke:ch.color||color,'stroke-width':1}));g.appendChild(txt(cxp+14,cyp+10,ch.label,{mono:true,size:7,fill:on?C.blue:C.text}));if(ch.key)g.appendChild(txt(cxp+cw-6,cyp+10,ch.key,{mono:true,size:6,fill:C.muted,anchor:'end'}));cxp+=cw+4;});}
+if(h.foldButton){g.appendChild(keycap(h.x+h.w-10-measure(h.foldButton,7)-12,h.y+h.h-24,h.foldButton));}
+if(h.panel)g.appendChild(el('rect',{x:h.x+h.w-26,y:h.y+8,width:24,height:h.h-16,rx:3,fill:'#10161E',stroke:C.tileStroke,'stroke-opacity':0.7}));
+(h.ports||[]).forEach(function(p){var c=p.color||color;if(p.key)g.appendChild(txt(p.x-14,p.y+2.5,p.key,{mono:true,size:6.5,fill:C.muted,anchor:'middle'}));if(p.empty){g.appendChild(el('circle',{cx:p.x,cy:p.y,r:3.5,fill:C.hub,stroke:c,'stroke-width':1,'stroke-dasharray':'2 1.5'}));g.appendChild(txt(p.x,p.y+2.7,'+',{size:7.5,fill:c,anchor:'middle',weight:600}));}else{if(p.halo)g.appendChild(el('circle',{cx:p.x,cy:p.y,r:7,fill:c,'fill-opacity':0.22}));g.appendChild(el('circle',{cx:p.x,cy:p.y,r:p.big?4.5:3.5,fill:(p.hollow||p.exited)?C.hub:c,'fill-opacity':p.idle?0.45:1,stroke:c,'stroke-width':1.5,'stroke-opacity':p.idle?0.6:1}));if(p.big)g.appendChild(el('circle',{cx:p.x,cy:p.y,r:8.5,fill:'none',stroke:c,'stroke-opacity':0.35}));}});
+return g;}
+function hubPill(h){var color=h.color||C.blue;var g=el('g');var nameW=measure(h.name,9);var countW=h.count?measure(h.count,7)+6:0;var w=nameW+countW+30+(h.waiting?10:0)+(h.leds?h.leds.length*8+6:0);h.w=w;h.h=24;
+g.appendChild(el('rect',{x:h.x,y:h.y,width:w,height:24,rx:12,fill:C.hub,stroke:color,'stroke-width':1.25,'stroke-opacity':0.9}));
+g.appendChild(el('circle',{cx:h.x+12,cy:h.y+12,r:3.5,fill:color}));
+g.appendChild(txt(h.x+20,h.y+15.5,h.name,{size:9,weight:600}));
+if(h.count)g.appendChild(txt(h.x+20+nameW+6,h.y+15.5,h.count,{mono:true,size:7,fill:C.muted}));
+if(h.leds){var lx=h.x+20+nameW+6+(h.count?measure(h.count,7)+10:0);h.leds.forEach(function(d,i){g.appendChild(el('circle',{cx:lx+i*8,cy:h.y+12,r:2.5,fill:d.ring?C.hub:d.color,'fill-opacity':d.opacity==null?1:d.opacity,stroke:d.color,'stroke-width':1,'stroke-opacity':d.opacity==null?1:d.opacity}));});}
+if(h.waiting)g.appendChild(el('circle',{cx:h.x+w-11,cy:h.y+12,r:3,fill:C.amber}));
+return g;}
+function callout(x,y,s,o){o=o||{};var size=8;var w=measure(s,size)+12;var g=el('g');
+if(o.to){var sx=x+w/2,sy=(o.to[1]>y+7)?y+14:y;g.appendChild(el('line',{x1:sx,y1:sy,x2:o.to[0],y2:o.to[1],stroke:C.muted,'stroke-width':0.8,'stroke-dasharray':'2 2'}));}
+g.appendChild(el('rect',{x:x,y:y,width:w,height:14,rx:3,fill:C.callout,stroke:C.muted,'stroke-opacity':0.55}));
+g.appendChild(txt(x+6,y+10,s,{size:size}));return g;}
+function toast(x,y,msg,action){var mw=measure(msg,8),aw=measure(action,7.5)+12;var w=mw+aw+30;var g=el('g');
+g.appendChild(el('rect',{x:x,y:y,width:w,height:24,rx:6,fill:C.toast,stroke:C.tileStroke}));
+g.appendChild(txt(x+10,y+15.5,msg,{size:8}));
+g.appendChild(el('rect',{x:x+w-aw-6,y:y+5,width:aw,height:14,rx:3,fill:C.header,stroke:C.tileStroke}));
+g.appendChild(txt(x+w-aw,y+15,action,{size:7.5,weight:600}));return g;}
+function frontPorts(hub,tiles,startY,step,side){var x=(side==='left')?hub.x:hub.x+hub.w;var sorted=tiles.slice().sort(function(a,b){return (a.y-b.y)||(a.x-b.x);});return sorted.map(function(t,i){return {t:t,x:x,y:startY+i*step};});}
+function comb(nodes,hub,tiles,startY,step){frontPorts(hub,tiles,startY,step).forEach(function(p){var t=p.t;t.portPoint=[t.x,t.y+7];t.portColor=t.amber?C.amber:(hub.color||C.blue);hub.ports.push({x:p.x,y:p.y,color:t.portColor});nodes.push(wire(sPath([p.x,p.y],t.portPoint),{color:t.portColor,opacity:t.amber?0.95:0.85}));});}
+
+function sceneA(){var nodes=[];
+var hub={x:240,y:150,w:130,h:66,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',quick:false,count:'6 tiles',ports:[]};
+var tiles=[
+{x:30,y:22,w:190,h:112,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true},
+{x:420,y:28,w:150,h:58,label:'Run',key:'⌘4',lines:['Build ok · 00:41']},
+{x:430,y:120,w:150,h:78,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']},
+{x:400,y:250,w:150,h:70,label:'Git',key:'⌘3',lines:['main · 14 changed']},
+{x:60,y:240,w:130,h:90,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M','CanvasFeature.swift M']},
+{x:20,y:150,w:120,h:70,label:'Readme',lines:['Primary + rail layout']}];
+var other={x:340,y:222,w:80,h:44,label:'Sticky',dim:true};
+var hc=center(hub);
+tiles.forEach(function(t){var tc=center(t);var hp=rayPoint(hub,tc);var tp=rayPoint(t,hc);t.portPoint=tp;t.portColor=t.amber?C.amber:C.blue;hub.ports.push({x:hp[0],y:hp[1],color:t.portColor});nodes.push(wire(line(hp,tp),{color:t.portColor,opacity:t.amber?0.95:0.7}));});
+nodes.push(tile(other));tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(callout(232,110,'端口散在四边，没有固定的"下一个空口"',{to:[305,150]}));
+nodes.push(callout(290,300,'线从无关 tile 下面穿过',{to:[380,244]}));
+return {w:600,h:360,nodes:nodes};}
+
+function sceneB(){var nodes=[];
+var hub={x:100,y:40,w:150,h:172,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'6 tiles',ports:[]};
+var front=[
+{x:280,y:40,w:130,h:92,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M','CanvasFeature.swift M']},
+{x:430,y:40,w:160,h:150,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true},
+{x:280,y:150,w:130,h:72,label:'Git',key:'⌘3',lines:['main · 14 changed']},
+{x:430,y:210,w:160,h:60,label:'Run',key:'⌘4',lines:['Build ok · 00:41']},
+{x:280,y:240,w:130,h:80,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']}];
+var back={x:10,y:270,w:80,h:60,label:'Readme',lines:['Primary + rail']};
+comb(nodes,hub,front,62,20);
+hub.ports.push({x:hub.x+hub.w,y:162,empty:true});
+back.portPoint=[back.x+back.w,back.y+7];back.portColor=C.blue;hub.ports.push({x:hub.x,y:196,color:C.blue});
+nodes.push(wire(sPath([hub.x,196],back.portPoint,-1,1),{opacity:0.8}));
+nodes.push(tile(back));front.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(callout(150,224,'列尾的空口 = 拖线的固定起点',{to:[250,162]}));
+nodes.push(callout(300,332,'线只在 tile 之间的缝隙里露出一小段',{to:[420,70]}));
+nodes.push(callout(100,336,'背面端口只在有成员真在那边时出现',{to:[100,196]}));
+return {w:600,h:360,nodes:nodes};}
+
+function sceneC(){var nodes=[];
+var pill={x:24,y:152,name:'mosaic',count:'5 tiles'};var pillNode=hubPill(pill);
+var sy=164;
+nodes.push(wire(line([pill.x+pill.w,sy],[586,sy]),{width:1.8,opacity:0.85}));
+var above=[{x:180,y:22,w:190,h:110,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true},{x:400,y:50,w:130,h:82,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M']}];
+var below=[{x:180,y:200,w:150,h:82,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']},{x:360,y:200,w:130,h:70,label:'Git',key:'⌘3',lines:['main · 14 changed']},{x:515,y:250,w:70,h:60,label:'Run',key:'⌘4'}];
+above.forEach(function(t){var p=[t.x+t.w/2,t.y+t.h];t.portPoint=p;t.portColor=t.amber?C.amber:C.blue;nodes.push(wire(line(p,[p[0],sy]),{color:t.portColor,opacity:t.amber?0.95:0.8}));nodes.push(dot([p[0],sy],t.portColor));});
+below.forEach(function(t){var p=[t.x+t.w/2,t.y];t.portPoint=p;t.portColor=C.blue;nodes.push(wire(line(p,[p[0],sy]),{opacity:0.8}));nodes.push(dot([p[0],sy],C.blue));});
+above.concat(below).forEach(function(t){nodes.push(tile(t));});nodes.push(pillNode);
+nodes.push(callout(24,186,'脊线本身又是要摆放、要维护的几何'));
+nodes.push(callout(370,300,'离脊远的 tile 要拉长 stub',{to:[550,240]}));
+return {w:600,h:360,nodes:nodes};}
+
+function sceneD(){var nodes=[];
+var hub={x:30,y:118,w:140,h:66,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',quick:false,count:'5 tiles',ports:[{x:170,y:151}]};
+var files={x:230,y:22,w:120,h:80,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M']};
+var agent={x:380,y:22,w:200,h:96,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true};
+var shell={x:220,y:220,w:150,h:80,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']};
+var git={x:390,y:230,w:130,h:70,label:'Git',key:'⌘3',lines:['main · 14 changed']};
+var run={x:520,y:150,w:70,h:56,label:'Run',key:'⌘4'};
+var b1=[285,151],b2=[455,151];
+nodes.push(wire(line([170,151],b1),{width:3.2,opacity:0.9}));
+nodes.push(wire(line(b1,b2),{width:2.4,opacity:0.9}));
+run.portPoint=[run.x,run.y+7];run.portColor=C.blue;nodes.push(wire(sPath(b2,run.portPoint),{opacity:0.85}));
+files.portPoint=[files.x+60,files.y+files.h];files.portColor=C.blue;nodes.push(wire(vPath(b1,files.portPoint),{opacity:0.85}));
+shell.portPoint=[shell.x+75,shell.y];shell.portColor=C.blue;nodes.push(wire(vPath(b1,shell.portPoint),{opacity:0.85}));
+agent.portPoint=[agent.x+100,agent.y+agent.h];agent.portColor=C.amber;nodes.push(wire(vPath(b2,agent.portPoint),{color:C.amber,opacity:0.95}));
+git.portPoint=[git.x+65,git.y];git.portColor=C.blue;nodes.push(wire(vPath(b2,git.portPoint),{opacity:0.85}));
+nodes.push(dot(b1,C.blue,3));nodes.push(dot(b2,C.blue,3));
+[files,agent,shell,git,run].forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(callout(40,300,'分叉点随 tile 移动而跳，需要路由',{to:b1}));
+nodes.push(callout(40,40,'琥珀在主干段分不清是哪一根',{to:[230,151]}));
+return {w:600,h:360,nodes:nodes};}
+
+function sceneE(){var nodes=[];
+var pill={x:24,y:24,name:'mosaic',count:'5 tiles',waiting:true};var pillNode=hubPill(pill);
+var tag={name:'mosaic',color:C.blue};
+var tiles=[
+{x:200,y:24,w:200,h:120,label:'Agent · claude',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],tag:{name:'mosaic',color:C.blue,dot:C.amber}},
+{x:420,y:36,w:150,h:80,label:'Shell',lines:['~/Code/mosaic $ ▍'],tag:tag},
+{x:200,y:176,w:130,h:92,label:'Files',lines:['WorkspaceLayout.swift M'],tag:tag},
+{x:352,y:190,w:140,h:72,label:'Git',lines:['main · 14 changed'],tag:tag},
+{x:512,y:150,w:70,h:60,label:'Run',tag:tag}];
+var others=[{x:24,y:120,w:110,h:64,label:'Sticky',lines:['Write changelog'],tag:{name:'notes',color:C.green}},{x:24,y:210,w:110,h:60,label:'Changelog',tag:{name:'notes',color:C.green}}];
+var files=tiles[2];
+nodes.push(wire(sPath([pill.x+pill.w,pill.y+12],[files.x,files.y+7]),{dashed:true,opacity:0.9}));
+others.concat(tiles).forEach(function(t){nodes.push(tile(t));});nodes.push(pillNode);
+nodes.push(callout(140,150,'虚线 = hover 才出现的线'));
+nodes.push(callout(420,300,'关系要靠颜色和名字记忆'));
+return {w:600,h:360,nodes:nodes};}
+
+function sceneRest(){var nodes=[];
+var pill={x:16,y:18,name:'mosaic',count:'5',waiting:true};var pillNode=hubPill(pill);
+var tiles=[{x:110,y:18,w:110,h:70,label:'Files',lines:['WorkspaceLayout.swift M']},{x:110,y:98,w:110,h:56,label:'Git',lines:['main · 14 changed']},{x:110,y:164,w:110,h:66,label:'Shell',lines:['~/Code/mosaic $ ▍']},{x:234,y:18,w:150,h:136,label:'Agent · claude',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true},{x:234,y:164,w:150,h:66,label:'Run',lines:['Build ok · 00:41']}];
+var from=[pill.x+pill.w,pill.y+12];
+tiles.forEach(function(t){t.portPoint=[t.x,t.y+7];t.portColor=t.amber?C.amber:C.blue;nodes.push(wire(sPath(from,t.portPoint),{color:t.portColor,opacity:t.amber?0.9:0.35}));});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(pillNode);
+return {w:400,h:260,nodes:nodes};}
+
+function sceneExpanded(){var nodes=[];
+var hub={x:10,y:18,w:130,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'5 tiles',ports:[]};
+var tiles=[{x:170,y:18,w:100,h:70,label:'Files',lines:['Layout.swift M']},{x:170,y:98,w:100,h:56,label:'Git',lines:['main · 14']},{x:170,y:164,w:100,h:66,label:'Shell',lines:['~/Code/mosaic $']},{x:284,y:18,w:104,h:136,label:'Agent',lines:['$ claude','? Reflow? [y/n]'],amber:true},{x:284,y:164,w:104,h:66,label:'Run',lines:['Build ok']}];
+comb(nodes,hub,tiles,40,18);
+hub.ports.push({x:140,y:130,empty:true});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+return {w:400,h:260,nodes:nodes};}
+
+function sceneSpread(){var nodes=[];
+var hub={x:70,y:18,w:120,h:130,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic',waiting:'1 waiting',count:'5 tiles',ports:[]};
+var front=[{x:220,y:18,w:100,h:66,label:'Files',lines:['Layout.swift M']},{x:220,y:94,w:100,h:52,label:'Git',lines:['main · 14']},{x:334,y:18,w:56,h:128,label:'Agent',amber:true},{x:262,y:190,w:120,h:56,label:'Shell',lines:['~/Code/mosaic $']}];
+var back={x:8,y:196,w:56,h:48,label:'Readme'};
+comb(nodes,hub,front,40,18);
+hub.ports.push({x:190,y:112,empty:true});
+back.portPoint=[back.x+back.w,back.y+7];back.portColor=C.blue;hub.ports.push({x:70,y:132,color:C.blue});
+nodes.push(wire(sPath([70,132],back.portPoint,-1,1),{opacity:0.85}));
+nodes.push(tile(back));front.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(callout(120,170,'拖远了，线才变长',{to:[236,185]}));
+return {w:400,h:260,nodes:nodes};}
+
+function sceneMulti(){var nodes=[];
+function bench(y,color,name,key,path){var hub={x:20,y:y,w:120,h:88,name:name,key:key,path:path,quick:false,count:'3 tiles',color:color,ports:[]};
+var tiles=[{x:170,y:y,w:110,h:42,label:'Files'},{x:292,y:y,w:150,h:88,label:'Agent · claude',lines:['$ claude']},{x:170,y:y+48,w:110,h:40,label:'Git'}];
+comb(nodes,hub,tiles,y+30,18);
+hub.ports.push({x:140,y:y+84,empty:true,color:color});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));}
+bench(18,C.blue,'mosaic','⌘⇧1','~/Code/mosaic');
+bench(124,C.green,'mosaic-wt2','⌘⇧2','~/Code/mosaic-wt2');
+var pill={x:20,y:238,name:'notes',count:'2',color:C.violet};var pillNode=hubPill(pill);
+var t1={x:170,y:232,w:110,h:44,label:'Sticky'},t2={x:292,y:232,w:110,h:44,label:'Changelog'};
+[t1,t2].forEach(function(t){t.portPoint=[t.x,t.y+7];t.portColor=C.violet;nodes.push(wire(sPath([pill.x+pill.w,pill.y+12],t.portPoint),{color:C.violet,opacity:0.35}));nodes.push(tile(t));});
+nodes.push(pillNode);
+return {w:600,h:300,nodes:nodes};}
+
+function sceneMismatch(){var nodes=[];
+var hub={x:20,y:24,w:160,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'4 tiles · 1 elsewhere',ports:[]};
+var files={x:220,y:24,w:130,h:48,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M']};
+var git={x:220,y:84,w:130,h:44,label:'Git',key:'⌘3',lines:['main · 14 changed']};
+var agent={x:370,y:24,w:210,h:104,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true};
+var shell={x:220,y:140,w:360,h:54,label:'Shell',key:'started in ~/Notes',lines:['~/Notes $ ▍'],hollow:true};
+var order=[files,git,agent,shell];
+order.forEach(function(t,i){var py=50+i*20;t.portPoint=[t.x,t.y+7];t.portColor=t.amber?C.amber:C.blue;hub.ports.push({x:180,y:py,color:t.portColor,hollow:t.hollow});nodes.push(wire(sPath([180,py],t.portPoint),{color:t.portColor,opacity:t.amber?0.95:0.85}));});
+hub.ports.push({x:180,y:130,empty:true});
+order.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(toast(330,166,'Shell started in ~/Notes','Restart here'));
+nodes.push(callout(200,210,'空心端点 = 目录还没跟上；琥珀留给 waiting',{to:[220,147]}));
+return {w:600,h:236,nodes:nodes};}
+
+
+function chip(x,y,w,s,color){var g=el('g');g.appendChild(el('rect',{x:x,y:y,width:w,height:20,rx:4,fill:C.callout,stroke:color,'stroke-opacity':0.9}));g.appendChild(txt(x+8,y+13.5,s,{mono:true,size:7.5,fill:color,weight:500}));return g;}
+function peek(x,y,title,hint,lines,at){var w=220,h=68;var g=el('g');g.appendChild(el('path',{d:'M'+x+' '+(at[1]-5)+' L'+(at[0]+4)+' '+at[1]+' L'+x+' '+(at[1]+5)+' Z',fill:C.callout,stroke:C.blue,'stroke-opacity':0.8}));g.appendChild(el('rect',{x:x,y:y,width:w,height:h,rx:5,fill:C.callout,stroke:C.blue,'stroke-opacity':0.8}));g.appendChild(el('rect',{x:x+1,y:at[1]-4.5,width:2,height:9,fill:C.callout}));g.appendChild(txt(x+10,y+15,title,{size:8.5,weight:600}));g.appendChild(txt(x+w-10,y+15,hint,{mono:true,size:6.5,fill:C.muted,anchor:'end'}));lines.forEach(function(s,i){g.appendChild(txt(x+10,y+34+i*12,s,{mono:true,size:7.5,fill:C.text}));});g.appendChild(txt(x+10,y+h-8,'preview 档 · 不移镜头',{mono:true,size:6.5,fill:C.muted}));return g;}
+
+function scenePanel(){var nodes=[];
+var hub={x:30,y:30,w:190,h:200,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'5 tiles',panel:true,ports:[]};
+var tiles=[{x:250,y:30,w:120,h:70,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M']},{x:250,y:110,w:120,h:56,label:'Git',key:'⌘3',lines:['main · 14 changed'],idle:true},{x:382,y:30,w:200,h:150,label:'Agent · claude',key:'⌘1',lines:['✓ 42 tests passed','? Reflow Halves? [y/n]'],amber:true},{x:250,y:176,w:120,h:60,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']},{x:382,y:190,w:200,h:46,label:'Run',key:'⌘4',lines:['exited (0)'],exited:true}];
+frontPorts(hub,tiles,60,22).forEach(function(p){var t=p.t;t.portPoint=[t.x,t.y+7];t.portColor=t.amber?C.amber:(t.exited?C.muted:C.blue);hub.ports.push({x:p.x,y:p.y,color:t.portColor,key:t.key,halo:t.amber,idle:t.idle,exited:t.exited});nodes.push(wire(sPath([p.x,p.y],t.portPoint),{color:t.portColor,opacity:t.amber?0.95:(t.exited?0.35:(t.idle?0.45:0.85))}));});
+hub.ports.push({x:220,y:170,empty:true});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(peek(236,62,'Agent · claude','⌘1 · 点端口跳过去',['✓ 42 tests passed','? Reflow existing Halves? [y/n]'],[220,82]));
+nodes.push(callout(30,250,'端口 = 灯 + ⌘数字 + hover 预览 + 点击跳转'));
+nodes.push(callout(400,250,'灰环 = 已退出，半透明 = 空闲',{to:[382,197]}));
+return {w:600,h:300,nodes:nodes};}
+
+function scenePulse(){var nodes=[];
+var hub={x:30,y:30,w:170,h:140,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'3 tiles',ports:[]};
+var tiles=[{x:400,y:24,w:180,h:170,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true},{x:250,y:110,w:120,h:44,label:'Files',key:'⌘2'},{x:250,y:164,w:120,h:44,label:'Git',key:'⌘3'}];
+var agentWire=null;
+frontPorts(hub,tiles,56,20).forEach(function(p){var t=p.t;t.portPoint=[t.x,t.y+7];t.portColor=t.amber?C.amber:C.blue;hub.ports.push({x:p.x,y:p.y,color:t.portColor,halo:t.amber});var d=sPath([p.x,p.y],t.portPoint);if(t.amber){agentWire=d;nodes.push(wire(d,{color:C.blue,opacity:0.45}));}else{nodes.push(wire(d,{opacity:0.85}));}});
+hub.ports.push({x:200,y:116,empty:true});
+nodes.push(wire(agentWire,{color:C.amber,width:7,opacity:0.16,dash:'46 2000',offset:-90}));
+nodes.push(wire(agentWire,{color:C.amber,width:2.4,opacity:0.95,dash:'46 2000',offset:-90}));
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(txt(300,34,'600 ms · 一次',{mono:true,size:6.5,fill:C.amber}));
+nodes.push(callout(30,190,'光从 tile 沿线跑到 hub 端口，600 ms 一次，然后停在琥珀',{to:[292,45]}));
+return {w:600,h:220,nodes:nodes};}
+
+function sceneWayfind(){var nodes=[];
+var hub={x:30,y:40,w:170,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'4 tiles · 2 off-screen',ports:[{x:200,y:66},{x:200,y:86,color:C.amber,halo:true},{x:200,y:106},{x:200,y:126},{x:200,y:146,empty:true}]};
+var files={x:250,y:40,w:140,h:60,label:'Files',key:'⌘2',lines:['WorkspaceLayout.swift M']};
+var shell={x:250,y:120,w:140,h:60,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']};
+files.portPoint=[250,47];files.portColor=C.blue;shell.portPoint=[250,127];shell.portColor=C.blue;
+nodes.push(wire(sPath([200,66],files.portPoint),{opacity:0.85}));
+nodes.push(wire(sPath([200,106],shell.portPoint),{opacity:0.85}));
+nodes.push(wire(sPath([200,86],[520,70]),{color:C.amber,opacity:0.95}));
+nodes.push(wire('M200 126 C 262 126, 335 176, 335 238',{opacity:0.85}));
+[files,shell].forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(chip(520,60,76,'Agent ⌘1 ▸',C.amber));
+nodes.push(chip(300,238,70,'Git ⌘3 ▾',C.blue));
+nodes.push(callout(250,200,'线出画的地方挂一枚指路牌，点一下镜头过去',{to:[335,238]}));
+nodes.push(callout(400,110,'琥珀牌 = 画外有人等你',{to:[520,70]}));
+return {w:600,h:260,nodes:nodes};}
+
+function sceneDock(){var nodes=[];
+var agent={x:150,y:20,w:430,h:200,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','Reading WorkspaceLayout.swift, CanvasFeature.swift …','✓ swift test — 42 passed','✓ WorkspaceLayout.primaryRail added','? Also reflow existing Halves workspaces? [y/n]'],amber:true};
+var pill={x:8,y:100,name:'mosaic',count:'5',leds:[{color:C.blue},{color:C.blue,opacity:0.45},{color:C.amber},{color:C.blue},{color:C.muted,ring:true}]};var pillNode=hubPill(pill);
+agent.portPoint=[150,27];agent.portColor=C.amber;
+nodes.push(wire(sPath([pill.x+pill.w,pill.y+12],agent.portPoint),{color:C.amber,opacity:0.9}));
+nodes.push(tile(agent));nodes.push(pillNode);
+nodes.push(callout(150,226,'锚点出画时，胶囊贴到最近的边跟着你；五盏灯 = 五张 tile'));
+return {w:600,h:246,nodes:nodes};}
+
+function sceneBorn(){var nodes=[];
+var hub={x:30,y:30,w:170,h:160,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'3 tiles → 4',pressed:0,ports:[]};
+var tiles=[{x:250,y:30,w:120,h:50,label:'Files',key:'⌘2'},{x:250,y:90,w:120,h:44,label:'Git',key:'⌘3'},{x:400,y:30,w:180,h:104,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude']}];
+comb(nodes,hub,tiles,56,20);
+hub.ports.push({x:200,y:116,big:true});
+hub.ports.push({x:200,y:136,empty:true});
+var ghost={x:250,y:144,w:120,h:56,label:'Shell',lines:['~/Code/mosaic $'],ghost:true};
+ghost.portPoint=[250,151];ghost.portColor=C.blue;
+nodes.push(wire(sPath([200,116],ghost.portPoint),{opacity:0.9,width:1.8}));
+nodes.push(el('circle',{cx:250,cy:151,r:7,fill:C.blue,'fill-opacity':0.2}));
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(tile(ghost));nodes.push(hubCard(hub));
+nodes.push(callout(30,200,'先长出线，tile 在线末端出现：它从这里出生，目录也从这里来',{to:[250,151]}));
+return {w:600,h:220,nodes:nodes};}
+
+
+function cursor(x,y){return el('path',{d:'M'+x+' '+y+' l0 15 l4 -3.5 l3 6.5 l3.5 -1.6 l-3 -6.4 l5.5 -0.5 z',fill:'#F2F5FA',stroke:'#15191F','stroke-width':1});}
+function keycap(x,y,s,o){o=o||{};var w=measure(s,7)+12;var g=el('g');g.appendChild(el('rect',{x:x,y:y,width:w,height:16,rx:3,fill:o.on?'#1E2C40':C.header,stroke:o.on?C.blue:C.tileStroke}));g.appendChild(txt(x+6,y+11,s,{mono:true,size:7,fill:o.on?C.blue:C.text}));g.w=w;return g;}
+
+function sceneGrow(){var nodes=[];
+var hub={x:30,y:30,w:170,h:170,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'3 tiles',ports:[]};
+var tiles=[{x:250,y:30,w:120,h:50,label:'Files',key:'⌘2'},{x:250,y:90,w:120,h:44,label:'Git',key:'⌘3'},{x:390,y:30,w:190,h:64,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude']}];
+comb(nodes,hub,tiles,56,20);
+hub.ports.push({x:200,y:116,empty:true});
+nodes.push(wire(sPath([200,116],[420,196]),{opacity:0.9,dashed:true}));
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(el('rect',{x:420,y:190,width:160,height:60,rx:5,fill:C.tile,'fill-opacity':0.4,stroke:C.blue,'stroke-dasharray':'3 2','stroke-opacity':0.7}));
+var cx=432,cy=104;nodes.push(el('rect',{x:cx,y:cy,width:150,height:80,rx:5,fill:C.callout,stroke:C.blue,'stroke-opacity':0.8}));
+nodes.push(txt(cx+8,cy+12,'在这里新建并接上',{size:7.5,weight:600}));nodes.push(txt(cx+142,cy+12,'~/Code/mosaic',{mono:true,size:6.5,fill:C.muted,anchor:'end'}));
+['Shell  ⏎','Agent','Files','Git'].forEach(function(s,i){var y=cy+20+i*14;if(i===0)nodes.push(el('rect',{x:cx+4,y:y,width:142,height:13,rx:3,fill:'#1E2C40'}));nodes.push(txt(cx+10,y+9.5,s,{mono:true,size:7,fill:i===0?C.blue:C.text}));});
+nodes.push(cursor(420,196));
+nodes.push(callout(30,236,'从空口拉到空白处松手：在这里新建，并且已经接上'));
+return {w:600,h:260,nodes:nodes};}
+
+function sceneToss(){var nodes=[];
+var hub={x:30,y:30,w:170,h:170,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'2 tiles',highlight:true,ports:[]};
+var tiles=[{x:250,y:30,w:120,h:50,label:'Files',key:'⌘2'},{x:250,y:90,w:120,h:44,label:'Git',key:'⌘3'}];
+comb(nodes,hub,tiles,56,20);
+hub.ports.push({x:200,y:96,empty:true});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(el('rect',{x:250,y:144,width:120,height:56,rx:5,fill:C.tile,'fill-opacity':0.4,stroke:C.blue,'stroke-dasharray':'3 2','stroke-opacity':0.7}));
+nodes.push(txt(310,176,'归位到这里',{size:7,fill:C.muted,anchor:'middle'}));
+nodes.push(tile({x:96,y:112,w:130,h:70,label:'Shell',key:'⌘5',lines:['~/Notes $ ▍'],drag:true}));
+nodes.push(chip(30,6,112,'接到 mosaic · 松手',C.blue));
+nodes.push(cursor(150,140));
+nodes.push(callout(250,236,'拖 tile 到 hub 卡片上松手：接上，并归位到列尾的空位'));
+return {w:600,h:260,nodes:nodes};}
+
+function sceneLeash(){var nodes=[];
+var hub={x:30,y:30,w:170,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'3 tiles',ports:[]};
+var tiles=[{x:250,y:30,w:120,h:50,label:'Files',key:'⌘2'},{x:250,y:90,w:120,h:44,label:'Git',key:'⌘3'},{x:440,y:186,w:140,h:60,label:'Shell',key:'⌘5',lines:['~/Code/mosaic $ ▍']}];
+comb(nodes,hub,tiles,56,20);
+hub.ports.push({x:200,y:116,empty:true});
+var d=sPath([200,96],[440,193]);
+nodes.push(wire(d,{color:C.blue,width:6,opacity:0.18,dash:'40 2000',offset:-118}));
+nodes.push(wire(d,{color:C.blue,width:2.4,opacity:1,dash:'40 2000',offset:-118}));
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(el('path',{d:'M330 150 L292 132',stroke:C.text,'stroke-width':1.2,'stroke-dasharray':'3 2',fill:'none'}));
+nodes.push(el('path',{d:'M292 132 l8 1 l-3 -7 z',fill:C.text}));
+nodes.push(cursor(334,152));
+nodes.push(callout(30,236,'抓住线段拖：远处的 tile 跟着回来；双击线：直接收回列尾空位'));
+return {w:600,h:260,nodes:nodes};}
+
+function sceneTab(){var nodes=[];
+var hub={x:30,y:24,w:170,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'4 tiles',ports:[]};
+var tiles=[{x:250,y:24,w:120,h:50,label:'Files',key:'⌘2'},{x:250,y:84,w:120,h:44,label:'Git',key:'⌘3',focus:true},{x:250,y:138,w:120,h:44,label:'Shell',key:'⌘5'},{x:390,y:24,w:190,h:158,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude']}];
+comb(nodes,hub,tiles,50,20);
+hub.ports.push({x:200,y:130,empty:true});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(el('circle',{cx:200,cy:90,r:7,fill:'none',stroke:C.blue,'stroke-width':1.5}));
+nodes.push(el('path',{d:'M214 50 L214 110',stroke:C.muted,'stroke-width':0.8,'stroke-dasharray':'2 2',fill:'none'}));
+nodes.push(el('path',{d:'M214 112 l-3 -5 l6 0 z',fill:C.muted}));
+nodes.push(txt(218,82,'Tab',{mono:true,size:6.5,fill:C.muted}));
+var kx=30,ky=200;[['⌘⇧1','进入'],['Tab','下一个'],['⇧Tab','上一个'],['⏎','进内容'],['Esc','收起']].forEach(function(pr){var k=keycap(kx,ky,pr[0],{on:pr[0]==='Tab'});nodes.push(k);nodes.push(txt(kx+k.w+4,ky+11,pr[1],{size:7,fill:C.muted}));kx+=k.w+4+measure(pr[1],7)+14;});
+nodes.push(callout(360,200,'焦点沿端口顺序走，镜头只在目标出画时才动'));
+return {w:600,h:240,nodes:nodes};}
+
+function sceneCarry(){var nodes=[];
+var orig=[{x:30,y:24,w:150,h:110},{x:210,y:24,w:110,h:44},{x:210,y:78,w:110,h:56},{x:334,y:24,w:150,h:110}];
+orig.forEach(function(r){nodes.push(el('rect',{x:r.x,y:r.y,width:r.w,height:r.h,rx:5,fill:'none',stroke:C.muted,'stroke-dasharray':'3 3','stroke-opacity':0.5}));});
+var dx=60,dy=60;
+var hub={x:30+dx,y:24+dy,w:150,h:110,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic',count:'3 tiles',quick:false,ports:[]};
+var tiles=[{x:210+dx,y:24+dy,w:110,h:44,label:'Files',key:'⌘2'},{x:210+dx,y:78+dy,w:110,h:56,label:'Git',key:'⌘3'},{x:334+dx,y:24+dy,w:150,h:110,label:'Agent · claude',key:'⌘1',lines:['$ claude']}];
+comb(nodes,hub,tiles,50+dy,18);
+hub.ports.push({x:180+dx,y:104+dy,empty:true});
+tiles.forEach(function(t){nodes.push(tile(t));});nodes.push(hubCard(hub));
+nodes.push(cursor(120+dx,60+dy));
+nodes.push(keycap(140+dx,52+dy,'⌥'));
+nodes.push(callout(30,214,'⌥ 拖 hub：整组一起走，相对位置不变；不按 ⌥ 只动 hub'));
+return {w:600,h:240,nodes:nodes};}
+
+
+function glanceHub(h){var color=h.color||C.blue;var g=el('g');var w=150,hh=56;g.appendChild(el('rect',{x:h.x,y:h.y,width:w,height:hh,rx:6,fill:C.hub,stroke:color,'stroke-width':1.25}));g.appendChild(el('circle',{cx:h.x+12,cy:h.y+14,r:4,fill:color}));g.appendChild(txt(h.x+22,h.y+17.5,h.name,{size:10,weight:600}));if(h.key)g.appendChild(txt(h.x+w-8,h.y+17.5,h.key,{mono:true,size:7,fill:C.muted,anchor:'end'}));g.appendChild(txt(h.x+12,h.y+31,h.path,{mono:true,size:7,fill:C.muted}));g.appendChild(txt(h.x+12,h.y+46,h.count+' tiles',{mono:true,size:7,fill:C.muted}));var lx=h.x+w-8-h.leds.length*9;h.leds.forEach(function(d,i){g.appendChild(el('circle',{cx:lx+i*9,cy:h.y+43,r:3,fill:d.ring?C.hub:d.color,'fill-opacity':d.opacity==null?1:d.opacity,stroke:d.color,'stroke-width':1}));});return g;}
+function glanceTile(x,y,label){var g=el('g');g.appendChild(el('rect',{x:x,y:y,width:92,height:24,rx:5,fill:C.tile,stroke:C.tileStroke}));g.appendChild(el('rect',{x:x+7,y:y+8,width:8,height:8,rx:2,fill:C.muted}));g.appendChild(txt(x+20,y+15.5,label,{mono:true,size:7.5}));return g;}
+function footprint(nodes,r,dashed){nodes.push(dashed?el('rect',{x:r.x,y:r.y,width:r.w,height:r.h,rx:5,fill:'none',stroke:C.muted,'stroke-dasharray':'3 3','stroke-opacity':0.22}):el('rect',{x:r.x,y:r.y,width:r.w,height:r.h,rx:3,fill:C.tile,'fill-opacity':0.45}));}
+function foldedChips(on){return [{label:'Files',key:'⌘2'},{label:'Git',key:'⌘3',idle:true},{label:'Agent',key:'⌘1',color:C.amber,on:on==='Agent'},{label:'Shell',key:'⌘5'},{label:'Run',key:'⌘4',color:C.muted,ring:true}];}
+
+function sceneFold(){var nodes=[];
+[{x:250,y:30,w:120,h:50},{x:250,y:90,w:120,h:44},{x:390,y:30,w:190,h:150},{x:250,y:144,w:120,h:56}].forEach(function(r){footprint(nodes,r,true);});
+nodes.push(hubCard({x:30,y:30,w:190,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'5 tiles · 已收起',quick:false,foldButton:'展开',chips:foldedChips()}));
+nodes.push(keycap(400,196,'⌘⇧H'));nodes.push(txt(444,207,'折叠 / 展开，键位待核对',{size:7,fill:C.muted}));
+nodes.push(callout(30,206,'折叠：成员隐藏但占位，会话照跑；卡片上留一排成员芯片'));
+return {w:600,h:240,nodes:nodes};}
+
+function sceneReveal(){var nodes=[];
+[{x:250,y:30,w:120,h:50},{x:250,y:90,w:120,h:44},{x:250,y:144,w:120,h:56}].forEach(function(r){footprint(nodes,r,true);});
+var agent={x:390,y:30,w:190,h:150,label:'Agent · claude',key:'⌘1',lines:['~/Code/mosaic $ claude','? Reflow Halves? [y/n]'],amber:true};
+agent.portPoint=[390,37];agent.portColor=C.amber;
+nodes.push(wire(sPath([220,60],agent.portPoint),{color:C.amber,opacity:0.95}));
+nodes.push(tile(agent));
+nodes.push(hubCard({x:30,y:30,w:190,h:150,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',waiting:'1 waiting',count:'5 tiles · 露出 1',quick:false,foldButton:'展开',chips:foldedChips('Agent'),ports:[{x:220,y:60,color:C.amber,halo:true}]}));
+nodes.push(cursor(170,95));
+nodes.push(callout(30,206,'点芯片：只露出这一张并跳过去；⌥` 跳到折叠中的 waiting 也走这条路'));
+return {w:600,h:240,nodes:nodes};}
+
+function sceneOverview(){var nodes=[];
+[{x:200,y:34,w:70,h:28},{x:200,y:66,w:70,h:26},{x:276,y:34,w:100,h:58},{x:200,y:128,w:70,h:28},{x:200,y:160,w:70,h:26},{x:276,y:128,w:100,h:58},{x:330,y:232,w:60,h:24},{x:396,y:232,w:60,h:24}].forEach(function(r){footprint(nodes,r,false);});
+nodes.push(glanceHub({x:40,y:40,name:'mosaic',key:'⌘⇧1',path:'~/Code/mosaic · main ·14',count:'5',color:C.blue,leds:[{color:C.blue},{color:C.blue,opacity:0.45},{color:C.amber},{color:C.blue},{color:C.muted,ring:true}]}));
+nodes.push(glanceHub({x:40,y:134,name:'mosaic-wt2',key:'⌘⇧2',path:'~/Code/mosaic-wt2 · wt2',count:'3',color:C.green,leds:[{color:C.green},{color:C.green},{color:C.green,opacity:0.45}]}));
+nodes.push(glanceHub({x:170,y:216,name:'notes',path:'~/Notes',count:'2',color:C.violet,leds:[{color:C.violet},{color:C.violet,opacity:0.45}]}));
+nodes.push(glanceTile(430,60,'Readme'));nodes.push(glanceTile(480,120,'Sticky'));
+nodes.push(chip(486,10,100,'⌥` · 1 waiting',C.amber));
+nodes.push(cursor(110,62));
+nodes.push(callout(300,270,'点卡片 = 退出俯瞰并 fit 到它'));
+nodes.push(callout(40,270,'⌥O：成员收进 hub，房间就是一张项目地图'));
+return {w:600,h:300,nodes:nodes};}
+
+var SCENES={A:sceneA,B:sceneB,C:sceneC,D:sceneD,E:sceneE,rest:sceneRest,expanded:sceneExpanded,spread:sceneSpread,multi:sceneMulti,mismatch:sceneMismatch,panel:scenePanel,pulse:scenePulse,wayfind:sceneWayfind,dock:sceneDock,born:sceneBorn,grow:sceneGrow,toss:sceneToss,leash:sceneLeash,tab:sceneTab,carry:sceneCarry,fold:sceneFold,reveal:sceneReveal,overview:sceneOverview};
+var seq=0;
+Array.prototype.forEach.call(document.querySelectorAll('figure[data-scene]'),function(fig){var fn=SCENES[fig.getAttribute('data-scene')];if(!fn)return;var spec=fn();var svg=el('svg',{viewBox:'0 0 '+spec.w+' '+spec.h,role:'img','aria-label':fig.getAttribute('data-alt')||''});var pid='dots'+(seq++);var defs=el('defs');var pat=el('pattern',{id:pid,width:16,height:16,patternUnits:'userSpaceOnUse'});pat.appendChild(el('circle',{cx:1.5,cy:1.5,r:0.9,fill:C.grid}));defs.appendChild(pat);svg.appendChild(defs);svg.appendChild(el('rect',{x:0,y:0,width:spec.w,height:spec.h,fill:C.canvas}));svg.appendChild(el('rect',{x:0,y:0,width:spec.w,height:spec.h,fill:'url(#'+pid+')'}));spec.nodes.forEach(function(n){svg.appendChild(n);});fig.insertBefore(svg,fig.firstChild);});
+})();
+</script>
+
+</body>
+</html>

@@ -209,7 +209,7 @@ struct SidebarTests {
   func freeTileHighlightIgnoresTilesInsideAWorkspace() {
     let freeID = CanvasNodeID(rawValue: UUID(60))
     let insideID = CanvasNodeID(rawValue: UUID(61))
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(62),
       name: "Area",
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -225,7 +225,8 @@ struct SidebarTests {
         id: insideID,
         kind: .note,
         title: "Inside",
-        frame: CanvasRect(x: 40, y: 40, width: 120, height: 80)
+        frame: CanvasRect(x: 40, y: 40, width: 120, height: 80),
+        workspaceID: region.id
       ),
     ]
 
@@ -502,6 +503,31 @@ struct SidebarTests {
     #expect(items.first(where: { $0.id == "delete-tile" })?.isDestructive == true)
     #expect(!ids.contains("delete-room"))
     #expect(!ids.contains("delete-workspace"))
+  }
+
+  @Test
+  func freeTileContextMenuOffersWorkspaceConnect() {
+    let workspace = UUID(46)
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.tile(roomID: UUID(43), tileID: UUID(44)),
+      workspaceMembership: nil,
+      workspaceDestinations: [(workspace, "Project")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.connectPrefix + workspace.uuidString))
+    #expect(!ids.contains(WorkspaceMembershipMenu.disconnectID))
+  }
+
+  @Test
+  func memberTileContextMenuOffersMoveAndDisconnect() {
+    let current = UUID(47)
+    let other = UUID(48)
+    let ids = SidebarViewController.contextMenuEntries(
+      for: SidebarID.tile(roomID: UUID(43), tileID: UUID(44)),
+      workspaceMembership: current,
+      workspaceDestinations: [(current, "A"), (other, "B")]
+    ).compactMap(\.item?.id)
+    #expect(ids.contains(WorkspaceMembershipMenu.movePrefix + other.uuidString))
+    #expect(ids.contains(WorkspaceMembershipMenu.disconnectID))
   }
 
   @Test
@@ -1028,14 +1054,22 @@ struct SidebarTests {
       .workspaces.first?.tileCount ?? 0
 
     // Place a region over the origin, then drop a tile into it.
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: activeID,
       name: "Region",
       frame: CanvasRect(x: -400, y: -400, width: 800, height: 800)
     )
     store.exhaustivity = .off
     await store.send(.canvas(.regionsChanged([region])))
-    await store.send(.canvas(.createTile(kind: .note, at: CanvasPoint(x: 0, y: 0))))
+    await store.send(
+      .canvas(
+        .createTile(
+          kind: .note,
+          at: CanvasPoint(x: 0, y: 0),
+          workspaceID: activeID
+        )
+      )
+    )
 
     let live = store.state.outlineWithLiveCounts
       .first { $0.id == store.state.roomID }?

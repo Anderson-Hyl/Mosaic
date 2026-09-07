@@ -11,6 +11,11 @@ import MosaicPersistence
 public final class MosaicRootViewController: NSViewController {
   private let store: StoreOf<AppFeature>
   private var splitController: NSSplitViewController?
+  private var inspectorSplitController: InspectorSplitViewController?
+  private var toolbarVisibilityObservation: NSKeyValueObservation?
+  let canvasControlsPopover = CanvasControlsPopover()
+  let soundtrackPopover = SoundtrackPopover()
+  private var canvasPopoverRoomID: UUID?
   private var sidebarController: SidebarViewController?
   private var canvasController: CanvasWorkspaceViewController?
   private var workspaceEditor: WorkspaceEditorViewController?
@@ -39,6 +44,7 @@ public final class MosaicRootViewController: NSViewController {
   /// Short status (e.g. "Copied") — no action button, auto-dismisses.
   private var statusToastView: MosaicToastView?
   private var statusToastDismissWork: DispatchWorkItem?
+  private var renderedContextNotice: WorkspaceContextNotice?
   /// Owned here, above the canvas controller, which gets rebuilt on phase
   /// changes and (later) Room switches. Terminal sessions must outlive that.
   private let terminalSessions = TerminalSessionStore()
@@ -125,6 +131,22 @@ public final class MosaicRootViewController: NSViewController {
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
+      self.applyWorkspaceHubPresentation()
+      self.refreshInspector()
+      self.refreshToolbarContents()
+      self.presentPendingContextNoticesIfNeeded()
+      if let failure = self.store.workspaceRoomMoveFailure {
+        let message = failure == .noAvailableSpace
+          ? "Workspace was not moved. Could not find a safe position in the destination room."
+          : "Workspace was not moved because its canvas geometry is invalid."
+        self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
+        self.store.send(.workspaceRoomMoveFailureConsumed(failure))
+      }
+      if let request = self.store.workspaceCameraRequest,
+        self.canvasController?.consumeWorkspaceCameraRequest(request) == true
+      {
+        self.store.send(.workspaceCameraRequestConsumed(revision: request.revision))
+      }
       self.canvasController?.roomName = self.store.roomName
       self.canvasController?.isLobby = self.store.isLobby
       self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?
@@ -172,8 +194,9 @@ public final class MosaicRootViewController: NSViewController {
 
     attentionObserver = terminalSessions.attention.observeAll { [weak self] in
       self?.refreshAttentionPill()
+      self?.refreshInspector()
     }
-    terminalSessions.attention.onBecameWaiting = { NSSound.beep() }
+    terminalSessions.attention.onBecameWaiting = { _ in NSSound.beep() }
     terminalSessions.boundAgentSessionIDs = { [weak self] in
       guard let self else { return [] }
       return Set(self.store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
@@ -198,6 +221,8 @@ public final class MosaicRootViewController: NSViewController {
       if self.handleOverviewEvent(event) { return nil }
       if self.handleFocusSwitchEvent(event) { return nil }
       guard event.type == .keyDown else { return event }
+      if self.handleWorkspaceShortcut(event) { return nil }
+      if self.handleWorkspaceFoldShortcut(event) { return nil }
       if self.handleCameraShortcut(event) { return nil }
       if self.handleCanvasKeyboardChrome(event) { return nil }
       return event
@@ -261,6 +286,61 @@ public final class MosaicRootViewController: NSViewController {
     return digit
   }
 
+  /// Exact ⌘⇧0…9 workspace chord. Keeping it beside the tile parser makes the
+  /// two namespaces visibly disjoint and preserves ⌘0 Fit.
+  static func workspaceShortcutDigit(from event: NSEvent) -> Int? {
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift],
+      let characters = event.charactersIgnoringModifiers,
+      characters.count == 1,
+      let digit = Int(characters) ?? event.characters(byApplyingModifiers: []).flatMap(Int.init),
+      CanvasWorkspace.shortcutDigits.contains(digit)
+    else { return nil }
+    return digit
+  }
+
+  static func isWorkspaceFoldShortcut(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .shift]
+    else { return false }
+    return event.charactersIgnoringModifiers?.lowercased() == "h"
+  }
+
+  private func handleWorkspaceShortcut(_ event: NSEvent) -> Bool {
+    guard let digit = Self.workspaceShortcutDigit(from: event) else { return false }
+    return selectWorkspace(shortcutDigit: digit)
+  }
+
+  /// The ⌘⇧digit path, minus the key: the tour driver enters here too.
+  private func selectWorkspace(shortcutDigit digit: Int) -> Bool {
+    guard canvasKeyboardShortcutsAreAvailable(),
+      store.usesWorkspaceHarness,
+      let roomID = store.roomID
+    else { return false }
+    let matches = store.canvas.workspaceDomains.filter { $0.shortcutDigit == digit }
+    guard matches.count == 1 else { return false }
+    store.send(
+      .workspaceSelected(
+        roomID: roomID,
+        workspaceID: matches[0].id,
+        source: .sidebar
+      )
+    )
+    return true
+  }
+
+  private func handleWorkspaceFoldShortcut(_ event: NSEvent) -> Bool {
+    guard Self.isWorkspaceFoldShortcut(event),
+      canvasKeyboardShortcutsAreAvailable(),
+      store.usesWorkspaceHarness,
+      store.overview == nil,
+      let workspaceID = store.activeWorkspaceID,
+      store.canvas.workspaceDomains.contains(where: { $0.id == workspaceID })
+    else { return false }
+    store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    return true
+  }
+
   /// Consumes ⌘-digit when it names a tile in the loaded room and the canvas
   /// owns the screen — never while a sheet is capturing input, and never for
   /// somebody else's key window (the context menu panel, for one).
@@ -294,6 +374,8 @@ public final class MosaicRootViewController: NSViewController {
       toggleMaximizeFromKeyboard()
     case .moveToOpenSpace:
       performMoveToOpenSpaceFromKeyboard()
+    case .arrangeWorkspaceRadially:
+      mosaicArrangeWorkspaceRadially(nil)
     case .fit:
       performFitFromKeyboard()
     case .newItem:
@@ -312,8 +394,300 @@ public final class MosaicRootViewController: NSViewController {
       goHomeFromChrome()
     case .closeTile:
       closeTileFromKeyboard()
+    case .connectAsNewWorkspace:
+      connectSelectionAsNewWorkspace()
     }
     return true
+  }
+
+  private func connectSelectionAsNewWorkspace() {
+    guard store.phase == .ready,
+      store.roomID != nil,
+      !store.isAppLocked,
+      !store.isModalSheetPresented,
+      !store.canvas.selection.isEmpty
+    else { return }
+    store.send(.encloseSelectionAsWorkspace)
+  }
+
+  private func applyWorkspaceHubPresentation(claimNavigationFocus: Bool = false) {
+    canvasController?.applyWorkspaceHubPresentation(
+      WorkspaceHubRuntimePresentation(
+        activeWorkspaceID: store.activeWorkspaceID,
+        expandedWorkspaceID: store.expandedWorkspaceID,
+        revealedMemberIDs: store.revealedWorkspaceMemberIDs,
+        laggingMemberIDs: directoryLaggingMemberIDs()
+      ),
+      claimNavigationFocus: claimNavigationFocus
+    )
+  }
+
+  private func refreshInspector() {
+    guard let inspectorSplitController else { return }
+    // Keep the native column's visibility stable through transient UI. Sheets
+    // already cover the split; overview temporarily shows no inspected object.
+    let subject: InspectorSubject = store.overview != nil || store.isAppLocked
+      ? .empty : store.inspectorSubject
+    let memberStatuses = InspectorViewController.memberAttention(for: subject) { [terminalSessions] in
+      terminalSessions.attention.status(for: $0)
+    }
+    inspectorSplitController.inspector.apply(
+      subject: subject,
+      statusText: InspectorViewController.attentionText(for: subject) {
+        memberStatuses[$0] ?? .quiet
+      },
+      theme: MosaicTheme(tint: store.tint), memberStatuses: memberStatuses
+    )
+    if !store.usesWorkspaceHarness {
+      inspectorSplitController.setInspectorPresented(false)
+    }
+  }
+
+  func fitInspectedWorkspace(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
+  }
+
+  func moveInspectedWorkspaceToOpenSpace(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    canvasController?.performMoveToOpenSpace(.workspace(workspaceID))
+  }
+
+  func arrangeInspectedWorkspaceRadially(_ workspaceID: UUID) {
+    guard canArrangeInspectedWorkspaceRadially,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    arrangeWorkspaceRadially(workspaceID)
+  }
+
+  func arrangeWorkspaceRadially(_ workspaceID: UUID, arrangement: WorkspaceArrangement = .radial) {
+    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
+      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize else { return }
+    guard let updates = WorkspaceRadialLayout.frames(workspaceID: workspaceID,
+      nodes: Array(store.canvas.nodes), workspaces: store.canvas.workspaceDomains, arrangement: arrangement) else {
+      showStatusToast("Could not find a safe arrangement for this workspace.", theme: MosaicTheme(tint: store.tint))
+      return
+    }
+    guard !updates.isEmpty else { return }
+    store.send(.canvas(.nodesMoved(updates)))
+  }
+
+  private var canArrangeInspectedWorkspaceRadially: Bool {
+    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
+      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject else { return false }
+    return store.canvas.nodes.contains { $0.workspaceID == subject.value.id }
+  }
+
+  func requestInspectedWorkspaceDeletion(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject, subject.value.id == workspaceID,
+      store.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
+    store.send(.closeWorkspaceTapped(workspaceID: workspaceID))
+  }
+
+  func moveInspectedWorkspaceToRoom(_ workspaceID: UUID, destinationRoomID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .workspace(subject) = store.inspectorSubject, subject.value.id == workspaceID,
+      subject.roomDestinations.contains(where: { $0.id == destinationRoomID }),
+      store.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
+    store.send(.moveWorkspaceToRoom(workspaceID: workspaceID, destinationRoomID: destinationRoomID))
+  }
+
+  func editInspectedWorkspaceIdentity(_ workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID else { return }
+    store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
+  }
+
+  func setInspectedWorkspaceShortcut(_ workspaceID: UUID, digit: Int?) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      CanvasWorkspace.isValidShortcut(digit),
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.shortcutDigit != digit,
+      digit.map({ subject.shortcutOwners[$0] == nil }) ?? true else { return }
+    store.send(.setWorkspaceShortcut(workspaceID: workspaceID, digit: digit))
+  }
+
+  func setInspectedWorkspaceAccent(_ workspaceID: UUID, accent: WorkspaceAccent) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.accent != accent else { return }
+    store.send(.canvas(.regionAccentChanged(id: workspaceID, accent: accent)))
+  }
+
+  func setInspectedWorkspaceFolded(_ workspaceID: UUID, isFolded: Bool) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.memberCount > 0,
+      subject.value.isFolded != isFolded else { return }
+    store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+  }
+
+  func navigateToInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID,
+      subject.members.contains(where: { $0.id == nodeID }) else { return }
+    store.send(.workspaceMemberNavigationRequested(workspaceID: workspaceID, nodeID: nodeID))
+  }
+
+  func disconnectInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID,
+      subject.members.contains(where: { $0.id == nodeID }) else { return }
+    store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: nil))
+  }
+
+  func hideInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID, subject.value.isFolded,
+      subject.members.contains(where: { $0.id == nodeID && !$0.isHidden }) else { return }
+    store.send(.workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID))
+  }
+
+  func addInspectedTile(workspaceID: UUID, choice: WorkspaceMemberCreation.Choice) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject, subject.value.id == workspaceID,
+      WorkspaceMemberCreation.choices.contains(choice) else { return }
+    let count = store.canvas.nodes.count
+    store.send(.inspectorAddTileTapped(workspaceID: workspaceID, kind: choice.kind, agent: choice.agent))
+    if store.canvas.nodes.count == count {
+      showStatusToast("Could not find a safe position for a new tile in this workspace.", theme: MosaicTheme(tint: store.tint))
+    }
+  }
+
+  func moveInspectedMember(_ nodeID: CanvasNodeID, workspaceID: UUID, destinationID: UUID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .workspace(subject) = store.inspectorSubject,
+      subject.value.id == workspaceID,
+      subject.members.contains(where: { $0.id == nodeID }),
+      subject.destinations.contains(where: { $0.id == destinationID }) else { return }
+    store.send(.setWorkspaceMembership(nodeIDs: [nodeID], workspaceID: destinationID))
+  }
+
+  private func directoryLaggingMemberIDs() -> Set<CanvasNodeID> {
+    let workspaces = store.canvas.workspaceDomains
+    var lagging = Set<CanvasNodeID>()
+    for node in store.canvas.nodes {
+      guard let workspaceID = node.workspaceID,
+        let workspace = workspaces.first(where: { $0.id == workspaceID }),
+        let workspaceDirectory = TileDirectory.inherited(
+          workspace: workspace.directoryPath,
+          room: nil
+        )
+      else { continue }
+      let launch: String?
+      if node.kind == .terminal || node.kind == .agent,
+        terminalSessions.isRunning(node.id)
+      {
+        launch = terminalSessions.workingDirectory(for: node.id)
+          ?? TileDirectory.resolvedLaunch(
+            node: node,
+            workspaces: workspaces,
+            room: store.roomDirectory
+          )
+      } else {
+        launch = TileDirectory.resolvedLaunch(
+          node: node,
+          workspaces: workspaces,
+          room: store.roomDirectory
+        )
+      }
+      if TileDirectory.isDirectoryLagging(launch: launch, workspace: workspaceDirectory) {
+        lagging.insert(node.id)
+      }
+    }
+    return lagging
+  }
+
+  private func presentPendingContextNoticesIfNeeded() {
+    if let probe = store.pendingContextNoticeProbe {
+      store.send(.contextNoticeProbeConsumed)
+      let notices = WorkspaceContextNotice.notices(
+        connectedNodeIDs: probe.nodeIDs,
+        workspaceID: probe.workspaceID,
+        nodes: Array(store.canvas.nodes),
+        workspaces: store.canvas.workspaceDomains,
+        sessionDirectory: { [weak self] id in self?.terminalSessions.workingDirectory(for: id) },
+        isRunning: { [weak self] id in self?.terminalSessions.isRunning(id) ?? false }
+      )
+      if let notice = notices.first {
+        store.send(.contextNoticePresented(notice))
+      }
+    }
+    guard let notice = store.contextNotice else {
+      renderedContextNotice = nil
+      return
+    }
+    guard notice != renderedContextNotice else { return }
+    renderedContextNotice = notice
+    showActionStatusToast(
+      message: "\(notice.message) · \(notice.actionTitle)",
+      actionTitle: notice.actionTitle,
+      theme: MosaicTheme(tint: store.tint)
+    ) { [weak self] in
+      guard let self else { return }
+      switch notice {
+      case let .shellRestart(_, nodeID):
+        let directory = self.store.canvas.nodes[id: nodeID].map {
+          TileDirectory.inherited(
+            node: $0,
+            workspaces: self.store.canvas.workspaceDomains,
+            room: self.store.roomDirectory
+          )
+        } ?? nil
+        _ = self.terminalSessions.restart(for: nodeID, workingDirectory: directory)
+        self.store.send(.contextNoticeConsumed)
+      case .agentNew:
+        self.store.send(.contextNoticeActionTapped)
+      }
+    }
+  }
+
+  private func showActionStatusToast(
+    message: String,
+    actionTitle: String,
+    theme: MosaicTheme,
+    action: @escaping () -> Void
+  ) {
+    statusToastDismissWork?.cancel()
+    if let existing = statusToastView {
+      existing.message = message
+      existing.onAction = action
+      existing.apply(theme: theme)
+    } else {
+      let card = MosaicToastView(message: message, actionTitle: actionTitle)
+      card.onAction = action
+      card.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        card.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+      ])
+      card.apply(theme: theme)
+      statusToastView = card
+    }
+    let work = DispatchWorkItem { [weak self] in
+      self?.statusToastView?.removeFromSuperview()
+      self?.statusToastView = nil
+      self?.statusToastDismissWork = nil
+      self?.renderedContextNotice = nil
+      self?.store.send(.contextNoticeConsumed)
+    }
+    statusToastDismissWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
   }
 
   /// ⇧⌘E: carry the selected tiles — or, with nothing selected, the active
@@ -351,6 +725,7 @@ public final class MosaicRootViewController: NSViewController {
     case zoomOut
     case toggleMaximize
     case moveToOpenSpace
+    case arrangeWorkspaceRadially
     case fit
     case newItem
     case openSoundtrack
@@ -360,6 +735,7 @@ public final class MosaicRootViewController: NSViewController {
     case jumpPalette
     case goHome
     case closeTile
+    case connectAsNewWorkspace
   }
 
   /// Parses ⌘= / ⌘+ (zoom in), ⌘- (zoom out), ⌘0 (fit), ⌘N (new), ⌘W (close tile),
@@ -380,6 +756,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     if flags == [.command, .shift], scalar == "e" || scalar == "E" {
       return .moveToOpenSpace
+    }
+    if flags == [.command, .option], scalar == "l" || scalar == "L" {
+      return .arrangeWorkspaceRadially
     }
     if flags == .option, scalar == "`" {
       return .jumpNextWaiting
@@ -409,6 +788,8 @@ public final class MosaicRootViewController: NSViewController {
       return .jumpPalette
     case "w", "W":
       return .closeTile
+    case "g", "G":
+      return .connectAsNewWorkspace
     default:
       return nil
     }
@@ -492,13 +873,16 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func showLaunching(theme: MosaicTheme) {
-    if let splitController {
+    canvasControlsPopover.close()
+    soundtrackPopover.close()
+    if let inspectorSplitController {
       removeOverlayDismissMonitor()
       sidebarController?.view.removeFromSuperview()
       sidebarController?.removeFromParent()
-      splitController.view.removeFromSuperview()
-      splitController.removeFromParent()
+      inspectorSplitController.view.removeFromSuperview()
+      inspectorSplitController.removeFromParent()
       self.splitController = nil
+      self.inspectorSplitController = nil
       canvasController = nil
       sidebarController = nil
       isSidebarOverlayExpanded = false
@@ -602,9 +986,34 @@ public final class MosaicRootViewController: NSViewController {
       filesSessions: filesSessions,
       noiseSessions: noiseSessions
     )
+    canvas.loadViewIfNeeded()
+    store.send(
+      .workspaceHarnessModeChanged(canvas.workspaceRendererMode == .harness)
+    )
+    canvas.onWorkspaceRendererModeChanged = { [weak self] mode in
+      self?.store.send(.workspaceHarnessModeChanged(mode == .harness))
+    }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
+    }
+    canvas.onWorkspaceDropCommitted = { [weak self] nodeIDs, workspaceID, frameUpdates, workspaces in
+      self?.store.send(
+        .setWorkspaceMembership(
+          nodeIDs: nodeIDs,
+          workspaceID: workspaceID,
+          frameUpdates: frameUpdates,
+          workspaceUpdates: workspaces
+        )
+      )
+    }
+    canvas.onWorkspaceMembershipAssigned = { [weak self] nodeIDs, workspaceID in
+      self?.store.send(
+        .setWorkspaceMembership(
+          nodeIDs: nodeIDs,
+          workspaceID: workspaceID
+        )
+      )
     }
     // Clicking anywhere in a region makes it the active workspace — the same
     // effect selecting it in the sidebar has, minus the camera move: the
@@ -629,6 +1038,58 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onOverviewPick = { [weak self] id in
       self?.pickOverviewTile(id)
     }
+    canvas.onOverviewWorkspacePick = { [weak self] id in
+      self?.store.send(.overview(.pickWorkspace(id)))
+    }
+    canvas.onWorkspaceHubSelected = { [weak self] workspaceID in
+      guard let self, let roomID = self.store.roomID else { return }
+      self.store.send(
+        .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
+      )
+      // Apply synchronously so a newly expanded Hub can own Return/Tab without
+      // waiting for a camera animation or a later observation turn.
+      self.applyWorkspaceHubPresentation(claimNavigationFocus: true)
+    }
+    canvas.onWorkspaceHubNavigationRequested = { [weak self] workspaceID in
+      self?.store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
+    }
+    canvas.onCircleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.store.send(.workspaceWireCreateTileTapped(workspaceID: workspaceID, kind: kind, agent: agent, point: point))
+    }
+    canvas.onCircleWireConnectTileRequested = { [weak self] nodeID, workspaceID in
+      self?.store.send(.workspaceWireConnectTileTapped(workspaceID: workspaceID, nodeID: nodeID))
+    }
+    canvas.onWorkspaceRadialArrangementRequested = { [weak self] workspaceID in
+      self?.arrangeWorkspaceRadially(workspaceID)
+    }
+    canvas.onWorkspaceArrangementRequested = { [weak self] workspaceID, arrangement in
+      self?.arrangeWorkspaceRadially(workspaceID, arrangement: arrangement)
+    }
+    canvas.onWorkspaceHubAnchorCommitted = { [weak self] workspaceID, anchor, memberFrames in
+      self?.store.send(
+        .workspaceHubMoveCommitted(
+          workspaceID: workspaceID,
+          anchor: anchor,
+          memberFrameUpdates: memberFrames
+        )
+      )
+    }
+    canvas.onWorkspaceHubFocusExitRequested = { [weak self] in
+      self?.store.send(.workspaceFocusExited)
+    }
+    canvas.onWorkspaceFoldToggleRequested = { [weak self] workspaceID in
+      self?.store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    }
+    canvas.onWorkspaceMemberNavigationRequested = { [weak self] workspaceID, nodeID in
+      self?.store.send(
+        .workspaceMemberNavigationRequested(workspaceID: workspaceID, nodeID: nodeID)
+      )
+    }
+    canvas.onWorkspaceMemberRevealToggleRequested = { [weak self] workspaceID, nodeID in
+      self?.store.send(
+        .workspaceMemberRevealToggled(workspaceID: workspaceID, nodeID: nodeID)
+      )
+    }
     canvas.onRenameWorkspace = { [weak self] workspaceID in
       self?.store.send(.renameWorkspaceTapped(workspaceID: workspaceID))
     }
@@ -648,6 +1109,11 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onEncloseWorkspace = { [weak self] in
       self?.store.send(.encloseSelectionAsWorkspace)
+    }
+    canvas.onFilesDropped = { [weak self] files, point, optionHeld in
+      self?.store.send(
+        .canvasFilesDropped(files: files, at: point, optionHeld: optionHeld)
+      )
     }
     canvas.onWallpaperRequested = { [weak self] workspaceID in
       self?.presentWallpaperSheet(workspaceID: workspaceID)
@@ -699,8 +1165,7 @@ public final class MosaicRootViewController: NSViewController {
       self?.store.send(.worktreeRequested(at: point))
     }
     canvas.onRoomSettings = { [weak self] in
-      guard let self, let roomID = self.store.roomID else { return }
-      self.store.send(.roomSettingsTapped(roomID: roomID))
+      self?.mosaicRoomInfo(nil)
     }
     canvas.onSoundtrackPicker = { [weak self] in
       self?.store.send(.soundtrackPickerTapped)
@@ -727,6 +1192,13 @@ public final class MosaicRootViewController: NSViewController {
       guard let self else { return }
       self.musicSession.seek(to: time)
       self.applySoundtrackTransport(self.musicSession.soundtrack)
+    }
+    soundtrackPopover.transport.onTogglePlayback = canvas.onSoundtrackToggle
+    soundtrackPopover.transport.onSkipNext = canvas.onSoundtrackSkipNext
+    soundtrackPopover.transport.onSkipPrevious = canvas.onSoundtrackSkipPrevious
+    soundtrackPopover.transport.onSeek = canvas.onSoundtrackSeek
+    soundtrackPopover.onChangeSoundtrack = { [weak self] in
+      self?.openSoundtrackPickerFromKeyboard()
     }
     canvas.onJumpNextWaiting = { [weak self] in
       self?.jumpNextWaiting()
@@ -765,6 +1237,52 @@ public final class MosaicRootViewController: NSViewController {
     }
 
     let split = NSSplitViewController()
+    let inspectorSplit = InspectorSplitViewController(
+      content: split, autosaveName: "Mosaic.MainWindow.Inspector"
+    )
+    inspectorSplit.returnFocusToContent = { [weak canvas] in canvas?.focusCanvas() }
+    inspectorSplit.inspector.onFitWorkspace = { [weak self] id in
+      self?.fitInspectedWorkspace(id)
+    }
+    inspectorSplit.inspector.onEditIdentity = { [weak self] id in
+      self?.editInspectedWorkspaceIdentity(id)
+    }
+    inspectorSplit.inspector.onShortcutChanged = { [weak self] id, digit in
+      self?.setInspectedWorkspaceShortcut(id, digit: digit)
+    }
+    inspectorSplit.inspector.onAccentChanged = { [weak self] id, accent in
+      self?.setInspectedWorkspaceAccent(id, accent: accent)
+    }
+    inspectorSplit.inspector.onWorkspaceFoldChanged = { [weak self] id, folded in
+      self?.setInspectedWorkspaceFolded(id, isFolded: folded)
+    }
+    inspectorSplit.inspector.onMemberNavigation = { [weak self] workspaceID, nodeID in
+      self?.navigateToInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onMemberDisconnect = { [weak self] workspaceID, nodeID in
+      self?.disconnectInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onMemberHide = { [weak self] workspaceID, nodeID in
+      self?.hideInspectedMember(nodeID, workspaceID: workspaceID)
+    }
+    inspectorSplit.inspector.onAddTile = { [weak self] workspaceID, choice in
+      self?.addInspectedTile(workspaceID: workspaceID, choice: choice)
+    }
+    inspectorSplit.inspector.onMoveToOpenSpace = { [weak self] workspaceID in
+      self?.moveInspectedWorkspaceToOpenSpace(workspaceID)
+    }
+    inspectorSplit.inspector.onArrangeRadially = { [weak self] workspaceID in
+      self?.arrangeInspectedWorkspaceRadially(workspaceID)
+    }
+    inspectorSplit.inspector.onDeleteWorkspace = { [weak self] workspaceID in
+      self?.requestInspectedWorkspaceDeletion(workspaceID)
+    }
+    inspectorSplit.inspector.onMoveToRoom = { [weak self] workspaceID, roomID in
+      self?.moveInspectedWorkspaceToRoom(workspaceID, destinationRoomID: roomID)
+    }
+    inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
+      self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)
+    }
     let column = SidebarColumnController()
     let sidebarItem = NSSplitViewItem(viewController: column)
     sidebarItem.minimumThickness = 200
@@ -777,22 +1295,25 @@ public final class MosaicRootViewController: NSViewController {
     split.splitView.dividerStyle = .thin
     split.splitView.autosaveName = "Mosaic.Sidebar"
 
-    addChild(split)
-    split.view.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(split.view)
+    addChild(inspectorSplit)
+    inspectorSplit.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(inspectorSplit.view)
     NSLayoutConstraint.activate([
-      split.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      split.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      split.view.topAnchor.constraint(equalTo: view.topAnchor),
-      split.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      inspectorSplit.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      inspectorSplit.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      inspectorSplit.view.topAnchor.constraint(equalTo: view.topAnchor),
+      inspectorSplit.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       view.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
       view.heightAnchor.constraint(greaterThanOrEqualToConstant: 600),
     ])
     installFocusSwitchHUD()
 
     splitController = split
+    inspectorSplitController = inspectorSplit
     sidebarController = sidebar
     canvasController = canvas
+    canvas.configureCanvasControls(canvasControlsPopover.controls)
+    canvas.navigationIsInWindowToolbar = view.window?.toolbar?.isVisible == true
     if isSidebarPinned {
       embedSidebarInColumn()
     }
@@ -818,6 +1339,8 @@ public final class MosaicRootViewController: NSViewController {
       let editor = WorkspaceEditorViewController(
         theme: MosaicTheme(tint: store.tint),
         defaultDirectory: target.defaultDirectory,
+        allowsOpenAsNewRoom: target.allowsOpenAsNewRoom,
+        transferSummary: target.transferSummary?.text,
         onSubmit: { [weak self] draft in
           self?.store.send(.workspaceEditorSubmitted(draft))
         },
@@ -882,15 +1405,13 @@ public final class MosaicRootViewController: NSViewController {
         onConfirm: { [weak self] deleteTiles in
           guard let self else { return }
           if deleteTiles,
-            let region = self.store.canvas.workspaces.first(where: {
-              $0.id == target.workspaceID
-            })
+            self.store.canvas.workspaces.contains(where: { $0.id == target.workspaceID })
           {
             // Shells and captures die with their tiles — done here because the
             // session stores live at this level, above the canvas.
             let doomed = Set(
               self.store.canvas.nodes
-                .filter { region.contains($0.frame) }
+                .filter { $0.workspaceID == target.workspaceID }
                 .map(\.id)
             )
             self.terminalSessions.closeSessions(for: doomed)
@@ -932,7 +1453,11 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .window(source.binding),
               at: target.placement,
-              workspaceID: nil,
+              workspaceID: target.placement.flatMap { point in
+                self.store.canvas.workspaces.last {
+                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
+                }?.id
+              },
               title: ""
             )
           )
@@ -968,7 +1493,11 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .web(address),
               at: target.placement,
-              workspaceID: nil,
+              workspaceID: target.placement.flatMap { point in
+                self.store.canvas.workspaces.last {
+                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
+                }?.id
+              },
               title: ""
             )
           )
@@ -1309,11 +1838,18 @@ public final class MosaicRootViewController: NSViewController {
   /// the responder chain. No-ops while pinned.
   @objc public func toggleMosaicSidebar(_ sender: Any?) {
     guard !isSidebarPinned else { return }
+    canvasControlsPopover.close()
     setSidebarOverlayExpanded(!isSidebarOverlayExpanded, animated: true)
   }
 
   public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
     switch menuItem.action {
+    case #selector(mosaicArrangeWorkspaceRadially(_:)):
+      return canArrangeInspectedWorkspaceRadially
+    case #selector(toggleMosaicInspector(_:)):
+      menuItem.title = inspectorSplitController?.isInspectorPresented == true
+        ? "Hide Inspector" : "Show Inspector"
+      return canToggleInspector
     case #selector(toggleMosaicSidebar(_:)):
       // TODO: localize once a String Catalog is in place.
       menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
@@ -1329,6 +1865,13 @@ public final class MosaicRootViewController: NSViewController {
         && !store.isAppLocked
         && !store.isModalSheetPresented
         && wallpaperSheet == nil
+    case #selector(mosaicConnectAsNewWorkspace(_:)):
+      return store.phase == .ready
+        && store.roomID != nil
+        && !store.isAppLocked
+        && !store.isModalSheetPresented
+        && !store.canvas.selection.isEmpty
+        && wallpaperSheet == nil
     case #selector(mosaicSwitchTile(_:)):
       return canSwitchFocus
     case #selector(mosaicToggleOverview(_:)):
@@ -1342,6 +1885,98 @@ public final class MosaicRootViewController: NSViewController {
     default:
       return true
     }
+  }
+
+  private var canToggleInspector: Bool {
+    store.phase == .ready && store.usesWorkspaceHarness && !store.isAppLocked
+      && !store.isModalSheetPresented && !store.canvas.isPresentingMaximize
+      && store.overview == nil && wallpaperSheet == nil
+  }
+
+  @objc public func toggleMosaicInspector(_ sender: Any?) {
+    guard canToggleInspector, let inspectorSplitController else { return }
+    refreshInspector()
+    inspectorSplitController.setInspectorPresented(!inspectorSplitController.isInspectorPresented)
+    view.window?.toolbar?.validateVisibleItems()
+  }
+
+  /// Window chrome is separate from canvas controls. Full-height Inspector
+  /// material and the tracking separator are owned by AppKit, not a drawn panel.
+  public func configureWindowChrome(_ window: NSWindow) {
+    window.styleMask.insert(.fullSizeContentView)
+    window.toolbarStyle = .unified
+    let toolbar = NSToolbar(identifier: "Mosaic.MainWindow.Toolbar")
+    toolbar.delegate = self
+    toolbar.displayMode = .iconOnly
+    toolbar.allowsUserCustomization = false
+    window.toolbar = toolbar
+    toolbarVisibilityObservation = toolbar.observe(\.isVisible, options: [.initial, .new]) { [weak self] toolbar, _ in
+      // AppKit toolbar mutations are confined to the UI thread.
+      MainActor.assumeIsolated {
+        self?.canvasController?.navigationIsInWindowToolbar = toolbar.isVisible
+        if !toolbar.isVisible {
+          self?.canvasControlsPopover.close()
+          self?.soundtrackPopover.close()
+        }
+      }
+    }
+    refreshToolbarContents()
+  }
+
+  private var canShowCanvasControls: Bool {
+    store.phase == .ready && store.roomID != nil && !store.isAppLocked
+      && !store.isModalSheetPresented && wallpaperSheet == nil
+      && !store.canvas.isPresentingMaximize && store.overview == nil
+  }
+
+  @objc public func mosaicRoomInfo(_ sender: Any?) {
+    guard canShowCanvasControls, let roomID = store.roomID else { return }
+    canvasControlsPopover.close()
+    soundtrackPopover.close()
+    setSidebarOverlayExpanded(false, animated: false)
+    store.send(.roomSettingsTapped(roomID: roomID))
+  }
+
+  @objc public func mosaicCanvasSettings(_ sender: Any?) {
+    guard canShowCanvasControls, let toolbar = view.window?.toolbar, toolbar.isVisible,
+      let item = toolbar.items.first(where: { $0.itemIdentifier == .mosaicCanvas })
+    else { return }
+    soundtrackPopover.close()
+    if canvasControlsPopover.isShown {
+      canvasControlsPopover.close()
+    } else {
+      setSidebarOverlayExpanded(false, animated: false)
+      refreshToolbarContents()
+      canvasPopoverRoomID = store.roomID
+      canvasControlsPopover.show(relativeTo: item)
+    }
+  }
+
+  private func refreshToolbarContents() {
+    if !canShowCanvasControls || store.soundtrack == nil { soundtrackPopover.close() }
+    let toolbar = view.window?.toolbar
+    if let roomButton = toolbar?.items.first(where: { $0.itemIdentifier == .mosaicRooms })?.view as? NSButton {
+      let name = store.roomName.flatMap { $0.isEmpty ? nil : $0 } ?? "Rooms"
+      if roomButton.title != name { roomButton.title = name }
+      roomButton.setAccessibilityLabel("Rooms: \(name)")
+      roomButton.toolTip = isSidebarPinned ? "\(name) — Rooms are pinned" : "\(name) — Show or Hide Rooms (⌘\\)"
+      roomButton.state = isSidebarPinned || isSidebarOverlayExpanded ? .on : .off
+    }
+    let zoom = "\(Int((store.canvas.viewport.zoom * 100).rounded()))%"
+    if let zoomButton = toolbar?.items.first(where: { $0.itemIdentifier == .mosaicCanvas })?.view as? NSButton,
+      zoomButton.title != zoom {
+      zoomButton.title = zoom
+    }
+    canvasControlsPopover.controls.apply(theme: MosaicTheme(tint: store.tint))
+    canvasControlsPopover.controls.update(
+      backgroundStyle: store.canvas.backgroundStyle, zoom: store.canvas.viewport.zoom,
+      nodeCount: store.canvas.nodes.count, selectionCount: store.canvas.selection.count
+    )
+    if canvasControlsPopover.isShown,
+      !canShowCanvasControls || canvasPopoverRoomID != store.roomID {
+      canvasControlsPopover.close()
+    }
+    toolbar?.validateVisibleItems()
   }
 
   /// Pin / unpin the sidebar for this session. Pinned: column stays open and
@@ -1380,6 +2015,11 @@ public final class MosaicRootViewController: NSViewController {
     openNewItemSheet()
   }
 
+  @objc public func mosaicConnectAsNewWorkspace(_ sender: Any?) {
+    guard canvasKeyboardShortcutsAreAvailable() else { return }
+    connectSelectionAsNewWorkspace()
+  }
+
   private func openNewItemSheet() {
     guard store.phase == .ready, store.roomID != nil, !store.isAppLocked else { return }
     let point = canvasController?.cameraViewport?.center ?? store.canvas.viewport.center
@@ -1388,6 +2028,11 @@ public final class MosaicRootViewController: NSViewController {
 
   @objc public func mosaicMoveToOpenSpace(_ sender: Any?) {
     performMoveToOpenSpaceFromKeyboard()
+  }
+
+  @objc public func mosaicArrangeWorkspaceRadially(_ sender: Any?) {
+    guard case let .workspace(subject) = store.inspectorSubject else { return }
+    arrangeInspectedWorkspaceRadially(subject.value.id)
   }
 
   @objc public func mosaicFit(_ sender: Any?) {
@@ -1438,7 +2083,26 @@ public final class MosaicRootViewController: NSViewController {
 
   private func openSoundtrackPickerFromKeyboard() {
     guard !store.isSoundtrackPickerPresented else { return }
+    soundtrackPopover.close()
     store.send(.soundtrackPickerTapped)
+  }
+
+  @objc public func mosaicNowPlaying(_ sender: Any?) {
+    guard canShowCanvasControls else { return }
+    canvasControlsPopover.close()
+    setSidebarOverlayExpanded(false, animated: false)
+    guard store.soundtrack != nil else {
+      openSoundtrackPickerFromKeyboard()
+      return
+    }
+    guard let toolbar = view.window?.toolbar, toolbar.isVisible,
+      let item = toolbar.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack })
+    else { return }
+    if soundtrackPopover.isShown { soundtrackPopover.close() }
+    else {
+      refreshSoundtrackPopover()
+      soundtrackPopover.show(relativeTo: item)
+    }
   }
 
   @objc public func mosaicWallpaper(_ sender: Any?) {
@@ -1516,7 +2180,8 @@ public final class MosaicRootViewController: NSViewController {
       if node.agentConfiguration?.sessionID != nil { continue }
       guard node.kind == .agent, let tool = node.agentTool else { continue }
       let directory = TileDirectory.inherited(
-        workspace: store.canvas.workspaces.region(containing: node.frame)?.directoryPath,
+        node: node,
+        workspaces: store.canvas.workspaces.map(\.workspace),
         room: store.roomDirectory
       )
       let found: UUID?
@@ -1664,7 +2329,16 @@ public final class MosaicRootViewController: NSViewController {
   private var canSwitchFocus: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     guard let roomID = store.roomID else { return false }
-    return store.focusMRU.ids(in: roomID).count >= 2
+    var ids = store.focusMRU.ids(in: roomID).filter { store.canvas.nodes[id: $0] != nil }
+    if store.usesWorkspaceHarness {
+      let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes),
+        revealedIDs: store.revealedWorkspaceMemberIDs
+      )
+      ids.removeAll { hidden.contains($0) }
+    }
+    return ids.count >= 2
   }
 
   /// keyDown / keyUp / flagsChanged for ⌥Tab. keyDown of the chord itself
@@ -1793,6 +2467,17 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleOverview: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     if store.overview != nil { return true }
+    if store.usesWorkspaceHarness {
+      let scene = WorkspaceHarnessGeometry.resolve(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes)
+      )
+      return !WorkspaceHubProjection.overviewLayout(
+        workspaces: store.canvas.workspaceDomains,
+        nodes: Array(store.canvas.nodes),
+        expandedLayouts: scene.expandedLayouts
+      ).bounds.isEmpty
+    }
     return CanvasFeature.roomFrame(
       nodes: store.canvas.nodes,
       workspaces: store.canvas.workspaces
@@ -1886,6 +2571,8 @@ public final class MosaicRootViewController: NSViewController {
   private func applyJumpPaletteCatalog(to palette: JumpPaletteViewController) {
     let items = JumpPaletteAssembly.items(
       nodes: store.canvas.nodes,
+      workspaces: store.canvas.workspaceDomains,
+      includeWorkspaceHubs: store.usesWorkspaceHarness,
       loadedRoomID: store.roomID,
       outline: store.outline,
       attention: terminalSessions.attention,
@@ -2085,6 +2772,21 @@ public final class MosaicRootViewController: NSViewController {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
       return true
     }
+
+    public func driverSelectWorkspace(shortcutDigit digit: Int) -> Bool {
+      guard selectWorkspace(shortcutDigit: digit) else { return false }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+      return true
+    }
+
+    public func driverSetInspectorPresented(_ presented: Bool) -> Bool? {
+      guard canToggleInspector, let inspectorSplitController else { return nil }
+      if inspectorSplitController.isInspectorPresented != presented {
+        toggleMosaicInspector(nil)
+      }
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+      return inspectorSplitController.isInspectorPresented
+    }
   #endif
 
   private func installFocusSwitchHUD() {
@@ -2167,12 +2869,14 @@ public final class MosaicRootViewController: NSViewController {
       phase: musicSession.phase,
       progress: progress
     )
+    refreshSoundtrackPopover()
     soundtrackPicker?.applyPlayback(progress: progress, artwork: transportArtwork)
     guard artworkChanged else { return }
     posterLoader.applyThumb(url: artworkURL) { [weak self] image in
       guard let self, self.transportArtworkURL == artworkURL else { return }
       guard let image else { return }
       self.transportArtwork = image
+      self.refreshSoundtrackPopover()
       self.canvasController?.applySoundtrackTransport(
         soundtrack: soundtrack,
         artwork: image,
@@ -2183,6 +2887,39 @@ public final class MosaicRootViewController: NSViewController {
         progress: self.musicSession.progress,
         artwork: image
       )
+    }
+  }
+
+  private func refreshSoundtrackPopover() {
+    let transport = soundtrackPopover.transport
+    transport.apply(soundtrack: musicSession.soundtrack, artwork: transportArtwork,
+      phase: musicSession.phase, theme: MosaicTheme(tint: store.tint), progress: musicSession.progress)
+    if let item = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack }) {
+      let phase = musicSession.phase
+      let hasSoundtrack = musicSession.soundtrack != nil
+      let active = hasSoundtrack && (phase == .loading || phase == .playing || phase == .paused)
+      let animating = phase == .playing
+      let status: String
+      switch phase {
+      case .idle: status = "Stopped"
+      case .loading: status = "Loading"
+      case .playing: status = "Playing"
+      case .paused: status = "Paused"
+      case .ended: status = "Ended"
+      case .failed: status = "Couldn't Play"
+      }
+      SoundtrackToolbarButton.updateAppearance(of: item, active: active)
+      item.toolTip = musicSession.soundtrack == nil ? "Choose a Soundtrack (⌘U)"
+        : "\(transport.songTitleText) — \(status)"
+      if let button = item.view as? SoundtrackToolbarButton {
+        button.update(
+          isActive: active,
+          isAnimating: animating,
+          tint: MosaicTheme(tint: store.tint).colors.accent
+        )
+        button.toolTip = item.toolTip
+        button.setAccessibilityLabel("Soundtrack — \(status)")
+      }
     }
   }
 
@@ -2282,9 +3019,11 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func setSidebarOverlayExpanded(_ expanded: Bool, animated: Bool) {
+    if expanded { soundtrackPopover.close() }
     guard !isSidebarPinned, let sidebar = sidebarController else { return }
     guard expanded != isSidebarOverlayExpanded else { return }
     isSidebarOverlayExpanded = expanded
+    refreshToolbarContents()
     if expanded {
       sidebar.chromePresentation = .overlay
       canvasController?.attachSidebarOverlay(sidebar.view, animated: animated)
@@ -2300,15 +3039,24 @@ public final class MosaicRootViewController: NSViewController {
     overlayDismissMonitor = NSEvent.addLocalMonitorForEvents(
       matching: [.leftMouseDown, .rightMouseDown]
     ) { [weak self] event in
-      guard let self, self.isSidebarOverlayExpanded, let sidebar = self.sidebarController else {
-        return event
-      }
-      let point = sidebar.view.convert(event.locationInWindow, from: nil)
-      if !sidebar.view.bounds.contains(point), event.window === sidebar.view.window {
+      if let self, self.shouldDismissSidebarOverlay(for: event) {
         self.setSidebarOverlayExpanded(false, animated: true)
       }
       return event
     }
+  }
+
+  func shouldDismissSidebarOverlay(for event: NSEvent) -> Bool {
+    guard isSidebarOverlayExpanded, let sidebar = sidebarController,
+      event.window === sidebar.view.window else { return false }
+    // A second click on the opener must reach the toggle without the monitor
+    // first closing the Sidebar (which would make the action reopen it).
+    if let opener = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicRooms })?.view,
+      event.window === opener.window,
+      opener.bounds.contains(opener.convert(event.locationInWindow, from: nil)) {
+      return false
+    }
+    return !sidebar.view.bounds.contains(sidebar.view.convert(event.locationInWindow, from: nil))
   }
 
   private func removeOverlayDismissMonitor() {
@@ -2345,6 +3093,7 @@ public final class MosaicRootViewController: NSViewController {
   private func applySidebarPinToChrome() {
     sidebarController?.isSidebarPinned = isSidebarPinned
     canvasController?.isSidebarPinned = isSidebarPinned
+    refreshToolbarContents()
   }
 
   private func restoreNoiseSessions() {
@@ -2376,6 +3125,110 @@ public final class MosaicRootViewController: NSViewController {
       splitController.view.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
     }
   }
+}
+
+extension MosaicRootViewController: NSToolbarDelegate, NSToolbarItemValidation {
+  public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [.mosaicLobby, .mosaicRooms, .mosaicCanvas, .mosaicJump, .flexibleSpace, .mosaicSoundtrack, .space, .mosaicRoomInfo, .inspectorTrackingSeparator, .flexibleSpace, .mosaicInspector]
+  }
+
+  public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    toolbarDefaultItemIdentifiers(toolbar)
+  }
+
+  public func toolbar(
+    _ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+    willBeInsertedIntoToolbar flag: Bool
+  ) -> NSToolbarItem? {
+    let symbol: String
+    let label: String
+    let action: Selector
+    let help: String
+    switch identifier {
+    case .mosaicSoundtrack:
+      (symbol, label, action, help) = ("music.note", "Soundtrack", #selector(mosaicNowPlaying(_:)), "Show Now Playing; Choose a Soundtrack with ⌘U")
+    case .mosaicRoomInfo:
+      (symbol, label, action, help) = ("info.circle", "Room Info", #selector(mosaicRoomInfo(_:)), "Room Info and Settings")
+    case .mosaicRooms:
+      (symbol, label, action, help) = ("sidebar.leading", "Rooms", #selector(toggleMosaicSidebar(_:)), "Show or Hide Rooms (⌘\\)")
+    case .mosaicCanvas:
+      (symbol, label, action, help) = ("slider.horizontal.3", "Canvas", #selector(mosaicCanvasSettings(_:)), "Zoom and Canvas Settings")
+    case .mosaicLobby:
+      (symbol, label, action, help) = ("house", "Go to Lobby", #selector(mosaicGoHome(_:)), "Go to Lobby (⌥H)")
+    case .mosaicJump:
+      (symbol, label, action, help) = ("magnifyingglass", "Jump to…", #selector(mosaicJumpPalette(_:)), "Jump to a tile, room, or action (⌘K)")
+    case .mosaicInspector:
+      (symbol, label, action, help) = ("sidebar.trailing", "Show Inspector", #selector(toggleMosaicInspector(_:)), "Show or Hide Inspector (⌥⌘I)")
+    default:
+      return nil
+    }
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    item.label = label
+    item.isBordered = true
+    item.isNavigational = identifier == .mosaicLobby
+    // An explicit window-local target also works while a terminal or a field
+    // editor owns first responder; all entry points use the same guards.
+    item.target = self
+    item.action = action
+    item.toolTip = help
+    if identifier == .mosaicSoundtrack {
+      // AppKit owns the toolbar bezel; the custom view only supplies content.
+      let button = SoundtrackToolbarButton(target: self, action: action)
+      button.toolTip = help
+      item.view = button
+    }
+    if identifier == .mosaicRooms || identifier == .mosaicCanvas {
+      let button = NSButton(title: identifier == .mosaicRooms ? (store.roomName ?? "Rooms") : "100%", target: self, action: action)
+      button.image = item.image
+      button.bezelStyle = .automatic
+      button.imagePosition = .imageLeading
+      button.toolTip = help
+      button.setAccessibilityLabel(label)
+      if identifier == .mosaicRooms {
+        button.setButtonType(.pushOnPushOff)
+        button.cell?.lineBreakMode = .byTruncatingTail
+        button.widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
+      }
+      item.view = button
+    }
+    return item
+  }
+
+  public func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+    if item.itemIdentifier == .mosaicSoundtrack {
+      (item.view as? NSButton)?.isEnabled = canShowCanvasControls
+      return canShowCanvasControls
+    }
+    if item.itemIdentifier == .mosaicRoomInfo { return canShowCanvasControls }
+    if item.itemIdentifier == .mosaicRooms {
+      let enabled = canShowCanvasControls && !isSidebarPinned
+      (item.view as? NSButton)?.isEnabled = enabled
+      return enabled
+    }
+    if item.itemIdentifier == .mosaicCanvas {
+      (item.view as? NSButton)?.isEnabled = canShowCanvasControls
+      return canShowCanvasControls
+    }
+    if item.itemIdentifier == .mosaicLobby {
+      return store.phase == .ready && !store.isAppLocked && canGoHome
+    }
+    if item.itemIdentifier == .mosaicJump { return canOpenJumpPalette }
+    guard item.itemIdentifier == .mosaicInspector else { return true }
+    item.label = inspectorSplitController?.isInspectorPresented == true
+      ? "Hide Inspector" : "Show Inspector"
+    return canToggleInspector && inspectorSplitController != nil
+  }
+}
+
+extension NSToolbarItem.Identifier {
+  static let mosaicSoundtrack = Self("Mosaic.Soundtrack")
+  static let mosaicRoomInfo = Self("Mosaic.RoomInfo")
+  static let mosaicRooms = Self("Mosaic.Rooms")
+  static let mosaicCanvas = Self("Mosaic.CanvasControls")
+  static let mosaicLobby = Self("Mosaic.GoToLobby")
+  static let mosaicJump = Self("Mosaic.Jump")
+  static let mosaicInspector = Self("Mosaic.ToggleInspector")
 }
 
 @MainActor

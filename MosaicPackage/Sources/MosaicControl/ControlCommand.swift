@@ -19,6 +19,8 @@ public enum ControlCommand {
     "canvas.info",
     "window.size",
     "window.shot",
+    "window.record",
+    "window.record.stop",
     "canvas.tiles",
     "tile.text",
     "wait.text",
@@ -28,6 +30,9 @@ public enum ControlCommand {
     "overview.toggle",
     "focus.bounce",
     "toast.dismiss",
+    "workspace.shortcut",
+    "inspector.show",
+    "hover",
     "click",
     "control.click",
     "sheet.info",
@@ -71,17 +76,27 @@ public enum ControlCommand {
     /// stands for six seconds over whatever the beat was about. Returns false
     /// when no card is showing.
     public var dismissUndoToast: () -> Bool
+    /// ⌘⇧digit: select the workspace bound to that digit, the way the key
+    /// does. False when no single workspace owns it or the canvas is busy.
+    public var workspaceShortcut: (_ digit: Int) -> Bool
+    /// Show or hide the native Inspector (⌥⌘I). Nil when it cannot be toggled;
+    /// otherwise whether it is presented afterwards.
+    public var setInspectorPresented: (_ presented: Bool) -> Bool?
 
     public init(
       overviewPeek: @escaping (_ seconds: Double) -> Bool,
       overviewToggle: @escaping () -> Bool?,
       focusBounce: @escaping () -> Bool,
-      dismissUndoToast: @escaping () -> Bool
+      dismissUndoToast: @escaping () -> Bool,
+      workspaceShortcut: @escaping (_ digit: Int) -> Bool = { _ in false },
+      setInspectorPresented: @escaping (_ presented: Bool) -> Bool? = { _ in nil }
     ) {
       self.overviewPeek = overviewPeek
       self.overviewToggle = overviewToggle
       self.focusBounce = focusBounce
       self.dismissUndoToast = dismissUndoToast
+      self.workspaceShortcut = workspaceShortcut
+      self.setInspectorPresented = setInspectorPresented
     }
   }
 
@@ -199,6 +214,14 @@ public enum ControlCommand {
       let size = try UIDriver.captureWindow(to: path)
       return ["ok": true, "path": path, "width": size.width, "height": size.height]
 
+    // The app films its own window (ScreenCaptureKit → H.264), so a take
+    // needs no operator at the screen recorder and no trim afterwards.
+    case "window.record":
+      return try UIDriver.startRecording(to: try string("path"))
+
+    case "window.record.stop":
+      return try UIDriver.stopRecording()
+
     // What actually landed, in world coordinates — the only way a script can
     // check its own composition instead of trusting the numbers it sent.
     case "canvas.tiles":
@@ -312,6 +335,31 @@ public enum ControlCommand {
         throw Failure.chordUnavailable("focus bounce")
       }
       return ["ok": true]
+
+    case "workspace.shortcut":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      let digit = Int(try double("digit"))
+      guard driver.workspaceShortcut(digit) else {
+        throw Failure.chordUnavailable("workspace shortcut \(digit)")
+      }
+      return ["ok": true, "digit": digit]
+
+    case "inspector.show":
+      guard let driver = Self.chordDriver else { throw Failure.noChordDriver }
+      let presented = arguments["presented"] as? Bool ?? true
+      guard let shown = driver.setInspectorPresented(presented) else {
+        throw Failure.chordUnavailable("inspector")
+      }
+      return ["ok": true, "presented": shown]
+
+    case "hover":
+      let at = try point()
+      let hub = try UIDriver.hover(x: at.x, y: at.y)
+      var reply: [String: Any] = ["ok": true, "workspace": hub?.uuidString as Any]
+      if hub == nil {
+        reply["debug"] = try UIDriver.canvas().pointerHoverDiagnostics(at: CGPoint(x: at.x, y: at.y))
+      }
+      return reply
 
     case "click":
       let at = try point()

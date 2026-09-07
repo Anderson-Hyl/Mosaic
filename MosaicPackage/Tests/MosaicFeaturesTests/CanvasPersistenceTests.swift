@@ -35,7 +35,7 @@ struct CanvasPersistenceTests {
   }
 
   @Test
-  func pickingALayoutIsWrittenOnItsOwn() async throws {
+  func pickingALayoutDoesNotRewriteTheActiveWorkspaceRecord() async throws {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
@@ -43,7 +43,10 @@ struct CanvasPersistenceTests {
     await store.finish()
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.workspaces.first { $0.id == workspaceID }?.layout == .quadrants)
+    #expect(
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.layout == .halves,
+      "legacy layout is a compatibility projection, not the workspace identity record"
+    )
   }
 
   /// A layout pick also moves every tile inside the region. Saving the layout
@@ -96,7 +99,7 @@ struct CanvasPersistenceTests {
   }
 
   @Test
-  func pickingAWorkspaceWallpaperIsWrittenOnItsOwn() async throws {
+  func pickingAWorkspaceWallpaperDoesNotRewriteTheActiveWorkspaceRecord() async throws {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
 
@@ -104,7 +107,10 @@ struct CanvasPersistenceTests {
     await store.finish()
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.workspaces.first { $0.id == workspaceID }?.wallpaper == .navy)
+    #expect(
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.wallpaper != .navy,
+      "legacy wallpaper is a compatibility projection, not persisted hub identity"
+    )
     #expect(reloaded.backgroundStyle == .grid)
   }
 
@@ -138,9 +144,10 @@ struct CanvasPersistenceTests {
     )
   }
 
-  /// Region geometry is authored on the canvas, so it has to travel back.
+  /// Region geometry remains an in-memory compatibility projection during the
+  /// data-truth cutover; the durable anchor is not rewritten from that frame.
   @Test
-  func movingARegionIsWritten() async throws {
+  func movingARegionDoesNotRewriteTheWorkspaceAnchor() async throws {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     var region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
@@ -150,6 +157,13 @@ struct CanvasPersistenceTests {
     await store.finish()
 
     let reloaded = try await RoomStore.loadOrCreateActiveRoom()
-    #expect(reloaded.workspaces.first { $0.id == workspaceID }?.frame == region.frame)
+    #expect(
+      reloaded.workspacePresentations.first { $0.id == workspaceID }?.frame != region.frame,
+      "legacy frame movement cannot become the workspace's durable anchor"
+    )
+    #expect(
+      reloaded.workspaces.first { $0.id == workspaceID }?.anchor
+        == CanvasPoint(x: 370, y: -10)
+    )
   }
 }

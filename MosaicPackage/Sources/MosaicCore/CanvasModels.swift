@@ -183,6 +183,10 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// Plain text body. Deliberately not an archived attributed string: tile
   /// content has to stay legible to the data-layer agent surface.
   public var content: String
+  /// The explicit workspace this tile belongs to. Nil means that the tile is
+  /// free in its room. Geometry is deliberately not consulted to infer this
+  /// value; frames and membership are independent pieces of state.
+  public var workspaceID: UUID?
   /// The ⌘-digit camera shortcut assigned to this tile (1–9), or nil. Unique
   /// within a room: pressing ⌘N jumps the camera to this tile, or maximizes
   /// it when a fullscreen presentation is already up.
@@ -197,6 +201,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     title: String,
     frame: CanvasRect,
     content: String = "",
+    workspaceID: UUID? = nil,
     shortcutDigit: Int? = nil,
     stickyColor: StickyColor? = nil
   ) {
@@ -205,6 +210,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.title = title
     self.frame = frame
     self.content = content
+    self.workspaceID = workspaceID
     self.shortcutDigit = shortcutDigit
     self.stickyColor = stickyColor
   }
@@ -225,59 +231,153 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   }
 }
 
-/// A workspace as the canvas sees it: a rectangle drawn on the room's single
-/// canvas, bound to a project folder.
-///
-/// Membership is geometric — a tile whose centre falls inside the region belongs
-/// to it and inherits its directory. Tiles outside every region are free.
-public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
+/// The durable workspace domain value. Its active fields deliberately do not
+/// include the retired region rectangle, layout, or wallpaper. The canvas
+/// presentation module may project this value into its legacy rectangle while
+/// that UI is still present, but persistence and membership use this value's
+/// identity and anchor only.
+public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
+  public static let shortcutDigits: ClosedRange<Int> = 0...9
+
   public var id: UUID
   public var name: String
   /// One-line description, shown alongside the name where there is room —
   /// the fullscreen header, not the canvas title strip.
   public var summary: String
   public var directoryPath: String?
-  public var frame: CanvasRect
-  /// How tiles inside this region are arranged.
-  public var layout: WorkspaceLayout
-  /// Title-strip fill color.
+  /// Durable hub position. Nil is used only before first placement.
+  public var anchor: CanvasPoint?
   public var accent: WorkspaceAccent
-  /// Solid plate fill. Images come later; this is not the room canvas floor.
-  public var wallpaper: WorkspaceWallpaper
+  /// Workspace-local camera shortcut (0–9), independent from tile shortcuts.
+  public var shortcutDigit: Int?
+  /// Durable workspace preference: fold member tiles into hub presentation.
+  public var isFolded: Bool
 
   public init(
     id: UUID,
     name: String,
     summary: String = "",
-    directoryPath: String? = nil,
-    frame: CanvasRect,
-    layout: WorkspaceLayout = .freeform,
+    directory: String? = nil,
+    anchor: CanvasPoint? = nil,
     accent: WorkspaceAccent = .standard,
-    wallpaper: WorkspaceWallpaper = .none
+    shortcut: Int? = nil,
+    isFolded: Bool = false
   ) {
     self.id = id
     self.name = name
     self.summary = summary
-    self.directoryPath = directoryPath
-    self.frame = frame
-    self.layout = layout
+    self.directoryPath = directory
+    self.anchor = anchor
     self.accent = accent
-    self.wallpaper = wallpaper
+    self.shortcutDigit = shortcut
+    self.isFolded = isFolded
   }
 
-  public func contains(_ tileFrame: CanvasRect) -> Bool {
-    frame.contains(tileFrame.center)
+  /// Data-oriented spelling for the workspace directory.
+  public var directory: String? {
+    get { directoryPath }
+    set { directoryPath = newValue }
+  }
+
+  /// Data-oriented spelling for the workspace shortcut.
+  public var shortcut: Int? {
+    get { shortcutDigit }
+    set { shortcutDigit = newValue }
+  }
+
+  public static func isValidShortcut(_ digit: Int?) -> Bool {
+    guard let digit else { return true }
+    return shortcutDigits.contains(digit)
   }
 }
 
-extension Array where Element == CanvasWorkspaceRegion {
-  /// Topmost region containing the tile, or nil when the tile is free.
-  public func region(containing tileFrame: CanvasRect) -> CanvasWorkspaceRegion? {
-    last { $0.contains(tileFrame) }
+/// Compatibility presentation state for the retired rectangle canvas. This is
+/// deliberately separate from `CanvasWorkspace`: the legacy size, layout, and
+/// wallpaper are display state, not workspace identity or membership facts.
+/// It has no containment or hit-testing behavior; those operations stay at the
+/// MosaicCanvas boundary.
+public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
+  public var workspace: CanvasWorkspace
+  public var frame: CanvasRect
+  public var layout: WorkspaceLayout
+  public var wallpaper: WorkspaceWallpaper
+
+  public init(
+    workspace: CanvasWorkspace,
+    frame: CanvasRect = .zero,
+    layout: WorkspaceLayout = .freeform,
+    wallpaper: WorkspaceWallpaper = .none
+  ) {
+    self.workspace = workspace
+    self.frame = frame
+    self.layout = layout
+    self.wallpaper = wallpaper
+  }
+
+  /// Transitional initializer for callers that still assemble the clean
+  /// workspace and its presentation values together.
+  public init(
+    id: UUID,
+    name: String,
+    summary: String = "",
+    directoryPath: String? = nil,
+    anchor: CanvasPoint? = nil,
+    frame: CanvasRect = .zero,
+    layout: WorkspaceLayout = .freeform,
+    accent: WorkspaceAccent = .standard,
+    wallpaper: WorkspaceWallpaper = .none,
+    shortcutDigit: Int? = nil,
+    isFolded: Bool = false
+  ) {
+    self.workspace = CanvasWorkspace(
+      id: id,
+      name: name,
+      summary: summary,
+      directory: directoryPath,
+      anchor: anchor,
+      accent: accent,
+      shortcut: shortcutDigit,
+      isFolded: isFolded
+    )
+    self.frame = frame
+    self.layout = layout
+    self.wallpaper = wallpaper
+  }
+
+  public var id: UUID { workspace.id }
+  public var name: String {
+    get { workspace.name }
+    set { workspace.name = newValue }
+  }
+  public var summary: String {
+    get { workspace.summary }
+    set { workspace.summary = newValue }
+  }
+  public var directoryPath: String? {
+    get { workspace.directoryPath }
+    set { workspace.directoryPath = newValue }
+  }
+  public var anchor: CanvasPoint? {
+    get { workspace.anchor }
+    set { workspace.anchor = newValue }
+  }
+  public var accent: WorkspaceAccent {
+    get { workspace.accent }
+    set { workspace.accent = newValue }
+  }
+  public var shortcutDigit: Int? {
+    get { workspace.shortcutDigit }
+    set { workspace.shortcutDigit = newValue }
+  }
+  public var isFolded: Bool {
+    get { workspace.isFolded }
+    set { workspace.isFolded = newValue }
   }
 }
 
 public enum NodeRenderTierResolver {
+  public static let previewMinimumZoom = 0.35
+  public static let previewMinimumScreenHeight = 48.0
   public static func tier(
     for node: CanvasNode,
     viewport: CanvasViewport,
@@ -293,7 +393,7 @@ public enum NodeRenderTierResolver {
     }
 
     let screenHeight = node.frame.height * viewport.zoom
-    if viewport.zoom < 0.35 || screenHeight < 48 {
+    if viewport.zoom < previewMinimumZoom || screenHeight < previewMinimumScreenHeight {
       return .thumbnail
     }
     return .preview

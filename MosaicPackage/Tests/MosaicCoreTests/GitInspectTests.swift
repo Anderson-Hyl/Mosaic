@@ -105,6 +105,29 @@ struct GitPorcelainParseTests {
 @Suite
 struct GitInspectParseTests {
   @Test
+  func hubCaptionUsesBranchAndDirtyCountOnly() {
+    let clean = GitSnapshot(repositoryRoot: "/tmp/repo", branch: "main")
+    #expect(GitInspect.hubCaption(from: clean) == "main")
+
+    let dirty = GitSnapshot(
+      repositoryRoot: "/tmp/repo",
+      branch: "feature",
+      statusLines: [" M a.swift", "?? b.swift"]
+    )
+    #expect(GitInspect.hubCaption(from: dirty) == "feature · 2")
+
+    let detached = GitSnapshot(
+      repositoryRoot: "/tmp/repo",
+      branch: "abc1234",
+      isDetached: true
+    )
+    #expect(GitInspect.hubCaption(from: detached) == "detached abc1234")
+
+    let errored = GitSnapshot(repositoryRoot: "/tmp/repo", error: "Not a git repository")
+    #expect(GitInspect.hubCaption(from: errored) == nil)
+  }
+
+  @Test
   func onelineLogSplitsShaAndSubject() {
     let commits = GitInspect.parseOnelineLog(
       """

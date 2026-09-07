@@ -175,7 +175,7 @@ func createTileAtWorldPointCentersOnPoint() async {
 @MainActor
 @Test
 func focusRegionWithFitCentersAndZoomsToTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
@@ -213,7 +213,7 @@ func fitZoomIsCappedForTinyRegions() {
 @MainActor
 @Test
 func focusRegionWithoutFitOnlyMovesTheCenter() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 100, y: 100, width: 640, height: 420)
@@ -236,7 +236,7 @@ func focusRegionWithoutFitOnlyMovesTheCenter() async {
 @MainActor
 @Test
 func regionAccentChangedRecolorsTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -253,7 +253,7 @@ func regionAccentChangedRecolorsTheRegion() async {
 @MainActor
 @Test
 func regionWallpaperChangedPaintsTheRegion() async {
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)
@@ -274,14 +274,19 @@ func regionWallpaperChangedPaintsTheRegion() async {
 @Test
 func createTileInsideALaidOutRegionSnapsToASlot() async throws {
   let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "API",
     frame: regionFrame,
     layout: .halves
   )
   let slots = WorkspaceLayout.halves.slots(in: regionFrame)
-  let occupant = CanvasNode(kind: .note, title: "One", frame: try #require(slots.first))
+  let occupant = CanvasNode(
+    kind: .note,
+    title: "One",
+    frame: try #require(slots.first),
+    workspaceID: region.id
+  )
   let store = TestStore(
     initialState: CanvasFeature.State(
       nodes: [occupant],
@@ -296,12 +301,92 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
 
   // Click near the left (occupied) slot: the free right slot wins.
   await store.send(
-    .createTile(kind: .note, at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY))
+    .createTile(
+      kind: .note,
+      at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY),
+      workspaceID: region.id
+    )
   )
 
   let created = try #require(store.state.nodes.last)
   #expect(created.id != occupant.id)
   #expect(created.frame == slots[1], "the new tile takes the free slot")
+}
+
+@MainActor
+@Test
+func createTileWithoutLayoutSnapHonorsPointInsideLaidOutRegion() async throws {
+  let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
+  let region = CanvasWorkspacePresentation(
+    id: UUID(),
+    name: "API",
+    frame: regionFrame,
+    layout: .halves
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(workspaces: [region])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+
+  let point = CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY)
+  await store.send(
+    .createTile(
+      kind: .note,
+      at: point,
+      workspaceID: region.id,
+      snapToWorkspaceLayout: false
+    )
+  )
+
+  let created = try #require(store.state.nodes.last)
+  #expect(created.workspaceID == region.id)
+  #expect(created.frame.center.x == point.x)
+  #expect(created.frame.center.y == point.y)
+  #expect(created.frame != WorkspaceLayout.halves.slots(in: regionFrame).first)
+}
+
+@MainActor
+@Test
+func createTileInFrontColumnIgnoresPointerAndUsesNextFrontColumnFrame() async throws {
+  let anchor = CanvasPoint(x: 100, y: 100)
+  let region = CanvasWorkspacePresentation(
+    id: UUID(),
+    name: "Hub",
+    directoryPath: "/tmp/hub",
+    anchor: anchor,
+    frame: CanvasRect(x: 0, y: 0, width: 240, height: 112)
+  )
+  let store = TestStore(
+    initialState: CanvasFeature.State(workspaces: [region])
+  ) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+
+  let expected = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+    workspaceID: region.id,
+    anchor: anchor,
+    members: [],
+    size: defaultSize(for: .terminal)
+  )
+  await store.send(
+    .createTile(
+      kind: .terminal,
+      at: CanvasPoint(x: 900, y: 900),
+      workspaceID: region.id,
+      snapToWorkspaceLayout: false,
+      placeInFrontColumn: true
+    )
+  )
+  let created = try #require(store.state.nodes.last)
+  #expect(created.workspaceID == region.id)
+  #expect(created.frame == expected)
 }
 
 @MainActor
@@ -499,7 +584,7 @@ func zoomSubjectPrefersSelectionThenActiveWorkspace() {
     title: "A",
     frame: CanvasRect(x: 10, y: 20, width: 100, height: 80)
   )
-  let region = CanvasWorkspaceRegion(
+  let region = CanvasWorkspacePresentation(
     id: UUID(),
     name: "Desk",
     frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)

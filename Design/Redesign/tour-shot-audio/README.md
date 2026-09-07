@@ -44,6 +44,23 @@ afconvert -f WAVE -d LEI16@44100 -c 1 line.mp3 line.wav
 Then trim lead/tail silence and peak-normalize to ~0.84 (edge-tts pads ~0.5s of
 silence on both ends; each shot's timeline assumes trimmed clips).
 
+## Hub story voiceover
+
+`Scripts/tour --story hub` captions, read in Chinese by default (`tour-audio --voice -zh`,
+`zh-CN-YunxiNeural` rate −4%; `-zh-xiaoxiao` is the `zh-CN-XiaoxiaoNeural` alternate).
+The English readings (Andrew, `-ava` alternates) carry no suffix.
+
+| File | Caption on screen | Chinese line |
+| --- | --- | --- |
+| `hub-three-agents` | Three agents on one bug. Each tile is free. | 三个 agent，同一个 bug。每一块 tile 都是自由的。 |
+| `hub-pull-the-wire` | Pull the wire to a tile. Let go. It belongs. | 把线拉到 tile 上，松手，它就属于这里了。 |
+| `hub-on-nothing` | Drop it on nothing. What you start is already inside. | 拉到空白处，新建的东西一开始就在里面。 |
+| `hub-one-circle` | One circle. Who's in, what it's on, who's waiting. | 一个圆：谁在里面、在做什么、谁在等你。 |
+| `hub-around` | Arrange them around the hub. | 让它们围着 hub 排开。 |
+| `hub-give-color` | Give it a color. Everything that belongs follows. | 给它一个颜色，属于它的一切都跟着变。 |
+| `hub-fold-away` | Fold it away. The sessions keep running. | 折叠起来，会话照样在跑。 |
+| `hub-back-where` | One key, and it's back where it was. | 一个快捷键，它就回到原处。 |
+
 ## Music
 
 `tour-music.js` is the shared score: a seeded corporate-style track — 112 BPM in D major

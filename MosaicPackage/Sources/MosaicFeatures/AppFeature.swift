@@ -10,14 +10,38 @@ import MosaicPersistence
 public struct WorkspaceEditorTarget: Equatable, Sendable {
   public var roomID: UUID
   public var defaultDirectory: String?
-  /// Where the region will sit — a ⌘-drag marquee already chose; nil places
-  /// it automatically near the viewport.
   public var frame: CanvasRect?
+  public var hubAnchor: CanvasPoint?
+  public var memberIDs: [CanvasNodeID]
+  public var allowsOpenAsNewRoom: Bool
+  public var transferSummary: WorkspaceTransferSummary?
 
-  public init(roomID: UUID, defaultDirectory: String? = nil, frame: CanvasRect? = nil) {
+  public init(
+    roomID: UUID,
+    defaultDirectory: String? = nil,
+    frame: CanvasRect? = nil,
+    hubAnchor: CanvasPoint? = nil,
+    memberIDs: [CanvasNodeID] = [],
+    allowsOpenAsNewRoom: Bool = true,
+    transferSummary: WorkspaceTransferSummary? = nil
+  ) {
     self.roomID = roomID
     self.defaultDirectory = defaultDirectory
     self.frame = frame
+    self.hubAnchor = hubAnchor
+    self.memberIDs = memberIDs
+    self.allowsOpenAsNewRoom = allowsOpenAsNewRoom
+    self.transferSummary = transferSummary
+  }
+}
+
+public struct ContextNoticeProbe: Equatable, Sendable {
+  public var nodeIDs: [CanvasNodeID]
+  public var workspaceID: UUID
+
+  public init(nodeIDs: [CanvasNodeID], workspaceID: UUID) {
+    self.nodeIDs = nodeIDs
+    self.workspaceID = workspaceID
   }
 }
 
@@ -25,8 +49,8 @@ public struct WorkspaceEditorTarget: Equatable, Sendable {
 public struct WorkspaceDeleteTarget: Equatable, Sendable {
   public var workspaceID: UUID
   public var name: String
-  /// Tiles currently inside the region, by geometry — what the "also delete"
-  /// option would remove.
+    /// Explicit members of the workspace — what the "also delete" option
+    /// would remove.
   public var tileCount: Int
 
   public init(workspaceID: UUID, name: String, tileCount: Int) {
@@ -40,18 +64,43 @@ public struct WorkspaceDeleteTarget: Equatable, Sendable {
 /// focus are deliberately absent — undo moves things back, not the camera.
 public struct CanvasMemento: Equatable, Sendable {
   public var nodes: IdentifiedArrayOf<CanvasNode>
-  public var workspaces: [CanvasWorkspaceRegion]
+  /// Durable workspace identity captured for undo. The compatibility
+  /// presentation below is retained only so the current rectangle canvas can
+  /// restore its size/layout without making those fields workspace truth.
+  public var workspaceDomains: [CanvasWorkspace]
+  public var workspaces: [CanvasWorkspacePresentation]
   /// When set, restoring this snapshot also reverses or reapplies a split
   /// into a new room. Tile ids stay, so PTYs do not restart.
   public var split: CanvasSplit?
 
   public init(
     nodes: IdentifiedArrayOf<CanvasNode>,
-    workspaces: [CanvasWorkspaceRegion],
+    workspaces: [CanvasWorkspacePresentation],
     split: CanvasSplit? = nil
   ) {
     self.nodes = nodes
+    self.workspaceDomains = workspaces.map(\.workspace)
     self.workspaces = workspaces
+    self.split = split
+  }
+
+  public init(
+    nodes: IdentifiedArrayOf<CanvasNode>,
+    workspaceDomains: [CanvasWorkspace],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
+    split: CanvasSplit? = nil
+  ) {
+    self.nodes = nodes
+    self.workspaceDomains = workspaceDomains
+    self.workspaces = workspaceDomains.map { workspace in
+      let presentation = workspacePresentations.first { $0.id == workspace.id }
+      return CanvasWorkspacePresentation(
+        workspace: workspace,
+        frame: presentation?.frame ?? .zero,
+        layout: presentation?.layout ?? .freeform,
+        wallpaper: presentation?.wallpaper ?? .none
+      )
+    }
     self.split = split
   }
 }
@@ -189,10 +238,13 @@ public enum AgentCommand: Equatable, Sendable {
   case deleteRoom(roomID: UUID)
 
   // MARK: Workspaces
-  case createWorkspace(id: UUID, roomID: UUID, name: String, directoryPath: String?)
+  case createWorkspace(
+    id: UUID, roomID: UUID, name: String, directoryPath: String?, shortcutDigit: Int? = nil
+  )
   case updateWorkspace(
     id: UUID, name: String?, summary: String?,
-    layout: WorkspaceLayout?, accent: WorkspaceAccent?, frame: CanvasRect?
+    accent: WorkspaceAccent?,
+    shortcutDigit: Int? = nil
   )
   case deleteWorkspace(id: UUID, deleteTiles: Bool)
   case focusWorkspace(workspaceID: UUID)
@@ -303,6 +355,31 @@ public struct RoomCloseTarget: Equatable, Sendable {
   }
 }
 
+/// A revisioned, runtime-only camera request emitted by the canonical
+/// workspace navigation path. AppFeature owns intent; AppKit supplies the live
+/// viewport and view size when consuming it.
+public struct WorkspaceCameraRequest: Equatable, Sendable {
+  public enum Target: Equatable, Sendable {
+    case fitWorkspace(CanvasRect)
+    case revealMember(CanvasRect, insetPoints: Double)
+  }
+
+  public var revision: Int
+  public var target: Target
+
+  public init(revision: Int, target: Target) {
+    self.revision = revision
+    self.target = target
+  }
+}
+
+/// Cross-room workspace navigation is continued only after the destination
+/// room snapshot has replaced the canvas. Runtime-only by design.
+struct PendingWorkspaceFocus: Equatable, Sendable {
+  var roomID: UUID
+  var workspaceID: UUID
+}
+
 @Reducer
 public struct AppFeature {
   @ObservableState
@@ -321,6 +398,18 @@ public struct AppFeature {
     public var roomName: String?
     public var isLobby: Bool
     public var activeWorkspaceID: UUID?
+    /// Mirror of the mounted canvas rollout mode. The renderer remains the
+    /// source of truth and still defaults to legacy mode.
+    public var usesWorkspaceHarness: Bool
+    /// Logical workspace expansion. Presentation may temporarily collapse at
+    /// the existing thumbnail tier without rewriting this value.
+    public var expandedWorkspaceID: UUID?
+    /// Per-member exceptions to durable fold. Runtime-only and room-scoped.
+    public var revealedWorkspaceMemberIDs: Set<CanvasNodeID>
+    /// One-shot camera intent consumed by the mounted AppKit canvas.
+    public var workspaceCameraRequest: WorkspaceCameraRequest?
+    var workspaceCameraRevision: Int
+    var pendingWorkspaceFocus: PendingWorkspaceFocus?
     /// Project folder of the active workspace. Terminal tiles start here.
     public var activeWorkspaceDirectory: String?
     /// Project folder of the room. Tiles outside every region inherit it.
@@ -369,6 +458,11 @@ public struct AppFeature {
     public var redoStack: [CanvasMemento]
     /// Non-nil while the post-deletion undo card is up.
     public var undoToast: UndoToast?
+    /// Membership connect that may need a live-session directory toast.
+    public var pendingContextNoticeProbe: ContextNoticeProbe?
+    /// Active directory-mismatch toast payload for the root to present.
+    public var contextNotice: WorkspaceContextNotice?
+    public var workspaceRoomMoveFailure: WorkspaceRoomMoveError?
     /// Pre-edit snapshot for the action currently running the reducer chain.
     /// Staged before child reducers; committed only if structure changed.
     var pendingUndoCapture: PendingUndoCapture?
@@ -422,13 +516,19 @@ public struct AppFeature {
       undoStack: [CanvasMemento] = [],
       redoStack: [CanvasMemento] = [],
       undoToast: UndoToast? = nil,
+      pendingContextNoticeProbe: ContextNoticeProbe? = nil,
+      contextNotice: WorkspaceContextNotice? = nil,
       isAppLocked: Bool = false,
       lockVisual: LockVisual = .digitalRain,
       focusMRU: TileFocusMRU = TileFocusMRU(),
       focusWalk: TileFocusWalk? = nil,
       overview: TileOverview? = nil,
       isJumpPalettePresented: Bool = false,
-      pathFocus: RoomPathFocus? = nil
+      pathFocus: RoomPathFocus? = nil,
+      usesWorkspaceHarness: Bool = false,
+      expandedWorkspaceID: UUID? = nil,
+      revealedWorkspaceMemberIDs: Set<CanvasNodeID> = [],
+      workspaceCameraRequest: WorkspaceCameraRequest? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -437,6 +537,12 @@ public struct AppFeature {
       self.roomName = roomName
       self.isLobby = isLobby
       self.activeWorkspaceID = activeWorkspaceID
+      self.usesWorkspaceHarness = usesWorkspaceHarness
+      self.expandedWorkspaceID = expandedWorkspaceID
+      self.revealedWorkspaceMemberIDs = revealedWorkspaceMemberIDs
+      self.workspaceCameraRequest = workspaceCameraRequest
+      self.workspaceCameraRevision = workspaceCameraRequest?.revision ?? 0
+      self.pendingWorkspaceFocus = nil
       self.activeWorkspaceDirectory = activeWorkspaceDirectory
       self.roomDirectory = roomDirectory
       self.soundtrack = soundtrack
@@ -460,6 +566,8 @@ public struct AppFeature {
       self.undoStack = undoStack
       self.redoStack = redoStack
       self.undoToast = undoToast
+      self.pendingContextNoticeProbe = pendingContextNoticeProbe
+      self.contextNotice = contextNotice
       self.pendingUndoCapture = nil
       self.isAppLocked = isAppLocked
       self.lockVisual = lockVisual
@@ -489,22 +597,19 @@ public struct AppFeature {
         || isJumpPalettePresented
     }
 
-    /// Live tile counts for the room on screen, so badges track drags without a
-    /// database round-trip.
-    ///
-    /// Membership is geometric, so a tile is counted by which region contains
-    /// it — dragging a tile in or out moves the number immediately. Only the
-    /// loaded room can be counted this way; other rooms keep their stored count.
+    /// Live tile counts for the room on screen, so badges track membership
+    /// edits without a database round-trip. Only the loaded room can be counted
+    /// this way; other rooms keep their stored count.
     /// Free-tile row order is independent of canvas draw order: raising a tile
     /// on click must not reshuffle the sidebar.
     public var outlineWithLiveCounts: [RoomOutline] {
       guard let roomID else { return outline }
-      let regions = canvas.workspaces
+      let workspaceIDs = Set(canvas.workspaces.map(\.id))
       var counts: [UUID: Int] = [:]
       var freeByID: [UUID: FreeTileOutline] = [:]
       for node in canvas.nodes {
-        if let region = regions.region(containing: node.frame) {
-          counts[region.id, default: 0] += 1
+        if let workspaceID = node.workspaceID, workspaceIDs.contains(workspaceID) {
+          counts[workspaceID, default: 0] += 1
         } else {
           freeByID[node.id.rawValue] = FreeTileOutline(
             id: node.id.rawValue,
@@ -539,8 +644,39 @@ public struct AppFeature {
     /// Steps the canvas structure to a remembered state, pruning runtime
     /// references (selection, focus, presentation) that no longer resolve.
     public mutating func restore(_ memento: CanvasMemento) {
+      let currentFold = Dictionary(
+        uniqueKeysWithValues: canvas.workspaceDomains.map { ($0.id, $0.isFolded) }
+      )
       canvas.nodes = memento.nodes
-      canvas.workspaces = memento.workspaces
+      var restoredWorkspaces = memento.workspaces
+      for index in restoredWorkspaces.indices {
+        if let isFolded = currentFold[restoredWorkspaces[index].id] {
+          restoredWorkspaces[index].isFolded = isFolded
+        }
+      }
+      canvas.workspaces = restoredWorkspaces
+      if let roomID,
+        let roomIndex = outline.firstIndex(where: { $0.id == roomID })
+      {
+        let memberCounts = Dictionary(
+          grouping: memento.nodes.compactMap(\.workspaceID),
+          by: { $0 }
+        ).mapValues(\.count)
+        outline[roomIndex].workspaces = restoredWorkspaces.map { presentation in
+          let workspace = presentation.workspace
+          return WorkspaceOutline(
+            id: workspace.id,
+            roomID: roomID,
+            name: workspace.name,
+            summary: workspace.summary,
+            directoryPath: workspace.directoryPath,
+            anchor: workspace.anchor,
+            shortcutDigit: workspace.shortcutDigit,
+            tileCount: memberCounts[workspace.id] ?? 0,
+            accent: workspace.accent
+          )
+        }
+      }
       canvas.selection = canvas.selection.filter { memento.nodes[id: $0] != nil }
       if let focused = canvas.focusedNodeID, memento.nodes[id: focused] == nil {
         canvas.focusedNodeID = nil
@@ -561,6 +697,21 @@ public struct AppFeature {
         activeWorkspaceID = nil
         activeWorkspaceDirectory = nil
       }
+      if let expandedWorkspaceID,
+        !restoredWorkspaces.contains(where: { $0.id == expandedWorkspaceID })
+      {
+        self.expandedWorkspaceID = nil
+      }
+      let nodeIDs = Set(memento.nodes.map(\.id))
+      revealedWorkspaceMemberIDs.formIntersection(nodeIDs)
+    }
+
+    mutating func issueWorkspaceCameraRequest(_ target: WorkspaceCameraRequest.Target) {
+      workspaceCameraRevision &+= 1
+      workspaceCameraRequest = WorkspaceCameraRequest(
+        revision: workspaceCameraRevision,
+        target: target
+      )
     }
   }
 
@@ -572,17 +723,56 @@ public struct AppFeature {
     case outlineLoaded([RoomOutline])
     case tintChanged(MosaicRGBA)
     case persistContentDebounced
+    /// Mirrors the current renderer rollout mode from the mounted canvas.
+    case workspaceHarnessModeChanged(Bool)
+    /// Consume only the matching one-shot camera revision.
+    case workspaceCameraRequestConsumed(revision: Int)
+    /// Esc owned by hub navigation: collapse presentation, keep active/fold.
+    case workspaceFocusExited
     /// A workspace became the active one — from the sidebar (navigate + fit
     /// the camera) or from a click on its canvas region (no camera move).
     /// `workspaceID` nil focuses the room without an active workspace (free
     /// tiles only, or an explicit deselect of the region highlight).
     case workspaceSelected(roomID: UUID, workspaceID: UUID?, source: WorkspaceSelectionSource)
+    /// Explicit navigation from a Hub double-click or Return, separate from selection.
+    case workspaceHubNavigationRequested(workspaceID: UUID)
+    /// One finite mouse-up from a controller-local hub drag.
+    case workspaceHubMoveCommitted(
+      workspaceID: UUID,
+      anchor: CanvasPoint,
+      memberFrameUpdates: [CanvasNodeFrameUpdate] = []
+    )
+    /// Durable, non-undoable fold preference. Nil means the active workspace.
+    case workspaceFoldToggleRequested(workspaceID: UUID? = nil)
+    /// Idempotent reveal used by direct navigation into a folded workspace.
+    case workspaceMemberRevealEnsured(workspaceID: UUID, nodeID: CanvasNodeID)
+    /// Folded chip click: reveal an unrevealed member or safely re-hide it.
+    case workspaceMemberRevealToggled(workspaceID: UUID, nodeID: CanvasNodeID)
+    /// Shared port/chip/signpost/Tab navigation route.
+    case workspaceMemberNavigationRequested(workspaceID: UUID, nodeID: CanvasNodeID)
+    case inspectorAddTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool? = nil)
+    case workspaceWireCreateTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool?, point: CanvasPoint)
+    /// Circle wire released on a free tile: it joins the workspace in place.
+    case workspaceWireConnectTileTapped(workspaceID: UUID, nodeID: CanvasNodeID)
+    case workspaceFocusAbandoned
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
     case tileSelected(roomID: UUID, tileID: CanvasNodeID)
     case sidebarTileFocusAbandoned
     /// A click on open canvas, outside every region: no workspace is active.
     case workspaceDeselected
+    /// Canonical atomic membership update. Workspace membership is an app-level
+    /// fact shared by the canvas, sidebar, and agent surfaces; CanvasFeature
+    /// only owns presentation geometry and never exposes a second mutator.
+    case setWorkspaceMembership(
+      nodeIDs: [CanvasNodeID],
+      workspaceID: UUID?,
+      frameUpdates: [CanvasNodeFrameUpdate] = [],
+      workspaceUpdates: [CanvasWorkspacePresentation]? = nil
+    )
+    /// Assigns a workspace-local ⌘⇧-digit shortcut, independent from tile
+    /// shortcuts. Nil clears it.
+    case setWorkspaceShortcut(workspaceID: UUID, digit: Int?)
     case workspaceActivated(RoomSnapshot)
     case createRoomTapped
     /// Selection context menu: open the new-room sheet, then move these tiles.
@@ -632,6 +822,8 @@ public struct AppFeature {
     case moveTilesToRoom(tileIDs: [CanvasNodeID], destinationRoomID: UUID)
     case moveWorkspaceToRoom(workspaceID: UUID, destinationRoomID: UUID)
     case movedToRoom([RoomOutline])
+    case workspaceRoomMoveFailed(WorkspaceRoomMoveError)
+    case workspaceRoomMoveFailureConsumed(WorkspaceRoomMoveError)
     /// A window-stream tile asking which window to show — its centre button,
     /// or "Change window…" in its settings menu.
     case windowPickerRequested(CanvasNodeID)
@@ -661,6 +853,12 @@ public struct AppFeature {
     case worktreeReady(path: String, name: String, at: CanvasPoint, agent: AgentTool?)
     case worktreeFailed(String)
     case worktreeErrorConsumed
+    case canvasFilesDropped(files: [DroppedFile], at: CanvasPoint, optionHeld: Bool)
+    case folderHubDropped(path: String, title: String, at: CanvasPoint)
+    case contextNoticeProbeConsumed
+    case contextNoticePresented(WorkspaceContextNotice)
+    case contextNoticeConsumed
+    case contextNoticeActionTapped
     /// "Disconnect" in a window-stream tile's settings menu: forget the window
     /// and go back to offering the picker.
     case windowStreamUnbound(CanvasNodeID)
@@ -768,6 +966,9 @@ public struct AppFeature {
   static func isUndoableEdit(_ action: Action) -> Bool {
     switch action {
     case .canvas(.createTile),
+      .inspectorAddTileTapped,
+      .workspaceWireCreateTileTapped,
+      .workspaceWireConnectTileTapped,
       .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
@@ -781,6 +982,9 @@ public struct AppFeature {
       .canvas(.regionWallpaperChanged),
       .canvas(.setTileShortcut),
       .canvas(.stickyColorChanged),
+      .setWorkspaceMembership,
+      .setWorkspaceShortcut,
+      .workspaceHubMoveCommitted,
       .filesConfigurationSubmitted,
       .gitFollowContainer,
       .gitMoveIntoWorkspace,
@@ -789,20 +993,16 @@ public struct AppFeature {
       .tileRenameSubmitted,
       .workspaceDeleteConfirmed,
       .tilesGraduated,
-      // Binding a tile to a window rewrites durable tile state, so ⌘Z has to
-      // step back over it like any other tile edit.
       .windowPickerSubmitted,
       .windowStreamUnbound,
       .webAddressSubmitted,
       .createBoundSurface,
       .pagesDropped,
-      // Agent edits are edits like any other; ⌘Z must step back over them.
-      // Only the commands that mutate in place are listed: the ones that
-      // forward (`moveTile`, `deleteTile`, `updateWorkspace`, …) arrive again
-      // as the action they forward to, which is already here. Camera and
-      // presentation commands are deliberately absent — they change what is on
-      // screen, not what is stored — and so is room/workspace creation,
-      // matching the user-side sheets.
+      .workspaceEditorSubmitted,
+      .encloseSelectionAsWorkspace,
+      .workspaceEditorWorktreeReady,
+      .worktreeReady,
+      .folderHubDropped,
       .agent(.createTile),
       .agent(.updateTile),
       .agent(.setTileShortcut):
@@ -837,6 +1037,88 @@ public struct AppFeature {
 
   private static func displayTitle(of node: CanvasNode) -> String {
     node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+  }
+
+  /// Applies the canonical all-or-nothing membership edit at the app
+  /// boundary. Validation is completed before any node is assigned so invalid
+  /// batches cannot create partial state, undo, or persistence effects.
+  @discardableResult
+  private static func applyWorkspaceMembership(
+    nodeIDs: [CanvasNodeID],
+    workspaceID: UUID?,
+    frameUpdates: [CanvasNodeFrameUpdate] = [],
+    workspaceUpdates: [CanvasWorkspacePresentation]? = nil,
+    state: inout State
+  ) -> Bool {
+    // A batch is validated in full before the first node is touched. The
+    // loaded canvas is one room, so a workspace present in this projection is
+    // necessarily same-room; RoomStore repeats that check inside SQLite for
+    // stale or malicious callers.
+    guard state.roomID != nil, !nodeIDs.isEmpty else { return false }
+    guard workspaceID == nil || state.canvas.workspaces.contains(where: { $0.id == workspaceID })
+    else { return false }
+    let ids = Set(nodeIDs)
+    guard ids.count == nodeIDs.count,
+      ids.allSatisfy({ state.canvas.nodes[id: $0] != nil })
+    else { return false }
+    let membershipChanged = ids.contains {
+      state.canvas.nodes[id: $0]?.workspaceID != workspaceID
+    }
+    let frameIDs = Set(frameUpdates.map(\.id))
+    guard frameIDs.count == frameUpdates.count,
+      frameIDs.allSatisfy({ state.canvas.nodes[id: $0] != nil })
+    else { return false }
+    if let workspaceUpdates {
+      let workspaceIDs = Set(workspaceUpdates.map(\.id))
+      guard workspaceIDs.count == workspaceUpdates.count,
+        workspaceIDs == Set(state.canvas.workspaces.map(\.id))
+      else { return false }
+    }
+    let framesChanged = frameUpdates.contains {
+      state.canvas.nodes[id: $0.id]?.frame != $0.frame
+    }
+    let workspacePresentationChanged = workspaceUpdates.map { $0 != state.canvas.workspaces } ?? false
+    guard membershipChanged || framesChanged || workspacePresentationChanged else {
+      return false
+    }
+    let domains = state.canvas.workspaceDomains
+    let roomDirectory = state.roomDirectory
+    for id in ids {
+      guard var node = state.canvas.nodes[id: id] else { continue }
+      let previousWorkspaceID = node.workspaceID
+      if workspaceID == nil,
+        previousWorkspaceID != nil,
+        node.kind == .files || node.kind == .git
+      {
+        let previous = TileDirectory.inherited(
+          workspaceID: previousWorkspaceID,
+          workspaces: domains,
+          room: roomDirectory
+        )
+        if let previous {
+          node.content = TileDirectory.pinningInherited(
+            kind: node.kind,
+            content: node.content,
+            directory: previous
+          )
+        }
+      }
+      node.workspaceID = workspaceID
+      state.canvas.nodes[id: id] = node
+    }
+    for update in frameUpdates {
+      state.canvas.nodes[id: update.id]?.frame = update.frame
+    }
+    if let workspaceUpdates {
+      state.canvas.workspaces = workspaceUpdates
+    }
+    if membershipChanged, let workspaceID {
+      state.pendingContextNoticeProbe = ContextNoticeProbe(
+        nodeIDs: Array(ids),
+        workspaceID: workspaceID
+      )
+    }
+    return true
   }
 
   @Dependency(\.continuousClock) var clock
@@ -895,101 +1177,256 @@ public struct AppFeature {
         state.outline = outline
         return .none
 
+      case let .workspaceHarnessModeChanged(isEnabled):
+        guard state.usesWorkspaceHarness != isEnabled else { return .none }
+        state.usesWorkspaceHarness = isEnabled
+        guard !isEnabled else { return .none }
+        state.expandedWorkspaceID = nil
+        state.revealedWorkspaceMemberIDs.removeAll()
+        state.pendingWorkspaceFocus = nil
+        state.workspaceCameraRequest = nil
+        return .none
+
+      case let .workspaceCameraRequestConsumed(revision):
+        guard state.workspaceCameraRequest?.revision == revision else { return .none }
+        state.workspaceCameraRequest = nil
+        return .none
+
+      case .workspaceFocusExited:
+        guard state.usesWorkspaceHarness else { return .none }
+        state.expandedWorkspaceID = nil
+        return .none
+
       case let .workspaceSelected(roomID, workspaceID, source):
-        // Re-picking the *same* room focus in the sidebar still navigates when
-        // a workspace is active (camera may have wandered). Both ids nil used
-        // to match across *different* free-tile rooms and abort the switch.
-        if roomID == state.roomID, workspaceID == state.activeWorkspaceID {
-          guard source == .sidebar,
-            let workspaceID,
-            let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
-          else { return .none }
-          return .send(.canvas(.focusRegion(region, fit: true)))
-        }
-
-        // Same room, same canvas. Only the focus — and, for sidebar
-        // navigation, the camera — moves; the tiles are already all here.
-        if roomID == state.roomID {
-          state.activeWorkspaceID = workspaceID
-          if let workspaceID {
-            state.activeWorkspaceDirectory =
-              state.outline
-              .first { $0.id == roomID }?
-              .workspaces.first { $0.id == workspaceID }?.directoryPath
-          } else {
-            // No active region: free tiles inherit the room folder.
-            state.activeWorkspaceDirectory = nil
+        if state.usesWorkspaceHarness, let workspaceID {
+          if roomID == state.roomID {
+            return focusWorkspaceInLoadedRoom(
+              workspaceID,
+              state: &state,
+              fit: source == .sidebar
+            )
           }
-
-          // A sidebar room/workspace click owns the outline highlight — drop a
-          // free-tile focus so the workspace row lights up instead.
-          if source == .sidebar, let focused = state.canvas.focusedNodeID,
-            let node = state.canvas.nodes[id: focused],
-            state.canvas.workspaces.region(containing: node.frame) == nil
-          {
-            state.canvas.focusedNodeID = nil
-          }
-
-          // A fullscreen workspace follows the sidebar: picking another one
-          // swaps what fills the window. A workspace that was never placed on
-          // the canvas has nothing to present, so fullscreen ends instead.
-          // Clearing focus (nil) also ends a workspace presentation.
-          if state.canvas.maximizedRegionID != nil {
-            state.canvas.maximizedNodeID = nil
-            state.canvas.maximizedRegionID =
-              workspaceID.flatMap { id in
-                state.canvas.workspaces.first {
-                  $0.id == id && $0.frame.width > 0 && $0.frame.height > 0
-                }?.id
-              }
-          }
-
-          var effects: [Effect<Action>] = [
-            .run { _ in
-              // Persist the choice so it survives relaunch.
-              await withErrorReporting {
-                _ = try await RoomStore.activateWorkspace(
+          state.pendingWorkspaceFocus = PendingWorkspaceFocus(
+            roomID: roomID,
+            workspaceID: workspaceID
+          )
+          let outgoing = persistCanvasEffect(state: state, cancellable: false)
+          return .concatenate(
+            outgoing,
+            .run { send in
+              let activated = await withErrorReporting {
+                try await RoomStore.activateWorkspace(
                   roomID: roomID,
                   workspaceID: workspaceID
                 )
               }
+              if let snapshot = activated {
+                await send(.workspaceActivated(snapshot))
+              } else {
+                await send(.workspaceFocusAbandoned)
+              }
+              let outline = await withErrorReporting {
+                try await RoomStore.loadOutline()
+              }
+              if let outline {
+                await send(.outlineLoaded(outline))
+              }
             }
-          ]
-          // The sidebar navigates: center the workspace and fit it to the
-          // window. A canvas click activates in place — the region is already
-          // under the cursor, and moving the camera would read as a glitch.
-          // A workspace that was never placed has nothing to point at.
-          if source == .sidebar,
-            let workspaceID,
-            let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
-          {
-            effects.append(.send(.canvas(.focusRegion(region, fit: true))))
-          }
-          return .merge(effects)
+          )
         }
-
-        // A different room means a different canvas, so flush this one first.
-        // The flush must not share the ordinary save's cancel ID: the new
-        // room's first save would cancel it mid-write, silently dropping the
-        // outgoing room's last edits — switching back then showed stale layout.
-        let outgoing = persistCanvasEffect(state: state, cancellable: false)
-        return .concatenate(
-          outgoing,
-          .run { send in
-            let activated = await withErrorReporting {
-              try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
-            }
-            if let snapshot = activated {
-              await send(.workspaceActivated(snapshot))
-            }
-            let outline = await withErrorReporting {
-              try await RoomStore.loadOutline()
-            }
-            if let outline {
-              await send(.outlineLoaded(outline))
-            }
-          }
+        return legacyWorkspaceSelection(
+          roomID: roomID,
+          workspaceID: workspaceID,
+          source: source,
+          state: &state
         )
+
+      case .workspaceFocusAbandoned:
+        state.pendingWorkspaceFocus = nil
+        return .none
+
+      case let .workspaceHubNavigationRequested(workspaceID):
+        return focusWorkspaceInLoadedRoom(workspaceID, state: &state)
+
+      case let .workspaceHubMoveCommitted(workspaceID, anchor, memberFrameUpdates):
+        guard state.usesWorkspaceHarness,
+          state.roomID != nil,
+          anchor.x.isFinite,
+          anchor.y.isFinite
+        else { return .none }
+        let matches = state.canvas.workspaces.indices.filter {
+          state.canvas.workspaces[$0].id == workspaceID
+        }
+        guard matches.count == 1,
+          let index = matches.first,
+          state.canvas.workspaces[index].anchor != nil
+        else { return .none }
+        let updateIDs = Set(memberFrameUpdates.map(\.id))
+        guard updateIDs.count == memberFrameUpdates.count else { return .none }
+        for update in memberFrameUpdates {
+          guard let node = state.canvas.nodes[id: update.id],
+            node.workspaceID == workspaceID,
+            update.frame.width == node.frame.width,
+            update.frame.height == node.frame.height,
+            update.frame.minX.isFinite,
+            update.frame.minY.isFinite
+          else { return .none }
+        }
+        let members = state.canvas.nodes.filter { $0.workspaceID == workspaceID }
+        if !memberFrameUpdates.isEmpty {
+          guard updateIDs == Set(members.map(\.id)) else { return .none }
+        }
+        let anchorChanged = state.canvas.workspaces[index].anchor != anchor
+        let framesChanged = memberFrameUpdates.contains {
+          state.canvas.nodes[id: $0.id]?.frame != $0.frame
+        }
+        guard anchorChanged || framesChanged else { return .none }
+        state.canvas.workspaces[index].anchor = anchor
+        for update in memberFrameUpdates {
+          state.canvas.nodes[id: update.id]?.frame = update.frame
+        }
+        if let roomID = state.roomID,
+          let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }),
+          let workspaceIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
+            $0.id == workspaceID
+          })
+        {
+          state.outline[roomIndex].workspaces[workspaceIndex].anchor = anchor
+        }
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceFoldToggleRequested(requestedID):
+        guard state.usesWorkspaceHarness, state.overview == nil,
+          let workspaceID = requestedID ?? state.activeWorkspaceID
+        else { return .none }
+        let matches = state.canvas.workspaces.indices.filter {
+          state.canvas.workspaces[$0].id == workspaceID
+        }
+        guard matches.count == 1, let index = matches.first else { return .none }
+        let folds = !state.canvas.workspaces[index].isFolded
+        state.canvas.workspaces[index].isFolded = folds
+        let memberIDs = Set(
+          state.canvas.nodes.lazy
+            .filter { $0.workspaceID == workspaceID }
+            .map(\.id)
+        )
+        if folds {
+          let newlyHidden = memberIDs.subtracting(state.revealedWorkspaceMemberIDs)
+          Self.endPresentation(of: newlyHidden, state: &state)
+        } else {
+          state.revealedWorkspaceMemberIDs.subtract(memberIDs)
+        }
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceMemberRevealEnsured(workspaceID, nodeID):
+        guard Self.isFoldedMember(
+          workspaceID: workspaceID,
+          nodeID: nodeID,
+          state: state
+        ) else { return .none }
+        state.revealedWorkspaceMemberIDs.insert(nodeID)
+        return .none
+
+      case let .workspaceMemberRevealToggled(workspaceID, nodeID):
+        guard Self.isFoldedMember(
+          workspaceID: workspaceID,
+          nodeID: nodeID,
+          state: state
+        ) else { return .none }
+        if state.revealedWorkspaceMemberIDs.remove(nodeID) != nil {
+          Self.endPresentation(of: [nodeID], state: &state)
+        } else {
+          state.revealedWorkspaceMemberIDs.insert(nodeID)
+        }
+        return .none
+
+      case let .workspaceWireCreateTileTapped(workspaceID, kind, agent, point):
+        guard state.usesWorkspaceHarness, state.phase == .ready, state.roomID != nil,
+          !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
+          !state.canvas.isPresentingMaximize,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          let workspace = state.canvas.workspaceDomains.first(where: { $0.id == workspaceID }),
+          WorkspaceMemberCreation.choices.contains(where: { $0.kind == kind && $0.agent == agent }),
+          let frame = WorkspaceMemberCreation.frame(kind: kind, workspace: workspace,
+            workspaces: state.canvas.workspaceDomains, nodes: Array(state.canvas.nodes), near: point)
+        else { return .none }
+        @Dependency(\.uuid) var uuid
+        let id = CanvasNodeID(rawValue: uuid())
+        state.canvas.nodes.append(CanvasFeature.newTile(id: id, kind: kind, frame: frame,
+          agent: agent, workspaceID: workspaceID))
+        state.expandedWorkspaceID = workspaceID
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        state.issueWorkspaceCameraRequest(.revealMember(frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceWireConnectTileTapped(workspaceID, nodeID):
+        // Membership only: the tile keeps its frame, content, runtime and
+        // selection. A folded workspace shows the newcomer temporarily, the
+        // same way a wire-created member stays visible.
+        guard state.usesWorkspaceHarness, state.phase == .ready, state.roomID != nil,
+          !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
+          !state.canvas.isPresentingMaximize,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          state.canvas.nodes[id: nodeID]?.workspaceID == nil,
+          Self.applyWorkspaceMembership(nodeIDs: [nodeID], workspaceID: workspaceID, state: &state)
+        else { return .none }
+        state.expandedWorkspaceID = workspaceID
+        if state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true {
+          state.revealedWorkspaceMemberIDs.insert(nodeID)
+        }
+        return persistCanvasEffect(state: state)
+
+      case let .inspectorAddTileTapped(workspaceID, kind, agent):
+        guard state.usesWorkspaceHarness, state.phase == .ready, !state.isAppLocked,
+          state.overview == nil, !state.isModalSheetPresented,
+          case let .workspace(subject) = state.inspectorSubject,
+          subject.value.id == workspaceID,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+          WorkspaceMemberCreation.choices.contains(where: { $0.kind == kind && $0.agent == agent }),
+          let frame = WorkspaceMemberCreation.frame(kind: kind, workspace: subject.value,
+            workspaces: state.canvas.workspaceDomains, nodes: Array(state.canvas.nodes)) else { return .none }
+        @Dependency(\.uuid) var uuid
+        let id = CanvasNodeID(rawValue: uuid())
+        let node = CanvasFeature.newTile(id: id, kind: kind, frame: frame, agent: agent, workspaceID: workspaceID)
+        state.canvas.nodes.append(node)
+        state.canvas.selection = [id]
+        state.canvas.focusedNodeID = id
+        state.canvas.maximizedNodeID = nil
+        state.canvas.maximizedRegionID = nil
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        state.issueWorkspaceCameraRequest(.revealMember(frame, insetPoints: WorkspaceHubProjection.comfortableInsetPoints))
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceMemberNavigationRequested(workspaceID, nodeID):
+        guard state.usesWorkspaceHarness,
+          let roomID = state.roomID,
+          let node = state.canvas.nodes[id: nodeID],
+          node.workspaceID == workspaceID,
+          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1
+        else { return .none }
+        if state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true {
+          state.revealedWorkspaceMemberIDs.insert(nodeID)
+        }
+        state.cancelOverview()
+        state.canvas.maximizedNodeID = nil
+        state.canvas.maximizedRegionID = nil
+        state.activeWorkspaceID = workspaceID
+        state.expandedWorkspaceID = workspaceID
+        state.activeWorkspaceDirectory = state.canvas.workspaceDomains.first {
+          $0.id == workspaceID
+        }?.directoryPath
+        state.canvas.focusedNodeID = nodeID
+        state.canvas.selection = [nodeID]
+        state.recordFocus(nodeID)
+        state.issueWorkspaceCameraRequest(
+          .revealMember(
+            node.frame,
+            insetPoints: WorkspaceHubProjection.comfortableInsetPoints
+          )
+        )
+        return persistActiveWorkspaceEffect(roomID: roomID, workspaceID: workspaceID)
 
       case let .tileSelected(roomID, tileID):
         if roomID == state.roomID {
@@ -1028,7 +1465,54 @@ public struct AppFeature {
         // this only releases the highlight and the terminal default folder.
         state.activeWorkspaceID = nil
         state.activeWorkspaceDirectory = nil
+        if state.usesWorkspaceHarness {
+          state.expandedWorkspaceID = nil
+        }
         return .none
+
+      case let .setWorkspaceMembership(nodeIDs, workspaceID, frameUpdates, workspaceUpdates):
+        guard Self.applyWorkspaceMembership(
+          nodeIDs: nodeIDs,
+          workspaceID: workspaceID,
+          frameUpdates: frameUpdates,
+          workspaceUpdates: workspaceUpdates,
+          state: &state
+        ) else { return .none }
+        if state.usesWorkspaceHarness {
+          let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+            workspaces: state.canvas.workspaceDomains,
+            nodes: Array(state.canvas.nodes),
+            revealedIDs: state.revealedWorkspaceMemberIDs
+          )
+          Self.endPresentation(of: hidden.intersection(Set(nodeIDs)), state: &state)
+        }
+        return persistCanvasEffect(state: state)
+
+      case let .setWorkspaceShortcut(workspaceID, digit):
+        guard CanvasWorkspace.isValidShortcut(digit),
+          let index = state.canvas.workspaces.firstIndex(where: { $0.id == workspaceID })
+        else { return .none }
+        if let digit,
+          state.canvas.workspaces.contains(where: {
+            $0.id != workspaceID && $0.shortcutDigit == digit
+          })
+        {
+          return .none
+        }
+        guard state.canvas.workspaces[index].shortcutDigit != digit else { return .none }
+        state.canvas.workspaces[index].shortcutDigit = digit
+        // The full-canvas save is the one transaction for this edit. Keeping
+        // the outline projection in sync here avoids a second shortcut-only
+        // store write while the sidebar still updates immediately.
+        if let roomID = state.roomID,
+          let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }),
+          let outlineIndex = state.outline[roomIndex].workspaces.firstIndex(where: {
+            $0.id == workspaceID
+          })
+        {
+          state.outline[roomIndex].workspaces[outlineIndex].shortcutDigit = digit
+        }
+        return persistCanvasEffect(state: state)
 
       case .sidebarTileFocusAbandoned:
         state.pendingSidebarFocusTileID = nil
@@ -1036,6 +1520,7 @@ public struct AppFeature {
         return .none
 
       case let .workspaceActivated(snapshot):
+        let pendingWorkspaceFocus = state.pendingWorkspaceFocus
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
         state.isLobby = snapshot.isLobby
@@ -1044,19 +1529,25 @@ public struct AppFeature {
         state.roomDirectory = snapshot.roomDirectory
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
+          workspaceDomains: snapshot.workspaces,
+          workspacePresentations: snapshot.workspacePresentations,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
           backgroundStyle: snapshot.backgroundStyle,
           viewSize: state.canvas.viewSize
         )
+        state.expandedWorkspaceID = nil
+        state.revealedWorkspaceMemberIDs.removeAll()
+        state.workspaceCameraRequest = nil
+        state.pendingWorkspaceFocus = nil
         let pending = state.pendingSidebarFocusTileID
         let maximizePending = state.pendingPaletteMaximize
         state.pendingSidebarFocusTileID = nil
         state.pendingPaletteMaximize = false
         if let pending {
           state.canvas.focusTile(pending, fit: true)
+          Self.ensureFocusedMemberIsPresented(state: &state)
           state.recordFocus(pending)
         }
         // A walk belongs to the room it started in.
@@ -1069,6 +1560,17 @@ public struct AppFeature {
         state.redoStack = []
         state.undoToast = nil
         state.pendingUndoCapture = nil
+        if let pendingWorkspaceFocus,
+          pendingWorkspaceFocus.roomID == snapshot.roomID,
+          pendingWorkspaceFocus.workspaceID == snapshot.workspaceID,
+          state.usesWorkspaceHarness
+        {
+          return focusWorkspaceInLoadedRoom(
+            pendingWorkspaceFocus.workspaceID,
+            state: &state,
+            persistIdentity: false
+          )
+        }
         if let pending, maximizePending {
           return .send(.canvas(.toggleMaximized(pending)))
         }
@@ -1258,6 +1760,13 @@ public struct AppFeature {
         guard let node = state.canvas.nodes[id: nodeID], node.kind == .git,
           let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
         else { return .none }
+        if !Self.applyWorkspaceMembership(
+          nodeIDs: [nodeID],
+          workspaceID: workspaceID,
+          state: &state
+        ), node.workspaceID != workspaceID {
+          return .none
+        }
         let frame = CanvasFeature.placementFrame(
           size: node.frame.size,
           center: region.frame.center,
@@ -1273,9 +1782,10 @@ public struct AppFeature {
         let path = (directoryPath as NSString).standardizingPath
         guard !path.isEmpty else { return .none }
         clearGitPin(nodeID: nodeID, state: &state)
-        if let region = state.canvas.workspaces.region(containing: node.frame),
-          let index = state.canvas.workspaces.firstIndex(where: { $0.id == region.id })
+        if let workspaceID = node.workspaceID,
+          let index = state.canvas.workspaces.firstIndex(where: { $0.id == workspaceID })
         {
+          let region = state.canvas.workspaces[index]
           state.canvas.workspaces[index].directoryPath = path
           if state.activeWorkspaceID == region.id {
             state.activeWorkspaceDirectory = path
@@ -1315,13 +1825,18 @@ public struct AppFeature {
 
       case let .workspaceEditorSubmitted(draft):
         guard state.workspaceEditor != nil else { return .none }
+        if let summary = state.workspaceEditor?.transferSummary,
+          !summary.matches(nodes: Array(state.canvas.nodes)) {
+          state.workspaceEditorError = "Tile membership changed while this sheet was open. Cancel and select the tiles again."
+          return .none
+        }
         state.workspaceEditorError = nil
         switch draft.source {
-        case .folder:
+        case .empty, .folder:
           let name = draft.name
           let path = draft.directoryPath
-          let opensAsNewRoom = draft.opensAsNewRoom
-          return Self.finishWorkspaceEditor(
+          let opensAsNewRoom = draft.source == .empty ? false : draft.opensAsNewRoom
+          return finishWorkspaceEditor(
             state: &state,
             name: name,
             directoryPath: path,
@@ -1357,7 +1872,7 @@ public struct AppFeature {
       case let .workspaceEditorWorktreeReady(name, directoryPath, opensAsNewRoom):
         guard state.workspaceEditor != nil else { return .none }
         state.workspaceEditorError = nil
-        return Self.finishWorkspaceEditor(
+        return finishWorkspaceEditor(
           state: &state,
           name: name,
           directoryPath: directoryPath,
@@ -1379,7 +1894,7 @@ public struct AppFeature {
         guard
           let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
         else { return .none }
-        let tileCount = state.canvas.nodes.filter { region.contains($0.frame) }.count
+        let tileCount = state.canvas.nodes.filter { $0.workspaceID == workspaceID }.count
         state.workspaceDelete = WorkspaceDeleteTarget(
           workspaceID: workspaceID,
           name: region.name,
@@ -1403,12 +1918,6 @@ public struct AppFeature {
         }
 
       case let .moveWorkspaceToRoom(workspaceID, destinationRoomID):
-        let tileIDs: [UUID]?
-        if let region = state.canvas.workspaces.first(where: { $0.id == workspaceID }) {
-          tileIDs = state.canvas.nodes.filter { region.contains($0.frame) }.map(\.id.rawValue)
-        } else {
-          tileIDs = nil
-        }
         let nextActive: UUID?
         if destinationRoomID == state.roomID {
           nextActive = workspaceID
@@ -1423,8 +1932,7 @@ public struct AppFeature {
         ) {
           try await RoomStore.moveWorkspace(
             workspaceID: workspaceID,
-            toRoom: destinationRoomID,
-            tileIDs: tileIDs
+            toRoom: destinationRoomID
           )
         }
 
@@ -1435,30 +1943,74 @@ public struct AppFeature {
         state.pendingUndoCapture = nil
         return .none
 
+      case let .workspaceRoomMoveFailed(failure):
+        state.workspaceRoomMoveFailure = failure
+        return .none
+
+      case let .workspaceRoomMoveFailureConsumed(failure):
+        if state.workspaceRoomMoveFailure == failure {
+          state.workspaceRoomMoveFailure = nil
+        }
+        return .none
+
       case .encloseSelectionAsWorkspace:
         guard let roomID = state.roomID, !state.isModalSheetPresented else { return .none }
+        var quickCreate = false
+        if state.usesWorkspaceHarness {
+          switch WorkspaceCreationSelection.resolve(
+            selection: state.canvas.selection, nodes: Array(state.canvas.nodes),
+            workspaceIDs: Set(state.canvas.workspaceDomains.map(\.id))
+          ) {
+          case .empty, .invalid:
+            return .none
+          case let .existing(id):
+            return focusWorkspaceInLoadedRoom(id, state: &state, fit: false)
+          case .free:
+            quickCreate = true
+          case .mixed:
+            break
+          }
+        }
         let selected = state.canvas.nodes.filter { state.canvas.selection.contains($0.id) }
-        guard let frame = LobbyGraduate.encloseFrame(tiles: selected.map(\.frame)) else {
-          return .none
+        guard !selected.isEmpty else { return .none }
+        let occupied =
+          state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+        let hubFrame = WorkspaceBirth.hubFrame(
+          selection: selected.map(\.frame),
+          occupied: occupied
+        )
+        if quickCreate {
+          guard let hubFrame else { return .none }
+          let defaults = WorkspaceQuickCreation.defaults(
+            nodes: Array(selected), workspaces: state.canvas.workspaceDomains,
+            roomDirectory: state.roomDirectory
+          )
+          Self.appendCanvasWorkspace(
+            state: &state, roomID: roomID, name: defaults.name,
+            directoryPath: defaults.directory, anchor: hubFrame.center,
+            frame: hubFrame, memberIDs: selected.map(\.id)
+          )
+          state.canvas.selection = []
+          state.canvas.focusedNodeID = nil
+          return persistCanvasEffect(state: state)
         }
-        return .run { send in
-          let outline = await withErrorReporting {
-            try await RoomStore.createWorkspace(
-              roomID: roomID,
-              name: "New Workspace",
-              frame: frame
-            )
-          }
-          if let outline {
-            await send(.outlineLoaded(outline))
-          }
-          let regions = await withErrorReporting {
-            try await RoomStore.loadRegions(roomID: roomID)
-          }
-          if let regions {
-            await send(.canvas(.regionsLoaded(regions)))
-          }
-        }
+        let majority = TileDirectory.majority(
+          nodes: Array(selected),
+          workspaces: state.canvas.workspaceDomains,
+          room: state.roomDirectory
+        )
+        state.workspaceEditor = WorkspaceEditorTarget(
+          roomID: roomID,
+          defaultDirectory: majority ?? state.roomDirectory ?? state.activeWorkspaceDirectory,
+          hubAnchor: hubFrame?.center,
+          memberIDs: selected.map(\.id),
+          allowsOpenAsNewRoom: false,
+          transferSummary: state.usesWorkspaceHarness
+            ? WorkspaceTransferSummary.make(nodes: Array(selected), workspaces: state.canvas.workspaceDomains)
+            : nil
+        )
+        state.workspaceEditorError = nil
+        return .none
 
       case let .tilesGraduated(outline, split):
         let doomed = Set(split.nodeIDs)
@@ -1490,19 +2042,37 @@ public struct AppFeature {
 
       case let .workspaceDeleteConfirmed(deleteTiles):
         guard let target = state.workspaceDelete,
-          let region = state.canvas.workspaces.first(where: { $0.id == target.workspaceID })
+          state.canvas.workspaces.contains(where: { $0.id == target.workspaceID })
         else {
           state.workspaceDelete = nil
           return .none
         }
         state.workspaceDelete = nil
 
-        // Membership is geometric and live — the database's cached
-        // workspaceID may lag a drag, so the tiles to remove are decided here.
+        // Membership is explicit and live. A tile can be visually outside the
+        // legacy region and still belongs to this workspace.
         let doomedTileIDs =
           deleteTiles
-          ? state.canvas.nodes.filter { region.contains($0.frame) }.map(\.id)
+          ? state.canvas.nodes.filter { $0.workspaceID == target.workspaceID }.map(\.id)
           : []
+        if !deleteTiles {
+          let inheritedDirectory = TileDirectory.inherited(
+            workspaceID: target.workspaceID,
+            workspaces: state.canvas.workspaceDomains,
+            room: state.roomDirectory
+          )
+          for id in state.canvas.nodes.map(\.id) {
+            guard var node = state.canvas.nodes[id: id], node.workspaceID == target.workspaceID
+            else { continue }
+            if let inheritedDirectory {
+              node.content = TileDirectory.pinningInherited(
+                kind: node.kind, content: node.content, directory: inheritedDirectory
+              )
+            }
+            node.workspaceID = nil
+            state.canvas.nodes[id: id] = node
+          }
+        }
         state.canvas.workspaces.removeAll { $0.id == target.workspaceID }
         if !doomedTileIDs.isEmpty {
           let doomed = Set(doomedTileIDs)
@@ -1522,6 +2092,10 @@ public struct AppFeature {
           state.activeWorkspaceID = nil
           state.activeWorkspaceDirectory = nil
         }
+        if state.expandedWorkspaceID == target.workspaceID {
+          state.expandedWorkspaceID = nil
+        }
+        state.revealedWorkspaceMemberIDs.subtract(doomedTileIDs)
 
         let workspaceID = target.workspaceID
         let tileIDs = doomedTileIDs.map(\.rawValue)
@@ -1639,12 +2213,87 @@ public struct AppFeature {
         state.worktreeSheetError = nil
         return .none
 
+      case let .canvasFilesDropped(files, at, optionHeld):
+        guard state.roomID != nil else { return .none }
+        if state.usesWorkspaceHarness,
+          !optionHeld,
+          files.count == 1,
+          let file = files.first,
+          file.kind == .files
+        {
+          return .send(
+            .folderHubDropped(path: file.path, title: file.title, at: at)
+          )
+        }
+        return .send(.canvas(.filesDropped(files, at: at)))
+
+      case let .folderHubDropped(path, title, at):
+        guard let roomID = state.roomID else { return .none }
+        let hubSize = ExpandedWorkspaceLayout.minimumSize
+        let occupied =
+          state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+        let frame = CanvasRect(
+          x: at.x - hubSize.width / 2,
+          y: at.y - hubSize.height / 2,
+          width: hubSize.width,
+          height: hubSize.height
+        )
+        let resolvedFrame =
+          occupied.contains(where: { $0.intersects(frame) })
+          ? CanvasFeature.freeFrame(size: hubSize, near: at, avoiding: occupied)
+          : frame
+        let name = title.isEmpty ? "New Workspace" : title
+        _ = Self.appendCanvasWorkspace(
+          state: &state,
+          roomID: roomID,
+          name: name,
+          directoryPath: path,
+          anchor: resolvedFrame.center,
+          frame: resolvedFrame
+        )
+        return persistCanvasEffect(state: state)
+
+      case .contextNoticeProbeConsumed:
+        state.pendingContextNoticeProbe = nil
+        return .none
+
+      case let .contextNoticePresented(notice):
+        state.contextNotice = notice
+        return .none
+
+      case .contextNoticeConsumed:
+        state.contextNotice = nil
+        return .none
+
+      case .contextNoticeActionTapped:
+        guard let notice = state.contextNotice else { return .none }
+        state.contextNotice = nil
+        switch notice {
+        case .shellRestart:
+          return .none
+        case let .agentNew(_, workspaceID, tool):
+          return .send(
+            .canvas(
+              .createTile(
+                kind: .agent,
+                agent: tool,
+                workspaceID: workspaceID,
+                snapToWorkspaceLayout: false,
+                placeInFrontColumn: true
+              )
+            )
+          )
+        }
+
       case let .createBoundSurface(id, surface, at, workspaceID, title):
         state.windowPicker = nil
         state.webAddressSheet = nil
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else {
           return .none
         }
+        guard workspaceID == nil
+          || state.canvas.workspaces.contains(where: { $0.id == workspaceID })
+        else { return .none }
         let kind = surface.kind
         let size = defaultSize(for: kind)
         let frame: CanvasRect
@@ -1697,7 +2346,8 @@ public struct AppFeature {
             kind: kind,
             title: resolvedTitle,
             frame: frame,
-            content: content
+            content: content,
+            workspaceID: workspaceID
           )
         )
         state.canvas.selection = [id]
@@ -1743,7 +2393,10 @@ public struct AppFeature {
               kind: .web,
               title: address.displayName,
               frame: frame,
-              content: address.contentValue
+              content: address.contentValue,
+              // A page drop is a creation-time UI adapter. Store the chosen
+              // workspace id now; later geometry changes never reclassify it.
+              workspaceID: state.canvas.workspaces.last { $0.frame.contains(frame.center) }?.id
             )
           )
         }
@@ -1950,6 +2603,9 @@ public struct AppFeature {
 
       case let .agent(.createTile(id, kind, workspaceID, title, content)):
         guard state.roomID != nil, state.canvas.nodes[id: id] == nil else { return .none }
+        guard workspaceID == nil
+          || state.canvas.workspaces.contains(where: { $0.id == workspaceID })
+        else { return .none }
         let size = defaultSize(for: kind)
         if kind.occupiesLayoutSlot, let workspaceID,
           let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
@@ -1981,6 +2637,7 @@ public struct AppFeature {
             // exception, and not really a body: it stores which CLI it enters,
             // so a tool that cannot write it can only make a toolless shell.
             content: Self.storedContent(for: kind, content),
+            workspaceID: workspaceID,
             stickyColor: kind == .sticky ? .standard : nil
           )
         )
@@ -2012,7 +2669,7 @@ public struct AppFeature {
         state.canvas.nodes[id: id] = node
         return persistCanvasEffect(state: state)
 
-      case let .agent(.createWorkspace(id, roomID, name, directoryPath)):
+      case let .agent(.createWorkspace(id, roomID, name, directoryPath, shortcutDigit)):
         let isLoadedRoom = roomID == state.roomID
         let regionFrame =
           isLoadedRoom
@@ -2030,7 +2687,8 @@ public struct AppFeature {
               roomID: roomID,
               name: name,
               directoryPath: directoryPath,
-              frame: regionFrame
+              frame: regionFrame,
+              shortcutDigit: shortcutDigit
             )
           }
           if let outline {
@@ -2114,48 +2772,20 @@ public struct AppFeature {
         state.roomClose = nil
         return deleteRoom(id: roomID, wasActive: wasActive)
 
-      case let .agent(.updateWorkspace(id, name, summary, layout, accent, frame)):
+      case let .agent(.updateWorkspace(id, name, summary, accent, shortcutDigit)):
         guard let region = state.canvas.workspaces.first(where: { $0.id == id })
         else { return .none }
         var effects: [Effect<Action>] = []
-        // Each aspect travels its own existing path: the layout change re-flows
-        // the tiles inside, the frame change carries them, and the rename
-        // writes through to the sidebar's outline.
-        //
-        // Geometry goes first, for two reasons: `regionsChanged` replaces the
-        // whole array, so a later one would revert the targeted edits below;
-        // and a layout must lay its slots out in the frame the region ends up
-        // with, not the one it started in.
-        if let frame, frame != region.frame,
-          let index = state.canvas.workspaces.firstIndex(where: { $0.id == id })
-        {
-          var regions = state.canvas.workspaces
-          regions[index].frame = frame
-          effects.append(.send(.canvas(.regionsChanged(regions))))
-          // A region carries what it holds — the same rule dragging its corner
-          // follows. Membership is geometric, so moving the rectangle out from
-          // under its tiles would silently strand them outside.
-          let updates = state.canvas.nodes
-            .filter { region.contains($0.frame) }
-            .map { node in
-              CanvasNodeFrameUpdate(
-                id: node.id,
-                frame: node.frame.mapped(
-                  from: region.frame,
-                  to: frame,
-                  minimumSize: node.kind.minimumSize
-                )
-              )
-            }
-          if !updates.isEmpty {
-            effects.append(.send(.canvas(.nodesMoved(updates))))
-          }
-        }
-        if let layout, layout != region.layout {
-          effects.append(.send(.canvas(.regionLayoutChanged(id: id, layout: layout))))
-        }
         if let accent, accent != region.accent {
           effects.append(.send(.canvas(.regionAccentChanged(id: id, accent: accent))))
+        }
+        if let shortcutDigit {
+          guard CanvasWorkspace.isValidShortcut(shortcutDigit),
+            !state.canvas.workspaces.contains(where: {
+              $0.id != id && $0.shortcutDigit == shortcutDigit
+            })
+          else { return .none }
+          effects.append(.send(.setWorkspaceShortcut(workspaceID: id, digit: shortcutDigit)))
         }
         if name != nil || summary != nil {
           state.workspaceRename = WorkspaceRenameTarget(
@@ -2182,7 +2812,7 @@ public struct AppFeature {
         state.workspaceDelete = WorkspaceDeleteTarget(
           workspaceID: id,
           name: region.name,
-          tileCount: state.canvas.nodes.filter { region.contains($0.frame) }.count
+          tileCount: state.canvas.nodes.filter { $0.workspaceID == id }.count
         )
         return .send(.workspaceDeleteConfirmed(deleteTiles: deleteTiles))
 
@@ -2286,9 +2916,14 @@ public struct AppFeature {
         state.undoStack = []
         state.redoStack = []
         state.pendingUndoCapture = nil
+        state.expandedWorkspaceID = nil
+        state.revealedWorkspaceMemberIDs.removeAll()
+        state.pendingWorkspaceFocus = nil
+        state.workspaceCameraRequest = nil
         state.canvas = CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
+          workspaceDomains: snapshot.workspaces,
+          workspacePresentations: snapshot.workspacePresentations,
           viewport: snapshot.viewport,
           selection: [],
           focusedNodeID: nil,
@@ -2341,8 +2976,7 @@ public struct AppFeature {
         // if some *other* action happened to trigger a save afterwards — quit
         // right after picking a layout and it was gone.
         .canvas(.regionsChanged),
-        // Loaded regions still persist: the save recomputes each tile's
-        // cached workspace membership against the freshly placed region.
+        // Loaded regions still persist their active workspace projection.
         .canvas(.regionsLoaded),
         .canvas(.nodesReordered),
         .canvas(.regionLayoutChanged),
@@ -2357,7 +2991,13 @@ public struct AppFeature {
         if state.overview != nil {
           state.cancelOverview()
         }
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        Self.collapseWorkspaceForUnrelatedFocus(state: &state)
         return persistCanvasEffect(state: state)
+
+      case .canvas(.focusNode):
+        Self.collapseWorkspaceForUnrelatedFocus(state: &state)
+        return .none
 
       case .canvas(.nodeContentChanged):
         // Debounced on its own cancel ID so a burst of typing collapses into a
@@ -2418,10 +3058,6 @@ public struct AppFeature {
   }
 
   /// Places a workspace on the new checkout with Files, Git, and a shell.
-  ///
-  /// Not undoable: creating a workspace is a sheet-side edit, same as New
-  /// Workspace. `persistCanvas` cannot drop a workspace row that later
-  /// disappears from state.
   private func installWorktreeCluster(
     state: inout State,
     path: String,
@@ -2429,14 +3065,43 @@ public struct AppFeature {
     at: CanvasPoint,
     agent: AgentTool?
   ) -> Effect<Action> {
+    guard let roomID = state.roomID else { return .none }
+    if state.usesWorkspaceHarness {
+      let hubSize = ExpandedWorkspaceLayout.minimumSize
+      let occupied =
+        state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+      let frame = CanvasFeature.freeFrame(size: hubSize, near: at, avoiding: occupied)
+      let shellKind: CanvasNodeKind = agent == nil ? .terminal : .agent
+      let shellTitle = agent?.title ?? defaultTitle(for: .terminal)
+      let shellContent = agent?.rawValue ?? ""
+      let presentation = Self.appendCanvasWorkspace(
+        state: &state,
+        roomID: roomID,
+        name: name,
+        directoryPath: path,
+        anchor: frame.center,
+        frame: frame,
+        birthTiles: [
+          (kind: .files, title: name, content: ""),
+          (kind: .git, title: name, content: ""),
+          (kind: shellKind, title: shellTitle, content: shellContent),
+        ]
+      )
+      return .merge(
+        persistCanvasEffect(state: state),
+        .send(.canvas(.focusRegion(presentation, fit: true)))
+      )
+    }
+
     @Dependency(\.uuid) var uuid
     let occupied =
       state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
     let cluster = WorktreeCluster.plan(near: at, avoiding: occupied)
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: uuid(),
       name: name,
       directoryPath: path,
+      anchor: cluster.workspaceFrame.center,
       frame: cluster.workspaceFrame
     )
     state.canvas.workspaces.append(region)
@@ -2452,7 +3117,8 @@ public struct AppFeature {
         kind: .files,
         title: name,
         frame: cluster.filesFrame,
-        content: FilesTileConfiguration(rootPath: path).contentValue
+        content: FilesTileConfiguration(rootPath: path).contentValue,
+        workspaceID: region.id
       )
     )
     state.canvas.nodes.append(
@@ -2461,7 +3127,8 @@ public struct AppFeature {
         kind: .git,
         title: name,
         frame: cluster.gitFrame,
-        content: GitTileConfiguration(rootPath: path).contentValue
+        content: GitTileConfiguration(rootPath: path).contentValue,
+        workspaceID: region.id
       )
     )
     if let agent {
@@ -2471,7 +3138,8 @@ public struct AppFeature {
           kind: .agent,
           title: agent.title,
           frame: cluster.shellFrame,
-          content: agent.rawValue
+          content: agent.rawValue,
+          workspaceID: region.id
         )
       )
     } else {
@@ -2480,24 +3148,30 @@ public struct AppFeature {
           id: shellID,
           kind: .terminal,
           title: defaultTitle(for: .terminal),
-          frame: cluster.shellFrame
+          frame: cluster.shellFrame,
+          workspaceID: region.id
         )
       )
     }
     state.canvas.selection = [filesID, gitID, shellID]
     state.canvas.focusedNodeID = shellID
+    if let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }) {
+      state.outline[roomIndex].workspaces.append(
+        WorkspaceOutline(
+          id: region.id,
+          roomID: roomID,
+          name: name,
+          directoryPath: path,
+          anchor: region.anchor,
+          tileCount: 3,
+          accent: .standard
+        )
+      )
+    }
 
     return .concatenate(
       persistCanvasEffect(state: state),
-      .send(.canvas(.focusRegion(region, fit: true))),
-      .run { send in
-        let outline = await withErrorReporting {
-          try await RoomStore.loadOutline()
-        }
-        if let outline {
-          await send(.outlineLoaded(outline))
-        }
-      }
+      .send(.canvas(.focusRegion(region, fit: true)))
     )
   }
 
@@ -2643,64 +3317,189 @@ public struct AppFeature {
     )
   }
 
-  /// Dismisses the workspace sheet and creates either a room or a placed area.
-  private static func finishWorkspaceEditor(
+  /// Dismisses the workspace sheet and creates either a room or a placed hub.
+  private func finishWorkspaceEditor(
     state: inout State,
     name: String,
     directoryPath: String?,
     opensAsNewRoom: Bool
   ) -> Effect<Action> {
     guard let target = state.workspaceEditor else { return .none }
+    if let summary = target.transferSummary,
+      !summary.matches(nodes: Array(state.canvas.nodes)) {
+      state.workspaceEditorError = "Tile membership changed while this sheet was open. Cancel and select the tiles again."
+      return .none
+    }
     state.workspaceEditor = nil
     state.workspaceEditorError = nil
     let roomID = target.roomID
-    let chosenFrame = target.frame
-    let regionFrame =
-      chosenFrame
-      ?? freeRegionFrame(
-        near: state.canvas.viewport.center,
-        avoiding: state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
-      )
+    let openAsRoom = opensAsNewRoom && target.allowsOpenAsNewRoom
     let resolvedName =
       name.isEmpty
-      ? (opensAsNewRoom ? "New Room" : "New Workspace")
+      ? (openAsRoom ? "New Room" : "New Workspace")
       : name
-    return .run { send in
-      let outline = await withErrorReporting { () -> [RoomOutline] in
-        if opensAsNewRoom {
-          // Room only: the worktree/folder is the room project path. A blank
-          // area with the same name is not useful — user adds workspaces later.
-          return try await RoomStore.createRoom(
+    if openAsRoom {
+      return .run { send in
+        let outline = await withErrorReporting {
+          try await RoomStore.createRoom(
             name: resolvedName,
             workspaceName: resolvedName,
             directoryPath: directoryPath,
             includeStarterWorkspace: false
           )
         }
-        return try await RoomStore.createWorkspace(
-          roomID: roomID,
-          name: resolvedName,
-          directoryPath: directoryPath,
-          frame: regionFrame
-        )
-      }
-      if let outline {
-        await send(.outlineLoaded(outline))
-      }
-      guard !opensAsNewRoom else { return }
-      // The new region has to appear on the canvas, not just in the tree.
-      let regions = await withErrorReporting {
-        try await RoomStore.loadRegions(roomID: roomID)
-      }
-      if let regions {
-        await send(.canvas(.regionsLoaded(regions)))
-        // Auto-placement lands away from the centre, so bring the camera.
-        // A marquee is already under the user's eyes — leave it alone.
-        if chosenFrame == nil, let placed = regions.first(where: { $0.frame == regionFrame }) {
-          await send(.canvas(.focusRegion(placed, fit: true)))
+        if let outline {
+          await send(.outlineLoaded(outline))
         }
       }
     }
+
+    let isLoadedRoom = roomID == state.roomID
+    let hubSize = ExpandedWorkspaceLayout.minimumSize
+    let occupied =
+      state.canvas.workspaces.map(\.frame) + state.canvas.nodes.map(\.frame)
+    let frame: CanvasRect
+    let anchor: CanvasPoint
+    if let hubAnchor = target.hubAnchor {
+      anchor = hubAnchor
+      frame = CanvasRect(
+        x: hubAnchor.x - hubSize.width / 2,
+        y: hubAnchor.y - hubSize.height / 2,
+        width: hubSize.width,
+        height: hubSize.height
+      )
+    } else if let chosen = target.frame, !chosen.isEmpty {
+      frame = chosen
+      anchor = chosen.center
+    } else if isLoadedRoom {
+      frame = CanvasFeature.freeFrame(
+        size: hubSize,
+        near: state.canvas.viewport.center,
+        avoiding: occupied
+      )
+      anchor = frame.center
+    } else {
+      frame = .zero
+      anchor = .zero
+    }
+
+    guard isLoadedRoom else {
+      return .run { send in
+        let outline = await withErrorReporting {
+          try await RoomStore.createWorkspace(
+            roomID: roomID,
+            name: resolvedName,
+            directoryPath: directoryPath,
+            frame: frame,
+            anchor: frame == .zero ? nil : anchor
+          )
+        }
+        if let outline {
+          await send(.outlineLoaded(outline))
+        }
+      }
+    }
+
+    let shouldFit = target.frame == nil && target.hubAnchor == nil
+    let presentation = Self.appendCanvasWorkspace(
+      state: &state,
+      roomID: roomID,
+      name: resolvedName,
+      directoryPath: directoryPath,
+      anchor: anchor,
+      frame: frame,
+      memberIDs: target.memberIDs
+    )
+    if shouldFit {
+      return .merge(
+        persistCanvasEffect(state: state),
+        .send(.canvas(.focusRegion(presentation, fit: true)))
+      )
+    }
+    return persistCanvasEffect(state: state)
+  }
+
+  @discardableResult
+  private static func appendCanvasWorkspace(
+    state: inout State,
+    roomID: UUID,
+    name: String,
+    directoryPath: String?,
+    anchor: CanvasPoint,
+    frame: CanvasRect,
+    memberIDs: [CanvasNodeID] = [],
+    birthTiles: [(kind: CanvasNodeKind, title: String, content: String)] = []
+  ) -> CanvasWorkspacePresentation {
+    @Dependency(\.uuid) var uuid
+    let workspaceID = uuid()
+    let presentation = CanvasWorkspacePresentation(
+      id: workspaceID,
+      name: name,
+      directoryPath: directoryPath,
+      anchor: anchor,
+      frame: frame,
+      layout: .freeform
+    )
+    state.canvas.workspaces.append(presentation)
+    state.activeWorkspaceID = workspaceID
+    state.activeWorkspaceDirectory = directoryPath
+    if state.usesWorkspaceHarness {
+      state.expandedWorkspaceID = workspaceID
+    }
+
+    if !memberIDs.isEmpty {
+      _ = applyWorkspaceMembership(
+        nodeIDs: memberIDs,
+        workspaceID: workspaceID,
+        state: &state
+      )
+    }
+
+    var createdIDs: [CanvasNodeID] = []
+    for birth in birthTiles {
+      let id = CanvasNodeID(rawValue: uuid())
+      let size = defaultSize(for: birth.kind)
+      let members = state.canvas.nodes.filter {
+        $0.workspaceID == workspaceID && !$0.frame.isEmpty
+      }
+      let tileFrame = WorkspaceHarnessGeometry.nextFrontColumnFrame(
+        workspaceID: workspaceID,
+        anchor: anchor,
+        members: Array(members),
+        size: size
+      )
+      state.canvas.nodes.append(
+        CanvasNode(
+          id: id,
+          kind: birth.kind,
+          title: birth.title,
+          frame: tileFrame,
+          content: birth.content,
+          workspaceID: workspaceID
+        )
+      )
+      createdIDs.append(id)
+    }
+    if !createdIDs.isEmpty {
+      state.canvas.selection = Set(createdIDs)
+      state.canvas.focusedNodeID = createdIDs.last
+    }
+
+    if let roomIndex = state.outline.firstIndex(where: { $0.id == roomID }) {
+      let tileCount = memberIDs.count + createdIDs.count
+      state.outline[roomIndex].workspaces.append(
+        WorkspaceOutline(
+          id: workspaceID,
+          roomID: roomID,
+          name: name,
+          directoryPath: directoryPath,
+          anchor: anchor,
+          tileCount: tileCount,
+          accent: .standard
+        )
+      )
+    }
+    return presentation
   }
 
   private func moveToRoomEffect(
@@ -2711,10 +3510,16 @@ public struct AppFeature {
     let currentRoomID = state.roomID
     let nextActive = nextActiveWorkspaceID
     let apply: Effect<Action> = .run { send in
-      let outline = await withErrorReporting {
-        try await move()
+      let outline: [RoomOutline]
+      do {
+        outline = try await move()
+      } catch let failure as WorkspaceRoomMoveError {
+        await send(.workspaceRoomMoveFailed(failure))
+        return
+      } catch {
+        reportIssue(error)
+        return
       }
-      guard let outline else { return }
       await send(.movedToRoom(outline))
       guard let currentRoomID else { return }
       let snapshot = await withErrorReporting {
@@ -2758,7 +3563,7 @@ public struct AppFeature {
       let region = canvas.workspaces.first(where: { $0.id == workspaceID })
     {
       let occupied = canvas.nodes
-        .filter { region.contains($0.frame) && $0.kind.occupiesLayoutSlot }
+        .filter { $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot }
         .map(\.frame)
       let centered = CanvasRect(
         x: region.frame.center.x - size.width / 2,
@@ -2790,6 +3595,193 @@ public struct AppFeature {
     )
   }
 
+  /// Validates and activates a harness workspace. Canvas selection keeps the
+  /// camera still; explicit navigation also publishes the canonical Fit intent.
+  private func focusWorkspaceInLoadedRoom(
+    _ workspaceID: UUID,
+    state: inout State,
+    fit: Bool = true,
+    persistIdentity: Bool = true
+  ) -> Effect<Action> {
+    guard state.usesWorkspaceHarness, let roomID = state.roomID else { return .none }
+    let matches = state.canvas.workspaceDomains.filter { $0.id == workspaceID }
+    guard matches.count == 1,
+      let workspace = matches.first,
+      let anchor = workspace.anchor,
+      anchor.x.isFinite,
+      anchor.y.isFinite
+    else { return .none }
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: state.canvas.workspaceDomains,
+      nodes: Array(state.canvas.nodes)
+    )
+    guard let bounds = scene.workspaceBounds[workspaceID] else { return .none }
+
+    state.cancelOverview()
+    state.canvas.maximizedNodeID = nil
+    state.canvas.maximizedRegionID = nil
+    state.canvas.focusedNodeID = nil
+    state.activeWorkspaceID = workspaceID
+    state.activeWorkspaceDirectory = workspace.directoryPath
+    state.expandedWorkspaceID = workspaceID
+    if fit {
+      state.issueWorkspaceCameraRequest(.fitWorkspace(bounds))
+    } else {
+      state.canvas.selection.removeAll()
+      // A selection supersedes any Fit that has not reached a mounted canvas yet.
+      state.workspaceCameraRequest = nil
+    }
+
+    guard persistIdentity else { return .none }
+    return persistActiveWorkspaceEffect(roomID: roomID, workspaceID: workspaceID)
+  }
+
+  /// Byte-for-byte legacy Region navigation behavior, isolated so enabling
+  /// the harness cannot subtly change source-dependent Region camera rules.
+  private func legacyWorkspaceSelection(
+    roomID: UUID,
+    workspaceID: UUID?,
+    source: WorkspaceSelectionSource,
+    state: inout State
+  ) -> Effect<Action> {
+    if roomID == state.roomID, workspaceID == state.activeWorkspaceID {
+      guard source == .sidebar,
+        let workspaceID,
+        let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+      else { return .none }
+      return .send(.canvas(.focusRegion(region, fit: true)))
+    }
+
+    if roomID == state.roomID {
+      state.activeWorkspaceID = workspaceID
+      if let workspaceID {
+        state.activeWorkspaceDirectory =
+          state.outline
+          .first { $0.id == roomID }?
+          .workspaces.first { $0.id == workspaceID }?.directoryPath
+      } else {
+        state.activeWorkspaceDirectory = nil
+      }
+
+      if source == .sidebar, let focused = state.canvas.focusedNodeID,
+        let node = state.canvas.nodes[id: focused],
+        node.workspaceID == nil
+      {
+        state.canvas.focusedNodeID = nil
+      }
+
+      if state.canvas.maximizedRegionID != nil {
+        state.canvas.maximizedNodeID = nil
+        state.canvas.maximizedRegionID =
+          workspaceID.flatMap { id in
+            state.canvas.workspaces.first {
+              $0.id == id && $0.frame.width > 0 && $0.frame.height > 0
+            }?.id
+          }
+      }
+
+      var effects: [Effect<Action>] = [
+        persistActiveWorkspaceEffect(roomID: roomID, workspaceID: workspaceID)
+      ]
+      if source == .sidebar,
+        let workspaceID,
+        let region = state.canvas.workspaces.first(where: { $0.id == workspaceID })
+      {
+        effects.append(.send(.canvas(.focusRegion(region, fit: true))))
+      }
+      return .merge(effects)
+    }
+
+    let outgoing = persistCanvasEffect(state: state, cancellable: false)
+    return .concatenate(
+      outgoing,
+      .run { send in
+        let activated = await withErrorReporting {
+          try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
+        }
+        if let snapshot = activated {
+          await send(.workspaceActivated(snapshot))
+        }
+        let outline = await withErrorReporting {
+          try await RoomStore.loadOutline()
+        }
+        if let outline {
+          await send(.outlineLoaded(outline))
+        }
+      }
+    )
+  }
+
+  private func persistActiveWorkspaceEffect(
+    roomID: UUID,
+    workspaceID: UUID?
+  ) -> Effect<Action> {
+    .run { _ in
+      await withErrorReporting {
+        _ = try await RoomStore.activateWorkspace(
+          roomID: roomID,
+          workspaceID: workspaceID
+        )
+      }
+    }
+  }
+
+  private static func isFoldedMember(
+    workspaceID: UUID,
+    nodeID: CanvasNodeID,
+    state: State
+  ) -> Bool {
+    guard state.usesWorkspaceHarness,
+      state.canvas.nodes[id: nodeID]?.workspaceID == workspaceID
+    else { return false }
+    let matches = state.canvas.workspaceDomains.filter { $0.id == workspaceID }
+    return matches.count == 1 && matches[0].isFolded
+  }
+
+  private static func endPresentation(
+    of nodeIDs: Set<CanvasNodeID>,
+    state: inout State
+  ) {
+    guard !nodeIDs.isEmpty else { return }
+    state.canvas.selection.subtract(nodeIDs)
+    if let focused = state.canvas.focusedNodeID, nodeIDs.contains(focused) {
+      state.canvas.focusedNodeID = nil
+    }
+    if let maximized = state.canvas.maximizedNodeID, nodeIDs.contains(maximized) {
+      state.canvas.maximizedNodeID = nil
+    }
+  }
+
+  private static func ensureFocusedMemberIsPresented(state: inout State) {
+    guard state.usesWorkspaceHarness,
+      let focused = state.canvas.focusedNodeID,
+      let workspaceID = state.canvas.nodes[id: focused]?.workspaceID,
+      state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true
+    else { return }
+    state.revealedWorkspaceMemberIDs.insert(focused)
+  }
+
+  private static func collapseWorkspaceForUnrelatedFocus(state: inout State) {
+    guard state.usesWorkspaceHarness, let expanded = state.expandedWorkspaceID else { return }
+    guard let focused = state.canvas.focusedNodeID,
+      state.canvas.nodes[id: focused]?.workspaceID == expanded
+    else {
+      state.expandedWorkspaceID = nil
+      return
+    }
+  }
+
+  private static func mruEligibleNodeIDs(state: State) -> Set<CanvasNodeID> {
+    let all = Set(state.canvas.nodes.map(\.id))
+    guard state.usesWorkspaceHarness else { return all }
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+      workspaces: state.canvas.workspaceDomains,
+      nodes: Array(state.canvas.nodes),
+      revealedIDs: state.revealedWorkspaceMemberIDs
+    )
+    return all.subtracting(hidden)
+  }
+
   private func applyMRU(_ action: MRUAction, state: inout State) -> Effect<Action> {
     switch action {
     case .record:
@@ -2797,14 +3789,18 @@ public struct AppFeature {
 
     case .bounce:
       guard let roomID = state.roomID,
-        let target = state.focusMRU.bounce(in: roomID)
+        let target = state.focusMRU.bounce(
+          in: roomID,
+          eligible: Self.mruEligibleNodeIDs(state: state)
+        )
       else { return .none }
       state.adoptFocusedTile(target)
       return .none
 
     case let .walkStart(viewport):
       guard let roomID = state.roomID else { return .none }
-      let ids = state.focusMRU.ids(in: roomID).filter { state.canvas.nodes[id: $0] != nil }
+      let eligible = Self.mruEligibleNodeIDs(state: state)
+      let ids = state.focusMRU.ids(in: roomID).filter { eligible.contains($0) }
       guard ids.count >= 2 else { return .none }
       state.focusWalk = TileFocusWalk(
         roomID: roomID,
@@ -2847,12 +3843,25 @@ public struct AppFeature {
     switch action {
     case let .enter(viewport):
       guard state.overview == nil else { return .none }
-      guard
-        let frame = CanvasFeature.roomFrame(
+      let frame: CanvasRect?
+      if state.usesWorkspaceHarness {
+        let scene = WorkspaceHarnessGeometry.resolve(
+          workspaces: state.canvas.workspaceDomains,
+          nodes: Array(state.canvas.nodes)
+        )
+        let overview = WorkspaceHubProjection.overviewLayout(
+          workspaces: state.canvas.workspaceDomains,
+          nodes: Array(state.canvas.nodes),
+          expandedLayouts: scene.expandedLayouts
+        )
+        frame = overview.bounds.isEmpty ? nil : overview.bounds
+      } else {
+        frame = CanvasFeature.roomFrame(
           nodes: state.canvas.nodes,
           workspaces: state.canvas.workspaces
         )
-      else { return .none }
+      }
+      guard let frame else { return .none }
       state.cancelFocusWalk()
       state.overview = TileOverview(
         originViewport: viewport,
@@ -2890,6 +3899,18 @@ public struct AppFeature {
       state.recordFocus(id)
       return persistCanvasEffect(state: state)
 
+    case let .pickWorkspace(workspaceID):
+      guard state.usesWorkspaceHarness,
+        state.roomID != nil,
+        state.overview != nil
+      else { return .none }
+      // Canonical focus owns the transition out of Overview and deliberately
+      // does not restore the origin camera first.
+      return focusWorkspaceInLoadedRoom(
+        workspaceID,
+        state: &state
+      )
+
     case let .toggle(viewport):
       if state.overview != nil {
         return applyOverview(.exitRestore, state: &state)
@@ -2921,6 +3942,8 @@ public struct AppFeature {
         guard state.canvas.nodes[id: id] != nil else { return .none }
         state.cancelOverview()
         state.canvas.focusTile(id, fit: true)
+        Self.ensureFocusedMemberIsPresented(state: &state)
+        Self.collapseWorkspaceForUnrelatedFocus(state: &state)
         state.recordFocus(id)
         if fullscreen, !state.canvas.isPresentingMaximize {
           return .merge(
@@ -2929,6 +3952,16 @@ public struct AppFeature {
           )
         }
         return persistCanvasEffect(state: state)
+
+      case let .workspace(workspaceID):
+        guard state.usesWorkspaceHarness, let roomID = state.roomID else { return .none }
+        return .send(
+          .workspaceSelected(
+            roomID: roomID,
+            workspaceID: workspaceID,
+            source: .sidebar
+          )
+        )
 
       case let .elsewhere(roomID, tileID, fullscreen):
         state.cancelOverview()
@@ -2954,7 +3987,8 @@ public struct AppFeature {
 
     let viewport = state.overview?.originViewport ?? state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
-    let workspaces = state.canvas.workspaces
+    let workspaces = state.canvas.workspaceDomains
+    let workspacePresentations = state.canvas.workspacePresentations
     let nodes = Array(state.canvas.nodes)
 
     let effect: Effect<Action> = .run { _ in
@@ -2964,7 +3998,9 @@ public struct AppFeature {
           viewport: viewport,
           backgroundStyle: backgroundStyle,
           workspaces: workspaces,
-          nodes: nodes
+          workspacePresentations: workspacePresentations,
+          nodes: nodes,
+          pruneMissingWorkspaces: true
         )
       }
     }

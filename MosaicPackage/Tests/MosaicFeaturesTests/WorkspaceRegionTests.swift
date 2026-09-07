@@ -8,8 +8,8 @@ import Testing
 
 @testable import MosaicFeatures
 
-/// One room, one canvas. A workspace is a region drawn on it, and membership is
-/// geometric — a tile belongs to whichever region contains it, or to none.
+/// One room, one canvas. A workspace is a compatibility presentation drawn on
+/// it; tile membership is an explicit id on the tile.
 @Suite(
   .dependencies {
     $0.uuid = .incrementing
@@ -30,8 +30,8 @@ struct WorkspaceRegionTests {
   }
 
   @Test
-  func membershipFollowsGeometry() {
-    let region = CanvasWorkspaceRegion(
+  func presentationGeometryIsNotMembership() {
+    let region = CanvasWorkspacePresentation(
       id: UUID(1),
       name: "API",
       directoryPath: "/tmp/api",
@@ -42,32 +42,32 @@ struct WorkspaceRegionTests {
     // Straddling the edge: the centre decides.
     let straddling = CanvasRect(x: 370, y: 100, width: 80, height: 60)
 
-    #expect([region].region(containing: inside)?.id == region.id)
-    #expect([region].region(containing: outside) == nil, "a tile outside every region is free")
+    #expect(region.frame.contains(inside.center))
+    #expect(region.frame.contains(outside.center) == false, "outside the presentation rectangle")
     #expect(
-      [region].region(containing: straddling) == nil,
-      "the tile's centre is what counts, not any overlap"
+      region.frame.contains(straddling.center) == false,
+      "the presentation hit test uses the tile centre"
     )
   }
 
   /// Overlapping regions: the last one wins, matching draw order.
   @Test
   func overlappingRegionsResolveToTheTopmost() {
-    let lower = CanvasWorkspaceRegion(
+    let lower = CanvasWorkspacePresentation(
       id: UUID(1),
       name: "Lower",
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 400)
     )
-    let upper = CanvasWorkspaceRegion(
+    let upper = CanvasWorkspacePresentation(
       id: UUID(2),
       name: "Upper",
       frame: CanvasRect(x: 100, y: 100, width: 200, height: 200)
     )
     let tile = CanvasRect(x: 150, y: 150, width: 40, height: 40)
-    #expect([lower, upper].region(containing: tile)?.id == upper.id)
+    #expect([lower, upper].last { $0.frame.contains(tile.center) }?.id == upper.id)
   }
 
-  /// Placing a region over existing tiles claims them, without moving anything.
+  /// Placing or resizing a legacy region never claims tiles by containment.
   @Test
   func placingARegionClaimsTheTilesUnderIt() async throws {
     let store = try await readyStore()
@@ -76,7 +76,7 @@ struct WorkspaceRegionTests {
       store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
       .workspaces.first?.tileCount ?? 0
 
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: workspaceID,
       name: "Everything",
       directoryPath: "/tmp",
@@ -87,18 +87,15 @@ struct WorkspaceRegionTests {
     let counted =
       store.state.outlineWithLiveCounts.first { $0.id == store.state.roomID }?
       .workspaces.first?.tileCount ?? 0
-    #expect(
-      counted > seededCount,
-      "a bigger region claims tiles that were free before"
-    )
+    #expect(counted == seededCount, "geometry does not rewrite membership")
     #expect(
       store.state.canvas.nodes.count == 4,
       "and placing a region moves nothing"
     )
   }
 
-  /// Membership is recomputed on save, so dragging a tile out of a region
-  /// releases it.
+  /// Moving a tile's frame does not release it; only the canonical membership
+  /// action changes its workspace id.
   @Test
   func draggingATileOutOfARegionReleasesIt() async throws {
     let store = try await readyStore()
@@ -106,7 +103,7 @@ struct WorkspaceRegionTests {
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let noteID = try #require(store.state.canvas.nodes.first?.id)
 
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: workspaceID,
       name: "Region",
       directoryPath: "/tmp",
@@ -146,6 +143,11 @@ struct WorkspaceRegionTests {
     )
     let moved = try #require(reloaded.nodes.first { $0.id == noteID })
     #expect(moved.frame.origin.x == 5_000)
+    #expect(moved.workspaceID == workspaceID)
+    #expect(
+      outline.first { $0.id == roomID }?.workspaces.first?.tileCount ?? 0 > 0,
+      "the explicit member remains counted after leaving its old rectangle"
+    )
   }
 
   /// A newly created workspace lands on the canvas where the user is looking.
@@ -161,7 +163,6 @@ struct WorkspaceRegionTests {
         WorkspaceDraft(name: "Placed", directoryPath: nil, opensAsNewRoom: false)
       )
     )
-    await store.receive(\.outlineLoaded)
     await store.finish()
 
     let regions = try await RoomStore.loadRegions(roomID: roomID)
@@ -171,18 +172,16 @@ struct WorkspaceRegionTests {
     #expect(placed.frame.width > 0 && placed.frame.height > 0, "and it is actually drawable")
   }
 
-  /// A workspace with no geometry is in the tree but not on the canvas until
-  /// the room is opened (or `placeUnplacedWorkspaces` runs).
+  /// Loading a room's canvas is the placement boundary: a workspace with no
+  /// anchor receives one durable presentation anchor before it is projected.
   @Test
   func unplacedWorkspacesAreNotDrawnUntilTheRoomIsOpened() async throws {
     let seeded = try await RoomStore.seedDemoRoom()
     _ = try await RoomStore.createWorkspace(roomID: seeded.roomID, name: "Unplaced")
 
     let regions = try await RoomStore.loadRegions(roomID: seeded.roomID)
-    #expect(
-      !regions.contains { $0.name == "Unplaced" },
-      "a workspace without a frame has never been placed, so nothing is drawn"
-    )
+    let unplaced = try #require(regions.first { $0.name == "Unplaced" })
+    #expect(!unplaced.frame.isEmpty, "loading the canvas assigns a drawable anchor")
 
     let outline = try await RoomStore.loadOutline()
     #expect(
@@ -190,13 +189,14 @@ struct WorkspaceRegionTests {
       "but it still appears in the sidebar tree"
     )
 
-    // Opening / activating the room assigns geometry so the row is usable.
+    // Opening / activating the room reuses the persisted anchor rather than
+    // placing the workspace again.
     let reopened = try await RoomStore.activateWorkspace(
       roomID: seeded.roomID,
       workspaceID: seeded.workspaceID
     )
     #expect(
-      reopened.workspaces.contains { $0.name == "Unplaced" && !$0.frame.isEmpty },
+      reopened.workspacePresentations.contains { $0.name == "Unplaced" && !$0.frame.isEmpty },
       "ghost workspaces gain a frame when the room loads"
     )
   }

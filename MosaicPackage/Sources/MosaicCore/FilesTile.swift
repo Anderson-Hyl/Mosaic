@@ -62,6 +62,29 @@ public struct FilesTileConfiguration: Equatable, Sendable, Codable {
 }
 
 public enum TileDirectory {
+  /// Resolves a tile's inherited directory from explicit membership. The
+  /// workspace collection is already scoped to one room, so an unknown or
+  /// dangling id safely falls back to the room directory.
+  public static func inherited(
+    node: CanvasNode,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    inherited(workspaceID: node.workspaceID, workspaces: workspaces, room: room)
+  }
+
+  /// Resolves an explicit workspace id without ever consulting tile geometry.
+  public static func inherited(
+    workspaceID: UUID?,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    let workspaceDirectory = workspaceID.flatMap { id in
+      workspaces.first(where: { $0.id == id })?.directoryPath
+    }
+    return inherited(workspace: workspaceDirectory, room: room)
+  }
+
   public static func inherited(workspace: String?, room: String?) -> String? {
     if let workspace = Self.nonEmpty(workspace) { return workspace }
     if let room = Self.nonEmpty(room) { return room }
@@ -88,6 +111,54 @@ public enum TileDirectory {
     default:
       return content
     }
+  }
+
+  public static func majority(
+    nodes: [CanvasNode],
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    var counts: [String: Int] = [:]
+    var order: [String] = []
+    for node in nodes {
+      guard let path = resolvedLaunch(node: node, workspaces: workspaces, room: room) else {
+        continue
+      }
+      if counts[path] == nil { order.append(path) }
+      counts[path, default: 0] += 1
+    }
+    guard let best = counts.values.max() else { return nil }
+    return order.first { counts[$0] == best }
+  }
+
+  public static func resolvedLaunch(
+    node: CanvasNode,
+    workspaces: [CanvasWorkspace],
+    room: String?
+  ) -> String? {
+    switch node.kind {
+    case .files:
+      if let pin = nonEmpty(FilesTileConfiguration.parse(content: node.content).rootPath) {
+        return pin
+      }
+    case .git:
+      if let pin = nonEmpty(GitTileConfiguration.parse(content: node.content).rootPath) {
+        return pin
+      }
+    case .agent:
+      if let pin = nonEmpty(node.agentConfiguration?.workingDirectory) {
+        return pin
+      }
+    default:
+      break
+    }
+    return inherited(node: node, workspaces: workspaces, room: room)
+  }
+
+  public static func isDirectoryLagging(launch: String?, workspace: String?) -> Bool {
+    guard let workspace = nonEmpty(workspace) else { return false }
+    guard let launch = nonEmpty(launch) else { return false }
+    return launch != workspace
   }
 
   private static func nonEmpty(_ path: String?) -> String? {

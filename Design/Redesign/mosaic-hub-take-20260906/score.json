@@ -1,0 +1,317 @@
+{
+ "version": 2,
+ "wall_clock": "2026-09-06 22:28:04",
+ "clock": {
+  "monotonic": 1643053.796,
+  "epoch": 1788704884.945
+ },
+ "events": [
+  {
+   "t": 1642938.34,
+   "kind": "beat",
+   "title": "reusing checked tour room F8C37711-227C-493F-AAD1-ACEA722A8C01"
+  },
+  {
+   "t": 1642938.656,
+   "kind": "beat",
+   "title": "empty stage verified"
+  },
+  {
+   "t": 1642938.656,
+   "kind": "act",
+   "title": "Staging the room (off camera)"
+  },
+  {
+   "t": 1642939.479,
+   "kind": "beat",
+   "title": "two hubs placed"
+  },
+  {
+   "t": 1642939.853,
+   "kind": "beat",
+   "title": "tiles placed"
+  },
+  {
+   "t": 1642942.692,
+   "kind": "beat",
+   "title": "agent A (codex) is at its prompt"
+  },
+  {
+   "t": 1642942.696,
+   "kind": "beat",
+   "title": "agent B (claude) is at its prompt"
+  },
+  {
+   "t": 1642943.394,
+   "kind": "record",
+   "path": "/var/folders/3f/z1cccztd2qx3yq9t3l_v3yq00000gn/T/mosaic-tour-hub-20260906-222613.mp4"
+  },
+  {
+   "t": 1642943.394,
+   "kind": "beat",
+   "title": "recording 3456x1944 to /var/folders/3f/z1cccztd2qx3yq9t3l_v3yq00000gn/T/mosaic-tour-hub-20260906-222613.mp4"
+  },
+  {
+   "t": 1642944.0,
+   "kind": "roll"
+  },
+  {
+   "t": 1642945.209,
+   "kind": "act",
+   "title": "Free tiles"
+  },
+  {
+   "t": 1642946.974,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1642947.776,
+   "kind": "type",
+   "chars": 43,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Three agents on one bug. Each tile is free."
+  },
+  {
+   "t": 1642954.827,
+   "kind": "act",
+   "title": "The wire"
+  },
+  {
+   "t": 1642958.391,
+   "kind": "drag",
+   "steps": 90
+  },
+  {
+   "t": 1642959.197,
+   "kind": "beat",
+   "title": "Refresh token belongs to the hub now"
+  },
+  {
+   "t": 1642959.44,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1642960.244,
+   "kind": "type",
+   "chars": 44,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Pull the wire to a tile. Let go. It belongs."
+  },
+  {
+   "t": 1642969.269,
+   "kind": "drag",
+   "steps": 90
+  },
+  {
+   "t": 1642970.074,
+   "kind": "beat",
+   "title": "Session expiry belongs to the hub now"
+  },
+  {
+   "t": 1642971.077,
+   "kind": "act",
+   "title": "On nothing"
+  },
+  {
+   "t": 1642972.998,
+   "kind": "drag",
+   "steps": 80
+  },
+  {
+   "t": 1642973.501,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1642974.604,
+   "kind": "beat",
+   "title": "a shell started inside the hub"
+  },
+  {
+   "t": 1642974.69,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1642975.542,
+   "kind": "type",
+   "chars": 53,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Drop it on nothing. What you start is already inside."
+  },
+  {
+   "t": 1642982.299,
+   "kind": "act",
+   "title": "One circle"
+  },
+  {
+   "t": 1642994.529,
+   "kind": "bell",
+   "muted": false
+  },
+  {
+   "t": 1642994.534,
+   "kind": "beat",
+   "title": "one member is waiting; the arc says so"
+  },
+  {
+   "t": 1642996.881,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1642997.697,
+   "kind": "type",
+   "chars": 50,
+   "cps": 12.5,
+   "muted": false,
+   "text": "One circle. Who's in, what it's on, who's waiting."
+  },
+  {
+   "t": 1643004.207,
+   "kind": "act",
+   "title": "Around the hub"
+  },
+  {
+   "t": 1643006.679,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643007.219,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643008.839,
+   "kind": "beat",
+   "title": "members arranged around the hub"
+  },
+  {
+   "t": 1643010.173,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643010.981,
+   "kind": "type",
+   "chars": 28,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Arrange them around the hub."
+  },
+  {
+   "t": 1643015.966,
+   "kind": "act",
+   "title": "Its color"
+  },
+  {
+   "t": 1643015.966,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643017.803,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643019.218,
+   "kind": "beat",
+   "title": "the identity color follows the hub, its wires and its selection"
+  },
+  {
+   "t": 1643019.386,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643021.091,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643021.917,
+   "kind": "type",
+   "chars": 49,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Give it a color. Everything that belongs follows."
+  },
+  {
+   "t": 1643028.228,
+   "kind": "act",
+   "title": "Fold, and back"
+  },
+  {
+   "t": 1643028.631,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643029.147,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643030.651,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643031.48,
+   "kind": "type",
+   "chars": 40,
+   "cps": 12.5,
+   "muted": false,
+   "text": "Fold it away. The sessions keep running."
+  },
+  {
+   "t": 1643039.189,
+   "kind": "beat",
+   "title": "one key brings the hub back"
+  },
+  {
+   "t": 1643041.043,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643041.572,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643042.989,
+   "kind": "beat",
+   "title": "the sessions kept running while folded"
+  },
+  {
+   "t": 1643043.065,
+   "kind": "click",
+   "muted": false
+  },
+  {
+   "t": 1643043.908,
+   "kind": "type",
+   "chars": 36,
+   "cps": 12.5,
+   "muted": false,
+   "text": "One key, and it's back where it was."
+  },
+  {
+   "t": 1643049.582,
+   "kind": "act",
+   "title": "Close"
+  },
+  {
+   "t": 1643053.795,
+   "kind": "cut"
+  }
+ ]
+}

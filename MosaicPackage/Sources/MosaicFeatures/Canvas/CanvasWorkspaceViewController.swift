@@ -89,13 +89,40 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  public var onFilesDropped: (([DroppedFile], CanvasPoint, Bool) -> Void)?
+  public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)? {
+    didSet {
+      workspaceView?.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
+    }
+  }
   /// A glance card was clicked in room overview.
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
+  public var onOverviewWorkspacePick: ((UUID) -> Void)?
+  public var onWorkspaceHubSelected: ((UUID) -> Void)?
+  public var onWorkspaceHubNavigationRequested: ((UUID) -> Void)?
+  public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
+  public var onCircleWireCreateTileRequested: ((CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void)?
+  public var onCircleWireConnectTileRequested: ((CanvasNodeID, UUID) -> Void)?
+  public var onWorkspaceRadialArrangementRequested: ((UUID) -> Void)?
+  public var onWorkspaceArrangementRequested: ((UUID, WorkspaceArrangement) -> Void)?
+  public var onWorkspaceHubFocusExitRequested: (() -> Void)?
+  public var onWorkspaceFoldToggleRequested: ((UUID) -> Void)?
+  public var onWorkspaceMemberNavigationRequested: ((UUID, CanvasNodeID) -> Void)?
+  public var onWorkspaceMemberRevealToggleRequested: ((UUID, CanvasNodeID) -> Void)?
   /// A region was clicked — nil for a click on open canvas, which releases
   /// the active workspace. Which workspace is "active" belongs to the app
   /// feature — it drives the sidebar highlight and the terminal default
   /// directory, neither of which `CanvasFeature` knows about.
   public var onRegionSelected: ((UUID?) -> Void)?
+  /// Workspace membership is a room-level fact. The canvas reports a completed
+  /// drop, but the app feature owns the single canonical mutation route.
+  public var onWorkspaceMembershipChanged:
+    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate]) -> Void)?
+  /// Production drop route. It carries the compatibility projection changed
+  /// by a `.fill` promotion so AppFeature can commit the whole gesture once.
+  public var onWorkspaceDropCommitted:
+    (([CanvasNodeID], UUID?, [CanvasNodeFrameUpdate], [CanvasWorkspacePresentation]) -> Void)?
+  public var onWorkspaceMembershipAssigned: (([CanvasNodeID], UUID?) -> Void)?
   /// The rename sheet lives with the other sheets, above this controller.
   public var onRenameWorkspace: ((UUID) -> Void)?
   /// Same for a tile's rename sheet — the gear menu only names the tile.
@@ -160,6 +187,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   public var onJumpPalette: (() -> Void)? {
     didSet { workspaceView?.onJumpPalette = onJumpPalette }
+  }
+
+  public var navigationIsInWindowToolbar = false {
+    didSet { workspaceView?.navigationIsInWindowToolbar = navigationIsInWindowToolbar }
   }
 
   public var onGoHome: (() -> Void)? {
@@ -267,6 +298,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView?.applyPathFocus(focus)
   }
 
+  func focusCanvas() {
+    guard let canvas = workspaceView?.canvasView else { return }
+    canvas.window?.makeFirstResponder(canvas)
+  }
+
   public init(
     store: StoreOf<CanvasFeature>,
     theme: MosaicTheme = .standard,
@@ -326,7 +362,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.store.send(.nodesReordered(order))
       },
       regionsChanged: { [weak self] regions in
-        self?.store.send(.regionsChanged(regions))
+        self?.store.send(.regionsChanged(regions.map(\.presentation)))
       },
       regionSelected: { [weak self] id in
         self?.onRegionSelected?(id)
@@ -341,13 +377,23 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.onCreateWorkspace?(frame)
       },
       filesDropped: { [weak self] files, point in
-        self?.store.send(.filesDropped(files, at: point))
+        if let onFilesDropped = self?.onFilesDropped {
+          onFilesDropped(files, point, NSEvent.modifierFlags.contains(.option))
+        } else {
+          self?.store.send(.filesDropped(files, at: point))
+        }
       },
       pagesDropped: { [weak self] addresses, point in
         self?.onPagesDropped?(addresses, point)
       },
       textPasted: { [weak self] text, point in
-        self?.store.send(.createTile(kind: .note, at: point, content: text))
+        self?.store.send(
+          .createTile(
+            kind: .note,
+            at: point,
+            content: text
+          )
+        )
       },
       maximizeToggleRequested: { [weak self] id in
         self?.store.send(.toggleMaximized(id))
@@ -382,8 +428,20 @@ public final class CanvasWorkspaceViewController: NSViewController {
       },
       overviewPickRequested: { [weak self] id in
         self?.onOverviewPick?(id)
+      },
+      workspaceDropCommitted: { [weak self] nodeIDs, workspaceID, frameUpdates, workspaces in
+        self?.onWorkspaceDropCommitted?(
+          nodeIDs,
+          workspaceID,
+          frameUpdates,
+          workspaces.map(\.presentation)
+        )
       }
     )
+    workspace.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
+    // `workspaceMembershipChanged` is intentionally left as the canvas-only
+    // compatibility callback. AppFeature receives the richer production route
+    // above, which also includes any fill-layout projection.
     workspace.canvasView.callbacks.pathFocused = { [weak self] id, path in
       self?.onPathFocused?(id, path)
     }
@@ -396,21 +454,58 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.gitBindContainer = { [weak self] id in
       self?.presentGitDirectoryPicker(for: id)
     }
-    workspace.chromeView.onBackgroundStyleChange = { [weak self] style in
-      self?.store.send(.backgroundStyleChanged(style))
+    workspace.canvasView.callbacks.workspaceHubSelected = { [weak self] id in
+      self?.onWorkspaceHubSelected?(id)
     }
-    workspace.chromeView.onZoomIn = { [weak self] in
-      self?.performSteppedZoom(direction: .inward)
+    workspace.canvasView.callbacks.workspaceHubNavigationRequested = { [weak self] id in
+      self?.onWorkspaceHubNavigationRequested?(id)
     }
-    workspace.chromeView.onZoomOut = { [weak self] in
-      self?.performSteppedZoom(direction: .outward)
+    workspace.canvasView.callbacks.workspaceHubAnchorCommitted = { [weak self] id, anchor, frames in
+      self?.onWorkspaceHubAnchorCommitted?(id, anchor, frames)
     }
-    workspace.chromeView.onResetZoom = { [weak self] in
-      self?.performResetZoom()
+    workspace.canvasView.callbacks.wireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.store.send(
+        .createTile(
+          kind: kind,
+          at: point,
+          agent: agent,
+          workspaceID: workspaceID,
+          snapToWorkspaceLayout: false,
+          placeInFrontColumn: true
+        )
+      )
     }
-    workspace.chromeView.onFitAll = { [weak self] in
-      self?.performFitAllTiles()
+    workspace.canvasView.callbacks.circleWireCreateTileRequested = { [weak self] kind, agent, point, workspaceID in
+      self?.onCircleWireCreateTileRequested?(kind, agent, point, workspaceID)
     }
+    workspace.canvasView.callbacks.circleWireConnectTileRequested = { [weak self] nodeID, workspaceID in
+      self?.onCircleWireConnectTileRequested?(nodeID, workspaceID)
+    }
+    workspace.canvasView.callbacks.workspaceRadialArrangementRequested = { [weak self] workspaceID in
+      self?.onWorkspaceRadialArrangementRequested?(workspaceID)
+    }
+    workspace.canvasView.callbacks.workspaceArrangementMenuRequested = { [weak self] workspaceID, event in
+      self?.presentWorkspaceArrangementMenu(workspaceID: workspaceID, event: event)
+    }
+    workspace.canvasView.callbacks.workspaceHubFocusExitRequested = { [weak self] in
+      self?.onWorkspaceHubFocusExitRequested?()
+    }
+    workspace.canvasView.callbacks.workspaceFoldToggleRequested = { [weak self] id in
+      self?.onWorkspaceFoldToggleRequested?(id)
+    }
+    workspace.canvasView.callbacks.workspaceMemberNavigationRequested = { [weak self] id, nodeID in
+      self?.onWorkspaceMemberNavigationRequested?(id, nodeID)
+    }
+    workspace.canvasView.callbacks.workspaceMemberRevealToggleRequested = { [weak self] id, nodeID in
+      self?.onWorkspaceMemberRevealToggleRequested?(id, nodeID)
+    }
+    workspace.canvasView.callbacks.workspaceMemberMenuRequested = { [weak self] id, nodeID, event in
+      self?.presentPortMemberMenu(workspaceID: id, nodeID: nodeID, event: event)
+    }
+    workspace.canvasView.callbacks.overviewWorkspacePickRequested = { [weak self] id in
+      self?.onOverviewWorkspacePick?(id)
+    }
+    configureCanvasControls(workspace.chromeView)
     workspace.onRoomSettings = onRoomSettings
     workspace.onSoundtrackPicker = onSoundtrackPicker
     workspace.onSoundtrackToggle = onSoundtrackToggle
@@ -420,6 +515,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.onJumpNextWaiting = onJumpNextWaiting
     workspace.onPathFocusActivate = onPathFocusActivate
     workspace.onJumpPalette = onJumpPalette
+    workspace.navigationIsInWindowToolbar = navigationIsInWindowToolbar
     workspace.onGoHome = onGoHome
     workspace.onQuickStartAction = { [weak self] id in
       self?.handleQuickStartAction(id)
@@ -447,6 +543,25 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.autoresizingMask = [.width, .height]
     container.addSubview(workspace)
     view = container
+  }
+
+  /// Both canvas fallback and toolbar popover use these existing operations.
+  func configureCanvasControls(_ controls: CanvasChromeView) {
+    controls.onBackgroundStyleChange = { [weak self] style in
+      self?.store.send(.backgroundStyleChanged(style))
+    }
+    controls.onZoomIn = { [weak self] in
+      self?.performSteppedZoom(direction: .inward)
+    }
+    controls.onZoomOut = { [weak self] in
+      self?.performSteppedZoom(direction: .outward)
+    }
+    controls.onResetZoom = { [weak self] in
+      self?.performResetZoom()
+    }
+    controls.onFitAll = { [weak self] in
+      self?.performFitAllTiles()
+    }
   }
 
   public override func viewDidLoad() {
@@ -603,6 +718,65 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView?.canvasView.cameraViewport
   }
 
+  /// The mounted canvas owns the rollout default and DEBUG launch parsing.
+  public var workspaceRendererMode: WorkspaceRendererMode {
+    loadViewIfNeeded()
+    return workspaceView?.canvasView.workspaceRendererMode ?? .legacyRegions
+  }
+
+  public func applyWorkspaceHubPresentation(
+    _ presentation: WorkspaceHubRuntimePresentation,
+    claimNavigationFocus: Bool = false
+  ) {
+    workspaceView?.canvasView.workspaceHubPresentation = presentation
+    if claimNavigationFocus {
+      _ = workspaceView?.canvasView.workspaceHarnessController.claimNavigationFocus()
+    }
+  }
+
+  /// Consumes feature-owned camera intent using live AppKit camera context.
+  /// False means the view has no dimensions yet and the request must remain
+  /// pending. A target already on screen is consumed without a settle/write.
+  @discardableResult
+  public func consumeWorkspaceCameraRequest(_ request: WorkspaceCameraRequest) -> Bool {
+    guard let canvas = workspaceView?.canvasView else { return false }
+    let viewSize = CanvasSize(width: canvas.bounds.width, height: canvas.bounds.height)
+    guard !viewSize.isEmpty else { return false }
+    let start = canvas.cameraViewport
+    let target: CanvasViewport?
+    switch request.target {
+    case let .fitWorkspace(bounds):
+      target = CanvasViewport(
+        center: bounds.center,
+        zoom: CanvasFeature.fitZoom(
+          for: bounds,
+          in: viewSize,
+          fallback: start.zoom
+        )
+      ).clamped()
+    case let .revealMember(frame, insetPoints):
+      target = WorkspaceHubProjection.revealViewport(
+        for: frame,
+        viewport: start,
+        viewSize: viewSize,
+        insetPoints: insetPoints
+      )
+    }
+
+    canvas.workspaceHarnessController.prepareForWorkspaceFocus()
+    guard let target, target != start else {
+      _ = canvas.workspaceHarnessController.claimNavigationFocus()
+      return true
+    }
+    let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ? 0
+      : CanvasFeature.keyboardZoomDuration
+    canvas.moveCamera(to: target, duration: duration) { [weak canvas] in
+      _ = canvas?.workspaceHarnessController.claimNavigationFocus()
+    }
+    return true
+  }
+
   /// Animated camera move (keyboard zoom, scripted focus). Settles into the
   /// store via `viewportSettled` when the glide ends — same path as gestures.
   public func attachSidebarOverlay(_ overlay: NSView, animated: Bool) {
@@ -679,8 +853,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// shot of blanked-out terminal tiles reads as broken, not as travel.
   static let openSpaceMinimumOverviewZoom: Double = 0.36
 
-  public func performMoveToOpenSpace(_ target: OpenSpaceTarget) {
+  static func openSpaceTarget(_ target: OpenSpaceTarget, rendererMode: WorkspaceRendererMode) -> OpenSpaceTarget {
+    if rendererMode == .harness, case let .region(id) = target { return .workspace(id) }
+    return target
+  }
+
+  public func performMoveToOpenSpace(_ requestedTarget: OpenSpaceTarget) {
     guard !store.isPresentingMaximize else { return }
+    let target = Self.openSpaceTarget(requestedTarget, rendererMode: workspaceRendererMode)
     if CanvasFeature.isAlreadyInOpenSpace(
       nodes: store.nodes,
       workspaces: store.workspaces,
@@ -714,6 +894,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       zoom: CanvasFeature.fitZoom(for: relocation.newBounds, in: viewSize, fallback: currentZoom)
     ).clamped()
 
+    if case .workspace = target {
+      store.send(.moveToOpenSpace(target))
+      moveCamera(to: settle, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? 0 : Self.openSpaceFitDuration)
+      return
+    }
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       store.send(.moveToOpenSpace(target))
       moveCamera(to: settle, duration: 0)
@@ -826,14 +1012,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
       return
     }
 
-    let region = store.workspaces.region(containing: CanvasRect(
-      x: worldPoint.x, y: worldPoint.y, width: 1, height: 1
-    ))
+    let region = store.workspaces.last {
+      $0.frame.contains(CanvasPoint(x: worldPoint.x, y: worldPoint.y))
+    }
     contextRegionID = region?.id
     let entries = Self.createMenuEntries(
       region: region,
       isPresentingMaximize: store.isPresentingMaximize,
-      destinations: moveDestinations
+      destinations: moveDestinations,
+      rendererMode: workspaceRendererMode
     )
 
     MosaicContextMenu.present(
@@ -863,7 +1050,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       store.send(.selectionChanged([hit.id]))
       store.send(.focusNode(hit.id))
     }
-    let entries = Self.graduateMenuEntries(destinations: moveDestinations)
+    let selectedIDs = Array(store.selection)
+    let selectedMemberships = selectedIDs.map { store.nodes[id: $0]?.workspaceID }
+    let entries = Self.graduateMenuEntries(
+      destinations: moveDestinations,
+      selectedMemberships: selectedMemberships,
+      workspaceDestinations: workspaceMenuDestinations
+    )
     MosaicContextMenu.present(
       entries: entries,
       showsSearch: false,
@@ -874,6 +1067,79 @@ public final class CanvasWorkspaceViewController: NSViewController {
         self?.handleCreateMenuSelection(id, at: worldPoint)
       }
     )
+  }
+
+  private var workspaceMenuDestinations: [(id: UUID, name: String)] {
+    store.workspaceDomains.map { ($0.id, $0.name) }
+  }
+
+  private func presentPortMemberMenu(
+    workspaceID: UUID,
+    nodeID: CanvasNodeID,
+    event: NSEvent
+  ) {
+    guard let canvasView = workspaceView?.canvasView,
+      let node = store.nodes[id: nodeID],
+      node.workspaceID == workspaceID
+    else { return }
+    let workspaceDirectory = store.workspaceDomains.first(where: { $0.id == workspaceID })?
+      .directoryPath
+    let entries = WorkspaceMembershipMenu.portEntries(
+      workspaces: workspaceMenuDestinations,
+      currentWorkspaceID: workspaceID,
+      kind: node.kind,
+      workspaceDirectory: workspaceDirectory,
+      isTerminalRunning: terminalSessions.isRunning(nodeID)
+    )
+    MosaicContextMenu.present(
+      entries: entries,
+      showsSearch: false,
+      theme: theme,
+      relativeTo: canvasView,
+      event: event,
+      onSelect: { [weak self] selected in
+        self?.handlePortMemberMenuSelection(
+          selected,
+          workspaceID: workspaceID,
+          nodeID: nodeID
+        )
+      }
+    )
+  }
+
+  private func handlePortMemberMenuSelection(
+    _ selected: String,
+    workspaceID: UUID,
+    nodeID: CanvasNodeID
+  ) {
+    if selected == WorkspaceMembershipMenu.restartHereID {
+      guard let node = store.nodes[id: nodeID], node.kind == .terminal else { return }
+      let directory = TileDirectory.inherited(
+        workspace: store.workspaceDomains.first(where: { $0.id == workspaceID })?.directoryPath,
+        room: nil
+      )
+      guard let directory else { return }
+      _ = terminalSessions.restart(for: nodeID, workingDirectory: directory)
+      return
+    }
+    if selected == WorkspaceMembershipMenu.sendCdID {
+      guard let node = store.nodes[id: nodeID],
+        node.kind == .terminal,
+        terminalSessions.isRunning(nodeID)
+      else { return }
+      let directory = TileDirectory.inherited(
+        workspace: store.workspaceDomains.first(where: { $0.id == workspaceID })?.directoryPath,
+        room: nil
+      )
+      guard let directory,
+        let command = WorkspaceMembershipMenu.cdCommand(for: directory)
+      else { return }
+      _ = try? terminalSessions.sendInput(for: nodeID, text: command, submit: true)
+      return
+    }
+    if let membership = WorkspaceMembershipMenu.membershipTarget(from: selected) {
+      onWorkspaceMembershipAssigned?([nodeID], membership)
+    }
   }
 
   func handleQuickStartAction(_ id: String) {
@@ -927,6 +1193,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onEncloseWorkspace?()
       return
     }
+    if contextRegionID == nil,
+      let membership = WorkspaceMembershipMenu.membershipTarget(from: id)
+    {
+      let tileIDs = Array(store.selection)
+      guard !tileIDs.isEmpty else { return }
+      onWorkspaceMembershipAssigned?(tileIDs, membership)
+      return
+    }
     if let destination = Self.moveDestination(from: id), contextRegionID == nil {
       let tileIDs = Array(store.selection)
       guard !tileIDs.isEmpty else { return }
@@ -955,6 +1229,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       }
       return
     }
+    if id == Self.radialArrangementItemID {
+      guard workspaceRendererMode == .harness, !store.isPresentingMaximize,
+        let workspaceID = contextRegionID,
+        store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
+      onWorkspaceRadialArrangementRequested?(workspaceID)
+      return
+    }
     if id == Self.openSpaceWorkspaceItemID {
       if let regionID = contextRegionID {
         performMoveToOpenSpace(.region(regionID))
@@ -971,6 +1252,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       let regionID = contextRegionID,
       let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
     {
+      guard workspaceRendererMode == .legacyRegions else { return }
       store.send(.regionLayoutChanged(id: regionID, layout: layout))
       return
     }
@@ -984,7 +1266,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if id.hasPrefix(Self.agentPrefix),
       let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
     {
-      store.send(.createTile(kind: .agent, at: worldPoint, agent: tool))
+      store.send(
+        .createTile(
+          kind: .agent,
+          at: worldPoint,
+          agent: tool
+        )
+      )
       return
     }
     guard let kind = CanvasNodeKind(rawValue: id) else { return }
@@ -992,7 +1280,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onBindSurfaceRequested?(kind, worldPoint)
       return
     }
-    store.send(.createTile(kind: kind, at: worldPoint))
+    store.send(
+      .createTile(
+        kind: kind,
+        at: worldPoint
+      )
+    )
   }
 
   /// Tile kinds and New workspace — the create half of the right-click menu.
@@ -1214,9 +1507,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// The right-click create menu: tile kinds first, then the workspace actions
   /// that apply where the click landed.
   static func createMenuEntries(
-    region: CanvasWorkspaceRegion?,
+    region: CanvasWorkspacePresentation?,
     isPresentingMaximize: Bool,
-    destinations: [(id: UUID, name: String)] = []
+    destinations: [(id: UUID, name: String)] = [],
+    rendererMode: WorkspaceRendererMode = .legacyRegions
   ) -> [MosaicContextMenuEntry] {
     var entries = newItemEntries(isPresentingMaximize: isPresentingMaximize)
     guard let region else { return entries }
@@ -1258,10 +1552,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: Self.layoutMenuID,
-          title: "Layout",
+          id: rendererMode == .harness ? Self.radialArrangementItemID : Self.layoutMenuID,
+          title: rendererMode == .harness ? "Arrange Radially" : "Layout",
           systemImage: "square.grid.2x2",
-          submenu: Self.layoutEntries(current: region.layout)
+          submenu: rendererMode == .harness ? [] : Self.layoutEntries(current: region.layout)
         )
       )
     )
@@ -1374,7 +1668,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
     isPresentingMaximize: Bool = false,
-    destinations: [(id: UUID, name: String)] = []
+    destinations: [(id: UUID, name: String)] = [],
+    workspaceMembership: UUID? = nil,
+    workspaceDestinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
@@ -1409,6 +1705,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
           title: "Move to open space",
           systemImage: "arrow.up.and.down.and.arrow.left.and.right"
         )
+      )
+    )
+    entries.append(
+      contentsOf: WorkspaceMembershipMenu.entries(
+        selectedMemberships: [workspaceMembership],
+        workspaces: workspaceDestinations
       )
     )
     if let move = Self.moveToRoomMenu(destinations: destinations) {
@@ -1611,7 +1913,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         windowStream: windowStream,
         web: web,
         isPresentingMaximize: store.isPresentingMaximize,
-        destinations: moveDestinations
+        destinations: moveDestinations,
+        workspaceMembership: node.workspaceID,
+        workspaceDestinations: workspaceMenuDestinations
       ),
       showsSearch: false,
       theme: theme,
@@ -1665,6 +1969,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.store.send(.setTileShortcut(id, digit: nil))
           return
         default:
+          if let membership = WorkspaceMembershipMenu.membershipTarget(from: selected) {
+            self.onWorkspaceMembershipAssigned?([id], membership)
+            return
+          }
           if let destination = Self.moveDestination(from: selected) {
             self.onMoveTilesToRoom?([id], destination)
             return
@@ -1688,12 +1996,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     panel.canCreateDirectories = false
     panel.prompt = "Choose"
     panel.message =
-      store.workspaces.region(containing: node.frame) == nil
+      node.workspaceID == nil
       ? "This folder becomes the room directory. New tiles inherit it."
       : "This folder becomes the workspace directory. Tiles in this area inherit it."
     let current =
       GitTileConfiguration.parse(content: node.content).rootPath
-      ?? store.workspaces.region(containing: node.frame)?.directoryPath
+      ?? node.workspaceID.flatMap { id in
+        store.workspaces.first(where: { $0.id == id })?.directoryPath
+      }
       ?? filesSessions.defaultDirectory
     if let current, !current.isEmpty {
       panel.directoryURL = URL(fileURLWithPath: current)
@@ -1927,7 +2237,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func makeGitConfigurationContent(node: CanvasNode) -> NSView {
     let container = NSView()
     let configuration = GitTileConfiguration.parse(content: node.content)
-    let workspace = store.workspaces.region(containing: node.frame)?.directoryPath
+    let workspace = node.workspaceID.flatMap { id in
+      store.workspaces.first(where: { $0.id == id })?.directoryPath
+    }
     let room = filesSessions.defaultDirectory
     let source = GitDirectorySource.resolve(
       isPinned: configuration.isPinned,
@@ -1956,7 +2268,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if configuration.isPinned {
       let follow = MosaicButton(
         title: GitPlacementAction.followContainer(
-          store.workspaces.region(containing: node.frame) == nil ? .room : .workspace
+          node.workspaceID == nil ? .room : .workspace
         ).title,
         style: .secondary
       )
@@ -2003,7 +2315,32 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// The title strip's layout button: straight to the picker, no create menu
   /// around it. Works the same on the canvas and in the fullscreen header.
+  static var workspaceArrangementEntries: [MosaicContextMenuEntry] {
+    WorkspaceArrangement.allCases.map {
+      .item(MosaicContextMenuItem(id: $0.rawValue, title: $0.title, systemImage: $0.systemImage))
+    }
+  }
+
+  private func presentWorkspaceArrangementMenu(workspaceID: UUID, event: NSEvent) {
+    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+      let canvasView = workspaceView?.canvasView,
+      store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
+    MosaicContextMenu.present(entries: Self.workspaceArrangementEntries, showsSearch: false,
+      theme: theme, relativeTo: canvasView, event: event,
+      onSelect: { [weak self] id in
+        self?.selectWorkspaceArrangement(id, workspaceID: workspaceID)
+      })
+  }
+
+  func selectWorkspaceArrangement(_ id: String, workspaceID: UUID) {
+    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+      let arrangement = WorkspaceArrangement(rawValue: id),
+      store.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
+    onWorkspaceArrangementRequested?(workspaceID, arrangement)
+  }
+
   private func presentLayoutMenu(forRegion regionID: UUID, event: NSEvent) {
+    guard workspaceRendererMode == .legacyRegions else { return }
     guard let canvasView = workspaceView?.canvasView,
       let region = store.workspaces.first(where: { $0.id == regionID })
     else { return }
@@ -2027,6 +2364,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let fitWorkspaceItemID = "mosaic.fit-workspace"
   static let renameWorkspaceItemID = "mosaic.rename-workspace"
   static let layoutMenuID = "mosaic.layout"
+  static let radialArrangementItemID = "mosaic.arrange-radially"
   static let layoutPrefix = "mosaic.layout."
   static let accentMenuID = "mosaic.accent"
   static let accentPrefix = "mosaic.accent."
@@ -2055,7 +2393,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let encloseWorkspaceItemID = LobbyGraduate.encloseWorkspaceItemID
 
   static func graduateMenuEntries(
-    destinations: [(id: UUID, name: String)]
+    destinations: [(id: UUID, name: String)],
+    selectedMemberships: [UUID?] = [],
+    workspaceDestinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = [
       .item(
@@ -2068,11 +2408,17 @@ public final class CanvasWorkspaceViewController: NSViewController {
       .item(
         MosaicContextMenuItem(
           id: encloseWorkspaceItemID,
-          title: "Enclose Workspace",
+          title: "Connect as New Workspace…",
           systemImage: "rectangle.dashed"
         )
       ),
     ]
+    entries.append(
+      contentsOf: WorkspaceMembershipMenu.entries(
+        selectedMemberships: selectedMemberships,
+        workspaces: workspaceDestinations
+      )
+    )
     if let move = moveToRoomMenu(destinations: destinations) {
       entries.append(move)
     }

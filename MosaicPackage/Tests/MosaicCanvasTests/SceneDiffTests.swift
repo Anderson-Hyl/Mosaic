@@ -142,4 +142,32 @@ struct SceneDiffTests {
     #expect(diff.insertedNodeIDs.isEmpty)
     #expect(diff.removedNodeIDs.isEmpty)
   }
+
+  @Test
+  func explicitMembershipAndAnchorChangesAreIndependentSceneSignals() {
+    let nodeID = UUID()
+    let firstWorkspaceID = UUID()
+    let secondWorkspaceID = UUID()
+    var oldNode = node(nodeID, x: 10)
+    oldNode.workspaceID = firstWorkspaceID
+    var newNode = oldNode
+    newNode.workspaceID = secondWorkspaceID
+
+    var oldWorkspace = workspace(firstWorkspaceID, x: 0)
+    oldWorkspace.anchor = CanvasPoint(x: 120, y: 90)
+    var newWorkspace = oldWorkspace
+    newWorkspace.anchor = CanvasPoint(x: 320, y: 290)
+
+    let diff = SceneDiff.diff(
+      from: [oldNode],
+      to: [newNode],
+      fromWorkspaces: [oldWorkspace],
+      toWorkspaces: [newWorkspace]
+    )
+    #expect(diff.membershipChangedNodeIDs == [CanvasNodeID(rawValue: nodeID)])
+    #expect(diff.movedNodeIDs.isEmpty, "membership changes do not move a tile")
+    #expect(diff.movedWorkspaceIDs == [firstWorkspaceID])
+    #expect(diff.hasNodeChanges)
+    #expect(diff.hasWorkspaceGeometryChanges)
+  }
 }

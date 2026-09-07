@@ -104,4 +104,54 @@ struct JumpPaletteCatalogTests {
     #expect(items.map(\.systemImage) == ["house.fill"])
     #expect(items.map(\.destination) == [.room(lobby)])
   }
+
+  @Test
+  func loadedWorkspacesFollowTilesWithIndependentCommandShiftBadges() throws {
+    let workspace = UUID(uuidString: "00000000-0000-4000-8000-00000000000E")!
+    let items = JumpPaletteCatalog.items(
+      loadedTiles: [
+        JumpPaletteSourceTile(
+          id: note,
+          title: "Scratch",
+          kind: .note,
+          shortcutDigit: 3
+        )
+      ],
+      loadedWorkspaces: [
+        JumpPaletteSourceWorkspace(
+          id: workspace,
+          name: "Project",
+          subtitle: "/tmp/project",
+          memberCount: 4,
+          shortcutDigit: 3
+        )
+      ],
+      includeActions: false
+    )
+
+    #expect(items.map(\.section) == [.loadedTile, .workspace])
+    #expect(items[0].shortcut == .commandDigit(3))
+    #expect(items[1].shortcut == .commandShiftDigit(3))
+    #expect(items[1].shortcut?.label == "⌘⇧3")
+    #expect(items[1].destination == .workspace(workspace))
+    #expect(items[1].subtitle == "/tmp/project · 4 tiles")
+  }
+
+  @Test
+  func workspaceSubtitleFallsBackToExplicitMemberCount() {
+    let workspace = UUID(uuidString: "00000000-0000-4000-8000-00000000000F")!
+    let items = JumpPaletteCatalog.items(
+      loadedTiles: [],
+      loadedWorkspaces: [
+        JumpPaletteSourceWorkspace(
+          id: workspace,
+          name: "Alone",
+          memberCount: 1
+        )
+      ],
+      includeActions: false
+    )
+    #expect(items.count == 1)
+    #expect(items[0].subtitle == "1 tile")
+  }
 }

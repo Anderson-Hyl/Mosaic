@@ -16,7 +16,7 @@ import Testing
 struct MaximizeWindowTests {
   @Test func maximizingMovesTheWorkspaceIntoAScreenSizedWindowAndBack() async throws {
     _ = NSApplication.shared
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "API",
       frame: CanvasRect(x: -200, y: -150, width: 400, height: 300)
@@ -104,7 +104,7 @@ struct MaximizeWindowTests {
 
   @Test func maximizeChromeHostsOverlaySheetsAboveTheWorkspace() async throws {
     _ = NSApplication.shared
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "API",
       frame: CanvasRect(x: -200, y: -150, width: 400, height: 300)

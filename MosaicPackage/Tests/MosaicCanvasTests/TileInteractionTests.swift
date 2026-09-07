@@ -254,7 +254,8 @@ struct TileInteractionTests {
     #expect(focused != b.id, "extending a selection must not activate the tile")
   }
 
-  /// Dropping a group into a laid-out region gives each tile its own slot.
+  /// Dropping a group into a laid-out region gives each tile its own slot and
+  /// emits one canonical membership callback carrying those frame updates.
   /// Every tile measures against the same set of free slots, so without
   /// bookkeeping they all pick the same one and stack invisibly.
   @Test func droppingSeveralTilesIntoAGridGivesEachItsOwnSlot() {
@@ -280,7 +281,12 @@ struct TileInteractionTests {
     defer { window.orderOut(nil) }
 
     var moved: [CanvasNodeFrameUpdate] = []
-    canvas.callbacks = CanvasSceneCallbacks(nodesMoved: { moved = $0 })
+    var membership: (ids: [CanvasNodeID], workspaceID: UUID?, frames: [CanvasNodeFrameUpdate])?
+    canvas.callbacks = CanvasSceneCallbacks()
+    canvas.callbacks.workspaceMembershipChanged = { ids, workspaceID, frames in
+      membership = (ids, workspaceID, frames)
+      moved = frames
+    }
 
     // Both selected, then dragged in as a group.
     canvas.apply(
@@ -300,10 +306,127 @@ struct TileInteractionTests {
 
     let slots = WorkspaceLayout.quadrants.slots(in: regionFrame)
     let frames = moved.map(\.frame)
+    #expect(membership?.ids.count == 2)
+    #expect(membership?.workspaceID == region.id)
     #expect(frames.count == 2, "both tiles should report a new frame")
     #expect(Set(frames).count == 2, "two tiles landed on the same slot: \(frames)")
     for frame in frames {
       #expect(slots.contains(frame), "\(frame) is not one of the region's slots")
     }
+  }
+
+  /// A `.fill` workspace promotes when its second slot tile arrives. The
+  /// promotion, reflow, and membership handoff are one mouse-up semantic
+  /// commit: no independent region callback may create a second undo/save.
+  @Test func droppingIntoFillPromotesWithOneCombinedCommit() {
+    let regionFrame = CanvasRect(x: 0, y: -200, width: 400, height: 400)
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Fill",
+      frame: regionFrame,
+      layout: .fill
+    )
+    let existing = CanvasNode(
+      kind: .note,
+      title: "Existing",
+      frame: regionFrame,
+      workspaceID: region.id
+    )
+    let incoming = CanvasNode(
+      kind: .note,
+      title: "Incoming",
+      frame: CanvasRect(x: -350, y: -60, width: 80, height: 60)
+    )
+    let (window, canvas) = makeCanvas(
+      nodes: [existing, incoming], workspaces: [region]
+    )
+    defer { window.orderOut(nil) }
+
+    var combinedCommits = 0
+    var compatibilityCommits = 0
+    var regionCallbacks = 0
+    var committedLayout: WorkspaceLayout?
+    var committedFrames: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks(
+      regionsChanged: { _ in regionCallbacks += 1 }
+    )
+    canvas.callbacks.workspaceDropCommitted = { _, _, frames, workspaces in
+      combinedCommits += 1
+      committedFrames = frames
+      committedLayout = workspaces.first?.layout
+    }
+    canvas.callbacks.workspaceMembershipChanged = { _, _, _ in
+      compatibilityCommits += 1
+    }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [existing, incoming],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [incoming.id]
+      ),
+      forceViewport: true
+    )
+    let start = viewPoint(incoming.frame.center)
+    let end = viewPoint(CanvasPoint(x: regionFrame.midX, y: regionFrame.midY))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: start, in: canvas, window: window))
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, at: end, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: end, in: canvas, window: window))
+
+    #expect(combinedCommits == 1)
+    #expect(compatibilityCommits == 1)
+    #expect(regionCallbacks == 0, "fill promotion must not publish a second region edit")
+    #expect(committedLayout == .halves)
+    #expect(committedFrames.contains { $0.id == existing.id })
+    #expect(committedFrames.contains { $0.id == incoming.id })
+  }
+
+  @Test
+  func harnessTileDragEmitsNodesMovedWithoutMembership() {
+    let regionFrame = CanvasRect(x: -200, y: -120, width: 400, height: 240)
+    let region = CanvasWorkspaceRegion(
+      id: UUID(),
+      name: "Project",
+      frame: regionFrame,
+      layout: .halves
+    )
+    let member = CanvasNode(
+      kind: .note,
+      title: "Member",
+      frame: CanvasRect(x: -350, y: -60, width: 80, height: 60),
+      workspaceID: region.id
+    )
+    let (window, canvas) = makeCanvas(nodes: [member], workspaces: [region])
+    defer { window.orderOut(nil) }
+    canvas.workspaceRendererMode = .harness
+
+    var dropCommits = 0
+    var membershipCommits = 0
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks = CanvasSceneCallbacks()
+    canvas.callbacks.workspaceDropCommitted = { _, _, _, _ in dropCommits += 1 }
+    canvas.callbacks.workspaceMembershipChanged = { _, _, _ in membershipCommits += 1 }
+    canvas.callbacks.nodesMoved = { moved = $0 }
+
+    canvas.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaces: [region],
+        nodes: [member],
+        viewport: CanvasViewport(center: .zero, zoom: 1),
+        selection: [member.id]
+      ),
+      forceViewport: true
+    )
+    let start = viewPoint(member.frame.center)
+    let end = viewPoint(CanvasPoint(x: regionFrame.midX, y: regionFrame.midY))
+    canvas.mouseDown(with: mouse(.leftMouseDown, at: start, in: canvas, window: window))
+    canvas.mouseDragged(with: mouse(.leftMouseDragged, at: end, in: canvas, window: window))
+    canvas.mouseUp(with: mouse(.leftMouseUp, at: end, in: canvas, window: window))
+
+    #expect(dropCommits == 0)
+    #expect(membershipCommits == 0)
+    #expect(moved.contains { $0.id == member.id })
+    #expect(canvas.snapshotForTesting.nodes.first { $0.id == member.id }?.workspaceID == region.id)
   }
 }

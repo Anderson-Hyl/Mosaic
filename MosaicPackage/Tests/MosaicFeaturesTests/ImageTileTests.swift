@@ -20,7 +20,7 @@ struct ImageTileTests {
   }
 
   private func makeStore(
-    workspaces: [CanvasWorkspaceRegion] = []
+    workspaces: [CanvasWorkspacePresentation] = []
   ) -> TestStore<CanvasFeature.State, CanvasFeature.Action> {
     TestStore(
       initialState: CanvasFeature.State(nodes: [], workspaces: workspaces, viewport: .default)
@@ -90,7 +90,7 @@ struct ImageTileTests {
   /// Dropped into a laid-out workspace, an image takes a slot like any tile —
   /// the arrangement is the region's, not the file's.
   @Test func anImageDroppedIntoALaidOutRegionTakesASlot() async {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(100),
       name: "Shots",
       frame: CanvasRect(x: 0, y: 0, width: 800, height: 600),
@@ -116,7 +116,8 @@ struct ImageTileTests {
         kind: .image,
         title: "wide",
         frame: slot ?? .zero,
-        content: image.path
+        content: image.path,
+        workspaceID: region.id
       )
       $0.nodes = [node]
       $0.selection = [node.id]

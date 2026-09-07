@@ -75,14 +75,13 @@ public struct CanvasRect: Equatable, Hashable, Sendable {
     )
   }
 
-  /// This rectangle re-expressed against a container that moved or resized —
-  /// how a tile follows the workspace region holding it.
+  /// This rectangle re-expressed against a legacy presentation container that
+  /// moved or resized. It is a layout compatibility helper; explicit tile
+  /// membership is not inferred from the result.
   ///
   /// Positions scale toward the container's origin and sizes scale with it, so
-  /// a region keeps wrapping what it held instead of shrinking out from under
-  /// its tiles and stranding them outside. The clamp to `minimumSize` can break
-  /// strict proportionality; membership still holds for any real region, since
-  /// centers scale toward the fixed origin.
+  /// a region keeps its visual arrangement instead of shrinking out from under
+  /// its tiles. The clamp to `minimumSize` can break strict proportionality.
   public func mapped(
     from source: CanvasRect,
     to target: CanvasRect,

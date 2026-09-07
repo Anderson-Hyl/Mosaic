@@ -39,6 +39,38 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.isOverviewing = isOverviewing
   }
 
+  /// Feature-facing initializer. Durable workspace values and compatibility
+  /// presentation DTOs cross into the canvas here; only this presentation
+  /// boundary constructs the legacy region adapter.
+  public init(
+    workspaceDomains: [CanvasWorkspace],
+    workspacePresentations: [CanvasWorkspacePresentation] = [],
+    nodes: [CanvasNode] = [],
+    viewport: CanvasViewport = .default,
+    selection: Set<CanvasNodeID> = [],
+    focusedNodeID: CanvasNodeID? = nil,
+    maximizedNodeID: CanvasNodeID? = nil,
+    maximizedRegionID: UUID? = nil,
+    backgroundStyle: CanvasBackgroundStyle = .grid,
+    isOverviewing: Bool = false
+  ) {
+    self.workspaces = workspaceDomains.map { workspace in
+      let presentation = workspacePresentations.first { $0.id == workspace.id }
+      return CanvasWorkspaceRegion(
+        presentation: presentation
+          ?? CanvasWorkspacePresentation(workspace: workspace)
+      )
+    }
+    self.nodes = nodes
+    self.viewport = viewport
+    self.selection = selection
+    self.focusedNodeID = focusedNodeID
+    self.maximizedNodeID = maximizedNodeID
+    self.maximizedRegionID = maximizedRegionID
+    self.backgroundStyle = backgroundStyle
+    self.isOverviewing = isOverviewing
+  }
+
   public func node(id: CanvasNodeID) -> CanvasNode? {
     nodes.first { $0.id == id }
   }
@@ -79,6 +111,27 @@ public struct CanvasSceneCallbacks: Sendable {
   public var viewportSettled: @MainActor @Sendable (CanvasViewport) -> Void
   public var selectionChanged: @MainActor @Sendable (Set<CanvasNodeID>) -> Void
   public var nodesMoved: @MainActor @Sendable ([CanvasNodeFrameUpdate]) -> Void
+  /// A tile drop's one canonical membership update, emitted once on mouse-up.
+  /// The completed drop may carry its frame updates too, so one gesture cannot
+  /// create separate membership and geometry history/persistence cycles.
+  public var workspaceMembershipChanged:
+    @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate]
+    ) -> Void = { _, _, _ in }
+  /// A completed drop whose layout promotion changed the compatibility
+  /// presentation. This is the single production callback for a drop: the
+  /// app applies membership, frames, and the presentation projection in one
+  /// canonical edit. `workspaceMembershipChanged` remains as a narrow source
+  /// compatibility callback for canvas-only clients during the transition.
+  public var workspaceDropCommitted:
+    @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate],
+      _ workspaces: [CanvasWorkspaceRegion]
+    ) -> Void = { _, _, _, _ in }
   /// Right-click (or equivalent) on empty canvas / background. `worldPoint` is click location.
   public var emptyCanvasContextMenu:
     @MainActor @Sendable (_ worldPoint: CanvasPoint, _ event: NSEvent) -> Void
@@ -144,6 +197,36 @@ public struct CanvasSceneCallbacks: Sendable {
   /// http(s) pages dragged in with no droppable file — bind each as a web tile.
   public var pagesDropped: @MainActor @Sendable ([WebAddress], CanvasPoint) -> Void
   public var textPasted: @MainActor @Sendable (String, CanvasPoint) -> Void = { _, _ in }
+  /// Harness-only workspace chrome callbacks. They carry semantic identities
+  /// or the one completed anchor edit; feature state remains the sole owner of
+  /// focus, fold, reveal, and persistence decisions.
+  public var workspaceHubSelected: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceHubNavigationRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceHubAnchorCommitted:
+    @MainActor @Sendable (UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void = { _, _, _ in }
+  public var workspaceHubFocusExitRequested: @MainActor @Sendable () -> Void = {}
+  public var workspaceFoldToggleRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceMemberNavigationRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
+  public var workspaceMemberRevealToggleRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID) -> Void = { _, _ in }
+  public var workspaceMemberMenuRequested:
+    @MainActor @Sendable (UUID, CanvasNodeID, NSEvent) -> Void = { _, _, _ in }
+  public var overviewWorkspacePickRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var wireCreateTileRequested:
+    @MainActor @Sendable (
+      _ kind: CanvasNodeKind,
+      _ agent: AgentTool?,
+      _ point: CanvasPoint,
+      _ workspaceID: UUID
+    ) -> Void = { _, _, _, _ in }
+  public var circleWireCreateTileRequested:
+    @MainActor @Sendable (CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void = { _, _, _, _ in }
+  /// The circle wire was released on a free tile: connect it to the workspace.
+  public var circleWireConnectTileRequested:
+    @MainActor @Sendable (CanvasNodeID, UUID) -> Void = { _, _ in }
+  public var workspaceRadialArrangementRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var workspaceArrangementMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },
@@ -179,7 +262,13 @@ public struct CanvasSceneCallbacks: Sendable {
     regionLayoutMenuRequested: @escaping @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in },
     exitMaximizedRequested: @escaping @MainActor @Sendable () -> Void = {},
     overviewPickRequested: @escaping @MainActor @Sendable (CanvasNodeID) -> Void = { _ in },
-    pathFocused: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in }
+    pathFocused: @escaping @MainActor @Sendable (CanvasNodeID, String) -> Void = { _, _ in },
+    workspaceDropCommitted: @escaping @MainActor @Sendable (
+      _ nodeIDs: [CanvasNodeID],
+      _ workspaceID: UUID?,
+      _ frameUpdates: [CanvasNodeFrameUpdate],
+      _ workspaces: [CanvasWorkspaceRegion]
+    ) -> Void = { _, _, _, _ in }
   ) {
     self.deleteSelectionRequested = deleteSelectionRequested
     self.nodesReordered = nodesReordered
@@ -203,6 +292,7 @@ public struct CanvasSceneCallbacks: Sendable {
     self.exitMaximizedRequested = exitMaximizedRequested
     self.overviewPickRequested = overviewPickRequested
     self.pathFocused = pathFocused
+    self.workspaceDropCommitted = workspaceDropCommitted
     self.viewportSettled = viewportSettled
     self.selectionChanged = selectionChanged
     self.nodesMoved = nodesMoved

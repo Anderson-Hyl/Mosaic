@@ -88,19 +88,23 @@ struct TextTileTests {
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
     let before = store.state.canvas.nodes.filter {
-      region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+      $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
     }.map(\.frame)
 
-    await store.send(.canvas(.createTile(kind: .text, at: region.frame.center)))
+    await store.send(
+      .canvas(
+        .createTile(kind: .text, at: region.frame.center, workspaceID: workspaceID)
+      )
+    )
     let nodeID = try #require(store.state.canvas.selection.first)
     let text = try #require(store.state.canvas.nodes[id: nodeID])
-    #expect(region.contains(text.frame))
+    #expect(text.workspaceID == region.id)
     #expect(
       WorkspaceLayout.halves.slots(in: region.frame).contains(text.frame) == false,
       "a label keeps its own size inside a laid-out workspace"
     )
     let after = store.state.canvas.nodes.filter {
-      region.contains($0.frame) && $0.kind.occupiesLayoutSlot
+      $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
     }.map(\.frame)
     #expect(after == before)
     await store.finish()
@@ -111,20 +115,17 @@ struct TextTileTests {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let region = try #require(store.state.canvas.workspaces.first { $0.id == workspaceID })
-    let extras = store.state.canvas.nodes.filter { region.contains($0.frame) }
-    for node in extras.dropFirst() {
+    let members = store.state.canvas.nodes.filter { $0.workspaceID == workspaceID }
+    for node in members.dropFirst() {
       await store.send(
-        .canvas(
-          .nodesMoved([
-            CanvasNodeFrameUpdate(
-              id: node.id,
-              frame: node.frame.offset(by: CanvasPoint(x: 2_000, y: 0))
-            )
-          ])
-        )
+        .setWorkspaceMembership(nodeIDs: [node.id], workspaceID: nil)
       )
     }
-    await store.send(.canvas(.createTile(kind: .text, at: region.frame.center)))
+    await store.send(
+      .canvas(
+        .createTile(kind: .text, at: region.frame.center, workspaceID: workspaceID)
+      )
+    )
     await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .fill)))
     #expect(
       store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .fill,

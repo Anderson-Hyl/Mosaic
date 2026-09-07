@@ -320,3 +320,59 @@ Scripts/tour --no-lock                           # 排练:不锁,便于回到原
 - Mosaic Lock 是片尾的休息镜头。排练请加 `--no-lock`。
 
 `Scripts/tour-cards`、`Scripts/demo-video` 与 `Scripts/demo-terminal-codex` 仍可用于各自的专项证明;它们不再是主产品 tour。
+
+---
+
+# 第三部分 · Hub story（2026-09-06，可拍，`--story hub`）
+
+Workspace Hub v3 的讲解片。不比较、不先演病：tile 是自由的，很多时候它们却属于同一个主题
+（几个 agent 修同一个项目的不同功能），Hub 让这种关联一眼可见、一拉即成。
+运行表 `Scripts/tour --list --story hub`，约 84s + agent 浮动；take 1 实拍 110s。
+
+| 段落 | 画面与动作 |
+| --- | --- |
+| Free tiles | 两个 Hub、六块 tile：三个 agent 做同一个 bug，只有 Login fix 连着 Hub。 |
+| The wire | hover Hub → 右侧 + 手柄拖虚线到自由 tile → 待接入描边 → 松手成为成员，两次。 |
+| On nothing | 拖线到空白处 → 类型菜单 → Shell，新 tile 落在松手点，已是成员。 |
+| One circle | 拉远；hover 摘要行；agent A 收到 brief 后真实提问（BEL）→ 琥珀弧 + `1 waiting`。 |
+| Around the hub | hover 左侧排列按钮 → Radial。放射前先撤掉常驻字幕，字幕 tile 也是障碍。 |
+| Its color | 点 Hub → Inspector（`inspector.show`）→ Orange 色样 → Load Git Context。 |
+| Fold, and back | Fold → 镜头移开 → `workspace.shortcut 1`（⌘⇧1 路径）飞回 → Unfold。 |
+
+字幕（Text tile，逐字符真打）：
+
+```text
+Three agents on one bug. Each tile is free.
+Pull the wire to a tile. Let go. It belongs.
+Drop it on nothing. What you start is already inside.
+One circle. Who's in, what it's on, who's waiting.
+Arrange them around the hub.
+Give it a color. Everything that belongs follows.
+Fold it away. The sessions keep running.
+One key, and it's back where it was.
+```
+
+## 与三条线 take 的差异
+
+- **录制不再手动。** `--record [path]` 让 app 用 ScreenCaptureKit 录自己的窗口
+  （`window.record` / `window.record.stop`，H.264，仅在画面变化时出帧，停机时补最后一帧）。
+  score log 多一个 `record` 标记，`Scripts/tour-audio` 据此自动算 `--lead`，不再需要 `tour-cut`。
+  开场的隐藏/浮现镜头因此不拍（窗口录制拍不到窗口出现）。
+- 圆形 Hub 需要 Debug 圆形预览：tour 以 `-MosaicDebugWorkspaceRenderer harness -MosaicDebugCirclePreview`
+  启动 app；已在跑的旧实例要先退出（`open --args` 只对新启动生效，控制面命令检查会直接拒绝旧二进制）。
+- 驱动面新增 `hover`（tracking area 收不到合成事件）、`workspace.shortcut`（⌘⇧数字挂在本地监视器上）、
+  `inspector.show`（工具栏项不在 contentView 里）；`control.click` 对 NSButton 改用 `performClick`，
+  否则合成 mouseDown 会卡在 AppKit 的追踪循环里直到真实鼠标事件到来。
+- 字幕落点必须离画面顶部足够远：右键落在工具栏上会弹出系统菜单并阻塞驱动。
+- 配音默认中文（`tour-audio --voice -zh`），英文读法保留；配乐仍是 `tour-music.js`。
+
+## 运行
+
+```sh
+Scripts/tour --story hub --preflight
+Scripts/tour --story hub --smoke --stills            # 无 agent 快跑，验机器
+Scripts/tour --story hub --record --stills --no-lock --keep --countdown 0
+NODE_PATH=<node_modules> Scripts/tour-audio --score <score.json> --mux <film.mp4> --voice -zh
+```
+
+take 1 证据：[`Design/Redesign/mosaic-hub-take-20260906/`](../Design/Redesign/mosaic-hub-take-20260906/)。

@@ -185,7 +185,8 @@ struct TileShortcutTests {
 
   private func keyEvent(
     characters: String,
-    modifiers: NSEvent.ModifierFlags
+    modifiers: NSEvent.ModifierFlags,
+    keyCode: UInt16 = 0
   ) -> NSEvent {
     NSEvent.keyEvent(
       with: .keyDown,
@@ -197,7 +198,7 @@ struct TileShortcutTests {
       characters: characters,
       charactersIgnoringModifiers: characters,
       isARepeat: false,
-      keyCode: 0
+      keyCode: keyCode
     )!
   }
 
@@ -286,8 +287,61 @@ struct TileShortcutTests {
   }
 
   @Test
+  func workspaceChordsRequireExactCommandShiftAndRemainDisjoint() {
+    _ = NSApplication.shared
+    for digit in CanvasWorkspace.shortcutDigits {
+      #expect(
+        MosaicRootViewController.workspaceShortcutDigit(
+          from: keyEvent(characters: String(digit), modifiers: [.command, .shift])
+        ) == digit
+      )
+    }
+    #expect(
+      MosaicRootViewController.workspaceShortcutDigit(
+        from: keyEvent(characters: "0", modifiers: .command)
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.cameraShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [.command, .shift])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.workspaceShortcutDigit(
+        from: keyEvent(characters: "3", modifiers: [.command, .shift, .option])
+      ) == nil
+    )
+    #expect(
+      MosaicRootViewController.isWorkspaceFoldShortcut(
+        keyEvent(characters: "h", modifiers: [.command, .shift])
+      )
+    )
+    #expect(
+      !MosaicRootViewController.isWorkspaceFoldShortcut(
+        keyEvent(characters: "h", modifiers: .command)
+      )
+    )
+  }
+
+  @Test func workspaceShortcutAcceptsShiftedDigitEvents() {
+    _ = NSApplication.shared
+    let keys: [(UInt16, String, Int)] = [
+      (29, ")", 0), (18, "!", 1), (19, "@", 2), (20, "#", 3), (21, "$", 4),
+      (23, "%", 5), (22, "^", 6), (26, "&", 7), (28, "*", 8), (25, "(", 9),
+    ]
+    for (keyCode, characters, digit) in keys {
+      expectNoDifference(MosaicRootViewController.workspaceShortcutDigit(from:
+        keyEvent(characters: characters, modifiers: [.command, .shift], keyCode: keyCode)), digit)
+    }
+  }
+
+  @Test
   func canvasChromeChordsParseZoomAndMaximize() {
     _ = NSApplication.shared
+    expectNoDifference(MosaicRootViewController.canvasChromeChord(
+      from: keyEvent(characters: "l", modifiers: [.command, .option])), .arrangeWorkspaceRadially)
+    expectNoDifference(MosaicRootViewController.canvasChromeChord(
+      from: keyEvent(characters: "l", modifiers: [.command, .control])), nil)
     #expect(
       MosaicRootViewController.canvasChromeChord(
         from: keyEvent(characters: "=", modifiers: .command)

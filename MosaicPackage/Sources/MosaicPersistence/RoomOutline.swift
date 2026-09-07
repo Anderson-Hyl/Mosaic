@@ -9,7 +9,10 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
   public var id: UUID
   public var roomID: UUID
   public var name: String
+  public var summary: String
   public var directoryPath: String?
+  public var anchor: CanvasPoint?
+  public var shortcutDigit: Int?
   public var tileCount: Int
   /// Title-strip color — the sidebar folder glyph uses the same swatch.
   public var accent: WorkspaceAccent
@@ -18,17 +21,24 @@ public struct WorkspaceOutline: Equatable, Identifiable, Sendable {
     id: UUID,
     roomID: UUID,
     name: String,
+    summary: String = "",
     directoryPath: String? = nil,
+    anchor: CanvasPoint? = nil,
+    shortcutDigit: Int? = nil,
     tileCount: Int,
     accent: WorkspaceAccent = .standard
   ) {
     self.id = id
     self.roomID = roomID
     self.name = name
+    self.summary = summary
     self.directoryPath = directoryPath
+    self.anchor = anchor
+    self.shortcutDigit = shortcutDigit
     self.tileCount = tileCount
     self.accent = accent
   }
+
 }
 
 /// One tile outside every workspace, as the sidebar lists it: free tiles get a
@@ -103,6 +113,11 @@ public enum WorkspaceActivationError: Error, Equatable, Sendable {
   case missingRoom(UUID)
   case missingWorkspace(UUID)
   case workspaceNotInRoom(workspaceID: UUID, roomID: UUID, actualRoomID: UUID)
+}
+
+public enum WorkspaceRoomMoveError: Error, Equatable, Sendable {
+  case invalidGeometry
+  case noAvailableSpace
 }
 
 extension RoomStore {
@@ -180,6 +195,8 @@ extension RoomStore {
     workspaceName: String = "Workspace",
     directoryPath: String? = nil,
     frame: CanvasRect = Self.defaultRoomWorkspaceFrame,
+    workspaceAnchor: CanvasPoint? = nil,
+    workspaceShortcutDigit: Int? = nil,
     includeStarterWorkspace: Bool = true
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
@@ -190,6 +207,10 @@ extension RoomStore {
       let roomID = id ?? uuid()
       if includeStarterWorkspace {
         let workspaceID = workspaceID ?? uuid()
+        guard CanvasWorkspace.isValidShortcut(workspaceShortcutDigit) else {
+          throw CanvasPersistenceError.invalidWorkspaceShortcut(workspaceShortcutDigit!)
+        }
+        let anchor = workspaceAnchor ?? (frame.isEmpty ? nil : frame.center)
         try db.seed {
           Room(
             id: roomID,
@@ -204,10 +225,9 @@ extension RoomStore {
             roomID: roomID,
             name: workspaceName,
             directoryPath: directoryPath,
-            originX: frame.origin.x,
-            originY: frame.origin.y,
-            width: frame.width,
-            height: frame.height,
+            anchorX: anchor?.x,
+            anchorY: anchor?.y,
+            shortcutDigit: workspaceShortcutDigit,
             createdAt: now,
             updatedAt: now
           )
@@ -250,7 +270,10 @@ extension RoomStore {
     name: String,
     directoryPath: String? = nil,
     frame: CanvasRect = .zero,
-    layout: WorkspaceLayout = .freeform
+    anchor: CanvasPoint? = nil,
+    layout: WorkspaceLayout = .freeform,
+    accent: WorkspaceAccent = .standard,
+    shortcutDigit: Int? = nil
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.uuid) var uuid
@@ -261,17 +284,36 @@ extension RoomStore {
         reportIssue("Missing room \(roomID) while creating a workspace.")
         return try readOutline(db: db)
       }
+      guard CanvasWorkspace.isValidShortcut(shortcutDigit) else {
+        throw CanvasPersistenceError.invalidWorkspaceShortcut(shortcutDigit!)
+      }
+      if let shortcutDigit {
+        let duplicate = try Workspace.where { columns in
+          columns.roomID.eq(roomID) && columns.shortcutDigit.eq(shortcutDigit)
+        }.fetchOne(db)
+        if duplicate != nil {
+          throw CanvasPersistenceError.duplicateWorkspaceShortcut(shortcutDigit)
+        }
+      }
+      let workspaceID = id ?? uuid()
+      let resolvedAnchor = anchor ?? (frame.isEmpty ? nil : frame.center)
       try Workspace.insert {
         Workspace(
-          id: id ?? uuid(),
-          roomID: roomID,
-          name: name,
-          directoryPath: directoryPath,
-          layoutRaw: layout.rawValue,
-          originX: frame.origin.x,
-          originY: frame.origin.y,
-          width: frame.size.width,
-          height: frame.size.height,
+          id: workspaceID,
+            roomID: roomID,
+            name: name,
+            directoryPath: directoryPath,
+            accentRaw: accent.rawValue,
+          // Keep the requested size as a presentation hint for the legacy
+          // renderer. Position remains the active anchor; no later load may
+          // recover the anchor from these origin columns.
+          originX: frame.isEmpty ? 0 : frame.origin.x,
+          originY: frame.isEmpty ? 0 : frame.origin.y,
+          width: frame.isEmpty ? 0 : frame.width,
+          height: frame.isEmpty ? 0 : frame.height,
+          anchorX: resolvedAnchor?.x,
+          anchorY: resolvedAnchor?.y,
+          shortcutDigit: shortcutDigit,
           createdAt: now,
           updatedAt: now
         )
@@ -283,10 +325,11 @@ extension RoomStore {
 
   /// Just the regions of a room, for refreshing the canvas after a workspace is
   /// created or renamed without reloading every tile.
-  public static func loadRegions(roomID: UUID) async throws -> [CanvasWorkspaceRegion] {
+  public static func loadRegions(roomID: UUID) async throws -> [CanvasWorkspacePresentation] {
     @Dependency(\.defaultDatabase) var database
-    return try await database.read { db in
-      try workspaceRegions(roomID: roomID, db: db)
+    return try await database.write { db in
+      try placeUnplacedWorkspaces(roomID: roomID, db: db)
+      return try workspacePresentations(roomID: roomID, db: db)
     }
   }
 
@@ -330,26 +373,70 @@ extension RoomStore {
     }
   }
 
-  /// Deletes a workspace, and optionally the tiles that were inside it. The
-  /// tile list is decided by the caller from live canvas geometry — membership
-  /// is geometric, and the database's cached `workspaceID` may lag a drag.
+  /// Sets a workspace-local shortcut with the same range and room-uniqueness
+  /// rules used by the in-memory reducer. Nil clears the assignment.
+  public static func setWorkspaceShortcut(
+    workspaceID: UUID,
+    digit: Int?
+  ) async throws -> [RoomOutline] {
+    @Dependency(\.defaultDatabase) var database
+    @Dependency(\.date.now) var now
+    return try await database.write { db in
+      guard var workspace = try Workspace.find(workspaceID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      guard CanvasWorkspace.isValidShortcut(digit) else {
+        throw CanvasPersistenceError.invalidWorkspaceShortcut(digit!)
+      }
+      if let digit {
+        let duplicate = try Workspace
+          .where { columns in columns.roomID.eq(workspace.roomID) }
+          .fetchAll(db)
+          .contains { candidate in
+            candidate.id != workspaceID && candidate.shortcutDigit == digit
+          }
+        if duplicate {
+          throw CanvasPersistenceError.duplicateWorkspaceShortcut(digit)
+        }
+      }
+      guard workspace.shortcutDigit != digit else { return try readOutline(db: db) }
+      workspace.shortcutDigit = digit
+      workspace.updatedAt = now
+      try Workspace.upsert { workspace }.execute(db)
+      return try readOutline(db: db)
+    }
+  }
+
+  /// Deletes a workspace, and optionally its explicit member tiles. The
+  /// compatibility tile list is intersected with the stored member set so a
+  /// stale geometry-derived caller can never delete unrelated free tiles.
   public static func deleteWorkspace(
     workspaceID: UUID,
     deletingTiles tileIDs: [UUID] = []
   ) async throws -> [RoomOutline] {
     @Dependency(\.defaultDatabase) var database
     return try await database.write { db in
+      guard let workspace = try Workspace.find(workspaceID).fetchOne(db) else {
+        return try readOutline(db: db)
+      }
+      let memberIDs = Set(
+        try Tile
+          .where { $0.workspaceID.eq(workspaceID) }
+          .fetchAll(db)
+          .filter { $0.roomID == workspace.roomID }
+          .map(\.id)
+      )
       try Workspace.find(workspaceID).delete().execute(db)
-      for tileID in tileIDs {
+      for tileID in tileIDs where memberIDs.contains(tileID) {
         try Tile.find(tileID).delete().execute(db)
       }
       return try readOutline(db: db)
     }
   }
 
-  /// Moves a workspace — and the tiles that sit in it — onto another room's
-  /// canvas. `tileIDs` is the live geometric membership when the caller has
-  /// it; otherwise the database's cached `workspaceID` is used.
+  /// Moves a workspace — and its explicit member tiles — onto another room's
+  /// canvas. `tileIDs` is retained for source compatibility but is never used
+  /// to derive membership.
   public static func moveWorkspace(
     workspaceID: UUID,
     toRoom destinationRoomID: UUID,
@@ -368,22 +455,37 @@ extension RoomStore {
         return try readOutline(db: db)
       }
 
-      var tiles: [Tile]
-      if let tileIDs {
-        tiles = try tileIDs.compactMap { try Tile.find($0).fetchOne(db) }
-      } else {
-        tiles = try Tile.where { $0.workspaceID.eq(workspaceID) }.fetchAll(db)
-      }
+      let sourceRoomID = workspace.roomID
+      // Membership is read from the stored relationship only. The compatibility
+      // id list cannot narrow the move: leaving an explicit member in the
+      // source room would leave a cross-room workspace foreign key after the
+      // workspace row moves. Every stored member travels with its workspace.
+      let members = try Tile
+        .where { $0.workspaceID.eq(workspaceID) }
+        .fetchAll(db)
+        .filter { $0.roomID == sourceRoomID }
+      let tiles = members
 
       var occupied = try occupiedFrames(roomID: destinationRoomID, db: db)
-      let size =
-        workspace.width > 0 && workspace.height > 0
-        ? CanvasSize(width: workspace.width, height: workspace.height)
-        : defaultRoomWorkspaceFrame.size
-      let placed = cascadeFrame(size: size, avoiding: &occupied)
+      // The anchor is the only active position. Legacy origin columns may
+      // retain the old rectangle for presentation sizing, but must never be
+      // used as the source of a move or as a replacement anchor on reload.
+      let compatibilityFrame = RoomStore.compatibilityFrame(for: workspace)
+      let sourceFrame = compatibilityFrame.isEmpty ? defaultRoomWorkspaceFrame : compatibilityFrame
+      let frames = [sourceFrame] + tiles.map(\.frame) + occupied
+      guard frames.allSatisfy({
+        [$0.minX, $0.minY, $0.maxX, $0.maxY].allSatisfy(\.isFinite)
+          && $0.size.width >= 0 && $0.size.height >= 0
+      }) else { throw WorkspaceRoomMoveError.invalidGeometry }
+      let sourceBounds = tiles.reduce(sourceFrame) { $0.union($1.frame) }
+      let obstacles = occupied
+      let placed = cascadeFrame(size: sourceBounds.size, avoiding: &occupied)
+      guard !obstacles.contains(where: { $0.intersects(placed.expanded(by: 24)) }) else {
+        throw WorkspaceRoomMoveError.noAvailableSpace
+      }
       let delta = CanvasPoint(
-        x: placed.origin.x - workspace.originX,
-        y: placed.origin.y - workspace.originY
+        x: placed.origin.x - sourceBounds.origin.x,
+        y: placed.origin.y - sourceBounds.origin.y
       )
 
       if var source = try Room.find(workspace.roomID).fetchOne(db),
@@ -395,10 +497,25 @@ extension RoomStore {
       }
 
       workspace.roomID = destinationRoomID
-      workspace.originX = placed.origin.x
-      workspace.originY = placed.origin.y
-      workspace.width = placed.size.width
-      workspace.height = placed.size.height
+      // The old rectangle remains untouched as a presentation adapter. The
+      // active workspace identity has one durable position: its anchor.
+      let sourceAnchor = workspace.anchor ?? sourceFrame.center
+      workspace.anchor = CanvasPoint(x: sourceAnchor.x + delta.x, y: sourceAnchor.y + delta.y)
+      let destinationWorkspaceShortcuts = Set(
+        try Workspace
+          .where { $0.roomID.eq(destinationRoomID) }
+          .fetchAll(db)
+          .filter { $0.id != workspace.id }
+          .compactMap(\.shortcutDigit)
+      )
+      if let shortcut = workspace.shortcutDigit,
+        destinationWorkspaceShortcuts.contains(shortcut)
+      {
+        // Workspace shortcuts share a room namespace. A cross-room move keeps
+        // the assignment when available and clears it on collision, just as
+        // tile shortcuts are cleared when a destination already claims one.
+        workspace.shortcutDigit = nil
+      }
       workspace.updatedAt = now
       try Workspace.upsert { workspace }.execute(db)
 
@@ -417,8 +534,8 @@ extension RoomStore {
   }
 
   /// Moves free (or selected) tiles onto another room's canvas, keeping their
-  /// formation. They land as free tiles — workspace membership is geometric
-  /// and the destination may have no region under them.
+  /// formation. They land as free tiles; membership is explicitly cleared and
+  /// the destination may have no workspace under them.
   public static func moveTiles(
     tileIDs: [UUID],
     toRoom destinationRoomID: UUID
@@ -566,8 +683,11 @@ extension RoomStore {
     let workspaces = try Workspace.where { $0.roomID.eq(roomID) }.fetchAll(db)
     let tiles = try Tile.where { $0.roomID.eq(roomID) }.fetchAll(db)
     var frames: [CanvasRect] = []
-    for workspace in workspaces where workspace.width > 0 && workspace.height > 0 {
-      frames.append(workspace.frame)
+    for workspace in workspaces {
+      let frame = RoomStore.compatibilityFrame(for: workspace)
+      if !frame.isEmpty {
+        frames.append(frame)
+      }
     }
     frames.append(contentsOf: tiles.map(\.frame))
     return frames
@@ -704,6 +824,7 @@ extension RoomStore {
   static func readOutline(db: Database) throws -> [RoomOutline] {
     let rooms = try Room.order(by: \.createdAt).fetchAll(db)
     let workspaces = try Workspace.order(by: \.createdAt).fetchAll(db)
+    let workspaceByID = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
     // One pass over the tiles rather than a query per workspace. A tile with
     // no workspace is free; it is listed on its room instead of counted.
     // Creation order keeps free-tile rows stable when a click raises zIndex.
@@ -711,7 +832,9 @@ extension RoomStore {
     var counts: [UUID: Int] = [:]
     var freeTiles: [UUID: [FreeTileOutline]] = [:]
     for tile in tiles {
-      if let workspaceID = tile.workspaceID {
+      if let workspaceID = tile.workspaceID,
+        let workspace = workspaceByID[workspaceID], workspace.roomID == tile.roomID
+      {
         counts[workspaceID, default: 0] += 1
       } else {
         freeTiles[tile.roomID, default: []].append(
@@ -738,7 +861,10 @@ extension RoomStore {
                 id: workspace.id,
                 roomID: room.id,
                 name: workspace.name,
+                summary: workspace.summary,
                 directoryPath: workspace.directoryPath,
+                anchor: workspace.anchor,
+                shortcutDigit: workspace.shortcutDigit,
                 tileCount: counts[workspace.id] ?? 0,
                 accent: workspace.accent
               )

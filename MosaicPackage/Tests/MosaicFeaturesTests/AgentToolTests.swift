@@ -200,7 +200,7 @@ struct AgentToolTests {
           phase: .ready,
           canvas: CanvasFeature.State(
             nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-            workspaces: snapshot.workspaces,
+            workspaces: snapshot.workspacePresentations,
             viewport: snapshot.viewport,
             backgroundStyle: snapshot.backgroundStyle
           ),
@@ -934,31 +934,31 @@ struct AgentToolTests {
     )
   }
 
-  /// Resizing a region on the canvas carries its tiles; the tool has to do the
-  /// same, or an agent shrinking a workspace would strand what was inside it.
+  /// Updating a workspace's active identity does not reclassify or relocate
+  /// tiles: explicit membership remains the durable fact, independent of the
+  /// legacy presentation rectangle (which MCP no longer mutates).
   @Test
-  func updateWorkspaceCarriesItsTilesWhenTheRegionResizes() async throws {
+  func updateWorkspaceLeavesItsTilesIndependentOfPresentation() async throws {
     let harness = try await makeHarness()
     let region = try #require(harness.store.canvas.workspaces.first)
-    let inside = harness.store.canvas.nodes.filter { region.contains($0.frame) }
+    let inside = harness.store.canvas.nodes.filter { $0.workspaceID == region.id }
     try #require(!inside.isEmpty)
+    let summary = "Updated without moving members"
 
     _ = try await harness.call(
       "mosaic_update_workspace",
       [
         "workspace_id": .string(region.id.uuidString),
-        "width": .number(region.frame.width / 2),
-        "height": .number(region.frame.height / 2),
+        "summary": .string(summary),
       ]
     )
 
-    let shrunk = try #require(harness.store.canvas.workspaces.first { $0.id == region.id })
+    let updated = try #require(harness.store.canvas.workspaces.first { $0.id == region.id })
+    #expect(updated.summary == summary)
     for node in inside {
       let moved = try #require(harness.store.canvas.nodes[id: node.id])
-      #expect(
-        shrunk.contains(moved.frame),
-        "a tile that was inside stays inside"
-      )
+      #expect(moved.workspaceID == region.id)
+      #expect(moved.frame == node.frame, "workspace identity updates do not move its tiles")
     }
   }
 
@@ -966,7 +966,7 @@ struct AgentToolTests {
   func deleteWorkspaceReportsWhatHappenedToTheTiles() async throws {
     let harness = try await makeHarness()
     let region = try #require(harness.store.canvas.workspaces.first)
-    let contained = harness.store.canvas.nodes.filter { region.contains($0.frame) }.count
+    let contained = harness.store.canvas.nodes.filter { $0.workspaceID == region.id }.count
     try #require(contained > 0)
 
     let payload = try await harness.call(

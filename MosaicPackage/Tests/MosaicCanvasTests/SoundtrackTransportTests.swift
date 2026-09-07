@@ -9,6 +9,35 @@ import Testing
 @MainActor
 struct SoundtrackTransportTests {
   @Test
+  func popoverTransportStaysExpandedWithoutHoverAndUsesNativeSurface() {
+    _ = NSApplication.shared
+    let transport = SoundtrackTransportView(frame: .zero)
+    transport.usePopoverPresentation()
+    transport.apply(soundtrack: nil, artwork: nil, phase: .idle, theme: .standard)
+    transport.setHoveredForTesting(false)
+    #expect(transport.isExpanded)
+    #expect(transport.intrinsicContentSize.width == 320)
+    #expect(transport.intrinsicContentSize.height >= 118)
+    #expect(transport.layer?.backgroundColor == nil)
+    #expect(transport.layer?.shadowOpacity == 0)
+  }
+
+  @Test
+  func toolbarHidesMusicAndMovesAttentionToCanvasEdge() {
+    _ = NSApplication.shared
+    let workspace = makeWorkspace()
+    workspace.applyAttention(count: 1, titles: ["Waiting"])
+    workspace.navigationIsInWindowToolbar = true
+    workspace.layoutSubtreeIfNeeded()
+    #expect(workspace.soundtrackTransport.isHidden)
+    #expect(abs(workspace.attentionPill.frame.maxX - (workspace.bounds.maxX - 12)) < 0.5)
+    workspace.navigationIsInWindowToolbar = false
+    workspace.layoutSubtreeIfNeeded()
+    #expect(!workspace.soundtrackTransport.isHidden)
+    #expect(abs(workspace.attentionPill.frame.maxX - (workspace.soundtrackTransport.frame.minX - 8)) < 0.5)
+  }
+
+  @Test
   func pillShowsTheBoundSongAndStaysVisibleWithoutOne() {
     _ = NSApplication.shared
     let workspace = makeWorkspace()

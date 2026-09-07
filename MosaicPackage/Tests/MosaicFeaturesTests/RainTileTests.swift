@@ -41,7 +41,7 @@ struct RainTileTests {
 
   @Test
   func aWorkspaceOffersWallpaperAlongsideFun() {
-    let region = CanvasWorkspaceRegion(
+    let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "API",
       frame: CanvasRect(x: 0, y: 0, width: 400, height: 300)

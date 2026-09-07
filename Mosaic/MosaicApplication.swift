@@ -67,6 +67,13 @@ enum MosaicApplication {
     )
     newItem.keyEquivalentModifierMask = [.command]
     fileMenu.addItem(newItem)
+    let connectWorkspace = NSMenuItem(
+      title: "Connect as New Workspace",
+      action: #selector(MosaicRootViewController.mosaicConnectAsNewWorkspace(_:)),
+      keyEquivalent: "g"
+    )
+    connectWorkspace.keyEquivalentModifierMask = [.command]
+    fileMenu.addItem(connectWorkspace)
     fileMenu.addItem(.separator())
     let closeTile = NSMenuItem(
       title: "Close Tile",
@@ -106,6 +113,13 @@ enum MosaicApplication {
     )
     toggleSidebar.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(toggleSidebar)
+    let toggleInspector = NSMenuItem(
+      title: "Show Inspector",
+      action: #selector(MosaicRootViewController.toggleMosaicInspector(_:)),
+      keyEquivalent: "i"
+    )
+    toggleInspector.keyEquivalentModifierMask = [.option, .command]
+    viewMenu.addItem(toggleInspector)
     viewMenu.addItem(.separator())
     let zoomIn = NSMenuItem(
       title: "Zoom In",
@@ -170,6 +184,13 @@ enum MosaicApplication {
     )
     moveToOpenSpace.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(moveToOpenSpace)
+    let radial = NSMenuItem(
+      title: "Arrange Workspace Radially",
+      action: #selector(MosaicRootViewController.mosaicArrangeWorkspaceRadially(_:)),
+      keyEquivalent: "l"
+    )
+    radial.keyEquivalentModifierMask = [.command, .option]
+    viewMenu.addItem(radial)
     viewMenu.addItem(.separator())
     let soundtrack = NSMenuItem(
       title: "Soundtrack…",

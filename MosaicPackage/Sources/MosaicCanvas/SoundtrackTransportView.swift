@@ -58,6 +58,16 @@ public final class SoundtrackTransportView: NSView {
   private var isPressed = false
   private var isScrubbing = false
   private var expansionWork: DispatchWorkItem?
+  private var isPopoverContent = false
+
+  /// The native popover owns visibility and dismissal; pointer movement must
+  /// never collapse its transport while the user reaches for a control.
+  public func usePopoverPresentation() {
+    isPopoverContent = true
+    expansionWork?.cancel()
+    setExpanded(true, animated: false)
+    refreshPlate()
+  }
 
   private var titleToTrailingConstraint: NSLayoutConstraint?
   private var collapsedConstraints: [NSLayoutConstraint] = []
@@ -418,6 +428,7 @@ public final class SoundtrackTransportView: NSView {
   }
 
   public override func mouseUp(with event: NSEvent) {
+    guard !isPopoverContent else { return }
     let wasPressed = isPressed
     isPressed = false
     refreshInk()
@@ -470,6 +481,7 @@ public final class SoundtrackTransportView: NSView {
   }
 
   private func scheduleExpanded(_ expanded: Bool) {
+    guard !isPopoverContent else { return }
     expansionWork?.cancel()
     if expanded {
       guard soundtrack != nil else { return }
@@ -497,7 +509,7 @@ public final class SoundtrackTransportView: NSView {
   }
 
   private func setExpanded(_ expanded: Bool, animated: Bool = true) {
-    let next = expanded && soundtrack != nil
+    let next = isPopoverContent || (expanded && soundtrack != nil)
     guard next != isExpanded else {
       if !next { applyPlayPlacement() }
       return
@@ -624,6 +636,13 @@ public final class SoundtrackTransportView: NSView {
   }
 
   private func refreshPlate() {
+    if isPopoverContent {
+      layer?.backgroundColor = nil
+      layer?.borderWidth = 0
+      layer?.cornerRadius = 0
+      layer?.shadowOpacity = 0
+      return
+    }
     withEffectiveAppearance {
       if isExpanded {
         layer?.backgroundColor = plateColor.cgColor
@@ -645,19 +664,21 @@ public final class SoundtrackTransportView: NSView {
 
   private func refreshInk() {
     if isExpanded {
-      songTitleLabel.textColor = .white
-      artistLabel.textColor = NSColor.white.withAlphaComponent(0.82)
-      elapsedLabel.textColor = NSColor.white.withAlphaComponent(0.72)
-      remainingLabel.textColor = NSColor.white.withAlphaComponent(0.72)
-      statusLabel.textColor = NSColor.white.withAlphaComponent(0.72)
-      brandLabel.textColor = NSColor.white.withAlphaComponent(0.72)
-      skipBackButton.hoverTint = .white
-      skipForwardButton.hoverTint = .white
-      expandedPlayButton.hoverTint = .white
-      skipBackButton.apply(tint: .white)
-      skipForwardButton.apply(tint: .white)
-      expandedPlayButton.apply(tint: .white)
-      scrubber.tint = .white
+      let foreground: NSColor = isPopoverContent ? theme.colors.text : .white
+      let secondary: NSColor = isPopoverContent ? theme.colors.grayText : .white.withAlphaComponent(0.72)
+      songTitleLabel.textColor = foreground
+      artistLabel.textColor = secondary
+      elapsedLabel.textColor = secondary
+      remainingLabel.textColor = secondary
+      statusLabel.textColor = secondary
+      brandLabel.textColor = secondary
+      skipBackButton.hoverTint = foreground
+      skipForwardButton.hoverTint = foreground
+      expandedPlayButton.hoverTint = foreground
+      skipBackButton.apply(tint: foreground)
+      skipForwardButton.apply(tint: foreground)
+      expandedPlayButton.apply(tint: foreground)
+      scrubber.tint = foreground
       return
     }
     let engaged = isPlaying || isHovered || isPressed

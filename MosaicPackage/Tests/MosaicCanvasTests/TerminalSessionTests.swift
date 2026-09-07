@@ -236,6 +236,47 @@ struct TerminalSessionTests {
     #expect(read.text.contains(marker))
   }
 
+  @Test func restartClosesARunningShellBeforeStartingInTheNewDirectory() async throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    defer { sessions.closeAll() }
+    let id = CanvasNodeID()
+    let firstDirectory = NSTemporaryDirectory()
+    let started = sessions.startOrReuse(for: id, workingDirectory: firstDirectory)
+    #expect(started.started)
+    #expect(sessions.isRunning(id))
+    let original = try #require(sessions.session(for: id))
+    #expect(sessions.workingDirectory(for: id) == firstDirectory)
+
+    let reused = sessions.startOrReuse(for: id, workingDirectory: "/tmp")
+    #expect(reused.reused)
+    #expect(sessions.session(for: id) === original)
+
+    let secondDirectory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("mosaic-restart-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: secondDirectory) }
+
+    let restarted = sessions.restart(for: id, workingDirectory: secondDirectory.path)
+    #expect(restarted.started)
+    #expect(!restarted.reused)
+    #expect(sessions.isRunning(id))
+    #expect(sessions.session(for: id) !== original)
+    #expect(sessions.workingDirectory(for: id) == secondDirectory.path)
+  }
+
+  @Test func sendInputCanSubmitAQuotedCdCommand() throws {
+    let sessions = TerminalSessionStore(configuration: testShell)
+    defer { sessions.closeAll() }
+    let id = CanvasNodeID()
+    _ = sessions.startOrReuse(for: id, workingDirectory: NSTemporaryDirectory())
+    let path = "/tmp/project's dir"
+    let quoted = try #require(AgentLaunch.shellQuoted(path))
+    #expect(quoted == "'/tmp/project'\\''s dir'")
+    let sent = try sessions.sendInput(for: id, text: "cd \(quoted)", submit: true)
+    #expect(sent.submitted)
+    #expect(sent.byteCount == "cd \(quoted)\r".utf8.count)
+  }
+
   /// A finished shell is reaped and replaced rather than returned forever as
   /// `reused` with `is_running: false`.
   @Test func startOrReuseRestartsAFinishedSession() async throws {

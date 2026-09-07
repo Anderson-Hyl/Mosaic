@@ -219,6 +219,48 @@ public enum GitInspect: Sendable {
   public static let maxPreviewFiles = 5
   public static let maxDiffLines = 400
 
+  public static func hubCaption(from snapshot: GitSnapshot) -> String? {
+    guard snapshot.error == nil else { return nil }
+    let branch: String
+    if snapshot.isDetached {
+      branch = snapshot.branch.map { "detached \($0)" } ?? "detached"
+    } else if let name = snapshot.branch, !name.isEmpty {
+      branch = name
+    } else {
+      return nil
+    }
+    if snapshot.dirtyCount > 0 {
+      return "\(branch) · \(snapshot.dirtyCount)"
+    }
+    return branch
+  }
+
+  public static func hubCaption(directoryPath: String) -> String? {
+    let trimmed = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: trimmed, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else { return nil }
+    guard let porcelain = try? runGit(arguments: [
+      "-C", trimmed,
+      "status",
+      "--porcelain=v1",
+      "-b",
+    ])
+    else { return nil }
+    var snapshot = GitSnapshot(repositoryRoot: trimmed)
+    applyPorcelain(porcelain, to: &snapshot)
+    if snapshot.isDetached, snapshot.branch == nil,
+      let short = try? runGit(arguments: [
+        "-C", trimmed, "rev-parse", "--short", "HEAD",
+      ])
+    {
+      snapshot.branch = short
+    }
+    return hubCaption(from: snapshot)
+  }
+
   public static func isRepository(at path: String) -> Bool {
     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }

@@ -341,6 +341,28 @@ public final class TerminalSessionStore {
     sessions[id]?.process?.running ?? false
   }
 
+  public func workingDirectory(for id: CanvasNodeID) -> String? {
+    sessionDirectories[id]
+  }
+
+  @discardableResult
+  public func restart(
+    for id: CanvasNodeID,
+    workingDirectory: String? = nil,
+    initialSize: CGSize = CGSize(width: 400, height: 240),
+    startupCommand: String? = nil
+  ) -> StartResult {
+    if hasSession(for: id) {
+      closeSession(for: id)
+    }
+    return startOrReuse(
+      for: id,
+      workingDirectory: workingDirectory,
+      initialSize: initialSize,
+      startupCommand: startupCommand
+    )
+  }
+
   /// Drops a session whose shell has already exited, so the tile can start a
   /// fresh one.
   ///

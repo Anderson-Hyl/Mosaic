@@ -15,6 +15,8 @@ public final class CanvasChromeView: NSView {
   public var onZoomOut: (() -> Void)?
   public var onResetZoom: (() -> Void)?
   public var onFitAll: (() -> Void)?
+  public var onPreferredSizeChange: (() -> Void)?
+  private var isPopoverContent = false
 
   private let collapsedIcon = NSImageView(frame: .zero)
   private let collapsedZoom = NSTextField(labelWithString: "100%")
@@ -186,9 +188,18 @@ public final class CanvasChromeView: NSView {
   }
 
   public func setExpanded(_ expanded: Bool, animated: Bool = true) {
+    guard !isPopoverContent || expanded else { return }
     guard expanded != isExpanded else { return }
     isExpanded = expanded
     applyExpansion(animated: animated)
+  }
+
+  /// Reuse the controls, but let NSPopover own the surface and dismissal.
+  public func usePopoverPresentation() {
+    isPopoverContent = true
+    collapseButton.isHidden = true
+    setExpanded(true, animated: false)
+    refreshPlate()
   }
 
   public func apply(theme: MosaicTheme) {
@@ -343,6 +354,13 @@ public final class CanvasChromeView: NSView {
   }
 
   private func refreshPlate() {
+    if isPopoverContent {
+      layer?.backgroundColor = nil
+      layer?.borderWidth = 0
+      layer?.cornerRadius = 0
+      layer?.shadowOpacity = 0
+      return
+    }
     withEffectiveAppearance {
       theme.paintFloatingChrome(
         on: layer,
@@ -401,6 +419,7 @@ public final class CanvasChromeView: NSView {
     shortcutsButton.isOpen = isShortcutsOpen
     shortcutsGrid.isHidden = !isShortcutsOpen
     invalidateIntrinsicContentSize()
+    onPreferredSizeChange?()
   }
 
   private func applyShortcutRowTheme() {

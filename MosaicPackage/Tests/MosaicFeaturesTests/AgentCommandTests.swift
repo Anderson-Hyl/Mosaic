@@ -28,7 +28,7 @@ struct AgentCommandTests {
         phase: .ready,
         canvas: CanvasFeature.State(
           nodes: IdentifiedArray(uniqueElements: snapshot.nodes),
-          workspaces: snapshot.workspaces,
+          workspaces: snapshot.workspacePresentations,
           viewport: snapshot.viewport,
           backgroundStyle: snapshot.backgroundStyle
         ),
@@ -59,8 +59,9 @@ struct AgentCommandTests {
     let node = try #require(store.state.canvas.nodes[id: id])
     #expect(node.kind == .note)
     #expect(node.title == "Plan")
-    // Free means free: outside every region, overlapping no tile.
-    #expect(store.state.canvas.workspaces.region(containing: node.frame) == nil)
+    // Free means an explicit nil workspace id, independent of the legacy
+    // presentation rectangles.
+    #expect(node.workspaceID == nil)
     for other in store.state.canvas.nodes where other.id != id {
       #expect(!other.frame.intersects(node.frame))
     }
@@ -84,7 +85,7 @@ struct AgentCommandTests {
     )
 
     let node = try #require(store.state.canvas.nodes[id: id])
-    #expect(region.contains(node.frame))
+    #expect(region.frame.contains(node.frame.center))
     // The seeded region lays out in halves; landing there means taking a slot,
     // exactly as a user drop would.
     let slots = region.layout.slots(in: region.frame)
@@ -283,10 +284,10 @@ struct AgentCommandTests {
   }
 
   @Test
-  func updateWorkspaceRenamesRelaysOutLayoutAndMovesTheRegion() async throws {
+  func updateWorkspaceRenamesAndRecolorsWithoutLegacyGeometry() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
-    let moved = CanvasRect(x: 1_000, y: 1_000, width: 800, height: 600)
+    let originalFrame = region.frame
 
     await store.send(
       .agent(
@@ -294,17 +295,10 @@ struct AgentCommandTests {
           id: region.id,
           name: "Reference",
           summary: "Docs and notes",
-          layout: .quadrants,
-          accent: .orange,
-          frame: moved
+          accent: .orange
         )
       )
     )
-    // Geometry first, so the layout lays its slots out in the final frame and
-    // no later whole-array update reverts the targeted edits.
-    await store.receive(\.canvas.regionsChanged)
-    await store.receive(\.canvas.nodesMoved)
-    await store.receive(\.canvas.regionLayoutChanged)
     await store.receive(\.canvas.regionAccentChanged)
     await store.receive(\.workspaceRenameSubmitted)
     await store.receive(\.outlineLoaded)
@@ -313,9 +307,8 @@ struct AgentCommandTests {
     let updated = try #require(store.state.canvas.workspaces.first { $0.id == region.id })
     #expect(updated.name == "Reference")
     #expect(updated.summary == "Docs and notes")
-    #expect(updated.layout == .quadrants)
     #expect(updated.accent == .orange)
-    #expect(updated.frame == moved)
+    #expect(updated.frame == originalFrame, "workspace updates do not mutate legacy geometry")
     // The sidebar reads the outline, not the canvas.
     let outline = try await RoomStore.loadOutline()
     #expect(
@@ -328,7 +321,7 @@ struct AgentCommandTests {
   func deleteWorkspaceFreesItsTilesUnlessAskedToRemoveThem() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
-    let inside = store.state.canvas.nodes.filter { region.contains($0.frame) }.map(\.id)
+    let inside = store.state.canvas.nodes.filter { $0.workspaceID == region.id }.map(\.id)
     try #require(!inside.isEmpty)
 
     await store.send(.agent(.deleteWorkspace(id: region.id, deleteTiles: false)))
@@ -349,9 +342,7 @@ struct AgentCommandTests {
   func moveTileChangesWorkspaceMembershipByGeometry() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
-    let id = try #require(
-      store.state.canvas.nodes.first { region.contains($0.frame) }?.id
-    )
+    let id = try #require(store.state.canvas.nodes.first { $0.workspaceID == region.id }?.id)
 
     await store.send(
       .agent(
@@ -367,7 +358,7 @@ struct AgentCommandTests {
     await store.finish()
 
     let node = try #require(store.state.canvas.nodes[id: id])
-    #expect(store.state.canvas.workspaces.region(containing: node.frame) == nil)
+    #expect(node.workspaceID == region.id, "moving a tile does not change membership")
     #expect(store.state.canvas.nodes.last?.id == id, "raised means drawn last")
     // Forwarded to `.canvas(.nodesMoved)` / `.nodesReordered`, which carry the
     // memento — one command must not push two.

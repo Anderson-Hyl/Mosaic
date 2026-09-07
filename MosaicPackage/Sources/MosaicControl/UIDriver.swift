@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import MosaicCanvas
 import MosaicComponents
@@ -455,6 +456,16 @@ public enum UIDriver {
     send(.init(down: right ? .rightMouseUp : .leftMouseUp), at: point, in: window, modifiers)
   }
 
+  /// Move the pointer without pressing: hub handles and hover summaries.
+  /// Returns the hovered workspace hub, if the pointer landed on one.
+  @discardableResult
+  public static func hover(x: Double, y: Double) throws -> UUID? {
+    let canvas = try canvas()
+    guard let window = canvas.window else { throw Failure.noWindow }
+    send(.init(down: .mouseMoved), at: windowPoint(x: x, y: y, in: canvas), in: window, [])
+    return canvas.synthesizePointerHover(at: CGPoint(x: x, y: y))
+  }
+
   /// Press, move in steps, release — a real drag, so the canvas sees the
   /// intermediate positions and can highlight what the drop would land in.
   public static func drag(
@@ -708,6 +719,173 @@ public enum UIDriver {
     return box.image
   }
 
+  // MARK: - Recording the window
+
+  /// A take filmed by the app itself: ScreenCaptureKit frames of the drive
+  /// window written straight to an H.264 movie, so nobody has to reach for
+  /// the screen recorder and `tour-cut` has nothing to trim. Frames arrive
+  /// only when the window changes; the stop re-appends the last frame at
+  /// the stop time so a still ending keeps its length.
+  private final class WindowRecorder: NSObject, SCStreamOutput, @unchecked Sendable {
+    let path: String
+    let writer: AVAssetWriter
+    let input: AVAssetWriterInput
+    var stream: SCStream?
+    private let queue = DispatchQueue(label: "mosaic.tour.recorder")
+    private var sessionStarted = false
+    private var lastBuffer: CMSampleBuffer?
+    private(set) var frames = 0
+
+    init(path: String, width: Int, height: Int) throws {
+      self.path = path
+      let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+      try? FileManager.default.removeItem(at: url)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+      input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: width,
+        AVVideoHeightKey: height,
+        AVVideoCompressionPropertiesKey: [
+          AVVideoAverageBitRateKey: 16_000_000,
+          AVVideoExpectedSourceFrameRateKey: 60,
+          AVVideoMaxKeyFrameIntervalKey: 60,
+        ],
+      ])
+      input.expectsMediaDataInRealTime = true
+      guard writer.canAdd(input) else { throw Failure.captureFailed("cannot add a video track") }
+      writer.add(input)
+      super.init()
+    }
+
+    func attach(_ stream: SCStream) throws {
+      self.stream = stream
+      try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+      guard type == .screen, sampleBuffer.isValid,
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+        let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue
+      else { return }
+      append(sampleBuffer)
+    }
+
+    private func append(_ sampleBuffer: CMSampleBuffer) {
+      let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+      if !sessionStarted {
+        guard writer.startWriting() else { return }
+        writer.startSession(atSourceTime: time)
+        sessionStarted = true
+      }
+      guard writer.status == .writing, input.isReadyForMoreMediaData else { return }
+      if input.append(sampleBuffer) {
+        frames += 1
+        lastBuffer = sampleBuffer
+      }
+    }
+
+    /// Finish the movie; the reply carries how many frames the take drew.
+    func finish() -> Int {
+      let done = DispatchSemaphore(value: 0)
+      queue.async {
+        if let last = self.lastBuffer, self.sessionStarted {
+          var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            decodeTimeStamp: .invalid)
+          var copy: CMSampleBuffer?
+          if CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: last, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleBufferOut: &copy) == noErr, let copy {
+            self.append(copy)
+          }
+        }
+        if self.sessionStarted {
+          self.input.markAsFinished()
+          self.writer.finishWriting { done.signal() }
+        } else {
+          self.writer.cancelWriting()
+          done.signal()
+        }
+      }
+      _ = done.wait(timeout: .now() + 10)
+      return frames
+    }
+  }
+
+  private static var recorder: WindowRecorder?
+
+  public static func startRecording(to path: String) throws -> [String: Any] {
+    guard recorder == nil else { throw Failure.captureFailed("a recording is already running") }
+    guard let window else { throw Failure.noWindow }
+    final class Box: @unchecked Sendable {
+      var recorder: WindowRecorder?
+      var error: String?
+      var done = false
+    }
+    let box = Box()
+    let windowID = CGWindowID(window.windowNumber)
+    Task.detached {
+      defer { box.done = true }
+      do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let target = content.windows.first(where: { $0.windowID == windowID }) else {
+          box.error = "the window is not on screen for ScreenCaptureKit"
+          return
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let scale = CGFloat(filter.pointPixelScale)
+        let width = Int(filter.contentRect.width * scale) / 2 * 2
+        let height = Int(filter.contentRect.height * scale) / 2 * 2
+        let configuration = SCStreamConfiguration()
+        configuration.width = width
+        configuration.height = height
+        configuration.showsCursor = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.queueDepth = 6
+        let recorder = try WindowRecorder(path: path, width: width, height: height)
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        try recorder.attach(stream)
+        try await stream.startCapture()
+        box.recorder = recorder
+      } catch {
+        box.error = String(describing: error)
+      }
+    }
+    let deadline = Date(timeIntervalSinceNow: 8.0)
+    while !box.done, Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    guard let started = box.recorder else {
+      throw Failure.captureFailed(box.error ?? "ScreenCaptureKit did not start in time")
+    }
+    recorder = started
+    return ["ok": true, "path": path, "width": started.input.outputSettings?[AVVideoWidthKey] as Any,
+      "height": started.input.outputSettings?[AVVideoHeightKey] as Any,
+      "startedAt": Date().timeIntervalSince1970]
+  }
+
+  public static func stopRecording() throws -> [String: Any] {
+    guard let running = recorder else { throw Failure.captureFailed("no recording is running") }
+    recorder = nil
+    final class Box: @unchecked Sendable { var done = false }
+    let box = Box()
+    if let stream = running.stream {
+      Task.detached {
+        defer { box.done = true }
+        try? await stream.stopCapture()
+      }
+      let deadline = Date(timeIntervalSinceNow: 5.0)
+      while !box.done, Date() < deadline {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+      }
+    }
+    let frames = running.finish()
+    return ["ok": true, "path": running.path, "frames": frames, "stoppedAt": Date().timeIntervalSince1970]
+  }
+
   private static func writeCapture(_ data: Data, to path: String) throws {
     let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     do {
@@ -769,6 +947,13 @@ public enum UIDriver {
   private static func clickView(_ view: NSView, in window: NSWindow) {
     if let field = view as? MosaicTextField {
       field.focus()
+    }
+    // An AppKit button tracks the mouse in a nested loop until a real
+    // mouse-up arrives through the event queue; a synthesized pair never
+    // gets there. Press it the way a key equivalent would.
+    if let button = view as? NSButton, !(view is MosaicButton), !(view is MosaicGlyphButton) {
+      button.performClick(nil)
+      return
     }
     let local = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
     let point = view.convert(local, to: nil)

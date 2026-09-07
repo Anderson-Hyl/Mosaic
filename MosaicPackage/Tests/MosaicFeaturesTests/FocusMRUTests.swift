@@ -144,4 +144,27 @@ struct FocusMRUTests {
     #expect(store.state.focusMRU.ids(in: roomID) == [first])
     await store.finish()
   }
+
+  @Test
+  func foldedHiddenMembersAreSkippedWithoutReorderingTheStoredStack() async throws {
+    let store = try await readyStore()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    await store.send(.workspaceHarnessModeChanged(true))
+    await store.send(.canvas(.focusNode(first)))
+    await store.send(.canvas(.focusNode(second)))
+    await store.send(.canvas(.focusNode(third)))
+    #expect(store.state.focusMRU.ids(in: roomID) == [third, second, first])
+
+    await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
+    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: first))
+    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: third))
+    await store.send(.mru(.bounce))
+
+    #expect(store.state.canvas.focusedNodeID == first)
+    #expect(
+      store.state.focusMRU.ids(in: roomID) == [first, second, third],
+      "the hidden second entry stays in place while eligible entries swap"
+    )
+    await store.finish()
+  }
 }

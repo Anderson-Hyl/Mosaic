@@ -191,7 +191,8 @@ struct RegionMaximizeTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = makeCanvas(nodes: [inside], workspaces: [target])
     defer { window.orderOut(nil) }
@@ -254,7 +255,8 @@ struct RegionMaximizeTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -180, y: -100, width: 100, height: 80)
+      frame: CanvasRect(x: -180, y: -100, width: 100, height: 80),
+      workspaceID: target.id
     )
     let free = CanvasNode(
       kind: .note,
@@ -313,7 +315,8 @@ struct RegionMaximizeTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = makeCanvas(nodes: [inside], workspaces: [target])
     defer { window.orderOut(nil) }
@@ -524,7 +527,8 @@ struct RegionMaximizeTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = fullscreenCanvas(frame: frame, target: target, nodes: [inside])
     defer { window.orderOut(nil) }
@@ -534,13 +538,15 @@ struct RegionMaximizeTests {
 
     let presented = presentedFrame(of: inside.frame, in: frame)
     let start = NSPoint(x: presented.midX, y: presented.minY + 6)
-    let end = NSPoint(x: start.x + 40, y: start.y + 30)
+    // Keep the vertical delta away from the canvas alignment-guide threshold;
+    // this assertion is about projection inversion, not guide snapping.
+    let end = NSPoint(x: start.x + 40, y: start.y + 50)
     drag(from: start, to: end, in: canvas, window: window)
 
     let (scaleX, scaleY) = scales(of: frame)
     let update = try #require(moved.first { $0.id == inside.id })
     #expect(abs(update.frame.minX - (inside.frame.minX + 40 / scaleX)) < 0.01)
-    #expect(abs(update.frame.minY - (inside.frame.minY + 30 / scaleY)) < 0.01)
+    #expect(abs(update.frame.minY - (inside.frame.minY + 50 / scaleY)) < 0.01)
     #expect(update.frame.size == inside.frame.size, "a move must not resize")
 
     let insideHost = try #require(host(for: inside.id, in: canvas))
@@ -550,15 +556,16 @@ struct RegionMaximizeTests {
     )
   }
 
-  /// What leaves the workspace leaves the presentation, so a fullscreen drag
-  /// is clamped: a pane cannot be pushed off its own window.
+  /// The workspace presentation clamps a member pane to its visible bounds;
+  /// frame clamping does not alter the explicit membership.
   @Test func fullscreenDragsAreClampedInsideTheWorkspace() throws {
     let frame = CanvasRect(x: -200, y: -150, width: 400, height: 300)
     let target = region(frame: frame)
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = fullscreenCanvas(frame: frame, target: target, nodes: [inside])
     defer { window.orderOut(nil) }
@@ -573,7 +580,10 @@ struct RegionMaximizeTests {
     let update = try #require(moved.first { $0.id == inside.id })
     #expect(abs(update.frame.maxX - frame.maxX) < 0.01, "stops at the workspace's right edge")
     #expect(abs(update.frame.maxY - frame.maxY) < 0.01, "stops at the workspace's bottom edge")
-    #expect(target.contains(update.frame), "the tile is still a member")
+    #expect(
+      canvas.currentSnapshot.nodes.first(where: { $0.id == inside.id })?.workspaceID == target.id,
+      "frame clamping must not change explicit membership"
+    )
   }
 
   @Test func resizingATileInFullscreenResizesTheWorld() throws {
@@ -582,7 +592,8 @@ struct RegionMaximizeTests {
     let inside = CanvasNode(
       kind: .note,
       title: "Inside",
-      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80)
+      frame: CanvasRect(x: -100, y: -50, width: 100, height: 80),
+      workspaceID: target.id
     )
     let (window, canvas) = fullscreenCanvas(frame: frame, target: target, nodes: [inside])
     defer { window.orderOut(nil) }
@@ -660,7 +671,9 @@ struct RegionMaximizeTests {
     let frame = CanvasRect(x: -200, y: -150, width: 400, height: 300)
     let target = region(frame: frame, layout: .halves)
     let slots = WorkspaceLayout.halves.slots(in: frame)
-    let tile = CanvasNode(kind: .note, title: "One", frame: try #require(slots.first))
+    let tile = CanvasNode(
+      kind: .note, title: "One", frame: try #require(slots.first), workspaceID: target.id
+    )
     let (window, canvas) = fullscreenCanvas(frame: frame, target: target, nodes: [tile])
     defer { window.orderOut(nil) }
 

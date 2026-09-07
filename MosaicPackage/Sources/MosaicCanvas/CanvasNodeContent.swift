@@ -26,8 +26,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onGitFollowContainer: ((CanvasNodeID) -> Void)?
   public var onGitMoveIntoWorkspace: ((CanvasNodeID, UUID) -> Void)?
   public var onGitBindContainer: ((CanvasNodeID) -> Void)?
-  /// Folder a terminal on this node should open in, derived from whichever
-  /// workspace region contains it. Nil for a free tile.
+  /// Folder a terminal on this node should open in, resolved from its explicit
+  /// workspace id and the room directory. Nil means this is a free tile.
   public var workingDirectoryForNode: ((CanvasNodeID) -> String?)?
   /// Session ids stored on other agent tiles, used so Codex adoption
   /// does not bind two tiles to the same conversation.

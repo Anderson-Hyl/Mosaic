@@ -80,6 +80,21 @@ public final class CanvasWorkspaceNSView: NSView {
     didSet { jumpPaletteButton.onActivate = onJumpPalette }
   }
 
+  /// Standalone canvases retain navigation; a host with a visible native
+  /// toolbar can provide it once at window level instead.
+  public var navigationIsInWindowToolbar = false {
+    didSet {
+      guard navigationIsInWindowToolbar != oldValue else { return }
+      refreshNavigationChrome()
+      refreshSidebarChrome()
+      refreshRoomInfoChrome()
+      renderSoundtrackTransport()
+      renderAttentionPill()
+      chromeView.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
+      if navigationIsInWindowToolbar { chromeView.setExpanded(false, animated: false) }
+    }
+  }
+
   public var onToggleSidebar: (() -> Void)? {
     didSet { sidebarButton.onActivate = onToggleSidebar }
   }
@@ -152,6 +167,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private var attentionCount = 0
   private var attentionTitles: [String] = []
   private var attentionToSoundtrack: NSLayoutConstraint?
+  private lazy var attentionAtTrailing = attentionPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
   private var pathFocus: RoomPathFocus?
 
   /// Injected from above the canvas so sessions survive this view being rebuilt.
@@ -244,6 +260,9 @@ public final class CanvasWorkspaceNSView: NSView {
       equalTo: lobbyButton.trailingAnchor,
       constant: 8
     )
+    chromeAtLeading = chromeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+    roomAfterLobby = roomPill.leadingAnchor.constraint(equalTo: lobbyButton.trailingAnchor, constant: 8)
+    roomAtLeading = roomPill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
 
     NSLayoutConstraint.activate([
       canvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -257,7 +276,6 @@ public final class CanvasWorkspaceNSView: NSView {
       lobbyButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       lobbyButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      roomPill.leadingAnchor.constraint(equalTo: lobbyButton.trailingAnchor, constant: 8),
       roomPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       chromeView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
@@ -268,10 +286,6 @@ public final class CanvasWorkspaceNSView: NSView {
       roomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
-      soundtrackTransport.trailingAnchor.constraint(
-        equalTo: roomButton.leadingAnchor,
-        constant: -8
-      ),
       soundtrackTransport.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       attentionPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
@@ -285,6 +299,7 @@ public final class CanvasWorkspaceNSView: NSView {
       minimapView.heightAnchor.constraint(equalToConstant: 132),
     ])
 
+    refreshRoomInfoChrome()
     canvasView.onCanvasFloorClick = { [weak self] in
       self?.chromeView.setExpanded(false)
       self?.onDismissSidebarOverlay?()
@@ -305,6 +320,13 @@ public final class CanvasWorkspaceNSView: NSView {
     // follows the canvas directly.
     canvasView.onSceneUpdated = { [weak self] snapshot in
       guard let self else { return }
+      var hubs: [CanvasWorkspace]?
+#if DEBUG
+      if self.canvasView.workspaceRendererMode == .harness,
+        self.canvasView.workspaceHarnessController.isCirclePreview {
+        hubs = self.canvasView.workspaceHarnessController.workspaceValues
+      }
+#endif
       self.minimapView.apply(
         snapshot: snapshot,
         canvasViewSize: CanvasSize(
@@ -312,7 +334,9 @@ public final class CanvasWorkspaceNSView: NSView {
           height: self.canvasView.bounds.height
         ),
         theme: self.theme,
-        activeWorkspaceID: self.canvasView.activeWorkspaceID
+        activeWorkspaceID: hubs == nil ? self.canvasView.activeWorkspaceID : self.canvasView.workspaceHubPresentation.expandedWorkspaceID,
+        hubWorkspaces: hubs,
+        revealedMemberIDs: self.canvasView.workspaceHubPresentation.revealedMemberIDs
       )
     }
 
@@ -331,6 +355,20 @@ public final class CanvasWorkspaceNSView: NSView {
   private var chromeAfterSidebar: NSLayoutConstraint?
   private var chromeAfterRoomPill: NSLayoutConstraint?
   private var chromeAfterLobby: NSLayoutConstraint?
+  private var chromeAtLeading: NSLayoutConstraint?
+  private lazy var soundtrackAfterRoom = soundtrackTransport.trailingAnchor.constraint(equalTo: roomButton.leadingAnchor, constant: -8)
+  private lazy var soundtrackAtTrailing = soundtrackTransport.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
+
+  private func refreshRoomInfoChrome() {
+    roomButton.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
+    soundtrackAfterRoom.isActive = false
+    soundtrackAtTrailing.isActive = false
+    if navigationIsInWindowToolbar { soundtrackAtTrailing.isActive = true }
+    else { soundtrackAfterRoom.isActive = true }
+  }
+
+  private var roomAfterLobby: NSLayoutConstraint?
+  private var roomAtLeading: NSLayoutConstraint?
   private var overlayConstraints: [NSLayoutConstraint] = []
   private var isAnimatingOverlay = false
   private let overlayExpansionDuration: TimeInterval = 0.12
@@ -342,18 +380,29 @@ public final class CanvasWorkspaceNSView: NSView {
   private func refreshSidebarChrome() {
     sidebarButton.isHidden = true
     chromeAfterSidebar?.isActive = false
+    chromeAfterRoomPill?.isActive = false
+    chromeAfterLobby?.isActive = false
+    chromeAtLeading?.isActive = false
+    roomAfterLobby?.isActive = false
+    roomAtLeading?.isActive = false
+    if navigationIsInWindowToolbar { roomAtLeading?.isActive = true }
+    else { roomAfterLobby?.isActive = true }
     if isSidebarPinned {
       roomPill.isHidden = true
-      chromeAfterRoomPill?.isActive = false
-      chromeAfterLobby?.isActive = true
+      if navigationIsInWindowToolbar { chromeAtLeading?.isActive = true }
+      else { chromeAfterLobby?.isActive = true }
       return
     }
-    roomPill.isHidden = false
+    roomPill.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
     chromeAfterRoomPill?.isActive = true
-    chromeAfterLobby?.isActive = false
     if !isAnimatingOverlay {
       roomPill.alphaValue = isSidebarOverlayExpanded ? 0 : 1
     }
+  }
+
+  private func refreshNavigationChrome() {
+    jumpPaletteButton.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
+    lobbyButton.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
   }
 
   private func refreshLobbyButton() {
@@ -377,7 +426,7 @@ public final class CanvasWorkspaceNSView: NSView {
     isSidebarOverlayExpanded = true
 
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let shouldAnimate = animated && !reduceMotion && window != nil
+    let shouldAnimate = animated && !navigationIsInWindowToolbar && !reduceMotion && window != nil
     if shouldAnimate {
       growOverlay(overlay, expanding: true)
     } else {
@@ -385,6 +434,7 @@ public final class CanvasWorkspaceNSView: NSView {
       NSLayoutConstraint.activate(overlayConstraints)
       overlay.alphaValue = 1
       roomPill.alphaValue = 0
+      isAnimatingOverlay = false
       layoutSubtreeIfNeeded()
     }
   }
@@ -399,7 +449,7 @@ public final class CanvasWorkspaceNSView: NSView {
       self?.roomPill.alphaValue = 1
     }
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if animated, !reduceMotion, overlay.superview === self, window != nil {
+    if animated, !navigationIsInWindowToolbar, !reduceMotion, overlay.superview === self, window != nil {
       growOverlay(overlay, expanding: false, completion: finish)
     } else {
       finish()
@@ -563,11 +613,10 @@ public final class CanvasWorkspaceNSView: NSView {
     if snapshot.isPresentingMaximize {
       onDismissSidebarOverlay?()
     }
-    chromeView.isHidden = snapshot.isPresentingMaximize
+    chromeView.isHidden = snapshot.isPresentingMaximize || navigationIsInWindowToolbar
     minimapView.isHidden = snapshot.isPresentingMaximize
-    roomButton.isHidden = snapshot.isPresentingMaximize
-    jumpPaletteButton.isHidden = snapshot.isPresentingMaximize
-    lobbyButton.isHidden = snapshot.isPresentingMaximize
+    refreshRoomInfoChrome()
+    refreshNavigationChrome()
     sidebarButton.isHidden = true
     if snapshot.isPresentingMaximize {
       roomPill.isHidden = true
@@ -590,7 +639,7 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func renderSoundtrackTransport() {
-    if isPresentingMaximize {
+    if isPresentingMaximize || navigationIsInWindowToolbar {
       soundtrackTransport.isHidden = true
       return
     }
@@ -624,6 +673,8 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func renderAttentionPill() {
+    attentionToSoundtrack?.isActive = !navigationIsInWindowToolbar
+    attentionAtTrailing.isActive = navigationIsInWindowToolbar
     if isPresentingMaximize {
       attentionPill.isHidden = true
       pathFocusPill.isHidden = true
