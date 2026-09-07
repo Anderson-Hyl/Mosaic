@@ -37,12 +37,18 @@ struct OverviewTests {
     let origin = CanvasViewport(center: CanvasPoint(x: 80, y: 40), zoom: 1)
     await store.send(.canvas(.viewportSettled(origin)))
 
-    let frame = try #require(
-      CanvasFeature.roomFrame(
-        nodes: store.state.canvas.nodes,
-        workspaces: store.state.canvas.workspaces
-      )
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: store.state.canvas.workspaceDomains,
+      nodes: Array(store.state.canvas.nodes)
     )
+    let frame = try #require({
+      let overview = WorkspaceHubProjection.overviewLayout(
+        workspaces: store.state.canvas.workspaceDomains,
+        nodes: Array(store.state.canvas.nodes),
+        expandedLayouts: scene.expandedLayouts
+      )
+      return overview.bounds.isEmpty ? nil : overview.bounds
+    }())
     let expected = CanvasFeature.overviewViewport(
       fitting: frame,
       in: viewSize,
@@ -142,12 +148,18 @@ struct OverviewTests {
     #expect(store.state.overview?.originViewport == origin)
     #expect(store.state.canvas.maximizedNodeID == first)
     #expect(store.state.canvas.focusedNodeID == nil)
-    let frame = try #require(
-      CanvasFeature.roomFrame(
-        nodes: store.state.canvas.nodes,
-        workspaces: store.state.canvas.workspaces
-      )
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: store.state.canvas.workspaceDomains,
+      nodes: Array(store.state.canvas.nodes)
     )
+    let frame = try #require({
+      let overview = WorkspaceHubProjection.overviewLayout(
+        workspaces: store.state.canvas.workspaceDomains,
+        nodes: Array(store.state.canvas.nodes),
+        expandedLayouts: scene.expandedLayouts
+      )
+      return overview.bounds.isEmpty ? nil : overview.bounds
+    }())
     #expect(
       store.state.canvas.viewport
         == CanvasFeature.overviewViewport(
@@ -204,7 +216,6 @@ struct OverviewTests {
     let store = try await readyStore()
     let viewSize = CanvasSize(width: 520, height: 360)
     await store.send(.canvas(.viewSizeChanged(viewSize)))
-    await store.send(.workspaceHarnessModeChanged(true))
     let roomID = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.activeWorkspaceID)
     let memberID = try #require(store.state.canvas.nodes.first?.id)

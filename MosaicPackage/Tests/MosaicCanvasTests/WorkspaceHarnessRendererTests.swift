@@ -719,7 +719,6 @@ struct WorkspaceHarnessRendererTests {
     window.isReleasedWhenClosed = false
     let canvas = InfiniteCanvasNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     canvas.sceneAnimationDuration = 0.22
-    canvas.workspaceRendererMode = .harness
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     window.layoutIfNeeded()
@@ -795,7 +794,6 @@ struct WorkspaceHarnessRendererTests {
       nodes: [tile],
       viewport: .default
     )
-    canvas.workspaceRendererMode = .harness
     canvas.apply(snapshot: normal, forceViewport: true)
     guard let host = firstHost(for: nodeID, in: canvas), let content = host.contentView else {
       Issue.record("expected a stable tile host and content view")
@@ -807,8 +805,6 @@ struct WorkspaceHarnessRendererTests {
     let anchor = canvas.currentSnapshot.workspaces.first?.workspace.anchor
 
     sessions.attention.markRunning(for: nodeID)
-    canvas.workspaceRendererMode = .legacyRegions
-    canvas.workspaceRendererMode = .harness
     #expect(host.contentView === content)
     #expect(canvas.currentSnapshot.nodes.map(\.id) == ids)
     #expect(canvas.currentSnapshot.nodes.map(\.frame) == frames)
@@ -819,7 +815,7 @@ struct WorkspaceHarnessRendererTests {
       workspaces: [region],
       nodes: [tile],
       viewport: .default,
-      maximizedRegionID: workspaceID
+      maximizedNodeID: nodeID
     )
     canvas.apply(snapshot: maximized, forceViewport: true)
     #expect(canvas.workspaceHarnessController.harnessLayer.isHidden)
@@ -827,21 +823,5 @@ struct WorkspaceHarnessRendererTests {
     #expect(canvas.workspaceHarnessController.visibility.wires.isEmpty)
     #expect(layer(named: "mosaic.workspacePort", from: host)?.isHidden == true)
     #expect(host.contentView === content)
-  }
-
-  @Test
-  func disabledHarnessClearsPresentationButKeepsScene() {
-    let controller = WorkspaceHarnessController()
-    controller.apply(workspaces: [workspace()], nodes: [node()])
-    controller.project(
-      viewport: .default,
-      viewSize: CanvasSize(width: 800, height: 600)
-    )
-    let world = controller.worldScene
-    controller.isEnabled = false
-    #expect(controller.worldScene == world)
-    #expect(controller.visibleHubViews.isEmpty)
-    #expect(controller.visibility.wires.isEmpty)
-    #expect(controller.harnessLayer.isHidden)
   }
 }

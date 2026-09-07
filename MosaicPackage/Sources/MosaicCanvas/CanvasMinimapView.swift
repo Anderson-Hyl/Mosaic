@@ -2,17 +2,17 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Bottom-right overview of the whole canvas: identity-colored Hub markers
-/// (or legacy workspace blocks), small tile marks, and the current viewport
-/// as an outline. Deliberately impressionistic — it answers "where am I and
-/// what else is out there", not "what does that note say".
+/// Bottom-right overview of the whole canvas: identity-colored Hub markers,
+/// small tile marks, and the current viewport as an outline. Deliberately
+/// impressionistic — it answers "where am I and what else is out there", not
+/// "what does that note say".
 @MainActor
 public final class CanvasMinimapView: NSView {
   private var snapshot = CanvasSceneSnapshot()
   private var canvasViewSize = CanvasSize.zero
   private var theme = MosaicTheme.standard
   private var activeWorkspaceID: UUID?
-  private var hubWorkspaces: [CanvasWorkspace]?
+  private var hubWorkspaces: [CanvasWorkspace] = []
   private var revealedMemberIDs: Set<CanvasNodeID> = []
   private var surfaceColors: [NSColor] = []
   private var gradients: [WorkspaceAccent: NSGradient] = [:]
@@ -39,7 +39,7 @@ public final class CanvasMinimapView: NSView {
     canvasViewSize: CanvasSize,
     theme: MosaicTheme,
     activeWorkspaceID: UUID? = nil,
-    hubWorkspaces: [CanvasWorkspace]? = nil,
+    hubWorkspaces: [CanvasWorkspace] = [],
     revealedMemberIDs: Set<CanvasNodeID> = []
   ) {
     self.snapshot = snapshot
@@ -64,15 +64,11 @@ public final class CanvasMinimapView: NSView {
 
   public override func rightMouseDown(with event: NSEvent) {}
 
-  static func worldBounds(snapshot: CanvasSceneSnapshot, hubs: [CanvasWorkspace]?) -> CanvasRect {
+  static func worldBounds(snapshot: CanvasSceneSnapshot, hubs: [CanvasWorkspace]) -> CanvasRect {
     var world = CanvasRect.zero
-    if let hubs {
-      for workspace in hubs {
-        guard let anchor = workspace.anchor, anchor.x.isFinite, anchor.y.isFinite else { continue }
-        world = world.union(CanvasRect(x: anchor.x - 40, y: anchor.y - 40, width: 80, height: 80))
-      }
-    } else {
-      for region in snapshot.workspaces where !region.frame.isEmpty { world = world.union(region.frame) }
+    for workspace in hubs {
+      guard let anchor = workspace.anchor, anchor.x.isFinite, anchor.y.isFinite else { continue }
+      world = world.union(CanvasRect(x: anchor.x - 40, y: anchor.y - 40, width: 80, height: 80))
     }
     for node in snapshot.nodes { world = world.union(node.frame) }
     return world.isEmpty ? world : world.expanded(by: 80)
@@ -92,8 +88,8 @@ public final class CanvasMinimapView: NSView {
       width: diameter, height: diameter)
   }
 
-  static func visibleMemberIDs(nodes: [CanvasNode], hubs: [CanvasWorkspace]?, revealed: Set<CanvasNodeID>) -> Set<CanvasNodeID> {
-    let folded = Set((hubs ?? []).filter(\.isFolded).map(\.id))
+  static func visibleMemberIDs(nodes: [CanvasNode], hubs: [CanvasWorkspace], revealed: Set<CanvasNodeID>) -> Set<CanvasNodeID> {
+    let folded = Set(hubs.filter(\.isFolded).map(\.id))
     return Set(nodes.filter { node in
       node.workspaceID.map { !folded.contains($0) || revealed.contains(node.id) } ?? true
     }.map(\.id))
@@ -135,44 +131,6 @@ public final class CanvasMinimapView: NSView {
       )
     }
 
-    for region in snapshot.workspaces where hubWorkspaces == nil && !region.frame.isEmpty {
-      let rgba = region.accent.rgba
-      let accent = NSColor(
-        srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: 1
-      )
-      let selected = region.id == activeWorkspaceID
-      let chrome = theme.selectionChrome(isSelected: selected)
-      let rect = mapped(region.frame)
-      let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
-      accent.withAlphaComponent(selected ? chrome.washAlpha : theme.alphaSubtle).setFill()
-      path.fill()
-      // Selection speaks the system accent here as on the canvas; the
-      // workspace's own colour stays in the wash and the chip mark.
-      if selected {
-        theme.colors.accent.setStroke()
-      } else {
-        accent.withAlphaComponent(theme.alphaStroke).setStroke()
-      }
-      path.lineWidth = chrome.borderWidth
-      path.stroke()
-      // The canvas header's name chip at map scale: a small solid mark in
-      // the top-left corner, not the old full-width band sliver.
-      if rect.width >= 10, rect.height >= 8 {
-        let chip = NSBezierPath(
-          roundedRect: CGRect(
-            x: rect.minX + 2,
-            y: rect.minY + 2,
-            width: min(10, rect.width * 0.4),
-            height: 3
-          ),
-          xRadius: 1.5,
-          yRadius: 1.5
-        )
-        accent.setFill()
-        chip.fill()
-      }
-    }
-
     let visible = Self.visibleMemberIDs(nodes: snapshot.nodes, hubs: hubWorkspaces, revealed: revealedMemberIDs)
     for node in snapshot.nodes where visible.contains(node.id) {
       let mark = NSBezierPath(roundedRect: mapped(node.frame), xRadius: 1.5, yRadius: 1.5)
@@ -188,30 +146,29 @@ public final class CanvasMinimapView: NSView {
       }
     }
 
-    if let hubs = hubWorkspaces {
-      let colors = [MosaicPalette.resolved(theme.colors.background), MosaicPalette.resolved(theme.colors.canvasBackground)]
-      if colors != surfaceColors {
-        surfaceColors = colors
-        gradients.removeAll(keepingCapacity: true)
+    let colors = [MosaicPalette.resolved(theme.colors.background), MosaicPalette.resolved(theme.colors.canvasBackground)]
+    if colors != surfaceColors {
+      surfaceColors = colors
+      gradients.removeAll(keepingCapacity: true)
+    }
+    let ordered = hubWorkspaces.filter { $0.id != activeWorkspaceID }
+      + hubWorkspaces.filter { $0.id == activeWorkspaceID }
+    for workspace in ordered {
+      guard let anchor = workspace.anchor,
+        let rect = Self.hubRect(anchor: anchor, world: world, content: content) else { continue }
+      let accent = MosaicPalette.color(workspace.accent.rgba)
+      if gradients[workspace.accent] == nil {
+        gradients[workspace.accent] = WorkspaceIdentityGradient.make(accent: workspace.accent, baseColors: colors)
       }
-      let ordered = hubs.filter { $0.id != activeWorkspaceID } + hubs.filter { $0.id == activeWorkspaceID }
-      for workspace in ordered {
-        guard let anchor = workspace.anchor,
-          let rect = Self.hubRect(anchor: anchor, world: world, content: content) else { continue }
-        let accent = MosaicPalette.color(workspace.accent.rgba)
-        if gradients[workspace.accent] == nil {
-          gradients[workspace.accent] = WorkspaceIdentityGradient.make(accent: workspace.accent, baseColors: colors)
-        }
-        let circle = NSBezierPath(ovalIn: rect)
-        gradients[workspace.accent]?.draw(in: circle, angle: 90)
-        accent.setStroke()
-        circle.lineWidth = 1.5
-        circle.stroke()
-        if workspace.id == activeWorkspaceID {
-          let ring = NSBezierPath(ovalIn: rect.insetBy(dx: -2, dy: -2))
-          ring.lineWidth = 1
-          ring.stroke()
-        }
+      let circle = NSBezierPath(ovalIn: rect)
+      gradients[workspace.accent]?.draw(in: circle, angle: 90)
+      accent.setStroke()
+      circle.lineWidth = 1.5
+      circle.stroke()
+      if workspace.id == activeWorkspaceID {
+        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: -2, dy: -2))
+        ring.lineWidth = 1
+        ring.stroke()
       }
     }
 

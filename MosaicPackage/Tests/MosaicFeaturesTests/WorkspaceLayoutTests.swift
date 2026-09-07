@@ -198,41 +198,6 @@ struct WorkspaceLayoutTests {
     )
   }
 
-  @Test
-  func creatingASecondTileInFillPromotesToHalves() async throws {
-    _ = try await RoomStore.seedDemoRoom()
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
-    store.exhaustivity = .off
-    await store.send(.viewAppeared)
-    await store.receive(\.roomLoaded)
-    await store.receive(\.outlineLoaded)
-
-    let workspaceID = try #require(store.state.activeWorkspaceID)
-    let regionFrame = try #require(
-      store.state.canvas.workspaces.first { $0.id == workspaceID }?.frame
-    )
-    let members = store.state.canvas.nodes.filter { $0.workspaceID == workspaceID }
-    for node in members.dropFirst() {
-      await store.send(
-        .setWorkspaceMembership(nodeIDs: [node.id], workspaceID: nil)
-      )
-    }
-    await store.send(.canvas(.regionLayoutChanged(id: workspaceID, layout: .fill)))
-    #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .fill)
-
-    await store.send(
-      .canvas(
-        .createTile(kind: .note, at: regionFrame.center, workspaceID: workspaceID)
-      )
-    )
-    #expect(store.state.canvas.workspaces.first { $0.id == workspaceID }?.layout == .halves)
-    let slots = WorkspaceLayout.halves.slots(in: regionFrame)
-    let inside = store.state.canvas.nodes.filter { $0.workspaceID == workspaceID }
-    #expect(inside.count == 2)
-    for node in inside {
-      #expect(slots.contains(node.frame))
-    }
-  }
 
   /// Free tiles are left alone by a layout change.
   @Test

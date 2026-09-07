@@ -17,7 +17,7 @@ struct CanvasMinimapHubTests {
     ], nodes: [node])
     let world = CanvasMinimapView.worldBounds(snapshot: snapshot, hubs: [workspace])
     #expect(world.width < 1000)
-    #expect(CanvasMinimapView.worldBounds(snapshot: snapshot, hubs: nil).width > 10000)
+    #expect(CanvasMinimapView.worldBounds(snapshot: snapshot, hubs: []).width < 1000)
     workspace.isFolded = true
     expectNoDifference(CanvasMinimapView.worldBounds(snapshot: snapshot, hubs: [workspace]), world)
     expectNoDifference(CanvasMinimapView.visibleMemberIDs(nodes: [node], hubs: [workspace], revealed: []), [])

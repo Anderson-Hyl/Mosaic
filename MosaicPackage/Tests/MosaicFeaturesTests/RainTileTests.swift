@@ -40,7 +40,7 @@ struct RainTileTests {
   }
 
   @Test
-  func aWorkspaceOffersWallpaperAlongsideFun() {
+  func aWorkspaceOffersRadialArrangeWithoutWallpaper() {
     let region = CanvasWorkspacePresentation(
       id: UUID(),
       name: "API",
@@ -51,7 +51,7 @@ struct RainTileTests {
       isPresentingMaximize: false
     ).compactMap(\.item?.id)
     #expect(ids.contains(CanvasWorkspaceViewController.funMenuID))
-    #expect(ids.contains(CanvasWorkspaceViewController.wallpaperMenuID))
+    #expect(!ids.contains(CanvasWorkspaceViewController.wallpaperMenuID))
   }
 
   @Test

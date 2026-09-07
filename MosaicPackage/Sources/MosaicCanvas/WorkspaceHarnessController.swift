@@ -2,15 +2,6 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Presentation-only rollout switch for the workspace canvas.
-///
-/// The legacy rectangle renderer remains the default. Harness mode projects
-/// explicit workspace membership and owns hub/wire pointer interactions.
-public enum WorkspaceRendererMode: String, Equatable, Sendable {
-  case legacyRegions
-  case harness
-}
-
 /// One view-space command consumed by the harness' single Core Graphics pass.
 public struct WorkspaceHarnessWireCommand {
   public var curve: CubicBezier
@@ -1816,10 +1807,6 @@ public final class WorkspaceHarnessController {
 #endif
   public var wireLayer: WorkspaceHarnessLayer { harnessLayer }
 
-  /// Standalone controller instances are enabled by default for focused
-  /// renderer tests. The canvas switches this off while legacy regions are the
-  /// active presentation, so attention callbacks never reveal hidden harness
-  /// chrome during the rollout.
   public var isEnabled = true {
     didSet {
       guard isEnabled != oldValue else { return }

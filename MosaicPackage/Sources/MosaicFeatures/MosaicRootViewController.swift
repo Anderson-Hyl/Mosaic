@@ -29,7 +29,6 @@ public final class MosaicRootViewController: NSViewController {
   private var webAddressSheet: WebAddressSheetViewController?
   private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
-  private var wallpaperSheet: WallpaperSheetViewController?
   private var newItemSheet: NewItemSheetViewController?
   private var jumpPalette: JumpPaletteViewController?
   private var jumpPaletteElsewhere: [RoomStore.TileJumpRecord] = []
@@ -314,7 +313,6 @@ public final class MosaicRootViewController: NSViewController {
   /// The ⌘⇧digit path, minus the key: the tour driver enters here too.
   private func selectWorkspace(shortcutDigit digit: Int) -> Bool {
     guard canvasKeyboardShortcutsAreAvailable(),
-      store.usesWorkspaceHarness,
       let roomID = store.roomID
     else { return false }
     let matches = store.canvas.workspaceDomains.filter { $0.shortcutDigit == digit }
@@ -332,7 +330,6 @@ public final class MosaicRootViewController: NSViewController {
   private func handleWorkspaceFoldShortcut(_ event: NSEvent) -> Bool {
     guard Self.isWorkspaceFoldShortcut(event),
       canvasKeyboardShortcutsAreAvailable(),
-      store.usesWorkspaceHarness,
       store.overview == nil,
       let workspaceID = store.activeWorkspaceID,
       store.canvas.workspaceDomains.contains(where: { $0.id == workspaceID })
@@ -438,9 +435,6 @@ public final class MosaicRootViewController: NSViewController {
       },
       theme: MosaicTheme(tint: store.tint), memberStatuses: memberStatuses
     )
-    if !store.usesWorkspaceHarness {
-      inspectorSplitController.setInspectorPresented(false)
-    }
   }
 
   func fitInspectedWorkspace(_ workspaceID: UUID) {
@@ -466,8 +460,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   func arrangeWorkspaceRadially(_ workspaceID: UUID, arrangement: WorkspaceArrangement = .radial) {
-    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
-      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+    guard store.phase == .ready, store.roomID != nil,      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       !store.canvas.isPresentingMaximize else { return }
     guard let updates = WorkspaceRadialLayout.frames(workspaceID: workspaceID,
       nodes: Array(store.canvas.nodes), workspaces: store.canvas.workspaceDomains, arrangement: arrangement) else {
@@ -479,8 +472,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private var canArrangeInspectedWorkspaceRadially: Bool {
-    guard store.phase == .ready, store.roomID != nil, store.usesWorkspaceHarness,
-      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+    guard store.phase == .ready, store.roomID != nil,      store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
       !store.canvas.isPresentingMaximize,
       case let .workspace(subject) = store.inspectorSubject else { return false }
     return store.canvas.nodes.contains { $0.workspaceID == subject.value.id }
@@ -811,18 +803,10 @@ public final class MosaicRootViewController: NSViewController {
       store.send(.canvas(.toggleMaximized(nodeID)))
       return
     }
-    if let regionID = store.canvas.maximizedRegionID {
-      store.send(.canvas(.toggleRegionMaximized(regionID)))
-      return
-    }
     if let nodeID = store.canvas.focusedNodeID
       ?? store.canvas.selection.first
     {
       store.send(.canvas(.toggleMaximized(nodeID)))
-      return
-    }
-    if let regionID = store.activeWorkspaceID {
-      store.send(.canvas(.toggleRegionMaximized(regionID)))
     }
   }
 
@@ -834,7 +818,7 @@ public final class MosaicRootViewController: NSViewController {
 
   /// Sheets, foreign key windows, and missing canvas block every canvas chord.
   private func canvasKeyboardShortcutsAreAvailable() -> Bool {
-    guard !store.isModalSheetPresented, wallpaperSheet == nil else { return false }
+    guard !store.isModalSheetPresented else { return false }
     guard let keyWindow = NSApp.keyWindow,
       Self.isCanvasShortcutKeyWindow(
         keyWindow,
@@ -987,12 +971,6 @@ public final class MosaicRootViewController: NSViewController {
       noiseSessions: noiseSessions
     )
     canvas.loadViewIfNeeded()
-    store.send(
-      .workspaceHarnessModeChanged(canvas.workspaceRendererMode == .harness)
-    )
-    canvas.onWorkspaceRendererModeChanged = { [weak self] mode in
-      self?.store.send(.workspaceHarnessModeChanged(mode == .harness))
-    }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
@@ -1115,9 +1093,7 @@ public final class MosaicRootViewController: NSViewController {
         .canvasFilesDropped(files: files, at: point, optionHeld: optionHeld)
       )
     }
-    canvas.onWallpaperRequested = { [weak self] workspaceID in
-      self?.presentWallpaperSheet(workspaceID: workspaceID)
-    }
+    canvas.onWallpaperRequested = { _ in }
     canvas.onLockMosaic = { [weak self] visual in
       MosaicLockFlag.isLocked = true
       self?.store.send(.lockMosaic(visual))
@@ -1453,11 +1429,7 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .window(source.binding),
               at: target.placement,
-              workspaceID: target.placement.flatMap { point in
-                self.store.canvas.workspaces.last {
-                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
-                }?.id
-              },
+              workspaceID: nil,
               title: ""
             )
           )
@@ -1493,11 +1465,7 @@ public final class MosaicRootViewController: NSViewController {
               id: id,
               surface: .web(address),
               at: target.placement,
-              workspaceID: target.placement.flatMap { point in
-                self.store.canvas.workspaces.last {
-                  $0.frame.contains(CanvasPoint(x: point.x, y: point.y))
-                }?.id
-              },
+              workspaceID: nil,
               title: ""
             )
           )
@@ -1780,7 +1748,6 @@ public final class MosaicRootViewController: NSViewController {
       roomSettingsEditor,
       roomCloseConfirm,
       roomEditor,
-      wallpaperSheet,
       newItemSheet,
       tileDeleteSheet,
     ]
@@ -1864,14 +1831,14 @@ public final class MosaicRootViewController: NSViewController {
         && store.roomID != nil
         && !store.isAppLocked
         && !store.isModalSheetPresented
-        && wallpaperSheet == nil
+       
     case #selector(mosaicConnectAsNewWorkspace(_:)):
       return store.phase == .ready
         && store.roomID != nil
         && !store.isAppLocked
         && !store.isModalSheetPresented
         && !store.canvas.selection.isEmpty
-        && wallpaperSheet == nil
+       
     case #selector(mosaicSwitchTile(_:)):
       return canSwitchFocus
     case #selector(mosaicToggleOverview(_:)):
@@ -1888,9 +1855,9 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private var canToggleInspector: Bool {
-    store.phase == .ready && store.usesWorkspaceHarness && !store.isAppLocked
+    store.phase == .ready && !store.isAppLocked
       && !store.isModalSheetPresented && !store.canvas.isPresentingMaximize
-      && store.overview == nil && wallpaperSheet == nil
+      && store.overview == nil
   }
 
   @objc public func toggleMosaicInspector(_ sender: Any?) {
@@ -1925,7 +1892,7 @@ public final class MosaicRootViewController: NSViewController {
 
   private var canShowCanvasControls: Bool {
     store.phase == .ready && store.roomID != nil && !store.isAppLocked
-      && !store.isModalSheetPresented && wallpaperSheet == nil
+      && !store.isModalSheetPresented
       && !store.canvas.isPresentingMaximize && store.overview == nil
   }
 
@@ -2103,39 +2070,6 @@ public final class MosaicRootViewController: NSViewController {
       refreshSoundtrackPopover()
       soundtrackPopover.show(relativeTo: item)
     }
-  }
-
-  @objc public func mosaicWallpaper(_ sender: Any?) {
-    if let workspaceID = store.activeWorkspaceID {
-      presentWallpaperSheet(workspaceID: workspaceID)
-    } else {
-      NSSound.beep()
-    }
-  }
-
-  private func presentWallpaperSheet(workspaceID: UUID) {
-    guard wallpaperSheet == nil else { return }
-    let current =
-      store.canvas.workspaces.first(where: { $0.id == workspaceID })?.wallpaper ?? .none
-    let sheet = WallpaperSheetViewController(
-      theme: MosaicTheme(tint: store.tint),
-      current: current,
-      onSubmit: { [weak self] wallpaper in
-        guard let self else { return }
-        self.store.send(.canvas(.regionWallpaperChanged(id: workspaceID, wallpaper: wallpaper)))
-        if let open = self.wallpaperSheet {
-          self.dismiss(sheet: open)
-        }
-        self.wallpaperSheet = nil
-      },
-      onCancel: { [weak self] in
-        guard let self, let open = self.wallpaperSheet else { return }
-        self.dismiss(sheet: open)
-        self.wallpaperSheet = nil
-      }
-    )
-    install(sheet: sheet)
-    wallpaperSheet = sheet
   }
 
   @objc public func mosaicLock(_ sender: Any?) {
@@ -2330,14 +2264,12 @@ public final class MosaicRootViewController: NSViewController {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     guard let roomID = store.roomID else { return false }
     var ids = store.focusMRU.ids(in: roomID).filter { store.canvas.nodes[id: $0] != nil }
-    if store.usesWorkspaceHarness {
-      let hidden = WorkspaceHubProjection.hiddenMemberIDs(
-        workspaces: store.canvas.workspaceDomains,
-        nodes: Array(store.canvas.nodes),
-        revealedIDs: store.revealedWorkspaceMemberIDs
-      )
-      ids.removeAll { hidden.contains($0) }
-    }
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+      workspaces: store.canvas.workspaceDomains,
+      nodes: Array(store.canvas.nodes),
+      revealedIDs: store.revealedWorkspaceMemberIDs
+    )
+    ids.removeAll { hidden.contains($0) }
     return ids.count >= 2
   }
 
@@ -2467,21 +2399,15 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleOverview: Bool {
     guard canvasKeyboardShortcutsAreAvailable(), !store.isAppLocked else { return false }
     if store.overview != nil { return true }
-    if store.usesWorkspaceHarness {
-      let scene = WorkspaceHarnessGeometry.resolve(
-        workspaces: store.canvas.workspaceDomains,
-        nodes: Array(store.canvas.nodes)
-      )
-      return !WorkspaceHubProjection.overviewLayout(
-        workspaces: store.canvas.workspaceDomains,
-        nodes: Array(store.canvas.nodes),
-        expandedLayouts: scene.expandedLayouts
-      ).bounds.isEmpty
-    }
-    return CanvasFeature.roomFrame(
-      nodes: store.canvas.nodes,
-      workspaces: store.canvas.workspaces
-    ) != nil
+    let scene = WorkspaceHarnessGeometry.resolve(
+      workspaces: store.canvas.workspaceDomains,
+      nodes: Array(store.canvas.nodes)
+    )
+    return !WorkspaceHubProjection.overviewLayout(
+      workspaces: store.canvas.workspaceDomains,
+      nodes: Array(store.canvas.nodes),
+      expandedLayouts: scene.expandedLayouts
+    ).bounds.isEmpty
   }
 
   private var canOpenJumpPalette: Bool {
@@ -2489,7 +2415,7 @@ public final class MosaicRootViewController: NSViewController {
       return false
     }
     if store.isJumpPalettePresented { return true }
-    return !store.isModalSheetPresented && wallpaperSheet == nil
+    return !store.isModalSheetPresented
   }
 
   enum JumpPaletteCommit: Equatable {
@@ -2572,7 +2498,7 @@ public final class MosaicRootViewController: NSViewController {
     let items = JumpPaletteAssembly.items(
       nodes: store.canvas.nodes,
       workspaces: store.canvas.workspaceDomains,
-      includeWorkspaceHubs: store.usesWorkspaceHarness,
+      includeWorkspaceHubs: true,
       loadedRoomID: store.roomID,
       outline: store.outline,
       attention: terminalSessions.attention,

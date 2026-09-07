@@ -90,11 +90,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
   public var onFilesDropped: (([DroppedFile], CanvasPoint, Bool) -> Void)?
-  public var onWorkspaceRendererModeChanged: ((WorkspaceRendererMode) -> Void)? {
-    didSet {
-      workspaceView?.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
-    }
-  }
   /// A glance card was clicked in room overview.
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
   public var onOverviewWorkspacePick: ((UUID) -> Void)?
@@ -373,9 +368,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       regionCloseRequested: { [weak self] id in
         self?.onCloseWorkspace?(id)
       },
-      workspaceDraftRequested: { [weak self] frame in
-        self?.onCreateWorkspace?(frame)
-      },
+      workspaceDraftRequested: { _ in },
       filesDropped: { [weak self] files, point in
         if let onFilesDropped = self?.onFilesDropped {
           onFilesDropped(files, point, NSEvent.modifierFlags.contains(.option))
@@ -417,12 +410,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
         // TODO: localize once a String Catalog is in place.
         self?.onStatusMessage?("Copied")
       },
-      regionMaximizeToggleRequested: { [weak self] id in
-        self?.store.send(.toggleRegionMaximized(id))
-      },
-      regionLayoutMenuRequested: { [weak self] id, event in
-        self?.presentLayoutMenu(forRegion: id, event: event)
-      },
+      regionMaximizeToggleRequested: { _ in },
+      regionLayoutMenuRequested: { _, _ in },
       exitMaximizedRequested: { [weak self] in
         self?.store.send(.exitMaximized)
       },
@@ -438,7 +427,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
         )
       }
     )
-    workspace.canvasView.onWorkspaceRendererModeChanged = onWorkspaceRendererModeChanged
     // `workspaceMembershipChanged` is intentionally left as the canvas-only
     // compatibility callback. AppFeature receives the richer production route
     // above, which also includes any fill-layout projection.
@@ -718,12 +706,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspaceView?.canvasView.cameraViewport
   }
 
-  /// The mounted canvas owns the rollout default and DEBUG launch parsing.
-  public var workspaceRendererMode: WorkspaceRendererMode {
-    loadViewIfNeeded()
-    return workspaceView?.canvasView.workspaceRendererMode ?? .legacyRegions
-  }
-
   public func applyWorkspaceHubPresentation(
     _ presentation: WorkspaceHubRuntimePresentation,
     claimNavigationFocus: Bool = false
@@ -853,14 +835,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// shot of blanked-out terminal tiles reads as broken, not as travel.
   static let openSpaceMinimumOverviewZoom: Double = 0.36
 
-  static func openSpaceTarget(_ target: OpenSpaceTarget, rendererMode: WorkspaceRendererMode) -> OpenSpaceTarget {
-    if rendererMode == .harness, case let .region(id) = target { return .workspace(id) }
+  static func openSpaceTarget(_ target: OpenSpaceTarget) -> OpenSpaceTarget {
+    if case let .region(id) = target { return .workspace(id) }
     return target
   }
 
   public func performMoveToOpenSpace(_ requestedTarget: OpenSpaceTarget) {
     guard !store.isPresentingMaximize else { return }
-    let target = Self.openSpaceTarget(requestedTarget, rendererMode: workspaceRendererMode)
+    let target = Self.openSpaceTarget(requestedTarget)
     if CanvasFeature.isAlreadyInOpenSpace(
       nodes: store.nodes,
       workspaces: store.workspaces,
@@ -1012,15 +994,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
       return
     }
 
-    let region = store.workspaces.last {
-      $0.frame.contains(CanvasPoint(x: worldPoint.x, y: worldPoint.y))
-    }
-    contextRegionID = region?.id
+    contextRegionID = nil
     let entries = Self.createMenuEntries(
-      region: region,
+      region: nil,
       isPresentingMaximize: store.isPresentingMaximize,
-      destinations: moveDestinations,
-      rendererMode: workspaceRendererMode
+      destinations: moveDestinations
     )
 
     MosaicContextMenu.present(
@@ -1168,21 +1146,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// Shared by the right-click menu and the ⌘N sheet.
   public func handleCreateMenuSelection(_ id: String, at worldPoint: CanvasPoint) {
-    if id == Self.wallpaperItemID {
-      if let regionID = contextRegionID {
-        onWallpaperRequested?(regionID)
-      }
-      return
-    }
-    if id.hasPrefix(Self.wallpaperPrefix),
-      let regionID = contextRegionID,
-      let wallpaper = WorkspaceWallpaper(
-        rawValue: String(id.dropFirst(Self.wallpaperPrefix.count))
-      )
-    {
-      store.send(.regionWallpaperChanged(id: regionID, wallpaper: wallpaper))
-      return
-    }
     if id == Self.splitToNewRoomItemID {
       let tileIDs = Array(store.selection)
       guard !tileIDs.isEmpty else { return }
@@ -1230,7 +1193,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       return
     }
     if id == Self.radialArrangementItemID {
-      guard workspaceRendererMode == .harness, !store.isPresentingMaximize,
+      guard !store.isPresentingMaximize,
         let workspaceID = contextRegionID,
         store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
       onWorkspaceRadialArrangementRequested?(workspaceID)
@@ -1246,14 +1209,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
       let regionID = contextRegionID
     {
       onMoveWorkspaceToRoom?(regionID, destination)
-      return
-    }
-    if id.hasPrefix(Self.layoutPrefix),
-      let regionID = contextRegionID,
-      let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
-    {
-      guard workspaceRendererMode == .legacyRegions else { return }
-      store.send(.regionLayoutChanged(id: regionID, layout: layout))
       return
     }
     if id.hasPrefix(Self.accentPrefix),
@@ -1509,14 +1464,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static func createMenuEntries(
     region: CanvasWorkspacePresentation?,
     isPresentingMaximize: Bool,
-    destinations: [(id: UUID, name: String)] = [],
-    rendererMode: WorkspaceRendererMode = .legacyRegions
+    destinations: [(id: UUID, name: String)] = []
   ) -> [MosaicContextMenuEntry] {
     var entries = newItemEntries(isPresentingMaximize: isPresentingMaximize)
     guard let region else { return entries }
     entries.append(.separator)
-    // Not offered fullscreen: the workspace already fills the window, and
-    // the camera it would move is not on screen.
     if !isPresentingMaximize {
       entries.append(
         .item(
@@ -1552,10 +1504,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     entries.append(
       .item(
         MosaicContextMenuItem(
-          id: rendererMode == .harness ? Self.radialArrangementItemID : Self.layoutMenuID,
-          title: rendererMode == .harness ? "Arrange Radially" : "Layout",
-          systemImage: "square.grid.2x2",
-          submenu: rendererMode == .harness ? [] : Self.layoutEntries(current: region.layout)
+          id: Self.radialArrangementItemID,
+          title: "Arrange Radially",
+          systemImage: "square.grid.2x2"
         )
       )
     )
@@ -1566,16 +1517,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
           title: "Color",
           systemImage: "paintpalette",
           submenu: Self.accentEntries(current: region.accent)
-        )
-      )
-    )
-    entries.append(
-      .item(
-        MosaicContextMenuItem(
-          id: Self.wallpaperMenuID,
-          title: "Wallpaper",
-          systemImage: "photo",
-          submenu: Self.wallpaperEntries(current: region.wallpaper)
         )
       )
     )
@@ -1612,23 +1553,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
   }
 
-  /// One entry per layout, the current one checked — shared by the context
-  /// menu's Layout submenu and the title strip's quick picker.
-  private static func layoutEntries(current: WorkspaceLayout) -> [MosaicContextMenuEntry] {
-    WorkspaceLayout.allCases.map { layout in
-      .item(
-        MosaicContextMenuItem(
-          id: "\(Self.layoutPrefix)\(layout.rawValue)",
-          title: layout.title,
-          systemImage: layout.systemImage,
-          isChecked: layout == current
-        )
-      )
-    }
-  }
-
-  /// One entry per title-strip color, drawn as a round swatch, the current
-  /// one checked — Campus's color picker, one level down.
   private static func accentEntries(current: WorkspaceAccent) -> [MosaicContextMenuEntry] {
     WorkspaceAccent.allCases.map { accent in
       .item(
@@ -1642,25 +1566,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
   }
 
-  static func wallpaperEntries(current: WorkspaceWallpaper) -> [MosaicContextMenuEntry] {
-    WorkspaceWallpaper.allCases.map { wallpaper in
-      .item(
-        MosaicContextMenuItem(
-          id: "\(Self.wallpaperPrefix)\(wallpaper.rawValue)",
-          title: wallpaper.title,
-          systemImage: wallpaper == .none ? "circle.dashed" : nil,
-          swatch: wallpaper.rgba,
-          isChecked: wallpaper == current
-        )
-      )
-    }
-  }
-
-  /// Menu content for a tile's settings gear — the camera shortcut, Campus
-  /// style: one ⌘-digit per tile, room-unique, so the menu offers the next
-  /// free digit or removal of the current one. A window-stream tile also gets
-  /// the actions that belong to its source window.
-  // TODO: localize once a String Catalog is in place.
   static func tileSettingsEntries(
     kind: CanvasNodeKind,
     currentDigit: Int?,
@@ -2322,7 +2227,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   private func presentWorkspaceArrangementMenu(workspaceID: UUID, event: NSEvent) {
-    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+    guard !store.isPresentingMaximize, !store.isOverviewing,
       let canvasView = workspaceView?.canvasView,
       store.workspaceDomains.contains(where: { $0.id == workspaceID }) else { return }
     MosaicContextMenu.present(entries: Self.workspaceArrangementEntries, showsSearch: false,
@@ -2333,31 +2238,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   func selectWorkspaceArrangement(_ id: String, workspaceID: UUID) {
-    guard workspaceRendererMode == .harness, !store.isPresentingMaximize, !store.isOverviewing,
+    guard !store.isPresentingMaximize, !store.isOverviewing,
       let arrangement = WorkspaceArrangement(rawValue: id),
       store.workspaceDomains.filter({ $0.id == workspaceID }).count == 1 else { return }
     onWorkspaceArrangementRequested?(workspaceID, arrangement)
   }
 
-  private func presentLayoutMenu(forRegion regionID: UUID, event: NSEvent) {
-    guard workspaceRendererMode == .legacyRegions else { return }
-    guard let canvasView = workspaceView?.canvasView,
-      let region = store.workspaces.first(where: { $0.id == regionID })
-    else { return }
-    MosaicContextMenu.present(
-      entries: Self.layoutEntries(current: region.layout),
-      showsSearch: false,
-      theme: theme,
-      relativeTo: canvasView,
-      event: event,
-      onSelect: { [weak self] id in
-        guard id.hasPrefix(Self.layoutPrefix),
-          let layout = WorkspaceLayout(rawValue: String(id.dropFirst(Self.layoutPrefix.count)))
-        else { return }
-        self?.store.send(.regionLayoutChanged(id: regionID, layout: layout))
-      }
-    )
-  }
 
   static let newWorkspaceItemID = "mosaic.new-workspace"
   static let worktreeItemID = "mosaic.worktree"

@@ -227,7 +227,7 @@ HUB_CAPTIONS = {
 # The circle Hub is the Debug circle-preview renderer; the take launches the
 # app with it on. `open --args` only reaches a fresh launch, so a running copy
 # without these flags has to quit first (the stale-surface check says so).
-HUB_LAUNCH_ARGS = ["-MosaicDebugWorkspaceRenderer", "harness", "-MosaicDebugCirclePreview"]
+HUB_LAUNCH_ARGS = ["-MosaicDebugCirclePreview"]
 LAUNCH_EXTRA_ARGS: list[str] = []
 
 

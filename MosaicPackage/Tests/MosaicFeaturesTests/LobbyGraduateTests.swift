@@ -115,15 +115,7 @@ struct LobbyGraduateFeatureTests {
     await store.send(.canvas(.selectionChanged(ids)))
     let before = store.state.canvas.workspaces.count
     await store.send(.encloseSelectionAsWorkspace)
-    let editor = try #require(store.state.workspaceEditor)
-    #expect(editor.memberIDs == selected.map(\.id))
-    #expect(editor.allowsOpenAsNewRoom == false)
-    #expect(editor.hubAnchor != nil)
-    await store.send(
-      .workspaceEditorSubmitted(
-        WorkspaceDraft(name: "Connected", directoryPath: nil, opensAsNewRoom: false)
-      )
-    )
+    #expect(store.state.workspaceEditor == nil)
     #expect(store.state.canvas.workspaces.count == before + 1)
     let workspaceID = try #require(store.state.canvas.workspaces.last?.id)
     for node in selected {

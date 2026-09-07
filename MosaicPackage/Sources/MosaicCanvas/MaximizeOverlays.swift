@@ -100,20 +100,14 @@ final class MaximizeHeaderView: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// - Parameter showsRegionControls: the layout picker and settings gear act
-  ///   on a *workspace*; a fullscreen tile shows only its own chrome.
-  /// - Parameter showsExit: a fullscreen *tile* already carries a Restore
-  ///   button on its own title bar, directly under where the header's exit
-  ///   would sit — two identical buttons a few points apart read as a bug.
   func apply(
     name: String,
     summary: String? = nil,
     directoryPath: String?,
-    showsRegionControls: Bool = true,
-    showsExit: Bool = true,
+    showsRegionControls: Bool = false,
+    showsExit: Bool = false,
     theme: MosaicTheme
   ) {
-    // TODO: localize once a String Catalog is in place.
     nameLabel.stringValue = name.isEmpty ? "Untitled Workspace" : name
     summaryLabel.stringValue = summary ?? ""
     pathLabel.stringValue = directoryPath ?? ""

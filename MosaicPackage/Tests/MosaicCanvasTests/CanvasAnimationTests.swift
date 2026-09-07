@@ -250,22 +250,27 @@ struct CanvasAnimationTests {
   }
 
   /// Zero-duration stepped marquee still walks the real gesture path and
-  /// requests a workspace draft for the sketched frame (grown to the region
-  /// minimum when the sketch is small).
+  /// selects intersecting tiles.
   @Test
-  func demoCommandDragRequestsWorkspaceDraftWithExactFrame() async throws {
+  func demoCommandDragSelectsIntersectingTiles() async throws {
     let (window, canvas) = makeCanvas()
     defer { window.orderOut(nil) }
 
+    let node = CanvasNode(
+      kind: .note,
+      title: "Inside",
+      frame: CanvasRect(x: 150, y: 150, width: 100, height: 80)
+    )
     canvas.apply(
-      snapshot: CanvasSceneSnapshot(viewport: CanvasViewport(center: .zero, zoom: 1)),
+      snapshot: CanvasSceneSnapshot(
+        nodes: [node],
+        viewport: CanvasViewport(center: .zero, zoom: 1)
+      ),
       forceViewport: true
     )
 
-    var drafted: CanvasRect?
-    canvas.callbacks.workspaceDraftRequested = { rect in
-      drafted = rect
-    }
+    var selections: [Set<CanvasNodeID>] = []
+    canvas.callbacks.selectionChanged = { selections.append($0) }
 
     let start = CanvasPoint(x: 100, y: 100)
     let end = CanvasPoint(x: 400, y: 320)
@@ -276,10 +281,6 @@ struct CanvasAnimationTests {
       dragSteps: 2
     )
     #expect(ok)
-    let rect = try #require(drafted)
-    #expect(rect.minX == 100)
-    #expect(rect.minY == 100)
-    #expect(rect.width == 300)
-    #expect(rect.height == 220)
+    #expect(selections.last?.contains(node.id) == true)
   }
 }

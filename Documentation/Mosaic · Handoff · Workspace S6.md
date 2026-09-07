@@ -39,8 +39,7 @@
 | Live Terminal/Agent context toasts | once per notice value |
 | Hollow lagging ports | waiting amber wins; no S7 lamps |
 
-Default renderer still `.legacyRegions` / `usesWorkspaceHarness` false unless
-`-MosaicDebugWorkspaceRenderer harness`.
+Harness is the sole workspace renderer; circle preview still needs `-MosaicDebugCirclePreview`.
 
 ---
 

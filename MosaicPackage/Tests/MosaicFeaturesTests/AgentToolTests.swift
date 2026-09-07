@@ -994,12 +994,13 @@ struct AgentToolTests {
     _ = try await harness.call("mosaic_set_camera", ["zoom": 2])
     _ = try await harness.call(
       "mosaic_present",
-      ["workspace_id": .string(region.id.uuidString)]
+      ["tile_id": .string(node.id.rawValue.uuidString)]
     )
 
     let canvas = try await harness.call("mosaic_read_canvas")
     let presentation = try #require(canvas["presentation"])
-    #expect(presentation["maximized_workspace_id"]?.stringValue == region.id.uuidString)
+    #expect(presentation["maximized_workspace_id"]?.stringValue == nil)
+    #expect(presentation["maximized_tile_id"]?.stringValue == node.id.rawValue.uuidString)
     #expect(presentation["background_style"]?.stringValue == "dots")
     let selected = try #require(presentation["selected_tile_ids"]?.arrayValue)
     #expect(selected.compactMap(\.stringValue) == [node.id.rawValue.uuidString])

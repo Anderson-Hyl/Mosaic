@@ -190,7 +190,7 @@ xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Debug -derive
 Harness 有单独启动参数，不能只打开普通 Debug App 就判断新版不存在：
 
 ```sh
-open -n '/Applications/Mosaic Debug.app' --args -MosaicDebugWorkspaceRenderer harness -MosaicDebugWorkspaceSeeds YES
+open -n '/Applications/Mosaic Debug.app' --args -MosaicDebugWorkspaceSeeds YES
 ```
 
 Seeds 是调试数据入口；后续先检查 seed 实现和当前应用实例，避免把真实 Room 与测试场景混淆。

@@ -63,33 +63,33 @@ struct ImageTileTests {
     ]
 
     await store.send(.filesDropped(images, at: .zero)) {
-      $0.nodes = IdentifiedArray(
-        uniqueElements: images.enumerated().map { index, image in
-          let size = image.tileSize()
-          let cascade = Double(index) * CanvasFeature.multiDropCascade
-          return CanvasNode(
+      var claimed: [CanvasRect] = []
+      var nodes: [CanvasNode] = []
+      for (index, image) in images.enumerated() {
+        let cascade = Double(index) * CanvasFeature.multiDropCascade
+        let frame = CanvasFeature.freeFrame(
+          size: image.tileSize(),
+          near: CanvasPoint(x: cascade, y: cascade),
+          avoiding: claimed
+        )
+        claimed.append(frame)
+        nodes.append(
+          CanvasNode(
             id: CanvasNodeID(rawValue: UUID(index)),
             kind: .image,
             title: image.title,
-            frame: CanvasRect(
-              origin: CanvasPoint(
-                x: cascade - size.width / 2,
-                y: cascade - size.height / 2
-              ),
-              size: size
-            ),
+            frame: frame,
             content: image.path
           )
-        }
-      )
+        )
+      }
+      $0.nodes = IdentifiedArray(uniqueElements: nodes)
       $0.selection = Set($0.nodes.map(\.id))
       $0.focusedNodeID = $0.nodes.last?.id
     }
   }
 
-  /// Dropped into a laid-out workspace, an image takes a slot like any tile —
-  /// the arrangement is the region's, not the file's.
-  @Test func anImageDroppedIntoALaidOutRegionTakesASlot() async {
+  @Test func anImageDroppedNearAWorkspaceUsesFreeFrame() async {
     let region = CanvasWorkspacePresentation(
       id: UUID(100),
       name: "Shots",
@@ -98,26 +98,21 @@ struct ImageTileTests {
     )
     let store = makeStore(workspaces: [region])
     let image = card("wide", width: 1600, height: 400)
+    let point = CanvasPoint(x: 200, y: 200)
+    let frame = CanvasFeature.freeFrame(
+      size: image.tileSize(),
+      near: point,
+      avoiding: []
+    )
 
-    await store.send(.filesDropped([image], at: CanvasPoint(x: 200, y: 200))) {
-      let slot = region.layout.slot(
-        forDropAt: CanvasRect(
-          origin: CanvasPoint(
-            x: 200 - image.tileSize().width / 2,
-            y: 200 - image.tileSize().height / 2
-          ),
-          size: image.tileSize()
-        ),
-        in: region.frame,
-        occupied: []
-      )
+    await store.send(.filesDropped([image], at: point)) {
       let node = CanvasNode(
         id: CanvasNodeID(rawValue: UUID(0)),
         kind: .image,
         title: "wide",
-        frame: slot ?? .zero,
+        frame: frame,
         content: image.path,
-        workspaceID: region.id
+        workspaceID: nil
       )
       $0.nodes = [node]
       $0.selection = [node.id]
@@ -139,25 +134,24 @@ struct ImageTileTests {
     ]
 
     await store.send(.filesDropped(files, at: .zero)) {
-      $0.nodes = IdentifiedArray(
-        uniqueElements: files.enumerated().map { index, file in
-          let size = file.tileSize()
-          let cascade = Double(index) * CanvasFeature.multiDropCascade
-          return CanvasNode(
+      var claimed: [CanvasRect] = []
+      var nodes: [CanvasNode] = []
+      for (index, file) in files.enumerated() {
+        let cascade = Double(index) * CanvasFeature.multiDropCascade
+        let center = CanvasPoint(x: cascade, y: cascade)
+        let frame = CanvasFeature.freeFrame(size: file.tileSize(), near: center, avoiding: claimed)
+        claimed.append(frame)
+        nodes.append(
+          CanvasNode(
             id: CanvasNodeID(rawValue: UUID(index)),
             kind: file.kind,
             title: file.title,
-            frame: CanvasRect(
-              origin: CanvasPoint(
-                x: cascade - size.width / 2,
-                y: cascade - size.height / 2
-              ),
-              size: size
-            ),
+            frame: frame,
             content: file.path
           )
-        }
-      )
+        )
+      }
+      $0.nodes = IdentifiedArray(uniqueElements: nodes)
       $0.selection = Set($0.nodes.map(\.id))
       $0.focusedNodeID = $0.nodes.last?.id
     }

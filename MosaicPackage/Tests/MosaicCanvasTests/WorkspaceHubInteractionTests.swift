@@ -418,7 +418,6 @@ struct WorkspaceHubInteractionTests {
   func overviewPortsDoNotPresentMemberMenu() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-    canvas.workspaceRendererMode = .harness
     let window = NSWindow(
       contentRect: canvas.frame,
       styleMask: [.titled],
@@ -494,7 +493,6 @@ struct WorkspaceHubInteractionTests {
   func passivePreviewTextIsBoundedIdentityOrExcerptWithoutASession() throws {
     _ = NSApplication.shared
     let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-    canvas.workspaceRendererMode = .harness
     let note = CanvasNode(
       id: firstID,
       kind: .note,
@@ -633,7 +631,6 @@ struct WorkspaceHubInteractionTests {
       canvas.terminalSessions.closeSession(for: firstID)
       window.orderOut(nil)
     }
-    canvas.workspaceRendererMode = .harness
     let terminal = CanvasNode(
       id: firstID,
       kind: .terminal,
@@ -677,8 +674,6 @@ struct WorkspaceHubInteractionTests {
     canvas.workspaceHubPresentation = .empty
     #expect(canvas.attachedHostCount == 0)
     #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
-
-    canvas.workspaceRendererMode = .legacyRegions
     #expect(canvas.isNodePresented(firstID))
     #expect(canvas.attachedHostCount == 1)
     #expect(canvas.terminalSessions.session(for: firstID, startingIfNeeded: nil) === live)
@@ -698,7 +693,6 @@ struct WorkspaceHubInteractionTests {
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
-    canvas.workspaceRendererMode = .harness
     canvas.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
       activeWorkspaceID: workspaceID,
       expandedWorkspaceID: workspaceID
@@ -740,7 +734,6 @@ struct WorkspaceHubInteractionTests {
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
-    canvas.workspaceRendererMode = .harness
     let member = nodes()[0]
     let free = CanvasNode(
       id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000604")!),
@@ -1177,7 +1170,6 @@ struct WorkspaceHubInteractionTests {
     window.contentView = canvas
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
-    canvas.workspaceRendererMode = .harness
     canvas.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
       activeWorkspaceID: workspaceID,
       expandedWorkspaceID: workspaceID

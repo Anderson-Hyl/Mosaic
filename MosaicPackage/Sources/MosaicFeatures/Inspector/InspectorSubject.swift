@@ -34,7 +34,7 @@ enum InspectorSubject: Equatable {
 
 extension AppFeature.State {
   var inspectorSubject: InspectorSubject {
-    guard usesWorkspaceHarness, phase == .ready, roomID != nil,
+    guard phase == .ready, roomID != nil,
       pendingWorkspaceFocus == nil
     else { return .empty }
     // activeWorkspaceID survives Escape and room restoration as directory

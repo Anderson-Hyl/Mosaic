@@ -24,7 +24,7 @@ enum JumpPaletteAssembly {
   static func items(
     nodes: some Sequence<CanvasNode>,
     workspaces: [CanvasWorkspace] = [],
-    includeWorkspaceHubs: Bool = false,
+    includeWorkspaceHubs: Bool = true,
     loadedRoomID: UUID?,
     outline: [RoomOutline],
     attention: TileAttentionStore,
