@@ -2,16 +2,17 @@ import AppKit
 import MosaicComponents
 import MosaicCore
 
-/// Native button interaction with an explicit, non-audio-reactive playing indicator.
 @MainActor
 final class SoundtrackToolbarButton: NSButton {
   private let symbolView = PassthroughSymbolView()
-  private(set) var isPlaying = false
+  private(set) var isActive = false
+  private(set) var wantsAnimation = false
   private(set) var isAnimatingPlayback = false
   private var playingTint = NSColor.controlAccentColor
   private let bars = (0..<5).map { _ in CALayer() }
   private static let animationKey = "mosaic.toolbar.soundtrack.level"
   var playbackAnimationCount: Int { bars.filter { $0.animation(forKey: Self.animationKey) != nil }.count }
+  var isPlaying: Bool { isActive }
 
   init(target: AnyObject?, action: Selector?) {
     super.init(frame: .zero)
@@ -20,7 +21,6 @@ final class SoundtrackToolbarButton: NSButton {
     title = ""
     bezelStyle = .automatic
     imagePosition = .imageOnly
-    // Reserve native image-button metrics without a second visible image.
     image = NSImage(size: NSSize(width: 18, height: 18))
     if #available(macOS 26.0, *) { borderShape = .circle }
     setButtonType(.momentaryPushIn)
@@ -52,10 +52,11 @@ final class SoundtrackToolbarButton: NSButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  func update(isPlaying: Bool, tint: NSColor) {
+  func update(isActive: Bool, isAnimating: Bool, tint: NSColor) {
     playingTint = tint
-    if self.isPlaying != isPlaying {
-      self.isPlaying = isPlaying
+    wantsAnimation = isAnimating
+    if self.isActive != isActive {
+      self.isActive = isActive
       updateSymbol()
     }
     refreshTint()
@@ -79,20 +80,20 @@ final class SoundtrackToolbarButton: NSButton {
   private func updateSymbol() {
     symbolView.image = NSImage(systemSymbolName: "music.note",
       accessibilityDescription: nil)
-    symbolView.isHidden = isPlaying
-    for bar in bars { bar.isHidden = !isPlaying }
+    symbolView.isHidden = isActive
+    for bar in bars { bar.isHidden = !isActive }
     needsDisplay = true
     needsLayout = true
   }
 
-  static func updateAppearance(of item: NSToolbarItem, playing: Bool) {
+  static func updateAppearance(of item: NSToolbarItem, active: Bool) {
     let red = MosaicBrand.appleMusicTint
     let color = NSColor(srgbRed: red.red, green: red.green, blue: red.blue, alpha: 1)
     if #available(macOS 26.0, *) {
-      item.style = playing ? .prominent : .plain
-      item.backgroundTintColor = playing ? color : nil
+      item.style = active ? .prominent : .plain
+      item.backgroundTintColor = active ? color : nil
     } else {
-      (item.view as? NSButton)?.bezelColor = playing ? color : nil
+      (item.view as? NSButton)?.bezelColor = active ? color : nil
     }
   }
 
@@ -112,16 +113,16 @@ final class SoundtrackToolbarButton: NSButton {
   }
 
   private func refreshTint() {
-    symbolView.contentTintColor = isEnabled ? (isPlaying ? playingTint : .labelColor) : .disabledControlTextColor
+    symbolView.contentTintColor = isEnabled ? (isActive ? playingTint : .labelColor) : .disabledControlTextColor
     needsDisplay = true
   }
 
-  static func shouldAnimate(playing: Bool, enabled: Bool, attached: Bool, reduceMotion: Bool) -> Bool {
-    playing && enabled && attached && !reduceMotion
+  static func shouldAnimate(animating: Bool, enabled: Bool, attached: Bool, reduceMotion: Bool) -> Bool {
+    animating && enabled && attached && !reduceMotion
   }
 
   private func refreshAnimation() {
-    let animate = Self.shouldAnimate(playing: isPlaying, enabled: isEnabled, attached: window != nil,
+    let animate = Self.shouldAnimate(animating: wantsAnimation, enabled: isEnabled, attached: window != nil,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     guard animate != isAnimatingPlayback || (!animate && playbackAnimationCount > 0) else { return }
     isAnimatingPlayback = animate

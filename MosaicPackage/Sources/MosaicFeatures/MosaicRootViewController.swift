@@ -2895,9 +2895,12 @@ public final class MosaicRootViewController: NSViewController {
     transport.apply(soundtrack: musicSession.soundtrack, artwork: transportArtwork,
       phase: musicSession.phase, theme: MosaicTheme(tint: store.tint), progress: musicSession.progress)
     if let item = view.window?.toolbar?.items.first(where: { $0.itemIdentifier == .mosaicSoundtrack }) {
-      let playing = musicSession.phase == .playing
+      let phase = musicSession.phase
+      let hasSoundtrack = musicSession.soundtrack != nil
+      let active = hasSoundtrack && (phase == .loading || phase == .playing || phase == .paused)
+      let animating = phase == .playing
       let status: String
-      switch musicSession.phase {
+      switch phase {
       case .idle: status = "Stopped"
       case .loading: status = "Loading"
       case .playing: status = "Playing"
@@ -2905,12 +2908,15 @@ public final class MosaicRootViewController: NSViewController {
       case .ended: status = "Ended"
       case .failed: status = "Couldn't Play"
       }
-      // Do not forward a second image into the custom button's native cell.
-      SoundtrackToolbarButton.updateAppearance(of: item, playing: playing)
+      SoundtrackToolbarButton.updateAppearance(of: item, active: active)
       item.toolTip = musicSession.soundtrack == nil ? "Choose a Soundtrack (⌘U)"
         : "\(transport.songTitleText) — \(status)"
       if let button = item.view as? SoundtrackToolbarButton {
-        button.update(isPlaying: playing, tint: MosaicTheme(tint: store.tint).colors.accent)
+        button.update(
+          isActive: active,
+          isAnimating: animating,
+          tint: MosaicTheme(tint: store.tint).colors.accent
+        )
         button.toolTip = item.toolTip
         button.setAccessibilityLabel("Soundtrack — \(status)")
       }
