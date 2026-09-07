@@ -89,6 +89,8 @@ Sidebar 信息架构保持现状。右侧和底部属于说明性展开，不要
 - 普通可读视图必须能看到归属线，不能默认只剩 tag。离屏、遮挡、远景可退化，但须验证仍能识别归属。
 - 不做持续数据流动画；注意力动效沿用既有边界，是否保留一次性沿线提示需要验证不会暗示流动。
 - 圆直径约 72–84pt 仅为实现起点，尚未冻结；不沿用 v2 的 128×128 方形框、固定正交两弯或单侧端口列。
+- 2026-09-07 决定（契约 R3）：线形为 circuit 圆角正交，弯数由 Z / L / D 路由族决定、最多三个直角，curve 仅 DEBUG 对照；
+  上两条中的“柔和曲线”与“固定正交两弯”以 [D3 连接线](<Mosaic · Workspace Hub v3 · D3 连接线.md>) 为准。实现未授权。
 
 ### 自由几何与会话保持
 
@@ -190,7 +192,7 @@ xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Debug -derive
 Harness 有单独启动参数，不能只打开普通 Debug App 就判断新版不存在：
 
 ```sh
-open -n '/Applications/Mosaic Debug.app' --args -MosaicDebugWorkspaceRenderer harness -MosaicDebugWorkspaceSeeds YES
+open -n '/Applications/Mosaic Debug.app' --args -MosaicDebugWorkspaceSeeds YES
 ```
 
 Seeds 是调试数据入口；后续先检查 seed 实现和当前应用实例，避免把真实 Room 与测试场景混淆。

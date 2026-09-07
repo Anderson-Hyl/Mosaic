@@ -212,36 +212,6 @@ public struct CanvasFeature {
   /// readable stack rather than exactly on top of each other.
   static let multiDropCascade: Double = 28
 
-  /// Where a new tile of `size` lands when placed at `center`.
-  ///
-  /// Born inside a laid-out region, it takes a slot straight away — the same
-  /// snap a dragged tile gets on release. Without this, creating in a
-  /// fullscreen workspace dropped the tile at its natural size wherever the
-  /// click was, ignoring the arrangement everything else follows.
-  static func placementFrame(
-    size: CanvasSize,
-    center: CanvasPoint,
-    nodes: some Sequence<CanvasNode>,
-    workspaces: [CanvasWorkspacePresentation],
-    alsoOccupied: [CanvasRect] = [],
-    occupiesSlot: Bool = true
-  ) -> CanvasRect {
-    let frame = CanvasRect(
-      origin: CanvasPoint(x: center.x - size.width / 2, y: center.y - size.height / 2),
-      size: size
-    )
-    guard occupiesSlot,
-      let region = workspaces.last(where: { $0.frame.contains(frame.center) }),
-      region.layout != .freeform
-    else { return frame }
-    let occupied =
-      nodes.filter {
-        $0.workspaceID == region.id && $0.kind.occupiesLayoutSlot
-      }.map(\.frame)
-      + alsoOccupied
-    return region.layout.slot(forDropAt: frame, in: region.frame, occupied: occupied) ?? frame
-  }
-
   static func slotTiles(
     in region: CanvasWorkspacePresentation,
     nodes: some Sequence<CanvasNode>
@@ -260,21 +230,6 @@ public struct CanvasFeature {
       nodes[id: node.id]?.frame = slots[slotIndex]
       slotIndex += 1
     }
-  }
-
-  static func promoteFillIfNeeded(
-    workspaces: inout [CanvasWorkspacePresentation],
-    nodes: inout IdentifiedArrayOf<CanvasNode>,
-    addingAt center: CanvasPoint,
-    incoming: Int = 1
-  ) {
-    let probe = CanvasRect(x: center.x, y: center.y, width: 1, height: 1)
-    guard let index = workspaces.firstIndex(where: { $0.frame.contains(probe.center) }) else { return }
-    let occupied = slotTiles(in: workspaces[index], nodes: nodes).count
-    let next = workspaces[index].layout.adopting(occupied: occupied, incoming: incoming)
-    guard next != workspaces[index].layout else { return }
-    workspaces[index].layout = next
-    reflowSlotTiles(in: workspaces[index], nodes: &nodes)
   }
 
   /// First spot near `center` where a frame of `size` overlaps nothing,
@@ -813,24 +768,10 @@ public struct CanvasFeature {
           )
         } else {
           let center = point ?? state.viewport.center
-          let shouldSnap = snapToWorkspaceLayout && kind.occupiesLayoutSlot
-          if shouldSnap {
-            var workspaces = state.workspaces
-            var nodes = state.nodes
-            Self.promoteFillIfNeeded(
-              workspaces: &workspaces,
-              nodes: &nodes,
-              addingAt: center
-            )
-            state.workspaces = workspaces
-            state.nodes = nodes
-          }
-          frame = Self.placementFrame(
+          frame = Self.freeFrame(
             size: size,
-            center: center,
-            nodes: state.nodes,
-            workspaces: state.workspaces,
-            occupiesSlot: shouldSnap
+            near: center,
+            avoiding: state.nodes.map(\.frame)
           )
         }
         let node = Self.newTile(id: id, kind: kind, frame: frame, agent: agent,
@@ -872,25 +813,10 @@ public struct CanvasFeature {
           let id = CanvasNodeID(rawValue: uuid())
           let cascade = Double(index) * Self.multiDropCascade
           let center = CanvasPoint(x: point.x + cascade, y: point.y + cascade)
-          if index == 0, file.kind.occupiesLayoutSlot {
-            var workspaces = state.workspaces
-            var nodes = state.nodes
-            Self.promoteFillIfNeeded(
-              workspaces: &workspaces,
-              nodes: &nodes,
-              addingAt: center,
-              incoming: files.filter(\.kind.occupiesLayoutSlot).count
-            )
-            state.workspaces = workspaces
-            state.nodes = nodes
-          }
-          let frame = Self.placementFrame(
+          let frame = Self.freeFrame(
             size: file.kind == .image ? file.tileSize() : defaultSize(for: file.kind),
-            center: center,
-            nodes: state.nodes,
-            workspaces: state.workspaces,
-            alsoOccupied: claimed,
-            occupiesSlot: file.kind.occupiesLayoutSlot
+            near: center,
+            avoiding: state.nodes.map(\.frame) + claimed
           )
           claimed.append(frame)
           created.append(id)

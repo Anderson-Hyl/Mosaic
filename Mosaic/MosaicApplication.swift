@@ -199,12 +199,6 @@ enum MosaicApplication {
     )
     soundtrack.keyEquivalentModifierMask = [.command]
     viewMenu.addItem(soundtrack)
-    let wallpaper = NSMenuItem(
-      title: "Wallpaper…",
-      action: #selector(MosaicRootViewController.mosaicWallpaper(_:)),
-      keyEquivalent: ""
-    )
-    viewMenu.addItem(wallpaper)
     let viewItem = NSMenuItem()
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)

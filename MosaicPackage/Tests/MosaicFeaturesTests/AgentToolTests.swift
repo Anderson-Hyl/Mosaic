@@ -979,6 +979,151 @@ struct AgentToolTests {
     #expect(harness.store.canvas.nodes.count >= contained)
   }
 
+  @Test
+  func readCanvasReportsFoldAndHiddenMembership() async throws {
+    let harness = try await makeHarness()
+    let workspace = try #require(harness.store.canvas.workspaces.first)
+    let member = try #require(harness.store.canvas.nodes.first { $0.workspaceID == workspace.id })
+
+    let before = try await harness.call("mosaic_read_canvas")
+    let beforeWorkspaces = try #require(before["workspaces"]?.arrayValue)
+    let beforeRow = try #require(
+      beforeWorkspaces.first { $0["id"]?.stringValue == workspace.id.uuidString }
+    )
+    #expect(beforeRow["is_folded"]?.boolValue == false)
+    let beforeTiles = try #require(before["tiles"]?.arrayValue)
+    let beforeTile = try #require(
+      beforeTiles.first { $0["id"]?.stringValue == member.id.rawValue.uuidString }
+    )
+    #expect(beforeTile["hidden"]?.boolValue == false)
+    #expect(beforeTile["workspace_id"]?.stringValue == workspace.id.uuidString)
+
+    _ = try await harness.call(
+      "mosaic_update_workspace",
+      [
+        "workspace_id": .string(workspace.id.uuidString),
+        "is_folded": .bool(true),
+      ]
+    )
+    #expect(harness.store.canvas.workspaces.first { $0.id == workspace.id }?.isFolded == true)
+
+    let after = try await harness.call("mosaic_read_canvas")
+    let afterWorkspaces = try #require(after["workspaces"]?.arrayValue)
+    let afterRow = try #require(
+      afterWorkspaces.first { $0["id"]?.stringValue == workspace.id.uuidString }
+    )
+    #expect(afterRow["is_folded"]?.boolValue == true)
+    let afterTiles = try #require(after["tiles"]?.arrayValue)
+    let afterTile = try #require(
+      afterTiles.first { $0["id"]?.stringValue == member.id.rawValue.uuidString }
+    )
+    #expect(afterTile["hidden"]?.boolValue == true)
+
+    let overview = try await harness.call("mosaic_overview")
+    let rooms = try #require(overview["rooms"]?.arrayValue)
+    let room = try #require(
+      rooms.first { $0["id"]?.stringValue == harness.store.roomID?.uuidString }
+    )
+    let overviewWorkspace = try #require(
+      room["workspaces"]?.arrayValue?.first {
+        $0["id"]?.stringValue == workspace.id.uuidString
+      }
+    )
+    #expect(overviewWorkspace["is_folded"]?.boolValue == true)
+  }
+
+  @Test
+  func setTileWorkspaceConnectsDisconnectsAndReplugsAtomically() async throws {
+    let harness = try await makeHarness()
+    let workspaceA = try #require(harness.store.canvas.workspaces.first)
+    let member = try #require(
+      harness.store.canvas.nodes.first { $0.workspaceID == workspaceA.id }
+    )
+    let createdFree = try await harness.call(
+      "mosaic_create_tile",
+      ["kind": "note", "title": "Loose"]
+    )
+    let freeID = CanvasNodeID(
+      rawValue: try #require(createdFree["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
+    )
+    let free = try #require(harness.store.canvas.nodes[id: freeID])
+
+    let connected = try await harness.call(
+      "mosaic_set_tile_workspace",
+      [
+        "tile_ids": [.string(freeID.rawValue.uuidString)],
+        "workspace_id": .string(workspaceA.id.uuidString),
+      ]
+    )
+    #expect(connected["workspace_id"]?.stringValue == workspaceA.id.uuidString)
+    let connectedTiles = try #require(connected["tiles"]?.arrayValue)
+    #expect(connectedTiles.count == 1)
+    #expect(connectedTiles[0]["old_workspace_id"] == .null)
+    #expect(connectedTiles[0]["workspace_id"]?.stringValue == workspaceA.id.uuidString)
+    #expect(harness.store.canvas.nodes[id: free.id]?.workspaceID == workspaceA.id)
+    #expect(harness.store.canvas.nodes[id: free.id]?.frame == free.frame)
+
+    let missing = UUID()
+    await #expect(throws: MCPToolFailure.self) {
+      _ = try await harness.call(
+        "mosaic_set_tile_workspace",
+        [
+          "tile_ids": [
+            .string(free.id.rawValue.uuidString),
+            .string(missing.uuidString),
+          ],
+          "workspace_id": .string(workspaceA.id.uuidString),
+        ]
+      )
+    }
+    #expect(harness.store.canvas.nodes[id: free.id]?.workspaceID == workspaceA.id)
+
+    let disconnected = try await harness.call(
+      "mosaic_set_tile_workspace",
+      ["tile_ids": [.string(free.id.rawValue.uuidString)]]
+    )
+    #expect(disconnected["workspace_id"] == .null)
+    #expect(harness.store.canvas.nodes[id: free.id]?.workspaceID == nil)
+  }
+
+  @Test
+  func setWorkspaceShortcutAssignsAndClears() async throws {
+    let harness = try await makeHarness()
+    let workspace = try #require(harness.store.canvas.workspaces.first)
+    let assigned = try await harness.call(
+      "mosaic_set_workspace_shortcut",
+      [
+        "workspace_id": .string(workspace.id.uuidString),
+        "digit": .number(3),
+      ]
+    )
+    #expect(assigned["shortcut_digit"]?.numberValue == 3)
+    #expect(harness.store.canvas.workspaces.first?.shortcutDigit == 3)
+
+    let cleared = try await harness.call(
+      "mosaic_set_workspace_shortcut",
+      ["workspace_id": .string(workspace.id.uuidString)]
+    )
+    #expect(cleared["shortcut_digit"] == .null)
+    #expect(harness.store.canvas.workspaces.first?.shortcutDigit == nil)
+  }
+
+  @Test
+  func presentWorkspaceIdFocusesHarnessInsteadOfFullscreen() async throws {
+    let harness = try await makeHarness()
+    let workspace = try #require(harness.store.canvas.workspaces.first)
+    let payload = try await harness.call(
+      "mosaic_present",
+      ["workspace_id": .string(workspace.id.uuidString)]
+    )
+    #expect(payload["mode"]?.stringValue == "harness")
+    #expect(payload["workspace_id"]?.stringValue == workspace.id.uuidString)
+    #expect(payload["maximized_workspace_id"] == .null)
+    #expect(harness.store.canvas.maximizedRegionID == nil)
+    #expect(harness.store.canvas.maximizedNodeID == nil)
+    #expect(harness.store.activeWorkspaceID == workspace.id)
+  }
+
   // MARK: - Presentation
 
   /// The point of the presentation tools: an agent can put things on screen and
@@ -994,12 +1139,13 @@ struct AgentToolTests {
     _ = try await harness.call("mosaic_set_camera", ["zoom": 2])
     _ = try await harness.call(
       "mosaic_present",
-      ["workspace_id": .string(region.id.uuidString)]
+      ["tile_id": .string(node.id.rawValue.uuidString)]
     )
 
     let canvas = try await harness.call("mosaic_read_canvas")
     let presentation = try #require(canvas["presentation"])
-    #expect(presentation["maximized_workspace_id"]?.stringValue == region.id.uuidString)
+    #expect(presentation["maximized_workspace_id"]?.stringValue == nil)
+    #expect(presentation["maximized_tile_id"]?.stringValue == node.id.rawValue.uuidString)
     #expect(presentation["background_style"]?.stringValue == "dots")
     let selected = try #require(presentation["selected_tile_ids"]?.arrayValue)
     #expect(selected.compactMap(\.stringValue) == [node.id.rawValue.uuidString])

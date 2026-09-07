@@ -150,8 +150,7 @@ struct WorkspaceHubNavigationTests {
       activeWorkspaceID: hasActiveWorkspace ? snapshot.workspaceID : nil,
       activeWorkspaceDirectory: hasActiveWorkspace ? snapshot.workspaceDirectory : nil,
       roomDirectory: snapshot.roomDirectory,
-      outline: outline,
-      usesWorkspaceHarness: true
+      outline: outline
     )
     // Normal room activation intentionally performs the one-time nil-anchor
     // placement. Restore the malformed read-path fixture here so this test
@@ -437,14 +436,10 @@ struct WorkspaceHubNavigationTests {
   }
 
   @Test
-  func explicitHubNavigationRejectsMissingWorkspaceAndLegacyMode() async throws {
+  func explicitHubNavigationRejectsMissingWorkspace() async throws {
     let store = try await readyStore()
     store.exhaustivity = .on
     await store.send(.workspaceHubNavigationRequested(workspaceID: roomID))
-    await store.send(.workspaceHarnessModeChanged(false)) {
-      $0.usesWorkspaceHarness = false
-    }
-    await store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
     await store.finish()
   }
 
@@ -520,28 +515,6 @@ struct WorkspaceHubNavigationTests {
     #expect(store.state.expandedWorkspaceID == destinationWorkspaceID)
     #expect(store.state.workspaceCameraRequest?.target == .fitWorkspace(expected))
     #expect(store.state.pendingWorkspaceFocus == nil)
-    await store.finish()
-  }
-
-  @Test
-  func harnessDisableClearsOnlyRoomScopedPresentation() async throws {
-    let store = try await readyStore(isFolded: true)
-    await store.send(
-      .workspaceSelected(roomID: roomID, workspaceID: workspaceID, source: .canvas)
-    )
-    await store.send(.workspaceMemberRevealEnsured(workspaceID: workspaceID, nodeID: nodeID))
-    let nodes = store.state.canvas.nodes
-    let workspaces = store.state.canvas.workspaceDomains
-    let active = store.state.activeWorkspaceID
-
-    await store.send(.workspaceHarnessModeChanged(false))
-    #expect(!store.state.usesWorkspaceHarness)
-    #expect(store.state.expandedWorkspaceID == nil)
-    #expect(store.state.revealedWorkspaceMemberIDs.isEmpty)
-    #expect(store.state.workspaceCameraRequest == nil)
-    #expect(store.state.canvas.nodes == nodes)
-    #expect(store.state.canvas.workspaceDomains == workspaces)
-    #expect(store.state.activeWorkspaceID == active)
     await store.finish()
   }
 

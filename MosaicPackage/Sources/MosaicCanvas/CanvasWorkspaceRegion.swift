@@ -96,17 +96,4 @@ public struct CanvasWorkspaceRegion: Equatable, Identifiable, Sendable {
   public var workspace: CanvasWorkspace {
     presentation.workspace
   }
-
-  /// Geometry is presentation-only and is used solely by the legacy canvas
-  /// hit/drop/layout adapter.
-  public func contains(_ tileFrame: CanvasRect) -> Bool {
-    frame.contains(tileFrame.center)
-  }
-}
-
-extension Array where Element == CanvasWorkspaceRegion {
-  /// Topmost region containing the tile, only for legacy canvas presentation.
-  public func region(containing tileFrame: CanvasRect) -> CanvasWorkspaceRegion? {
-    last { $0.contains(tileFrame) }
-  }
 }

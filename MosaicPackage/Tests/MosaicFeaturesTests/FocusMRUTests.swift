@@ -149,7 +149,6 @@ struct FocusMRUTests {
   func foldedHiddenMembersAreSkippedWithoutReorderingTheStoredStack() async throws {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.activeWorkspaceID)
-    await store.send(.workspaceHarnessModeChanged(true))
     await store.send(.canvas(.focusNode(first)))
     await store.send(.canvas(.focusNode(second)))
     await store.send(.canvas(.focusNode(third)))

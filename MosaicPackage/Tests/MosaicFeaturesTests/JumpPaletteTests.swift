@@ -137,7 +137,6 @@ struct JumpPaletteFeatureTests {
   @Test
   func workspacePickUsesCanonicalHarnessFocus() async throws {
     let store = try await readyStore()
-    await store.send(.workspaceHarnessModeChanged(true))
     let roomID = try #require(store.state.roomID)
     let workspaceID = try #require(store.state.canvas.workspaceDomains.first?.id)
     let expected = try #require(

@@ -267,12 +267,9 @@ func regionWallpaperChangedPaintsTheRegion() async {
   }
 }
 
-/// A tile born inside a laid-out region takes a slot straight away — the same
-/// snap a drop gets. This is what puts a tile created in a fullscreen
-/// workspace *into* the arrangement instead of below it.
 @MainActor
 @Test
-func createTileInsideALaidOutRegionSnapsToASlot() async throws {
+func createTileNearPointUsesFreeFrameWithoutSlotSnap() async throws {
   let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
   let region = CanvasWorkspacePresentation(
     id: UUID(),
@@ -280,11 +277,10 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
     frame: regionFrame,
     layout: .halves
   )
-  let slots = WorkspaceLayout.halves.slots(in: regionFrame)
   let occupant = CanvasNode(
     kind: .note,
     title: "One",
-    frame: try #require(slots.first),
+    frame: CanvasRect(x: 20, y: 60, width: 200, height: 150),
     workspaceID: region.id
   )
   let store = TestStore(
@@ -299,54 +295,20 @@ func createTileInsideALaidOutRegionSnapsToASlot() async throws {
   }
   store.exhaustivity = .off
 
-  // Click near the left (occupied) slot: the free right slot wins.
+  let point = CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY)
   await store.send(
     .createTile(
       kind: .note,
-      at: CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY),
+      at: point,
       workspaceID: region.id
     )
   )
 
   let created = try #require(store.state.nodes.last)
   #expect(created.id != occupant.id)
-  #expect(created.frame == slots[1], "the new tile takes the free slot")
-}
-
-@MainActor
-@Test
-func createTileWithoutLayoutSnapHonorsPointInsideLaidOutRegion() async throws {
-  let regionFrame = CanvasRect(x: 0, y: 0, width: 640, height: 420)
-  let region = CanvasWorkspacePresentation(
-    id: UUID(),
-    name: "API",
-    frame: regionFrame,
-    layout: .halves
-  )
-  let store = TestStore(
-    initialState: CanvasFeature.State(workspaces: [region])
-  ) {
-    CanvasFeature()
-  } withDependencies: {
-    $0.uuid = .incrementing
-  }
-  store.exhaustivity = .off
-
-  let point = CanvasPoint(x: regionFrame.minX + 60, y: regionFrame.midY)
-  await store.send(
-    .createTile(
-      kind: .note,
-      at: point,
-      workspaceID: region.id,
-      snapToWorkspaceLayout: false
-    )
-  )
-
-  let created = try #require(store.state.nodes.last)
   #expect(created.workspaceID == region.id)
-  #expect(created.frame.center.x == point.x)
-  #expect(created.frame.center.y == point.y)
-  #expect(created.frame != WorkspaceLayout.halves.slots(in: regionFrame).first)
+  #expect(!created.frame.isEmpty)
+  #expect(created.frame != occupant.frame)
 }
 
 @MainActor

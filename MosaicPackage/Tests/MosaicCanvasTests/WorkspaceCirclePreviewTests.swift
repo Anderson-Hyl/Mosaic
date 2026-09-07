@@ -7,39 +7,9 @@ import Testing
 
 @MainActor
 struct WorkspaceCirclePreviewTests {
-  @Test func enteringCirclePreviewRemovesLegacyWaitingPulse() throws {
-    let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = false
-    let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-    host.wantsLayer = true
-    controller.install(in: host)
-    defer { controller.uninstall() }
-    let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
-    let member = CanvasNode(
-      id: CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000912")!),
-      kind: .terminal, title: "Member", frame: CanvasRect(x: 180, y: 0, width: 160, height: 100),
-      workspaceID: id)
-    let attention = TileAttentionStore()
-    attention.now = { Date(timeIntervalSince1970: 1_700_000_000) }
-    controller.attention = attention
-    controller.apply(workspaces: [CanvasWorkspace(id: id, name: "Workspace", anchor: .zero)], nodes: [member])
-    let size = CanvasSize(width: 800, height: 600)
-    controller.project(viewport: .default, viewSize: size)
-    attention.report(.waiting, for: member.id)
-    let oldPulse = controller.activePulseLayerForTesting
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { #expect(oldPulse != nil) }
-    controller.circlePreviewEnabled = true
-    controller.project(viewport: .default, viewSize: size)
-    #expect(controller.activePulseLayerForTesting == nil)
-    #expect(oldPulse?.superlayer == nil)
-    expectNoDifference(controller.circlePreview.items.first?.waitingCount, 1)
-    expectNoDifference(attention.status(for: member.id), .waiting)
-  }
-
   @Test(arguments: [false, true])
   func waitingUsesExplicitMembersAcrossFoldAndAggregationWithoutLegacyPulse(folded: Bool) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     host.wantsLayer = true
     controller.install(in: host)
@@ -66,7 +36,6 @@ struct WorkspaceCirclePreviewTests {
     expectNoDifference(controller.circlePreview.items.first?.waitingCount, 0)
     attention.report(.waiting, for: member.id)
     expectNoDifference(controller.circlePreview.items.first?.waitingCount, 1)
-    #expect(controller.activePulseLayerForTesting == nil)
     expectNoDifference(controller.worldScene, world)
     expectNoDifference(controller.circleRouteCache.recomputeCount, routes)
     controller.presentation = .init(revealedMemberIDs: [member.id])
@@ -87,7 +56,6 @@ struct WorkspaceCirclePreviewTests {
 
   @Test func foldedCountsUseExplicitMembershipAndRuntimeRevealWithoutRerouting() throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     defer { controller.uninstall() }
@@ -124,7 +92,6 @@ struct WorkspaceCirclePreviewTests {
   @Test(arguments: [12, 50, 1000])
   func cameraOnlyProjectionReusesWorldRoutes(count: Int) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000911")!
@@ -168,7 +135,6 @@ struct WorkspaceCirclePreviewTests {
   @Test(arguments: [0, 1, 2, 8, 16])
   func previewIsPassiveAndDoesNotChangeMembership(count: Int) throws {
     let controller = WorkspaceHarnessController()
-    controller.circlePreviewEnabled = true
     let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
     controller.install(in: host)
     let id = UUID(uuidString: "00000000-0000-4000-8000-000000000901")!
@@ -183,13 +149,9 @@ struct WorkspaceCirclePreviewTests {
     #expect(controller.circlePreview.items.count == 1)
     #expect(controller.circlePreview.items.first?.count == count)
     #expect(controller.circlePreview.hitTest(.zero) == nil)
-    #expect(controller.hubOverlay.isHidden)
-    #expect(controller.visibleHubViews.isEmpty)
     #expect(controller.wireLayer.commandCount == count)
     #expect(controller.nodes == nodes)
     #expect(controller.workspaceValues == [workspace])
-    #expect(controller.wireSegmentHitTest(atViewPoint: .zero,
-      transform: CanvasTransform(viewport: .default, viewSize: size)) == nil)
     controller.project(viewport: CanvasViewport(zoom: 0.44), viewSize: size)
     expectNoDifference(controller.wireLayer.commandCount, count)
     if let command = controller.wireLayer.commandsForTesting.first {

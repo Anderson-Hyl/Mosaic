@@ -79,7 +79,6 @@ struct WorkspaceMembershipFeatureTests {
   @Test(arguments: ["mixed", "invalid"])
   func commandGKeepsConfirmationAndRejectsPartialSelections(kind: String) async throws {
     let store = try await readyStore()
-    await store.send(.workspaceHarnessModeChanged(true))
     let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
     let member = try #require(store.state.canvas.nodes.first { $0.workspaceID != nil })
     let ids: Set<CanvasNodeID>
@@ -124,7 +123,6 @@ struct WorkspaceMembershipFeatureTests {
   @Test
   func freeSelectionQuickCreatesOneUndoableWorkspaceWithoutMovingTiles() async throws {
     let store = try await readyStore()
-    await store.send(.workspaceHarnessModeChanged(true))
     let ids = Set(store.state.canvas.nodes.filter { $0.workspaceID == nil }.map(\.id))
     #expect(!ids.isEmpty)
     await store.send(.canvas(.selectionChanged(ids)))
@@ -159,7 +157,6 @@ struct WorkspaceMembershipFeatureTests {
   @Test
   func mixedConfirmationRejectsChangedMembershipAtSubmission() async throws {
     let store = try await readyStore()
-    await store.send(.workspaceHarnessModeChanged(true))
     let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
     let member = try #require(store.state.canvas.nodes.first { $0.workspaceID != nil })
     await store.send(.canvas(.selectionChanged([free.id, member.id])))
@@ -429,7 +426,6 @@ struct WorkspaceMembershipFeatureTests {
     let store = try await readyStore()
     let workspaceID = try #require(store.state.canvas.workspaces.first?.id)
     let free = try #require(store.state.canvas.nodes.first { $0.workspaceID == nil })
-    await store.send(.workspaceHarnessModeChanged(true))
     await store.send(.workspaceFoldToggleRequested(workspaceID: workspaceID))
     #expect(store.state.canvas.workspaceDomains.first { $0.id == workspaceID }?.isFolded == true)
 

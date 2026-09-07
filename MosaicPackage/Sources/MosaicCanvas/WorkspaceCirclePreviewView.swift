@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import MosaicComponents
 import MosaicCore
@@ -591,4 +590,3 @@ final class WorkspaceCirclePreviewView: NSView {
     }
   }
 }
-#endif

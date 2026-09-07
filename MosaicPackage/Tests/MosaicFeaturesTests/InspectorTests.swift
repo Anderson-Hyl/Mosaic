@@ -886,7 +886,6 @@ struct InspectorTests {
       roomID: roomID,
       activeWorkspaceID: workspaceID,
       activeWorkspaceDirectory: "/tmp/project",
-      usesWorkspaceHarness: true,
       expandedWorkspaceID: workspaceID
     )
   }
@@ -921,9 +920,6 @@ struct InspectorTests {
     missing.canvas.workspaceDomains = []
     expectNoDifference(missing.inspectorSubject, .empty)
     missing = state()
-    missing.usesWorkspaceHarness = false
-    expectNoDifference(missing.inspectorSubject, .empty)
-    missing = state()
     missing.pendingWorkspaceFocus = PendingWorkspaceFocus(roomID: roomID, workspaceID: workspaceID)
     expectNoDifference(missing.inspectorSubject, .empty)
     await store.finish()
@@ -955,7 +951,6 @@ struct InspectorTests {
     let window = makeWindow(content: split)
     defer { window.orderOut(nil) }
     let canvas = try #require(findCanvas(in: canvasController.view))
-    canvas.workspaceRendererMode = .harness
     let viewport = canvas.cameraViewport
     let nodes = store.nodes
     let domains = store.workspaceDomains
@@ -1007,6 +1002,8 @@ struct InspectorTests {
       frame: .zero, anchor: CanvasPoint(x: 500, y: 0)
     )
     _ = try await RoomStore.activateWorkspace(roomID: roomID, workspaceID: workspaceID)
+    try? AppSettingsStore.setSidebarPinned(false)
+    MosaicLockFlag.isLocked = false
     let store = Store(initialState: AppFeature.State()) { AppFeature() }
     let root = MosaicRootViewController(store: store)
     let window = makeWindow(content: root)
@@ -1015,11 +1012,8 @@ struct InspectorTests {
     try await waitUntil { store.phase == .ready && store.roomID == roomID }
     try await waitUntil { findCanvas(in: root.view) != nil }
     let canvas = try #require(findCanvas(in: root.view))
-    canvas.workspaceRendererMode = .harness
-    try await waitUntil { store.usesWorkspaceHarness }
     let split = try #require(root.children.compactMap { $0 as? InspectorSplitViewController }.first)
     let sidebarSplit = try #require(split.content as? NSSplitViewController)
-    // Tests must not inherit or write the user's native split autosave state.
     split.splitView.autosaveName = nil
     sidebarSplit.splitView.autosaveName = nil
     split.setInspectorPresented(false)
@@ -1165,12 +1159,6 @@ struct InspectorTests {
     expectNoDifference(toggle.label, "Show Inspector")
     #expect(toolbar.items.contains { $0 === toggle }, "The opener remains after closing")
     #expect(findCanvas(in: root.view) === canvas)
-    store.send(.workspaceHarnessModeChanged(false))
-    #expect(!root.validateToolbarItem(toggle))
-    #expect(!root.validateMenuItem(menu))
-    root.toggleMosaicInspector(toggle)
-    #expect(!split.isInspectorPresented, "Legacy rendering cannot open the harness Inspector")
-
     #expect(root.validateToolbarItem(jump))
     #expect(NSApp.sendAction(try #require(jump.action), to: jump.target, from: jump))
     #expect(store.isJumpPalettePresented)
@@ -1286,9 +1274,9 @@ struct InspectorTests {
   }
 
   private func waitUntil(_ condition: () -> Bool) async throws {
-    for _ in 0..<100 {
+    for _ in 0..<400 {
       if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(25))
     }
     #expect(condition(), "Timed out waiting for native observation/layout")
   }

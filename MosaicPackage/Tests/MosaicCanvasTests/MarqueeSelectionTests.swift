@@ -21,7 +21,6 @@ struct MarqueeSelectionTests {
       defer { window.close() }
       let canvas = InfiniteCanvasNSView(frame: window.contentView!.bounds)
       window.contentView = canvas
-      canvas.workspaceRendererMode = .harness
       canvas.apply(snapshot: initial, forceViewport: true)
       var drafted = false
       canvas.callbacks.workspaceDraftRequested = { _ in drafted = true }
@@ -57,7 +56,6 @@ struct MarqueeSelectionTests {
     defer { window.close() }
     let canvas = InfiniteCanvasNSView(frame: window.contentView!.bounds)
     window.contentView = canvas
-    canvas.workspaceRendererMode = .harness
     let outside = CanvasNode(kind: .note, title: "Already selected", frame: CanvasRect(x: -300, y: -100, width: 100, height: 100))
     let inside = CanvasNode(kind: .note, title: "Inside", frame: CanvasRect(x: 0, y: 0, width: 100, height: 100))
     let foldedID = UUID(uuidString: "00000000-0000-4000-8000-000000000401")!

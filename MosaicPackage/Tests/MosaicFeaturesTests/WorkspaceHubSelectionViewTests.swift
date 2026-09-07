@@ -36,10 +36,9 @@ struct WorkspaceHubSelectionViewTests {
       return view.subviews.lazy.compactMap { findCanvas(in: $0) }.first
     }
     let canvas = try #require(findCanvas(in: controller.view))
-    canvas.workspaceRendererMode = .harness
     canvas.apply(snapshot: store.sceneSnapshot, forceViewport: true)
     window.layoutIfNeeded()
-    let hub = try #require(canvas.workspaceHarnessController.visibleHubViews.first)
+    canvas.layoutSubtreeIfNeeded()
     let initialViewport = canvas.cameraViewport
     let originalWorkspaces = store.workspaceDomains
     var selected: [UUID] = []
@@ -53,31 +52,30 @@ struct WorkspaceHubSelectionViewTests {
     }
     controller.onWorkspaceHubNavigationRequested = { navigated.append($0) }
 
-    let point = hub.convert(CGPoint(x: 20, y: hub.bounds.midY), to: nil)
+    let hubPoint = canvas.convert(canvas.viewPoint(forWorld: .zero), to: nil)
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       let event = try #require(NSEvent.mouseEvent(
-        with: type, location: point, modifierFlags: [], timestamp: 0,
+        with: type, location: hubPoint, modifierFlags: [], timestamp: 0,
         windowNumber: window.windowNumber, context: nil,
         eventNumber: 0, clickCount: 1, pressure: 1
       ))
-      if type == .leftMouseDown { hub.mouseDown(with: event) }
-      else { hub.mouseUp(with: event) }
+      if type == .leftMouseDown { canvas.mouseDown(with: event) }
+      else { canvas.mouseUp(with: event) }
     }
     expectNoDifference(selected, [workspaceID])
     #expect(navigated.isEmpty)
     expectNoDifference(canvas.cameraViewport, initialViewport)
     expectNoDifference(store.workspaceDomains, originalWorkspaces)
-    #expect(window.firstResponder === hub)
+    #expect(window.firstResponder === canvas)
 
     let enter = try #require(NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
       windowNumber: window.windowNumber, context: nil,
       characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
     ))
-    hub.keyDown(with: enter)
+    canvas.keyDown(with: enter)
     expectNoDifference(navigated, [workspaceID])
 
-    // An unrelated observation refresh must not steal focus back from the canvas.
     #expect(window.makeFirstResponder(canvas))
     controller.applyWorkspaceHubPresentation(
       WorkspaceHubRuntimePresentation(activeWorkspaceID: workspaceID, expandedWorkspaceID: workspaceID)

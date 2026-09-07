@@ -31,7 +31,7 @@ public final class MosaicAgentServer {
   /// through the real canvas path (async, stepped over multiple main-loop
   /// turns). Arguments: frame, duration seconds, drag step count.
   /// Nil outside the live app (or when the canvas is not mounted).
-  /// Not part of the 33 normal semantic tools.
+  /// Not part of the 36 normal semantic tools.
   public var demoCommandDragWorkspace:
     (@MainActor (CanvasRect, TimeInterval, Int) async -> Bool)?
 
@@ -89,7 +89,7 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **34** normal semantic tools (22 structure/presentation
+  /// Canonical count: **36** normal semantic tools (24 structure/presentation
   /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
   /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
   /// compiled in, are extra and must not be counted as part of that contract.
@@ -110,6 +110,8 @@ public final class MosaicAgentServer {
       updateWorkspaceTool(),
       deleteWorkspaceTool(),
       focusWorkspaceTool(),
+      setWorkspaceShortcutTool(),
+      setTileWorkspaceTool(),
       // Tiles
       createTileTool(),
       updateTileTool(),
@@ -183,6 +185,7 @@ public final class MosaicAgentServer {
                         ])
                       } ?? .null,
                       "shortcut_digit": workspace.shortcutDigit.map { .number(Double($0)) } ?? .null,
+                      "is_folded": .bool(workspace.isFolded),
                       "tile_count": .number(Double(workspace.tileCount)),
                       "placed_on_canvas": .bool(placed.contains(workspace.id)),
                     ])
@@ -218,10 +221,11 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_read_canvas",
       description: """
-        Read the loaded room's canvas: workspaces with their active anchors \
-        and presentation projection, every tile with its geometry, content, \
-        camera shortcut, and explicit workspace_id (null means free in the \
-        room), and `presentation` — what the user is looking at right now \
+        Read the loaded room's canvas: workspaces with their active anchors, \
+        shortcuts, and fold state; every tile with its geometry, content, \
+        camera shortcut, explicit workspace_id (null means free in the \
+        room), and hidden (folded member not currently revealed); and \
+        `presentation` — what the user is looking at right now \
         (`focus_path` is the file they last pointed at in Files or Git). A \
         windowStream tile also reports the window it is showing. A web tile \
         reports its stored homepage, not the page currently on screen.
@@ -232,6 +236,11 @@ public final class MosaicAgentServer {
       guard let roomID = state.roomID else {
         throw MCPToolFailure("No room is loaded yet; try again shortly.")
       }
+      let hiddenIDs = WorkspaceHubProjection.hiddenMemberIDs(
+        workspaces: state.canvas.workspaceDomains,
+        nodes: Array(state.canvas.nodes),
+        revealedIDs: state.revealedWorkspaceMemberIDs
+      )
       return .object([
           "room": .object([
             "id": .string(roomID.uuidString),
@@ -276,6 +285,7 @@ public final class MosaicAgentServer {
                   .object(["x": .number(anchor.x), "y": .number(anchor.y)])
                 } ?? .null,
                 "shortcut_digit": region.shortcutDigit.map { .number(Double($0)) } ?? .null,
+                "is_folded": .bool(region.isFolded),
                 "accent": .string(region.accent.rawValue),
               ])
             }
@@ -288,6 +298,7 @@ public final class MosaicAgentServer {
                 "title": .string(node.title),
                 "frame": frameJSON(node.frame),
                 "workspace_id": node.workspaceID.map { .string($0.uuidString) } ?? .null,
+                "hidden": .bool(hiddenIDs.contains(node.id)),
                 "content": .string(node.content),
                 "shortcut_digit": node.shortcutDigit.map { .number(Double($0)) } ?? .null,
               ]
@@ -817,10 +828,10 @@ public final class MosaicAgentServer {
       name: "mosaic_update_workspace",
       description: """
         Change a workspace on the loaded canvas: rename it, retitle its \
-        summary, recolor its title band, or assign its room-local shortcut. \
-        Workspace position and tile membership are separate canvas facts; this \
-        data operation never mutates the legacy presentation rectangle. \
-        Omitted fields are left alone.
+        summary, recolor its title band, assign its room-local shortcut, \
+        fold or unfold it, or move its hub anchor. Tile membership is a \
+        separate fact (mosaic_set_tile_workspace); this never infers \
+        membership from geometry. Omitted fields are left alone.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -836,6 +847,11 @@ public final class MosaicAgentServer {
             minimum: 0,
             maximum: 9
           ),
+          "is_folded": booleanProperty(
+            "Fold member tiles into the hub. Same durable preference as Fold Workspace."
+          ),
+          "anchor_x": numberProperty("Hub anchor x in world coordinates."),
+          "anchor_y": numberProperty("Hub anchor y in world coordinates."),
         ],
         required: ["workspace_id"]
       )
@@ -853,7 +869,10 @@ public final class MosaicAgentServer {
       let summary = arguments["summary"]?.stringValue
       let shortcutDigit = try parseOptionalWorkspaceShortcut(arguments["shortcut_digit"])
       let shortcutRequested = arguments["shortcut_digit"] != nil
+      let isFolded = try parseOptionalBool(arguments["is_folded"], field: "is_folded")
+      let anchor = try parseOptionalAnchor(arguments)
       guard name != nil || summary != nil || accent != nil || shortcutRequested
+        || isFolded != nil || anchor != nil
       else {
         throw MCPToolFailure("Nothing to change: pass at least one field.")
       }
@@ -861,7 +880,8 @@ public final class MosaicAgentServer {
       if shortcutRequested, shortcutDigit == nil {
         store.send(.setWorkspaceShortcut(workspaceID: id, digit: nil))
       }
-      if name != nil || summary != nil || accent != nil
+      if name != nil || summary != nil || accent != nil || shortcutDigit != nil
+        || isFolded != nil || anchor != nil
       {
         store.send(
           .agent(
@@ -870,7 +890,9 @@ public final class MosaicAgentServer {
               name: name,
               summary: summary,
               accent: accent,
-              shortcutDigit: shortcutDigit
+              shortcutDigit: shortcutDigit,
+              isFolded: isFolded,
+              anchor: anchor
             )
           )
         )
@@ -883,6 +905,7 @@ public final class MosaicAgentServer {
         "accent": .string(updated.accent.rawValue),
         "anchor": updated.anchor.map { .object(["x": .number($0.x), "y": .number($0.y)]) } ?? .null,
         "shortcut_digit": updated.shortcutDigit.map { .number(Double($0)) } ?? .null,
+        "is_folded": .bool(updated.isFolded),
       ])
     }
   }
@@ -942,8 +965,8 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_focus_workspace",
       description: """
-        Move the user's camera to a workspace and zoom to fit it — use it to \
-        show the user what you did.
+        Move the user's camera to a workspace and zoom to fit the hub with \
+        its explicit member tiles — use it to show the user what you did.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -963,6 +986,121 @@ public final class MosaicAgentServer {
     }
   }
 
+  private func setWorkspaceShortcutTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_set_workspace_shortcut",
+      description: """
+        Give a workspace a ⌘⇧-digit camera shortcut, or remove it by omitting \
+        digit. A digit names one workspace per room, so assigning one another \
+        workspace holds moves it. Prefer asking the user before rebinding \
+        their keys. mosaic_update_workspace can set the same field.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "workspace_id": stringProperty("Id of a workspace placed on the loaded canvas."),
+          "digit": integerProperty(
+            "Digit 0–9 for the ⌘⇧ chord; omit to remove this workspace's shortcut.",
+            minimum: CanvasWorkspace.shortcutDigits.lowerBound,
+            maximum: CanvasWorkspace.shortcutDigits.upperBound
+          ),
+        ],
+        required: ["workspace_id"]
+      )
+    ) { @MainActor [store] arguments in
+      let id = try parseUUID(arguments["workspace_id"], field: "workspace_id")
+      guard store.state.canvas.workspaces.contains(where: { $0.id == id }) else {
+        throw MCPToolFailure(
+          "Workspace \(id.uuidString) is not placed on the loaded canvas. Call mosaic_overview."
+        )
+      }
+      let digit = try parseOptionalWorkspaceShortcut(arguments["digit"])
+      let replaced = digit.flatMap { assigned in
+        store.state.canvas.workspaces.first { $0.shortcutDigit == assigned && $0.id != id }
+      }
+      store.send(.setWorkspaceShortcut(workspaceID: id, digit: digit))
+      let updated = store.state.canvas.workspaces.first { $0.id == id }
+      return .object([
+        "workspace_id": .string(id.uuidString),
+        "shortcut_digit": updated?.shortcutDigit.map { .number(Double($0)) } ?? .null,
+        "replaced_workspace_id": replaced.map { .string($0.id.uuidString) } ?? .null,
+      ])
+    }
+  }
+
+  private func setTileWorkspaceTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_set_tile_workspace",
+      description: """
+        Connect, disconnect, or replug tiles by explicit membership. Pass \
+        workspace_id to connect or atomically move every listed tile into \
+        that workspace; omit it or pass null to disconnect them as free \
+        tiles. The batch succeeds or fails together. Geometry is not \
+        rewritten.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_ids": arrayProperty(
+            "Tiles on the loaded canvas to assign together.",
+            items: stringProperty("Tile id.")
+          ),
+          "workspace_id": stringProperty(
+            "Workspace in the loaded room, or omit/null to disconnect."
+          ),
+        ],
+        required: ["tile_ids"]
+      )
+    ) { @MainActor [store] arguments in
+      guard let rawIDs = arguments["tile_ids"]?.arrayValue else {
+        throw MCPToolFailure("Missing required argument: tile_ids (an array of tile ids).")
+      }
+      guard !rawIDs.isEmpty else {
+        throw MCPToolFailure("tile_ids must contain at least one tile.")
+      }
+      var nodeIDs: [CanvasNodeID] = []
+      nodeIDs.reserveCapacity(rawIDs.count)
+      var seen: Set<CanvasNodeID> = []
+      for value in rawIDs {
+        let id = CanvasNodeID(rawValue: try parseUUID(value, field: "tile_ids"))
+        guard store.state.canvas.nodes[id: id] != nil else {
+          throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
+        }
+        guard seen.insert(id).inserted else {
+          throw MCPToolFailure("tile_ids contains duplicate id \(id.rawValue.uuidString).")
+        }
+        nodeIDs.append(id)
+      }
+      let workspaceID: UUID?
+      if arguments["workspace_id"] == nil || arguments["workspace_id"] == .null {
+        workspaceID = nil
+      } else {
+        let parsed = try parseUUID(arguments["workspace_id"], field: "workspace_id")
+        guard store.state.canvas.workspaces.contains(where: { $0.id == parsed }) else {
+          throw MCPToolFailure(
+            "Workspace \(parsed.uuidString) is not placed on the loaded canvas. Call mosaic_overview."
+          )
+        }
+        workspaceID = parsed
+      }
+      let before = nodeIDs.map { id in
+        (id, store.state.canvas.nodes[id: id]?.workspaceID)
+      }
+      store.send(.setWorkspaceMembership(nodeIDs: nodeIDs, workspaceID: workspaceID))
+      return .object([
+        "workspace_id": workspaceID.map { .string($0.uuidString) } ?? .null,
+        "tiles": .array(
+          before.map { id, oldID in
+            let newID = store.state.canvas.nodes[id: id]?.workspaceID ?? oldID
+            return .object([
+              "tile_id": .string(id.rawValue.uuidString),
+              "old_workspace_id": oldID.map { .string($0.uuidString) } ?? .null,
+              "workspace_id": newID.map { .string($0.uuidString) } ?? .null,
+            ])
+          }
+        ),
+      ])
+    }
+  }
+
   // MARK: Tiles
 
   private func createTileTool() -> MCPTool {
@@ -970,8 +1108,8 @@ public final class MosaicAgentServer {
       name: "mosaic_create_tile",
       description: """
         Create a tile on the loaded room's canvas. With workspace_id it gets \
-        explicit membership in that workspace (the presentation may snap it \
-        to a legacy layout); without it the \
+        explicit membership in that workspace and is placed near the hub; \
+        without it the \
         tile lands on free canvas near the viewport. A terminal tile opens a \
         shell in its explicit workspace folder, or the room folder for a free \
         tile. Notes, stickies, and \
@@ -1383,15 +1521,19 @@ public final class MosaicAgentServer {
     MCPTool(
       name: "mosaic_present",
       description: """
-        Fill the window with one tile or one workspace, or return to the \
-        canvas by passing neither. Fullscreen is a way of looking at \
-        something — no geometry changes, so returning is exact. Use it to walk \
-        the user through what you did.
+        Fill the window with one tile, or return to the canvas by passing \
+        neither. Fullscreen is a way of looking at a tile — no geometry \
+        changes, so returning is exact. workspace_id is compatibility only: \
+        it focuses the hub the way mosaic_focus_workspace does, and does \
+        not project a workspace fullscreen. Prefer mosaic_focus_workspace \
+        for that.
         """,
       inputSchema: objectSchema(
         properties: [
           "tile_id": stringProperty("Tile to present fullscreen."),
-          "workspace_id": stringProperty("Workspace to present fullscreen."),
+          "workspace_id": stringProperty(
+            "Deprecated: focuses this workspace instead of filling the window."
+          ),
         ],
         required: []
       )
@@ -1402,34 +1544,41 @@ public final class MosaicAgentServer {
         throw MCPToolFailure("Pass tile_id or workspace_id, not both.")
       }
 
-      let target: FullscreenTarget?
       if tileRaw != nil {
         let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
         guard store.state.canvas.nodes[id: id] != nil else {
           throw MCPToolFailure("No tile with id \(id.rawValue.uuidString) on the loaded canvas.")
         }
-        target = .tile(id)
-      } else if workspaceRaw != nil {
-        let id = try parseUUID(arguments["workspace_id"], field: "workspace_id")
-        guard
-          store.state.canvas.workspaces.contains(where: { $0.id == id && !$0.frame.isEmpty })
-        else {
-          throw MCPToolFailure(
-            "Workspace \(id.uuidString) is not placed on the loaded canvas, so it cannot fill "
-              + "the window."
-          )
-        }
-        target = .workspace(id)
-      } else {
-        target = nil
+        store.send(.agent(.present(.tile(id))))
+        return .object([
+          "mode": .string("tile"),
+          "maximized_tile_id": store.state.canvas.maximizedNodeID
+            .map { .string($0.rawValue.uuidString) } ?? .null,
+          "maximized_workspace_id": .null,
+        ])
       }
 
-      store.send(.agent(.present(target)))
+      if workspaceRaw != nil {
+        let id = try parseUUID(arguments["workspace_id"], field: "workspace_id")
+        guard store.state.canvas.workspaces.contains(where: { $0.id == id }) else {
+          throw MCPToolFailure(
+            "Workspace \(id.uuidString) is not placed on the loaded canvas. Call mosaic_overview."
+          )
+        }
+        store.send(.agent(.focusWorkspace(workspaceID: id)))
+        return .object([
+          "mode": .string("harness"),
+          "workspace_id": .string(id.uuidString),
+          "maximized_tile_id": .null,
+          "maximized_workspace_id": .null,
+        ])
+      }
+
+      store.send(.agent(.present(nil)))
       return .object([
-        "maximized_tile_id": store.state.canvas.maximizedNodeID
-          .map { .string($0.rawValue.uuidString) } ?? .null,
-        "maximized_workspace_id": store.state.canvas.maximizedRegionID
-          .map { .string($0.uuidString) } ?? .null,
+        "mode": .string("canvas"),
+        "maximized_tile_id": .null,
+        "maximized_workspace_id": .null,
       ])
     }
   }
@@ -2191,6 +2340,34 @@ private func parseStrictInteger(
     )
   }
   return parsed
+}
+
+private func parseOptionalBool(_ value: JSONValue?, field: String) throws -> Bool? {
+  guard let value, value != .null else { return nil }
+  guard let flag = value.boolValue else {
+    throw MCPToolFailure("\(field) must be a boolean.")
+  }
+  return flag
+}
+
+private func parseOptionalAnchor(_ arguments: JSONValue) throws -> CanvasPoint? {
+  let xValue = arguments["anchor_x"]
+  let yValue = arguments["anchor_y"]
+  switch (xValue, yValue) {
+  case (nil, nil):
+    return nil
+  case (.null, .null), (.null, nil), (nil, .null):
+    return nil
+  case (let x?, let y?) where x != .null && y != .null:
+    guard let xNumber = x.numberValue, xNumber.isFinite,
+      let yNumber = y.numberValue, yNumber.isFinite
+    else {
+      throw MCPToolFailure("anchor_x and anchor_y must be finite numbers.")
+    }
+    return CanvasPoint(x: xNumber, y: yNumber)
+  default:
+    throw MCPToolFailure("Pass both anchor_x and anchor_y, or neither.")
+  }
 }
 
 private func parseOptionalWorkspaceShortcut(_ value: JSONValue?) throws -> Int? {

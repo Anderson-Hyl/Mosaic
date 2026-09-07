@@ -287,25 +287,18 @@ public enum UIDriver {
     return found
   }
 
-  /// Clicks a tile title-bar control, a workspace maximize hit target, or the
-  /// fullscreen header's Exit / Restore.
+  /// Clicks a tile title-bar control or the fullscreen header's Exit / Restore.
   public static func clickTileChrome(
     id: String,
     title: String?,
     workspace: String?
   ) throws {
     let canvas = try canvas()
-    guard let window = canvas.window else { throw Failure.noWindow }
-    let labels = chromeLabels(for: id)
-    if let workspace, id.lowercased() == "maximize" || id.lowercased() == "workspace" {
-      guard let local = canvas.regionMaximizeViewPoint(matching: workspace) else {
-        throw Failure.noControl("workspace maximize \(workspace)")
-      }
-      let point = canvas.convert(local, to: nil)
-      send(.init(down: .leftMouseDown), at: point, in: window, [])
-      send(.init(down: .leftMouseUp), at: point, in: window, [])
-      return
+    guard canvas.window != nil else { throw Failure.noWindow }
+    if workspace != nil, id.lowercased() == "maximize" || id.lowercased() == "workspace" {
+      throw Failure.noControl("workspace maximize")
     }
+    let labels = chromeLabels(for: id)
     guard let view = canvas.chromeButton(matching: labels, tileTitle: title) else {
       throw Failure.noControl(id)
     }
@@ -320,19 +313,11 @@ public enum UIDriver {
     workspace: String?
   ) throws {
     let canvas = try canvas()
-    guard let window = canvas.window else { throw Failure.noWindow }
-    let labels = chromeLabels(for: id)
-    if let workspace, id.lowercased() == "maximize" || id.lowercased() == "workspace" {
-      guard let local = canvas.regionMaximizeViewPoint(matching: workspace) else {
-        throw Failure.noControl("workspace maximize \(workspace)")
-      }
-      let point = canvas.convert(local, to: nil)
-      DispatchQueue.main.async {
-        send(.init(down: .leftMouseDown), at: point, in: window, [])
-        send(.init(down: .leftMouseUp), at: point, in: window, [])
-      }
-      return
+    guard canvas.window != nil else { throw Failure.noWindow }
+    if workspace != nil, id.lowercased() == "maximize" || id.lowercased() == "workspace" {
+      throw Failure.noControl("workspace maximize")
     }
+    let labels = chromeLabels(for: id)
     guard let view = canvas.chromeButton(matching: labels, tileTitle: title) else {
       throw Failure.noControl(id)
     }

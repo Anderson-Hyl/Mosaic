@@ -2,8 +2,7 @@
 
 ## H3a · Debug-only passive preview
 
-- 新启动参数：`-MosaicDebugWorkspaceRenderer harness -MosaicDebugCirclePreview`。
-  移除最后一个参数即可回到原 harness；Release 不包含预览绘制实现，也不响应该参数。
+- 曾用启动参数 `-MosaicDebugCirclePreview` 打开 Debug 预览；圆形 Hub 现为产品默认（Debug / Release），不再依赖该参数。
 - 80 world-point 圆、glyph、数量与独立单行名称；使用 MosaicTheme 现有颜色，不引入新 palette。
 - 使用 H2 路由与中性 wire；圆和线位于 tile 下方。重叠路由暂不画，不能因此推断关系已断开。
 - 仅静态观感实验：Hub 不接收鼠标，不启用旧 Hub 卡片、port 或 wire 命中，不提供 hover、

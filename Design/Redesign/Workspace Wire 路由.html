@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace Wire 路由</title>
+</head>
+<body>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{--bg:#EEF1F5;--surface:#FFFFFF;--ink:#15191F;--muted:#5B6572;--line:#D3DAE3;--accent:#2D74CC;--accent-soft:#E3EDF9;--ok:#2F7A3D;--bad:#B23A3A;--sketch-border:#2A323D;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0F1216;--surface:#171B21;--ink:#F2F5FA;--muted:#98A2AE;--line:#2A313A;--accent:#5C9BEA;--accent-soft:#1B2A3E;--ok:#7CB878;--bad:#E07070;--sketch-border:#3A4350}}
+:root[data-theme="dark"]{--bg:#0F1216;--surface:#171B21;--ink:#F2F5FA;--muted:#98A2AE;--line:#2A313A;--accent:#5C9BEA;--accent-soft:#1B2A3E;--ok:#7CB878;--bad:#E07070;--sketch-border:#3A4350}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 "IBM Plex Sans","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+.eyebrow{font:500 11px/1 "IBM Plex Mono",Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+h1{font-size:30px;line-height:1.25;margin:12px 0 16px;font-weight:600;text-wrap:balance;max-width:22em}
+h2{font-size:20px;line-height:1.3;margin:56px 0 12px;font-weight:600;padding-top:20px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:0 0 4px;font-weight:600}
+p{margin:0 0 12px}
+.prose{max-width:44em}
+.lead{font-size:17px;line-height:1.65;max-width:44em;margin-bottom:12px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;font:12px/1.6 "IBM Plex Mono",Menlo,monospace;color:var(--muted)}
+.board{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px 28px;padding:24px 0}
+.board + .board{border-top:1px solid var(--line)}
+figure{margin:0}
+figure svg{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--sketch-border)}
+figcaption{font:12px/1.5 "IBM Plex Mono",Menlo,monospace;color:var(--muted);margin-top:8px}
+.letter{font:500 11px/1 "IBM Plex Mono",Menlo,monospace;letter-spacing:.1em;color:var(--accent);margin-right:8px}
+.desc{color:var(--muted);margin-bottom:10px}
+ul.pc{list-style:none;padding:0;margin:0 0 10px}
+ul.pc li{position:relative;padding-left:18px;margin-bottom:4px}
+ul.pro li::before{content:"+";position:absolute;left:0;color:var(--ok);font-weight:600}
+ul.con li::before{content:"−";position:absolute;left:0;color:var(--bad);font-weight:600}
+.verdict{border-left:2px solid var(--accent);padding:2px 0 2px 12px;margin-top:8px}
+.verdict b{color:var(--accent)}
+ul.rules{padding-left:0;list-style:none;max-width:48em;margin:12px 0}
+ul.rules li{padding:8px 0;border-bottom:1px solid var(--line)}
+ul.rules li:last-child{border-bottom:0}
+ul.plain{max-width:44em;padding-left:1.2em;margin:0 0 12px}
+ul.plain li{margin-bottom:6px}
+.tablewrap{overflow-x:auto;margin:12px 0 8px}
+table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font:500 11px/1.4 "IBM Plex Mono",Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+code{font:13px "IBM Plex Mono",Menlo,monospace;background:var(--accent-soft);padding:1px 5px;border-radius:3px}
+.reco{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px 24px;margin-top:16px}
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px 12px;margin-top:12px}
+.controls{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font:12px/1.6 "IBM Plex Mono",Menlo,monospace;color:var(--muted);margin-bottom:10px}
+.controls fieldset{border:0;padding:0;margin:0;display:flex;gap:4px 10px;align-items:center}
+.controls legend{padding:0;margin-right:4px;color:var(--ink)}
+.controls label{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
+.controls input{accent-color:var(--accent);margin:0}
+.stage svg{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--sketch-border);touch-action:none;user-select:none}
+.hint{font:12px/1.5 "IBM Plex Mono",Menlo,monospace;color:var(--muted);margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px 20px;margin:16px 0 4px}
+.grid figure h3{font-size:14px;margin:0 0 6px}
+button{font:500 12px "IBM Plex Mono",Menlo,monospace;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+textarea{width:100%;min-height:160px;font:12px/1.5 "IBM Plex Mono",Menlo,monospace;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:8px}
+pre.selftest{font:12px/1.6 "IBM Plex Mono",Menlo,monospace;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;white-space:pre-wrap;margin:8px 0 0}
+.pass{color:var(--ok)}
+.fail{color:var(--bad)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+@media (max-width:860px){.board{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+<div class="wrap">
+<header>
+<div class="eyebrow">Mosaic · Workspace hub v3 · D3 连接线 · 2026-09-07</div>
+<h1>连接线怎么走：从圆周到标题栏的电路式走线</h1>
+<p class="lead">结论：wire 采用 Stitch 式的 circuit 走线。离开圆周先走 16pt 直颈，转成轴对齐的走线，转角是 14pt 圆弧，最后垂直插进 tile 的标题栏。线仍然是中性灰、1.5pt、画在 tile 之下、不命中、没有箭头。曲线只保留为 DEBUG 对照。</p>
+<div class="meta"><span>输入：Stitch CircuitLine / CurveLine 源码</span><span>现状：WorkspaceCircleRouting 直连 cubic</span><span>决定：circuit（2026-09-07）</span><span>只讨论，不改代码</span></div>
+<div class="reco"><b>版本提示。</b>本页是 D3 线形部分的设计稿，也是路由算法的参考实现：下方交互画布、场景矩阵和自检都由同一份 JS 计算，常量与 <code>Documentation/Mosaic · Workspace Hub v3 · D3 连接线.md</code> 一致。产品代码尚未实现；实施路线见该文档末尾。
+<div class="toolbar"><button type="button" id="themeBtn">外观：跟随系统</button></div></div>
+</header>
+
+<section class="prose">
+<h2>为什么是 circuit</h2>
+<p>Mosaic 的画布是自由摆放的矩形 tile，Hub 是一个 80pt 的圆。现在的直连 cubic 沿着弦离开圆周，末端再勾进标题栏；成员一多，各个方向的斜线就把画面切碎。circuit 走线把每条线限制成"离开 → 轴对齐 → 垂直插入"三段，线与 tile 的边平行，多条线共享同一个走廊，画面在 8–16 个成员时仍然安静。</p>
+<ul class="pc pro">
+<li>垂直入口就是插头：resize 之后端点沿边滑动，线仍然是同一个形状。</li>
+<li>与 wire / port / harness 的命名一致；数字沿用 v2 §3 已经评审过的 16 / 14 / 1.5 / 4。</li>
+<li>一套 waypoint 骨架，circuit 与 curve 只是圆角半径不同，可以在真机上 A/B。</li>
+</ul>
+<ul class="pc con">
+<li>走线比直连长、拐角更多；没有障碍物绕行时穿过非成员 tile 会像插进了它。靠画在 tile 之下、knockout 底描边和放射排列入口缓解，真机验收要专门看这一条。</li>
+<li>跨过 45° 时入口边和路由族会切换，需要迟滞；直连 cubic 没有这个问题。</li>
+</ul>
+<p class="verdict"><b>判断</b>：circuit 作为默认线形；curve 只在 DEBUG 参数下对照，不做用户设置。</p>
+</section>
+
+<section>
+<h2>Stitch 怎么做</h2>
+<div class="board">
+<figure id="figStitch"></figure>
+<div>
+<h3><span class="letter">A</span>Stitch circuit</h3>
+<p class="desc">正向边 H‑V‑H 在半程分割；目标在源左侧时反向边先外伸 40，在两节点之间横穿。圆角不是几何，是 12pt 粗线加 <code>lineJoin .round</code>。</p>
+<ul class="pc pro">
+<li>同源多条边按输出序号错位 24，不重叠。</li>
+<li>拖动中最小段长从 20 收到 8，线跟手。</li>
+<li>选中节点时它的所有边一起高亮。</li>
+</ul>
+<ul class="pc con">
+<li>端口固定在左右两列，只解决横向图；Mosaic 的成员在圆周四面八方。</li>
+<li>边画在节点下方但可以点选，会和 Mosaic 的终端输入、标题栏拖动抢命中。</li>
+<li>线宽随画布缩放；Mosaic 的关系线固定 1.5pt screen-space。</li>
+</ul>
+</div>
+</div>
+<div class="board">
+<figure id="figTarget"></figure>
+<div>
+<h3><span class="letter">B</span>Mosaic 目标</h3>
+<p class="desc">从圆周沿射线走 16 直颈，转成轴对齐的走线，转角 14 圆弧，最后 16 直颈垂直插进标题栏。Hub 在 tile 正下方时从侧向圆周点出发，绕出 24 再上去。</p>
+<ul class="pc pro">
+<li>圆周起点仍是射线与圆的交点，星座的辐条感保留。</li>
+<li>输出还是 <code>[CubicBezier]</code>：bounds、culling、采样测试全部复用。</li>
+<li>错位按 Workspace 内稳定序号，只随 membership 变化。</li>
+</ul>
+<p class="verdict"><b>差异</b>：不借粗线、不借可点选、不借随缩放的线宽、不借方向语义。</p>
+</div>
+</div>
+<div class="tablewrap">
+<table>
+<thead><tr><th>项目</th><th>Stitch</th><th>Mosaic 现状</th><th>本方案</th></tr></thead>
+<tbody>
+<tr><td>线形</td><td>用户设置 circuit / curve（默认）/ line</td><td>直连 cubic</td><td>circuit；curve 只作 DEBUG 对照</td></tr>
+<tr><td>正向路由</td><td>H‑V‑H，midX 半程 ± 24·index，钳 ≥20（拖动 8）</td><td>—</td><td>族 Z：直颈 → 入口轴走线 → 分割 → 垂直插入；分割 ± 12·序号</td></tr>
+<tr><td>反向 / 绕行</td><td>外伸 40(+24·index)，在两节点最大 y 距离的一半横穿</td><td>Hub 在正下方时两段 C1 cubic</td><td>族 D：侧向圆周点出发，绕出 24，上到标题栏带，横插</td></tr>
+<tr><td>圆角</td><td>12pt 粗线 + round join</td><td>无折线</td><td>几何圆弧，半径 min(14, 相邻段一半)，每弧一段 cubic</td></tr>
+<tr><td>直颈</td><td>curve 12 / line 14</td><td>无</td><td>两端各 16，空间不够按比例收缩</td></tr>
+<tr><td>端点</td><td>固定端口行</td><td>标题栏 top/left/right，inset 6</td><td>同左，inset 改 10（= tile 圆角）</td></tr>
+<tr><td>线宽</td><td>12pt 随缩放</td><td>1.5pt 常量</td><td>1.5pt 常量 + 4pt canvasBackground knockout</td></tr>
+<tr><td>层级</td><td>节点之下</td><td>tile 之下</td><td>tile 之下（不变）</td></tr>
+<tr><td>颜色</td><td>端口状态 / 主题色 / 选中高亮</td><td>grayText × LOD</td><td>grayText × LOD；hover / selected / waiting 本组提升到 0.65</td></tr>
+<tr><td>命中</td><td>边可点选</td><td>不命中</td><td>不命中（不变）</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section>
+<h2>交互画布</h2>
+<p class="prose">拖 Hub 或 tile。线由下方 JS 实时计算；显示 waypoint 可以看到骨架和圆角前的折线。zoom 只改相机，线宽保持 1.5pt。</p>
+<div class="stage">
+<div class="controls">
+<fieldset><legend>线形</legend>
+<label><input type="radio" name="shape" value="circuit" checked>circuit</label>
+<label><input type="radio" name="shape" value="curve">curve</label>
+<label><input type="radio" name="shape" value="current">现状直连</label>
+</fieldset>
+<fieldset><legend>状态</legend>
+<label><input type="radio" name="state" value="resting" checked>resting</label>
+<label><input type="radio" name="state" value="hover">hover</label>
+<label><input type="radio" name="state" value="selected">selected</label>
+<label><input type="radio" name="state" value="waiting">waiting</label>
+</fieldset>
+<fieldset><legend>zoom</legend>
+<label><input type="radio" name="zoom" value="0.5">0.5</label>
+<label><input type="radio" name="zoom" value="1" checked>1</label>
+<label><input type="radio" name="zoom" value="2">2</label>
+</fieldset>
+<label><input type="checkbox" id="stagger" checked>错位</label>
+<label><input type="checkbox" id="waypoints">显示 waypoint</label>
+<label><input type="checkbox" id="knockout" checked>knockout</label>
+<label><input type="checkbox" id="hysteresis" checked>迟滞</label>
+</div>
+<svg id="play" viewBox="0 0 1040 560" aria-label="可拖动的 Hub 与四张 tile"></svg>
+<div class="hint" id="playHint"></div>
+</div>
+</section>
+
+<section>
+<h2>骨架规则</h2>
+<ul class="rules">
+<li><b>入口边与锚点。</b>left 当 C.x ≤ R.minX，right 当 C.x ≥ R.maxX，top 当 C.y ≤ R.minY；多边可用取锚点最近者。锚点在允许区间内朝 Hub 滑动：left/right 在标题栏带 [minY+10, minY+34−10]，top 在 [minX+10, maxX−10]。Hub 与标题栏同高时是 0 弯直线。</li>
+<li><b>出发与直颈。</b>u 指向锚点，圆周点 S = C + 40u，直颈末端 N = S + 16u；入口直颈起点 E = T − 16·入口法向。可用长度不足 16+16+2·14 时按比例收缩，≤ 8 时只画 S→T 短桩。</li>
+<li><b>族 Z（两个直角）。</b>u 的主导轴与入口轴相同：N → (m, N.y) → (m, E.y) → E。m = 入口轴中点 + 错位，钳到离 N、E ≥ 14。</li>
+<li><b>族 L（一个直角）。</b>主导轴与入口轴垂直：N → (N.x, E.y) → E。</li>
+<li><b>族 D（绕行）。</b>Hub 在标题栏带之下且 x 在 [minX−24, maxX+24]：从侧向圆周点出发，走到 x_s = min(minX−24, N.x)，上到 E.y，横插。较近侧优先，平局取左。</li>
+<li><b>错位。</b>offset = (k − (K−1)/2)·12，k 为成员在 Workspace 内的稳定序号（实现用 UUID 序，与几何指纹一致），K 为成员数。</li>
+<li><b>迟滞。</b>上一次 (edge, family) 带入下一次计算：最近候选只比上一次好不到 max(16, 8%) 时保持 edge；|u.x|/|u.y| 在 [0.85, 1.18] 内保持 family。只在 runtime 缓存里，不进 Input 相等性，不持久化。</li>
+<li><b>圆角。</b>每个内部 waypoint 换成切弧，半径 min(14, 相邻两段各一半)，一段弧一段 cubic（handle = 4/3·tan(φ/4)·r）；直段是退化 cubic。curve 对照 = 同一骨架，半径不设上限。</li>
+<li><b>遮挡。</b>圆与 tile 相交返回 occluded，不画线；proxy 另议。</li>
+</ul>
+<div class="tablewrap">
+<table>
+<thead><tr><th>常量</th><th>值</th><th>来源</th></tr></thead>
+<tbody>
+<tr><td>Hub 半径 r</td><td>40</td><td>H3 80pt 圆，未冻结（76–84 验证）</td></tr>
+<tr><td>直颈 n / e</td><td>16 / 16</td><td>v2 §3 接口直颈</td></tr>
+<tr><td>转角半径 ρ</td><td>14</td><td>v2 §3；= cornerRadiusLarge</td></tr>
+<tr><td>绕行 clearance c</td><td>24</td><td>H2b 现值</td></tr>
+<tr><td>错位 pitch p</td><td>12</td><td>Stitch 24 的一半（线细 8 倍）</td></tr>
+<tr><td>锚点 inset i</td><td>10</td><td>= cornerRadiusMedium，原 6 落在圆角弧上</td></tr>
+<tr><td>标题栏高 h</td><td>34</td><td>TileChrome.titleBarHeight</td></tr>
+<tr><td>主线 / knockout</td><td>1.5 / 4 screen pt</td><td>v2 §3；knockout 用 canvasBackground</td></tr>
+<tr><td>短桩阈值</td><td>8</td><td>本页</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section>
+<h2>场景矩阵</h2>
+<p class="prose">同一份算法生成。每格都可以在上面的画布里复现。</p>
+<div class="grid" id="scenes"></div>
+</section>
+
+<section>
+<h2>状态与墨水</h2>
+<p class="prose">线的透明度沿用 <code>WorkspaceRelationLOD</code>：100% 相机下 resting 0.5，向缩略阈值连续降到 0.14。hover、selected、waiting 都把本组提升到 0.65；waiting 的琥珀只在 Hub 弧线和端点，不染线。knockout 用 canvasBackground 4pt，把点阵从线下清掉。</p>
+<div class="grid" id="states"></div>
+</section>
+
+<section class="prose">
+<h2>明确不做，以及与契约的差异</h2>
+<ul class="plain">
+<li>不画箭头，不做流动动画，不做整条线命中，不做障碍物绕行，不做用户级线形开关。</li>
+<li>v3 契约 §5.4 的"柔和 cubic curve"改为 circuit；交接文档的"不沿用固定正交两弯"改为"弯数由路由族决定，最多三个直角"。</li>
+<li>v2 §3 的直颈 16、转角 14、主线 1.5、底描边 4 恢复使用；锚点 inset 由 6 改为 10。</li>
+<li>端口圆点、hover 披露、拖线的端口起点属于 H6 / H11，不在本页。</li>
+</ul>
+</section>
+
+<section>
+<h2>自检与导出</h2>
+<p class="prose">页面加载时对固定 tile 跑 32 个方向 × 两个半径 × 两种线形：采样点不进入 tile 内部、都在 bounds 内、直角数 ≤ 3、弧半径 ≤ 14、出线沿圆周外向。</p>
+<pre class="selftest" id="selftest">running…</pre>
+<div class="toolbar"><button type="button" id="exportBtn">导出当前画布的 waypoints</button></div>
+<textarea id="exportOut" readonly aria-label="导出结果" hidden></textarea>
+</section>
+</div>
+
+<script>
+(function(){
+'use strict';
+const K = { r:40, n:16, e:16, rho:14, c:24, p:12, i:10, h:34, stub:8 };
+const PAL = {
+  dark:{ canvas:'#15191F', background:'#1E242B', plate:'#29303A', tileBorder:'#38404D', text:'#F2F5FA', gray:'#A2ABB8', tertiary:'#818B99', gridDot:'#38404D', waiting:'#F5B441' },
+  light:{ canvas:'#F2F5FA', background:'#FFFFFF', plate:'#FFFFFF', tileBorder:'#E1E6ED', text:'#15191F', gray:'#626C7A', tertiary:'#818B99', gridDot:'#A2ABB8', waiting:'#C48A12' }
+};
+const ACCENT = { blue:'#2D74CC', teal:'#3E9294', orange:'#D29752', green:'#7CB878', pink:'#C98BC4', red:'#D96B66' };
+function gridStep(zoom){return (zoom<0.35?400:zoom<0.75?200:zoom<1.5?100:50)/2}
+const NS = 'http://www.w3.org/2000/svg';
+
+function clamp(v,a,b){return Math.min(Math.max(v,a),b)}
+function norm(v){const l=Math.hypot(v.x,v.y)||1;return {x:v.x/l,y:v.y/l}}
+function add(a,b,s){s=s==null?1:s;return {x:a.x+b.x*s,y:a.y+b.y*s}}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function rect(R){return {minX:R.x,minY:R.y,maxX:R.x+R.w,maxY:R.y+R.h}}
+function mirrorX(p){return {x:-p.x,y:p.y}}
+function swapXY(p){return {x:p.y,y:p.x}}
+function line(a,b){return {p0:a,p1:{x:a.x+(b.x-a.x)/3,y:a.y+(b.y-a.y)/3},p2:{x:a.x+2*(b.x-a.x)/3,y:a.y+2*(b.y-a.y)/3},p3:b}}
+function bez(s,t){const u=1-t;const a=u*u*u,b=3*u*u*t,c=3*u*t*t,d=t*t*t;return {x:a*s.p0.x+b*s.p1.x+c*s.p2.x+d*s.p3.x,y:a*s.p0.y+b*s.p1.y+c*s.p2.y+d*s.p3.y}}
+function hullBounds(segs){let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;for(const s of segs)for(const p of [s.p0,s.p1,s.p2,s.p3]){minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y)}return {minX,minY,maxX,maxY}}
+
+function occluded(C,R){const b=rect(R);const nx=clamp(C.x,b.minX,b.maxX),ny=clamp(C.y,b.minY,b.maxY);return Math.hypot(nx-C.x,ny-C.y)<=K.r}
+
+function dominant(u,prev){
+  const ratio=Math.abs(u.x)/Math.max(Math.abs(u.y),1e-9);
+  if(prev==='h') return ratio>=0.85?'h':'v';
+  if(prev==='v') return ratio<=1.18?'v':'h';
+  return ratio>=1?'h':'v';
+}
+
+function solveLeft(C,edgeX,lo,hi,o){
+  const T={x:edgeX,y:clamp(C.y,lo,hi)};
+  const u=norm({x:T.x-C.x,y:T.y-C.y});
+  const S=add(C,u,K.r);
+  const avail=dist(C,T)-K.r;
+  if(avail<=K.stub) return {pts:[S,T],family:'stub',rho:0,S,T};
+  const n=Math.min(K.n,avail*0.4), e=Math.min(K.e,avail*0.4), rho=Math.min(K.rho,avail*0.25);
+  const N=add(S,u,n);
+  let E={x:T.x-e,y:T.y};
+  const dom=dominant(u,o.prevDom);
+  let pts,family;
+  if(Math.abs(N.y-E.y)<0.5){pts=[S,N,E,T];family='Z';}
+  else if(dom==='h'){
+    let m=(N.x+E.x)/2+(o.offset||0);
+    const lo2=N.x+rho,hi2=E.x-rho;
+    m=lo2<=hi2?clamp(m,lo2,hi2):(N.x+E.x)/2;
+    pts=[S,N,{x:m,y:N.y},{x:m,y:E.y},E,T];family='Z';
+  } else {
+    if(E.x<N.x) E={x:N.x,y:T.y};
+    pts=[S,N,{x:N.x,y:E.y},E,T];family='L';
+  }
+  return {pts:dedupe(pts),family,rho,S,T};
+}
+function dedupe(pts){const out=[pts[0]];for(let i=1;i<pts.length;i++){if(dist(pts[i],out[out.length-1])>1e-6)out.push(pts[i])}return out}
+function mapSol(s,f){return {pts:s.pts.map(f),family:s.family,rho:s.rho,S:f(s.S),T:f(s.T)}}
+
+function solveD(C,R){
+  const b=rect(R);const left=(C.x-b.minX)<=(b.maxX-C.x);const s=left?-1:1;
+  const T={x:left?b.minX:b.maxX,y:b.minY+K.h-K.i};
+  const S={x:C.x+s*K.r,y:C.y};const N={x:S.x+s*K.n,y:C.y};
+  const xs=left?Math.min(b.minX-K.c,N.x):Math.max(b.maxX+K.c,N.x);
+  const E={x:T.x+s*K.e,y:T.y};
+  const pts=[S,N];if(Math.abs(xs-N.x)>0.5)pts.push({x:xs,y:N.y});pts.push({x:xs,y:E.y},E,T);
+  return {pts:dedupe(pts),family:'D',rho:K.rho,S,T,edge:left?'left':'right'};
+}
+
+function chooseEdge(C,R,prev){
+  const b=rect(R),i=K.i,h=K.h;const cands=[];
+  if(C.y<=b.minY)cands.push({edge:'top',T:{x:clamp(C.x,b.minX+i,b.maxX-i),y:b.minY}});
+  if(C.x<=b.minX)cands.push({edge:'left',T:{x:b.minX,y:clamp(C.y,b.minY+i,b.minY+h-i)}});
+  if(C.x>=b.maxX)cands.push({edge:'right',T:{x:b.maxX,y:clamp(C.y,b.minY+i,b.minY+h-i)}});
+  if(!cands.length)return null;
+  let best=cands[0];for(const c of cands.slice(1))if(dist(c.T,C)<dist(best.T,C))best=c;
+  if(prev){const pc=cands.find(c=>c.edge===prev.edge);if(pc&&pc!==best){const db=dist(best.T,C),dp=dist(pc.T,C);if(dp<=db+Math.max(16,db*0.08))best=pc;}}
+  return best.edge;
+}
+
+function roundCorners(pts,rho){
+  if(pts.length<2)return [];
+  const segs=[];let cur=pts[0];const corners=[];
+  for(let i=1;i<pts.length-1;i++){
+    const P=pts[i],prev=pts[i-1],next=pts[i+1];
+    const a=norm({x:P.x-prev.x,y:P.y-prev.y}),b=norm({x:next.x-P.x,y:next.y-P.y});
+    const phi=Math.acos(clamp(a.x*b.x+a.y*b.y,-1,1));
+    const lenIn=dist(prev,P),lenOut=dist(P,next);
+    if(phi<3*Math.PI/180||lenIn<1e-6||lenOut<1e-6){continue;}
+    const r=Math.min(rho,lenIn/2,lenOut/2);
+    const t=r*Math.tan(phi/2);
+    const A=add(P,a,-t),B=add(P,b,t);
+    const L=(4/3)*Math.tan(phi/4)*r;
+    if(dist(cur,A)>1e-6)segs.push(line(cur,A));
+    segs.push({p0:A,p1:add(A,a,L),p2:add(B,b,-L),p3:B,arc:true,r,phi});
+    corners.push({point:P,r,phi});
+    cur=B;
+  }
+  const last=pts[pts.length-1];if(dist(cur,last)>1e-6)segs.push(line(cur,last));
+  return {segs,corners};
+}
+
+function routeWire(C,R,o){
+  o=o||{};
+  const b=rect(R);
+  if(occluded(C,R))return {status:'occluded'};
+  const offset=o.stagger?((o.k||0)-((o.K||1)-1)/2)*K.p:0;
+  let sol,edge;
+  if(C.y>b.minY+K.h&&C.x>=b.minX-K.c&&C.x<=b.maxX+K.c){sol=solveD(C,R);edge=sol.edge;}
+  else{
+    edge=chooseEdge(C,R,o.prev);
+    if(!edge)return {status:'occluded'};
+    const prevDom=(o.prev&&o.prev.edge===edge)?(o.prev.family==='Z'?'h':o.prev.family==='L'?'v':undefined):undefined;
+    const lo=b.minY+K.i,hi=b.minY+K.h-K.i;
+    if(edge==='left')sol=solveLeft(C,b.minX,lo,hi,{prevDom,offset});
+    else if(edge==='right')sol=mapSol(solveLeft(mirrorX(C),-b.maxX,lo,hi,{prevDom,offset:-offset}),mirrorX);
+    else sol=mapSol(solveLeft(swapXY(C),b.minY,b.minX+K.i,b.maxX-K.i,{prevDom,offset}),swapXY);
+  }
+  const rho=o.rho!=null?o.rho:sol.rho;
+  const rc=roundCorners(sol.pts,sol.family==='stub'?0:rho);
+  return {status:'routed',edge,family:sol.family,pts:sol.pts,segs:rc.segs,corners:rc.corners,S:sol.S,T:sol.T,bounds:hullBounds(rc.segs)};
+}
+
+function routeCurrent(C,R){
+  const b=rect(R),i=6,cl=24,h=K.h;
+  if(occluded(C,R))return {status:'occluded'};
+  const cands=[{p:{x:clamp(C.x,b.minX+i,b.maxX-i),y:b.minY},edge:'top',out:{x:0,y:-1}},{p:{x:b.minX,y:clamp(C.y,b.minY+i,b.minY+h-i)},edge:'left',out:{x:-1,y:0}},{p:{x:b.maxX,y:clamp(C.y,b.minY+i,b.minY+h-i)},edge:'right',out:{x:1,y:0}}];
+  let best=cands[0];for(const c of cands.slice(1))if(dist(c.p,C)<dist(best.p,C))best=c;
+  let segs,edge=best.edge;
+  if(C.y>=b.maxY&&C.x>b.minX&&C.x<b.maxX){
+    const left=(C.x-b.minX)<=(b.maxX-C.x);const end={x:left?b.minX:b.maxX,y:b.minY+h-i};
+    const start=add(C,norm({x:end.x-C.x,y:end.y-C.y}),K.r);
+    const corner={x:left?b.minX-cl:b.maxX+cl,y:Math.max(start.y,b.maxY+cl)};
+    const handle=Math.min(cl,(corner.y-end.y)/3);const ray=dist(start,end);
+    const dep=Math.min(cl,Math.max(0,start.y-b.maxY)/2);
+    segs=[{p0:start,p1:{x:start.x+(end.x-start.x)/ray*dep,y:start.y+(end.y-start.y)/ray*dep},p2:{x:corner.x,y:corner.y+handle},p3:corner},{p0:corner,p1:{x:corner.x,y:corner.y-handle},p2:{x:corner.x,y:end.y},p3:end}];
+    edge=left?'left':'right';
+  } else {
+    const end=best.p;const start=add(C,norm({x:end.x-C.x,y:end.y-C.y}),K.r);
+    const dx=end.x-start.x,dy=end.y-start.y;const handle=Math.min(Math.hypot(dx,dy)/3,cl*2);
+    segs=[{p0:start,p1:{x:start.x+dx/3,y:start.y+dy/3},p2:{x:end.x+best.out.x*handle,y:end.y+best.out.y*handle},p3:end}];
+  }
+  return {status:'routed',edge,family:'direct',pts:[],segs,corners:[],bounds:hullBounds(segs)};
+}
+
+function routeFor(shape,C,R,o){
+  if(shape==='current')return routeCurrent(C,R);
+  if(shape==='curve')return routeWire(C,R,Object.assign({},o,{rho:1e9}));
+  return routeWire(C,R,o);
+}
+
+function pathD(segs){if(!segs.length)return '';let d='M'+f(segs[0].p0.x)+' '+f(segs[0].p0.y);for(const s of segs)d+=' C'+f(s.p1.x)+' '+f(s.p1.y)+' '+f(s.p2.x)+' '+f(s.p2.y)+' '+f(s.p3.x)+' '+f(s.p3.y);return d}
+function f(v){return Math.round(v*100)/100}
+
+function smooth(v){const t=clamp(v,0,1);return t*t*(3-2*t)}
+function lod(tileH,zoom,important){if(important)return 0.65;const scale=Math.min(zoom/0.35,tileH*zoom/48);if(scale<=1)return 0.14*smooth((scale-0.55)/0.45);return 0.14+0.36*smooth((scale-1)/0.3)}
+
+function isDark(){const t=document.documentElement.dataset.theme;if(t==='dark')return true;if(t==='light')return false;return matchMedia('(prefers-color-scheme: dark)').matches}
+function pal(){return isDark()?PAL.dark:PAL.light}
+function hex2rgb(h){return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]}
+function mix(a,b,t){const x=hex2rgb(a),y=hex2rgb(b);return 'rgb('+x.map((v,i)=>Math.round(v+(y[i]-v)*t)).join(',')+')'}
+
+function el(tag,attrs,text){const e=document.createElementNS(NS,tag);for(const k in attrs){if(attrs[k]!=null)e.setAttribute(k,attrs[k])}if(text!=null)e.textContent=text;return e}
+
+let gradientSeq=0;
+function drawGrid(svg,view,P,zoom){
+  const id='grid'+(gradientSeq++);
+  const step=gridStep(zoom||1);
+  const defs=el('defs',{});
+  const pat=el('pattern',{id,width:step,height:step,patternUnits:'userSpaceOnUse',x:0,y:0});
+  pat.appendChild(el('circle',{cx:step/2,cy:step/2,r:Math.max(0.7,Math.min(1.35,0.95*(zoom||1)))/(zoom||1),fill:P.gridDot}));
+  defs.appendChild(pat);svg.appendChild(defs);
+  svg.appendChild(el('rect',{x:view.x,y:view.y,width:view.w,height:view.h,fill:P.canvas}));
+  svg.appendChild(el('rect',{x:view.x,y:view.y,width:view.w,height:view.h,fill:'url(#'+id+')'}));
+}
+
+function drawTile(svg,t,P,opts){
+  const g=el('g',{class:'tile','data-id':t.id});
+  g.appendChild(el('rect',{x:t.x,y:t.y,width:t.w,height:t.h,rx:10,ry:10,fill:P.plate,stroke:P.tileBorder,'stroke-width':1,'vector-effect':'non-scaling-stroke'}));
+  const glyph=el('rect',{x:t.x+12,y:t.y+11,width:12,height:12,rx:2,fill:'none',stroke:P.gray,'stroke-width':1.2});
+  g.appendChild(glyph);
+  g.appendChild(el('path',{d:'M'+(t.x+15)+' '+(t.y+17)+' h6',stroke:P.gray,'stroke-width':1.2,fill:'none'}));
+  g.appendChild(el('text',{x:t.x+30,y:t.y+21,'font-size':13,'font-weight':600,'font-family':'-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif',fill:P.text},t.title));
+  if(t.shortcut)g.appendChild(el('text',{x:t.x+t.w-12,y:t.y+21,'font-size':11,'text-anchor':'end','font-family':'-apple-system,BlinkMacSystemFont,sans-serif',fill:P.tertiary},t.shortcut));
+  if(t.waiting){
+    const right=t.x+t.w-12-(t.shortcut?30:0);
+    g.appendChild(el('text',{x:right,y:t.y+21,'font-size':11,'text-anchor':'end','font-family':'-apple-system,BlinkMacSystemFont,sans-serif',fill:P.waiting},'Waiting'));
+    g.appendChild(el('circle',{cx:right-47,cy:t.y+17,r:3,fill:P.waiting}));
+  }
+  const lines=Math.max(0,Math.floor((t.h-34-16)/16));
+  for(let i=0;i<Math.min(lines,4);i++){
+    const w=[0.62,0.44,0.7,0.3][i]*(t.w-24);
+    g.appendChild(el('rect',{x:t.x+12,y:t.y+42+i*16,width:Math.max(24,w),height:6,rx:3,fill:P.gray,'fill-opacity':0.22}));
+  }
+  g.appendChild(el('path',{d:'M'+(t.x+t.w-12)+' '+(t.y+t.h-4)+' l8 -8 M'+(t.x+t.w-7)+' '+(t.y+t.h-4)+' l3 -3',stroke:P.gray,'stroke-width':1,fill:'none','stroke-opacity':0.6}));
+  if(opts&&opts.selected)g.appendChild(el('rect',{x:t.x-3,y:t.y-3,width:t.w+6,height:t.h+6,rx:13,ry:13,fill:'none',stroke:ACCENT.blue,'stroke-width':2,'vector-effect':'non-scaling-stroke'}));
+  svg.appendChild(g);
+  return g;
+}
+
+function drawHub(svg,hub,P,opts){
+  opts=opts||{};
+  const r=hub.r||K.r;const accent=ACCENT[hub.accent||'blue'];
+  const g=el('g',{class:'hub'});
+  const id='hubgrad'+(gradientSeq++);
+  const defs=el('defs',{});
+  const grad=el('linearGradient',{id,x1:0,y1:0,x2:0,y2:1});
+  grad.appendChild(el('stop',{offset:'0',
+    'stop-color':mix(P.background,accent,0.26)}));
+  grad.appendChild(el('stop',{offset:'1','stop-color':mix(P.canvas,accent,0.12)}));
+  defs.appendChild(grad);g.appendChild(defs);
+  if(opts.selected){
+    g.appendChild(el('circle',{cx:hub.x,cy:hub.y,r:r+3,fill:accent,'fill-opacity':0.18,stroke:accent,'stroke-width':2,'vector-effect':'non-scaling-stroke'}));
+  }
+  g.appendChild(el('circle',{cx:hub.x,cy:hub.y,r:r,fill:'url(#'+id+')',stroke:accent,'stroke-width':opts.selected?2:1,'vector-effect':'non-scaling-stroke'}));
+  if(r>=28){
+    for(const [dx,dy] of [[-7,-16],[1,-16],[-7,-8],[1,-8]])g.appendChild(el('rect',{x:hub.x+dx,y:hub.y+dy,width:6,height:6,rx:1.2,fill:'none',stroke:P.text,'stroke-width':1.3}));
+    g.appendChild(el('text',{x:hub.x,y:hub.y+16,'font-size':13,'font-weight':600,'text-anchor':'middle','font-family':'-apple-system,BlinkMacSystemFont,sans-serif',fill:P.text},String(hub.count!=null?hub.count:0)));
+    g.appendChild(el('text',{x:hub.x,y:hub.y+r+8+13,'font-size':13,'font-weight':600,'text-anchor':'middle','font-family':'-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif',fill:P.text},hub.name||'Workspace'));
+    if(hub.waiting){
+      g.appendChild(el('text',{x:hub.x,y:hub.y+r+8+13+4+14,'font-size':11,'text-anchor':'middle','font-family':'-apple-system,BlinkMacSystemFont,sans-serif',fill:P.waiting},hub.waiting+' waiting'));
+      const R2=r+7;const a0=-75*Math.PI/180,a1=-15*Math.PI/180;
+      g.appendChild(el('path',{d:'M'+f(hub.x+R2*Math.cos(a0))+' '+f(hub.y+R2*Math.sin(a0))+' A'+R2+' '+R2+' 0 0 1 '+f(hub.x+R2*Math.cos(a1))+' '+f(hub.y+R2*Math.sin(a1)),fill:'none',stroke:P.waiting,'stroke-width':2,'stroke-linecap':'round','vector-effect':'non-scaling-stroke'}));
+    }
+    if(opts.hovered){
+      const hx=hub.x+r-6,hy=hub.y;
+      g.appendChild(el('circle',{cx:hx,cy:hy,r:8,fill:P.background,stroke:accent,'stroke-width':2}));
+      g.appendChild(el('path',{d:'M'+(hx-3)+' '+hy+' h6 M'+hx+' '+(hy-3)+' v6',stroke:P.text,'stroke-width':1,fill:'none'}));
+    }
+  }
+  svg.appendChild(g);
+  return g;
+}
+
+function drawWires(svg,routes,P,opts){
+  opts=opts||{};
+  const width=1.5;
+  if(opts.knockout!==false){
+    for(const r of routes){if(r.route.status!=='routed')continue;
+      svg.appendChild(el('path',{d:pathD(r.route.segs),fill:'none',stroke:P.canvas,'stroke-width':4,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));
+    }
+  }
+  const ordered=routes.slice().sort((a,b)=>(a.waiting?1:0)-(b.waiting?1:0));
+  for(const r of ordered){if(r.route.status!=='routed')continue;
+    svg.appendChild(el('path',{d:pathD(r.route.segs),fill:'none',stroke:P.gray,'stroke-opacity':r.opacity,'stroke-width':width,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));
+  }
+  if(opts.waypoints){
+    for(const r of routes){const rt=r.route;if(rt.status!=='routed'||!rt.pts||rt.pts.length<2)continue;
+      svg.appendChild(el('polyline',{points:rt.pts.map(p=>f(p.x)+','+f(p.y)).join(' '),fill:'none',stroke:ACCENT.orange,'stroke-width':1,'stroke-dasharray':'3 3','vector-effect':'non-scaling-stroke','stroke-opacity':0.9}));
+      rt.pts.forEach((p,i)=>{
+        svg.appendChild(el('circle',{cx:p.x,cy:p.y,r:2.5,fill:ACCENT.orange}));
+        const name=i===0?'S':i===1?'N':i===rt.pts.length-1?'T':i===rt.pts.length-2?'E':'';
+        if(name)svg.appendChild(el('text',{x:p.x+5,y:p.y-5,'font-size':9,'font-family':'"IBM Plex Mono",Menlo,monospace',fill:ACCENT.orange},name));
+      });
+      for(const c of rt.corners||[]){svg.appendChild(el('circle',{cx:c.point.x,cy:c.point.y,r:c.r,fill:'none',stroke:ACCENT.orange,'stroke-width':0.6,'stroke-opacity':0.6,'vector-effect':'non-scaling-stroke'}))}
+    }
+  }
+}
+
+function renderScene(svg,scene){
+  const P=pal();
+  while(svg.firstChild)svg.removeChild(svg.firstChild);
+  const zoom=scene.zoom||1;
+  const vw=scene.width/zoom,vh=scene.height/zoom;
+  const cx=scene.cx!=null?scene.cx:scene.width/2,cy=scene.cy!=null?scene.cy:scene.height/2;
+  const view={x:cx-vw/2,y:cy-vh/2,w:vw,h:vh};
+  svg.setAttribute('viewBox',f(view.x)+' '+f(view.y)+' '+f(vw)+' '+f(vh));
+  const gs=gridStep(zoom);drawGrid(svg,{x:view.x-gs,y:view.y-gs,w:vw+2*gs,h:vh+2*gs},P,zoom);
+  const state=scene.state||'resting';
+  const hubs=scene.hubs||[scene.hub];
+  const routes=[];
+  for(const hub of hubs){
+    const members=scene.tiles.filter(t=>t.hub===hub.id||(!t.hub&&hubs.length===1));
+    const Kc=members.length;
+    members.forEach((t,k)=>{
+      const prev=(scene.hysteresis!==false)?t.prev:undefined;
+      const rt=routeFor(scene.shape||'circuit',{x:hub.x,y:hub.y},t,{k,K:Kc,stagger:scene.stagger!==false,prev});
+      if(rt.status==='routed'&&rt.family!=='direct')t.prev={edge:rt.edge,family:rt.family};
+      const important=state==='hover'||state==='selected'||(state==='waiting'&&!!t.waiting)||!!t.selected;
+      routes.push({tile:t,route:rt,waiting:!!t.waiting,opacity:lod(t.h,zoom,important)});
+    });
+  }
+  drawWires(svg,routes,P,{waypoints:scene.waypoints,knockout:scene.knockout});
+  for(const hub of hubs)drawHub(svg,hub,P,{hovered:state==='hover',selected:state==='selected',});
+  for(const t of scene.tiles)drawTile(svg,t,P,{selected:t.selected});
+  return routes;
+}
+
+function stitchFigure(){
+  const fig=document.getElementById('figStitch');
+  const svg=el('svg',{viewBox:'0 0 560 340',role:'img','aria-label':'Stitch circuit 正向与反向边示意'});
+  svg.appendChild(el('rect',{x:0,y:0,width:560,height:340,fill:'#F5F5F7'}));
+  const edge=(pts)=>svg.appendChild(el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#E58A3C','stroke-width':12,'stroke-linejoin':'round','stroke-linecap':'round','stroke-opacity':0.92}));
+  edge([[180,74],[255,74],[255,154],[330,154]]);
+  edge([[480,234],[520,234],[520,284],[20,284],[20,334],[60,334]]);
+  const node=(x,y,w,h,title,ins,outs)=>{
+    svg.appendChild(el('rect',{x,y,width:w,height:h,rx:12,fill:'#EDEDF0',stroke:'#D6D6DB'}));
+    svg.appendChild(el('text',{x:x+10,y:y+16,'font-size':9,'font-family':'-apple-system,BlinkMacSystemFont,sans-serif',fill:'#333'},title));
+    ins.forEach((n,i)=>{const py=y+34+i*18;svg.appendChild(el('rect',{x:x-2,y:py-6,width:16,height:12,rx:6,fill:'#C9C9CE'}));svg.appendChild(el('text',{x:x+20,y:py+3,'font-size':8,'font-family':'-apple-system,sans-serif',fill:'#444'},n))});
+    outs.forEach((n,i)=>{const py=y+34+i*18;svg.appendChild(el('rect',{x:x+w-14,y:py-6,width:16,height:12,rx:6,fill:'#C9C9CE'}));svg.appendChild(el('text',{x:x+w-20,y:py+3,'font-size':8,'text-anchor':'end','font-family':'-apple-system,sans-serif',fill:'#444'},n))});
+  };
+  node(30,40,150,80,'Progress',['Value','Start','End'],['0.372']);
+  node(330,120,150,80,'Multiply',['1156','-1'],['-1156']);
+  node(330,200,150,80,'Transition',['Progress','Start','End'],['-430']);
+  node(60,300,150,36,'Position',['X'],['390']);
+  const note=(x,y,t,anchor)=>svg.appendChild(el('text',{x,y,'font-size':9,'text-anchor':anchor||'middle','font-family':'"IBM Plex Mono",Menlo,monospace',fill:'#8A4A12'},t));
+  note(255,62,'midX = 半程 ± 24·index');
+  note(255,188,'正向 H‑V‑H，两端 ≥ 20');
+  note(536,226,'外伸 40','end');
+  note(226,297,'反向：目标在源左侧 < 40，在两节点之间横穿 midY','start');
+  svg.appendChild(el('text',{x:262,y:326,'font-size':9,'font-family':'"IBM Plex Mono",Menlo,monospace',fill:'#666'},'线宽 12 = NODE_ROW_HEIGHT；圆角来自 round join；边在节点之下，可点选'));
+  fig.appendChild(svg);
+  const cap=document.createElement('figcaption');cap.textContent='A · Stitch circuit：几何是尖角折线，粗线的 round join 造成圆角。示意，非截图。';fig.appendChild(cap);
+}
+
+function targetFigure(){
+  const fig=document.getElementById('figTarget');
+  const svg=el('svg',{viewBox:'0 0 560 340',role:'img','aria-label':'Mosaic 目标线形：直颈、走线、圆角、垂直插入'});
+  const scene={width:560,height:340,shape:'circuit',stagger:true,waypoints:true,hub:{id:'h',x:120,y:200,name:'Auth timeout',count:2},tiles:[
+    {id:'a',x:300,y:40,w:230,h:120,title:'Fix timeout',shortcut:'⌘1'},
+    {id:'b',x:60,y:40,w:150,h:90,title:'Tests',shortcut:'⌘2'}
+  ]};
+  renderScene(svg,scene);
+  const note=(x,y,t)=>svg.appendChild(el('text',{x,y,'font-size':9,'font-family':'"IBM Plex Mono",Menlo,monospace',fill:ACCENT.orange},t));
+  note(172,158,'直颈 16');note(232,178,'⌒ 14');note(222,58,'插入 16');
+  note(14,226,'绕出 24');
+  fig.appendChild(svg);
+  const cap=document.createElement('figcaption');cap.textContent='B · Mosaic 目标：橙色是骨架 waypoint（S 圆周点、N 直颈末端、E 入口直颈起点、T 锚点），灰线是最终 cubic。左上 tile 展示 Hub 在正下方的绕行族。';fig.appendChild(cap);
+}
+
+const play={
+  width:1040,height:560,shape:'circuit',state:'resting',zoom:1,stagger:true,waypoints:false,knockout:true,hysteresis:true,
+  hub:{id:'h',x:430,y:330,name:'Auth timeout',count:4,accent:'blue'},
+  tiles:[
+    {id:'t1',x:330,y:40,w:260,h:150,title:'Tests',shortcut:'⌘1'},
+    {id:'t2',x:40,y:230,w:250,h:190,title:'Fix timeout',shortcut:'⌘2'},
+    {id:'t3',x:700,y:110,w:300,h:220,title:'Regression tests',shortcut:'⌘3',waiting:true},
+    {id:'t4',x:660,y:400,w:300,h:120,title:'Preview',shortcut:'⌘4'}
+  ]
+};
+const playSvg=document.getElementById('play');
+function renderPlay(){
+  play.hub.waiting=play.state==='waiting'?1:0;
+  play.hub.count=play.tiles.length;
+  play.tiles.forEach(t=>{t.waiting=play.state==='waiting'&&t.id==='t3';});
+  const routes=renderScene(playSvg,play);
+  const hint=document.getElementById('playHint');
+  hint.textContent=routes.map(r=>r.tile.title+'：'+(r.route.status==='routed'?(r.route.family+' / '+r.route.edge+' / '+r.route.segs.length+' 段'):r.route.status)).join(' · ');
+  attachDrag();
+}
+let drag=null;
+function svgPoint(evt){const pt=playSvg.createSVGPoint();pt.x=evt.clientX;pt.y=evt.clientY;const m=playSvg.getScreenCTM();if(!m)return {x:0,y:0};const p=pt.matrixTransform(m.inverse());return {x:p.x,y:p.y}}
+function attachDrag(){
+  const hubG=playSvg.querySelector('g.hub');
+  if(hubG){hubG.style.cursor='grab';hubG.addEventListener('pointerdown',e=>{const p=svgPoint(e);drag={kind:'hub',dx:play.hub.x-p.x,dy:play.hub.y-p.y};playSvg.setPointerCapture(e.pointerId);e.preventDefault();});}
+  playSvg.querySelectorAll('g.tile').forEach(g=>{g.style.cursor='grab';g.addEventListener('pointerdown',e=>{const t=play.tiles.find(t=>t.id===g.dataset.id);const p=svgPoint(e);drag={kind:'tile',t,dx:t.x-p.x,dy:t.y-p.y};playSvg.setPointerCapture(e.pointerId);e.preventDefault();});});
+}
+playSvg.addEventListener('pointermove',e=>{if(!drag)return;const p=svgPoint(e);if(drag.kind==='hub'){play.hub.x=Math.round(p.x+drag.dx);play.hub.y=Math.round(p.y+drag.dy);}else{drag.t.x=Math.round(p.x+drag.dx);drag.t.y=Math.round(p.y+drag.dy);}renderPlay();});
+playSvg.addEventListener('pointerup',()=>{drag=null});
+playSvg.addEventListener('pointercancel',()=>{drag=null});
+document.querySelectorAll('input[name=shape]').forEach(i=>i.addEventListener('change',()=>{play.shape=document.querySelector('input[name=shape]:checked').value;renderPlay()}));
+document.querySelectorAll('input[name=state]').forEach(i=>i.addEventListener('change',()=>{play.state=document.querySelector('input[name=state]:checked').value;renderPlay()}));
+document.querySelectorAll('input[name=zoom]').forEach(i=>i.addEventListener('change',()=>{play.zoom=parseFloat(document.querySelector('input[name=zoom]:checked').value);renderPlay()}));
+document.getElementById('stagger').addEventListener('change',e=>{play.stagger=e.target.checked;renderPlay()});
+document.getElementById('waypoints').addEventListener('change',e=>{play.waypoints=e.target.checked;renderPlay()});
+document.getElementById('knockout').addEventListener('change',e=>{play.knockout=e.target.checked;renderPlay()});
+document.getElementById('hysteresis').addEventListener('change',e=>{play.hysteresis=e.target.checked;play.tiles.forEach(t=>{delete t.prev});renderPlay()});
+
+function board(container,title,caption,scene){
+  const fig=document.createElement('figure');
+  const h=document.createElement('h3');h.textContent=title;fig.appendChild(h);
+  const svg=el('svg',{viewBox:'0 0 '+scene.width+' '+scene.height,role:'img','aria-label':title});
+  fig.appendChild(svg);
+  const cap=document.createElement('figcaption');cap.textContent=caption;fig.appendChild(cap);
+  container.appendChild(fig);
+  return {svg,scene};
+}
+const boards=[];
+function tile(id,x,y,w,h,title,extra){return Object.assign({id,x,y,w,h,title},extra||{})}
+function ring(count,hub,rIn,sizes){
+  const out=[];
+  for(let i=0;i<count;i++){
+    const a=-Math.PI/2+i*2*Math.PI/count;
+    const s=sizes[i%sizes.length];
+    const cx=hub.x+Math.cos(a)*rIn,cy=hub.y+Math.sin(a)*rIn;
+    out.push(tile('m'+i,Math.round(cx-s[0]/2),Math.round(cy-s[1]/2),s[0],s[1],['Agent','Shell','Files','Note','Web'][i%5]+' '+(i+1)));
+  }
+  return out;
+}
+function buildScenes(){
+  const c=document.getElementById('scenes');
+  boards.push(board(c,'0 成员','空 Workspace：只有圆和名称，没有线。',{width:400,height:240,hub:{id:'h',x:200,y:110,name:'Empty',count:0},tiles:[]}));
+  boards.push(board(c,'1 成员','Hub 与标题栏同高：0 弯直线，两端直颈重合成一段。',{width:400,height:240,hub:{id:'h',x:80,y:80,name:'Client portal',count:1},tiles:[tile('a',190,62,190,130,'Web Preview')]}));
+  boards.push(board(c,'2 成员','左右各一：族 Z，分割点各自带 ±6 错位。',{width:400,height:240,hub:{id:'h',x:200,y:130,name:'Auth timeout',count:2},tiles:[tile('a',10,20,140,120,'Fix timeout'),tile('b',250,50,140,150,'Regression')]}));
+  boards.push(board(c,'8 成员','环绕：辐条从圆周各自方向离开，转成走廊后再插入。',{width:520,height:420,hub:{id:'h',x:260,y:210,name:'Studio',count:8},tiles:ring(8,{x:260,y:210},165,[[110,70],[100,60],[120,64]])}));
+  boards.push(board(c,'16 成员','两圈：外圈分割点靠中点，内圈短线退化为短桩或直线。',{width:560,height:460,hub:{id:'h',x:280,y:230,name:'Bug #4821',count:16},tiles:ring(8,{x:280,y:230},120,[[84,50]]).concat(ring(8,{x:280,y:230},212,[[92,54]]).map((t,i)=>Object.assign(t,{id:'o'+i,title:['Web','Note','Files','Shell','Agent'][i%5]+' '+(i+9),x:t.x+(i%2?18:-18)})))}));
+  boards.push(board(c,'四向','上方 tile 由族 D 绕行；左右同高直线；下方 tile 从 top 垂直进入。',{width:520,height:420,hub:{id:'h',x:260,y:210,name:'Auth timeout',count:4},tiles:[tile('n',190,20,140,90,'Tests'),tile('e',380,175,130,100,'Logs'),tile('s',170,330,180,80,'Preview'),tile('w',10,175,130,100,'Agent')]}));
+  boards.push(board(c,'Hub 在正下方','族 D：从侧向圆周点出发，绕出 24，上到标题栏带底端，横插。平局取左。',{width:400,height:300,waypoints:true,hub:{id:'h',x:200,y:220,name:'Below',count:1},tiles:[tile('a',110,20,180,110,'Regression')]}));
+  boards.push(board(c,'45° 迟滞 · 保持 left','上一帧走 left，本帧 |dx|/|dy| 已略小于 1，仍保持 left/Z。',{width:400,height:260,hysteresis:true,hub:{id:'h',x:70,y:190,name:'Drag',count:1},tiles:[tile('a',190,40,190,120,'Fix timeout',{prev:{edge:'left',family:'Z'}})]}));
+  boards.push(board(c,'45° 迟滞 · 无记忆','同一几何没有上一帧记忆：最近锚点是 top，走 top/L。',{width:400,height:260,hysteresis:false,hub:{id:'h',x:70,y:190,name:'Drag',count:1},tiles:[tile('a',190,40,190,120,'Fix timeout')]}));
+  boards.push(board(c,'同向堆叠','两张 tile 叠在右侧：分割点错位 12，垂直走廊分开。',{width:400,height:280,hub:{id:'h',x:70,y:140,name:'Stack',count:2},tiles:[tile('a',210,20,180,100,'Agent A'),tile('b',210,160,180,100,'Agent B')]}));
+  boards.push(board(c,'重叠 occluded','圆与 tile 相交：不画线，关系不丢；proxy 另议。',{width:400,height:240,hub:{id:'h',x:150,y:120,name:'Overlap',count:1},tiles:[tile('a',120,40,220,140,'Regression')]}));
+  boards.push(board(c,'76 / 80 / 84','三个圆尺寸各接一张 tile；直颈和转角不随圆尺寸变化。',{width:560,height:240,hubs:[{id:'h1',x:70,y:120,r:38,name:'76',count:1},{id:'h2',x:250,y:120,r:40,name:'80',count:1},{id:'h3',x:430,y:120,r:42,name:'84',count:1}],tiles:[tile('a',120,20,90,70,'Tile',{hub:'h1'}),tile('b',300,20,90,70,'Tile',{hub:'h2'}),tile('c',480,20,76,70,'Tile',{hub:'h3'})]}));
+  const s=document.getElementById('states');
+  const base=()=>({width:400,height:260,hub:{id:'h',x:90,y:150,name:'Auth timeout',count:2},tiles:[tile('a',200,30,180,110,'Fix timeout'),tile('b',200,160,180,80,'Regression',{})]});
+  boards.push(board(s,'resting','LOD 0.5；无端口，无手柄。',Object.assign(base(),{state:'resting'})));
+  boards.push(board(s,'hover','本组提升到 0.65；右侧出现 + 手柄。',Object.assign(base(),{state:'hover'})));
+  boards.push(board(s,'selected','accent 外圈 + halo；本组 0.65。',Object.assign(base(),{state:'selected'})));
+  const w=base();w.hub.waiting=1;w.tiles[1].waiting=true;
+  boards.push(board(s,'waiting','琥珀只在 Hub 弧线、数量和 tile 端点；线保持中性、提升到 0.65。',Object.assign(w,{state:'waiting'})));
+  boards.push(board(s,'远景 zoom 0.4','LOD 降到 0.14 附近，线仍在，线宽不变。',Object.assign(base(),{zoom:0.4,cx:200,cy:130})));
+}
+function renderBoards(){for(const b of boards)renderScene(b.svg,b.scene)}
+
+function selfTest(){
+  const out=[];let pass=0,fail=0;
+  const tileR={x:100,y:100,w:300,h:240};
+  const center={x:250,y:220};
+  const b=rect(tileR);
+  for(const shape of ['circuit','curve']){
+    for(const radius of [500,120]){
+      for(let i=0;i<32;i++){
+        const a=i*Math.PI/16;
+        const C={x:center.x+Math.cos(a)*radius,y:center.y+Math.sin(a)*radius};
+        const rt=routeFor(shape,C,tileR,{k:0,K:1,stagger:true});
+        const tag=shape+' r'+radius+' #'+i;
+        if(rt.status!=='routed'){if(occluded(C,tileR)){pass++;continue}fail++;out.push('FAIL '+tag+' 没有路由：'+rt.status);continue}
+        let ok=true;
+        for(const s of rt.segs){for(let k=0;k<=200;k++){const p=bez(s,k/200);
+          if(p.x>b.minX+1e-6&&p.x<b.maxX-1e-6&&p.y>b.minY+1e-6&&p.y<b.maxY-1e-6){ok=false;out.push('FAIL '+tag+' 采样点进入 tile '+f(p.x)+','+f(p.y));break}
+          if(p.x<rt.bounds.minX-1e-6||p.x>rt.bounds.maxX+1e-6||p.y<rt.bounds.minY-1e-6||p.y>rt.bounds.maxY+1e-6){ok=false;out.push('FAIL '+tag+' 采样点越出 bounds');break}
+        }if(!ok)break}
+        const first=rt.segs[0];const dep=(first.p1.x-first.p0.x)*(first.p0.x-C.x)+(first.p1.y-first.p0.y)*(first.p0.y-C.y);
+        if(dep<-1e-6){ok=false;out.push('FAIL '+tag+' 出线反向扎入 Hub')}
+        const right=(rt.corners||[]).filter(c=>Math.abs(c.phi-Math.PI/2)<1e-6).length;
+        if(right>3){ok=false;out.push('FAIL '+tag+' 直角数 '+right)}
+        if(shape==='circuit'&&(rt.corners||[]).some(c=>c.r>K.rho+1e-6)){ok=false;out.push('FAIL '+tag+' 弧半径超过 14')}
+        for(let s=1;s<rt.segs.length;s++){if(dist(rt.segs[s-1].p3,rt.segs[s].p0)>1e-6){ok=false;out.push('FAIL '+tag+' 段不连续');break}}
+        if(dist(rt.segs[rt.segs.length-1].p3,rt.T)>1e-6){ok=false;out.push('FAIL '+tag+' 末端不在锚点')}
+        const rt2=routeFor(shape,C,tileR,{k:0,K:1,stagger:true});
+        if(JSON.stringify(rt2.segs)!==JSON.stringify(rt.segs)){ok=false;out.push('FAIL '+tag+' 不确定')}
+        if(ok)pass++;else fail++;
+      }
+    }
+  }
+  const below=routeWire({x:250,y:500},tileR,{});
+  if(below.status==='routed'&&below.family==='D'&&below.edge==='left')pass++;else{fail++;out.push('FAIL 正下方未走 D/left')}
+  const occ=routeWire({x:250,y:220},tileR,{});
+  if(occ.status==='occluded')pass++;else{fail++;out.push('FAIL 重叠未返回 occluded')}
+  const a1=routeWire({x:60,y:60},tileR,{prev:{edge:'left',family:'Z'}});
+  const a2=routeWire({x:60,y:60},tileR,{});
+  if(a1.status==='routed'&&a2.status==='routed'&&a1.edge==='left'&&a2.edge==='top')pass++;else{fail++;out.push('FAIL 迟滞未保持 left（得到 '+(a1.edge)+' / '+(a2.edge)+'）')}
+  const s0=routeWire({x:-200,y:150},tileR,{k:0,K:2,stagger:true}),s1=routeWire({x:-200,y:150},tileR,{k:1,K:2,stagger:true});
+  if(s0.status==='routed'&&s1.status==='routed'&&Math.abs(s0.pts[2].x-s1.pts[2].x-(-12))<1e-6)pass++;else{fail++;out.push('FAIL 错位不是 12')}
+  const summary=(fail===0?'PASS':'FAIL')+' · '+pass+' 通过 / '+fail+' 失败 · 32 方向 × 2 半径 × 2 线形 + 4 专项';
+  const pre=document.getElementById('selftest');
+  pre.textContent=summary+(out.length?'\n'+out.slice(0,20).join('\n'):'');
+  pre.className='selftest '+(fail===0?'pass':'fail');
+}
+
+document.getElementById('exportBtn').addEventListener('click',()=>{
+  const routes=play.tiles.map((t,k)=>{const rt=routeFor(play.shape,{x:play.hub.x,y:play.hub.y},t,{k,K:play.tiles.length,stagger:play.stagger,prev:play.hysteresis?t.prev:undefined});
+    return {tile:{id:t.id,x:t.x,y:t.y,w:t.w,h:t.h},status:rt.status,edge:rt.edge,family:rt.family,waypoints:(rt.pts||[]).map(p=>[f(p.x),f(p.y)]),segments:(rt.segs||[]).map(s=>[s.p0,s.p1,s.p2,s.p3].map(p=>[f(p.x),f(p.y)]))}});
+  const ta=document.getElementById('exportOut');
+  ta.hidden=false;
+  ta.value=JSON.stringify({constants:K,shape:play.shape,hub:{x:play.hub.x,y:play.hub.y,r:K.r},titleBarHeight:K.h,routes},null,1);
+});
+
+const themeBtn=document.getElementById('themeBtn');
+const themeLabels={'':'外观：跟随系统',dark:'外观：深色',light:'外观：浅色'};
+themeBtn.addEventListener('click',()=>{
+  const cur=document.documentElement.dataset.theme||'';
+  const next=cur===''?'dark':cur==='dark'?'light':'';
+  if(next)document.documentElement.dataset.theme=next;else delete document.documentElement.dataset.theme;
+  themeBtn.textContent=themeLabels[next];
+  rerenderAll();
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>rerenderAll());
+function rerenderAll(){
+  document.getElementById('figTarget').innerHTML='';targetFigure();
+  renderBoards();renderPlay();
+}
+
+stitchFigure();targetFigure();buildScenes();renderBoards();renderPlay();selfTest();
+window.MosaicWireRouter={route:routeWire,routeCurrent,constants:K};
+})();
+</script>
+</body>
+</html>

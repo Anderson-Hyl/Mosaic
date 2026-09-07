@@ -38,7 +38,6 @@ struct WorkspaceHarnessSnapshotDump {
         window.appearance = appearance
 
         let workspace = CanvasWorkspaceNSView(frame: NSRect(origin: .zero, size: size))
-        workspace.canvasView.workspaceRendererMode = .harness
         window.contentView = workspace
         window.makeKeyAndOrderFront(nil)
 

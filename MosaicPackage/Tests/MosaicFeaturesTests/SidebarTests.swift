@@ -845,6 +845,14 @@ struct SidebarTests {
     let outline = try await RoomStore.createWorkspace(roomID: roomID, name: "Empty")
     let empty = try #require(outline.first { $0.id == roomID }?.workspaces.last)
     #expect(empty.id != seededWorkspaceID)
+    await store.send(.outlineLoaded(outline))
+    let presentation = CanvasWorkspacePresentation(
+      id: empty.id,
+      name: empty.name,
+      directoryPath: empty.directoryPath,
+      anchor: empty.anchor ?? CanvasPoint(x: 800, y: 0)
+    )
+    await store.send(.canvas(.regionsLoaded(store.state.canvas.workspaces + [presentation])))
 
     await store.send(.workspaceSelected(roomID: roomID, workspaceID: empty.id, source: .sidebar))
 

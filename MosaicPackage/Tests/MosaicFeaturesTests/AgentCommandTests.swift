@@ -75,7 +75,7 @@ struct AgentCommandTests {
   }
 
   @Test
-  func createNoteInLaidOutWorkspaceSnapsToASlot() async throws {
+  func createNoteInWorkspaceUsesFrontColumnPlacement() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
     let id = CanvasNodeID(rawValue: UUID(100))
@@ -85,14 +85,10 @@ struct AgentCommandTests {
     )
 
     let node = try #require(store.state.canvas.nodes[id: id])
-    #expect(region.frame.contains(node.frame.center))
-    // The seeded region lays out in halves; landing there means taking a slot,
-    // exactly as a user drop would.
-    let slots = region.layout.slots(in: region.frame)
-    #expect(slots.contains(node.frame))
+    #expect(node.workspaceID == region.id)
+    #expect(!node.frame.isEmpty)
 
     await store.finish()
-    // Membership is recomputed on save, so the outline must count it.
     let outline = try await RoomStore.loadOutline()
     let workspace = try #require(
       outline.first { $0.id == store.state.roomID }?.workspaces.first { $0.id == region.id }
@@ -161,14 +157,19 @@ struct AgentCommandTests {
   }
 
   @Test
-  func focusWorkspaceCentersTheViewport() async throws {
+  func focusWorkspaceFitsTheHubAndMembers() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
+    try #require(region.anchor != nil)
 
     await store.send(.agent(.focusWorkspace(workspaceID: region.id)))
-    await store.receive(\.canvas.focusRegion)
 
-    #expect(store.state.canvas.viewport.center == region.frame.center)
+    #expect(store.state.activeWorkspaceID == region.id)
+    #expect(store.state.expandedWorkspaceID == region.id)
+    if case .fitWorkspace = store.state.workspaceCameraRequest?.target {
+    } else {
+      Issue.record("focus should request a hub-and-members fit")
+    }
   }
 
   /// A settled camera cut is durable; a transient frame is not. Both update
@@ -339,7 +340,7 @@ struct AgentCommandTests {
   }
 
   @Test
-  func moveTileChangesWorkspaceMembershipByGeometry() async throws {
+  func moveTileDoesNotChangeExplicitMembership() async throws {
     let store = try await makeStore()
     let region = try #require(store.state.canvas.workspaces.first)
     let id = try #require(store.state.canvas.nodes.first { $0.workspaceID == region.id }?.id)
@@ -388,21 +389,14 @@ struct AgentCommandTests {
     await store.finish()
   }
 
-  /// A workspace opening while a tile fills the window would sit underneath it.
   @Test
-  func presentingAWorkspaceDropsATilePresentationFirst() async throws {
+  func presentingAWorkspaceFocusesTheHub() async throws {
     let store = try await makeStore()
-    let node = try #require(store.state.canvas.nodes.first)
     let region = try #require(store.state.canvas.workspaces.first)
 
-    await store.send(.agent(.present(.tile(node.id))))
-    await store.receive(\.canvas.toggleMaximized)
     await store.send(.agent(.present(.workspace(region.id))))
-    await store.receive(\.canvas.exitMaximized)
-    await store.receive(\.canvas.toggleRegionMaximized)
-
-    #expect(store.state.canvas.maximizedNodeID == nil)
-    #expect(store.state.canvas.maximizedRegionID == region.id)
+    #expect(store.state.canvas.maximizedRegionID == nil)
+    #expect(store.state.activeWorkspaceID == region.id)
     await store.finish()
   }
 

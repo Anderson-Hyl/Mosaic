@@ -1,8 +1,8 @@
 # Hub take 1 · 2026-09-06 22:26
 
 `Scripts/tour --story hub --record --stills --no-lock --keep --countdown 0`
-against the Debug build at `.build/DerivedData` (circle preview renderer,
-launched by the tour with `-MosaicDebugWorkspaceRenderer harness -MosaicDebugCirclePreview`).
+against the Debug build at `.build/DerivedData` (circular Hub is now the
+product default; the take no longer needs `-MosaicDebugCirclePreview`).
 Agents: codex (login fix, the member that asks) and claude (refresh token, scenery).
 
 - Film: `$TMPDIR/mosaic-tour-hub-20260906-222613.mp4`, 3456×1944 (the 16:9 window,

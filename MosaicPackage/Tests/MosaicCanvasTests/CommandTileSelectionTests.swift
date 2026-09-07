@@ -15,7 +15,6 @@ struct CommandTileSelectionTests {
     defer { window.close() }
     let canvas = InfiniteCanvasNSView(frame: window.contentView!.bounds)
     window.contentView = canvas
-    canvas.workspaceRendererMode = .harness
     let tile = CanvasNode(kind: .note, title: "Toggle", frame: CanvasRect(x: -250, y: -100, width: 240, height: 180))
     let other = CanvasNode(kind: .note, title: "Keep", frame: CanvasRect(x: 100, y: -100, width: 240, height: 180))
     let selection: Set<CanvasNodeID> = selected ? [tile.id, other.id] : [other.id]

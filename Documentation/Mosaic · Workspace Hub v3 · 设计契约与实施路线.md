@@ -72,9 +72,12 @@ Hub 不是：
 | P5 | 建议 | ⌘G 保留为从选区创建 Workspace 的快路径 | chord 已存在且当前会打开编辑 sheet；是否即时创建未定 |
 | P6 | 建议 | 普通拖 Hub 只移动 anchor，Option 拖动整组 | 已有行为方向；需保留隐藏成员与 undo 语义 |
 | P7 | 建议 | 退出线段拖动与双击归位 | 减少命中冲突且符合自由几何；仍需核对是否失去必要入口 |
+| R3 | **已决定** | wire 线形为 circuit 圆角正交 | 2026-09-07；16 直颈、转角 14、Z/L/D 三族最多三个直角、错位 12、`canvasBackground` 4pt knockout；curve 仅 DEBUG 对照，不做用户设置；规则见 [D3 连接线](<Mosaic · Workspace Hub v3 · D3 连接线.md>)，实现另行授权 |
 
 D1 审议新增 R1、R2 两项“已决定”，对应 I1 实现卡已获逐步开发授权；P1–P7 与后续
 D2–D4 保留各自状态。后续仍每次只确认少量 ID，不整章打包批准。
+D3 线形审议（2026-09-07）新增 R3；D3 的圆尺寸、状态矩阵与真机验收仍未完成，R3 只决定线形，
+不附带实现授权。
 
 ### 2.3 与 S1–S7 的兼容矩阵
 
@@ -243,11 +246,13 @@ selected 与 waiting 同时存在时，两者必须同时可辨：外侧使用 s
 
 - 普通 wire 为中性 slate，不使用 Workspace 身份色；
 - 无箭头、无方向、无持续动画；
-- 使用确定性的柔和 cubic curve；
+- 使用确定性的 circuit 圆角正交走线（R3，2026-09-07 决定；此前的“柔和 cubic curve”作废）：16 直颈离开圆周，
+  轴对齐走线，转角 14 圆弧，垂直插入标题栏；Z / L / D 三个路由族最多三个直角；curve 仅 DEBUG 对照；
 - 线画在 tile 下方；
 - resting 仍需看得出归属，不能默认全隐藏；
 - wire 默认不参与 hit testing，避免抢走终端、标题栏与 resize；
-- connect / disconnect / replug 从显式 port 或菜单开始。
+- connect / disconnect / replug 从显式 port 或菜单开始；
+- 规则、常量、状态梯度与实现路线见 [D3 连接线](<Mosaic · Workspace Hub v3 · D3 连接线.md>)。
 
 历史的“拖动 wire 移动 tile”和“双击 wire 将 tile 归位”建议从 v3 退出，因为它们：
 
@@ -661,6 +666,9 @@ open/closed 和 camera 状态；没有控制台错误。本轮只将 R1、R2 升
 - 不加入 Inspector actions 或连续动画。
 
 停止点：确认圆形和直接线在真实 tile 上确实优于当前 harness。
+
+线形部分已在 2026-09-07 决定为 circuit（R3，见 D3 连接线文档与 `Design/Redesign/Workspace Wire 路由.html`）；
+圆尺寸、状态矩阵与真机验收仍未完成，本步不改产品代码。
 
 ### D4 · Attention 与可访问性原型
 

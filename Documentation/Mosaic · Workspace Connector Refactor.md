@@ -523,6 +523,9 @@ Workspace focus 与 Overview 不同：
 
 ### Wire 路由
 
+> 2026-09-07：v3 圆形 Hub 下线形已决定为 circuit 圆角正交（契约 R3），本节的 cubic Bézier 与单侧端口列
+> 属于 v1 单侧梳的历史记录；现行规则见 `Mosaic · Workspace Hub v3 · D3 连接线.md`。
+
 v1 推荐确定性的 cubic Bézier，不做障碍物自动绕行：
 
 - 线画在 tile 下、canvas floor 上。

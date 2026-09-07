@@ -73,11 +73,10 @@ struct BoundSurfaceTests {
     let address = try #require(WebAddress("example.com/docs"))
     let id = CanvasNodeID()
     let at = CanvasPoint(x: 400, y: 300)
-    let expectedFrame = CanvasFeature.placementFrame(
+    let expectedFrame = CanvasFeature.freeFrame(
       size: defaultSize(for: .web),
-      center: at,
-      nodes: store.state.canvas.nodes,
-      workspaces: store.state.canvas.workspaces
+      near: at,
+      avoiding: store.state.canvas.nodes.map(\.frame)
     )
 
     await store.send(
@@ -243,11 +242,10 @@ struct BoundSurfaceTests {
     let store = try await readyStore()
     let address = try #require(WebAddress("https://example.com/docs"))
     let at = CanvasPoint(x: 400, y: 300)
-    let expectedFrame = CanvasFeature.placementFrame(
+    let expectedFrame = CanvasFeature.freeFrame(
       size: defaultSize(for: .web),
-      center: at,
-      nodes: store.state.canvas.nodes,
-      workspaces: store.state.canvas.workspaces
+      near: at,
+      avoiding: store.state.canvas.nodes.map(\.frame)
     )
     let before = store.state.canvas.nodes.count
 
@@ -270,21 +268,18 @@ struct BoundSurfaceTests {
     let second = try #require(WebAddress("https://example.com/two"))
     let at = CanvasPoint(x: 2_500, y: 2_500)
     let before = store.state.canvas.nodes.count
-    let firstFrame = CanvasFeature.placementFrame(
+    let firstFrame = CanvasFeature.freeFrame(
       size: defaultSize(for: .web),
-      center: at,
-      nodes: store.state.canvas.nodes,
-      workspaces: store.state.canvas.workspaces
+      near: at,
+      avoiding: store.state.canvas.nodes.map(\.frame)
     )
-    let secondFrame = CanvasFeature.placementFrame(
+    let secondFrame = CanvasFeature.freeFrame(
       size: defaultSize(for: .web),
-      center: CanvasPoint(
+      near: CanvasPoint(
         x: at.x + CanvasFeature.multiDropCascade,
         y: at.y + CanvasFeature.multiDropCascade
       ),
-      nodes: store.state.canvas.nodes,
-      workspaces: store.state.canvas.workspaces,
-      alsoOccupied: [firstFrame]
+      avoiding: store.state.canvas.nodes.map(\.frame) + [firstFrame]
     )
 
     await store.send(.pagesDropped(addresses: [first, second], at: at))

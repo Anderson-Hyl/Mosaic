@@ -67,6 +67,6 @@ front-column birth for quick-add (S5b blank-drop stays at drop point).
 
 ## Manual follow-ups (optional)
 
-- Force Touch trackpad pass with `-MosaicDebugWorkspaceRenderer harness`
+- Force Touch trackpad pass with `(harness is the sole renderer)`
 - Screenshot check of vacant empty port vs Hub 形态 mock
 - Unpiped full `WorkspaceHubInteractionTests` suite when convenient

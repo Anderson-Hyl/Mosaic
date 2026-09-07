@@ -6,8 +6,8 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MarqueeCancellationTests {
-  @Test(arguments: [false, true], [false, true])
-  func escapeCancelsBeforeOrAfterPreviewAndNextGestureStillWorks(harness: Bool, preview: Bool) throws {
+  @Test(arguments: [false, true])
+  func escapeCancelsBeforeOrAfterPreviewAndNextGestureStillWorks(preview: Bool) throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
       styleMask: [.titled], backing: .buffered, defer: false)
@@ -15,7 +15,6 @@ struct MarqueeCancellationTests {
     defer { window.close() }
     let canvas = InfiniteCanvasNSView(frame: window.contentView!.bounds)
     window.contentView = canvas
-    canvas.workspaceRendererMode = harness ? .harness : .legacyRegions
     let node = CanvasNode(kind: .note, title: "Inside", frame: CanvasRect(x: 0, y: 0, width: 100, height: 100))
     canvas.apply(snapshot: CanvasSceneSnapshot(nodes: [node], viewport: .default), forceViewport: true)
     var selections: [Set<CanvasNodeID>] = []
@@ -40,7 +39,6 @@ struct MarqueeCancellationTests {
       modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
       characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
     canvas.keyDown(with: escape)
-    // Pointer events can continue after Escape while the physical button is held.
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
     canvas.mouseUp(with: try mouse(.leftMouseUp, end))
     #expect(selections.isEmpty && drafts.isEmpty && !exitedHub)
@@ -49,11 +47,7 @@ struct MarqueeCancellationTests {
     canvas.mouseDown(with: try mouse(.leftMouseDown, start))
     canvas.mouseDragged(with: try mouse(.leftMouseDragged, end))
     canvas.mouseUp(with: try mouse(.leftMouseUp, end))
-    if harness {
-      #expect(selections.count == 1 && selections.first?.contains(node.id) == true)
-      #expect(drafts.isEmpty)
-    } else {
-      #expect(drafts.count == 1 && selections.isEmpty)
-    }
+    #expect(selections.count == 1 && selections.first?.contains(node.id) == true)
+    #expect(drafts.isEmpty)
   }
 }
