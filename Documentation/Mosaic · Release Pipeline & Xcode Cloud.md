@@ -1,7 +1,8 @@
 # Mosaic · Release Pipeline & Xcode Cloud
 
 2026-09-08。发布源码、测试、包体与主页必须对应同一提交。
-Sparkle 前置流程、D2 与房间保存顺序修复已收拢到本地 main；正式分发尚未执行。
+Sparkle 前置流程、D2 与房间保存顺序修复已提交并推送 main。正式归档与签名通过；
+Apple 公证返回团队配置错误 7000，公开分发尚未执行。
 
 ## 本地入口
 
@@ -113,3 +114,15 @@ archive action 的存在推断整条 workflow 成功。
 [Cloud actions](https://developer.apple.com/documentation/xcode/configuring-your-xcode-cloud-workflow-s-actions)、
 [Cloud environment variables](https://developer.apple.com/documentation/xcode/environment-variable-reference)、
 [Sparkle 分发接入](https://sparkle-project.org/documentation/)。
+
+
+## D4 实跑更新（2026-09-08）
+
+build 1 的固定提交 `b0ea991` 全量测试、archive、Developer ID export 与嵌套签名验证通过。
+公证提交 `977f15f5-1bfe-48d2-a524-1a0bce4ef98e` 被 Apple 以 `statusCode: 7000`
+拒绝，要求联系 Developer Programs Support 配置团队公证。未获 ticket，未产生正式 DMG/manifest。
+完整状态与恢复入口见 `Mosaic · Sparkle Integration.md` §13。
+
+archive 现复用测试 checkout 的依赖并锁定解析版本；发布校验已适配 Sparkle 2.9.6 的
+`<sparkle:version>` 元素，16 项脚本回归和实际 XML 格式验证通过。main 的 build 2 仅用于
+准备 A→B 验收，受同一账户阻塞尚未完成构建与公证。线上资源没有发布。

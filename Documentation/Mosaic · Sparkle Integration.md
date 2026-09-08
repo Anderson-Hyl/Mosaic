@@ -1,6 +1,6 @@
 # Mosaic · Sparkle Integration
 
-日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。D2 updater、菜单与 Tour 生命周期已接入，专项验证与 Debug/Release 编译通过；房间保存时序回归已修复，全量测试通过，见 §12。尚未执行 D5 公证包 A→B。
+日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。D2 updater、菜单与 Tour 生命周期已接入，专项验证与 Debug/Release 编译通过；房间保存时序回归已修复，全量测试通过，见 §12。D4 归档与签名通过，公证被 Apple 团队配置错误 7000 阻塞；D5 A→B 尚未执行。
 对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
 
 结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
@@ -264,7 +264,7 @@ Pages 适合小的 XML/HTML；DMG 用 Release 资产是因为可统计下载次�
 | D1 | `project.yml` 钉 Sparkle 2.9.6；Release 能 archive，嵌套 helper 为 Developer ID | `codesign --verify --deep` 含 Sparkle |
 | D2 | `AppUpdater` + 菜单 + Tour 之后再 start；Debug 无 feed、无 start | 已接入；真实 Sparkle controller 的隔离检查通过，见 §12 |
 | D3 | 退出协调器：可等待 persist + live-session 确认，Quit 与 Sparkle 共用 | **已落地（2026-09-08）**：红灯进菜单栏；⌘Q 警告并等待落盘。Sparkle 安装接同一 `TerminationPrompt`。 |
-| D4 | `Scripts/release`：不可变 DMG 名、严格 `check`、staple 之后 `appcast` | 脚本已实现、14 项回归通过；正式公证产物端到端验证待执行 |
+| D4 | `Scripts/release`：不可变 DMG 名、严格 `check`、staple 之后 `appcast` | 归档/导出/签名通过，16 项脚本回归通过；Apple 公证错误 7000 阻塞，见 §13 |
 | D5 | 两个公证过的 build 做 A→B；失败用例（坏签名、低 build、404、只读 DMG） | 见总设计 §8 验收矩阵 |
 
 D3 已先于 Sparkle UI 落地。后续安装重启接同一套 `TerminationPrompt` / `persistForTermination`。
@@ -454,3 +454,48 @@ main 中另行运行发布脚本 14 项回归，全部通过。原验证日志�
 下一步先推送 main，再让正式流水线针对固定源 SHA 重新测试、归档、签名与公证，
 完成 D4 产物验收；随后用递增 build 的两个公证版本完成 D5 的 A→B 更新、延期/取消、
 会话确认和失败恢复验收。线上 appcast 与主页发布在验收之后进行。
+
+
+## 13. D4 实际流水线与公证阻塞（2026-09-08）
+
+main 已推送。`b0ea991659301eb1f607c503d5f306d04b7c0b6f` 的 `1.0.1 (1)`
+通过正式 detached checkout 的全量测试（1456 passed、0 failed、16 skipped；
+7 个 target；收据 `dirty: false`），以及 arm64 archive、Developer ID export、
+主 app 和全部 Sparkle 嵌套组件的签名校验。Hardened Runtime 已启用，get-task-allow 缺席。
+
+此前两次 archive 在重复下载依赖时遇到 GitHub TLS 错误。`b0ea991` 让 archive 复用
+测试阶段的 SourcePackages，并使用 `-skipPackageUpdates` 与
+`-onlyUsePackageVersionsFromResolvedFile`；真实归档已通过。
+
+Apple 公证实际结果：
+
+- 提交 ID：`977f15f5-1bfe-48d2-a524-1a0bce4ef98e`
+- 提交时间：2026-09-08 09:14:06 UTC
+- `status: Rejected`，`statusCode: 7000`
+- `Team is not yet configured for notarization.`
+- `issues: null`，`ticketContents: null`
+
+按服务端指示，需联系 Developer Programs Support，选择
+Development and Technical / Other Development or Technical Questions。
+[Apple DTS 对同类问题的说明](https://developer.apple.com/forums/thread/818822)
+也明确将处理路径指向 Developer Programs Support。未修改证书、密钥或账户配置。
+
+完整日志及可直接使用的支持请求草稿保存在本机 `.build/SparkleD4Evidence/`：
+`notary-977f15f5.json`、`Apple-Support-Request.md`、`passed-build1.json`、
+`verify-build1.log`、`notarize-build1.log`。
+产物源目录为 `.build/Releases/20260908T090220Z-b0ea99165930-155985/source/`，
+保留 `.build/Archives/Mosaic.xcarchive`、`.build/Distribution/Mosaic.app` 和提交用 ZIP。
+它们未获公证，不是可发布产物。流程在公证关卡停止，没有生成 DMG 或 release.json。
+
+`f6f978f` 将 main 的 build 递增到 2，准备独立的 A→B 目标；营销版本仍为 1.0.1。
+build 2 初次解析 GRDB 子模块也遇到 TLS 错误，已从 build 1 的本地缓存恢复完全相同的
+子模块 SHA。恢复构建后发现上述团队级公证阻塞，因此主动停止 build 2，未将中断测试报告为通过。
+A→B、失败/延期/保存失败及只读 DMG 验收均未执行，未替换已安装 app，也未更改更新偏好。
+当前 build 2 是待验收目标，不是公开发行记录；首个公开包的 build 在解除阻塞后再确认。
+
+`8d24660` 修复发布校验对 Sparkle XML 的读取：2.9.6 将 build 放在 item 的
+`<sparkle:version>`，而不是 enclosure 的旧属性。16 项 Python 回归通过，且用实际
+`generate_appcast` 对本地签名 ZIP 生成的 XML 验证通过；这只验证格式，不代替公证或安装验收。
+
+解除团队阻塞后，从准备发布的固定 main 提交重新运行 `Scripts/release`，取得公证 app/DMG
+及干净测试收据，再完成 D5。未经验收不执行 `--publish`；公开 Release、appcast、主页均未修改。
