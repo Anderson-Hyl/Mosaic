@@ -85,6 +85,14 @@ struct MosaicTourTests {
     #expect(longSize.height > shortSize.height)
   }
 
+  @Test func anAppearanceChangeKeepsTheCurrentSlide() {
+    let view = makeView()
+    view.stepForward()
+    view.appearance = NSAppearance(named: .darkAqua)
+    view.viewDidChangeEffectiveAppearance()
+    #expect(view.currentIndex == 1)
+  }
+
   @Test func arrowKeysPageAndEscapeCloses() {
     let view = makeView()
     var closed = 0

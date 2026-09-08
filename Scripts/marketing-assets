@@ -9,8 +9,8 @@
 #
 # Record writes SnapshotTesting baselines and a staging copy. Verify reruns
 # without recording and must pass. Export copies reviewed PNGs into
-# Design/Marketing/hub-v1 and, with --web-root, into that repo's assets/.
-# Nothing is committed or pushed.
+# Design/Marketing/hub-v1, the app Tour imagesets, and with --web-root into
+# that repo's assets/. Nothing is committed or pushed.
 set -eu
 root=${0:A:h:h}
 cd $root
@@ -50,8 +50,28 @@ fi
 expected=(
   HomepageSnapshotTests/heroHubs.hero-hubs-dark.png
   HomepageSnapshotTests/heroHubs.hero-hubs-light.png
+  HomepageSnapshotTests/hubMembership.hub-membership-dark.png
+  HomepageSnapshotTests/hubMembership.hub-membership-light.png
+  HomepageSnapshotTests/hubFolded.hub-folded-dark.png
+  HomepageSnapshotTests/hubFolded.hub-folded-light.png
+  HomepageSnapshotTests/attentionWaiting.attention-waiting-dark.png
+  HomepageSnapshotTests/attentionWaiting.attention-waiting-light.png
+  HomepageSnapshotTests/overview.overview-dark.png
+  HomepageSnapshotTests/overview.overview-light.png
+  HomepageSnapshotTests/sessionDiff.session-diff-dark.png
+  HomepageSnapshotTests/sessionDiff.session-diff-light.png
+  HomepageSnapshotTests/lobby.lobby-dark.png
+  HomepageSnapshotTests/lobby.lobby-light.png
+  HomepageSnapshotTests/tileMaximized.tile-maximized-dark.png
+  HomepageSnapshotTests/tileMaximized.tile-maximized-light.png
   HomepageSnapshotTests/tourGround.tour-ground-dark.png
   HomepageSnapshotTests/tourGround.tour-ground-light.png
+  HomepageSnapshotTests/tourWaiting.tour-waiting-dark.png
+  HomepageSnapshotTests/tourWaiting.tour-waiting-light.png
+  HomepageSnapshotTests/tourBeside.tour-beside-dark.png
+  HomepageSnapshotTests/tourBeside.tour-beside-light.png
+  HomepageSnapshotTests/tourGlance.tour-glance-dark.png
+  HomepageSnapshotTests/tourGlance.tour-glance-light.png
 )
 
 filter='HomepageSnapshotTests|MarketingSceneTests'
@@ -66,7 +86,7 @@ run_tests() {
   if [[ $record == 1 ]]; then
     env+=(SNAPSHOT_TESTING_RECORD=all)
   fi
-  env $env swift test --package-path MosaicPackage --filter $filter
+  env $env swift test --package-path MosaicPackage --filter "$filter"
 }
 
 check_expected() {
@@ -86,13 +106,13 @@ case $command in
     print "== recording into $staging =="
     set +e
     run_tests 1 $staging
-    status=$?
+    test_status=$?
     set -e
     if ! check_expected; then
-      print -u2 "marketing-assets: record did not produce the expected PNGs (exit $status)"
+      print -u2 "marketing-assets: record did not produce the expected PNGs (exit $test_status)"
       exit 1
     fi
-    print "record produced expected PNGs (swift test exit $status; snapshot recording issues are expected)"
+    print "record produced expected PNGs (swift test exit $test_status; snapshot recording issues are expected)"
     print "staging: $staging"
     ;;
 
@@ -109,12 +129,46 @@ case $command in
     typeset -A dest
     dest[HomepageSnapshotTests/heroHubs.hero-hubs-dark.png]=hero-hubs-dark.png
     dest[HomepageSnapshotTests/heroHubs.hero-hubs-light.png]=hero-hubs-light.png
+    dest[HomepageSnapshotTests/hubMembership.hub-membership-dark.png]=hub-membership-dark.png
+    dest[HomepageSnapshotTests/hubMembership.hub-membership-light.png]=hub-membership-light.png
+    dest[HomepageSnapshotTests/hubFolded.hub-folded-dark.png]=hub-folded-dark.png
+    dest[HomepageSnapshotTests/hubFolded.hub-folded-light.png]=hub-folded-light.png
+    dest[HomepageSnapshotTests/attentionWaiting.attention-waiting-dark.png]=attention-waiting-dark.png
+    dest[HomepageSnapshotTests/attentionWaiting.attention-waiting-light.png]=attention-waiting-light.png
+    dest[HomepageSnapshotTests/overview.overview-dark.png]=overview-dark.png
+    dest[HomepageSnapshotTests/overview.overview-light.png]=overview-light.png
+    dest[HomepageSnapshotTests/sessionDiff.session-diff-dark.png]=session-diff-dark.png
+    dest[HomepageSnapshotTests/sessionDiff.session-diff-light.png]=session-diff-light.png
+    dest[HomepageSnapshotTests/lobby.lobby-dark.png]=lobby-dark.png
+    dest[HomepageSnapshotTests/lobby.lobby-light.png]=lobby-light.png
+    dest[HomepageSnapshotTests/tileMaximized.tile-maximized-dark.png]=tile-maximized-dark.png
+    dest[HomepageSnapshotTests/tileMaximized.tile-maximized-light.png]=tile-maximized-light.png
     dest[HomepageSnapshotTests/tourGround.tour-ground-dark.png]=tour-ground-dark.png
     dest[HomepageSnapshotTests/tourGround.tour-ground-light.png]=tour-ground-light.png
+    dest[HomepageSnapshotTests/tourWaiting.tour-waiting-dark.png]=tour-waiting-dark.png
+    dest[HomepageSnapshotTests/tourWaiting.tour-waiting-light.png]=tour-waiting-light.png
+    dest[HomepageSnapshotTests/tourBeside.tour-beside-dark.png]=tour-beside-dark.png
+    dest[HomepageSnapshotTests/tourBeside.tour-beside-light.png]=tour-beside-light.png
+    dest[HomepageSnapshotTests/tourGlance.tour-glance-dark.png]=tour-glance-dark.png
+    dest[HomepageSnapshotTests/tourGlance.tour-glance-light.png]=tour-glance-light.png
 
     for rel in $expected; do
       cp $snapshots/$rel $design/$dest[$rel]
       print "$design/$dest[$rel]"
+    done
+
+    typeset -A imageset
+    imageset[tour-ground]=WhatsNewGround
+    imageset[tour-waiting]=WhatsNewWaiting
+    imageset[tour-beside]=WhatsNewBeside
+    imageset[tour-glance]=WhatsNewGlance
+    for id in tour-ground tour-waiting tour-beside tour-glance; do
+      name=$imageset[$id]
+      dir=$root/Mosaic/Assets.xcassets/${name}.imageset
+      cp $design/${id}-light.png $dir/${name}.png
+      cp $design/${id}-dark.png $dir/${name}-dark.png
+      print "$dir/${name}.png"
+      print "$dir/${name}-dark.png"
     done
 
     if [[ -n $web_root ]]; then
@@ -122,7 +176,7 @@ case $command in
         print -u2 "marketing-assets: $web_root is not a mosaic-web checkout (missing assets/)"
         exit 1
       fi
-      for name in hero-hubs-dark hero-hubs-light tour-ground-dark tour-ground-light; do
+      for name in hero-hubs-dark hero-hubs-light hub-membership-dark hub-membership-light hub-folded-dark hub-folded-light attention-waiting-dark attention-waiting-light overview-dark overview-light session-diff-dark session-diff-light lobby-dark lobby-light tile-maximized-dark tile-maximized-light tour-ground-dark tour-ground-light tour-waiting-dark tour-waiting-light tour-beside-dark tour-beside-light tour-glance-dark tour-glance-light; do
         cp $design/$name.png $web_root/assets/$name.png
         if command -v cwebp >/dev/null; then
           cwebp -q 90 -m 6 -sharp_yuv $web_root/assets/$name.png -o $web_root/assets/$name.webp >/dev/null
@@ -139,8 +193,28 @@ design, revision, root = sys.argv[1], sys.argv[2], sys.argv[3]
 shots = [
     ("hero-hubs", "web", "dark", [1440, 900], [2880, 1800], "hero-hubs-dark.png"),
     ("hero-hubs", "web", "light", [1440, 900], [2880, 1800], "hero-hubs-light.png"),
+    ("hub-membership", "web", "dark", [1080, 720], [2160, 1440], "hub-membership-dark.png"),
+    ("hub-membership", "web", "light", [1080, 720], [2160, 1440], "hub-membership-light.png"),
+    ("hub-folded", "web", "dark", [1080, 720], [2160, 1440], "hub-folded-dark.png"),
+    ("hub-folded", "web", "light", [1080, 720], [2160, 1440], "hub-folded-light.png"),
+    ("attention-waiting", "web", "dark", [1080, 720], [2160, 1440], "attention-waiting-dark.png"),
+    ("attention-waiting", "web", "light", [1080, 720], [2160, 1440], "attention-waiting-light.png"),
+    ("overview", "web", "dark", [1080, 720], [2160, 1440], "overview-dark.png"),
+    ("overview", "web", "light", [1080, 720], [2160, 1440], "overview-light.png"),
+    ("session-diff", "web", "dark", [1080, 720], [2160, 1440], "session-diff-dark.png"),
+    ("session-diff", "web", "light", [1080, 720], [2160, 1440], "session-diff-light.png"),
+    ("lobby", "web", "dark", [1080, 720], [2160, 1440], "lobby-dark.png"),
+    ("lobby", "web", "light", [1080, 720], [2160, 1440], "lobby-light.png"),
+    ("tile-maximized", "web", "dark", [1080, 720], [2160, 1440], "tile-maximized-dark.png"),
+    ("tile-maximized", "web", "light", [1080, 720], [2160, 1440], "tile-maximized-light.png"),
     ("tour-ground", "tour", "dark", [660, 412], [1320, 824], "tour-ground-dark.png"),
     ("tour-ground", "tour", "light", [660, 412], [1320, 824], "tour-ground-light.png"),
+    ("tour-waiting", "tour", "dark", [660, 412], [1320, 824], "tour-waiting-dark.png"),
+    ("tour-waiting", "tour", "light", [660, 412], [1320, 824], "tour-waiting-light.png"),
+    ("tour-beside", "tour", "dark", [660, 412], [1320, 824], "tour-beside-dark.png"),
+    ("tour-beside", "tour", "light", [660, 412], [1320, 824], "tour-beside-light.png"),
+    ("tour-glance", "tour", "dark", [660, 412], [1320, 824], "tour-glance-dark.png"),
+    ("tour-glance", "tour", "light", [660, 412], [1320, 824], "tour-glance-light.png"),
 ]
 
 def sha256(path):

@@ -162,6 +162,42 @@ struct MarketingScene {
     )
   }
 
+  var sessionDiffBounds: CanvasRect {
+    union(grokPayments.frame, gitPayments.frame, notePayments.frame)
+  }
+
+  var waitingBounds: CanvasRect {
+    union(
+      Self.hubRect(payments),
+      grokPayments.frame,
+      Self.hubRect(release),
+      meetingNote.frame
+    )
+  }
+
+  var tourWaitingBounds: CanvasRect {
+    let core = union(Self.hubRect(payments), grokPayments.frame, Self.hubRect(release))
+    return CanvasRect(
+      x: core.minX,
+      y: core.minY - 120,
+      width: core.width,
+      height: core.height + 120
+    )
+  }
+
+  var overviewFrame: CanvasRect {
+    union(
+      Self.hubRect(payments),
+      Self.hubRect(web),
+      Self.hubRect(release),
+      meetingNote.frame
+    )
+  }
+
+  var tourGlanceBounds: CanvasRect {
+    union(Self.hubRect(payments), Self.hubRect(release), meetingNote.frame)
+  }
+
   var heroBounds: CanvasRect {
     union(
       Self.hubRect(payments),
@@ -174,6 +210,11 @@ struct MarketingScene {
       meetingNote.frame
     )
   }
+
+  static let lobbyRooms: [LobbyQuickStartRoom] = [
+    LobbyQuickStartRoom(id: MarketingID.payments, name: "Payments", tileCount: 3, tint: .blue),
+    LobbyQuickStartRoom(id: MarketingID.web, name: "Web", tileCount: 1, tint: .orange),
+  ]
 
   static func hubRect(_ workspace: CanvasWorkspace) -> CanvasRect {
     guard let anchor = workspace.anchor else { return .zero }
@@ -302,12 +343,30 @@ enum MarketingGitError: Error {
 
 enum MarketingShot: String, CaseIterable {
   case heroHubs = "hero-hubs"
+  case hubMembership = "hub-membership"
+  case hubFolded = "hub-folded"
+  case attentionWaiting = "attention-waiting"
+  case overview = "overview"
+  case sessionDiff = "session-diff"
+  case lobby = "lobby"
+  case tileMaximized = "tile-maximized"
   case tourGround = "tour-ground"
+  case tourWaiting = "tour-waiting"
+  case tourBeside = "tour-beside"
+  case tourGlance = "tour-glance"
+
+  var usage: String {
+    switch self {
+    case .tourGround, .tourWaiting, .tourBeside, .tourGlance: "tour"
+    default: "web"
+    }
+  }
 
   var logicalSize: NSSize {
     switch self {
     case .heroHubs: NSSize(width: 1440, height: 900)
-    case .tourGround: NSSize(width: 660, height: 412)
+    case .tourGround, .tourWaiting, .tourBeside, .tourGlance: NSSize(width: 660, height: 412)
+    default: NSSize(width: 1080, height: 720)
     }
   }
 
@@ -316,22 +375,114 @@ enum MarketingShot: String, CaseIterable {
   var padding: Double {
     switch self {
     case .heroHubs: 48
-    case .tourGround: 8
+    case .hubMembership, .hubFolded: 36
+    case .attentionWaiting, .sessionDiff: 28
+    case .overview: 24
+    case .tourGround, .tourWaiting, .tourBeside, .tourGlance: 8
+    case .lobby, .tileMaximized: 0
     }
   }
 
   var showsMinimap: Bool { self == .heroHubs }
 
-  var expandedWorkspaceID: UUID { MarketingID.payments }
+  var showsSoundtrack: Bool {
+    switch self {
+    case .heroHubs, .attentionWaiting, .overview, .tourGlance: true
+    default: false
+    }
+  }
+
+  var showsNavigationChrome: Bool {
+    switch self {
+    case .tourWaiting, .tourBeside, .tourGlance: false
+    default: true
+    }
+  }
+
+  var isLobby: Bool { self == .lobby }
+
+  var isOverviewing: Bool { self == .overview || self == .tourGlance }
+
+  var foldsPayments: Bool { self == .hubFolded }
+
+  var maximizedNodeID: CanvasNodeID? {
+    self == .tileMaximized ? MarketingID.gitPayments : nil
+  }
+
+  var expandedWorkspaceID: UUID? {
+    switch self {
+    case .heroHubs, .hubMembership, .hubFolded, .attentionWaiting, .sessionDiff,
+      .tourGround, .tourWaiting, .tourBeside:
+      MarketingID.payments
+    case .overview, .tourGlance, .lobby, .tileMaximized:
+      nil
+    }
+  }
+
+  var roomName: String { isLobby ? "Lobby" : "Mosaic" }
+
+  var selection: Set<CanvasNodeID> {
+    if let maximizedNodeID { return [maximizedNodeID] }
+    return []
+  }
+
+  func workspaces(in scene: MarketingScene) -> [CanvasWorkspace] {
+    if isLobby { return [] }
+    if foldsPayments {
+      var payments = scene.payments
+      payments.isFolded = true
+      return [payments, scene.web, scene.release]
+    }
+    return scene.workspaces
+  }
+
+  func nodes(in scene: MarketingScene) -> [CanvasNode] {
+    isLobby ? [] : scene.nodes
+  }
 
   func framingRect(in scene: MarketingScene) -> CanvasRect {
     switch self {
     case .heroHubs: scene.heroBounds
-    case .tourGround: scene.paymentsBounds
+    case .hubMembership, .hubFolded, .tourGround: scene.paymentsBounds
+    case .attentionWaiting: scene.waitingBounds
+    case .tourWaiting: scene.tourWaitingBounds
+    case .sessionDiff, .tourBeside: scene.sessionDiffBounds
+    case .overview: scene.overviewFrame
+    case .tourGlance: scene.tourGlanceBounds
+    case .lobby, .tileMaximized: .zero
     }
   }
 
   func viewport(in scene: MarketingScene) -> CanvasViewport {
-    MarketingScene.viewport(fitting: framingRect(in: scene), in: logicalSize, padding: padding)
+    if isLobby || maximizedNodeID != nil { return .default }
+    return MarketingScene.viewport(
+      fitting: framingRect(in: scene),
+      in: logicalSize,
+      padding: padding
+    ).clamped()
+  }
+
+  func attentionReports() -> [(id: CanvasNodeID, report: TileAttentionReport, note: String?)] {
+    switch self {
+    case .attentionWaiting, .tourWaiting:
+      [
+        (MarketingID.grokPayments, .waiting, "retry window?"),
+        (MarketingID.grokRelease, .waiting, "apply migration 0012?"),
+      ]
+    case .overview, .tourGlance:
+      [
+        (MarketingID.grokPayments, .waiting, "retry window?"),
+        (MarketingID.grokRelease, .failed, nil),
+      ]
+    default:
+      []
+    }
+  }
+
+  func waitingTitles(in scene: MarketingScene) -> [String] {
+    attentionReports().compactMap { item in
+      guard item.report == .waiting else { return nil }
+      return scene.nodes.first { $0.id == item.id }?.title
+    }
   }
 }

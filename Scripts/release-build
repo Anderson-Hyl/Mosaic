@@ -1,0 +1,295 @@
+#!/bin/zsh -f
+# Internal stages. Use Scripts/release for fresh main checkout and the test gate.
+cd ${0:A:h:h} || exit 1
+path+=(/opt/homebrew/bin /usr/local/bin)
+setopt pipe_fail
+
+archives=.build/Archives
+derived=.build/DerivedDataRelease
+dist=.build/Distribution
+archive=$archives/Mosaic.xcarchive
+app=$dist/Mosaic.app
+export_options=Scripts/ExportOptions.plist
+profile=mosaic-notary
+team=J24ZKG6Q2X
+
+all_stages=(preflight archive export verify notarize dmg check)
+stages=($all_stages)
+notarize=1
+from=
+
+known() { (( ${all_stages[(I)$1]} )) || { print "unknown stage: $1" >&2; exit 2 } }
+
+while (( $# )); do
+  case $1 in
+    --skip-notarize) notarize=0; shift ;;
+    --from) known $2; from=$2; shift 2 ;;
+    --profile) profile=$2; shift 2 ;;
+    -h|--help)
+      print "usage: Scripts/release [stage] [--from stage] [--skip-notarize] [--profile name]"
+      print "stages: $all_stages"
+      exit 0 ;;
+    -*) print "unknown option: $1" >&2; exit 2 ;;
+    *) known $1; stages=($1); from=; shift ;;
+  esac
+done
+
+if [[ -n $from ]]; then
+  stages=(${all_stages[${all_stages[(i)$from]},-1]})
+fi
+
+step() { print; print "== $1 =="; }
+die() { print; print "[release] $1" >&2; exit 1; }
+
+identity() {
+  security find-identity -v -p codesigning \
+    | grep "Developer ID Application.*($team)" \
+    | head -1 \
+    | sed -E 's/.*"(.*)".*/\1/'
+}
+
+version() {
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $app/Contents/Info.plist 2>/dev/null
+}
+
+build_number() {
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' $app/Contents/Info.plist 2>/dev/null
+}
+
+run_preflight() {
+  step preflight
+  local failed=0
+
+  local signer=$(identity)
+  if [[ -n $signer ]]; then
+    print "  signing identity   $signer"
+  else
+    print "  signing identity   MISSING — no \"Developer ID Application\" certificate"
+    print "                     Xcode ▸ Settings ▸ Accounts ▸ (team $team)"
+    print "                     ▸ Manage Certificates ▸ + ▸ Developer ID Application"
+    failed=1
+  fi
+
+  # notarytool writes to the data-protection keychain; `security` cannot see that item.
+  if (( ! notarize )); then
+    print "  notary profile     not needed for local validation"
+  elif xcrun notarytool history --keychain-profile "$profile" --output-format json >/dev/null 2>&1; then
+    print "  notary profile     $profile"
+  elif (( notarize )); then
+    print "  notary profile     MISSING — keychain profile \"$profile\" not stored"
+    print "                     xcrun notarytool store-credentials $profile \\"
+    print "                       --apple-id <apple-id> --team-id $team --password <app-specific-password>"
+    failed=1
+  fi
+
+  command -v xcodegen >/dev/null || { print "  xcodegen           MISSING"; failed=1 }
+  command -v xcrun >/dev/null || { print "  xcrun              MISSING"; failed=1 }
+
+  local marketing=$(grep -m1 'MARKETING_VERSION: "' project.yml | sed -E 's/.*"(.*)".*/\1/')
+  local current=$(grep -m1 'CURRENT_PROJECT_VERSION: "' project.yml | sed -E 's/.*"(.*)".*/\1/')
+  print "  version            $marketing ($current)"
+
+  if [[ -n $(git status --porcelain) ]]; then
+    print "  git                dirty working tree — the build will not match any commit"
+  else
+    print "  git                clean at $(git rev-parse --short HEAD)"
+  fi
+
+  (( failed )) && die "preflight failed; the steps above need a human."
+  return 0
+}
+
+run_archive() {
+  step archive
+  [[ -f Mosaic.xcodeproj/project.pbxproj && -f .build/Generated/Mosaic.Release-Info.plist ]] || die "run Scripts/release to generate the project and run all tests"
+  rm -rf $archive
+  mkdir -p $archives
+  xcodebuild archive \
+    -project Mosaic.xcodeproj \
+    -scheme Mosaic \
+    -configuration Release \
+    -archivePath $archive \
+    -derivedDataPath $derived \
+    -skipMacroValidation \
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+    || die "archive failed"
+  print "archived $archive"
+}
+
+run_export() {
+  step export
+  [[ -d $archive ]] || die "no archive at $archive — run: Scripts/release archive"
+  rm -rf $dist
+  xcodebuild -exportArchive \
+    -archivePath $archive \
+    -exportPath $dist \
+    -exportOptionsPlist $export_options \
+    || die "export failed — a Developer ID Application certificate is required"
+  print "exported $app"
+}
+
+run_verify() {
+  step verify
+  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
+  local failed=0
+
+  codesign --verify --deep --strict --verbose=2 $app 2>&1 | sed 's/^/  /' \
+    || { print "  signature invalid"; failed=1 }
+
+  local details=$(codesign -dvvv $app 2>&1)
+
+  if grep -q 'Authority=Developer ID Application' <<< $details; then
+    print "  authority          $(grep -m1 'Authority=' <<< $details | cut -d= -f2-)"
+  else
+    print "  authority          NOT Developer ID — cannot be notarized"
+    failed=1
+  fi
+
+  if grep -qE 'flags=.*runtime' <<< $details; then
+    print "  hardened runtime   on"
+  else
+    print "  hardened runtime   OFF — required for notarization"
+    failed=1
+  fi
+
+  if codesign -d --entitlements - --xml $app 2>/dev/null | grep -q 'get-task-allow'; then
+    print "  get-task-allow     PRESENT — a debuggable build cannot be notarized"
+    failed=1
+  else
+    print "  get-task-allow     absent"
+  fi
+
+  print "  version            $(version) ($(build_number))"
+  print "  architectures      $(lipo -archs $app/Contents/MacOS/Mosaic 2>/dev/null)"
+
+  (( failed )) && die "verification failed"
+  return 0
+}
+
+uuid_ok() {
+  [[ $1 =~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ]]
+}
+
+submit() {
+  local target=$1
+  mkdir -p $dist
+  local response=$dist/notary-response.plist
+  local err=$dist/notary-stderr.log
+  rm -f $response $err
+  xcrun notarytool submit $target \
+    --keychain-profile $profile \
+    --wait \
+    --output-format plist >$response 2>$err
+
+  local id=$(/usr/libexec/PlistBuddy -c 'Print :id' $response 2>/dev/null)
+  local verdict=$(/usr/libexec/PlistBuddy -c 'Print :status' $response 2>/dev/null)
+
+  if ! uuid_ok $id; then
+    print "  notarytool did not return a submission id"
+    [[ -s $response ]] && { print "  stdout"; sed 's/^/    /' $response }
+    [[ -s $err ]] && { print "  stderr"; sed 's/^/    /' $err }
+    die "notarytool did not return a submission id"
+  fi
+
+  print "  submission         $id"
+  print "  status             $verdict"
+
+  if [[ $verdict != Accepted ]]; then
+    print
+    print "  --- notary log ---"
+    xcrun notarytool log $id --keychain-profile $profile 2>&1 | sed 's/^/  /'
+    die "notarization was rejected"
+  fi
+}
+
+run_notarize() {
+  step notarize
+  if (( ! notarize )); then
+    print "  skipped (--skip-notarize)"
+    return 0
+  fi
+  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
+
+  local zip=$dist/Mosaic-notarize.zip
+  rm -f $zip
+  ditto -c -k --keepParent $app $zip || die "could not zip the app for submission"
+
+  submit $zip
+  rm -f $zip
+
+  xcrun stapler staple $app || die "stapling failed"
+  print "  stapled            $app"
+}
+
+run_dmg() {
+  step dmg
+  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
+
+  local marketing=$(version)
+  local dmg=$dist/Mosaic-$marketing-$(build_number).dmg
+  local staging=$(mktemp -d "$dist/dmg-stage.XXXXXX")
+
+  ditto $app $staging/Mosaic.app || die "could not stage the app"
+  ln -s /Applications $staging/Applications
+
+  rm -f $dmg
+  hdiutil create \
+    -volname "Mosaic $marketing" \
+    -srcfolder $staging \
+    -ov -format UDZO \
+    $dmg >/dev/null || die "hdiutil failed"
+  rm -rf $staging
+
+  local signer=$(identity)
+  [[ -n $signer ]] || die "no Developer ID Application certificate"
+  codesign --sign $signer --timestamp $dmg || die "could not sign the disk image"
+
+  if (( notarize )); then
+    submit $dmg
+    xcrun stapler staple $dmg || die "stapling the disk image failed"
+  else
+    print "  notarization skipped (--skip-notarize)"
+  fi
+
+  print "  disk image         $dmg"
+}
+
+run_check() {
+  step check
+  [[ -d $app ]] || die "no app at $app"
+
+  print "  app"
+  xcrun stapler validate $app 2>&1 | sed 's/^/    /' || die "app staple validation failed"
+  spctl --assess --type execute -vvv $app 2>&1 | sed 's/^/    /' || die "app Gatekeeper assessment failed"
+
+  local dmg=$dist/Mosaic-$(version)-$(build_number).dmg
+  [[ -f $dmg ]] || die "missing disk image: $dmg"
+  print "  disk image"
+  xcrun stapler validate $dmg 2>&1 | sed 's/^/    /' || die "DMG staple validation failed"
+  spctl --assess --type open --context context:primary-signature -vvv $dmg 2>&1 | sed 's/^/    /' || die "DMG Gatekeeper assessment failed"
+
+  print
+  print "A notarized build reports \"source=Notarized Developer ID\" above."
+  print "Gatekeeper's real test is a machine that never built it: copy the"
+  print "disk image to another Mac, or add quarantine locally with"
+  print "  xattr -w com.apple.quarantine \"0083;00000000;Safari;\" $dist/Mosaic-$(version)-$(build_number).dmg"
+}
+
+for stage in $stages; do
+  if [[ $stage != preflight ]]; then
+    python3 - "$notarize" <<'GATE' || die "full-test receipt missing or stale; run Scripts/release"
+import json, subprocess, sys
+from pathlib import Path
+receipt = json.loads(Path('.build/ReleaseTests/passed.json').read_text())
+commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+if receipt.get('commit') != commit or receipt.get('summary', {}).get('result') != 'Passed' or receipt.get('pipelineTestsPassed') is not True:
+    raise SystemExit(1)
+if sys.argv[1] != '0' and (receipt.get('dirty') or subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip()):
+    raise SystemExit('Distribution requires clean tested source')
+GATE
+  fi
+  run_$stage || exit 1
+done
+
+print
+print "[release] done: $stages"

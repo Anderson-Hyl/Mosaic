@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Validate the exported app and every Sparkle executable before notarization."""
+
+import argparse
+from pathlib import Path
+import plistlib
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("app", type=Path)
+parser.add_argument("--commit", required=True)
+args = parser.parse_args()
+app = args.app.resolve()
+with (app / "Contents/Info.plist").open("rb") as source:
+    info = plistlib.load(source)
+with (Path(__file__).resolve().parent.parent / "Configuration/Sparkle.Release.plist").open("rb") as source:
+    expected_key = plistlib.load(source)["SUPublicEDKey"]
+if info.get("SUPublicEDKey") != expected_key or info.get("MosaicSourceCommit") != args.commit:
+    raise SystemExit("Exported app has the wrong signing key or source commit")
+if info.get("CFBundleIdentifier") != "com.stareraadaspace.mosaic":
+    raise SystemExit("Exported app is not the Release bundle")
+framework = app / "Contents/Frameworks/Sparkle.framework"
+version = framework / "Versions/B"
+items = [app, framework, version / "Autoupdate", version / "Updater.app",
+         version / "XPCServices/Downloader.xpc", version / "XPCServices/Installer.xpc"]
+for item in items:
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(item)], check=True)
+    details = subprocess.check_output(["codesign", "-dvvv", str(item)], stderr=subprocess.STDOUT, text=True)
+    if not all(value in details for value in ["Authority=Developer ID Application:", "TeamIdentifier=J24ZKG6Q2X", "runtime", "Timestamp="]):
+        raise SystemExit(f"Invalid distribution signature: {item}")
+    entitlements = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(item)], stderr=subprocess.STDOUT, text=True)
+    if "get-task-allow" in entitlements:
+        raise SystemExit(f"Debug entitlement in {item}")
+    print(f"Verified {item.name}")
+archs = subprocess.check_output(["lipo", "-archs", str(app / "Contents/MacOS/Mosaic")], text=True).strip()
+if archs != "arm64":
+    raise SystemExit(f"Unexpected app architectures: {archs}")
+with (version / "Resources/Info.plist").open("rb") as source:
+    if plistlib.load(source)["CFBundleShortVersionString"] != "2.9.6":
+        raise SystemExit("Unexpected Sparkle version")
+print("Release identity, provenance, public key, arm64 and Sparkle signatures verified")

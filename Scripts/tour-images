@@ -1,36 +1,27 @@
 #!/bin/zsh -f
 #
-# Cuts the TourKit slide art from the real canvas and copies it into the app's
-# asset catalog.
+# Copies reviewed Tour stills from Design/Marketing/hub-v1 into the app catalog.
+# Record new stills with Scripts/marketing-assets, then run this (or export).
 #
 #   ./Scripts/tour-images
-#
-# Recording counts as a test issue, so the swift test exit code is ignored on
-# purpose; a missing PNG below is the real failure.
 set -eu
 root=${0:A:h:h}
 cd $root
 
-snapshots=MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__/TourImageTests
-slides=(ground:WhatsNewGround waiting:WhatsNewWaiting beside:WhatsNewBeside glance:WhatsNewGlance)
+design=$root/Design/Marketing/hub-v1
+slides=(tour-ground:WhatsNewGround tour-waiting:WhatsNewWaiting tour-beside:WhatsNewBeside tour-glance:WhatsNewGlance)
 
-# The snapshots go first so a run that never records cannot pass off the
-# previous cut as this one.
-rm -rf $snapshots
-
-print "== cutting =="
-MOSAIC_TOUR_IMAGES=1 SNAPSHOT_TESTING_RECORD=all \
-  swift test --package-path MosaicPackage --filter TourImageTests || true
-
-print
 print "== copying =="
 for slide in $slides; do
-  src="$snapshots/${slide%%:*}.${slide##*:}.png"
-  dest="Mosaic/Assets.xcassets/${slide##*:}.imageset/${slide##*:}.png"
-  if [[ ! -f $src ]]; then
-    print -u2 "tour-images: $src was not recorded"
+  src="$design/${slide%%:*}"
+  name=${slide##*:}
+  dest="Mosaic/Assets.xcassets/${name}.imageset"
+  if [[ ! -f $src-light.png || ! -f $src-dark.png ]]; then
+    print -u2 "tour-images: missing $src-light.png or $src-dark.png"
     exit 1
   fi
-  cp "$src" "$dest"
-  print "$dest"
+  cp "$src-light.png" "$dest/${name}.png"
+  cp "$src-dark.png" "$dest/${name}-dark.png"
+  print "$dest/${name}.png"
+  print "$dest/${name}-dark.png"
 done

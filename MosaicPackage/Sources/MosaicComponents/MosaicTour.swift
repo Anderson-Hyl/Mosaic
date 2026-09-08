@@ -8,7 +8,7 @@ public enum MosaicTourMedia {
 
   @MainActor
   public static func named(_ name: String, in bundle: Bundle = .main) -> MosaicTourMedia? {
-    guard let image = bundle.image(forResource: name) ?? NSImage(named: name) else { return nil }
+    guard let image = NSImage(named: name) ?? bundle.image(forResource: name) else { return nil }
     return .image(image)
   }
 }
@@ -326,6 +326,7 @@ public final class MosaicTourView: NSView {
 @MainActor
 private final class MosaicTourMediaView: NSView {
   private let imageLayer = CALayer()
+  private var media: MosaicTourMedia?
   private var player: AVQueuePlayer?
   private var looper: AVPlayerLooper?
   private var playerLayer: AVPlayerLayer?
@@ -356,6 +357,7 @@ private final class MosaicTourMediaView: NSView {
   }
 
   func apply(_ media: MosaicTourMedia?, animated: Bool) {
+    self.media = media
     tearDownPlayer()
     CATransaction.begin()
     CATransaction.setDisableActions(!animated)
@@ -365,7 +367,7 @@ private final class MosaicTourMediaView: NSView {
     switch media {
     case .image(let image):
       imageLayer.isHidden = false
-      imageLayer.contents = Self.cgImage(from: image)
+      imageLayer.contents = cgImage(from: image)
     case .video(let url):
       imageLayer.isHidden = true
       imageLayer.contents = nil
@@ -408,12 +410,28 @@ private final class MosaicTourMediaView: NSView {
     super.viewDidMoveToWindow()
     if window == nil {
       tearDownPlayer()
+    } else {
+      refreshImageContents()
     }
   }
 
-  private static func cgImage(from image: NSImage) -> CGImage? {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshImageContents()
+  }
+
+  private func refreshImageContents() {
+    guard case .image(let image) = media else { return }
+    imageLayer.contents = cgImage(from: image)
+  }
+
+  private func cgImage(from image: NSImage) -> CGImage? {
     var rect = NSRect(origin: .zero, size: image.size)
-    return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    var resolved: CGImage?
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      resolved = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+    return resolved
   }
 }
 

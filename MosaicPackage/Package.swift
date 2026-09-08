@@ -39,6 +39,10 @@ let package = Package(
       from: "1.19.4"
     ),
     .package(
+      url: "https://github.com/pointfreeco/swift-custom-dump",
+      from: "1.7.0"
+    ),
+    .package(
       url: "https://github.com/pointfreeco/swift-structured-queries",
       from: "0.35.0"
     ),
@@ -116,6 +120,7 @@ let package = Package(
     .testTarget(
       name: "MosaicCanvasTests",
       dependencies: [
+        .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicCanvas",
         "MosaicComponents",
         "MosaicCore",
@@ -142,12 +147,14 @@ let package = Package(
     .testTarget(
       name: "MosaicCoreTests",
       dependencies: [
+        .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicCore",
       ]
     ),
     .testTarget(
       name: "MosaicFeaturesTests",
       dependencies: [
+        .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicFeatures",
         "MosaicCanvas",
         "MosaicCore",
@@ -169,6 +176,7 @@ let package = Package(
     .testTarget(
       name: "MosaicPersistenceTests",
       dependencies: [
+        .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicPersistence",
         "MosaicCore",
         .product(

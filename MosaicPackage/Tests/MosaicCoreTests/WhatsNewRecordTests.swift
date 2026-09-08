@@ -7,34 +7,44 @@ import Testing
 @MainActor
 struct WhatsNewRecordTests {
   @Test
-  func presentsUntilTheCurrentMarketingVersionIsRecorded() throws {
+  func presentsUntilTheCurrentContentRevisionIsRecorded() throws {
     try withRecordFile { _ in
-      #expect(WhatsNewRecord.lastPresentedVersion == nil)
-      #expect(WhatsNewRecord.shouldPresent(currentVersion: "0.1.0"))
+      #expect(WhatsNewRecord.lastPresentedRevision == nil)
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v1"))
 
-      WhatsNewRecord.markPresented(currentVersion: "0.1.0")
-      #expect(WhatsNewRecord.lastPresentedVersion == "0.1.0")
-      #expect(WhatsNewRecord.shouldPresent(currentVersion: "0.1.0") == false)
-      #expect(WhatsNewRecord.shouldPresent(currentVersion: "0.1.1"))
+      WhatsNewRecord.markPresented(currentRevision: "hub-v1")
+      #expect(WhatsNewRecord.lastPresentedRevision == "hub-v1")
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v1") == false)
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v2"))
     }
   }
 
   @Test
-  func emptyCurrentVersionNeverPresents() throws {
+  func aStaleMarketingVersionPresentsTheNewRevision() throws {
     try withRecordFile { _ in
-      #expect(WhatsNewRecord.shouldPresent(currentVersion: "") == false)
-      WhatsNewRecord.markPresented(currentVersion: "")
-      #expect(WhatsNewRecord.lastPresentedVersion == nil)
+      WhatsNewRecord.markPresented(currentRevision: "0.1.0")
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v1"))
+      WhatsNewRecord.markPresented(currentRevision: "hub-v1")
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v1") == false)
+    }
+  }
+
+  @Test
+  func emptyCurrentRevisionNeverPresents() throws {
+    try withRecordFile { _ in
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "") == false)
+      WhatsNewRecord.markPresented(currentRevision: "")
+      #expect(WhatsNewRecord.lastPresentedRevision == nil)
     }
   }
 
   @Test
   func clearingTheRecordPresentsAgain() throws {
     try withRecordFile { url in
-      WhatsNewRecord.markPresented(currentVersion: "0.1.0")
-      WhatsNewRecord.lastPresentedVersion = nil
+      WhatsNewRecord.markPresented(currentRevision: "hub-v1")
+      WhatsNewRecord.lastPresentedRevision = nil
       #expect(FileManager.default.fileExists(atPath: url.path) == false)
-      #expect(WhatsNewRecord.shouldPresent(currentVersion: "0.1.0"))
+      #expect(WhatsNewRecord.shouldPresent(currentRevision: "hub-v1"))
     }
   }
 
@@ -44,7 +54,7 @@ struct WhatsNewRecordTests {
       .appendingPathComponent("mosaic-whats-new-\(UUID().uuidString)")
     WhatsNewRecord.fileURL = url
     defer {
-      WhatsNewRecord.lastPresentedVersion = nil
+      WhatsNewRecord.lastPresentedRevision = nil
       WhatsNewRecord.fileURL = previous
       try? FileManager.default.removeItem(at: url)
     }

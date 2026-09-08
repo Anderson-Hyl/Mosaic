@@ -8,6 +8,7 @@ options:
   generateEmptyDirectories: true
   groupSortPosition: top
   defaultConfig: Debug
+  postGenCommand: python3 Scripts/generate-release-info
   groupOrdering:
     - order: [Mosaic, MosaicPackage, Products, Frameworks]
 configs:
@@ -25,6 +26,9 @@ settings:
 packages:
   MosaicPackage:
     path: MosaicPackage
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.9.6
 targets:
   Mosaic:
     type: application
@@ -88,7 +92,12 @@ targets:
           DEVELOPMENT_TEAM: J24ZKG6Q2X
           SWIFT_OPTIMIZATION_LEVEL: -O
           ENABLE_HARDENED_RUNTIME: YES
+          ARCHS: arm64
+          EXCLUDED_ARCHS: x86_64
+          INFOPLIST_FILE: .build/Generated/Mosaic.Release-Info.plist
     dependencies:
+      - package: Sparkle
+        product: Sparkle
       - package: MosaicPackage
         product: MosaicFeatures
       - package: MosaicPackage
@@ -110,7 +119,13 @@ schemes:
       config: Debug
       gatherCoverageData: true
       targets:
+        - package: MosaicPackage/MosaicCanvasTests
+        - package: MosaicPackage/MosaicComponentsTests
+        - package: MosaicPackage/MosaicControlTests
+        - package: MosaicPackage/MosaicCoreTests
         - package: MosaicPackage/MosaicFeaturesTests
+        - package: MosaicPackage/MosaicMCPTests
+        - package: MosaicPackage/MosaicPersistenceTests
     profile:
       config: Release
     analyze:

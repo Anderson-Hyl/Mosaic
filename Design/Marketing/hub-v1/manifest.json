@@ -1,8 +1,8 @@
 {
   "revision": "hub-v1",
   "fixtureRevision": "hub-v1",
-  "sourceCommit": "7c3857baabe31b36716b2d26f21f7e49f9174ee2",
-  "recordedAt": "2026-09-08T03:28:50Z",
+  "sourceCommit": "03d4edeaec4894e148ccc3ffaf7e2179dd9808f7",
+  "recordedAt": "2026-09-08T04:49:03Z",
   "environment": {
     "os": "26.5",
     "xcode": "Xcode 26.5",
@@ -45,6 +45,244 @@
       "review": "pending"
     },
     {
+      "id": "hub-membership",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "hub-membership-dark.png",
+      "sha256": "979166513d222a315fdec7eef09b0e8b48248d97c4e555ee14064c616538f080",
+      "review": "pending"
+    },
+    {
+      "id": "hub-membership",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "hub-membership-light.png",
+      "sha256": "b95d489c61a79b8fd6cc3bdaa7db38b8863acf37afd7a9b6242c5d5ad8ccad86",
+      "review": "pending"
+    },
+    {
+      "id": "hub-folded",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "hub-folded-dark.png",
+      "sha256": "3eb8f50b6041a721be82884d657198129695caa1d0a0500fc17a1fc0b27274dd",
+      "review": "pending"
+    },
+    {
+      "id": "hub-folded",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "hub-folded-light.png",
+      "sha256": "d6eab0f357ce6cf50d85365fc3a160edb079e56323a7f62b7ea4790c58876a75",
+      "review": "pending"
+    },
+    {
+      "id": "attention-waiting",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "attention-waiting-dark.png",
+      "sha256": "64bd1cba01fbe163c5bbb38ece24ad40b1b27f0751e34f939a420cf3466fc9bb",
+      "review": "pending"
+    },
+    {
+      "id": "attention-waiting",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "attention-waiting-light.png",
+      "sha256": "dc31148a1d160c08725c6d3562fa0f4d8e840395c0e350d81f9c3e23390f8bf2",
+      "review": "pending"
+    },
+    {
+      "id": "overview",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "overview-dark.png",
+      "sha256": "eb3f10818e7fd962ea5767bc9e340803ee43d3e4a2fd92f439b31108c87c743c",
+      "review": "pending"
+    },
+    {
+      "id": "overview",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "overview-light.png",
+      "sha256": "2641d262bd5c467bf93462068a429c717dddb96c0e1053e8027d9bf90a6db2ab",
+      "review": "pending"
+    },
+    {
+      "id": "session-diff",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "session-diff-dark.png",
+      "sha256": "7b5523a0e4751fd4d07b9a8c778d58995d903e22d29581cccfaf7f3d19d75d5a",
+      "review": "pending"
+    },
+    {
+      "id": "session-diff",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "session-diff-light.png",
+      "sha256": "c97ef4a4b02434d5f6d991479d3159176663da26a3e856e6aa19a0f1e049c9a2",
+      "review": "pending"
+    },
+    {
+      "id": "lobby",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "lobby-dark.png",
+      "sha256": "210cdc853635afa4a65800ba735c8f18f3e6c2a324225d71040bd80324be96cb",
+      "review": "pending"
+    },
+    {
+      "id": "lobby",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "lobby-light.png",
+      "sha256": "5bc5e222fcde0579d404f2431d6d58f062cb776441e3dac049e266058dfdf318",
+      "review": "pending"
+    },
+    {
+      "id": "tile-maximized",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "tile-maximized-dark.png",
+      "sha256": "e888cbe450992311b825d4425e54a46dd90a2f024f4e7908afc87e119e93ead4",
+      "review": "pending"
+    },
+    {
+      "id": "tile-maximized",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1080,
+        720
+      ],
+      "pixelSize": [
+        2160,
+        1440
+      ],
+      "scale": 2,
+      "path": "tile-maximized-light.png",
+      "sha256": "98f6bbf401ccb7b301d14d685112dd838fd1a857ecb75173eac8d57f11656f06",
+      "review": "pending"
+    },
+    {
       "id": "tour-ground",
       "usage": "tour",
       "appearance": "dark",
@@ -76,6 +314,108 @@
       "scale": 2,
       "path": "tour-ground-light.png",
       "sha256": "58e0ea0b646b9fa2c5f291a51155661db158c452e48f745e989a52b176cde70c",
+      "review": "pending"
+    },
+    {
+      "id": "tour-waiting",
+      "usage": "tour",
+      "appearance": "dark",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-waiting-dark.png",
+      "sha256": "236b8d78f6f2cc5e0f9e35d5f49afea0734231c7927720b7d2d843a04f62dd02",
+      "review": "pending"
+    },
+    {
+      "id": "tour-waiting",
+      "usage": "tour",
+      "appearance": "light",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-waiting-light.png",
+      "sha256": "49986dfe2f63c7999424fefdb59ade0b031c41798f15ae57072d9004198a672d",
+      "review": "pending"
+    },
+    {
+      "id": "tour-beside",
+      "usage": "tour",
+      "appearance": "dark",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-beside-dark.png",
+      "sha256": "0835513ae28f249c1dcbc744a1bce02c74ad68b61378755fa02b287aaefffbfc",
+      "review": "pending"
+    },
+    {
+      "id": "tour-beside",
+      "usage": "tour",
+      "appearance": "light",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-beside-light.png",
+      "sha256": "049458c24055bb2ba9c757360a54e85db6be761580af54ef5bf68fb39cb06a5e",
+      "review": "pending"
+    },
+    {
+      "id": "tour-glance",
+      "usage": "tour",
+      "appearance": "dark",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-glance-dark.png",
+      "sha256": "39e8f90d57e3df37ed3a44f3228abb8bfec23a469b44e18485fdb2562c18d7e2",
+      "review": "pending"
+    },
+    {
+      "id": "tour-glance",
+      "usage": "tour",
+      "appearance": "light",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-glance-light.png",
+      "sha256": "99c3c79b42fbb5e989f1a7d38835ce482d2d01d361f5957625d73bbe19d3c52f",
       "review": "pending"
     }
   ]

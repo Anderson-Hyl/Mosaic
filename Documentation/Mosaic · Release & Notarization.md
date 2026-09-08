@@ -56,17 +56,18 @@ configured for notarization." That is the team, not the binary — retrying
 any outstanding agreements on [developer.apple.com](https://developer.apple.com)
 and App Store Connect, then if it persists open a ticket under Development and
 Technical / Other Development or Technical Questions. Once Apple enables the
-team, `Scripts/release --from notarize` resubmits the already-exported app.
+team, the internal notarize stage can be retried in the retained clean release checkout,
+without replacing the verified source or test receipt.
 
 ---
 
 ## Cutting a build
 
 ```sh
-Scripts/release                 # preflight → archive → export → verify → notarize → dmg → check
-Scripts/release preflight       # just the checks; no build
-Scripts/release --from export   # resume after a fixed archive
-Scripts/release --skip-notarize # local signed build, no round trip to Apple
+Scripts/release --plan          # read-only overview
+Scripts/release                 # fresh origin/main → all tests → signed/notarized DMG
+Scripts/release --validate      # current checkout: full tests + archive/export only
+Scripts/release --publish --notes /absolute/path/release-notes.md
 ```
 
 | Stage | What it does |
@@ -79,8 +80,10 @@ Scripts/release --skip-notarize # local signed build, no round trip to Apple
 | `dmg` | disk image with an `/Applications` symlink, signed, notarized, stapled |
 | `check` | `stapler validate` + `spctl --assess` on both artifacts |
 
-Artifacts land in `.build/Distribution/` (gitignored): `Mosaic.app` and
-`Mosaic-<version>.dmg`.
+Default releases run in a fresh detached checkout under `.build/Releases/`. Its
+`.build/Distribution/` contains `Mosaic.app`, `Mosaic-<version>-<build>.dmg`, and
+`release.json`. See `Mosaic · Release Pipeline & Xcode Cloud.md` for the full
+test gate, Cloud archive handoff, website publication, and local validation mode.
 
 Version comes from `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in
 `project.yml` and is bumped by editing that file. There is no bump script and no
@@ -145,11 +148,12 @@ the first notarized build, check by hand:
 
 ## Not solved here
 
-- **No CI.** Nothing builds or tests Release automatically, and the Xcode scheme
-  still runs one of seven test targets. `swift test --package-path MosaicPackage`
-  is the real suite.
-- **No auto-update.** No Sparkle, no appcast. A shipped 1.0 has no way to become
-  1.0.1 on a user's machine.
+- **Cloud configuration pending activation.** Shared scheme now includes all seven test
+  targets; local release and Cloud Archive preflight use the same fail-closed test gate.
+  Commit/merge the pipeline and connect the initial Cloud workflow before claiming CI is live.
+- **Updater lifecycle still pending.** Sparkle 2.9.6 and the Release public key are
+  configured; D2 must connect the updater/menu/feed before the first public release.
+  `Documentation/Mosaic · Sparkle Integration.md` records the remaining work.
 - **No crash reporting.** dSYMs are produced next to the archive and then
   forgotten.
 - **`MosaicControl` still links into Release** (`project.yml`), so the whole
