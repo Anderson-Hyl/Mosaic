@@ -1,279 +1,170 @@
-#!/bin/zsh -f
-cd ${0:A:h:h} || exit 1
-path+=(/opt/homebrew/bin /usr/local/bin)
-setopt pipe_fail
+#!/usr/bin/env python3
+"""Release a pinned, clean origin/main checkout after the complete test suite passes."""
 
-archives=.build/Archives
-derived=.build/DerivedDataRelease
-dist=.build/Distribution
-archive=$archives/Mosaic.xcarchive
-app=$dist/Mosaic.app
-export_options=Scripts/ExportOptions.plist
-profile=mosaic-notary
-team=J24ZKG6Q2X
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import uuid
 
-all_stages=(preflight archive export verify notarize dmg check)
-stages=($all_stages)
-notarize=1
-from=
+ROOT = Path(__file__).resolve().parent.parent
 
-known() { (( ${all_stages[(I)$1]} )) || { print "unknown stage: $1" >&2; exit 2 } }
 
-while (( $# )); do
-  case $1 in
-    --skip-notarize) notarize=0; shift ;;
-    --from) known $2; from=$2; shift 2 ;;
-    --profile) profile=$2; shift 2 ;;
-    -h|--help)
-      print "usage: Scripts/release [stage] [--from stage] [--skip-notarize] [--profile name]"
-      print "stages: $all_stages"
-      exit 0 ;;
-    -*) print "unknown option: $1" >&2; exit 2 ;;
-    *) known $1; stages=($1); from=; shift ;;
-  esac
-done
+def run(*args, cwd=ROOT, log=None):
+    command = [str(arg) for arg in args]
+    if log is None:
+        subprocess.run(command, cwd=cwd, check=True)
+        return
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("w") as output:
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            output.write(line)
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
 
-if [[ -n $from ]]; then
-  stages=(${all_stages[${all_stages[(i)$from]},-1]})
-fi
 
-step() { print; print "== $1 =="; }
-die() { print; print "[release] $1" >&2; exit 1; }
+def git(*args, cwd=ROOT):
+    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
 
-identity() {
-  security find-identity -v -p codesigning \
-    | grep "Developer ID Application" \
-    | head -1 \
-    | sed -E 's/.*"(.*)".*/\1/'
-}
 
-version() {
-  /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $app/Contents/Info.plist 2>/dev/null
-}
+def require_clean(root=ROOT):
+    if git("status", "--porcelain", cwd=root):
+        raise RuntimeError("Release source is dirty; commit/merge first, or use --validate for local checks")
 
-build_number() {
-  /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' $app/Contents/Info.plist 2>/dev/null
-}
 
-run_preflight() {
-  step preflight
-  local failed=0
+def archive_commit(path):
+    info = path / "Products/Applications/Mosaic.app/Contents/Info.plist"
+    with info.open("rb") as source:
+        return plistlib.load(source).get("MosaicSourceCommit")
 
-  local signer=$(identity)
-  if [[ -n $signer ]]; then
-    print "  signing identity   $signer"
-  else
-    print "  signing identity   MISSING — no \"Developer ID Application\" certificate"
-    print "                     Xcode ▸ Settings ▸ Accounts ▸ (team $team)"
-    print "                     ▸ Manage Certificates ▸ + ▸ Developer ID Application"
-    failed=1
-  fi
 
-  # notarytool writes to the data-protection keychain; `security` cannot see that item.
-  if xcrun notarytool history --keychain-profile "$profile" --output-format json >/dev/null 2>&1; then
-    print "  notary profile     $profile"
-  elif (( notarize )); then
-    print "  notary profile     MISSING — keychain profile \"$profile\" not stored"
-    print "                     xcrun notarytool store-credentials $profile \\"
-    print "                       --apple-id <apple-id> --team-id $team --password <app-specific-password>"
-    failed=1
-  fi
+def source_checkout(args):
+    # Fetch and pin once. Do not switch, reset, stash, or build the caller's working tree.
+    run("git", "fetch", "origin", "refs/heads/main")
+    commit = git("rev-parse", "FETCH_HEAD^{commit}")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    directory = ROOT / ".build/Releases" / f"{stamp}-{commit[:12]}-{uuid.uuid4().hex[:6]}"
+    checkout = directory / "source"
+    directory.mkdir(parents=True)
+    run("git", "worktree", "add", "--detach", str(checkout), commit)
+    # Only execute the pipeline committed on main, never copy dirty build scripts into it.
+    if not (checkout / "Scripts/release-tests").exists() or not (checkout / "Scripts/release-build").exists():
+        raise RuntimeError(f"The release pipeline is not on origin/main yet. Merge it first. Checkout retained: {checkout}")
+    command = [sys.executable, str(checkout / "Scripts/release"), "--checkout", commit]
+    if args.publish:
+        command += ["--publish", "--notes", str(args.notes.resolve())]
+    if args.archive_input:
+        command += ["--archive-input", str(args.archive_input.resolve())]
+    if args.profile:
+        command += ["--profile", args.profile]
+    run(*command, cwd=checkout)
+    print(f"Release source and artifacts retained at {directory}")
 
-  command -v xcodegen >/dev/null || { print "  xcodegen           MISSING"; failed=1 }
-  command -v xcrun >/dev/null || { print "  xcrun              MISSING"; failed=1 }
 
-  local marketing=$(grep -m1 'MARKETING_VERSION: "' project.yml | sed -E 's/.*"(.*)".*/\1/')
-  local current=$(grep -m1 'CURRENT_PROJECT_VERSION: "' project.yml | sed -E 's/.*"(.*)".*/\1/')
-  print "  version            $marketing ($current)"
+def build_checkout(args):
+    commit = git("rev-parse", "HEAD")
+    if not args.validate:
+        require_clean()
+        if commit != args.checkout:
+            raise RuntimeError("Checkout does not match the pinned main commit")
+        if subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=ROOT, capture_output=True).returncode == 0:
+            raise RuntimeError("A release must run in the detached source checkout")
+    if args.archive_input and archive_commit(args.archive_input) != commit:
+        raise RuntimeError("Cloud archive must match the fetched main commit; rebuild stale archives")
+    run("xcodegen", "generate")
+    run(ROOT / "Scripts/release-tests", log=ROOT / ".build/ReleaseLogs/tests.log")
+    receipt_path = ROOT / ".build/ReleaseTests/passed.json"
+    receipt = json.loads(receipt_path.read_text())
+    if receipt["commit"] != commit:
+        raise RuntimeError("Tests ran against a different commit")
+    if not args.validate:
+        require_clean()
+        if receipt["dirty"]:
+            raise RuntimeError("Test receipt is from a dirty checkout")
+    stage_options = ["--skip-notarize"] if args.validate else []
+    if args.profile:
+        stage_options += ["--profile", args.profile]
 
-  if [[ -n $(git status --porcelain) ]]; then
-    print "  git                dirty working tree — the build will not match any commit"
-  else
-    print "  git                clean at $(git rev-parse --short HEAD)"
-  fi
+    def stage(name):
+        run(ROOT / "Scripts/release-build", name, *stage_options, log=ROOT / f".build/ReleaseLogs/{name}.log")
 
-  (( failed )) && die "preflight failed; the steps above need a human."
-  return 0
-}
+    stage("preflight")
+    if args.archive_input:
+        destination = ROOT / ".build/Archives/Mosaic.xcarchive"
+        if destination.exists():
+            raise RuntimeError(f"Archive destination already exists: {destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        run("ditto", args.archive_input, destination)
+    else:
+        stage("archive")
+    stage("export")
+    stage("verify")
+    app = ROOT / ".build/Distribution/Mosaic.app"
+    run(ROOT / "Scripts/verify-release-app", app, "--commit", commit)
+    if args.validate:
+        print("LOCAL VALIDATION ONLY: no DMG, notarization, upload, or website publication.")
+        return
+    with (app / "Contents/Info.plist").open("rb") as source:
+        info = plistlib.load(source)
+    require_clean()
+    # D2 must be implemented before a public release can use this pipeline.
+    if info.get("SUFeedURL") != "https://anderson-hyl.github.io/mosaic-web/updates/appcast.xml":
+        raise RuntimeError("Release updater feed is not configured; complete Sparkle D2 before shipping")
+    stage("notarize")
+    stage("dmg")
+    stage("check")
+    version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
+    dmg = app.parent / f"Mosaic-{version}-{build}.dmg"
+    manifest = {
+        "sourceCommit": commit, "version": version, "build": build,
+        "minimumSystemVersion": info["LSMinimumSystemVersion"], "architecture": "arm64",
+        "file": dmg.name, "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(),
+        "bytes": dmg.stat().st_size, "tests": receipt, "notarized": True,
+    }
+    (app.parent / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if args.publish:
+        run(ROOT / "Scripts/publish-release", app.parent, "--notes", args.notes.resolve())
+    print(f"Verified release artifacts: {app.parent}")
 
-run_archive() {
-  step archive
-  xcodegen generate || die "xcodegen failed"
-  rm -rf $archive
-  mkdir -p $archives
-  xcodebuild archive \
-    -project Mosaic.xcodeproj \
-    -scheme Mosaic \
-    -configuration Release \
-    -archivePath $archive \
-    -derivedDataPath $derived \
-    -skipMacroValidation \
-    || die "archive failed"
-  print "archived $archive"
-}
 
-run_export() {
-  step export
-  [[ -d $archive ]] || die "no archive at $archive — run: Scripts/release archive"
-  rm -rf $dist
-  xcodebuild -exportArchive \
-    -archivePath $archive \
-    -exportPath $dist \
-    -exportOptionsPlist $export_options \
-    || die "export failed — a Developer ID Application certificate is required"
-  print "exported $app"
-}
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--validate", action="store_true", help="Test/build this working tree only; never package or publish")
+    parser.add_argument("--publish", action="store_true", help="Publish verified DMG, Sparkle feed, and website download link")
+    parser.add_argument("--notes", type=Path, help="Release notes Markdown (required with --publish)")
+    parser.add_argument("--archive-input", type=Path, help="Use a downloaded Cloud .xcarchive with the same main SHA")
+    parser.add_argument("--profile", default="mosaic-notary", help="Local notarytool keychain profile")
+    parser.add_argument("--plan", action="store_true", help="Print the sequence without fetching, testing, or building")
+    parser.add_argument("--checkout", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.validate and (args.publish or args.archive_input or args.checkout):
+        parser.error("--validate cannot publish or consume a release/archive checkout")
+    if args.publish and (not args.notes or not args.notes.is_file()):
+        parser.error("--publish requires an existing --notes Markdown file")
+    if args.archive_input and not args.archive_input.is_dir():
+        parser.error("--archive-input must be an extracted .xcarchive directory")
+    if args.plan:
+        print("source: current working tree (validation only)" if args.validate else "source: fetch origin/main → detached checkout at exact SHA")
+        print("generate project → all 7 test targets → archive (or matching Cloud archive) → export → verify")
+        if not args.validate:
+            print("notarize app → versioned DMG → notarize/staple DMG → strict checks → release.json")
+        if args.publish:
+            print("sign appcast → upload GitHub Release → verify public download hash → push website/feed")
+        return
+    if args.validate or args.checkout:
+        build_checkout(args)
+    else:
+        source_checkout(args)
 
-run_verify() {
-  step verify
-  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
-  local failed=0
 
-  codesign --verify --deep --strict --verbose=2 $app 2>&1 | sed 's/^/  /' \
-    || { print "  signature invalid"; failed=1 }
-
-  local details=$(codesign -dvvv $app 2>&1)
-
-  if grep -q 'Authority=Developer ID Application' <<< $details; then
-    print "  authority          $(grep -m1 'Authority=' <<< $details | cut -d= -f2-)"
-  else
-    print "  authority          NOT Developer ID — cannot be notarized"
-    failed=1
-  fi
-
-  if grep -qE 'flags=.*runtime' <<< $details; then
-    print "  hardened runtime   on"
-  else
-    print "  hardened runtime   OFF — required for notarization"
-    failed=1
-  fi
-
-  if codesign -d --entitlements - --xml $app 2>/dev/null | grep -q 'get-task-allow'; then
-    print "  get-task-allow     PRESENT — a debuggable build cannot be notarized"
-    failed=1
-  else
-    print "  get-task-allow     absent"
-  fi
-
-  print "  version            $(version) ($(build_number))"
-  print "  architectures      $(lipo -archs $app/Contents/MacOS/Mosaic 2>/dev/null)"
-
-  (( failed )) && die "verification failed"
-  return 0
-}
-
-uuid_ok() {
-  [[ $1 =~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ]]
-}
-
-submit() {
-  local target=$1
-  mkdir -p $dist
-  local response=$dist/notary-response.plist
-  local err=$dist/notary-stderr.log
-  rm -f $response $err
-  xcrun notarytool submit $target \
-    --keychain-profile $profile \
-    --wait \
-    --output-format plist >$response 2>$err
-
-  local id=$(/usr/libexec/PlistBuddy -c 'Print :id' $response 2>/dev/null)
-  local verdict=$(/usr/libexec/PlistBuddy -c 'Print :status' $response 2>/dev/null)
-
-  if ! uuid_ok $id; then
-    print "  notarytool did not return a submission id"
-    [[ -s $response ]] && { print "  stdout"; sed 's/^/    /' $response }
-    [[ -s $err ]] && { print "  stderr"; sed 's/^/    /' $err }
-    die "notarytool did not return a submission id"
-  fi
-
-  print "  submission         $id"
-  print "  status             $verdict"
-
-  if [[ $verdict != Accepted ]]; then
-    print
-    print "  --- notary log ---"
-    xcrun notarytool log $id --keychain-profile $profile 2>&1 | sed 's/^/  /'
-    die "notarization was rejected"
-  fi
-}
-
-run_notarize() {
-  step notarize
-  if (( ! notarize )); then
-    print "  skipped (--skip-notarize)"
-    return 0
-  fi
-  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
-
-  local zip=$dist/Mosaic-notarize.zip
-  rm -f $zip
-  ditto -c -k --keepParent $app $zip || die "could not zip the app for submission"
-
-  submit $zip
-  rm -f $zip
-
-  xcrun stapler staple $app || die "stapling failed"
-  print "  stapled            $app"
-}
-
-run_dmg() {
-  step dmg
-  [[ -d $app ]] || die "no app at $app — run: Scripts/release export"
-
-  local marketing=$(version)
-  local dmg=$dist/Mosaic-$marketing.dmg
-  local staging=$(mktemp -d)
-
-  cp -R $app $staging/Mosaic.app || die "could not stage the app"
-  ln -s /Applications $staging/Applications
-
-  rm -f $dmg
-  hdiutil create \
-    -volname "Mosaic $marketing" \
-    -srcfolder $staging \
-    -ov -format UDZO \
-    $dmg >/dev/null || die "hdiutil failed"
-  rm -rf $staging
-
-  local signer=$(identity)
-  [[ -n $signer ]] || die "no Developer ID Application certificate"
-  codesign --sign $signer --timestamp $dmg || die "could not sign the disk image"
-
-  if (( notarize )); then
-    submit $dmg
-    xcrun stapler staple $dmg || die "stapling the disk image failed"
-  else
-    print "  notarization skipped (--skip-notarize)"
-  fi
-
-  print "  disk image         $dmg"
-}
-
-run_check() {
-  step check
-  [[ -d $app ]] || die "no app at $app"
-
-  print "  app"
-  xcrun stapler validate $app 2>&1 | sed 's/^/    /'
-  spctl --assess --type execute -vvv $app 2>&1 | sed 's/^/    /'
-
-  local dmg=$dist/Mosaic-$(version).dmg
-  if [[ -f $dmg ]]; then
-    print "  disk image"
-    xcrun stapler validate $dmg 2>&1 | sed 's/^/    /'
-  fi
-
-  print
-  print "A notarized build reports \"source=Notarized Developer ID\" above."
-  print "Gatekeeper's real test is a machine that never built it: copy the"
-  print "disk image to another Mac, or strip quarantine locally with"
-  print "  xattr -w com.apple.quarantine \"0083;00000000;Safari;\" $dist/Mosaic-$(version).dmg"
-}
-
-for stage in $stages; do
-  run_$stage || exit 1
-done
-
-print
-print "[release] done: $stages"
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"[release] stopped: {error}")

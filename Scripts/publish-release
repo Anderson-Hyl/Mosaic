@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Publish an immutable, notarized DMG before updating the website and Sparkle feed."""
+
+import argparse
+import hashlib
+import html
+import json
+from pathlib import Path
+import re
+import shutil
+import plistlib
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parent.parent
+REPOSITORY = "Anderson-Hyl/mosaic-web"
+WEBSITE = "https://anderson-hyl.github.io/mosaic-web/"
+SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+
+
+def run(*args, cwd=ROOT):
+    subprocess.run([str(arg) for arg in args], cwd=cwd, check=True)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def validate_manifest(manifest, dmg):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"]):
+        raise RuntimeError("Use a numeric stable marketing version")
+    if not re.fullmatch(r"[1-9]\d*", str(manifest["build"])):
+        raise RuntimeError("Build number must be a positive integer")
+    if manifest["file"] != f"Mosaic-{manifest['version']}-{manifest['build']}.dmg":
+        raise RuntimeError("DMG filename must include version and build")
+    if not manifest.get("notarized") or manifest.get("architecture") != "arm64":
+        raise RuntimeError("Only notarized arm64 releases can be published")
+    tests = manifest["tests"]
+    if tests.get("pipelineTestsPassed") is not True:
+        raise RuntimeError("Release pipeline regression tests did not pass")
+    if tests.get("dirty") or tests.get("commit") != manifest["sourceCommit"]:
+        raise RuntimeError("Missing clean, matching test provenance")
+    summary = tests.get("summary", {})
+    if summary.get("result") != "Passed" or summary.get("failedTests", 0) != 0 or summary.get("passedTests", 0) <= 0:
+        raise RuntimeError("Release tests did not pass")
+    expected_targets = set(re.findall(r'\.testTarget\(\s*name:\s*"([^"]+)"', (ROOT / "MosaicPackage/Package.swift").read_text()))
+    if not expected_targets or set(tests.get("targets", [])) != expected_targets:
+        raise RuntimeError("Release receipt does not cover all test targets")
+    if digest(dmg) != manifest["sha256"] or dmg.stat().st_size != manifest["bytes"]:
+        raise RuntimeError("DMG changed after validation")
+
+
+def update_download_page(source, url, version):
+    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">Download Mosaic {html.escape(version)}</a>'
+    pattern = r'<a\b[^>]*\bid="mosaic-download-link"[^>]*>.*?</a>|<span\b[^>]*aria-disabled="true"[^>]*>Download coming soon</span>'
+    output, count = re.subn(pattern, lambda _: link, source, flags=re.DOTALL)
+    if count != 1:
+        raise RuntimeError("Website download markup changed; refusing an ambiguous replacement")
+    return output
+
+
+def tools_directory():
+    directory = ROOT / ".build/SparkleTools/2.9.6"
+    archive = directory / "Sparkle-2.9.6.tar.xz"
+    directory.mkdir(parents=True, exist_ok=True)
+    if not archive.exists():
+        run("curl", "--fail", "--location", "--retry", "3", "--max-time", "120",
+            "https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz", "-o", archive)
+    if digest(archive) != "52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192":
+        raise RuntimeError("Sparkle tools archive checksum mismatch")
+    run("tar", "-xf", archive, "-C", directory)
+    return directory / "bin"
+
+
+def verify_live_website(manifest, url):
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        try:
+            suffix = "?release=" + manifest["sha256"][:16]
+            with urllib.request.urlopen(WEBSITE + "releases/latest.json" + suffix, timeout=15) as response:
+                latest = json.load(response)
+            with urllib.request.urlopen(WEBSITE + "updates/appcast.xml" + suffix, timeout=15) as response:
+                feed = ET.fromstring(response.read())
+            with urllib.request.urlopen(WEBSITE + suffix, timeout=15) as response:
+                page = response.read().decode()
+            enclosure = feed.find("./channel/item/enclosure")
+            if latest.get("sha256") == manifest["sha256"] and latest.get("url") == url and enclosure is not None and enclosure.get("url") == url and url in page:
+                print("Live website, latest.json and Sparkle feed verified")
+                return
+        except (OSError, ValueError, ET.ParseError):
+            pass
+        print("Waiting for GitHub Pages deployment…", flush=True)
+        time.sleep(10)
+    raise RuntimeError("Release is uploaded and website commit pushed, but live Pages verification timed out")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("distribution", type=Path)
+    parser.add_argument("--notes", type=Path, required=True)
+    args = parser.parse_args()
+    dist = args.distribution.resolve()
+    manifest = json.loads((dist / "release.json").read_text())
+    dmg = dist / manifest["file"]
+    validate_manifest(manifest, dmg)
+    run(ROOT / "Scripts/verify-release-app", dist / "Mosaic.app", "--commit", manifest["sourceCommit"])
+    with (dist / "Mosaic.app/Contents/Info.plist").open("rb") as source:
+        info = plistlib.load(source)
+    if info["CFBundleVersion"] != str(manifest["build"]) or info["CFBundleShortVersionString"] != manifest["version"]:
+        raise RuntimeError("Manifest version differs from the verified app")
+    run("xcrun", "stapler", "validate", dmg)
+    run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "-vvv", dmg)
+    notes = args.notes.read_text()
+    if not notes.strip():
+        raise RuntimeError("Release notes are empty")
+    version, build = manifest["version"], str(manifest["build"])
+    tag = f"v{version}"
+    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{dmg.name}"
+    publication = Path(tempfile.mkdtemp(prefix="publication-", dir=dist))
+    site = publication / "website"
+    run("gh", "repo", "clone", REPOSITORY, site, "--", "--branch", "main", "--single-branch")
+    latest_file = site / "releases/latest.json"
+    if latest_file.exists():
+        old = json.loads(latest_file.read_text())
+        if int(old["build"]) >= int(build) and old.get("sha256") != manifest["sha256"]:
+            raise RuntimeError("Build number must increase; a released build cannot be replaced")
+    # Validate the website edit before publishing any asset.
+    index = site / "index.html"
+    updated_index = update_download_page(index.read_text(), url, version)
+    staging = publication / "appcast"
+    staging.mkdir()
+    shutil.copy2(dmg, staging / dmg.name)
+    notes_name = dmg.with_suffix(".md").name
+    (staging / notes_name).write_text(notes)
+    tools = tools_directory()
+    with (ROOT / "Configuration/Sparkle.Release.plist").open("rb") as source:
+        public_key = plistlib.load(source)["SUPublicEDKey"]
+    keychain_key = subprocess.check_output([str(tools / "generate_keys"), "-p"], text=True).strip()
+    if keychain_key != public_key:
+        raise RuntimeError("Keychain signing key does not match the app's public key")
+    run(tools / "generate_appcast", "--download-url-prefix", url.rsplit("/", 1)[0] + "/",
+        "--release-notes-url-prefix", WEBSITE + "updates/", "--link", WEBSITE,
+        "--maximum-deltas", "0", "--maximum-versions", "0", "-o", staging / "appcast.xml", staging)
+    feed = ET.parse(staging / "appcast.xml")
+    item = feed.find("./channel/item")
+    enclosure = item.find("enclosure") if item is not None else None
+    if enclosure is None or enclosure.get("url") != url or not enclosure.get(f"{{{SPARKLE}}}edSignature"):
+        raise RuntimeError("Generated appcast has the wrong URL or no EdDSA signature")
+    if enclosure.get(f"{{{SPARKLE}}}version") != build:
+        raise RuntimeError("Appcast build does not match the verified release")
+    hardware = item.find(f"{{{SPARKLE}}}hardwareRequirements")
+    if hardware is None:
+        hardware = ET.SubElement(item, f"{{{SPARKLE}}}hardwareRequirements")
+    hardware.text = "arm64"
+    ET.register_namespace("sparkle", SPARKLE)
+    feed.write(staging / "appcast.xml", encoding="utf-8", xml_declaration=True)
+    # No --clobber: existing release files are immutable. A retry may only reuse identical bytes.
+    releases = json.loads(subprocess.check_output([
+        "gh", "api", f"repos/{REPOSITORY}/releases/tags/{tag}",
+    ], stderr=subprocess.DEVNULL, text=True)) if release_exists(tag) else None
+    if releases is None:
+        public_notes = publication / "release-notes.md"
+        public_notes.write_text(notes + f"\n\nSource commit: `{manifest['sourceCommit']}`\n\nSHA-256: `{manifest['sha256']}`\n")
+        run("gh", "release", "create", tag, dmg, "--repo", REPOSITORY,
+            "--title", f"Mosaic {version} ({build})", "--notes-file", public_notes)
+    else:
+        if releases.get("draft") or not any(asset["name"] == dmg.name for asset in releases["assets"]):
+            raise RuntimeError("Existing release is a draft or lacks this asset; inspect it without overwriting")
+    downloaded = publication / "public-download.dmg"
+    run("curl", "--fail", "--location", "--retry", "3", "--max-time", "300", url, "-o", downloaded)
+    if digest(downloaded) != manifest["sha256"]:
+        raise RuntimeError("Public download differs from the verified DMG; website was not changed")
+    updates = site / "updates"
+    updates.mkdir(exist_ok=True)
+    shutil.copy2(staging / "appcast.xml", updates / "appcast.xml")
+    shutil.copy2(staging / notes_name, updates / notes_name)
+    latest_file.parent.mkdir(exist_ok=True)
+    latest_file.write_text(json.dumps({key: manifest[key] for key in [
+        "version", "build", "minimumSystemVersion", "architecture", "sha256", "bytes", "sourceCommit",
+    ]} | {"url": url}, indent=2) + "\n")
+    index.write_text(updated_index)
+    run("git", "add", "--", "index.html", "releases/latest.json", "updates/appcast.xml", f"updates/{notes_name}", cwd=site)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=site).returncode:
+        run("git", "commit", "-m", f"Publish Mosaic {version} ({build})", cwd=site)
+        run("git", "push", "origin", "HEAD:main", cwd=site)
+    verify_live_website(manifest, url)
+    print(f"Published verified DMG and live website: {url}")
+
+
+def release_exists(tag):
+    # Distinguish an absent tag from authentication/network failure.
+    result = subprocess.run(["gh", "api", f"repos/{REPOSITORY}/releases/tags/{tag}"], capture_output=True, text=True)
+    if result.returncode == 0:
+        return True
+    if "HTTP 404" in result.stderr:
+        return False
+    raise RuntimeError("Unable to query GitHub Release: " + result.stderr.strip())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"[publish] stopped: {error}")

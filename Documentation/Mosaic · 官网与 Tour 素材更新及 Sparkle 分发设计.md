@@ -163,9 +163,11 @@ DMG 使用带版本和 build 的不可变文件名，例如 `Mosaic-<version>-<b
 
 ## 7. Sparkle 更新方案
 
+接入细节（版本钉死、Info.plist、退出协调器、`generate_appcast`、明确不做的事）见 `Documentation/Mosaic · Sparkle Integration.md`（2026-09-08 调研）。下面保留总设计里的产品约束。
+
 ### 7.1 选择与接入点
 
-选 Sparkle 2 的标准 AppKit UI，使用 SPM，实施时锁定经验证的稳定版本。依赖加入 XcodeGen `project.yml` 的 app target，不让 MosaicCore / 持久化 / canvas 依赖 updater。新增 `Mosaic/AppUpdater.swift` 负责生命周期，`MosaicApplicationDelegate` 持有它，应用菜单新增 Check for Updates…。标准 controller 的 menu action 与 `canCheckForUpdates` 联动。[Sparkle 程序化接入](https://sparkle-project.org/documentation/programmatic-setup/)
+选 Sparkle 2.9.6 的标准 AppKit UI，使用 SPM（`exactVersion`），不要用 2.10 beta。依赖加入 XcodeGen `project.yml` 的 app target，不让 MosaicCore / 持久化 / canvas 依赖 updater。新增 `Mosaic/AppUpdater.swift` 负责生命周期，`MosaicApplicationDelegate` 持有它，应用菜单新增 Check for Updates…。标准 controller 的 menu action 与 `canCheckForUpdates` 联动。[Sparkle 程序化接入](https://sparkle-project.org/documentation/programmatic-setup/)
 
 Release 配置嵌入 `SUFeedURL` / `SUPublicEDKey`；建议 feed 为：
 

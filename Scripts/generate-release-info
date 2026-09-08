@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Merge Release-only Sparkle settings after XcodeGen creates the shared plist."""
+
+from pathlib import Path
+import plistlib
+import subprocess
+
+root = Path(__file__).resolve().parent.parent
+with (root / "Mosaic/Info.plist").open("rb") as source:
+    info = plistlib.load(source)
+with (root / "Configuration/Sparkle.Release.plist").open("rb") as source:
+    info.update(plistlib.load(source))
+info["MosaicSourceCommit"] = subprocess.check_output(
+    ["git", "rev-parse", "HEAD"], cwd=root, text=True
+).strip()
+
+destination = root / ".build/Generated/Mosaic.Release-Info.plist"
+destination.parent.mkdir(parents=True, exist_ok=True)
+with destination.open("wb") as output:
+    plistlib.dump(info, output, sort_keys=False)

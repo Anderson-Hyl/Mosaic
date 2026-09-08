@@ -4,9 +4,11 @@
 __pycache__/
 .build/
 .swiftpm/
+.sparkle-signing/
 xcuserdata/
 DerivedData/
-Mosaic.xcodeproj/
+# Shared generated project/schemes are tracked for Xcode Cloud discovery.
+**/IDEWorkspaceChecks.plist
 
 # Coverage droppings from `swift test`
 *.profraw

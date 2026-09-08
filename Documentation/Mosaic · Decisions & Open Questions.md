@@ -19,6 +19,7 @@
   `CanvasNodeKind`。库里只存绑定意图；播放器和封面像素不进 SQLite。平台配置见
   `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
   MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
+- 红灯关闭主窗口：窗口收到菜单栏，PTY / agent 继续跑；⌘Q 与 Sparkle 安装才真正退出，并警告还在跑的 session。Release 为 arm64-only。第一个公开 Sparkle 包的版本是 `1.0.1 (1)`。DMG 放 `mosaic-web` 的 GitHub Releases，官网和 appcast 放同一仓库的 GitHub Pages。细节见 `Documentation/Mosaic · Sparkle Integration.md`
 
 ## 已验证（Room soundtrack, 2026-08-15）
 

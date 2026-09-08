@@ -2,6 +2,7 @@ import AppKit
 import MosaicComponents
 import MosaicControl
 import MosaicCore
+import MosaicFeatures
 
 @MainActor
 final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
@@ -9,6 +10,10 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   private let whatsNew = MosaicTourWindowController()
   private var whatsNewObserver: NSObjectProtocol?
   private var hasShownMainWindow = false
+  private var isConfirmingTermination = false
+  #if !DEBUG
+    private var hasPromptedInstallLocation = false
+  #endif
   #if DEBUG
     private var control: ControlServer?
   #endif
@@ -50,11 +55,34 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    windowController?.rootController?.prepareForTermination()
+    windowController?.rootController?.tearDownSessions()
     windowController?.pauseRoomMusic()
     #if DEBUG
       control?.stop()
     #endif
+  }
+
+  func applicationShouldHandleReopen(
+    _ sender: NSApplication,
+    hasVisibleWindows flag: Bool
+  ) -> Bool {
+    if !flag {
+      windowController?.restoreFromMenuBar()
+    }
+    return true
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if isConfirmingTermination {
+      return .terminateLater
+    }
+    isConfirmingTermination = true
+    Task { @MainActor in
+      let allowed = await confirmTermination()
+      isConfirmingTermination = false
+      NSApp.reply(toApplicationShouldTerminate: allowed)
+    }
+    return .terminateLater
   }
 
   #if DEBUG
@@ -119,7 +147,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminateAfterLastWindowClosed(
     _ sender: NSApplication
   ) -> Bool {
-    true
+    false
   }
 
   @objc func showAbout(_ sender: Any?) {
@@ -139,6 +167,56 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     hasShownMainWindow = true
     windowController.showWindow(nil)
     NSApp.activate()
+    presentInstallLocationPromptIfNeeded()
+  }
+
+  private func confirmTermination() async -> Bool {
+    let census = windowController?.rootController?.liveSessionCensus() ?? LiveSessionCensus()
+    if let prompt = TerminationPrompt.liveSessions(census, reason: .quit) {
+      let alert = NSAlert()
+      alert.messageText = prompt.message
+      alert.informativeText = prompt.informative
+      alert.alertStyle = .warning
+      alert.addButton(withTitle: prompt.proceedTitle)
+      alert.addButton(withTitle: "Cancel")
+      if alert.runModal() != .alertFirstButtonReturn {
+        return false
+      }
+    }
+    let saved = await windowController?.rootController?.persistForTermination() ?? true
+    if saved {
+      return true
+    }
+    let alert = NSAlert()
+    alert.messageText = "Couldn't Save Mosaic"
+    alert.informativeText = "The canvas could not be written. Mosaic will stay open so you don't lose work."
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+    return false
+  }
+
+  private func presentInstallLocationPromptIfNeeded() {
+    #if DEBUG
+      return
+    #else
+      guard !hasPromptedInstallLocation else { return }
+      guard !UserDefaults.standard.bool(forKey: "MosaicSkipInstallLocationPrompt") else { return }
+      guard ProcessInfo.processInfo.environment["MOSAIC_SKIP_INSTALL_LOCATION_PROMPT"] != "1"
+      else { return }
+      guard InstallLocation.inspect().needsMoveToApplications else { return }
+      hasPromptedInstallLocation = true
+      let alert = NSAlert()
+      alert.messageText = "Move Mosaic to Applications"
+      alert.informativeText =
+        "Mosaic is running from a disk image. Copy it into Applications so it stays after you eject the image, and so later updates can install."
+      alert.alertStyle = .informational
+      alert.addButton(withTitle: "Open Applications")
+      alert.addButton(withTitle: "Later")
+      if alert.runModal() == .alertFirstButtonReturn {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
+      }
+    #endif
   }
 
   /// True when the tour took the screen: the canvas waits behind it until the

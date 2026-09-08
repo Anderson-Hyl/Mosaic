@@ -2088,9 +2088,32 @@ public final class MosaicRootViewController: NSViewController {
     musicSession.pause()
   }
 
-  public func prepareForTermination() {
+  public func liveSessionCensus() -> LiveSessionCensus {
+    LiveSessionCensus.of(nodes: store.canvas.nodes, isRunning: terminalSessions.isRunning)
+  }
+
+  public func persistForTermination() async -> Bool {
     captureRunningAgentSessions()
     store.send(.prepareForTermination)
+    guard let roomID = store.roomID else { return true }
+    let viewport = store.overview?.originViewport ?? store.canvas.viewport
+    do {
+      try await RoomStore.persistCanvas(
+        roomID: roomID,
+        viewport: viewport,
+        backgroundStyle: store.canvas.backgroundStyle,
+        workspaces: store.canvas.workspaceDomains,
+        workspacePresentations: store.canvas.workspacePresentations,
+        nodes: Array(store.canvas.nodes),
+        pruneMissingWorkspaces: true
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  public func tearDownSessions() {
     terminalSessions.closeAll()
     windowStreams.closeAll()
     webSessions.closeAll()

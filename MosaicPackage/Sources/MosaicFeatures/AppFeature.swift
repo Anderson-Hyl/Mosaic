@@ -2995,7 +2995,10 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case .prepareForTermination:
-        return persistCanvasEffect(state: state, cancellable: false)
+        return .merge(
+          .cancel(id: CancelID.persistCanvas),
+          .cancel(id: CancelID.persistContent)
+        )
 
       // High-frequency camera frames: live viewport only, no database write.
       case .canvas(.viewportMoved):

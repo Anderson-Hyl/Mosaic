@@ -1,0 +1,335 @@
+# Mosaic · Sparkle Integration
+
+日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。发布流水线已加入 main 源码隔离与全量测试门槛；D2 updater 生命周期尚未接入。
+对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
+
+结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
+
+调研阶段只读：官方文档（2.9.6 API）、Sparkle GitHub releases、XcodeGen Packages spec、当前 `project.yml` / 菜单 / 退出路径 / `Scripts/release` / 公开 `mosaic-web`。没有跑 Release 包，没有生成 EdDSA 密钥，没有改工程。
+
+---
+
+## 1. 为什么是这条路
+
+| 选项 | 判定 |
+| --- | --- |
+| Mac App Store | 否。Release entitlements 为空、无 App Sandbox；PTY / 任意目录 / git / agent CLI 不能进 MAS。 |
+| Sparkle 1 / `SUUpdater` | 否。2.x 里它只是过渡 stub。 |
+| Sparkle 2.10.0-beta.1（2026-09-07） | 否。默认分支 `Package.swift` 已指向 beta；发版钉稳定版。 |
+| 自建下载器 | 否。要自己做 EdDSA、替换、公证校验、重开。 |
+| Sparkle 2.9.6 + 标准 UI | 是。运行时要求 ≤ macOS 12（2.9.6 声明 10.13）；Mosaic 是 15。MIT。 |
+
+Sparkle 是 Developer ID 直发 macOS 应用的默认更新器。Mosaic 已经具备它需要的三件事：HTTPS 可托管 feed、Developer ID 签名、公证过的可替换 bundle。
+
+非沙盒应用**不要**开 `SUEnableInstallerLauncherService` 等 sandbox 键，也**不要**加 mach-lookup 临时例外。官方说明：未沙盒就跳过 Sandboxing 指南；XPC 只在沙盒里才启用。v1 不必剥掉框架里的 XPC，闲置即可。
+
+---
+
+## 2. 现状（对接入的约束）
+
+已具备：
+
+- `Scripts/release`：archive → export（Developer ID）→ verify → notarize/staple → DMG（含 `/Applications` 符号链接）→ staple。
+- Release：`com.stareraadaspace.mosaic`，Hardened Runtime，空 entitlements。
+- Debug：`com.stareraadaspace.mosaic.debug`，另一套 Application Support，不该碰用户的正式安装。
+- 菜单在 `MosaicApplication.buildMainMenu` 里手写，无 MainMenu.xib。About 之后直接 Hide / Lock / Quit，没有 Check for Updates，没有 Settings 窗口。
+- 公开官网 `https://anderson-hyl.github.io/mosaic-web/`（`mosaic-web` 公开，`has_pages: built`，根目录有 `.nojekyll`）。仓库 Releases 仍为空。
+- 首次启动 Tour：`presentWhatsNewOnLaunch`；Tour 关完才出主窗口。
+
+缺口：
+
+- D0/D1 已在 app target 钉住 Sparkle 2.9.6，Release 配置已加入 `SUPublicEDKey`。`SUFeedURL` 与 updater 生命周期留给 D2。
+- 关主窗口进菜单栏、⌘Q 等待落盘并警告 live session：已落地。Sparkle 安装仍需接到同一套 `TerminationPrompt`。
+- `Scripts/release` 的 DMG 名是 `Mosaic-<marketing>.dmg`，不含 build；`check` 段对 stapler/spctl 失败没有 `die`。
+- 从只读 DMG / App Translocation 跑时会提示拷到 Applications（Release）。Sparkle 尚未接入，所以此时仍不能从镜像里更新。
+
+---
+
+## 3. 推荐形态
+
+### 3.1 依赖
+
+`project.yml` 只把 Sparkle 加在 **Mosaic app target**，不要进 MosaicPackage：
+
+```yaml
+packages:
+  MosaicPackage:
+    path: MosaicPackage
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.9.6
+```
+
+target `dependencies` 增加 `{ package: Sparkle, product: Sparkle }`。
+
+必须 `exactVersion`。Sparkle 的 SPM 包是 **binary target**，`Package.swift` 按 tag 指向 `Sparkle-for-Swift-Package-Manager.zip`。2.9.6 的 checksum 是 `8d5fb41d960b43f4a68aa14126bf62b098544ec8d191cdcc73eb14e63a8e7606`。`from: 2.9.6` 在 2.10 稳定发布前碰巧也安全（SPM 不会自动爬 pre-release），但默认分支现在已经是 beta，钉死更稳。
+
+Xcode archive / `-exportArchive` 会重签 Sparkle.framework、`Autoupdate`、`Updater.app` 和内部 XPC。不要给 `OTHER_CODE_SIGN_FLAGS` 加 `--deep`。不要在 Debug 为了加载 Sparkle 去关 library validation：Debug 本来就没开 Hardened Runtime；Release 用 Developer ID，官方认为足够。
+
+发版用的 CLI（`generate_keys` / `generate_appcast` / `sign_update`）不要从 DerivedData 里掏。`Scripts/release` 下载同版本的 `Sparkle-2.9.6.tar.xz` 发行包，使用其中的 `bin/`。
+
+### 3.2 代码入口
+
+无 xib，走[程序化接入](https://sparkle-project.org/documentation/programmatic-setup/)：
+
+- 新增 `Mosaic/AppUpdater.swift`（app target，不进 package）。持有 `SPUStandardUpdaterController(startingUpdater: false, updaterDelegate:, userDriverDelegate:)`。Delegate 必须由 app 自己活着——Sparkle 对它们是弱引用。
+- `MosaicApplicationDelegate` 持有 `AppUpdater`。
+- **只在 Release 且 bundle id 为 `com.stareraadaspace.mosaic` 时** `start()`。`#if DEBUG` 整段不启动；再加运行时 bundle id 闸门，防止以后有人用 Release 配置跑到 Debug 目录。
+- 启动时机：没有自动 Tour 就在 `applicationDidFinishLaunching` 末尾；有 Tour 就在 `finishLaunchTour` / Help 重看结束之后。Tour 开着时 `updater(_:mayPerform:)` throw，避免和 floating Tour 抢模态。
+- 应用菜单 About 与 Hide 之间：`Check for Updates…`，`target = updaterController`，`action = #selector(SPUStandardUpdaterController.checkForUpdates(_:))`。这会按 `canCheckForUpdates` 自动启用/禁用。Debug 不插这一项。
+
+`startUpdater` 在 feed URL 无效时会失败；标准 controller 会弹「应用配置错误」。所以 Debug 的 Info.plist **不要**带 `SUFeedURL`。Release 键写入 `Configuration/Sparkle.Release.plist`，由 XcodeGen 的 `postGenCommand` 调用 `Scripts/generate-release-info`，合并生成 `.build/Generated/Mosaic.Release-Info.plist`。Release 的 `INFOPLIST_FILE` 指向合并文件，Debug 继续用共用 plist。实测自定义 `INFOPLIST_KEY_SUPublicEDKey` 即使开启 `GENERATE_INFOPLIST_FILE` 也未进入最终包，因此不沿用这个调研建议。
+
+### 3.3 Info.plist（仅 Release）
+
+| 键 | 值 | 理由 |
+| --- | --- | --- |
+| `SUFeedURL` | `https://anderson-hyl.github.io/mosaic-web/updates/appcast.xml` | 拟议；Pages 已有 `.nojekyll`，`updates/` 不会被 Jekyll 吃掉。本轮未创建该文件。 |
+| `SUPublicEDKey` | `generate_keys` 打出的 base64 | 一次性；私钥留登录钥匙串并用 `-x` 备份。不要进 git。 |
+| `SUAllowsAutomaticUpdates` | `NO` | 禁止静默安装。更新提示上的自动下载勾选也不会出现。 |
+| `SUAutomaticallyUpdate` | `NO`（默认） | 与上一项一致。 |
+| `SUEnableAutomaticChecks` | **不设** | 第二次启动时 Sparkle 自己问是否自动检查。不必先做 Settings 窗口。 |
+| `SUEnableSystemProfiling` | 不设 / `NO` | 不往 feed 查询串塞硬件画像。也不实现 `feedParameters`。 |
+| `SUEnableJavaScript` | `NO`（默认） | 发行说明用 Markdown / 静态 HTML。 |
+| `SUVerifyUpdateBeforeExtraction` | `YES` | 2.7.3+；解压前校验 EdDSA。密钥丢失时可用已公证的 Developer ID DMG 做[密钥轮换](https://sparkle-project.org/documentation/#rotating-signing-keys)。 |
+| `SURequireSignedFeed` | v1 不设 | 2.9 的 feed 签名；运维成本高，作第二阶段。 |
+| sandbox 的 `SUEnable*Service` | **不设** | 未沙盒。 |
+
+不要在代码里给 `automaticallyChecksForUpdates` 赋初始值。Info.plist 管默认；运行时 API 只反映用户改过的选择。
+
+### 3.4 用户可见行为
+
+1. 第一次打开：Tour。Updater 未 start。
+2. 第二次打开：Sparkle 询问是否自动检查（若用户还没答过）。可以拒绝；之后仍可用菜单手动检查。
+3. 有更新：标准 Sparkle 窗口（发行说明、Install and Relaunch / Remind Me Later / Skip）。不要换皮肤。
+4. 点安装：走下面的退出协调器。有还在跑的 PTY/agent 就要说清楚重启会结束它们；落盘失败则**不**重启，继续用当前版本。
+5. 不发送工作区路径、tile 名、终端内容、自定义用户 id。
+
+v1 **不要**新建 Settings 窗口。以后若要改自动检查，优先在应用菜单加一项勾选，绑到 `updater.automaticallyChecksForUpdates`（BBEdit 那种），不要为这一项先做偏好窗口。
+
+---
+
+## 4. 退出协调器
+
+Sparkle 的「Install and Relaunch」会 `NSApp.terminate`。2026-09-08 已把 Quit 路径改成可等待落盘；Sparkle 只要接同一套 `TerminationPrompt` / `persistForTermination`。原先的路径是：
+
+```
+applicationWillTerminate
+  → prepareForTermination()
+       captureRunningAgentSessions()          // 同步
+       store.send(.prepareForTermination)     // 异步 Effect → persistCanvas
+       terminalSessions.closeAll()            // 立刻杀掉 PTY
+```
+
+`persistCanvasEffect` 是 `await RoomStore.persistCanvas(...)`。`applicationWillTerminate` 不等它。关 tile 时已有「还在跑的 session」确认；⌘Q 没有。
+
+需要一个 **Quit 与 Sparkle 共用**的协调器（删除 tile 的 `confirmEndingLiveShells` 文案可以复用）：
+
+1. 实现 `applicationShouldTerminate` → `.terminateLater`。
+2. 用 `terminalSessions.isRunning` 数还活着的 terminal/agent（waiting 不是「空闲可杀」；REPL 仍占 TTY 算 running）。
+3. 有活 session：警告，允许稍后。取消则 `reply(toApplicationShouldTerminate: false)`。Sparkle 2.3+ 在终止被取消后可以再次尝试安装。
+4. 确认后：**等待** canvas/note 落盘完成，再允许退出。失败则取消退出，保留当前 app。把 persist 从「fire-and-forget Effect」抽成可等待的路径。
+5. 然后再 `closeAll` / 停配乐。顺序不能反：先杀 PTY 再异步写库，更新重启后会丢未写入的 note。
+
+Sparkle 侧同时实现：
+
+- `updater(_:shouldPostponeRelaunchForUpdate:untilInvokingBlock:)`：先走同一套 flush，成功再调 `installHandler`。这是官方的「重启前再做事」钩子。
+- `updaterWillRelaunchApplication`：最后一次同步兜底，不再弹窗。
+- **不要**开 `SUAutomaticallyUpdate`，这样 `willInstallUpdateOnQuit` 不是 v1 路径。以后若打开静默下载，必须再设计「退出时才装」的语义。
+
+以上是早期退出方案的历史描述。以 §8 已确认的产品选择和当前实现为准：红灯关闭收到菜单栏，关闭最后一个窗口不退出；不要为 Sparkle 恢复关窗即退出。
+
+Tour 窗口是 `.floating`。`standardUserDriverWillShowModalAlert` 可在 Sparkle 模态出现时先收起 Tour，避免挡在前面。
+
+---
+
+## 5. 发布管线
+
+现有 `Scripts/release` 保留。在 **DMG 字节不再变化之后**（公证 + staple 之后）再签 Sparkle。先签再 staple 会改文件，EdDSA 作废。
+
+建议阶段：
+
+1. `preflight` — 现有检查，加上：钥匙串里有 Sparkle EdDSA 私钥；`CFBundleVersion` 相对已发布 feed 单调递增。
+2. `archive` / `export` / `verify` — verify 增加嵌套签名：`Sparkle.framework`、`Autoupdate`、`Updater.app` 均为 Developer ID + runtime。`lipo -archs` 记入发布记录。
+3. `notarize` app，`dmg`（文件名改为 `Mosaic-<marketing>-<build>.dmg`，不可变），公证并 staple DMG。
+4. **新阶段 `appcast`**（仅在未 `--skip-notarize` 时）：把最终 DMG 拷进暂存目录，跑
+
+   ```sh
+   generate_appcast \
+     --download-url-prefix "https://github.com/Anderson-Hyl/mosaic-web/releases/download/v<marketing>/" \
+     --release-notes-url-prefix "https://anderson-hyl.github.io/mosaic-web/updates/" \
+     --link "https://anderson-hyl.github.io/mosaic-web/" \
+     --maximum-deltas 0 \
+     --maximum-versions 0 \
+     -o appcast.xml \
+     "$staging"
+   ```
+
+   v1 不要 delta。enclosure URL 必须等于之后 GitHub Release 上、未登录即可下载的资产 URL。同名 `.md` 会变成 `releaseNotesLink`（Sparkle 2.9 + macOS 12）。
+5. 先发 GitHub Release 资产，HEAD/GET 校验无登录、302 之后哈希仍匹配，**再**提交 `mosaic-web/updates/appcast.xml`。feed 不得提前指向下不来的包。
+6. 最后改官网 `latest.json` / CTA。
+
+`--skip-notarize` 产物不得进入 appcast。`check` 必须对 stapler/spctl 失败 `die`。
+
+GitHub Release 资产是 302；Sparkle 会跟跳转。`mosaic-web` 公开，未登录可下。Pages 有缓存，验收看实际 `appcast.xml` 响应，不看 git push 是否成功。
+
+`generate_appcast` 默认按钥匙串账户 `ed25519`（service `https://sparkle-project.org`）取私钥。CI 以后用 `--ed-key-file -` 从 stdin 读；v1 仍是本机钥匙串。
+
+---
+
+## 6. 版本与渠道
+
+- Sparkle 比较的是 **`CFBundleVersion`**（`CURRENT_PROJECT_VERSION`），不是营销版本。必须全渠道单调递增的机器可读值（整数即可）。禁止 git hash。
+- `CFBundleShortVersionString` 只用于展示；appcast 同时写 `sparkle:version` 与 `sparkle:shortVersionString`。
+- 单一 stable 渠道。beta 以后用 `<sparkle:channel>` + `allowedChannels(for:)`，现在不要做。
+- `sparkle:minimumSystemVersion` 写成三元组，来自产物的 `LSMinimumSystemVersion`（15.0.0），不要手写官网文案。
+- 若实测 Release 只有 arm64：appcast 加 `sparkle:hardwareRequirements` = `arm64`（Sparkle 2.9）。未测 Universal 之前，不要在 feed 里假装通用。
+- 第一份公开包就带 Sparkle，省掉「先手装一次 A」的迁移。若有人已经拿过无 Sparkle 的旧包，发行说明写明需手装这一次。
+
+Debug 配置即使链了 Sparkle 也不得 `start()`，不得请求 stable feed，不得替换 `/Applications/Mosaic.app`。
+
+---
+
+## 7. 明确不做
+
+- 自定义 `SPUUserDriver` / Mosaic 风格安装器。
+- 沙盒 XPC、Downloader.xpc、mach-lookup 例外。
+- 静默安装、系统画像、JavaScript 发行说明、自定义 feed 查询参数。
+- v1 delta、分阶段 rollout、签名 feed。
+- 把 updater 放进 MosaicCore / Persistence / Canvas。
+- Debug 自动更新。
+- 为自动检查先做一整页 Settings。
+- pkg/mpkg 安装器。
+- 把「进程还占着 TTY」当成可安全重启。
+
+---
+
+## 8. 已定的产品选择（2026-09-08）
+
+1. **第一个公开 Sparkle 包的营销版本是 `1.0.1 (1)`。** 现在 `project.yml` 仍是 `0.1.0 (1)`；等 Sparkle 真正打进二进制再 bump，避免出现「名叫 1.0.1 但不能更新」的包。
+2. **arm64-only。** Release 已设 `ARCHS: arm64`。appcast 用 `sparkle:hardwareRequirements` = `arm64`。官网写 Apple Silicon。
+3. **⌘Q 和 Sparkle 安装都走 live-session 警告。** 关窗口（红灯）不退出、不杀 session，只把窗口收到菜单栏；真正退出才警告。
+4. **从只读 DMG / App Translocation 运行时提示拷到 Applications。** Debug 不提示。不自动拷贝，提供「Open Applications」。
+5. **继续用 `mosaic-web` 的 GitHub Pages 当主页和 Sparkle feed；安装包放同一个仓库的 GitHub Releases。** 见下一节。这不是「把 DMG 提交进 Pages 仓库的 git 树」。
+
+关窗口进菜单栏与退出协调器已在本轮落地，不依赖 Sparkle 是否已经链上。
+
+---
+
+## 8.1 文件放哪：主页、feed、DMG
+
+三件事、两个存放处，都在公开仓库 `Anderson-Hyl/mosaic-web`：
+
+```text
+用户浏览器
+  → GitHub Pages 官网
+     https://anderson-hyl.github.io/mosaic-web/
+     「下载」按钮的 href 指向下面那个 Release 资产
+
+已安装的 Mosaic.app（Sparkle）
+  → 同一个 Pages 上的 appcast
+     https://anderson-hyl.github.io/mosaic-web/updates/appcast.xml
+     enclosure url 也指向同一个 Release 资产
+```
+
+| 东西 | 放哪 | URL 形态 |
+| --- | --- | --- |
+| 官网 HTML / 截图 | `mosaic-web` 的 git 树，Pages 发布 | `https://anderson-hyl.github.io/mosaic-web/` |
+| Sparkle `appcast.xml`、发行说明 | `mosaic-web` 的 git 树，`updates/` | `https://anderson-hyl.github.io/mosaic-web/updates/appcast.xml` |
+| **DMG 本体** | **GitHub Release 资产**，不要 commit 进 git | `https://github.com/Anderson-Hyl/mosaic-web/releases/download/v1.0.1/Mosaic-1.0.1-1.dmg` |
+
+`Scripts/release` 仍把公证过的 DMG 写到本地 `.build/Distribution/`。发公开包时：
+
+1. `gh release create v1.0.1 --repo Anderson-Hyl/mosaic-web Mosaic-1.0.1-1.dmg`（未登录可下载）。
+2. 用最终 DMG 字节跑 `generate_appcast --download-url-prefix https://github.com/Anderson-Hyl/mosaic-web/releases/download/v1.0.1/`。
+3. 把生成的 `appcast.xml` commit 到 `mosaic-web/updates/` 并推送，Pages 更新 feed。
+4. 官网 CTA 指向那个不可变的 Release URL，并展示版本 / 体积 / sha256。
+
+Pages 适合小的 XML/HTML；DMG 用 Release 资产是因为可统计下载次数、URL 不可变、不把大二进制推进 git。`SUFeedURL` 打进二进制的是 Pages 上的 appcast，以后换自定义域名必须给这个 URL 做永久重定向。
+
+## 9. 建议实施顺序
+
+相对总设计的阶段 D，拆成可单独验收的提交：
+
+| 步 | 内容 | 完成标志 |
+| --- | --- | --- |
+| D0 | `generate_keys`，公钥进 Release Info.plist 草案；私钥备份。不提交私钥。 | 本机 `generate_keys` 能再次打出同一公钥 |
+| D1 | `project.yml` 钉 Sparkle 2.9.6；Release 能 archive，嵌套 helper 为 Developer ID | `codesign --verify --deep` 含 Sparkle |
+| D2 | `AppUpdater` + 菜单 + Tour 之后再 start；Debug 无 feed、无 start | Debug 启动零 updater 网络；Release 能打开 Check for Updates |
+| D3 | 退出协调器：可等待 persist + live-session 确认，Quit 与 Sparkle 共用 | **已落地（2026-09-08）**：红灯进菜单栏；⌘Q 警告并等待落盘。Sparkle 安装接同一 `TerminationPrompt`。 |
+| D4 | `Scripts/release`：不可变 DMG 名、严格 `check`、staple 之后 `appcast` | `--skip-notarize` 不能产出 feed |
+| D5 | 两个公证过的 build 做 A→B；失败用例（坏签名、低 build、404、只读 DMG） | 见总设计 §8 验收矩阵 |
+
+D3 已先于 Sparkle UI 落地。后续安装重启接同一套 `TerminationPrompt` / `persistForTermination`。
+
+---
+
+## 10. 证据
+
+- Sparkle 2.9.6（2026-08-17，最新稳定）；2.10.0-beta.1 存在，不用。
+- 文档：[Basic setup](https://sparkle-project.org/documentation/)、[Programmatic setup](https://sparkle-project.org/documentation/programmatic-setup/)、[Customization](https://sparkle-project.org/documentation/customization/)、[Sandboxing](https://sparkle-project.org/documentation/sandboxing/)、[Publishing](https://sparkle-project.org/documentation/publishing/)、[SPUUpdaterDelegate](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUpdaterDelegate.html)（含 `shouldPostponeRelaunchForUpdate`）、[Preferences UI](https://sparkle-project.org/documentation/preferences-ui/)。
+- Sparkle 2.9.6 `Package.swift`：binary zip + checksum 如上。
+- `generate_appcast` 2.9.6：`--download-url-prefix`、`--maximum-deltas`、钥匙串账户 `ed25519`、`--ed-key-file -`。
+- XcodeGen：`exactVersion` 合法。
+- 本地：`project.yml` 无 Sparkle、Release `ARCHS: arm64`；Release entitlements 空；菜单无更新项；关窗口进菜单栏；⌘Q 等待落盘；`mosaic-web` 公开 Pages + `.nojekyll`，Releases 为空。
+
+## 11. D0 / D1 实施记录（2026-09-08）
+
+工作目录：`sparkle` worktree。此前的 Tour、素材和退出协调器改动继续保留。
+
+- 官方 `Sparkle-2.9.6.tar.xz` 工具位于 `.build/SparkleTools/2.9.6/`。
+  下载 SHA-256：`52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192`。
+- `generate_keys` 创建钥匙串密钥，service `https://sparkle-project.org`，account `ed25519`；
+  再运行 `generate_keys -p` 得到同一公钥。通过 CryptoKit 从本地副本推导公钥并签名/验签，结果一致。
+- 私钥仅在登录钥匙串和 `.sparkle-signing/ed25519-private-key` 本地副本中。
+  目录权限 0700，文件 0600，`.gitignore` 排除整个目录。没有输出或提交私钥。
+  本地副本不是异地备份；删除 worktree 前应把它转存到自己的安全备份中。
+- `project.yml` 只向 Mosaic app target 添加 Sparkle 2.9.6；MosaicPackage 无 updater 依赖。
+- Release 专用片段在 `Configuration/Sparkle.Release.plist`；XcodeGen post-generation 合并共用 plist。
+  对比验证：生成文件只比共用 plist 多公钥。Debug 继续使用共用 plist，无 Sparkle 键；
+  D2 再向专用片段加入 Release feed 与运行时策略。
+- 本切片保留 `0.1.0 (1)`，D2 真正支持检查更新后再准备首个公开版本 `1.0.1 (1)`。
+- 首次本地 archive/export 成功，Sparkle 嵌套项均为本团队 Developer ID + runtime。
+  产物检查发现自定义构建设置未写入公钥，随后改为显式生成 Release plist。
+  用户要求转向发布流水线验证后，停止重复 archive；没有公证、发布、安装或重启 app。
+
+### D1 构建命令与缓存
+
+首次解析遇到远端刷新/下载停滞，复用本 worktree 的 `DerivedDataAgent` 依赖 checkout，
+并把官方 SPM zip 放到 `.build/PackageCache/artifacts/`。
+下载文件的 SHA-256 与 2.9.6 manifest 的
+`8d5fb41d960b43f4a68aa14126bf62b098544ec8d191cdcc73eb14e63a8e7606` 完全一致。
+没有跳过 package checksum / signature 校验。`-packageCachePath` 必须传绝对路径；
+相对路径曾导致 Xcode 无法识别 package product，显式 resolve 后恢复。
+
+```sh
+xcodegen generate
+xcodebuild -resolvePackageDependencies -project Mosaic.xcodeproj -scheme Mosaic \
+  -derivedDataPath .build/DerivedDataAgent \
+  -packageCachePath "$PWD/.build/PackageCache" -skipPackageUpdates
+xcodebuild archive -project Mosaic.xcodeproj -scheme Mosaic -configuration Release \
+  -archivePath .build/Archives/SparkleD1.xcarchive \
+  -derivedDataPath .build/DerivedDataAgent \
+  -packageCachePath "$PWD/.build/PackageCache" -skipPackageUpdates -skipMacroValidation
+xcodebuild -exportArchive -archivePath .build/Archives/SparkleD1.xcarchive \
+  -exportPath .build/Distribution/SparkleD1 -exportOptionsPlist Scripts/ExportOptions.plist
+```
+
+本次日志保留在 `.build/sparkle-d1-{resolve,archive,export,verify,debug-settings}.log`。
+这些是本地验证产物，不提交。D1 起初沿用 generated project 的 gitignore；
+配置事实来源是 `project.yml`。后续 Cloud 接入已调整为跟踪 generated project 与 shared scheme，
+详见 `Mosaic · Release Pipeline & Xcode Cloud.md`。
+
+### 验证产物不是发布包
+
+本轮只跑通 D0/D1 接入与签名流程。archive/export 来自尚未提交的工作区，
+仅为本地验证产物，不能作为正式发行包。没有生成 DMG、提交公证、上传 Release、
+发布 feed、修改官网或安装应用。先完成代码提交，再从明确提交重新构建正式版本。
+
+### 发布流水线扩展后的验证
+
+已补齐 CustomDump 的直接测试依赖。实际全量 Xcode 测试：7 个 target、1460 项登记，
+1444 passed、0 failed、16 skipped（已有显式关闭的营销素材生成测试）。
+测试门槛保留实际 skipped 数，不将其报告为通过。流水线脚本回归 14 项也已通过。
+本轮未提交或发布，远端 Cloud 尚未启用；先合并代码，再按
+`Mosaic · Release Pipeline & Xcode Cloud.md` 执行正式流水线。
