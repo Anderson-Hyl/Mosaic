@@ -104,12 +104,16 @@ run_archive() {
   [[ -f Mosaic.xcodeproj/project.pbxproj && -f .build/Generated/Mosaic.Release-Info.plist ]] || die "run Scripts/release to generate the project and run all tests"
   rm -rf $archive
   mkdir -p $archives
+  # Archive the same resolved dependencies that passed the test gate.
   xcodebuild archive \
     -project Mosaic.xcodeproj \
     -scheme Mosaic \
     -configuration Release \
     -archivePath $archive \
     -derivedDataPath $derived \
+    -clonedSourcePackagesDirPath "$PWD/.build/DerivedDataReleaseTests/SourcePackages" \
+    -skipPackageUpdates \
+    -onlyUsePackageVersionsFromResolvedFile \
     -skipMacroValidation \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
     || die "archive failed"
