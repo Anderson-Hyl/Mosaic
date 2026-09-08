@@ -93,6 +93,56 @@ struct MosaicSheetTests {
     #expect(sheet.headerIconTintForTesting != nil)
   }
 
+  @Test func mediaHeaderBadgeStaysAlignedWithTitleAndSubtitle() {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(
+      title: "Soundtrack",
+      subtitle: "Plays while you work.",
+      systemImage: "music.note",
+      width: 520,
+      allowsMaximize: true
+    )
+    sheet.headerUsesAccent = true
+    sheet.headerAccent = MosaicBrand.appleMusicTint
+    sheet.usesMediaHeaderBadge = true
+    let host = sheet.view
+    host.setFrameSize(NSSize(width: 900, height: 620))
+    host.layoutSubtreeIfNeeded()
+
+    #expect(abs(sheet.headerBadgeFrameForTesting.width - 32) < 0.5)
+    #expect(abs(sheet.headerBadgeFrameForTesting.height - 32) < 0.5)
+    #expect(sheet.headerBadgeShowsBrandFillForTesting)
+    #expect(
+      abs(sheet.headerBadgeFrameForTesting.midY - sheet.headerTextFrameForTesting.midY) < 1.5
+    )
+    #expect(colorsMatch(sheet.headerIconTintForTesting!, .white))
+    // AppKit rounds odd-height text and even-height controls to pixel edges.
+    #expect(abs(sheet.headerControlsFrameForTesting.midY - sheet.headerTextFrameForTesting.midY) <= 0.5)
+    sheet.contentInset = 28
+    host.layoutSubtreeIfNeeded()
+    #expect(abs(sheet.headerBadgeFrameForTesting.minX - 28) < 0.5)
+
+    let artwork = NSImage(size: NSSize(width: 32, height: 32))
+    artwork.lockFocus()
+    NSColor.blue.setFill()
+    NSBezierPath(rect: NSRect(x: 0, y: 0, width: 32, height: 32)).fill()
+    artwork.unlockFocus()
+    sheet.setHeaderArtwork(artwork)
+    host.layoutSubtreeIfNeeded()
+    #expect(sheet.headerShowsArtworkForTesting)
+    #expect(abs(sheet.headerControlsFrameForTesting.midY - sheet.headerBadgeFrameForTesting.midY) <= 0.5)
+    #expect(sheet.headerBadgeShowsBrandFillForTesting == false)
+    #expect(abs(sheet.headerBadgeFrameForTesting.width - 32) < 0.5)
+    #expect(
+      abs(sheet.headerBadgeFrameForTesting.midY - sheet.headerTextFrameForTesting.midY) < 1.5
+    )
+
+    sheet.setHeaderArtwork(nil)
+    host.layoutSubtreeIfNeeded()
+    #expect(sheet.headerShowsArtworkForTesting == false)
+    #expect(sheet.headerBadgeShowsBrandFillForTesting)
+  }
+
   @Test func headerControlsShareTheContentTrailingEdge() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(

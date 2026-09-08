@@ -4,7 +4,7 @@
 本步不改产品代码；交付为本文与 `Design/Redesign/Workspace Wire 路由.html`（交互设计稿，同时是路由算法的参考实现）。
 
 决定（Anderson，2026-09-07）：wire 线形采用 **circuit 圆角正交**（契约 R3）；curve 只作 DEBUG 对照，不做用户设置。
-本轮只交付方案文档与设计 HTML，实现留到单独授权的切片。
+本轮当时只交付方案文档与设计 HTML；圆角正交 circuit 已落地（`39be803`）。
 
 参考：[StitchDesign/Stitch](https://github.com/StitchDesign/Stitch) 的 `Stitch/Graph/Edge/`（CircuitLine、ForwardEdgeHelpers、
 BackwardEdgeHelpers、CurveLine、DrawnEdge、EdgeUtils、PortDragActions、EdgeEditingState、NodesView、NodeConstants）。

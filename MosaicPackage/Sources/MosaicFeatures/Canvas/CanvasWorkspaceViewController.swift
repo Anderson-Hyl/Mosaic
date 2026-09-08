@@ -98,6 +98,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onWorkspaceHubAnchorCommitted: ((UUID, CanvasPoint, [CanvasNodeFrameUpdate]) -> Void)?
   public var onCircleWireCreateTileRequested: ((CanvasNodeKind, AgentTool?, CanvasPoint, UUID) -> Void)?
   public var onCircleWireConnectTileRequested: ((CanvasNodeID, UUID) -> Void)?
+  public var onCircleHubDropConnectRequested: (([CanvasNodeID], UUID, [CanvasNodeFrameUpdate]) -> Void)?
   public var onWorkspaceRadialArrangementRequested: ((UUID) -> Void)?
   public var onWorkspaceArrangementRequested: ((UUID, WorkspaceArrangement) -> Void)?
   public var onWorkspaceHubFocusExitRequested: (() -> Void)?
@@ -456,6 +457,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.circleWireConnectTileRequested = { [weak self] nodeID, workspaceID in
       self?.onCircleWireConnectTileRequested?(nodeID, workspaceID)
+    }
+    workspace.canvasView.callbacks.circleHubDropConnectRequested = { [weak self] nodeIDs, workspaceID, frames in
+      self?.onCircleHubDropConnectRequested?(nodeIDs, workspaceID, frames)
     }
     workspace.canvasView.callbacks.workspaceRadialArrangementRequested = { [weak self] workspaceID in
       self?.onWorkspaceRadialArrangementRequested?(workspaceID)

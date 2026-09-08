@@ -296,11 +296,30 @@ struct RoomMusicSessionTests {
   }
 
   @Test
-  func stationAndEndedSessionDisableNext() async {
+  func aFailedFlagDoesNotHideAudioThatIsAlreadyPlaying() async {
+    let player = RecordingRoomMusicPlayer()
+    player.shouldFailWhilePlaying = true
+    let session = RoomMusicSession(player: player)
+    session.observe(
+      RoomSoundtrack.fixture(
+        kind: .station,
+        id: "ra.1",
+        title: "Apple Music 1"
+      )
+    )
+    await Task.yield()
+    #expect(session.phase == .playing)
+    #expect(player.isActuallyPlaying)
+    #expect(player.didFailLastPlay)
+  }
+
+  @Test
+  func stationUsesPlayerCapabilitiesAndEndedSessionDisablesThem() async {
     let player = RecordingRoomMusicPlayer()
     player.progress = SoundtrackPlaybackProgress(
       trackTitle: "Apple Music 1",
       trackArtist: "Apple Music",
+      canSkipPrevious: true,
       canSkipNext: true
     )
     let session = RoomMusicSession(player: player)
@@ -313,8 +332,19 @@ struct RoomMusicSessionTests {
     )
     await Task.yield()
     #expect(session.phase == .playing)
-    #expect(session.progress.canSkipNext == false)
+    #expect(session.progress.canSkipNext)
+    #expect(session.progress.canSkipPrevious)
+    session.skipNext()
+    session.skipPrevious()
+    #expect(player.skipNextCount == 1)
+    #expect(player.skipPreviousCount == 1)
 
+    player.progress = SoundtrackPlaybackProgress(duration: 210, canSkipNext: false)
+    #expect(session.progress.duration == 210)
+    session.skipNext()
+    #expect(player.skipNextCount == 1)
+
+    player.progress.canSkipNext = true
     player.isActuallyPlaying = false
     player.onPlayerStateChange?()
     #expect(session.phase == .ended)
@@ -466,11 +496,18 @@ private final class RecordingRoomMusicPlayer: RoomMusicPlaying {
   var isActuallyPlaying = false
   var didFailLastPlay = false
   var shouldFail = false
+  var shouldFailWhilePlaying = false
   var progress = SoundtrackPlaybackProgress.empty
   var onPlayerStateChange: (() -> Void)?
 
   func play(_ soundtrack: RoomSoundtrack) async {
     played.append(soundtrack)
+    if shouldFailWhilePlaying {
+      didFailLastPlay = true
+      isActuallyPlaying = true
+      onPlayerStateChange?()
+      return
+    }
     if shouldFail {
       didFailLastPlay = true
       isActuallyPlaying = false

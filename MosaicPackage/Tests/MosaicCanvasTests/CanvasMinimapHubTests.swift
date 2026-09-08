@@ -58,4 +58,97 @@ struct CanvasMinimapHubTests {
     #expect(blue.colorAt(x: 95, y: 66) != pink.colorAt(x: 95, y: 66))
     expectNoDifference(blue.colorAt(x: 30, y: 30), pink.colorAt(x: 30, y: 30))
   }
+
+  @Test func clickMapsTheContentCenterToTheWorldCenter() throws {
+    let world = CanvasRect(x: -120, y: -80, width: 240, height: 160)
+    let bounds = CGRect(x: 0, y: 0, width: 190, height: 132)
+    let point = try #require(CanvasMinimapView.worldPoint(
+      at: CGPoint(x: bounds.midX, y: bounds.midY), bounds: bounds, world: world))
+    expectNoDifference(point.x, world.center.x)
+    expectNoDifference(point.y, world.center.y)
+  }
+
+  @Test func navigationPrefersAHubMarkerThenTheMappedWorldPoint() throws {
+    let workspace = CanvasWorkspace(id: id, name: "Hub", anchor: .zero)
+    let node = CanvasNode(
+      id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000996")!),
+      kind: .note, title: "Far",
+      frame: CanvasRect(x: 400, y: 200, width: 80, height: 60)
+    )
+    let map = CanvasMinimapView(frame: CGRect(x: 0, y: 0, width: 190, height: 132))
+    map.apply(
+      snapshot: CanvasSceneSnapshot(workspaceDomains: [workspace], nodes: [node]),
+      canvasViewSize: CanvasSize(width: 800, height: 600),
+      theme: .standard,
+      hubWorkspaces: [workspace]
+    )
+    let world = CanvasMinimapView.worldBounds(
+      snapshot: CanvasSceneSnapshot(workspaceDomains: [workspace], nodes: [node]),
+      hubs: [workspace]
+    )
+    let content = map.bounds.insetBy(dx: 8, dy: 8)
+    let hub = try #require(CanvasMinimapView.hubRect(anchor: .zero, world: world, content: content))
+    expectNoDifference(map.navigationTarget(at: CGPoint(x: hub.midX, y: hub.midY)), .zero)
+    let mapped = try #require(map.navigationTarget(at: CGPoint(x: content.maxX - 4, y: content.maxY - 4)))
+    #expect(mapped.x > 0 && mapped.y > 0)
+  }
+
+  @Test(arguments: ["jump", "scrub", "overview"])
+  func clickMovesTheCameraAndOverviewIgnoresIt(gesture: String) throws {
+    _ = NSApplication.shared
+    let map = CanvasMinimapView(frame: CGRect(x: 0, y: 0, width: 190, height: 132))
+    let window = NSWindow(contentRect: map.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = map
+    defer { window.close() }
+    let workspace = CanvasWorkspace(id: id, name: "Hub", anchor: .zero)
+    let node = CanvasNode(
+      id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000996")!),
+      kind: .note, title: "Far",
+      frame: CanvasRect(x: 400, y: 200, width: 80, height: 60)
+    )
+    map.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: [workspace],
+        nodes: [node],
+        isOverviewing: gesture == "overview"
+      ),
+      canvasViewSize: CanvasSize(width: 800, height: 600),
+      theme: .standard,
+      hubWorkspaces: [workspace]
+    )
+    var jumps: [CanvasPoint] = []
+    var scrubs: [CanvasPoint] = []
+    var ended = 0
+    map.onJumpToWorld = { jumps.append($0) }
+    map.onScrubToWorld = { scrubs.append($0) }
+    map.onScrubEnded = { ended += 1 }
+    let start = CGPoint(x: 150, y: 100)
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(
+        with: type, location: map.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+      ))
+    }
+    map.mouseDown(with: try mouse(.leftMouseDown, start))
+    if gesture == "scrub" {
+      map.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: start.x + 12, y: start.y)))
+    }
+    map.mouseUp(with: try mouse(.leftMouseUp, gesture == "scrub" ? CGPoint(x: start.x + 12, y: start.y) : start))
+    switch gesture {
+    case "jump":
+      #expect(jumps.count == 1)
+      expectNoDifference(scrubs.isEmpty, true)
+      expectNoDifference(ended, 0)
+    case "scrub":
+      expectNoDifference(jumps.isEmpty, true)
+      #expect(!scrubs.isEmpty)
+      expectNoDifference(ended, 1)
+    default:
+      expectNoDifference(jumps.isEmpty, true)
+      expectNoDifference(scrubs.isEmpty, true)
+      expectNoDifference(ended, 0)
+    }
+  }
 }

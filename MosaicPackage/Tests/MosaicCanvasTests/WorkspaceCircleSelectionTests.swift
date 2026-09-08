@@ -219,6 +219,109 @@ struct WorkspaceCircleSelectionTests {
     expectNoDifference(canvas.currentSnapshot, original)
   }
 
+  @Test(arguments: ["connect", "member", "escape", "click"])
+  func draggingAFreeTileOntoTheHubConnectsUntilRelease(gesture: String) throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let other = UUID(uuidString: "00000000-0000-4000-8000-000000000975")!
+    let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000976")!),
+      kind: .terminal, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
+    let member = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000977")!),
+      kind: .note, title: "Member", frame: .init(x: -300, y: 50, width: 120, height: 80), workspaceID: other)
+    canvas.apply(snapshot: .init(workspaceDomains: [
+      .init(id: id, name: "Wire", anchor: .zero),
+      .init(id: other, name: "Other", anchor: CanvasPoint(x: -300, y: -200)),
+    ], nodes: [free, member], viewport: .default), forceViewport: true)
+    let preview = canvas.workspaceHarnessController.circlePreview
+    var connected: [([CanvasNodeID], UUID, [CanvasNodeFrameUpdate])] = []
+    var moved: [CanvasNodeFrameUpdate] = []
+    canvas.callbacks.circleHubDropConnectRequested = { connected.append(($0, $1, $2)) }
+    canvas.callbacks.nodesMoved = { moved = $0 }
+    canvas.callbacks.circleWireConnectTileRequested = { _, _ in Issue.record("wire connect") }
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+    let overHub = canvas.viewPoint(forWorld: .zero)
+    let overFree = canvas.viewPoint(forWorld: free.frame.center)
+    let overMember = canvas.viewPoint(forWorld: member.frame.center)
+    let start = gesture == "member" ? overMember : overFree
+    canvas.mouseDown(with: try mouse(.leftMouseDown, start))
+    if gesture != "click" {
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, overHub))
+      expectNoDifference(preview.hubDropTargetID, gesture == "member" ? nil : id)
+    }
+    if gesture == "escape" {
+      canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
+      expectNoDifference(preview.hubDropTargetID, nil)
+    }
+    canvas.mouseUp(with: try mouse(.leftMouseUp, gesture == "click" ? start : overHub))
+    expectNoDifference(preview.hubDropTargetID, nil)
+    switch gesture {
+    case "connect":
+      expectNoDifference(connected.map(\.0), [[free.id]])
+      expectNoDifference(connected.map(\.1), [id])
+      #expect(!(connected.first?.2.isEmpty ?? true))
+      expectNoDifference(moved.isEmpty, true)
+      expectNoDifference(canvas.currentSnapshot.nodes.first { $0.id == free.id }?.workspaceID, nil)
+    case "member":
+      expectNoDifference(connected.isEmpty, true)
+      #expect(moved.contains { $0.id == member.id })
+    case "escape":
+      expectNoDifference(connected.isEmpty, true)
+      #expect(moved.contains { $0.id == free.id })
+    default:
+      expectNoDifference(connected.isEmpty, true)
+      expectNoDifference(moved.isEmpty, true)
+      expectNoDifference(canvas.currentSnapshot.nodes.first { $0.id == free.id }?.frame, free.frame)
+    }
+  }
+
+  @Test(arguments: ["hub", "tile", "drag"])
+  func overviewClickPicksTheHubWithoutInPlaceSelection(gesture: String) throws {
+    _ = NSApplication.shared
+    let canvas = InfiniteCanvasNSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+    let window = NSWindow(contentRect: canvas.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    defer { window.close() }
+    let free = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000978")!),
+      kind: .note, title: "Free", frame: .init(x: 150, y: 50, width: 120, height: 80))
+    let member = CanvasNode(id: .init(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000979")!),
+      kind: .note, title: "Member", frame: .init(x: 200, y: 0, width: 100, height: 80), workspaceID: id)
+    canvas.apply(snapshot: .init(workspaceDomains: [.init(id: id, name: "Hub", anchor: .zero)],
+      nodes: [free, member], viewport: .default, isOverviewing: true), forceViewport: true)
+    var hubs: [UUID] = []
+    var tiles: [CanvasNodeID] = []
+    var selected: [UUID] = []
+    canvas.callbacks.overviewWorkspacePickRequested = { hubs.append($0) }
+    canvas.callbacks.overviewPickRequested = { tiles.append($0) }
+    canvas.workspaceHarnessController.onWorkspaceSelected = { selected.append($0) }
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+    let overHub = canvas.viewPoint(forWorld: .zero)
+    let overFree = canvas.viewPoint(forWorld: free.frame.center)
+    let start = gesture == "tile" ? overFree : overHub
+    canvas.mouseDown(with: try mouse(.leftMouseDown, start))
+    if gesture == "drag" {
+      canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: start.x + 12, y: start.y)))
+    }
+    canvas.mouseUp(with: try mouse(.leftMouseUp, gesture == "drag" ? CGPoint(x: start.x + 12, y: start.y) : start))
+    expectNoDifference(hubs, gesture == "hub" ? [id] : [])
+    expectNoDifference(tiles, gesture == "tile" ? [free.id] : [])
+    expectNoDifference(selected, [])
+  }
+
   @Test func accessibleCircleHasStableIdentityAndSeparateSelectAndFit() throws {
     let controller = WorkspaceHarnessController()
     let host = NSView(frame: .init(x: 0, y: 0, width: 800, height: 600))
@@ -247,6 +350,8 @@ struct WorkspaceCircleSelectionTests {
     expectNoDifference(element.accessibilityValue() as? String, "Selected")
     expectNoDifference(element.accessibilityFrameInParentSpace().minX, 340)
     controller.project(viewport: .default, viewSize: .init(width: 800, height: 600), isOverviewing: true)
+    expectNoDifference(controller.circleHubHit(at: CGPoint(x: 400, y: 300)), nil)
+    expectNoDifference(controller.overviewCircleHubHit(at: CGPoint(x: 400, y: 300)), id)
     #expect(controller.circlePreview.accessibilityChildren()?.isEmpty == true)
     #expect(!element.accessibilityPerformPress())
     #expect(fit.handler?() == false)

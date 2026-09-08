@@ -8,6 +8,50 @@ import Testing
 
 @MainActor
 struct WorkspaceCircleAppearanceTests {
+  @Test(arguments: [0, 1, 3, 5, 6, 8], [56.0, 80, 208])
+  func radialControlsAdaptToCountWithoutOverlapping(count: Int, diameter: Double) {
+    let circle = CGRect(x: 80, y: 40, width: diameter, height: diameter)
+    let frames = WorkspaceCirclePreviewView.radialControlFrames(count: count, in: circle)
+    #expect(frames.count == count)
+    guard let first = frames.first else { return }
+    #expect(abs(first.midY - circle.midY) < 0.001)
+    #expect(first.midX > circle.midX)
+    let radius = hypot(first.midX - circle.midX, first.midY - circle.midY)
+    for (index, frame) in frames.enumerated() {
+      #expect(frame.width == 28 && frame.height == 28)
+      #expect(abs(hypot(frame.midX - circle.midX, frame.midY - circle.midY) - radius) < 0.001)
+      guard count > 1 else { continue }
+      let next = frames[(index + 1) % count]
+      let chord = hypot(next.midX - frame.midX, next.midY - frame.midY)
+      #expect(abs(chord - 2 * radius * sin(.pi / Double(count))) < 0.001)
+      #expect(chord >= 32 - 0.001)
+    }
+  }
+
+  @Test func allVisibleControlsShareTheRingAndDrawingBounds() throws {
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(), circle: CGRect(x: 80, y: 40, width: 80, height: 80),
+      name: "Workspace", count: 3)
+    let controls = WorkspaceCirclePreviewView.hoverControls(for: item)
+    #expect(controls.count == 5)
+    #expect(controls.first?.control == .connection)
+    #expect(WorkspaceCirclePreviewView.connectionHandle(for: item) == controls.first?.frame)
+    let bounds = WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard)
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 200))
+    view.apply(items: [item], theme: .standard)
+    view.updateHover(at: CGPoint(x: item.circle.midX, y: item.circle.midY))
+    for control in controls {
+      #expect(bounds.contains(control.frame))
+      let point = CGPoint(x: control.frame.midX, y: control.frame.midY)
+      view.updateHover(at: point)
+      #expect(view.hoveredWorkspaceID == item.workspaceID)
+      switch control.control {
+      case .connection: #expect(view.connectionHandleHit(at: point) == item.workspaceID)
+      case .action(let action): #expect(view.hoverActionHit(at: point)?.1 == action)
+      }
+    }
+  }
+
   @Test func connectionHandleRequiresHoverAndInvalidatesWithGeometry() throws {
     let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
     var item = WorkspaceCirclePreviewView.Item(
@@ -27,6 +71,25 @@ struct WorkspaceCircleAppearanceTests {
     expectNoDifference(view.connectionPreview, nil)
     item.circle.size = CGSize(width: 40, height: 40)
     #expect(WorkspaceCirclePreviewView.connectionHandle(for: item) == nil)
+  }
+
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func hubDropTargetUsesIdentityDashedRingWithoutRecoloringName(appearance: NSAppearance.Name) throws {
+    let view = WorkspaceCirclePreviewView(frame: CGRect(x: 0, y: 0, width: 240, height: 180))
+    view.appearance = NSAppearance(named: appearance)
+    let item = WorkspaceCirclePreviewView.Item(
+      workspaceID: UUID(uuidString: "00000000-0000-4000-8000-000000000991")!,
+      circle: CGRect(x: 80, y: 40, width: 80, height: 80), name: "Workspace", count: 8)
+    view.apply(items: [item], theme: .standard)
+    let quiet = try render(view)
+    view.setHubDropTarget(item.workspaceID)
+    let pending = try render(view)
+    let ring = [(77, 80), (120, 37), (163, 80), (120, 123), (90, 50), (150, 50)]
+    #expect(ring.contains { quiet.colorAt(x: $0.0, y: $0.1) != pending.colorAt(x: $0.0, y: $0.1) })
+    expectNoDifference(pending.colorAt(x: 120, y: 80), quiet.colorAt(x: 120, y: 80))
+    view.setHubDropTarget(nil)
+    let cleared = try render(view)
+    #expect(ring.allSatisfy { cleared.colorAt(x: $0.0, y: $0.1) == quiet.colorAt(x: $0.0, y: $0.1) })
   }
 
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
@@ -264,6 +327,11 @@ struct WorkspaceCircleAppearanceTests {
     let bounds = WorkspaceCirclePreviewView.drawingBounds(for: item, theme: .standard)
     for action in WorkspaceCirclePreviewView.hoverActions(for: item) {
       #expect(bounds.contains(action.frame))
+    }
+    item.circle.size = CGSize(width: 56, height: 56)
+    let caption = WorkspaceCirclePreviewView.captionFrame(for: item, theme: .standard)
+    for control in WorkspaceCirclePreviewView.hoverControls(for: item) {
+      #expect(caption.minY >= control.frame.maxY + MosaicTheme.standard.spacingXS)
     }
     item.circle.size = CGSize(width: 40, height: 40)
     expectNoDifference(WorkspaceCirclePreviewView.hoverActions(for: item).isEmpty, true)

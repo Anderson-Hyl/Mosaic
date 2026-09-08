@@ -137,6 +137,18 @@ MosaicFeatures/Agent/MosaicAgentServer.swift mosaic_list_soundtracks / mosaic_se
 
 MusicKit stays out of `MosaicCore` / `MosaicCanvas`.
 
+### Header and popover alignment (2026-09-08)
+
+The picker's media header aligns its 32pt artwork, title/subtitle group, and
+Clear / maximize / close controls on one vertical center. Header leading and
+trailing edges follow the content inset, including the maximized 28pt inset.
+Ordinary sheet controls retain their title-line alignment.
+
+The toolbar music popover uses a separated, quiet footer action:
+`music.note.list` + “Change Soundtrack…” with a trailing ⌘U hint. It uses the
+existing plain MosaicButton with intrinsic width; there is no full-width raised
+button plate. The action still closes the popover and opens the picker.
+
 ---
 
 ## Play recipe (do not open Music.app)
@@ -162,10 +174,20 @@ A picker song row seeds that same `Queue(for:)` with the visible song run.
 Next is enabled when the live queue has a materialized successor. Previous
 is enabled whenever a skippable queue is playing or paused: it calls
 `restartCurrentEntry()` on the first track or after 3 seconds, otherwise
-`skipToPreviousEntry()`. Station, loading, ended, failed, stopped, and
+`skipToPreviousEntry()`. Non-live stations with a materialized Song / MusicVideo
+use native queue neighbors too; Previous requires a real predecessor and skips
+directly without restarting. Live stations and stations without a current track
+disable both directions. Loading, ended, failed, stopped, and
 unvalidated queues disable both. Then `play()`, and if the player comes
 back `paused` at `rate == 0`, set `playbackRate = 1` and `play()` once more.
 Chrome `isPlaying` is the real player state, not “the room has a binding”.
+
+Progress reads `ApplicationMusicPlayer.playbackTime` and prefers the current
+queue item's Song / MusicVideo duration over Now Playing metadata or the loaded
+item's duration. Station duration is the stream duration, not the current song:
+both live and programmed stations can have no duration. Live stations keep the
+scrubber unavailable; a non-live station's materialized song supplies its own
+duration. Non-finite playhead and duration values must not reach the controls.
 
 Lifting a pause never goes back through `play`. `RoomMusicSession`
 remembers which binding the player's queue holds, and a resume on that

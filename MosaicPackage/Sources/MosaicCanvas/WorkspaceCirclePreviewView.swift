@@ -34,6 +34,7 @@ final class WorkspaceCirclePreviewView: NSView {
     didSet {
       if !accessibilityAvailable {
         cancelConnectionPreview()
+        setHubDropTarget(nil)
         updateHover(at: nil)
         revealedContextWorkspaceID = nil
         needsDisplay = true
@@ -44,6 +45,7 @@ final class WorkspaceCirclePreviewView: NSView {
   var onHoverChanged: ((UUID?) -> Void)?
   private var accessibleHubs: [UUID: CircleAccessibilityElement] = [:]
   private(set) var hoveredWorkspaceID: UUID?
+  private var hoveredControl: HoverControl?
   private(set) var revealedContextWorkspaceID: UUID?
   /// A free tile under the wire: releasing there connects it instead of creating.
   struct ConnectionCandidate: Equatable {
@@ -57,6 +59,13 @@ final class WorkspaceCirclePreviewView: NSView {
     var candidate: ConnectionCandidate?
   }
   private(set) var connectionPreview: ConnectionPreview?
+  private(set) var hubDropTargetID: UUID?
+
+  func setHubDropTarget(_ id: UUID?) {
+    guard hubDropTargetID != id else { return }
+    hubDropTargetID = id
+    needsDisplay = true
+  }
 
   static func candidateOutline(for candidate: ConnectionCandidate) -> CGRect {
     candidate.frame.insetBy(dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread)
@@ -74,27 +83,53 @@ final class WorkspaceCirclePreviewView: NSView {
     return CGPoint(x: center.x - dx * scale, y: center.y - dy * scale)
   }
 
-  static func connectionHandle(for item: Item) -> CGRect? {
-    guard item.circle.width >= 56 else { return nil }
-    return CGRect(x: item.circle.maxX - 14, y: item.circle.midY - 8, width: 16, height: 16)
+  enum HoverAction: Equatable, CaseIterable {
+    case fit, edit, fold, arrange
   }
 
-  enum HoverAction: Equatable, CaseIterable {
-    case fit, fold, edit, arrange
+  enum HoverControl: Equatable {
+    case connection
+    case action(HoverAction)
+  }
+
+  /// All visible controls share one ordered ring. Adding an action changes
+  /// the count, not a table of coordinates; the connection port stays at 3 o'clock.
+  static func hoverControls(for item: Item) -> [(control: HoverControl, frame: CGRect)] {
+    guard item.circle.width >= 56 else { return [] }
+    let actions = HoverAction.allCases.filter {
+      item.count > 0 || ![.fold, .arrange].contains($0)
+    }
+    let controls: [HoverControl] = [.connection] + actions.map { .action($0) }
+    let frames = radialControlFrames(count: controls.count, in: item.circle)
+    return zip(controls, frames).map { (control: $0.0, frame: $0.1) }
+  }
+
+  static func radialControlFrames(count: Int, in circle: CGRect) -> [CGRect] {
+    guard count > 0 else { return [] }
+    let diameter = MosaicTheme.standard.controlHeight
+    let gap = MosaicTheme.standard.spacingXS
+    // Keep larger rings from colliding at the smallest interactive zoom.
+    let minimumRadius = count > 1 ? (diameter + gap) / (2 * sin(.pi / CGFloat(count))) : 0
+    let radius = max(circle.width / 2, minimumRadius)
+    return (0..<count).map { index in
+      let angle = -2 * CGFloat.pi * CGFloat(index) / CGFloat(count)
+      return CGRect(
+        x: circle.midX + cos(angle) * radius - diameter / 2,
+        y: circle.midY + sin(angle) * radius - diameter / 2,
+        width: diameter, height: diameter
+      )
+    }
+  }
+
+  static func connectionHandle(for item: Item) -> CGRect? {
+    hoverControls(for: item).first { $0.control == .connection }?.frame
   }
 
   static func hoverActions(for item: Item) -> [(action: HoverAction, frame: CGRect)] {
-    guard item.circle.width >= 56 else { return [] }
-    let circle = item.circle
-    var result: [(action: HoverAction, frame: CGRect)] = [
-      (.fit, CGRect(x: circle.midX - 8, y: circle.minY - 2, width: 16, height: 16)),
-      (.edit, CGRect(x: circle.midX - 28, y: circle.minY - 2, width: 16, height: 16)),
-    ]
-    if item.count > 0 {
-      result.append((.fold, CGRect(x: circle.midX - 8, y: circle.maxY - 14, width: 16, height: 16)))
-      result.append((.arrange, CGRect(x: circle.minX - 2, y: circle.midY - 8, width: 16, height: 16)))
+    hoverControls(for: item).compactMap {
+      guard case .action(let action) = $0.control else { return nil }
+      return (action: action, frame: $0.frame)
     }
-    return result
   }
 
   static func radialButton(for item: Item) -> CGRect? {
@@ -214,8 +249,16 @@ final class WorkspaceCirclePreviewView: NSView {
               || Self.hoverActions(for: $0).contains { $0.frame.contains(point) })))
       }?.workspaceID
     }
+    let control = point.flatMap { point in
+      items.first(where: { $0.workspaceID == id }).flatMap { item in
+        Self.hoverControls(for: item).first {
+          hypot(point.x - $0.frame.midX, point.y - $0.frame.midY) <= $0.frame.width / 2
+        }?.control
+      }
+    }
     let previous = hoveredWorkspaceID
-    if hoveredWorkspaceID != id || revealedContextWorkspaceID != nil {
+    if hoveredWorkspaceID != id || hoveredControl != control || revealedContextWorkspaceID != nil {
+      hoveredControl = control
       hoveredWorkspaceID = id
       revealedContextWorkspaceID = nil
       needsDisplay = true
@@ -498,6 +541,16 @@ final class WorkspaceCirclePreviewView: NSView {
         width: 200, height: lineHeight(for: theme.fontCaption)))
   }
 
+  static func captionFrame(for item: Item, theme: MosaicTheme) -> CGRect {
+    var frame = contentLayout(in: item.circle, theme: theme).caption
+    guard frame != .zero else { return frame }
+    if let bottom = hoverControls(for: item).map({ $0.frame.maxY }).max() {
+      // Reserve space even at rest so captions do not jump when controls appear.
+      frame.origin.y = max(frame.minY, bottom + theme.spacingXS)
+    }
+    return frame
+  }
+
   private enum NamePiece {
     case word(String)
     case glyph(String)
@@ -548,10 +601,9 @@ final class WorkspaceCirclePreviewView: NSView {
     if let backplate = foldedBackplate(for: item, theme: theme) {
       result = result.union(backplate.insetBy(dx: -1, dy: -1))
     }
-    let layout = contentLayout(in: item.circle, theme: theme)
     let caption = captionText(for: item)
     if caption.tiles != nil || caption.waiting != nil {
-      result = result.union(layout.caption)
+      result = result.union(captionFrame(for: item, theme: theme))
     }
     if !hoverSummary(for: item, theme: theme).isEmpty {
       let context: CGRect?
@@ -559,8 +611,8 @@ final class WorkspaceCirclePreviewView: NSView {
       else { context = contextFrame(for: item, theme: theme) }
       if let context { result = result.union(context) }
     }
-    for action in hoverActions(for: item) {
-      result = result.union(action.frame.insetBy(dx: -1, dy: -1))
+    for control in hoverControls(for: item) {
+      result = result.union(control.frame.insetBy(dx: -1, dy: -1))
     }
     return result
   }
@@ -596,17 +648,18 @@ final class WorkspaceCirclePreviewView: NSView {
   }
 
   static func contextFrame(for item: Item, theme: MosaicTheme) -> CGRect {
-    let layout = contentLayout(in: item.circle, theme: theme)
+    let captionFrame = captionFrame(for: item, theme: theme)
     let caption = captionText(for: item)
     let y: CGFloat
     if caption.tiles != nil || caption.waiting != nil {
-      y = layout.caption.maxY + theme.spacingXS
-    } else if layout.caption != .zero {
-      y = layout.caption.minY
+      y = captionFrame.maxY + theme.spacingXS
+    } else if captionFrame != .zero {
+      y = captionFrame.minY
     } else {
       y = item.circle.maxY + theme.spacingS
     }
-    return CGRect(x: item.circle.midX - 120, y: y,
+    let controlsBottom = hoverControls(for: item).map { $0.frame.maxY }.max() ?? item.circle.maxY
+    return CGRect(x: item.circle.midX - 120, y: max(y, controlsBottom + theme.spacingXS),
       width: 240, height: theme.fontSizeBody + theme.spacingXS)
   }
 
@@ -624,8 +677,8 @@ final class WorkspaceCirclePreviewView: NSView {
     if let waiting = waitingArcFrame(for: item, theme: theme) {
       top = min(top, waiting.minY - 2)
     }
-    for action in hoverActions(for: item) {
-      top = min(top, action.frame.minY)
+    for control in hoverControls(for: item) {
+      top = min(top, control.frame.minY)
     }
     let above = CGRect(x: x, y: top - margin - preferred.height, width: width, height: preferred.height)
     return available.contains(above) ? above : nil
@@ -660,6 +713,9 @@ final class WorkspaceCirclePreviewView: NSView {
       self.items.first(where: { $0.workspaceID == id })?.circle
         != items.first(where: { $0.workspaceID == id })?.circle {
       revealedContextWorkspaceID = nil
+    }
+    if let id = hubDropTargetID, !items.contains(where: { $0.workspaceID == id }) {
+      hubDropTargetID = nil
     }
     self.items = items
     self.theme = theme
@@ -737,24 +793,28 @@ final class WorkspaceCirclePreviewView: NSView {
       MosaicPalette.color(item.accent.rgba).setStroke()
       path.lineWidth = item.isSelected ? 2 : 1
       path.stroke()
-      if hoveredWorkspaceID == item.workspaceID, connectionPreview == nil {
+      if hubDropTargetID == item.workspaceID {
+        let ring = NSBezierPath(ovalIn: item.circle.insetBy(
+          dx: -MosaicSelectionChrome.haloSpread, dy: -MosaicSelectionChrome.haloSpread))
+        ring.lineWidth = MosaicSelectionChrome.selectedBorderWidth * 2
+        ring.setLineDash([6, 4], count: 2, phase: 0)
+        MosaicPalette.color(item.accent.rgba).setStroke()
+        ring.stroke()
+      }
+      if hoveredWorkspaceID == item.workspaceID, connectionPreview == nil, hubDropTargetID == nil {
         for action in Self.hoverActions(for: item) {
           drawHoverAction(action.action, in: action.frame, item: item)
         }
       }
       if (hoveredWorkspaceID == item.workspaceID || connectionPreview?.workspaceID == item.workspaceID),
+        hubDropTargetID == nil,
         let handle = Self.connectionHandle(for: item) {
-        let port = NSBezierPath(ovalIn: handle)
-        theme.colors.background.setFill()
-        port.fill()
-        MosaicPalette.color(item.accent.rgba).setStroke()
-        port.lineWidth = 2
-        port.stroke()
+        drawControlPlate(in: handle, active: hoveredControl == .connection, item: item)
         let plus = NSBezierPath()
-        plus.move(to: CGPoint(x: handle.midX - 3, y: handle.midY))
-        plus.line(to: CGPoint(x: handle.midX + 3, y: handle.midY))
-        plus.move(to: CGPoint(x: handle.midX, y: handle.midY - 3))
-        plus.line(to: CGPoint(x: handle.midX, y: handle.midY + 3))
+        plus.move(to: CGPoint(x: handle.midX - 5, y: handle.midY))
+        plus.line(to: CGPoint(x: handle.midX + 5, y: handle.midY))
+        plus.move(to: CGPoint(x: handle.midX, y: handle.midY - 5))
+        plus.line(to: CGPoint(x: handle.midX, y: handle.midY + 5))
         theme.colors.text.setStroke()
         plus.lineWidth = 1
         plus.stroke()
@@ -782,7 +842,7 @@ final class WorkspaceCirclePreviewView: NSView {
         }
       }
       if let caption = Self.captionAttributedString(for: item, theme: theme, paragraphStyle: centered) {
-        caption.draw(in: layout.caption)
+        caption.draw(in: Self.captionFrame(for: item, theme: theme))
       }
       if isContextVisible(for: item), let frame = Self.contextFrame(for: item, theme: theme, within: bounds) {
         (Self.hoverSummary(for: item, theme: theme) as NSString).draw(in: frame,
@@ -802,24 +862,32 @@ final class WorkspaceCirclePreviewView: NSView {
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
       .flatMap {
         $0.withSymbolConfiguration(
-          NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
+          NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
             .applying(.init(paletteColors: [ink])))
       }
     hoverSymbols[name] = image
     return image
   }
 
-  private func drawHoverAction(_ action: HoverAction, in button: CGRect, item: Item) {
-    let outline = NSBezierPath(ovalIn: button)
+  private func drawControlPlate(in frame: CGRect, active: Bool, item: Item) {
+    let outline = NSBezierPath(ovalIn: frame)
     theme.colors.background.setFill()
     outline.fill()
-    MosaicPalette.color(item.accent.rgba).setStroke()
-    outline.lineWidth = 2
+    if active {
+      theme.colors.hoverFill.setFill()
+      outline.fill()
+    }
+    (active ? MosaicPalette.color(item.accent.rgba) : theme.colors.border).setStroke()
+    outline.lineWidth = active ? 2 : 1
     outline.stroke()
+  }
+
+  private func drawHoverAction(_ action: HoverAction, in button: CGRect, item: Item) {
+    drawControlPlate(in: button, active: hoveredControl == .action(action), item: item)
     switch action {
     case .arrange:
       let spokes = NSBezierPath()
-      for offset in [CGPoint(x: -4, y: 0), CGPoint(x: 4, y: 0), CGPoint(x: 0, y: -4), CGPoint(x: 0, y: 4)] {
+      for offset in [CGPoint(x: -6, y: 0), CGPoint(x: 6, y: 0), CGPoint(x: 0, y: -6), CGPoint(x: 0, y: 6)] {
         spokes.move(to: CGPoint(x: button.midX, y: button.midY))
         spokes.line(to: CGPoint(x: button.midX + offset.x, y: button.midY + offset.y))
         spokes.appendOval(in: CGRect(x: button.midX + offset.x - 1, y: button.midY + offset.y - 1, width: 2, height: 2))
@@ -835,7 +903,7 @@ final class WorkspaceCirclePreviewView: NSView {
       default: name = "pencil"
       }
       hoverSymbol(named: name)?.draw(
-        in: button.insetBy(dx: 3, dy: 3), from: .zero, operation: .sourceOver,
+        in: button.insetBy(dx: 7, dy: 7), from: .zero, operation: .sourceOver,
         fraction: 1, respectFlipped: true, hints: nil)
     }
   }

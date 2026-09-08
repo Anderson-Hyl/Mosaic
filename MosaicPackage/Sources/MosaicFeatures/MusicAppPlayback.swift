@@ -325,12 +325,44 @@ enum MusicKitPlaybackValidation {
     return currentTitle == title
   }
 
+  static func stationQueueDidMaterialize(
+    currentID: String?,
+    currentTitle: String?,
+    playbackStatusPlaying: Bool,
+    playbackRate: Double
+  ) -> Bool {
+    playbackStatusPlaying
+      || playbackRate > 0
+      || currentEntryMatchesExpected(
+        currentID: currentID,
+        currentTitle: currentTitle,
+        expectedID: nil,
+        expectedTitle: nil
+      )
+  }
+
   static let restartCurrentEntryAfter: TimeInterval = 3
+
+  static func navigationMode(
+    activeMode: ActiveQueueMode,
+    stationIsLive: Bool,
+    hasCurrentTrack: Bool
+  ) -> ActiveQueueMode {
+    if activeMode == .station && (stationIsLive || !hasCurrentTrack) { return .none }
+    return activeMode
+  }
+
+  static func trackDuration(
+    current: TimeInterval?, nowPlaying: TimeInterval?, fallback: TimeInterval
+  ) -> TimeInterval {
+    [current, nowPlaying, fallback].compactMap { $0 }
+      .first(where: { $0.isFinite && $0 > 0 }) ?? 0
+  }
 
   static func isSkipCapable(_ activeMode: ActiveQueueMode) -> Bool {
     switch activeMode {
-    case .container, .song, .fallback: true
-    case .none, .loading, .station, .ended, .failed, .stopped, .stale: false
+    case .container, .song, .fallback, .station: true
+    case .none, .loading, .ended, .failed, .stopped, .stale: false
     }
   }
 
@@ -350,7 +382,7 @@ enum MusicKitPlaybackValidation {
     else {
       return false
     }
-    return true
+    return activeMode != .station || currentIndex > 0
   }
 
   static func canSkipNext(
@@ -395,6 +427,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   private var activeQueueMode: ActiveQueueMode = .none
   private var queueIsValidated = false
   private var loadedDuration: TimeInterval = 0
+  private var stationIsLive = true
   private var isWatchingPlayer = false
   private var playerObserverTask: Task<Void, Never>?
   private var pendingSongIDs: [String] = []
@@ -450,12 +483,13 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         pendingSongIDs = []
         let station = try await loadStation(id: soundtrack.id)
         guard isCurrent(generation) else { throw PlaybackQueueError.stale }
+        stationIsLive = station.isLive
         try await playNativeItem(
           ApplicationMusicPlayer.Queue(for: [station]),
           mode: .station,
           generation: generation,
           expectedID: nil,
-          expectedTitle: station.name,
+          expectedTitle: nil,
           duration: station.duration ?? 0
         )
       }
@@ -520,6 +554,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       guard self.isCurrentStart(generation: generation, assignment: assignment) else {
         return
       }
+      guard self.progress.canSkipNext else { return }
       do {
         SoundtrackDebugLog.notice("queue before skip next entries=\(ApplicationMusicPlayer.shared.queue.entries.count)")
         try await ApplicationMusicPlayer.shared.skipToNextEntry()
@@ -543,6 +578,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       guard self.isCurrentStart(generation: generation, assignment: assignment) else {
         return
       }
+      guard self.progress.canSkipPrevious else { return }
       let entries = Array(ApplicationMusicPlayer.shared.queue.entries)
       let currentIndex = Self.currentIndex(
         current: ApplicationMusicPlayer.shared.queue.currentEntry,
@@ -554,7 +590,7 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         SoundtrackDebugLog.notice(
           "queue before skip previous entries=\(entries.count) elapsed=\(elapsed)"
         )
-        if MusicKitPlaybackValidation.shouldRestartCurrentEntry(
+        if self.activeQueueMode != .station && MusicKitPlaybackValidation.shouldRestartCurrentEntry(
           elapsed: elapsed,
           hasPrevious: hasPrevious
         ) {
@@ -582,7 +618,9 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   }
 
   public func seek(to time: TimeInterval) {
-    ApplicationMusicPlayer.shared.playbackTime = max(0, time)
+    let duration = progress.duration
+    guard time.isFinite, duration > 0 else { return }
+    ApplicationMusicPlayer.shared.playbackTime = min(duration, max(0, time))
     onPlayerStateChange?()
   }
 
@@ -600,33 +638,49 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     let entryCount = max(entries.count, currentIndex.map { $0 + 1 } ?? 0)
     let state = player.state
     let playbackIsActive = state.playbackStatus == .playing || state.playbackStatus == .paused
+    let currentDuration: TimeInterval?
+    switch current?.item {
+    case .song(let song): currentDuration = song.duration
+    case .musicVideo(let video): currentDuration = video.duration
+    default: currentDuration = nil
+    }
+    let hasCurrentTrack: Bool
+    switch current?.item {
+    case .song, .musicVideo: hasCurrentTrack = true
+    default: hasCurrentTrack = false
+    }
+    let navigationMode = MusicKitPlaybackValidation.navigationMode(
+      activeMode: activeQueueMode, stationIsLive: stationIsLive,
+      hasCurrentTrack: hasCurrentTrack
+    )
     let canSkipPrevious = MusicKitPlaybackValidation.canSkipPrevious(
-      activeMode: activeQueueMode,
+      activeMode: navigationMode,
       queueIsValidated: queueIsValidated,
       currentIndex: currentIndex,
       entryCount: max(entryCount, 1),
       playbackIsActive: playbackIsActive
     )
     let canSkipNext = MusicKitPlaybackValidation.canSkipNext(
-      activeMode: activeQueueMode,
+      activeMode: navigationMode,
       queueIsValidated: queueIsValidated,
       currentIndex: currentIndex,
       entryCount: entryCount,
       playbackIsActive: playbackIsActive
     )
     let nowPlaying = MPNowPlayingInfoCenter.default().nowPlayingInfo
-    let elapsed =
-      (nowPlaying?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? NSNumber)?.doubleValue
-      ?? player.playbackTime
-    let duration =
-      (nowPlaying?[MPMediaItemPropertyPlaybackDuration] as? NSNumber)?.doubleValue
-      ?? loadedDuration
+    let elapsed = player.playbackTime
+    let duration = activeQueueMode == .station && stationIsLive ? 0 :
+      MusicKitPlaybackValidation.trackDuration(
+        current: currentDuration,
+        nowPlaying: (nowPlaying?[MPMediaItemPropertyPlaybackDuration] as? NSNumber)?.doubleValue,
+        fallback: loadedDuration
+      )
     let title = current?.title ?? nowPlaying?[MPMediaItemPropertyTitle] as? String
     let artist = current?.subtitle ?? nowPlaying?[MPMediaItemPropertyArtist] as? String
     let artworkURL = Self.artworkURL(for: current)
 
     return SoundtrackPlaybackProgress(
-      elapsed: max(0, elapsed),
+      elapsed: elapsed.isFinite ? max(0, elapsed) : 0,
       duration: max(0, duration),
       trackTitle: title,
       trackArtist: artist,
@@ -1003,7 +1057,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     try await startPlayer(
       generation: generation,
       assignment: assignment,
-      expectedTitle: expectedTitle ?? ""
+      expectedTitle: expectedTitle ?? "",
+      acceptsNonPlayingStatus: mode == .station
     )
     guard isCurrentStart(generation: generation, assignment: assignment) else {
       throw PlaybackQueueError.stale
@@ -1012,9 +1067,16 @@ public final class MusicAppPlayback: RoomMusicPlaying {
       assignment: assignment,
       generation: generation,
       expectedID: expectedID,
-      expectedTitle: expectedTitle
+      expectedTitle: expectedTitle,
+      station: mode == .station
     )
-    guard materialized else { throw PlaybackQueueError.notMaterialized }
+    if mode == .station {
+      if !materialized {
+        SoundtrackDebugLog.notice("station started without a materialized current entry")
+      }
+    } else {
+      guard materialized else { throw PlaybackQueueError.notMaterialized }
+    }
     guard isCurrentStart(generation: generation, assignment: assignment) else {
       throw PlaybackQueueError.stale
     }
@@ -1046,7 +1108,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   private func startPlayer(
     generation: Int,
     assignment: Int,
-    expectedTitle: String
+    expectedTitle: String,
+    acceptsNonPlayingStatus: Bool = false
   ) async throws {
     try requireCurrentStart(generation: generation, assignment: assignment)
     do {
@@ -1088,6 +1151,14 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     try await Task.sleep(for: .milliseconds(250))
     try requireCurrentStart(generation: generation, assignment: assignment)
     let finalState = ApplicationMusicPlayer.shared.state
+    let currentEntry = ApplicationMusicPlayer.shared.queue.currentEntry
+    if acceptsNonPlayingStatus {
+      didFailLastPlay = false
+      SoundtrackDebugLog.notice(
+        "station play accepted status=\(finalState.playbackStatus) rate=\(finalState.playbackRate) entry=\(currentEntry?.title ?? "nil")"
+      )
+      return
+    }
     guard finalState.playbackStatus == .playing, finalState.playbackRate > 0 else {
       didFailLastPlay = true
       SoundtrackDebugLog.error(
@@ -1102,7 +1173,8 @@ public final class MusicAppPlayback: RoomMusicPlaying {
     assignment: Int,
     generation: Int,
     expectedID: String?,
-    expectedTitle: String?
+    expectedTitle: String?,
+    station: Bool = false
   ) async -> Bool {
     for step in 0..<40 {
       guard isCurrentStart(generation: generation, assignment: assignment) else {
@@ -1113,7 +1185,18 @@ public final class MusicAppPlayback: RoomMusicPlaying {
         SoundtrackDebugLog.notice("queue materialization replaced assigned queue")
         return false
       }
-      if let current = queue.currentEntry,
+      let current = queue.currentEntry
+      let state = ApplicationMusicPlayer.shared.state
+      if station {
+        if MusicKitPlaybackValidation.stationQueueDidMaterialize(
+          currentID: current?.item?.id.rawValue,
+          currentTitle: current?.title,
+          playbackStatusPlaying: state.playbackStatus == .playing,
+          playbackRate: Double(state.playbackRate)
+        ) {
+          return true
+        }
+      } else if let current,
         MusicKitPlaybackValidation.currentEntryMatchesExpected(
           currentID: current.item?.id.rawValue,
           currentTitle: current.title,

@@ -20,6 +20,8 @@ public final class InfiniteCanvasNSView: NSView {
   private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
   private var pendingCircleClick: (id: UUID, point: CGPoint, cancelled: Bool, dragging: Bool)?
   private var circleConnectionDragActive = false
+  private var hubDropCancelled = false
+  private var tileDragExceededSlop = false
   private var pendingCircleHoverAction: (
     id: UUID, action: WorkspaceCirclePreviewView.HoverAction, start: CGPoint, cancelled: Bool
   )?
@@ -161,6 +163,7 @@ public final class InfiniteCanvasNSView: NSView {
   /// Movement beyond this counts as a drag rather than a click.
   private let dragActivationSlop: CGFloat = 3
   private var pendingOverviewPickID: CanvasNodeID?
+  private var pendingOverviewWorkspaceID: UUID?
 
   private static let wireAgentPrefix = "mosaic.agent."
 
@@ -624,6 +627,18 @@ public final class InfiniteCanvasNSView: NSView {
     return .blank(workspaceID: session.workspaceID, point: transform.worldPoint(for: point))
   }
 
+  func circleHubDropTarget(at point: CGPoint) -> UUID? {
+    guard !hubDropCancelled, tileDragExceededSlop, !snapshot.isOverviewing,
+      maximizePresentation() == nil, bounds.contains(point), !dragNodeIDs.isEmpty,
+      dragNodeIDs.allSatisfy({ id in
+        snapshot.nodes.contains { $0.id == id && $0.workspaceID == nil }
+      }),
+      let hubID = workspaceHarness.circleHubHit(at: point),
+      snapshot.workspaces.filter({ $0.workspace.id == hubID }).count == 1
+    else { return nil }
+    return hubID
+  }
+
   private func refreshSuppressedWorkspaceMembers() {
     let previouslyAggregatedIDs = zoomAggregatedWorkspaceIDs
     zoomAggregatedWorkspaceIDs = []
@@ -800,6 +815,20 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   public var cameraViewport: CanvasViewport { transform.viewport }
+
+  public func centerCamera(on point: CanvasPoint, animated: Bool) {
+    let target = CanvasViewport(center: point, zoom: cameraViewport.zoom)
+    if animated {
+      moveCamera(to: target, duration: 0.28)
+    } else {
+      applyInteractiveViewport(target)
+    }
+  }
+
+  public func finishInteractiveCamera() {
+    guard isInteracting, cameraAnimation == nil else { return }
+    finishCameraMove(to: transform.viewport, completion: nil)
+  }
 
   /// Tour driver: a pointer hover without a real cursor, so hub handles and
   /// summaries appear for a scripted take. Synthesized keys and clicks reach
@@ -1151,7 +1180,12 @@ public final class InfiniteCanvasNSView: NSView {
   public override func mouseDown(with event: NSEvent) {
     circleConnectionDragActive = false
     pendingCircleHoverAction = nil
+    hubDropCancelled = false
+    tileDragExceededSlop = false
+    pendingOverviewPickID = nil
+    pendingOverviewWorkspaceID = nil
     workspaceHarness.circlePreview.cancelConnectionPreview()
+    workspaceHarness.circlePreview.setHubDropTarget(nil)
     if pendingCircleClick?.dragging == true { _ = workspaceHarness.cancelActiveHubDrag() }
     pendingCircleClick = nil
     onCanvasFloorClick?()
@@ -1401,14 +1435,19 @@ public final class InfiniteCanvasNSView: NSView {
   // MARK: - Tile gestures (shared between the canvas and fullscreen)
 
   private func handleOverviewMouseDown(at viewPoint: CGPoint) {
+    pendingOverviewPickID = nil
+    pendingOverviewWorkspaceID = nil
     if spaceKeyDown {
       beginPan(at: viewPoint)
       return
     }
-    let worldPoint = transform.worldPoint(for: viewPoint)
-    guard let node = hitTestNode(at: worldPoint) else { return }
-    pendingOverviewPickID = node.id
     mouseDownViewPoint = viewPoint
+    let worldPoint = transform.worldPoint(for: viewPoint)
+    if let node = hitTestNode(at: worldPoint) {
+      pendingOverviewPickID = node.id
+      return
+    }
+    pendingOverviewWorkspaceID = workspaceHarness.overviewCircleHubHit(at: viewPoint)
   }
 
   private func overviewAttentionStore() -> TileAttentionStore? {
@@ -1732,6 +1771,12 @@ public final class InfiniteCanvasNSView: NSView {
       rebuildSpatialIndex()
       showAlignmentGuides(guides)
       syncHostViews()
+      if let start = mouseDownViewPoint,
+        hypot(viewPoint.x - start.x, viewPoint.y - start.y) > dragActivationSlop
+      {
+        tileDragExceededSlop = true
+      }
+      workspaceHarness.circlePreview.setHubDropTarget(circleHubDropTarget(at: viewPoint))
       return
     }
   }
@@ -1868,13 +1913,20 @@ public final class InfiniteCanvasNSView: NSView {
       return
     }
 
-    if snapshot.isOverviewing, let pendingOverviewPickID, let mouseDownViewPoint {
+    if snapshot.isOverviewing, let mouseDownViewPoint,
+      pendingOverviewPickID != nil || pendingOverviewWorkspaceID != nil
+    {
       let end = convert(event.locationInWindow, from: nil)
       let moved = hypot(end.x - mouseDownViewPoint.x, end.y - mouseDownViewPoint.y)
       if moved <= dragActivationSlop {
-        callbacks.overviewPickRequested(pendingOverviewPickID)
+        if let pendingOverviewPickID {
+          callbacks.overviewPickRequested(pendingOverviewPickID)
+        } else if let pendingOverviewWorkspaceID {
+          callbacks.overviewWorkspacePickRequested(pendingOverviewWorkspaceID)
+        }
       }
-      self.pendingOverviewPickID = nil
+      pendingOverviewPickID = nil
+      pendingOverviewWorkspaceID = nil
       self.mouseDownViewPoint = nil
       return
     }
@@ -1930,6 +1982,9 @@ public final class InfiniteCanvasNSView: NSView {
       dragStartWorldPoint = nil
       dragStartFrames = [:]
       dragNodeIDs = []
+      hubDropCancelled = false
+      tileDragExceededSlop = false
+      workspaceHarness.circlePreview.setHubDropTarget(nil)
       isInteracting = false
       clearAlignmentGuides()
     }
@@ -1941,7 +1996,12 @@ public final class InfiniteCanvasNSView: NSView {
         }
         return CanvasNodeFrameUpdate(id: node.id, frame: node.frame)
       }
-      if !updates.isEmpty {
+      let drop = circleHubDropTarget(at: convert(event.locationInWindow, from: nil))
+      workspaceHarness.circlePreview.setHubDropTarget(nil)
+      if let drop {
+        let ids = snapshot.nodes.filter { dragNodeIDs.contains($0.id) }.map(\.id)
+        callbacks.circleHubDropConnectRequested(ids, drop, updates)
+      } else if !updates.isEmpty {
         callbacks.nodesMoved(updates)
       }
       syncHostViews()
@@ -2031,6 +2091,11 @@ public final class InfiniteCanvasNSView: NSView {
     }
     if event.keyCode == 53, circleConnectionDragActive {
       workspaceHarness.circlePreview.cancelConnectionPreview()
+      return
+    }
+    if event.keyCode == 53, tileDragExceededSlop, !dragNodeIDs.isEmpty {
+      hubDropCancelled = true
+      workspaceHarness.circlePreview.setHubDropTarget(nil)
       return
     }
     let circleKeyFlags = event.modifierFlags.intersection([.shift, .command, .option, .control])

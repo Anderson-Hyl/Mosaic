@@ -754,6 +754,9 @@ public struct AppFeature {
     case workspaceWireCreateTileTapped(workspaceID: UUID, kind: CanvasNodeKind, agent: AgentTool?, point: CanvasPoint)
     /// Circle wire released on a free tile: it joins the workspace in place.
     case workspaceWireConnectTileTapped(workspaceID: UUID, nodeID: CanvasNodeID)
+    case workspaceHubDropConnectTapped(
+      workspaceID: UUID, nodeIDs: [CanvasNodeID], frameUpdates: [CanvasNodeFrameUpdate]
+    )
     case workspaceFocusAbandoned
     /// A free tile picked in the sidebar: point the camera at it and fit it,
     /// the same move picking a workspace makes.
@@ -969,6 +972,7 @@ public struct AppFeature {
       .inspectorAddTileTapped,
       .workspaceWireCreateTileTapped,
       .workspaceWireConnectTileTapped,
+      .workspaceHubDropConnectTapped,
       .canvas(.cloneTile),
       .canvas(.filesDropped),
       .canvas(.deleteSelection),
@@ -1117,6 +1121,29 @@ public struct AppFeature {
         nodeIDs: Array(ids),
         workspaceID: workspaceID
       )
+    }
+    return true
+  }
+
+  private static func connectFreeTiles(
+    nodeIDs: [CanvasNodeID],
+    workspaceID: UUID,
+    frameUpdates: [CanvasNodeFrameUpdate] = [],
+    state: inout State
+  ) -> Bool {
+    guard state.phase == .ready, state.roomID != nil,
+      !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
+      !state.canvas.isPresentingMaximize,
+      state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
+      !nodeIDs.isEmpty,
+      Set(nodeIDs).count == nodeIDs.count,
+      nodeIDs.allSatisfy({ state.canvas.nodes[id: $0]?.workspaceID == nil }),
+      applyWorkspaceMembership(
+        nodeIDs: nodeIDs, workspaceID: workspaceID, frameUpdates: frameUpdates, state: &state)
+    else { return false }
+    state.expandedWorkspaceID = workspaceID
+    if state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true {
+      state.revealedWorkspaceMemberIDs.formUnion(nodeIDs)
     }
     return true
   }
@@ -1376,20 +1403,15 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case let .workspaceWireConnectTileTapped(workspaceID, nodeID):
-        // Membership only: the tile keeps its frame, content, runtime and
-        // selection. A folded workspace shows the newcomer temporarily, the
-        // same way a wire-created member stays visible.
-        guard state.phase == .ready, state.roomID != nil,
-          !state.isAppLocked, state.overview == nil, !state.isModalSheetPresented,
-          !state.canvas.isPresentingMaximize,
-          state.canvas.workspaceDomains.filter({ $0.id == workspaceID }).count == 1,
-          state.canvas.nodes[id: nodeID]?.workspaceID == nil,
-          Self.applyWorkspaceMembership(nodeIDs: [nodeID], workspaceID: workspaceID, state: &state)
+        guard Self.connectFreeTiles(
+          nodeIDs: [nodeID], workspaceID: workspaceID, state: &state)
         else { return .none }
-        state.expandedWorkspaceID = workspaceID
-        if state.canvas.workspaceDomains.first(where: { $0.id == workspaceID })?.isFolded == true {
-          state.revealedWorkspaceMemberIDs.insert(nodeID)
-        }
+        return persistCanvasEffect(state: state)
+
+      case let .workspaceHubDropConnectTapped(workspaceID, nodeIDs, frameUpdates):
+        guard Self.connectFreeTiles(
+          nodeIDs: nodeIDs, workspaceID: workspaceID, frameUpdates: frameUpdates, state: &state)
+        else { return .none }
         return persistCanvasEffect(state: state)
 
       case let .inspectorAddTileTapped(workspaceID, kind, agent):

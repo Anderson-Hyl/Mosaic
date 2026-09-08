@@ -694,8 +694,17 @@ public final class WorkspaceHarnessController {
   }
 
   func circleHubHit(at point: CGPoint) -> UUID? {
+    hubHit(at: point, duringOverview: false)
+  }
+
+  func overviewCircleHubHit(at point: CGPoint) -> UUID? {
+    hubHit(at: point, duringOverview: true)
+  }
+
+  private func hubHit(at point: CGPoint, duringOverview: Bool) -> UUID? {
     guard isEnabled, !circlePreview.isHidden,
-      !currentOverviewing, circlePreview.bounds.contains(point) else { return nil }
+      currentOverviewing == duringOverview,
+      circlePreview.bounds.contains(point) else { return nil }
     return circlePreview.items.last { item in
       let radius = max(12, item.circle.width / 2)
       return hypot(point.x - item.circle.midX, point.y - item.circle.midY) <= radius

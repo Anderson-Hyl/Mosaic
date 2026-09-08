@@ -8,7 +8,11 @@ import MosaicComponents
 final class SoundtrackPopover {
   let transport = SoundtrackTransportView(frame: .zero)
   private let content = NSView(frame: .zero)
-  private let changeButton = MosaicButton(title: "Change Soundtrack…", style: .secondary)
+  private let changeButton = MosaicButton(
+    title: "Change Soundtrack…", systemImage: "music.note.list", style: .plain
+  )
+  private let separator = NSBox()
+  private let shortcutLabel = NSTextField(labelWithString: "⌘U")
   private var popover: NSPopover?
   private var didInstallContent = false
   var onChangeSoundtrack: (() -> Void)?
@@ -20,10 +24,20 @@ final class SoundtrackPopover {
     changeButton.setContentHuggingPriority(.required, for: .vertical)
     changeButton.setContentCompressionResistancePriority(.required, for: .vertical)
     changeButton.onActivate = { [weak self] in self?.changeSoundtrack() }
+    changeButton.toolTip = "Choose a soundtrack (⌘U)"
+    separator.boxType = .separator
+    separator.translatesAutoresizingMaskIntoConstraints = false
+    shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
+    shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
+    shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    shortcutLabel.setAccessibilityElement(false)
+    apply(theme: .standard)
   }
 
   func apply(theme: MosaicTheme) {
     changeButton.theme = theme
+    shortcutLabel.font = theme.fontCaption
+    shortcutLabel.textColor = theme.colors.grayText
   }
 
   private func changeSoundtrack() {
@@ -60,15 +74,23 @@ final class SoundtrackPopover {
     transport.translatesAutoresizingMaskIntoConstraints = false
     content.addSubview(transport)
     content.addSubview(changeButton)
+    content.addSubview(separator)
+    content.addSubview(shortcutLabel)
     let inset = MosaicTheme.standard.spacingM
     NSLayoutConstraint.activate([
       transport.topAnchor.constraint(equalTo: content.topAnchor),
       transport.leadingAnchor.constraint(equalTo: content.leadingAnchor),
       transport.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-      changeButton.topAnchor.constraint(equalTo: transport.bottomAnchor),
-      changeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: inset),
-      changeButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -inset),
-      changeButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -inset),
+      separator.topAnchor.constraint(equalTo: transport.bottomAnchor),
+      separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: inset),
+      separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -inset),
+      separator.heightAnchor.constraint(equalToConstant: 1),
+      changeButton.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: MosaicTheme.standard.spacingXS),
+      changeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      changeButton.trailingAnchor.constraint(lessThanOrEqualTo: shortcutLabel.leadingAnchor, constant: -inset),
+      changeButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -MosaicTheme.standard.spacingS),
+      shortcutLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -inset),
+      shortcutLabel.centerYAnchor.constraint(equalTo: changeButton.centerYAnchor),
     ])
   }
 
@@ -84,6 +106,7 @@ final class SoundtrackPopover {
       height: transport.intrinsicContentSize.height
         + changeButton.intrinsicContentSize.height
         + MosaicTheme.standard.spacingM
+        + 1
     )
   }
 

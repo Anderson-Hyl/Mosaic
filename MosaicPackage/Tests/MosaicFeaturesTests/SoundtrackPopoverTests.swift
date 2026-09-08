@@ -36,15 +36,17 @@ struct SoundtrackPopoverTests {
     let inset = MosaicTheme.standard.spacingM
 
     #expect(button.title == "Change Soundtrack…")
-    #expect(button.style == .secondary)
+    #expect(button.style == .plain)
+    #expect(button.systemImage == "music.note.list")
     #expect(button.theme == .standard)
     #expect(abs(content.bounds.width - popover.transport.intrinsicContentSize.width) < 0.5)
-    #expect(abs(button.frame.minX - inset) < 0.5)
-    #expect(abs(content.bounds.maxX - button.frame.maxX - inset) < 0.5)
-    #expect(abs(button.frame.minY - inset) < 0.5)
+    #expect(abs(button.frame.minX) < 0.5)
+    #expect(button.frame.width < content.bounds.width - inset * 2)
+    #expect(abs(button.frame.minY - MosaicTheme.standard.spacingS) < 0.5)
     #expect(abs(button.frame.height - MosaicTheme.standard.controlHeight) < 0.5)
-    #expect(abs(button.frame.maxY - popover.transport.frame.minY) < 0.5)
-    #expect(abs(content.bounds.height - (button.frame.maxY + popover.transport.frame.height)) < 0.5)
+    let footerGap = MosaicTheme.standard.spacingXS + 1
+    #expect(abs(popover.transport.frame.minY - button.frame.maxY - footerGap) < 0.5)
+    #expect(abs(content.bounds.height - (button.frame.maxY + footerGap + popover.transport.frame.height)) < 0.5)
 
     var fired = 0
     popover.onChangeSoundtrack = { fired += 1 }

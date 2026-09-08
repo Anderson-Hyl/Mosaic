@@ -218,6 +218,8 @@ public struct CanvasSceneCallbacks: Sendable {
   /// The circle wire was released on a free tile: connect it to the workspace.
   public var circleWireConnectTileRequested:
     @MainActor @Sendable (CanvasNodeID, UUID) -> Void = { _, _ in }
+  public var circleHubDropConnectRequested:
+    @MainActor @Sendable ([CanvasNodeID], UUID, [CanvasNodeFrameUpdate]) -> Void = { _, _, _ in }
   public var workspaceRadialArrangementRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceArrangementMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in }
   public var workspaceIdentityEditRequested: @MainActor @Sendable (UUID) -> Void = { _ in }

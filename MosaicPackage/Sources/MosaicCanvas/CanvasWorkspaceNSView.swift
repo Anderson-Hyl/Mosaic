@@ -316,6 +316,15 @@ public final class CanvasWorkspaceNSView: NSView {
       }
       return false
     }
+    minimapView.onJumpToWorld = { [weak self] point in
+      self?.canvasView.centerCamera(on: point, animated: true)
+    }
+    minimapView.onScrubToWorld = { [weak self] point in
+      self?.canvasView.centerCamera(on: point, animated: false)
+    }
+    minimapView.onScrubEnded = { [weak self] in
+      self?.canvasView.finishInteractiveCamera()
+    }
     // Mid-gesture frames (pans, zooms) never reach the store; the minimap
     // follows the canvas directly.
     canvasView.onSceneUpdated = { [weak self] snapshot in

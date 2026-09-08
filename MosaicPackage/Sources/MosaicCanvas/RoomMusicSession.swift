@@ -253,8 +253,7 @@ public final class RoomMusicSession {
         let artist = soundtrack.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         next.trackArtist = artist.isEmpty ? soundtrack.kind.label : artist
       }
-      let canUseNativeNeighbors = soundtrack.kind != .station
-        && (phase == .playing || phase == .paused)
+      let canUseNativeNeighbors = phase == .playing || phase == .paused
       if !canUseNativeNeighbors {
         next.canSkipPrevious = false
         next.canSkipNext = false
@@ -338,16 +337,18 @@ public final class RoomMusicSession {
     guard soundtrack != nil, !isLocked, !isUserPaused else { return }
     switch phase {
     case .loading:
-      if player.didFailLastPlay {
-        phase = .failed
-      } else if player.isActuallyPlaying {
+      if player.isActuallyPlaying {
         phase = .playing
         loadedSoundtrackID = soundtrack?.id
+      } else if player.didFailLastPlay {
+        phase = .failed
       }
     case .playing:
-      if player.didFailLastPlay {
+      if player.isActuallyPlaying {
+        break
+      } else if player.didFailLastPlay {
         phase = .failed
-      } else if !player.isActuallyPlaying {
+      } else {
         phase = .ended
         loadedSoundtrackID = nil
       }

@@ -571,12 +571,16 @@ Tile 标记先画，Hub 后画，不追加标题、数量或连接线；密集�
 
 范围仍包含全部成员，fold 只隐藏成员标记（runtime reveal 除外），避免折叠时地图比例跳变。
 选中 / reveal 变化即时同步；Hub 拖动沿用交互发布节流，结束时刷新最终位置。
-保持被动概览，不增加点击导航。未改变默认 renderer。
+当时保持被动概览，不增加点击导航。未改变默认 renderer。
 
 21 tests / 3 suites 与 Debug build 通过，覆盖尺寸上下限 / 边缘、矩形范围隔离、
 fold 与 reveal、深浅模式颜色，以及原 Hub 外观回归。日志
 `/tmp/mosaic-minimap-hub-tests.log`、`/tmp/mosaic-minimap-hub-build.log`。
 尚未重启，密集场景下实际辨识度待手动验收。
+
+### 小地图点击导航
+
+小地图点击把镜头中心移到对应世界坐标，当前缩放不变；点在 Hub 标记上则对准该锚点。拖过 slop 时跟手平移，松手再 settle。⌥O 俯瞰里点击不导航。未改持久化、undo、MCP。
 
 ### V3r13 拖线接入已有 tile
 
@@ -594,7 +598,7 @@ maximize、唯一 Workspace 与 tile 当前无归属，复用 applyWorkspaceMemb
 51 tests / 3 suites 与 Debug build 通过：真实 mouseDown / drag / mouseUp 三种分流（连接、
 他组成员、Esc）、候选进出、线端吸附几何、深浅色描边像素与清除、folded / unfolded 下数据库
 保存与单步撤销、成员 / 未知目标零 mutation。日志 `/tmp/mosaic-wire-connect-tests.log`、
-`/tmp/mosaic-wire-connect-build.log`。未重启，真实观感待手动验收；tile 拖到 Hub 上的反向手势未做。
+`/tmp/mosaic-wire-connect-build.log`。未重启，真实观感待手动验收。反向手势见 V3r15。
 
 ### V3r14 Hub tour 实拍与驱动修正
 
@@ -615,3 +619,25 @@ waiting 仍 `N waiting`。名称框按弦长取宽（80pt → 72），整词不�
 截断名称进入 hover 摘要。Inspector 底部仍有 Fit / Fold / Edit；hover 在直径 ≥ 56pt 时提供同一组
 动作加原有 Arrange，Members 区不再放 Arrange Radially 按钮（More 与 ⌥⌘L 保留）。
 拖出 slop 或 Esc 取消 hover 点击。90 tests / 5 suites（WorkspaceCircle + Inspector）通过。
+
+### V3r15 拖 tile 到 Hub 接入
+
+V3r13 只从 Hub 拉线接到自由 tile。反向：拖动**全部无归属**的选中 tile，指针落到圆形 Hub 上时 Hub 出现身份色虚线环；松手接入，并把这次拖动的 frame 与 membership 写进同一次 undo。已归属成员上松手只移动，不换接。Esc 取消接入，移动仍提交。单击不接入。折叠组临时露出新成员，与拉线接入相同。电路圆角正交走线不变。
+
+线形已是产品现状（`39be803`，契约 R3）；本步不改路由。
+
+## 圆周操作自动等分（2026-09-08）
+
+用户确认：放大 hover 按钮，将包含连接入口的全部可用操作按数量等分；
+新增第六个入口时不再手动调整角度或坐标。
+
+- 按钮使用 28pt（`MosaicTheme.controlHeight`），SF Symbol 13pt；普通中性描边，
+  仅指针所在按钮使用强调描边和 hover 洗染。
+- `hoverControls(for:)` 是可见入口列表，连接入口排第一并固定在右侧；其余由
+  `HoverAction.allCases` 按成员条件过滤后生成。空组为三个入口，有成员为五个。
+- `radialControlFrames(count:in:)` 使用 `2π / count`，5 个为 72°、6 个为 60°；
+  不含按数量分支的坐标表。新增动作需实现其行为，但无需修改圆周布局算法。
+- 小 Hub 上按相邻按钮弦长预留 4pt 间隔，必要时仅扩大屏幕上的操作环半径；
+  不改变 Hub 世界几何、成员 frame、Fit bounds 或既有关系线端点。
+- 连接命中、操作命中、绘制与裁剪范围共享入口 frame。caption/context 为按钮
+  预留底部空间，悬停不会推动文字。小于 56pt 时保持原有控件隐藏策略。

@@ -338,6 +338,50 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
+  func stationMaterializationAcceptsThePlayingSongInsteadOfTheStationName() {
+    #expect(
+      MusicKitPlaybackValidation.stationQueueDidMaterialize(
+        currentID: "song.now",
+        currentTitle: "Now Playing",
+        playbackStatusPlaying: false,
+        playbackRate: 0
+      )
+    )
+    #expect(
+      MusicKitPlaybackValidation.stationQueueDidMaterialize(
+        currentID: nil,
+        currentTitle: nil,
+        playbackStatusPlaying: true,
+        playbackRate: 0
+      )
+    )
+    #expect(
+      MusicKitPlaybackValidation.stationQueueDidMaterialize(
+        currentID: nil,
+        currentTitle: nil,
+        playbackStatusPlaying: false,
+        playbackRate: 1
+      )
+    )
+    #expect(
+      MusicKitPlaybackValidation.stationQueueDidMaterialize(
+        currentID: nil,
+        currentTitle: nil,
+        playbackStatusPlaying: false,
+        playbackRate: 0
+      ) == false
+    )
+    #expect(
+      MusicKitPlaybackValidation.currentEntryMatchesExpected(
+        currentID: "song.now",
+        currentTitle: "Now Playing",
+        expectedID: nil,
+        expectedTitle: "Apple Music 1"
+      ) == false
+    )
+  }
+
+  @Test
   func staleGenerationOrQueueAssignmentCannotCommit() {
     #expect(MusicKitPlaybackValidation.generationMatches(expected: 7, current: 7))
     #expect(MusicKitPlaybackValidation.generationMatches(expected: 6, current: 7) == false)
@@ -468,9 +512,9 @@ struct MusicAppPlaybackTests {
   }
 
   @Test
-  func stationAndUnvalidatedQueuesDisableBothDirections() {
+  func inactiveAndUnvalidatedQueuesDisableBothDirections() {
     let blocked: [ActiveQueueMode] = [
-      .none, .loading, .station, .ended, .failed, .stopped, .stale,
+      .none, .loading, .ended, .failed, .stopped, .stale,
     ]
     for mode in blocked {
       #expect(
@@ -510,6 +554,59 @@ struct MusicAppPlaybackTests {
         playbackIsActive: false
       ) == false
     )
+  }
+
+  @Test
+  func programmedStationUsesOnlyMaterializedNeighbors() {
+    for index in 0..<3 {
+      #expect(MusicKitPlaybackValidation.canSkipNext(
+        activeMode: .station, queueIsValidated: true, currentIndex: index,
+        entryCount: 3, playbackIsActive: true
+      ) == (index < 2))
+      #expect(MusicKitPlaybackValidation.canSkipPrevious(
+        activeMode: .station, queueIsValidated: true, currentIndex: index,
+        entryCount: 3, playbackIsActive: true
+      ) == (index > 0))
+    }
+    for validated in [false, true] {
+      for active in [false, true] where !validated || !active {
+        #expect(!MusicKitPlaybackValidation.canSkipNext(
+          activeMode: .station, queueIsValidated: validated, currentIndex: 1,
+          entryCount: 3, playbackIsActive: active
+        ))
+        #expect(!MusicKitPlaybackValidation.canSkipPrevious(
+          activeMode: .station, queueIsValidated: validated, currentIndex: 1,
+          entryCount: 3, playbackIsActive: active
+        ))
+      }
+    }
+  }
+
+  @Test
+  func liveOrUnmaterializedStationsCannotNavigate() {
+    for live in [false, true] {
+      for hasTrack in [false, true] {
+        #expect(MusicKitPlaybackValidation.navigationMode(
+          activeMode: .station, stationIsLive: live, hasCurrentTrack: hasTrack
+        ) == (!live && hasTrack ? .station : .none))
+      }
+    }
+  }
+
+  @Test
+  func durationFollowsTheCurrentSongAndIgnoresInvalidValues() {
+    #expect(MusicKitPlaybackValidation.trackDuration(
+      current: 245, nowPlaying: 180, fallback: 0
+    ) == 245)
+    #expect(MusicKitPlaybackValidation.trackDuration(
+      current: 172, nowPlaying: 245, fallback: 0
+    ) == 172)
+    #expect(MusicKitPlaybackValidation.trackDuration(
+      current: nil, nowPlaying: 0, fallback: 200
+    ) == 200)
+    #expect(MusicKitPlaybackValidation.trackDuration(
+      current: .nan, nowPlaying: .infinity, fallback: 0
+    ) == 0)
   }
 
   @Test

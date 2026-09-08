@@ -16,6 +16,13 @@ public final class CanvasMinimapView: NSView {
   private var revealedMemberIDs: Set<CanvasNodeID> = []
   private var surfaceColors: [NSColor] = []
   private var gradients: [WorkspaceAccent: NSGradient] = [:]
+  private var pressStart: CGPoint?
+  private var isScrubbing = false
+  private let dragSlop: CGFloat = 3
+
+  var onJumpToWorld: ((CanvasPoint) -> Void)?
+  var onScrubToWorld: ((CanvasPoint) -> Void)?
+  var onScrubEnded: (() -> Void)?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -25,6 +32,7 @@ public final class CanvasMinimapView: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
     setAccessibilityLabel("Canvas Overview")
+    setAccessibilityHelp("Click a place on the map to move the camera there.")
   }
 
   @available(*, unavailable)
@@ -58,9 +66,44 @@ public final class CanvasMinimapView: NSView {
     }
   }
 
+  public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  public override func resetCursorRects() {
+    addCursorRect(bounds.insetBy(dx: 8, dy: 8), cursor: .pointingHand)
+  }
+
   /// The map is chrome over the canvas; its clicks must not fall through and
   /// pan the world behind it.
-  public override func mouseDown(with event: NSEvent) {}
+  public override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    pressStart = point
+    isScrubbing = false
+  }
+
+  public override func mouseDragged(with event: NSEvent) {
+    guard let start = pressStart, !snapshot.isOverviewing else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    if !isScrubbing, hypot(point.x - start.x, point.y - start.y) <= dragSlop { return }
+    isScrubbing = true
+    if let world = navigationTarget(at: point) { onScrubToWorld?(world) }
+  }
+
+  public override func mouseUp(with event: NSEvent) {
+    defer {
+      pressStart = nil
+      isScrubbing = false
+    }
+    guard !snapshot.isOverviewing else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    if isScrubbing {
+      if let world = navigationTarget(at: point) { onScrubToWorld?(world) }
+      onScrubEnded?()
+      return
+    }
+    if let world = navigationTarget(at: pressStart ?? point) {
+      onJumpToWorld?(world)
+    }
+  }
 
   public override func rightMouseDown(with event: NSEvent) {}
 
@@ -72,6 +115,45 @@ public final class CanvasMinimapView: NSView {
     }
     for node in snapshot.nodes { world = world.union(node.frame) }
     return world.isEmpty ? world : world.expanded(by: 80)
+  }
+
+  static func worldPoint(at point: CGPoint, bounds: CGRect, world: CanvasRect) -> CanvasPoint? {
+    guard !world.isEmpty, world.width > 0, world.height > 0 else { return nil }
+    let content = bounds.insetBy(dx: 8, dy: 8)
+    guard content.width >= 18, content.height >= 18 else { return nil }
+    let scale = min(content.width / world.width, content.height / world.height)
+    guard scale.isFinite, scale > 0 else { return nil }
+    let origin = CGPoint(
+      x: content.midX - world.width * scale / 2,
+      y: content.midY - world.height * scale / 2
+    )
+    let clamped = CGPoint(
+      x: min(max(point.x, content.minX), content.maxX),
+      y: min(max(point.y, content.minY), content.maxY)
+    )
+    return CanvasPoint(
+      x: world.minX + (clamped.x - origin.x) / scale,
+      y: world.minY + (clamped.y - origin.y) / scale
+    )
+  }
+
+  func navigationTarget(at point: CGPoint) -> CanvasPoint? {
+    let world = Self.worldBounds(snapshot: snapshot, hubs: hubWorkspaces)
+    guard !world.isEmpty else { return nil }
+    let content = bounds.insetBy(dx: 8, dy: 8)
+    let ordered = hubWorkspaces.filter { $0.id != activeWorkspaceID }
+      + hubWorkspaces.filter { $0.id == activeWorkspaceID }
+    var hub: CanvasPoint?
+    for workspace in ordered {
+      guard let anchor = workspace.anchor,
+        let rect = Self.hubRect(anchor: anchor, world: world, content: content)
+      else { continue }
+      if hypot(point.x - rect.midX, point.y - rect.midY) <= rect.width / 2 {
+        hub = anchor
+      }
+    }
+    if let hub { return hub }
+    return Self.worldPoint(at: point, bounds: bounds, world: world)
   }
 
   static func hubRect(anchor: CanvasPoint, world: CanvasRect, content: CGRect) -> CGRect? {
