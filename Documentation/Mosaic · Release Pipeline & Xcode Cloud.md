@@ -1,7 +1,7 @@
 # Mosaic · Release Pipeline & Xcode Cloud
 
 2026-09-08。发布源码、测试、包体与主页必须对应同一提交。
-本轮准备流程，不发布尚未提交的 `sparkle` 工作区。
+Sparkle 前置流程、D2 与房间保存顺序修复已收拢到本地 main；正式分发尚未执行。
 
 ## 本地入口
 
@@ -30,7 +30,9 @@ app 公证/staple → `Mosaic-<marketing>-<build>.dmg` → DMG 公证/staple →
 
 发布 metadata 包含源 SHA、版本、build、架构、哈希、大小和测试记录。
 build 必须是递增正整数。即使文件名不同，也不能复用同一 build 发布不同字节。
-首个公开版本仍计划为 `1.0.1 (1)`；Sparkle D2 尚未完成，缺少正式 feed 的 app 会在发布前被拒绝。
+首个公开版本仍计划为 `1.0.1 (1)`；Sparkle D2 已接入正式 feed 与检查入口，验证记录见
+`Mosaic · Sparkle Integration.md` §12。缺少正式 feed 的 app 仍会在发布前被拒绝，
+D2 本地检查不能替代公证与 A→B 安装验收。
 
 ## 测试门槛
 

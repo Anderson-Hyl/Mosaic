@@ -6,6 +6,7 @@ import MosaicFeatures
 
 @MainActor
 final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
+  let appUpdater = AppUpdater.makeForCurrentApp()
   private var windowController: MosaicWindowController?
   private let whatsNew = MosaicTourWindowController()
   private var whatsNewObserver: NSObjectProtocol?
@@ -23,6 +24,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     self.windowController = windowController
     if !presentWhatsNewOnLaunch() {
       showMainWindow()
+      appUpdater?.startIfNeeded()
     }
     #if DEBUG
       synthesizeRightClickIfRequested()
@@ -172,13 +174,14 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
 
   private func confirmTermination() async -> Bool {
     let census = windowController?.rootController?.liveSessionCensus() ?? LiveSessionCensus()
-    if let prompt = TerminationPrompt.liveSessions(census, reason: .quit) {
+    let reason: TerminationReason = appUpdater?.isInstallingUpdate == true ? .updateInstall : .quit
+    if let prompt = TerminationPrompt.liveSessions(census, reason: reason) {
       let alert = NSAlert()
       alert.messageText = prompt.message
       alert.informativeText = prompt.informative
       alert.alertStyle = .warning
       alert.addButton(withTitle: prompt.proceedTitle)
-      alert.addButton(withTitle: "Cancel")
+      alert.addButton(withTitle: reason == .updateInstall ? "Later" : "Cancel")
       if alert.runModal() != .alertFirstButtonReturn {
         return false
       }
@@ -225,27 +228,24 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     guard !WhatsNew.skipsAutomaticPresentation else { return false }
     let revision = WhatsNew.contentRevision
     guard WhatsNewRecord.shouldPresent(currentRevision: revision) else { return false }
-    let window = presentWhatsNew(marking: revision) { [weak self] in
+    presentWhatsNew(marking: revision) { [weak self] in
       MainActor.assumeIsolated { self?.showMainWindow() }
-    }
-    // Synchronous on purpose: a queued block lands a runloop turn later, and
-    // by then AppKit has already seen the tour close as the last window.
-    whatsNewObserver = NotificationCenter.default.addObserver(
-      forName: NSWindow.willCloseNotification,
-      object: window,
-      queue: nil
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.finishLaunchTour() }
     }
     return true
   }
 
-  private func finishLaunchTour() {
+  private func finishTour() {
     if let whatsNewObserver {
       NotificationCenter.default.removeObserver(whatsNewObserver)
       self.whatsNewObserver = nil
     }
+    appUpdater?.tourWindow = nil
     showMainWindow()
+    // willClose arrives before the tour controller has removed its window.
+    // Let that close finish before Sparkle can present a permission alert.
+    DispatchQueue.main.async { [weak self] in
+      self?.appUpdater?.startIfNeeded()
+    }
   }
 
   @discardableResult
@@ -253,7 +253,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     marking revision: String,
     onDismiss: (() -> Void)? = nil
   ) -> NSWindow {
-    whatsNew.present(
+    let window = whatsNew.present(
       pages: WhatsNew.pages,
       theme: MosaicTheme(tint: MosaicBrand.tint),
       continueButtonTitle: "Continue",
@@ -267,5 +267,16 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         onDismiss?()
       }
     )
+    appUpdater?.tourWindow = window
+    if whatsNewObserver == nil {
+      whatsNewObserver = NotificationCenter.default.addObserver(
+        forName: NSWindow.willCloseNotification,
+        object: window,
+        queue: nil
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.finishTour() }
+      }
+    }
+    return window
   }
 }

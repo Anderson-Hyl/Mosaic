@@ -15,6 +15,7 @@
 		7D91C2EE0C39FBC6D99D3208 /* MosaicApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60565DF6711EDC38843528B5 /* MosaicApplication.swift */; };
 		832E3632F8B96571D27D9BDC /* MosaicWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5394490B741D70C1EF8456 /* MosaicWindowController.swift */; };
 		922199ABBF1B8B2D57A6136E /* MosaicCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2056EE792943FBA4B722A426 /* MosaicCore */; };
+		947CF7C3B1C313275DE91115 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D56B42270082DD91E0992D3 /* AppUpdater.swift */; };
 		979E025FBE81EC38AE1FC4F8 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AE0A964D91176B46161E46CB /* AppIcon.icon */; };
 		BCF83F8D25D212CEAB37DE45 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B69FDCF0EF1BEAD8F9F2D011 /* Sparkle */; };
 		DAC2114D149D877413010F79 /* MosaicApplicationDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE305564EFD95E7213C3C1B /* MosaicApplicationDelegate.swift */; };
@@ -25,6 +26,7 @@
 		125C8E7EB1E1D605CC8F3116 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		46BE0753552E543A7768D0BB /* Mosaic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mosaic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AE305564EFD95E7213C3C1B /* MosaicApplicationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicApplicationDelegate.swift; sourceTree = "<group>"; };
+		5D56B42270082DD91E0992D3 /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
 		60565DF6711EDC38843528B5 /* MosaicApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicApplication.swift; sourceTree = "<group>"; };
 		67973E22E1C8D9EC24716A3A /* MosaicPackage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MosaicPackage; path = MosaicPackage; sourceTree = SOURCE_ROOT; };
 		81257677E531038EC8AEEB39 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -62,6 +64,7 @@
 			isa = PBXGroup;
 			children = (
 				AE0A964D91176B46161E46CB /* AppIcon.icon */,
+				5D56B42270082DD91E0992D3 /* AppUpdater.swift */,
 				125C8E7EB1E1D605CC8F3116 /* Assets.xcassets */,
 				CD1A62A36F729DCA4150C176 /* Feedback.swift */,
 				81257677E531038EC8AEEB39 /* Info.plist */,
@@ -172,6 +175,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				947CF7C3B1C313275DE91115 /* AppUpdater.swift in Sources */,
 				08012B5F840C163E412EDA6F /* Feedback.swift in Sources */,
 				7D91C2EE0C39FBC6D99D3208 /* MosaicApplication.swift in Sources */,
 				DAC2114D149D877413010F79 /* MosaicApplicationDelegate.swift in Sources */,

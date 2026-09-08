@@ -1,6 +1,6 @@
 # Mosaic · Sparkle Integration
 
-日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。发布流水线已加入 main 源码隔离与全量测试门槛；D2 updater 生命周期尚未接入。
+日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。D2 updater、菜单与 Tour 生命周期已接入，专项验证与 Debug/Release 编译通过；房间保存时序回归已修复，全量测试通过，见 §12。尚未执行 D5 公证包 A→B。
 对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
 
 结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
@@ -75,7 +75,7 @@ Xcode archive / `-exportArchive` 会重签 Sparkle.framework、`Autoupdate`、`U
 - 新增 `Mosaic/AppUpdater.swift`（app target，不进 package）。持有 `SPUStandardUpdaterController(startingUpdater: false, updaterDelegate:, userDriverDelegate:)`。Delegate 必须由 app 自己活着——Sparkle 对它们是弱引用。
 - `MosaicApplicationDelegate` 持有 `AppUpdater`。
 - **只在 Release 且 bundle id 为 `com.stareraadaspace.mosaic` 时** `start()`。`#if DEBUG` 整段不启动；再加运行时 bundle id 闸门，防止以后有人用 Release 配置跑到 Debug 目录。
-- 启动时机：没有自动 Tour 就在 `applicationDidFinishLaunching` 末尾；有 Tour 就在 `finishLaunchTour` / Help 重看结束之后。Tour 开着时 `updater(_:mayPerform:)` throw，避免和 floating Tour 抢模态。
+- 启动时机：没有自动 Tour 就在 `applicationDidFinishLaunching` 显示主窗口之后；有 Tour 就在 `finishTour` 收到关闭通知后的下一轮主队列启动。首次展示与 Help 重看共用关闭观察，`startIfNeeded` 幂等。Tour 开着时 `updater(_:mayPerform:)` throw，避免和 floating Tour 抢模态。
 - 应用菜单 About 与 Hide 之间：`Check for Updates…`，`target = updaterController`，`action = #selector(SPUStandardUpdaterController.checkForUpdates(_:))`。这会按 `canCheckForUpdates` 自动启用/禁用。Debug 不插这一项。
 
 `startUpdater` 在 feed URL 无效时会失败；标准 controller 会弹「应用配置错误」。所以 Debug 的 Info.plist **不要**带 `SUFeedURL`。Release 键写入 `Configuration/Sparkle.Release.plist`，由 XcodeGen 的 `postGenCommand` 调用 `Scripts/generate-release-info`，合并生成 `.build/Generated/Mosaic.Release-Info.plist`。Release 的 `INFOPLIST_FILE` 指向合并文件，Debug 继续用共用 plist。实测自定义 `INFOPLIST_KEY_SUPublicEDKey` 即使开启 `GENERATE_INFOPLIST_FILE` 也未进入最终包，因此不沿用这个调研建议。
@@ -131,15 +131,22 @@ applicationWillTerminate
 4. 确认后：**等待** canvas/note 落盘完成，再允许退出。失败则取消退出，保留当前 app。把 persist 从「fire-and-forget Effect」抽成可等待的路径。
 5. 然后再 `closeAll` / 停配乐。顺序不能反：先杀 PTY 再异步写库，更新重启后会丢未写入的 note。
 
-Sparkle 侧同时实现：
+2026-09-08 D2 接入时核对了固定版本的 `SPUInstallerDriver`、`SPUCoreBasedUpdateDriver` 和
+`InstallerProgressAppController`：安装前会发 `willInstallUpdate`，安装助手使用
+`NSRunningApplication.terminate()` 请求正常退出。`AppUpdater` 在安装通知中标记更新原因，
+当前 `applicationShouldTerminate` 使用 `.updateInstall` 文案，仍由同一条
+`confirmTermination` 路径等待保存。取消显示为 Later，当前会话继续；检查周期结束后清除原因。
 
-- `updater(_:shouldPostponeRelaunchForUpdate:untilInvokingBlock:)`：先走同一套 flush，成功再调 `installHandler`。这是官方的「重启前再做事」钩子。
-- `updaterWillRelaunchApplication`：最后一次同步兜底，不再弹窗。
-- **不要**开 `SUAutomaticallyUpdate`，这样 `willInstallUpdateOnQuit` 不是 v1 路径。以后若打开静默下载，必须再设计「退出时才装」的语义。
+因此不另加 `shouldPostponeRelaunchForUpdate` 的保存/确认路径，也不在
+`updaterWillRelaunchApplication` 提前清理 session，避免重复确认或在 AppKit 允许退出前结束进程。
+延期、取消后再次安装、保存失败和实际重启仍必须用 D5 的 A→B 验证，不能用 D2 检查更新测试替代。
+**不要**开 `SUAutomaticallyUpdate`；以后若打开静默下载，必须再设计「退出时才装」的语义。
 
 以上是早期退出方案的历史描述。以 §8 已确认的产品选择和当前实现为准：红灯关闭收到菜单栏，关闭最后一个窗口不退出；不要为 Sparkle 恢复关窗即退出。
 
-Tour 窗口是 `.floating`。`standardUserDriverWillShowModalAlert` 可在 Sparkle 模态出现时先收起 Tour，避免挡在前面。
+Tour 窗口是 `.floating`。`standardUserDriverWillShowModalAlert` 临时隐藏可见 Tour，
+`standardUserDriverDidShowModalAlert` 在模态结束后恢复同一窗口；若 Tour 已关闭则不恢复。
+这覆盖检查已发出后才打开 Help 的情况，不改已读记录或当前页。
 
 ---
 
@@ -255,9 +262,9 @@ Pages 适合小的 XML/HTML；DMG 用 Release 资产是因为可统计下载次�
 | --- | --- | --- |
 | D0 | `generate_keys`，公钥进 Release Info.plist 草案；私钥备份。不提交私钥。 | 本机 `generate_keys` 能再次打出同一公钥 |
 | D1 | `project.yml` 钉 Sparkle 2.9.6；Release 能 archive，嵌套 helper 为 Developer ID | `codesign --verify --deep` 含 Sparkle |
-| D2 | `AppUpdater` + 菜单 + Tour 之后再 start；Debug 无 feed、无 start | Debug 启动零 updater 网络；Release 能打开 Check for Updates |
+| D2 | `AppUpdater` + 菜单 + Tour 之后再 start；Debug 无 feed、无 start | 已接入；真实 Sparkle controller 的隔离检查通过，见 §12 |
 | D3 | 退出协调器：可等待 persist + live-session 确认，Quit 与 Sparkle 共用 | **已落地（2026-09-08）**：红灯进菜单栏；⌘Q 警告并等待落盘。Sparkle 安装接同一 `TerminationPrompt`。 |
-| D4 | `Scripts/release`：不可变 DMG 名、严格 `check`、staple 之后 `appcast` | `--skip-notarize` 不能产出 feed |
+| D4 | `Scripts/release`：不可变 DMG 名、严格 `check`、staple 之后 `appcast` | 脚本已实现、14 项回归通过；正式公证产物端到端验证待执行 |
 | D5 | 两个公证过的 build 做 A→B；失败用例（坏签名、低 build、404、只读 DMG） | 见总设计 §8 验收矩阵 |
 
 D3 已先于 Sparkle UI 落地。后续安装重启接同一套 `TerminationPrompt` / `persistForTermination`。
@@ -333,3 +340,117 @@ xcodebuild -exportArchive -archivePath .build/Archives/SparkleD1.xcarchive \
 测试门槛保留实际 skipped 数，不将其报告为通过。流水线脚本回归 14 项也已通过。
 本轮未提交或发布，远端 Cloud 尚未启用；先合并代码，再按
 `Mosaic · Release Pipeline & Xcode Cloud.md` 执行正式流水线。
+
+## 12. D2 生命周期与菜单（2026-09-08）
+
+`Mosaic/AppUpdater.swift` 仅在 app target 内依赖 Sparkle；应用 delegate 强持有它，
+内部强持有标准 controller。Debug 的工厂直接返回 nil，Release 还检查真实 main bundle id。
+应用菜单把 Check for Updates… 的 target/action 直接接标准 controller，沿用
+`canCheckForUpdates` 校验。没有新增 Settings，也不覆盖用户的自动检查偏好。
+
+Release 片段新增正式 feed URL、禁用静默安装/系统画像/发行说明 JavaScript、启用解压前验签。
+`SUEnableAutomaticChecks` 保持未设置。当前仍为开发验证版本 `0.1.0 (1)`；
+首个公开版 `1.0.1 (1)` 的版本变更与公证发布另走正式流水线。
+
+可复现的本地集成检查：
+
+```sh
+Scripts/check-app-updater
+```
+
+脚本编译生产 `AppUpdater.swift` 与 `Scripts/tests/AppUpdaterChecks.swift`，链接已解析的
+Sparkle 2.9.6。测试 app、HTTP feed 均为临时本地产物，使用独立 `SUDefaultsDomain`；
+不启动 Mosaic 主应用、不访问用户数据库、不替换 `/Applications/Mosaic.app`。
+测试中禁用自动检查，生产 plist 不设置这一默认值。
+
+已通过：
+
+- 首次 Tour 阻止启动、关闭后启动、重复 start 幂等；菜单从不可用变为可用。
+- Help Tour 阻止前台/后台/信息检查；模态前隐藏、模态后恢复，已关闭的 Tour 不复活。
+- 通过真实菜单 target/action 请求本地 feed，显示标准“已是最新版本”界面。
+- 本地 404 显示标准更新错误，结束后菜单可再次检查。
+- Release + Debug bundle id 不创建 updater；即使 bundle id 是正式版，Debug 编译也不创建。
+  两者 HTTP 请求数均为零；可用 Release 场景各请求一次，URL 未附带画像参数。
+- 发布脚本 Python 回归 14 项通过。共享 Debug plist 无 Sparkle 键，生成 Release plist 配置正确。
+
+本轮日志：`.build/sparkle-d2-updater-checks.log`、`.build/sparkle-d2-pipeline-tests.log`、
+`.build/sparkle-d2-release.log`。这些是 D2 检查证据，不是公证、线上 feed 或 A→B 的发布证据。
+本轮只读检查正式 `updates/appcast.xml` 返回 HTTP 404；尚未发布 feed，当前检查该地址
+会得到标准更新错误。后续发布按流水线先上传可下载包，再发布 appcast。
+
+### 完整构建与全量回归结果
+
+Release `xcodebuild build` 成功，实际包为 arm64，bundle id、公钥、feed 与运行时策略均正确。
+Debug 在全量测试的 build 阶段编译成功，实际包使用 Debug bundle id 且不含任何 Sparkle plist 键。
+这些构建关闭了签名，仅用于工作区验证；没有 archive/export、公证、安装或发布。
+
+```sh
+xcodebuild -project Mosaic.xcodeproj -scheme Mosaic -configuration Release \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedDataAgent \
+  -packageCachePath "$PWD/.build/PackageCache" -skipPackageUpdates -skipMacroValidation \
+  CODE_SIGNING_ALLOWED=NO build
+Scripts/release-tests --derived-data .build/DerivedDataAgent \
+  --output .build/D2Tests --package-cache .build/PackageCache
+```
+
+首次全量结果：**1450 passed、1 failed、16 skipped**，1467 项登记；没有生成通过收据。
+失败是 `MosaicFeaturesTests/AgentToolTests/openRoomWorksWhenTheRoomHasOnlyFreeTiles()`：
+重开房间后 `workspace_id` 非空，canvas 中仍有 starter workspace。
+此轮 `MosaicPackage` 源码与 HEAD 完全一致，feature 测试包不加载 app target 的 AppUpdater。
+当时观察到删除与保存 effect 异步交错，后续定位与修复见下节。
+保留此次失败记录；未修改原失败测试，也未把它改为跳过。
+
+结果包：`.build/D2Tests/Tests-083bac2ef41a49ea9f7598c538e37e44.xcresult`；
+日志：`.build/sparkle-d2-debug-tests.log`。
+
+
+### 房间保存顺序回归修复
+
+`persistCanvasEffect` 原先使用 `cancelInFlight: true`。取消注册发生在 effect 开始执行时，
+不能保证 reducer 先生成的旧快照先注册：旧任务晚启动时既可能取消新保存，也可能在新保存后
+重写 workspace。`RoomStore.persistCanvas` 允许插入 workspace（撤销需要），因此旧快照能恢复
+已经删除的 starter workspace。
+
+新增运行时 `CanvasSaveSequence`，在 reducer 生成保存请求时按房间发放 token；
+`RoomStore.persistCanvas` 在串行数据库事务内检查 token，跳过过期快照。
+普通保存保留退出时的取消分组，移除 `cancelInFlight`；跨房间请求互不失效，
+撤销获得新 token，仍可恢复删除的 workspace。`prepareForTermination` 先使已有 token 失效，
+防止尚未启动的旧 effect 覆盖随后直接等待完成的最终保存。无需数据库迁移。
+
+新增三项持久化回归与两项 AppFeature 接线回归：旧快照晚写、跨房间 flush、撤销恢复、
+退出最终保存，以及编辑/退出动作实际更新 token。
+修复前的确定性回归（已补齐日期/UUID 测试依赖）记录于
+`.build/D2Tests/SaveOrderingRedClean.xcresult`：三项中两项失败，分别重现 workspace 复活
+和最终保存被覆盖。修复后的持久化、MCP、画布保存、workspace 删除与撤销专项共 102 项通过，
+记录于 `.build/D2Tests/SaveOrderingGreen.xcresult`。两项新增 AppFeature 接线测试随后加入全量验证。
+
+
+修复后完整门槛：
+
+```sh
+Scripts/release-tests --derived-data .build/DerivedDataAgent \
+  --output .build/D2FixedTests --package-cache .build/PackageCache
+```
+
+**1456 passed、0 failed、16 skipped**，1472 项登记，覆盖全部 7 个测试 target；
+发布脚本 Python 回归 14 项通过。原失败的 free-tile 房间重开测试及五项新增回归全部通过。
+通过收据为 `.build/D2FixedTests/passed.json`（`dirty: true`，记录当前未提交工作区验证，
+不是正式发布所需的干净提交收据）。结果包：
+`.build/D2FixedTests/Tests-0a002449d6914b1aa2498eb1b602586b.xcresult`；
+日志：`.build/sparkle-d2-fixed-tests.log`。
+
+修复后 Release 构建同样通过，命令沿用上面的无签名 `xcodebuild build`；
+日志为 `.build/sparkle-d2-fixed-release.log`。实际 app 的正式 bundle id、feed 与更新策略检查通过。
+此次未提交、合并、安装或发布。
+
+
+### main 收尾（2026-09-08）
+
+将 Sparkle 前置提交快进合入 main，并迁入 D2 与房间保存顺序修复。
+迁入的 15 个改动文件与通过上述全量测试和 Release 构建的工作树逐字节一致；
+main 中另行运行发布脚本 14 项回归，全部通过。原验证日志与通过收据副本保存在
+`.build/SparkleD2Evidence/`，仍是原未提交工作区的证据，不改写为新提交的发布收据。
+
+下一步先推送 main，再让正式流水线针对固定源 SHA 重新测试、归档、签名与公证，
+完成 D4 产物验收；随后用递增 build 的两个公证版本完成 D5 的 A→B 更新、延期/取消、
+会话确认和失败恢复验收。线上 appcast 与主页发布在验收之后进行。

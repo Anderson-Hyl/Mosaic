@@ -35,6 +35,9 @@ enum MosaicApplication {
     )
     about.target = delegate
     appMenu.addItem(about)
+    if let updater = delegate.appUpdater {
+      appMenu.addItem(updater.makeMenuItem())
+    }
     appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Hide Mosaic",
