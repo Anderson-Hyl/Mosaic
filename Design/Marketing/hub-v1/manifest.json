@@ -1,0 +1,82 @@
+{
+  "revision": "hub-v1",
+  "fixtureRevision": "hub-v1",
+  "sourceCommit": "7c3857baabe31b36716b2d26f21f7e49f9174ee2",
+  "recordedAt": "2026-09-08T03:28:50Z",
+  "environment": {
+    "os": "26.5",
+    "xcode": "Xcode 26.5",
+    "snapshotTesting": "1.19.4"
+  },
+  "review": "pending",
+  "shots": [
+    {
+      "id": "hero-hubs",
+      "usage": "web",
+      "appearance": "dark",
+      "logicalSize": [
+        1440,
+        900
+      ],
+      "pixelSize": [
+        2880,
+        1800
+      ],
+      "scale": 2,
+      "path": "hero-hubs-dark.png",
+      "sha256": "4a999ef41a4a1667f9631fba37a3b5a8c5069c3a6fd1bc1ee9c0221c740ee329",
+      "review": "pending"
+    },
+    {
+      "id": "hero-hubs",
+      "usage": "web",
+      "appearance": "light",
+      "logicalSize": [
+        1440,
+        900
+      ],
+      "pixelSize": [
+        2880,
+        1800
+      ],
+      "scale": 2,
+      "path": "hero-hubs-light.png",
+      "sha256": "7f184a8aa7185790b59a8a34be80429c07fb2c9061e163cdb1d21c75f58998b0",
+      "review": "pending"
+    },
+    {
+      "id": "tour-ground",
+      "usage": "tour",
+      "appearance": "dark",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-ground-dark.png",
+      "sha256": "0464eb1a715fc43b767c6d7112e5b1a4a497b79f4c811fac8b355edfc6a408f0",
+      "review": "pending"
+    },
+    {
+      "id": "tour-ground",
+      "usage": "tour",
+      "appearance": "light",
+      "logicalSize": [
+        660,
+        412
+      ],
+      "pixelSize": [
+        1320,
+        824
+      ],
+      "scale": 2,
+      "path": "tour-ground-light.png",
+      "sha256": "58e0ea0b646b9fa2c5f291a51155661db158c452e48f745e989a52b176cde70c",
+      "review": "pending"
+    }
+  ]
+}

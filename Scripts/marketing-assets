@@ -1,0 +1,204 @@
+#!/bin/zsh -f
+#
+# Record, verify, and export the shared marketing scene shots.
+#
+#   ./Scripts/marketing-assets record
+#   ./Scripts/marketing-assets verify
+#   ./Scripts/marketing-assets export
+#   ./Scripts/marketing-assets export --web-root /Users/anderson/Developer/mosaic-web
+#
+# Record writes SnapshotTesting baselines and a staging copy. Verify reruns
+# without recording and must pass. Export copies reviewed PNGs into
+# Design/Marketing/hub-v1 and, with --web-root, into that repo's assets/.
+# Nothing is committed or pushed.
+set -eu
+root=${0:A:h:h}
+cd $root
+
+revision=hub-v1
+snapshots=$root/MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__
+design=$root/Design/Marketing/$revision
+web_root=""
+command=""
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    record|verify|export)
+      command=$1
+      shift
+      ;;
+    --web-root)
+      web_root=${2:?marketing-assets: --web-root needs a path}
+      shift 2
+      ;;
+    -h|--help)
+      sed -n '2,14p' $0
+      exit 0
+      ;;
+    *)
+      print -u2 "marketing-assets: unknown argument $1"
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z $command ]]; then
+  print -u2 "usage: $0 record|verify|export [--web-root PATH]"
+  exit 1
+fi
+
+expected=(
+  HomepageSnapshotTests/heroHubs.hero-hubs-dark.png
+  HomepageSnapshotTests/heroHubs.hero-hubs-light.png
+  HomepageSnapshotTests/tourGround.tour-ground-dark.png
+  HomepageSnapshotTests/tourGround.tour-ground-light.png
+)
+
+filter='HomepageSnapshotTests|MarketingSceneTests'
+
+run_tests() {
+  local record=${1:-0}
+  local staging=$2
+  local -a env=(MOSAIC_MARKETING_ASSETS=1)
+  if [[ -n $staging ]]; then
+    env+=(MOSAIC_MARKETING_STAGING=$staging)
+  fi
+  if [[ $record == 1 ]]; then
+    env+=(SNAPSHOT_TESTING_RECORD=all)
+  fi
+  env $env swift test --package-path MosaicPackage --filter $filter
+}
+
+check_expected() {
+  local missing=0
+  for rel in $expected; do
+    if [[ ! -f $snapshots/$rel ]]; then
+      print -u2 "marketing-assets: missing $snapshots/$rel"
+      missing=1
+    fi
+  done
+  return $missing
+}
+
+case $command in
+  record)
+    staging=$(mktemp -d /tmp/mosaic-marketing-staging.XXXXXX)
+    print "== recording into $staging =="
+    set +e
+    run_tests 1 $staging
+    status=$?
+    set -e
+    if ! check_expected; then
+      print -u2 "marketing-assets: record did not produce the expected PNGs (exit $status)"
+      exit 1
+    fi
+    print "record produced expected PNGs (swift test exit $status; snapshot recording issues are expected)"
+    print "staging: $staging"
+    ;;
+
+  verify)
+    print "== verifying =="
+    check_expected
+    run_tests 0 ""
+    print "verify passed"
+    ;;
+
+  export)
+    check_expected
+    mkdir -p $design
+    typeset -A dest
+    dest[HomepageSnapshotTests/heroHubs.hero-hubs-dark.png]=hero-hubs-dark.png
+    dest[HomepageSnapshotTests/heroHubs.hero-hubs-light.png]=hero-hubs-light.png
+    dest[HomepageSnapshotTests/tourGround.tour-ground-dark.png]=tour-ground-dark.png
+    dest[HomepageSnapshotTests/tourGround.tour-ground-light.png]=tour-ground-light.png
+
+    for rel in $expected; do
+      cp $snapshots/$rel $design/$dest[$rel]
+      print "$design/$dest[$rel]"
+    done
+
+    if [[ -n $web_root ]]; then
+      if [[ ! -d $web_root/assets ]]; then
+        print -u2 "marketing-assets: $web_root is not a mosaic-web checkout (missing assets/)"
+        exit 1
+      fi
+      for name in hero-hubs-dark hero-hubs-light tour-ground-dark tour-ground-light; do
+        cp $design/$name.png $web_root/assets/$name.png
+        if command -v cwebp >/dev/null; then
+          cwebp -q 90 -m 6 -sharp_yuv $web_root/assets/$name.png -o $web_root/assets/$name.webp >/dev/null
+        fi
+        print "$web_root/assets/$name.png"
+      done
+    fi
+
+    python3 - "$design" "$revision" "$root" <<'PY'
+import hashlib, json, os, platform, subprocess, sys
+from datetime import datetime, timezone
+
+design, revision, root = sys.argv[1], sys.argv[2], sys.argv[3]
+shots = [
+    ("hero-hubs", "web", "dark", [1440, 900], [2880, 1800], "hero-hubs-dark.png"),
+    ("hero-hubs", "web", "light", [1440, 900], [2880, 1800], "hero-hubs-light.png"),
+    ("tour-ground", "tour", "dark", [660, 412], [1320, 824], "tour-ground-dark.png"),
+    ("tour-ground", "tour", "light", [660, 412], [1320, 824], "tour-ground-light.png"),
+]
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def run(args):
+    try:
+        return subprocess.check_output(args, cwd=root, text=True).strip()
+    except Exception:
+        return ""
+
+manifest = {
+    "revision": revision,
+    "fixtureRevision": revision,
+    "sourceCommit": run(["git", "rev-parse", "HEAD"]),
+    "recordedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "environment": {
+        "os": run(["sw_vers", "-productVersion"]) or platform.platform(),
+        "xcode": run(["xcodebuild", "-version"]).splitlines()[0] if run(["xcodebuild", "-version"]) else "",
+        "snapshotTesting": "1.19.4",
+    },
+    "review": "pending",
+    "shots": [],
+}
+for shot_id, usage, appearance, logical, pixels, filename in shots:
+    path = os.path.join(design, filename)
+    manifest["shots"].append({
+        "id": shot_id,
+        "usage": usage,
+        "appearance": appearance,
+        "logicalSize": logical,
+        "pixelSize": pixels,
+        "scale": 2,
+        "path": filename,
+        "sha256": sha256(path),
+        "review": "pending",
+    })
+
+with open(os.path.join(design, "manifest.json"), "w") as fh:
+    json.dump(manifest, fh, indent=2)
+    fh.write("\n")
+
+lines = [
+    f"# {revision} contact sheet",
+    "",
+    "Pending visual review. These are deterministic fixture stills, not live agent evidence.",
+    "",
+]
+for shot in manifest["shots"]:
+    lines += [f"## {shot['id']} · {shot['appearance']}", "", f"![{shot['id']} {shot['appearance']}]({shot['path']})", ""]
+with open(os.path.join(design, "contact-sheet.md"), "w") as fh:
+    fh.write("\n".join(lines))
+print(os.path.join(design, "manifest.json"))
+print(os.path.join(design, "contact-sheet.md"))
+PY
+    ;;
+esac

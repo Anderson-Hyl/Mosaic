@@ -14,13 +14,6 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct TourImageTests {
-  /// Rendering a canvas pixel-for-pixel is machine-specific, so the slides are
-  /// cut on request rather than asserted on every run. `Scripts/tour-images`
-  /// sets this and copies the result into the asset catalog.
-  static var isCutting: Bool {
-    ProcessInfo.processInfo.environment["MOSAIC_TOUR_IMAGES"] != nil
-  }
-
   /// Taken from the tour's own media well, so the art is never letterboxed.
   static let slideSize = MosaicTourView.mediaSize
   /// The canvas is flipped and centred on the origin, so a tile's world y is
@@ -29,8 +22,8 @@ struct TourImageTests {
     CanvasRect(x: x - 330, y: y - 206, width: width, height: height)
   }
 
-  @Test func ground() async throws {
-    guard Self.isCutting else { return }
+  @Test(.enabled(if: MarketingCapture.isLegacyTourEnabled))
+  func ground() async throws {
     let stage = try await TourStage()
     let apiShell = CanvasNode(
       kind: .terminal,
@@ -98,8 +91,8 @@ struct TourImageTests {
     assertSnapshot(of: stage.slide(), as: .image, named: "WhatsNewGround")
   }
 
-  @Test func waiting() async throws {
-    guard Self.isCutting else { return }
+  @Test(.enabled(if: MarketingCapture.isLegacyTourEnabled))
+  func waiting() async throws {
     let stage = try await TourStage()
     let grok = CanvasNode(
       kind: .terminal,
@@ -168,8 +161,8 @@ struct TourImageTests {
     assertSnapshot(of: stage.slide(), as: .image, named: "WhatsNewWaiting")
   }
 
-  @Test func beside() async throws {
-    guard Self.isCutting else { return }
+  @Test(.enabled(if: MarketingCapture.isLegacyTourEnabled))
+  func beside() async throws {
     let stage = try await TourStage()
     let strand = CanvasWorkspaceRegion(
       id: UUID(),
@@ -247,8 +240,8 @@ struct TourImageTests {
     assertSnapshot(of: stage.slide(), as: .image, named: "WhatsNewBeside")
   }
 
-  @Test func glance() async throws {
-    guard Self.isCutting else { return }
+  @Test(.enabled(if: MarketingCapture.isLegacyTourEnabled))
+  func glance() async throws {
     let stage = try await TourStage()
     let payments = CanvasWorkspaceRegion(
       id: UUID(),
