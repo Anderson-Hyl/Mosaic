@@ -1,6 +1,6 @@
 # Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计
 
-日期：2026-09-08 · 状态：总设计草案；阶段 A 的 Hero 与 Tour 第一页小样已出，待审。
+日期：2026-09-08 · 状态：总设计草案；阶段 A 整套 Hub 图已出，待审。官网与 Tour 资产目录尚未切换。
 
 调研基线：Mosaic `7c3857b`；独立官网仓库 `../mosaic-web` `c325885`。
 本文交付场景、素材管线、下载调查和更新架构。官网、Tour 资产目录与 Sparkle 仍未切换。
@@ -227,7 +227,7 @@ feed/release notes 的额外签名与分阶段 rollout 可第二阶段评估；�
 
 | 阶段 | 文件/仓库边界 | 完成标志 |
 | --- | --- | --- |
-| A · 统一场景 | Mosaic Canvas test Support、TourImageTests、拟新增 HomepageSnapshotTests | 一组真实新 Hub 图、contact sheet 与可复现 manifest。Hero + Tour 第一页小样见 `Design/Marketing/hub-v1/` |
+| A · 统一场景 | Mosaic Canvas test Support、TourImageTests、拟新增 HomepageSnapshotTests | 一组真实新 Hub 图、contact sheet 与可复现 manifest。整套见 `Design/Marketing/hub-v1/` |
 | B · 素材与内容 | Mosaic assets / WhatsNew / 已读记录；mosaic-web HTML/CSS/assets/README | 两套构图审核通过，网页与应用里的能力措辞一致 |
 | C · 分发基线 | project.yml、Scripts/release、版本 metadata | 第一个可独立安装验证的 DMG；可获得真实 asset 下载计数 |
 | D · Sparkle | app target 依赖、AppUpdater、退出协调、菜单/设置、appcast 工具 | A→B 及失败/延期/数据迁移测试通过 |
@@ -258,3 +258,11 @@ curl -I https://anderson-hyl.github.io/mosaic-web/
 ## 11. 实施记录
 
 2026-09-08：阶段 A 小样。共用 `MarketingScene` / `MarketingCapture`，`HomepageSnapshotTests` 录 Hero 与 Tour 第一页（深浅色，2×）。命令是 `Scripts/marketing-assets record|verify|export`。审核包在 `Design/Marketing/hub-v1/`。官网 `mosaic-web` 已改用 Hub Hero / Tour 近景，下载出口为「安装包准备中」。应用内 Tour 资产仍是旧四页。
+
+2026-09-08：阶段 A 整套。同一 fixture 扩到官网八图与 Tour 四页（深浅色，2×）：`hero-hubs`、`hub-membership`、`hub-folded`、`attention-waiting`、`overview`、`session-diff`、`lobby`、`tile-maximized`，以及 `tour-ground` / `tour-waiting` / `tour-beside` / `tour-glance`。`Scripts/marketing-assets verify` 在录制机通过。应用内 `WhatsNew*.imageset` 与 mosaic-web 正文图仍待阶段 B 在构图审核后替换。
+
+2026-09-08：Tour 第二版。参考 TourKit 的视觉层级，原生 `MosaicTour` 改为有留白的完整媒体区、居中标题/说明、胶囊主按钮、可点击进度、常驻关闭与返回按钮；支持方向键、Return/Space、Escape 和减少动态效果。快速翻页同步更新文案，边框窗口可获得键盘焦点。`TourComposition` 单独安排四页的 native canvas 构图，移除邻接 Hub 截断、导航杂项与格网；真实 Git fixture 改用适合小画面的短行文件。8 张深浅色 2× 素材已写入应用资产，内容 revision 为 `tour-v2`。
+
+反馈：Help → Send Feedback on GitHub… 打开公共 `Anderson-Hyl/mosaic-web` 的 issue 草稿，预填 app/build/macOS 版本及报告骨架。用户可编辑、添图后自己提交；不采集会话、文件路径或日志。暂不新增运行时依赖。[GitTickets](https://github.com/awizemann/GitTickets) 是后续应用内反馈表单候选（MIT、macOS 14+）：Device Flow 需要配置 GitHub OAuth client ID，匿名或附件 Relay 模式需要部署服务端。当前入口不依赖这些尚未配置的服务。
+
+2026-09-08：按用户提供的 TourKit 组合图继续调整为 `tour-v3`。前两张截图保留；后两张改为独立原生截图组成的透明叠层：第三页把会话、放大的真实 Git preview 和 Handoff 放在一起，第四页展示 ⌥O 总览中的同一 tile 到具体会话的跳转关系。`TourArtworkStage` 只在素材录制测试中运行；发布包仍使用 PNG。`MosaicTourPage.artworkStyle` 区分普通截图与透明组合图，后者不铺第二层 canvas 背板。原生 `MosaicTourBackdropView` 使用现有 accent/slate 颜色做静态多点径向渐变，底部融入说明区，无新增动效或定时器。渐变不覆盖截图文字。

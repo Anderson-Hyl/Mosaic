@@ -1,6 +1,6 @@
 import Foundation
 
-/// Last What's New marketing version this build has shown. Runtime file, not SQLite.
+/// Last What's New content revision shown. Runtime file, not SQLite; not the marketing version.
 @MainActor
 public enum WhatsNewRecord {
   public static var fileURL: URL = defaultFileURL()
@@ -12,7 +12,7 @@ public enum WhatsNewRecord {
     return URL(fileURLWithPath: MosaicSupport.path(of: "whats-new-version"))
   }
 
-  public static var lastPresentedVersion: String? {
+  public static var lastPresentedRevision: String? {
     get {
       guard let data = try? Data(contentsOf: fileURL),
         let text = String(data: data, encoding: .utf8)
@@ -22,25 +22,25 @@ public enum WhatsNewRecord {
     }
     set {
       let url = fileURL
-      if let version = newValue, !version.isEmpty {
+      if let revision = newValue, !revision.isEmpty {
         try? FileManager.default.createDirectory(
           at: url.deletingLastPathComponent(),
           withIntermediateDirectories: true
         )
-        try? version.data(using: .utf8)?.write(to: url, options: .atomic)
+        try? revision.data(using: .utf8)?.write(to: url, options: .atomic)
       } else {
         try? FileManager.default.removeItem(at: url)
       }
     }
   }
 
-  public static func shouldPresent(currentVersion: String) -> Bool {
-    guard !currentVersion.isEmpty else { return false }
-    return lastPresentedVersion != currentVersion
+  public static func shouldPresent(currentRevision: String) -> Bool {
+    guard !currentRevision.isEmpty else { return false }
+    return lastPresentedRevision != currentRevision
   }
 
-  public static func markPresented(currentVersion: String) {
-    guard !currentVersion.isEmpty else { return }
-    lastPresentedVersion = currentVersion
+  public static func markPresented(currentRevision: String) {
+    guard !currentRevision.isEmpty else { return }
+    lastPresentedRevision = currentRevision
   }
 }

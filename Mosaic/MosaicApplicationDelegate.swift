@@ -126,8 +126,12 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     NSApp.orderFrontStandardAboutPanel(options: [:])
   }
 
+  @objc func sendFeedback(_ sender: Any?) {
+    Feedback.openIssueDraft()
+  }
+
   @objc func showWhatsNew(_ sender: Any?) {
-    presentWhatsNew(marking: WhatsNew.currentVersion)
+    presentWhatsNew(marking: WhatsNew.contentRevision)
   }
 
   private func showMainWindow() {
@@ -141,9 +145,9 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   /// reader is done, so a first launch opens on the tour and nothing else.
   private func presentWhatsNewOnLaunch() -> Bool {
     guard !WhatsNew.skipsAutomaticPresentation else { return false }
-    let version = WhatsNew.currentVersion
-    guard WhatsNewRecord.shouldPresent(currentVersion: version) else { return false }
-    let window = presentWhatsNew(marking: version) { [weak self] in
+    let revision = WhatsNew.contentRevision
+    guard WhatsNewRecord.shouldPresent(currentRevision: revision) else { return false }
+    let window = presentWhatsNew(marking: revision) { [weak self] in
       MainActor.assumeIsolated { self?.showMainWindow() }
     }
     // Synchronous on purpose: a queued block lands a runloop turn later, and
@@ -168,20 +172,20 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
 
   @discardableResult
   private func presentWhatsNew(
-    marking version: String,
+    marking revision: String,
     onDismiss: (() -> Void)? = nil
   ) -> NSWindow {
     whatsNew.present(
       pages: WhatsNew.pages,
       theme: MosaicTheme(tint: MosaicBrand.tint),
       continueButtonTitle: "Continue",
-      finishButtonTitle: "Done",
+      finishButtonTitle: "Start using Mosaic",
       onFinish: {
-        WhatsNewRecord.markPresented(currentVersion: version)
+        WhatsNewRecord.markPresented(currentRevision: revision)
         onDismiss?()
       },
       onClose: {
-        WhatsNewRecord.markPresented(currentVersion: version)
+        WhatsNewRecord.markPresented(currentRevision: revision)
         onDismiss?()
       }
     )

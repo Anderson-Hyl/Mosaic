@@ -3,29 +3,33 @@ import MosaicComponents
 import MosaicCore
 
 enum WhatsNew {
+  static let contentRevision = "tour-v3"
+
   @MainActor
   static var pages: [MosaicTourPage] {
     [
       MosaicTourPage(
         media: .named("WhatsNewGround"),
-        title: "Every session has its own ground",
-        body:
-          "Tabs hide everything but one. Mosaic lays the work out so nothing has to wait off-screen."
+        title: "Every thread has a home",
+        body: "Keep a session, its diff, and its notes connected in one workspace."
       ),
       MosaicTourPage(
         media: .named("WhatsNewWaiting"),
-        title: "See who is waiting",
-        body: "A bell you missed in another tab is a pill you can click. Jump to the oldest ask."
+        title: "See who needs you",
+        body: "When an agent asks for a decision, the waiting pill takes you straight to its session."
       ),
       MosaicTourPage(
         media: .named("WhatsNewBeside"),
-        title: "The answer stays beside the question",
-        body: "Diff, session, and notes live on the same strand. You don't hunt scrollback."
+        title: "Review changes in context",
+        body:
+          "Keep the conversation, the Git diff, and your decision side by side.",
+        artworkStyle: .layered
       ),
       MosaicTourPage(
         media: .named("WhatsNewGlance"),
-        title: "Look around without leaving",
-        body: "Hold ⌥O to peek the whole room. Status stays readable when the pixels recede."
+        title: "One shortcut. Back in context.",
+        body: "Press ⌥O to see your work. Pick a tile to return straight to its session.",
+        artworkStyle: .layered
       ),
     ]
   }

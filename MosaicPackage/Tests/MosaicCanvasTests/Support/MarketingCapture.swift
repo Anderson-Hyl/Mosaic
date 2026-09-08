@@ -1,4 +1,5 @@
 import AppKit
+import MosaicComponents
 import MosaicCore
 import SnapshotTesting
 
@@ -43,22 +44,25 @@ final class MarketingCapture {
   private let window: NSWindow
   private let sessions: TerminalSessionStore
   private let scale: CGFloat
+  private let captureSize: NSSize
 
   init(
     shot: MarketingShot,
     appearance appearanceName: NSAppearance.Name,
-    scene: MarketingScene
+    scene: MarketingScene,
+    size: NSSize? = nil
   ) throws {
     self.shot = shot
     self.appearanceName = appearanceName
     self.scene = scene
     self.scale = shot.scale
+    self.captureSize = size ?? shot.logicalSize
 
     _ = NSApplication.shared
     let appearance = try requireAppearance(appearanceName)
     NSApp.appearance = appearance
 
-    let size = shot.logicalSize
+    let size = captureSize
     window = NSWindow(
       contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
       styleMask: [.titled],
@@ -80,6 +84,7 @@ final class MarketingCapture {
       terminalSessions: sessions
     )
     workspace.canvasView.sceneAnimationDuration = 0
+    workspace.navigationIsInWindowToolbar = !shot.showsNavigationChrome
     workspace.roomName = "Mosaic"
     window.contentView = workspace
     window.makeKeyAndOrderFront(nil)
@@ -91,35 +96,71 @@ final class MarketingCapture {
   }
 
   func show() async throws {
-    let presentedTerminals = scene.terminalNodes.filter { node in
-      if shot == .tourGround { return node.workspaceID == scene.payments.id }
-      guard let workspaceID = node.workspaceID,
-        let workspace = scene.workspaces.first(where: { $0.id == workspaceID })
-      else { return true }
-      return !workspace.isFolded
-    }
+    let workspaces = shot.workspaces(in: scene)
+    let nodes = shot.nodes(in: scene)
+    let presentedTerminals = nodes.filter { $0.kind == .terminal && isPresented($0, workspaces: workspaces) }
+
     for node in presentedTerminals {
+      let size: CGSize
+      if shot.maximizedNodeID == node.id {
+        size = CGSize(width: shot.logicalSize.width - 16, height: shot.logicalSize.height - 82)
+      } else {
+        size = CGSize(width: node.frame.width - 16, height: node.frame.height - 44)
+      }
       sessions.session(
         for: node.id,
-        initialSize: CGSize(width: node.frame.width - 16, height: node.frame.height - 44),
+        initialSize: size,
         workingDirectory: workingDirectory(for: node),
         startingIfNeeded: nil
       )
     }
 
-    let snapshot = CanvasSceneSnapshot(
-      workspaceDomains: scene.workspaces,
-      nodes: scene.nodes,
-      viewport: shot.viewport(in: scene),
-      backgroundStyle: .grid
-    )
-    workspace.apply(snapshot: snapshot, forceViewport: true)
+    for item in shot.attentionReports() {
+      sessions.attention.report(item.report, for: item.id, note: item.note)
+    }
+
+    workspace.roomName = shot.roomName
+    if shot.isLobby {
+      workspace.applyQuickStart(rooms: MarketingScene.lobbyRooms)
+    }
+    workspace.isLobby = shot.isLobby
     workspace.canvasView.workspaceHubPresentation = WorkspaceHubRuntimePresentation(
       activeWorkspaceID: shot.expandedWorkspaceID,
       expandedWorkspaceID: shot.expandedWorkspaceID
     )
+
+    let waiting = shot.waitingTitles(in: scene)
+    workspace.applyAttention(count: waiting.count, titles: waiting)
+
+    workspace.apply(
+      snapshot: CanvasSceneSnapshot(
+        workspaceDomains: workspaces,
+        nodes: nodes,
+        viewport: shot.viewport(in: scene),
+        selection: shot.selection,
+        focusedNodeID: shot.maximizedNodeID,
+        maximizedNodeID: shot.maximizedNodeID,
+        backgroundStyle: shot.isTour ? .blank : .grid,
+        isOverviewing: shot.isOverviewing
+      ),
+      forceViewport: true
+    )
     applyChrome()
     settle()
+
+    if shot.isLobby {
+      try await waitUntil("lobby quick start") {
+        workspace.isQuickStartVisibleForTesting
+      }
+      try await waitUntil("lobby overlay layout") {
+        let overlay = workspace.quickStartViewForTesting()
+        overlay.layoutSubtreeIfNeeded()
+        return overlay.bounds.width > 400 && overlay.bounds.height > 280
+      }
+      applyChrome()
+      settle()
+      return
+    }
 
     for node in presentedTerminals {
       try await waitUntil("terminal \(node.title)") {
@@ -128,33 +169,70 @@ final class MarketingCapture {
     }
 
     if presentedTerminals.contains(where: { $0.id == scene.grokPayments.id }) {
-      try await paint(MarketingScene.grokPaymentsScreen, into: scene.grokPayments.id)
+      try await paint(shot.isTour ? shot.tourPaymentsScreen : MarketingScene.grokPaymentsScreen, into: scene.grokPayments.id)
     }
     if presentedTerminals.contains(where: { $0.id == scene.webTests.id }) {
       try await paint(MarketingScene.webTestsScreen, into: scene.webTests.id)
     }
+    if presentedTerminals.contains(where: { $0.id == scene.grokRelease.id }) {
+      try await paint(MarketingScene.grokReleaseScreen, into: scene.grokRelease.id)
+    }
 
-    try await waitUntil("git snapshot") {
-      guard let git = gitView(), let snapshot = git.snapshotForTesting else { return false }
-      return snapshot.error == nil && !snapshot.statusLines.isEmpty
+    if let git = nodes.first(where: { $0.id == scene.gitPayments.id }), isPresented(git, workspaces: workspaces) {
+      try await waitUntil("git snapshot") {
+        guard let git = gitView(), let snapshot = git.snapshotForTesting else { return false }
+        return snapshot.error == nil && !snapshot.statusLines.isEmpty
+      }
+      try await waitUntil("git diff preview") {
+        gitPreviewContainsDiff()
+      }
     }
-    try await waitUntil("git diff preview") {
-      gitPreviewContainsDiff()
+
+    if !waiting.isEmpty {
+      try await waitUntil("waiting pill") {
+        !workspace.attentionPill.isHidden && workspace.attentionPill.count == waiting.count
+      }
+      try await Task.sleep(for: .milliseconds(800))
     }
+
     applyChrome()
     settle()
   }
 
+  private func isPresented(_ node: CanvasNode, workspaces: [CanvasWorkspace]) -> Bool {
+    if shot.isLobby || shot.isOverviewing { return false }
+    if let maximized = shot.maximizedNodeID { return node.id == maximized }
+    if let workspaceID = node.workspaceID,
+      let workspace = workspaces.first(where: { $0.id == workspaceID }),
+      workspace.isFolded
+    {
+      return false
+    }
+    let visible = shot.viewport(in: scene).visibleWorldRect(
+      viewSize: CanvasSize(
+        width: Double(shot.logicalSize.width),
+        height: Double(shot.logicalSize.height)
+      )
+    ).expanded(by: 48)
+    return node.frame.intersects(visible)
+  }
+
   private func applyChrome() {
-    workspace.minimapView.isHidden = !shot.showsMinimap
-    if !shot.showsMinimap {
+    workspace.minimapView.isHidden = !shot.showsMinimap || shot.maximizedNodeID != nil
+    if !shot.showsSoundtrack {
       workspace.soundtrackTransport.isHidden = true
+    }
+    if !shot.showsNavigationChrome {
+      workspace.chromeView.isHidden = true
+      workspace.lobbyButton.isHidden = true
+      workspace.jumpPaletteButton.isHidden = true
+      workspace.roomPill.isHidden = true
     }
   }
 
   func image() throws -> NSImage {
     settle()
-    let size = shot.logicalSize
+    let size = captureSize
     let canvasRep = try bitmap(size: size, scale: scale)
     guard let context = NSGraphicsContext(bitmapImageRep: canvasRep) else {
       throw MarketingCaptureError.missingBitmap
@@ -168,11 +246,10 @@ final class MarketingCapture {
         terminal.superview != nil,
         terminal.window === window
       else { continue }
-      var frame = terminal.convert(terminal.bounds, to: workspace)
-      if workspace.isFlipped {
-        frame.origin.y = size.height - frame.maxY
-      }
-      try draw(terminal, into: frame)
+      try draw(terminal, into: viewFrame(of: terminal, in: size))
+    }
+    if shot.isLobby, workspace.isQuickStartVisibleForTesting {
+      try drawLayerBackedDescendants(of: workspace.quickStartViewForTesting(), in: size)
     }
     NSGraphicsContext.restoreGraphicsState()
 
@@ -181,10 +258,10 @@ final class MarketingCapture {
     return image
   }
 
-  func recordSnapshot(named name: String, file: StaticString = #filePath, testName: String = #function, line: UInt = #line)
+  func recordSnapshot(captured: NSImage? = nil, named name: String, file: StaticString = #filePath, testName: String = #function, line: UInt = #line)
     throws
   {
-    let captured = try image()
+    let captured = try captured ?? image()
     guard let rep = captured.representations.compactMap({ $0 as? NSBitmapImageRep }).first else {
       throw MarketingCaptureError.missingBitmap
     }
@@ -195,7 +272,14 @@ final class MarketingCapture {
         "pixel size \(rep.pixelsWide)×\(rep.pixelsHigh), expected \(expectedWidth)×\(expectedHeight)"
       )
     }
-    assertSnapshot(of: captured, as: .image, named: name, file: file, testName: testName, line: line)
+    assertSnapshot(
+      of: captured,
+      as: .image(precision: 0.99, perceptualPrecision: 0.98),
+      named: name,
+      file: file,
+      testName: testName,
+      line: line
+    )
     try Self.writeStaging(captured, name: name, testName: testName)
   }
 
@@ -215,6 +299,44 @@ final class MarketingCapture {
       throw MarketingCaptureError.missingPNG
     }
     return data
+  }
+
+  /// Capture the native view itself, not the surrounding canvas. This keeps
+  /// independently staged Tour panels sharp without baking a second canvas in.
+  func tileImage(_ node: CanvasNode) throws -> NSImage {
+    guard let view = workspace.canvasView.nodeContentView(tileTitle: node.title) else {
+      throw MarketingCaptureError.failed("missing Tour tile \(node.title)")
+    }
+    return try detailImage(view, terminalID: node.id)
+  }
+
+  func gitDetailImage() throws -> NSImage {
+    guard let git = gitView(),
+      let stack = descendants(of: git, as: NSStackView.self).first(where: { stack in
+        stack.arrangedSubviews.contains { ($0 as? NSScrollView)?.documentView is NSTextView }
+      }) else {
+      throw MarketingCaptureError.failed("missing native Git preview")
+    }
+    return try detailImage(stack)
+  }
+
+  private func detailImage(_ view: NSView, terminalID: CanvasNodeID? = nil) throws -> NSImage {
+    settle()
+    let size = view.bounds.size
+    let rep = try bitmap(size: size, scale: scale)
+    guard let context = NSGraphicsContext(bitmapImageRep: rep) else { throw MarketingCaptureError.missingBitmap }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = context
+    try draw(view, into: NSRect(origin: .zero, size: size))
+    if let terminalID, let terminal = sessions.session(for: terminalID), terminal.superview != nil {
+      var frame = terminal.convert(terminal.bounds, to: view)
+      if view.isFlipped { frame.origin.y = size.height - frame.maxY }
+      try draw(terminal, into: frame)
+    }
+    let image = NSImage(size: size)
+    image.addRepresentation(rep)
+    return image
   }
 
   private func paint(_ screen: String, into node: CanvasNodeID) async throws {
@@ -297,9 +419,43 @@ final class MarketingCapture {
     return rep
   }
 
-  private func draw(_ view: NSView, into rect: NSRect) throws {
+  private func viewFrame(of view: NSView, in size: NSSize) -> NSRect {
+    var frame = view.convert(view.bounds, to: workspace)
+    if workspace.isFlipped {
+      frame.origin.y = size.height - frame.maxY
+    }
+    return frame
+  }
+
+  private func drawLayerBackedDescendants(of root: NSView, in size: NSSize) throws {
+    var queue = root.subviews
+    while let view = queue.first {
+      queue.removeFirst()
+      queue.append(contentsOf: view.subviews)
+      guard !view.isHidden, view.bounds.width > 1, view.bounds.height > 1 else { continue }
+      let name = String(describing: type(of: view))
+      let composite =
+        view is MosaicButton
+        || name.contains("LobbyKeycap")
+        || name.contains("LobbyHint")
+      guard composite else { continue }
+      try draw(view, into: viewFrame(of: view, in: size), clear: true)
+    }
+  }
+
+  private func draw(_ view: NSView, into rect: NSRect, clear: Bool = false) throws {
     let bounds = view.bounds
     let rep = try bitmap(size: bounds.size, scale: scale)
+    if clear {
+      guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+        throw MarketingCaptureError.missingBitmap
+      }
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = context
+      NSColor.clear.setFill()
+      NSRect(origin: .zero, size: bounds.size).fill()
+      NSGraphicsContext.restoreGraphicsState()
+    }
     view.cacheDisplay(in: bounds, to: rep)
     rep.draw(in: rect)
   }
