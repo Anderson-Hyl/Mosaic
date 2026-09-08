@@ -94,14 +94,19 @@ enum MarketingAssetRecorder {
       ("light", .aqua),
     ]
     for (label, appearance) in appearances {
-      let scene = try MarketingScene.make(fixtureRoot: MarketingAssetRecorder.demoRoot)
-      let stage = try MarketingCapture(shot: shot, appearance: appearance, scene: scene)
+      let scene = try MarketingScene.make(fixtureRoot: MarketingAssetRecorder.demoRoot, compactDiff: shot.isTour)
+      let stage = try MarketingCapture(
+        shot: shot, appearance: appearance, scene: scene,
+        size: shot == .tourGlance ? NSSize(width: 440, height: 288) : nil
+      )
       defer {
         stage.tearDown()
         try? FileManager.default.removeItem(at: scene.fixtureRoot)
       }
       try await stage.show()
+      let artwork = try await stage.tourArtwork()
       try stage.recordSnapshot(
+        captured: artwork,
         named: "\(shot.rawValue)-\(label)",
         file: file,
         testName: testName,

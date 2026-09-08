@@ -45,7 +45,7 @@ struct MarketingScene {
 
   var terminalNodes: [CanvasNode] { [grokPayments, webTests, grokRelease] }
 
-  static func make(fixtureRoot: URL? = nil) throws -> MarketingScene {
+  static func make(fixtureRoot: URL? = nil, compactDiff: Bool = false) throws -> MarketingScene {
     let fixtureRoot = fixtureRoot ?? FileManager.default.temporaryDirectory
       .appendingPathComponent("mosaic-marketing-\(UUID().uuidString)", isDirectory: true)
     if FileManager.default.fileExists(atPath: fixtureRoot.path) {
@@ -55,7 +55,7 @@ struct MarketingScene {
     let webRoot = fixtureRoot.appendingPathComponent("web", isDirectory: true)
     try FileManager.default.createDirectory(at: gitRoot, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: webRoot, withIntermediateDirectories: true)
-    try preparePaymentsRepository(at: gitRoot)
+    try preparePaymentsRepository(at: gitRoot, compactDiff: compactDiff)
 
     let payments = CanvasWorkspace(
       id: MarketingID.payments,
@@ -96,7 +96,7 @@ struct MarketingScene {
       frame: CanvasRect(x: 20, y: 40, width: 300, height: 230),
       content: GitTileConfiguration(
         rootPath: gitRoot.path,
-        selectedItem: GitSelection.changed(path: "RetryPolicy.swift").itemID
+        selectedItem: GitSelection.changed(path: compactDiff ? "Retry.swift" : "RetryPolicy.swift").itemID
       ).contentValue,
       workspaceID: payments.id
     )
@@ -175,16 +175,6 @@ struct MarketingScene {
     )
   }
 
-  var tourWaitingBounds: CanvasRect {
-    let core = union(Self.hubRect(payments), grokPayments.frame, Self.hubRect(release))
-    return CanvasRect(
-      x: core.minX,
-      y: core.minY - 120,
-      width: core.width,
-      height: core.height + 120
-    )
-  }
-
   var overviewFrame: CanvasRect {
     union(
       Self.hubRect(payments),
@@ -192,10 +182,6 @@ struct MarketingScene {
       Self.hubRect(release),
       meetingNote.frame
     )
-  }
-
-  var tourGlanceBounds: CanvasRect {
-    union(Self.hubRect(payments), Self.hubRect(release), meetingNote.frame)
   }
 
   var heroBounds: CanvasRect {
@@ -285,11 +271,14 @@ struct MarketingScene {
     >
     """
 
-  static func preparePaymentsRepository(at gitRoot: URL) throws {
-    let file = gitRoot.appendingPathComponent("RetryPolicy.swift")
-    try committedSource.write(to: file, atomically: true, encoding: .utf8)
+  static func preparePaymentsRepository(at gitRoot: URL, compactDiff: Bool = false) throws {
+    let filename = compactDiff ? "Retry.swift" : "RetryPolicy.swift"
+    let file = gitRoot.appendingPathComponent(filename)
+    let before = compactDiff ? "struct RetryPolicy {\n  let windowHours = 72\n  let retriesDuplicates = true\n}\n" : committedSource
+    let after = compactDiff ? "struct RetryPolicy {\n  let windowHours = 24\n  let retriesDuplicates = false\n}\n" : workingTreeSource
+    try before.write(to: file, atomically: true, encoding: .utf8)
     try runGit(in: gitRoot, ["-c", "init.defaultBranch=main", "init"])
-    try runGit(in: gitRoot, ["-c", "user.name=Mosaic", "-c", "user.email=mosaic@example.com", "add", "RetryPolicy.swift"])
+    try runGit(in: gitRoot, ["-c", "user.name=Mosaic", "-c", "user.email=mosaic@example.com", "add", filename])
     try runGit(
       in: gitRoot,
       [
@@ -299,7 +288,7 @@ struct MarketingScene {
         "commit", "-m", "Start with a 72h retry window",
       ]
     )
-    try workingTreeSource.write(to: file, atomically: true, encoding: .utf8)
+    try after.write(to: file, atomically: true, encoding: .utf8)
   }
 
   @discardableResult
@@ -387,14 +376,14 @@ enum MarketingShot: String, CaseIterable {
 
   var showsSoundtrack: Bool {
     switch self {
-    case .heroHubs, .attentionWaiting, .overview, .tourGlance: true
+    case .heroHubs, .attentionWaiting, .overview: true
     default: false
     }
   }
 
   var showsNavigationChrome: Bool {
     switch self {
-    case .tourWaiting, .tourBeside, .tourGlance: false
+    case .tourGround, .tourWaiting, .tourBeside, .tourGlance: false
     default: true
     }
   }
@@ -412,9 +401,9 @@ enum MarketingShot: String, CaseIterable {
   var expandedWorkspaceID: UUID? {
     switch self {
     case .heroHubs, .hubMembership, .hubFolded, .attentionWaiting, .sessionDiff,
-      .tourGround, .tourWaiting, .tourBeside:
+      .tourGround, .tourWaiting:
       MarketingID.payments
-    case .overview, .tourGlance, .lobby, .tileMaximized:
+    case .overview, .tourBeside, .tourGlance, .lobby, .tileMaximized:
       nil
     }
   }
@@ -427,6 +416,7 @@ enum MarketingShot: String, CaseIterable {
   }
 
   func workspaces(in scene: MarketingScene) -> [CanvasWorkspace] {
+    if let tourWorkspaces { return tourWorkspaces }
     if isLobby { return [] }
     if foldsPayments {
       var payments = scene.payments
@@ -437,23 +427,25 @@ enum MarketingShot: String, CaseIterable {
   }
 
   func nodes(in scene: MarketingScene) -> [CanvasNode] {
-    isLobby ? [] : scene.nodes
+    if let tour = tourNodes(in: scene) { return tour }
+    return isLobby ? [] : scene.nodes
   }
 
   func framingRect(in scene: MarketingScene) -> CanvasRect {
     switch self {
     case .heroHubs: scene.heroBounds
-    case .hubMembership, .hubFolded, .tourGround: scene.paymentsBounds
+    case .hubMembership, .hubFolded: scene.paymentsBounds
     case .attentionWaiting: scene.waitingBounds
-    case .tourWaiting: scene.tourWaitingBounds
-    case .sessionDiff, .tourBeside: scene.sessionDiffBounds
+    case .sessionDiff: scene.sessionDiffBounds
     case .overview: scene.overviewFrame
-    case .tourGlance: scene.tourGlanceBounds
+    case .tourGround, .tourWaiting, .tourBeside, .tourGlance:
+      CanvasRect(x: -330, y: -206, width: 660, height: 412)
     case .lobby, .tileMaximized: .zero
     }
   }
 
   func viewport(in scene: MarketingScene) -> CanvasViewport {
+    if isTour { return CanvasViewport(center: .zero, zoom: 1) }
     if isLobby || maximizedNodeID != nil { return .default }
     return MarketingScene.viewport(
       fitting: framingRect(in: scene),
@@ -469,11 +461,13 @@ enum MarketingShot: String, CaseIterable {
         (MarketingID.grokPayments, .waiting, "retry window?"),
         (MarketingID.grokRelease, .waiting, "apply migration 0012?"),
       ]
-    case .overview, .tourGlance:
+    case .overview:
       [
         (MarketingID.grokPayments, .waiting, "retry window?"),
         (MarketingID.grokRelease, .failed, nil),
       ]
+    case .tourGlance:
+      [(MarketingID.grokPayments, .waiting, "retry window?")]
     default:
       []
     }

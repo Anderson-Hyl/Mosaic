@@ -248,6 +248,7 @@ for shot_id, usage, appearance, logical, pixels, filename in shots:
     manifest["shots"].append({
         "id": shot_id,
         "usage": usage,
+        "fixtureRevision": ("tour-v3" if shot_id in ("tour-beside", "tour-glance") else "tour-v2") if usage == "tour" else revision,
         "appearance": appearance,
         "logicalSize": logical,
         "pixelSize": pixels,

@@ -154,6 +154,10 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
     NSApp.orderFrontStandardAboutPanel(options: [:])
   }
 
+  @objc func sendFeedback(_ sender: Any?) {
+    Feedback.openEmailDraft()
+  }
+
   @objc func showWhatsNew(_ sender: Any?) {
     presentWhatsNew(marking: WhatsNew.contentRevision)
   }
@@ -253,7 +257,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
       pages: WhatsNew.pages,
       theme: MosaicTheme(tint: MosaicBrand.tint),
       continueButtonTitle: "Continue",
-      finishButtonTitle: "Done",
+      finishButtonTitle: "Start using Mosaic",
       onFinish: {
         WhatsNewRecord.markPresented(currentRevision: revision)
         onDismiss?()

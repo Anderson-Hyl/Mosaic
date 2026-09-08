@@ -44,22 +44,25 @@ final class MarketingCapture {
   private let window: NSWindow
   private let sessions: TerminalSessionStore
   private let scale: CGFloat
+  private let captureSize: NSSize
 
   init(
     shot: MarketingShot,
     appearance appearanceName: NSAppearance.Name,
-    scene: MarketingScene
+    scene: MarketingScene,
+    size: NSSize? = nil
   ) throws {
     self.shot = shot
     self.appearanceName = appearanceName
     self.scene = scene
     self.scale = shot.scale
+    self.captureSize = size ?? shot.logicalSize
 
     _ = NSApplication.shared
     let appearance = try requireAppearance(appearanceName)
     NSApp.appearance = appearance
 
-    let size = shot.logicalSize
+    let size = captureSize
     window = NSWindow(
       contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
       styleMask: [.titled],
@@ -81,6 +84,7 @@ final class MarketingCapture {
       terminalSessions: sessions
     )
     workspace.canvasView.sceneAnimationDuration = 0
+    workspace.navigationIsInWindowToolbar = !shot.showsNavigationChrome
     workspace.roomName = "Mosaic"
     window.contentView = workspace
     window.makeKeyAndOrderFront(nil)
@@ -94,7 +98,7 @@ final class MarketingCapture {
   func show() async throws {
     let workspaces = shot.workspaces(in: scene)
     let nodes = shot.nodes(in: scene)
-    let presentedTerminals = scene.terminalNodes.filter { isPresented($0, workspaces: workspaces) }
+    let presentedTerminals = nodes.filter { $0.kind == .terminal && isPresented($0, workspaces: workspaces) }
 
     for node in presentedTerminals {
       let size: CGSize
@@ -136,7 +140,7 @@ final class MarketingCapture {
         selection: shot.selection,
         focusedNodeID: shot.maximizedNodeID,
         maximizedNodeID: shot.maximizedNodeID,
-        backgroundStyle: .grid,
+        backgroundStyle: shot.isTour ? .blank : .grid,
         isOverviewing: shot.isOverviewing
       ),
       forceViewport: true
@@ -165,7 +169,7 @@ final class MarketingCapture {
     }
 
     if presentedTerminals.contains(where: { $0.id == scene.grokPayments.id }) {
-      try await paint(MarketingScene.grokPaymentsScreen, into: scene.grokPayments.id)
+      try await paint(shot.isTour ? shot.tourPaymentsScreen : MarketingScene.grokPaymentsScreen, into: scene.grokPayments.id)
     }
     if presentedTerminals.contains(where: { $0.id == scene.webTests.id }) {
       try await paint(MarketingScene.webTestsScreen, into: scene.webTests.id)
@@ -174,7 +178,7 @@ final class MarketingCapture {
       try await paint(MarketingScene.grokReleaseScreen, into: scene.grokRelease.id)
     }
 
-    if isPresented(scene.gitPayments, workspaces: workspaces) {
+    if let git = nodes.first(where: { $0.id == scene.gitPayments.id }), isPresented(git, workspaces: workspaces) {
       try await waitUntil("git snapshot") {
         guard let git = gitView(), let snapshot = git.snapshotForTesting else { return false }
         return snapshot.error == nil && !snapshot.statusLines.isEmpty
@@ -228,7 +232,7 @@ final class MarketingCapture {
 
   func image() throws -> NSImage {
     settle()
-    let size = shot.logicalSize
+    let size = captureSize
     let canvasRep = try bitmap(size: size, scale: scale)
     guard let context = NSGraphicsContext(bitmapImageRep: canvasRep) else {
       throw MarketingCaptureError.missingBitmap
@@ -254,10 +258,10 @@ final class MarketingCapture {
     return image
   }
 
-  func recordSnapshot(named name: String, file: StaticString = #filePath, testName: String = #function, line: UInt = #line)
+  func recordSnapshot(captured: NSImage? = nil, named name: String, file: StaticString = #filePath, testName: String = #function, line: UInt = #line)
     throws
   {
-    let captured = try image()
+    let captured = try captured ?? image()
     guard let rep = captured.representations.compactMap({ $0 as? NSBitmapImageRep }).first else {
       throw MarketingCaptureError.missingBitmap
     }
@@ -295,6 +299,44 @@ final class MarketingCapture {
       throw MarketingCaptureError.missingPNG
     }
     return data
+  }
+
+  /// Capture the native view itself, not the surrounding canvas. This keeps
+  /// independently staged Tour panels sharp without baking a second canvas in.
+  func tileImage(_ node: CanvasNode) throws -> NSImage {
+    guard let view = workspace.canvasView.nodeContentView(tileTitle: node.title) else {
+      throw MarketingCaptureError.failed("missing Tour tile \(node.title)")
+    }
+    return try detailImage(view, terminalID: node.id)
+  }
+
+  func gitDetailImage() throws -> NSImage {
+    guard let git = gitView(),
+      let stack = descendants(of: git, as: NSStackView.self).first(where: { stack in
+        stack.arrangedSubviews.contains { ($0 as? NSScrollView)?.documentView is NSTextView }
+      }) else {
+      throw MarketingCaptureError.failed("missing native Git preview")
+    }
+    return try detailImage(stack)
+  }
+
+  private func detailImage(_ view: NSView, terminalID: CanvasNodeID? = nil) throws -> NSImage {
+    settle()
+    let size = view.bounds.size
+    let rep = try bitmap(size: size, scale: scale)
+    guard let context = NSGraphicsContext(bitmapImageRep: rep) else { throw MarketingCaptureError.missingBitmap }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = context
+    try draw(view, into: NSRect(origin: .zero, size: size))
+    if let terminalID, let terminal = sessions.session(for: terminalID), terminal.superview != nil {
+      var frame = terminal.convert(terminal.bounds, to: view)
+      if view.isFlipped { frame.origin.y = size.height - frame.maxY }
+      try draw(terminal, into: frame)
+    }
+    let image = NSImage(size: size)
+    image.addRepresentation(rep)
+    return image
   }
 
   private func paint(_ screen: String, into node: CanvasNodeID) async throws {

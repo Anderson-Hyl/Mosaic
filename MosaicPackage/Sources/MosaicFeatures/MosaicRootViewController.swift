@@ -9,6 +9,7 @@ import MosaicPersistence
 
 @MainActor
 public final class MosaicRootViewController: NSViewController {
+  public var onSendFeedback: (() -> Void)?
   private let store: StoreOf<AppFeature>
   private var splitController: NSSplitViewController?
   private var inspectorSplitController: InspectorSplitViewController?
@@ -941,6 +942,7 @@ public final class MosaicRootViewController: NSViewController {
     isSidebarOverlayExpanded = false
 
     let sidebar = SidebarViewController(store: store, theme: theme)
+    sidebar.onSendFeedback = { [weak self] in self?.onSendFeedback?() }
     addChild(sidebar)
     sidebar.liveShellWarning = { [weak self] id in
       guard let self, self.terminalSessions.isRunning(id) else { return nil }

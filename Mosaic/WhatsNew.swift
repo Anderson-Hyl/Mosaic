@@ -3,7 +3,7 @@ import MosaicComponents
 import MosaicCore
 
 enum WhatsNew {
-  static let contentRevision = "hub-v1"
+  static let contentRevision = "tour-v3"
 
   @MainActor
   static var pages: [MosaicTourPage] {
@@ -16,18 +16,20 @@ enum WhatsNew {
       MosaicTourPage(
         media: .named("WhatsNewWaiting"),
         title: "See who needs you",
-        body: "The waiting pill counts explicit asks. Click it to jump to the oldest."
+        body: "When an agent asks for a decision, the waiting pill takes you straight to its session."
       ),
       MosaicTourPage(
         media: .named("WhatsNewBeside"),
-        title: "Keep the answer nearby",
+        title: "Review changes in context",
         body:
-          "Inspect the change beside the conversation, then leave the decision where it belongs."
+          "Keep the conversation, the Git diff, and your decision side by side.",
+        artworkStyle: .layered
       ),
       MosaicTourPage(
         media: .named("WhatsNewGlance"),
-        title: "Return without searching",
-        body: "Press ⌥O for an overview. Choose a tile to return to its context."
+        title: "One shortcut. Back in context.",
+        body: "Press ⌥O to see your work. Pick a tile to return straight to its session.",
+        artworkStyle: .layered
       ),
     ]
   }

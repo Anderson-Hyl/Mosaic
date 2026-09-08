@@ -1,6 +1,6 @@
 # hub-v1 · review notes
 
-Status: full Stage A set, pending visual sign-off.
+Status: Tour v3 visually approved by Anderson on 2026-09-08; website-wide stills retain their previous review status.
 These stills are a deterministic fixture, not live agent evidence.
 
 Recorded 2026-09-08 on this machine (macOS 26.5, Xcode 26.5, SnapshotTesting 1.19.4).
@@ -23,7 +23,17 @@ Website (dark + light, 2×):
 
 Tour (dark + light, 660×412 @2×): `tour-ground`, `tour-waiting`, `tour-beside`, `tour-glance`.
 
-Shared scene: Payments (terminal + Git diff + note), Web (tests terminal), folded Release, free meeting note. Membership is `workspaceID`. Wires are default circuit.
+Website scene: Payments (terminal + Git diff + note), Web (tests terminal), folded Release, free meeting note. Membership is `workspaceID`. Wires are default circuit.
+
+The first two Tour images retain their `tour-v2` composition: complete Payments
+membership and two explicit asks including folded Release. The last two now use
+`TourArtworkStage` (`tour-v3`) to compose separately captured native surfaces:
+conversation + enlarged Git preview + handoff, then overview + the selected live
+session. The 660×412 @2× artwork has transparency around the overlapping panels;
+`MosaicTourBackdropView` supplies the continuous accent-blue radial gradient
+field and fades into the reading panel. Source screenshots keep their aspect
+ratio, and the native diff's complete changed lines remain visible. The overview
+and foreground session share the same tile ID, title and waiting question.
 
 ## What holds up
 
@@ -42,11 +52,10 @@ Shared scene: Payments (terminal + Git diff + note), Web (tests terminal), folde
 - Git outline column still truncates `Changed` / `RetryPolicy.swift` at tile size; maximize is the readable diff.
 - `hub-folded` is sparse by design — same geometry, tiles gone.
 - Overview does not paint failed on a hub. Failed is a tile glance status; workspace members are grouped into hubs, which only caption waiting. `grok · release` is reported failed in the fixture, but the still shows waiting on Payments plus the meeting-note card.
-- `session-diff` and `tour-beside` peek the Web hub on the right; the extra view aspect is empty world, not a second scene.
-- `tour-waiting` truncates Payments / Release names so the 2-waiting pill and both waiting arcs stay in 660pt.
+- Website `session-diff` still peeks the Web hub on the right. Tour has an independent composition with no neighbouring hub crop.
 - Lobby action buttons and recent rooms capture; the hint row and ⌘N / ⌘K keycaps do not survive `cacheDisplay` of those layer-backed controls. The overlay is otherwise the live view.
 - Soundtrack pill is empty on hero / waiting / overview. MusicKit is not a capture prerequisite.
-- App Tour assets (`WhatsNew*.imageset`) and mosaic-web copy are still the previous cut. Stage B copies reviewed stills and updates wording.
+- App Tour assets (`WhatsNew*.imageset`) use the new dark/light artwork. The Tour content revision is `tour-v3`; website delivery remains separate.
 
 ## Commands
 
@@ -57,3 +66,12 @@ Shared scene: Payments (terminal + Git diff + note), Web (tests terminal), folde
 ```
 
 Pixel tests skip unless `MOSAIC_MARKETING_ASSETS` is set. `MarketingSceneTests` always run.
+
+Tour-only verification (2026-09-08: two successive passes, dark and light):
+
+```sh
+MOSAIC_MARKETING_ASSETS=1 swift test --package-path MosaicPackage --filter 'HomepageSnapshotTests.*tour'
+```
+
+The focused run including `MarketingSceneTests`, `MosaicTourTests` and
+`WhatsNewRecordTests` passed all 29 tests; the Debug app built successfully.

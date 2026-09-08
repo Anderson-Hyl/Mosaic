@@ -21,6 +21,11 @@ public final class SidebarViewController: NSViewController {
   private let panel = NSView(frame: .zero)
   private let outlineView = MosaicOutlineView(frame: .zero)
   private let emptyState = SidebarEmptyState(frame: .zero)
+  private let feedbackButton = MosaicButton(
+    title: "Send Feedback…", systemImage: "envelope", style: .plain
+  )
+  private let feedbackDivider = NSBox()
+  public var onSendFeedback: (() -> Void)?
   private let headerLabel = NSTextField(labelWithString: "Rooms")
   private let pinSidebarButton = MosaicGlyphButton(
     systemImage: "pin",
@@ -90,6 +95,11 @@ public final class SidebarViewController: NSViewController {
     pinSidebarButton.translatesAutoresizingMaskIntoConstraints = false
     addRoomButton.translatesAutoresizingMaskIntoConstraints = false
     outlineView.translatesAutoresizingMaskIntoConstraints = false
+    feedbackButton.translatesAutoresizingMaskIntoConstraints = false
+    feedbackButton.toolTip = "Send feedback by email"
+    feedbackButton.onActivate = { [weak self] in self?.onSendFeedback?() }
+    feedbackDivider.boxType = .separator
+    feedbackDivider.translatesAutoresizingMaskIntoConstraints = false
 
     pinSidebarButton.onActivate = { [weak self] in
       self?.onToggleSidebarPin?()
@@ -137,6 +147,8 @@ public final class SidebarViewController: NSViewController {
     panel.addSubview(addRoomButton)
     panel.addSubview(outlineView)
     panel.addSubview(emptyState)
+    panel.addSubview(feedbackDivider)
+    panel.addSubview(feedbackButton)
 
     let inset: CGFloat = 8
     let outlineHeight = outlineView.heightAnchor.constraint(equalToConstant: 0)
@@ -148,18 +160,25 @@ public final class SidebarViewController: NSViewController {
       panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor, constant: -inset),
       panel.topAnchor.constraint(equalTo: hostView.topAnchor, constant: inset),
       panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor, constant: -inset),
-      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+      outlineView.bottomAnchor.constraint(equalTo: feedbackDivider.topAnchor, constant: -8),
     ]
     overlayHugConstraints = [
       panel.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
       panel.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
       panel.topAnchor.constraint(equalTo: hostView.topAnchor),
       panel.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
-      outlineView.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+      outlineView.bottomAnchor.constraint(equalTo: feedbackDivider.topAnchor, constant: -8),
       outlineHeight,
     ]
 
     NSLayoutConstraint.activate([
+      feedbackDivider.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
+      feedbackDivider.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
+      feedbackDivider.heightAnchor.constraint(equalToConstant: 1),
+      feedbackButton.topAnchor.constraint(equalTo: feedbackDivider.bottomAnchor, constant: 8),
+      feedbackButton.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 8),
+      feedbackButton.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -8),
+      feedbackButton.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
       headerLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
       headerLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
 
@@ -227,13 +246,16 @@ public final class SidebarViewController: NSViewController {
     let headerHeight = max(headerLabel.intrinsicContentSize.height, 13)
     hostView.overlayHeight = Self.overlayHeight(
       outlineHeight: outlineHeight,
-      headerHeight: headerHeight
+      headerHeight: headerHeight,
+      feedbackHeight: theme.controlHeight
     )
     view.invalidateIntrinsicContentSize()
   }
 
-  static func overlayHeight(outlineHeight: CGFloat, headerHeight: CGFloat = 13) -> CGFloat {
-    12 + headerHeight + 8 + outlineHeight + 8
+  static func overlayHeight(
+    outlineHeight: CGFloat, headerHeight: CGFloat = 13, feedbackHeight: CGFloat = 28
+  ) -> CGFloat {
+    12 + headerHeight + 8 + outlineHeight + 8 + 1 + 8 + feedbackHeight + 8
   }
 
   private func applyPanelChrome() {
@@ -323,6 +345,7 @@ public final class SidebarViewController: NSViewController {
   }
 
   public func apply(theme: MosaicTheme) {
+    feedbackButton.theme = theme
     self.theme = theme
     outlineView.theme = theme
     pinSidebarButton.theme = theme

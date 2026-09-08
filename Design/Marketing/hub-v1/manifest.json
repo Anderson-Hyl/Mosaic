@@ -296,8 +296,10 @@
       ],
       "scale": 2,
       "path": "tour-ground-dark.png",
-      "sha256": "0464eb1a715fc43b767c6d7112e5b1a4a497b79f4c811fac8b355edfc6a408f0",
-      "review": "pending"
+      "sha256": "8dd525af3339788a5783a08728c830a3a5cec0a1521920f4b8ef7468a4f6ebff",
+      "review": "approved",
+      "fixtureRevision": "tour-v2",
+      "recordedAt": "2026-09-08T05:59:28Z"
     },
     {
       "id": "tour-ground",
@@ -313,8 +315,10 @@
       ],
       "scale": 2,
       "path": "tour-ground-light.png",
-      "sha256": "58e0ea0b646b9fa2c5f291a51155661db158c452e48f745e989a52b176cde70c",
-      "review": "pending"
+      "sha256": "51112bb65e9d31358aa1e7e4004de664c182c8701ffb6f8bf4d770adb191b792",
+      "review": "approved",
+      "fixtureRevision": "tour-v2",
+      "recordedAt": "2026-09-08T05:59:28Z"
     },
     {
       "id": "tour-waiting",
@@ -330,8 +334,10 @@
       ],
       "scale": 2,
       "path": "tour-waiting-dark.png",
-      "sha256": "236b8d78f6f2cc5e0f9e35d5f49afea0734231c7927720b7d2d843a04f62dd02",
-      "review": "pending"
+      "sha256": "499a27e145ea4d394efb4937a224de932ea6f920bf0e7de8a3d44098dd1a8148",
+      "review": "approved",
+      "fixtureRevision": "tour-v2",
+      "recordedAt": "2026-09-08T05:59:28Z"
     },
     {
       "id": "tour-waiting",
@@ -347,8 +353,10 @@
       ],
       "scale": 2,
       "path": "tour-waiting-light.png",
-      "sha256": "49986dfe2f63c7999424fefdb59ade0b031c41798f15ae57072d9004198a672d",
-      "review": "pending"
+      "sha256": "c0fe34bdadde5192e89576ba94398a4b1cb92e8c4bb5b1b18d92590483579050",
+      "review": "approved",
+      "fixtureRevision": "tour-v2",
+      "recordedAt": "2026-09-08T05:59:28Z"
     },
     {
       "id": "tour-beside",
@@ -364,8 +372,10 @@
       ],
       "scale": 2,
       "path": "tour-beside-dark.png",
-      "sha256": "0835513ae28f249c1dcbc744a1bce02c74ad68b61378755fa02b287aaefffbfc",
-      "review": "pending"
+      "sha256": "ea34f193132036c267701d836aea95a840b152bedaedfd731c3a26344a894988",
+      "review": "approved",
+      "fixtureRevision": "tour-v3",
+      "recordedAt": "2026-09-08T06:22:21Z"
     },
     {
       "id": "tour-beside",
@@ -381,8 +391,10 @@
       ],
       "scale": 2,
       "path": "tour-beside-light.png",
-      "sha256": "049458c24055bb2ba9c757360a54e85db6be761580af54ef5bf68fb39cb06a5e",
-      "review": "pending"
+      "sha256": "ca4ab4173e830eb5bae052e995ab818f54a1d132e258cb24f707133b9bfbc402",
+      "review": "approved",
+      "fixtureRevision": "tour-v3",
+      "recordedAt": "2026-09-08T06:22:21Z"
     },
     {
       "id": "tour-glance",
@@ -398,8 +410,10 @@
       ],
       "scale": 2,
       "path": "tour-glance-dark.png",
-      "sha256": "39e8f90d57e3df37ed3a44f3228abb8bfec23a469b44e18485fdb2562c18d7e2",
-      "review": "pending"
+      "sha256": "3a1cab6f24955070758513359f59e6a194d924c97cfd6440e3503321f93b042b",
+      "review": "approved",
+      "fixtureRevision": "tour-v3",
+      "recordedAt": "2026-09-08T06:22:21Z"
     },
     {
       "id": "tour-glance",
@@ -415,8 +429,10 @@
       ],
       "scale": 2,
       "path": "tour-glance-light.png",
-      "sha256": "99c3c79b42fbb5e989f1a7d38835ce482d2d01d361f5957625d73bbe19d3c52f",
-      "review": "pending"
+      "sha256": "c398cc61053ce5c41aa8230aa4a862c3c7af972a631952cae7842b2c1e044a9d",
+      "review": "approved",
+      "fixtureRevision": "tour-v3",
+      "recordedAt": "2026-09-08T06:22:21Z"
     }
   ]
 }

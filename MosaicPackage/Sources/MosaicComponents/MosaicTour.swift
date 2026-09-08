@@ -14,45 +14,55 @@ public enum MosaicTourMedia {
 }
 
 public struct MosaicTourPage {
+  public enum ArtworkStyle { case framed, layered }
   public var media: MosaicTourMedia?
   public var title: String
   public var body: String
+  public var artworkStyle: ArtworkStyle
 
-  public init(media: MosaicTourMedia?, title: String, body: String) {
+  public init(
+    media: MosaicTourMedia?, title: String, body: String, artworkStyle: ArtworkStyle = .framed
+  ) {
     self.media = media
     self.title = title
     self.body = body
+    self.artworkStyle = artworkStyle
   }
 }
 
-/// The slideshow card: a media well the art is cut to fit exactly, and a panel
-/// under it whose height is locked to the wordiest page so nothing resizes
-/// between slides.
-///
-/// The dots live in the panel rather than on the art, which is what lets the
-/// well stay unscrimmed all the way to its bottom edge — a slide can put
-/// content in its last row and still be read.
+/// A quiet stage for the complete artwork, followed by one centered reading
+/// column. The window is sized once to the longest page so paging never moves
+/// the primary action or clips a longer translation.
 @MainActor
 public final class MosaicTourView: NSView {
+  /// Source artwork size. The stage fits this aspect ratio without cropping.
   public static let mediaSize = NSSize(width: 660, height: 412)
 
   public var onFinish: (() -> Void)?
   public var onClose: (() -> Void)?
 
   private let pages: [MosaicTourPage]
-  private var theme: MosaicTheme
+  private let theme: MosaicTheme
   private let continueTitle: String
   private let finishTitle: String
 
+  private let stage: MosaicTourBackdropView
   private let mediaWell = MosaicTourMediaView(frame: .zero)
-  private let scrim = CAGradientLayer()
   private let panel = NSView(frame: .zero)
+  private let headingLabel = NSTextField(labelWithString: "Mosaic · Quick tour")
   private let titleLabel = NSTextField(wrappingLabelWithString: "")
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
+  private let keyboardHint = NSTextField(labelWithString: "← → to explore  ·  Return to continue")
   private let dots = MosaicTourDotsView(frame: .zero)
-  private let backButton = MosaicButton(title: "Back", style: .plain)
+  private let backButton = MosaicGlyphButton(
+    systemImage: "chevron.left", accessibilityLabel: "Previous page",
+    size: .large, chrome: .floating, toolTip: "Previous page (←)"
+  )
+  private let closeButton = MosaicGlyphButton(
+    systemImage: "xmark", accessibilityLabel: "Close tour",
+    size: .large, chrome: .floating, toolTip: "Close tour (Esc)"
+  )
   private let advanceButton = MosaicButton(title: "Continue", style: .primary)
-  private let skipButton = MosaicButton(title: "Skip", style: .plain)
   private var index = 0
 
   public init(
@@ -63,11 +73,12 @@ public final class MosaicTourView: NSView {
   ) {
     self.pages = pages
     self.theme = theme
+    self.stage = MosaicTourBackdropView(theme: theme)
     self.continueTitle = continueButtonTitle
     self.finishTitle = finishButtonTitle
     super.init(frame: NSRect(origin: .zero, size: Self.contentSize(pages: pages, theme: theme)))
     build()
-    show(index: 0, animated: false)
+    showPage(at: 0, animated: false)
   }
 
   @available(*, unavailable)
@@ -77,114 +88,123 @@ public final class MosaicTourView: NSView {
 
   private func build() {
     wantsLayer = true
-    layer?.cornerRadius = 20
+    layer?.cornerRadius = theme.cornerRadiusLarge
     layer?.masksToBounds = true
+    layer?.borderWidth = 1
 
+    stage.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stage)
+
+    mediaWell.layer?.cornerRadius = theme.cornerRadiusMedium
+    mediaWell.layer?.borderWidth = 1
     mediaWell.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(mediaWell)
+    stage.addSubview(mediaWell)
 
-    scrim.colors = []
-    scrim.startPoint = CGPoint(x: 0.5, y: 0)
-    scrim.endPoint = CGPoint(x: 0.5, y: 1)
-    layer?.addSublayer(scrim)
+    headingLabel.font = theme.fontCaptionSemibold
+    headingLabel.alignment = .center
+    headingLabel.translatesAutoresizingMaskIntoConstraints = false
+    stage.addSubview(headingLabel)
+
+    closeButton.theme = theme
+    closeButton.onActivate = { [weak self] in self?.onClose?() }
+    closeButton.translatesAutoresizingMaskIntoConstraints = false
+    stage.addSubview(closeButton)
+
+    backButton.theme = theme
+    backButton.onActivate = { [weak self] in self?.stepBack() }
+    backButton.translatesAutoresizingMaskIntoConstraints = false
+    stage.addSubview(backButton)
 
     panel.wantsLayer = true
     panel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(panel)
 
     titleLabel.font = theme.fontDisplay
-    titleLabel.maximumNumberOfLines = 2
+    titleLabel.alignment = .center
+    titleLabel.maximumNumberOfLines = 0
+    titleLabel.wantsLayer = true
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     panel.addSubview(titleLabel)
 
     bodyLabel.font = theme.fontMenu
-    bodyLabel.maximumNumberOfLines = 3
+    bodyLabel.alignment = .center
+    bodyLabel.maximumNumberOfLines = 0
+    bodyLabel.wantsLayer = true
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     panel.addSubview(bodyLabel)
 
-    dots.count = pages.count
+    dots.pageTitles = pages.map(\.title)
+    dots.onSelect = { [weak self] in self?.showPage(at: $0) }
     dots.translatesAutoresizingMaskIntoConstraints = false
     panel.addSubview(dots)
 
-    skipButton.theme = theme
-    skipButton.onActivate = { [weak self] in self?.onClose?() }
-    skipButton.translatesAutoresizingMaskIntoConstraints = false
-    panel.addSubview(skipButton)
-
-    backButton.theme = theme
-    backButton.onActivate = { [weak self] in self?.stepBack() }
-    backButton.translatesAutoresizingMaskIntoConstraints = false
-    panel.addSubview(backButton)
-
-    advanceButton.theme = theme
+    var actionTheme = theme
+    actionTheme.controlHeight = Self.actionHeight
+    actionTheme.cornerRadiusSmall = theme.cornerRadiusLarge
+    actionTheme.fontSizeBody = theme.fontSizeHeadline
+    advanceButton.theme = actionTheme
     advanceButton.onActivate = { [weak self] in self?.stepForward() }
     advanceButton.translatesAutoresizingMaskIntoConstraints = false
     panel.addSubview(advanceButton)
 
+    keyboardHint.font = theme.fontCaption
+    keyboardHint.alignment = .center
+    keyboardHint.translatesAutoresizingMaskIntoConstraints = false
+    panel.addSubview(keyboardHint)
+
     let inset = Self.panelInset
     NSLayoutConstraint.activate([
-      mediaWell.topAnchor.constraint(equalTo: topAnchor),
-      mediaWell.leadingAnchor.constraint(equalTo: leadingAnchor),
-      mediaWell.trailingAnchor.constraint(equalTo: trailingAnchor),
-      mediaWell.heightAnchor.constraint(equalToConstant: Self.mediaSize.height),
+      stage.topAnchor.constraint(equalTo: topAnchor),
+      stage.leadingAnchor.constraint(equalTo: leadingAnchor),
+      stage.trailingAnchor.constraint(equalTo: trailingAnchor),
+      stage.heightAnchor.constraint(equalToConstant: Self.stageHeight),
 
-      panel.topAnchor.constraint(equalTo: mediaWell.bottomAnchor),
+      headingLabel.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+      headingLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+      headingLabel.leadingAnchor.constraint(
+        greaterThanOrEqualTo: backButton.trailingAnchor, constant: inset),
+      headingLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: closeButton.leadingAnchor, constant: -inset),
+      backButton.topAnchor.constraint(equalTo: stage.topAnchor, constant: theme.spacingM),
+      backButton.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: inset),
+      closeButton.topAnchor.constraint(equalTo: backButton.topAnchor),
+      closeButton.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -inset),
+
+      mediaWell.topAnchor.constraint(equalTo: stage.topAnchor, constant: Self.mediaTop),
+      mediaWell.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: inset),
+      mediaWell.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -inset),
+      mediaWell.heightAnchor.constraint(equalToConstant: Self.displayedMediaHeight),
+
+      panel.topAnchor.constraint(equalTo: stage.bottomAnchor),
       panel.leadingAnchor.constraint(equalTo: leadingAnchor),
       panel.trailingAnchor.constraint(equalTo: trailingAnchor),
       panel.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-      titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: inset),
-      titleLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: inset),
-      titleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -inset),
-
+      dots.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
+      dots.topAnchor.constraint(equalTo: panel.topAnchor),
+      titleLabel.topAnchor.constraint(equalTo: dots.bottomAnchor, constant: theme.spacingS),
+      titleLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: Self.textInset),
+      titleLabel.trailingAnchor.constraint(
+        equalTo: panel.trailingAnchor, constant: -Self.textInset),
       bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: theme.spacingS),
       bodyLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
       bodyLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-      skipButton.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      skipButton.centerYAnchor.constraint(equalTo: advanceButton.centerYAnchor),
-
-      dots.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
-      dots.centerYAnchor.constraint(equalTo: advanceButton.centerYAnchor),
-      dots.leadingAnchor.constraint(
-        greaterThanOrEqualTo: skipButton.trailingAnchor,
-        constant: theme.spacingM
-      ),
-
-      backButton.trailingAnchor.constraint(
-        equalTo: advanceButton.leadingAnchor,
-        constant: -theme.spacingS
-      ),
-      backButton.centerYAnchor.constraint(equalTo: advanceButton.centerYAnchor),
-      backButton.leadingAnchor.constraint(
-        greaterThanOrEqualTo: dots.trailingAnchor,
-        constant: theme.spacingM
-      ),
-
-      advanceButton.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-      advanceButton.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -inset),
+      advanceButton.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
+      advanceButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
+      advanceButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.leadingAnchor),
+      advanceButton.trailingAnchor.constraint(lessThanOrEqualTo: titleLabel.trailingAnchor),
       advanceButton.topAnchor.constraint(
-        greaterThanOrEqualTo: bodyLabel.bottomAnchor,
-        constant: theme.spacingL
-      ),
+        greaterThanOrEqualTo: bodyLabel.bottomAnchor, constant: inset),
+      advanceButton.bottomAnchor.constraint(
+        equalTo: keyboardHint.topAnchor, constant: -theme.spacingM),
+      keyboardHint.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
+      keyboardHint.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -inset),
     ])
     refreshInk()
   }
 
   public override var isFlipped: Bool { true }
-
-  public override func layout() {
-    super.layout()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    scrim.frame = NSRect(
-      x: 0,
-      y: mediaWell.frame.maxY - Self.scrimHeight,
-      width: bounds.width,
-      height: Self.scrimHeight
-    )
-    CATransaction.commit()
-  }
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -193,20 +213,20 @@ public final class MosaicTourView: NSView {
 
   private func refreshInk() {
     withEffectiveAppearance {
-      let plate = theme.colors.sheetBackground
-      layer?.backgroundColor = plate.cgColor
-      panel.layer?.backgroundColor = plate.cgColor
-      mediaWell.layer?.backgroundColor = theme.colors.canvasBackground.cgColor
-      scrim.colors = [
-        plate.withAlphaComponent(0).cgColor,
-        plate.withAlphaComponent(0.55).cgColor,
-        plate.cgColor,
-      ]
-      scrim.locations = [0, 0.72, 1]
-      titleLabel.textColor = theme.colors.text
-      bodyLabel.textColor = theme.colors.grayText
-      dots.tint = theme.colors.accent
-      dots.trackTint = theme.colors.grayText.withAlphaComponent(0.32)
+      let colors = theme.colors
+      layer?.backgroundColor = colors.sheetBackground.cgColor
+      layer?.borderColor = colors.sheetHairline.cgColor
+      let layered = pages.indices.contains(index) && pages[index].artworkStyle == .layered
+      mediaWell.layer?.backgroundColor =
+        layered ? NSColor.clear.cgColor : colors.canvasBackground.cgColor
+      mediaWell.layer?.borderWidth = layered ? 0 : 1
+      mediaWell.layer?.borderColor = colors.sheetHairline.cgColor
+      headingLabel.textColor = colors.grayText
+      titleLabel.textColor = colors.text
+      bodyLabel.textColor = colors.grayText
+      keyboardHint.textColor = colors.grayText
+      dots.tint = colors.accent
+      dots.trackTint = colors.grayText.withAlphaComponent(theme.alphaStroke)
     }
   }
 
@@ -220,46 +240,38 @@ public final class MosaicTourView: NSView {
       onFinish?()
       return
     }
-    show(index: index + 1, animated: true)
+    showPage(at: index + 1)
   }
 
   public func stepBack() {
     guard index > 0 else { return }
-    show(index: index - 1, animated: true)
+    showPage(at: index - 1)
   }
 
-  private func show(index next: Int, animated: Bool) {
+  /// Used by both sequential navigation and the page indicator.
+  public func showPage(at next: Int, animated: Bool = true) {
     guard pages.indices.contains(next) else { return }
+    let animate =
+      animated && next != index && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     index = next
     let page = pages[next]
-    mediaWell.apply(page.media, animated: animated)
-    dots.current = next
+    refreshInk()
+    mediaWell.apply(page.media, animated: animate)
+    dots.select(next, animated: animate)
     backButton.isHidden = next == 0
-    skipButton.isHidden = isOnLastPage
     advanceButton.title = isOnLastPage ? finishTitle : continueTitle
-    let title = page.title
-    let body = page.body
-    guard animated else {
-      titleLabel.stringValue = title
-      bodyLabel.stringValue = body
-      return
-    }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.12
-      titleLabel.animator().alphaValue = 0
-      bodyLabel.animator().alphaValue = 0
-    } completionHandler: { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.titleLabel.stringValue = title
-        self.bodyLabel.stringValue = body
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.18
-          self.titleLabel.animator().alphaValue = 1
-          self.bodyLabel.animator().alphaValue = 1
-        }
-      }
-    }
+    keyboardHint.stringValue =
+      isOnLastPage
+      ? "← → to explore  ·  Return to finish"
+      : "← → to explore  ·  Return to continue"
+
+    // Update the model immediately; keyed transitions never queue stale text
+    // assignments when someone pages faster than the animation duration.
+    titleLabel.stringValue = page.title
+    bodyLabel.stringValue = page.body
+    MosaicTourTransition.apply(to: titleLabel.layer, animated: animate)
+    MosaicTourTransition.apply(to: bodyLabel.layer, animated: animate)
+    setAccessibilityLabel("Page \(next + 1) of \(pages.count): \(page.title)")
   }
 
   // MARK: - Keys
@@ -272,8 +284,17 @@ public final class MosaicTourView: NSView {
       onClose?()
     case 123:
       stepBack()
-    case 124, 36, 76, 49:
+    case 124:
+      // Browsing to the right must not dismiss the last page.
+      if !isOnLastPage { stepForward() }
+    case 36, 76, 49:
       stepForward()
+    case 48:
+      if event.modifierFlags.contains(.shift) {
+        window?.selectPreviousKeyView(self)
+      } else {
+        window?.selectNextKeyView(self)
+      }
     default:
       super.keyDown(with: event)
     }
@@ -281,31 +302,38 @@ public final class MosaicTourView: NSView {
 
   var advanceTitleForTesting: String { advanceButton.title }
   var isBackVisibleForTesting: Bool { !backButton.isHidden }
-  var isSkipVisibleForTesting: Bool { !skipButton.isHidden }
+  var isCloseVisibleForTesting: Bool { !closeButton.isHidden }
   var titleTextForTesting: String { titleLabel.stringValue }
   var bodyTextForTesting: String { bodyLabel.stringValue }
-  var dotCountForTesting: Int { dots.count }
+  var dotCountForTesting: Int { dots.pageTitles.count }
+  var mediaFrameForTesting: NSRect { convert(mediaWell.bounds, from: mediaWell) }
+  var actionFrameForTesting: NSRect { convert(advanceButton.bounds, from: advanceButton) }
+  var bodyFrameForTesting: NSRect { convert(bodyLabel.bounds, from: bodyLabel) }
 
   // MARK: - Sizing
 
   static let panelInset: CGFloat = 24
-  static let scrimHeight: CGFloat = 72
+  static let textInset: CGFloat = 48
+  static let mediaTop: CGFloat = 52
+  static let actionHeight: CGFloat = 40
+  static var displayedMediaHeight: CGFloat {
+    (mediaSize.width - panelInset * 2) * mediaSize.height / mediaSize.width
+  }
+  static var stageHeight: CGFloat { mediaTop + displayedMediaHeight + 12 }
 
-  /// The card is locked to the tallest page so a slide change never resizes the
-  /// window, which would read as a jump rather than a page turn.
   public static func contentSize(pages: [MosaicTourPage], theme: MosaicTheme) -> NSSize {
-    let width = mediaSize.width
-    let textWidth = width - panelInset * 2
-    var tallest: CGFloat = 0
-    for page in pages {
-      let title = height(of: page.title, font: theme.fontDisplay, width: textWidth)
-      let body = height(of: page.body, font: theme.fontMenu, width: textWidth)
-      tallest = max(tallest, title + theme.spacingS + body)
-    }
-    let controls = theme.spacingL + theme.controlHeight
+    let textWidth = mediaSize.width - textInset * 2
+    let tallest =
+      pages.map { page in
+        height(of: page.title, font: theme.fontDisplay, width: textWidth)
+          + theme.spacingS + height(of: page.body, font: theme.fontMenu, width: textWidth)
+      }.max() ?? 0
+    let hintHeight = height(of: "Return to continue", font: theme.fontCaption, width: textWidth)
     return NSSize(
-      width: width,
-      height: mediaSize.height + panelInset * 2 + tallest + controls
+      width: mediaSize.width,
+      height: ceil(
+        stageHeight + MosaicTourDotsView.hitSize + theme.spacingS + tallest
+          + panelInset + actionHeight + theme.spacingM + hintHeight + panelInset)
     )
   }
 
@@ -317,7 +345,21 @@ public final class MosaicTourView: NSView {
       options: [.usesLineFragmentOrigin, .usesFontLeading],
       attributes: [.font: font]
     )
-    return ceil(rect.height)
+    // NSTextField includes cell insets in addition to the glyph bounds.
+    return ceil(rect.height) + 2
+  }
+}
+
+@MainActor
+private enum MosaicTourTransition {
+  static func apply(to layer: CALayer?, animated: Bool) {
+    layer?.removeAnimation(forKey: "tourPage")
+    guard animated else { return }
+    let transition = CATransition()
+    transition.type = .fade
+    transition.duration = 0.25
+    transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    layer?.add(transition, forKey: "tourPage")
   }
 }
 
@@ -360,10 +402,7 @@ private final class MosaicTourMediaView: NSView {
     self.media = media
     tearDownPlayer()
     CATransaction.begin()
-    CATransaction.setDisableActions(!animated)
-    if animated {
-      CATransaction.setAnimationDuration(0.22)
-    }
+    CATransaction.setDisableActions(true)
     switch media {
     case .image(let image):
       imageLayer.isHidden = false
@@ -377,6 +416,7 @@ private final class MosaicTourMediaView: NSView {
       imageLayer.contents = nil
     }
     CATransaction.commit()
+    MosaicTourTransition.apply(to: layer, animated: animated)
   }
 
   private func startPlayer(url: URL) {
@@ -437,19 +477,20 @@ private final class MosaicTourMediaView: NSView {
 
 @MainActor
 private final class MosaicTourDotsView: NSView {
-  var count = 0 { didSet { rebuild() } }
-  var current = 0 { didSet { refresh() } }
+  var pageTitles: [String] = [] { didSet { rebuild() } }
   var tint: NSColor = .controlAccentColor { didSet { refresh() } }
   var trackTint: NSColor = .secondaryLabelColor { didSet { refresh() } }
-
+  var onSelect: ((Int) -> Void)?
+  private var current = 0
+  private var buttons: [NSButton] = []
   private var dots: [CALayer] = []
-  private static let size: CGFloat = 6
-  private static let activeWidth: CGFloat = 16
-  private static let gap: CGFloat = 6
+  static let hitSize: CGFloat = 28
+  private static let dotSize: CGFloat = 6
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
+    setAccessibilityElement(false)
   }
 
   @available(*, unavailable)
@@ -458,37 +499,65 @@ private final class MosaicTourDotsView: NSView {
   }
 
   override var intrinsicContentSize: NSSize {
-    guard count > 0 else { return NSSize(width: 0, height: Self.size) }
-    let inactive = CGFloat(count - 1) * Self.size
-    let gaps = CGFloat(count - 1) * Self.gap
-    return NSSize(width: inactive + gaps + Self.activeWidth, height: Self.size)
+    NSSize(width: CGFloat(pageTitles.count) * Self.hitSize, height: Self.hitSize)
+  }
+
+  func select(_ index: Int, animated: Bool) {
+    current = index
+    refresh(animated: animated)
   }
 
   private func rebuild() {
-    dots.forEach { $0.removeFromSuperlayer() }
-    dots = (0..<count).map { _ in
+    buttons.forEach { $0.removeFromSuperview() }
+    buttons = []
+    dots = []
+    for (index, title) in pageTitles.enumerated() {
+      let button = NSButton(title: "", target: self, action: #selector(pickPage(_:)))
+      button.tag = index
+      button.isBordered = false
+      button.wantsLayer = true
+      button.setAccessibilityLabel("Page \(index + 1) of \(pageTitles.count): \(title)")
+      button.toolTip = title
+      addSubview(button)
+      buttons.append(button)
       let dot = CALayer()
-      dot.cornerRadius = Self.size / 2
-      layer?.addSublayer(dot)
-      return dot
+      dot.cornerRadius = Self.dotSize / 2
+      button.layer?.addSublayer(dot)
+      dots.append(dot)
     }
     invalidateIntrinsicContentSize()
+    needsLayout = true
     refresh()
   }
 
-  private func refresh() {
-    var x: CGFloat = 0
+  @objc private func pickPage(_ sender: NSButton) {
+    onSelect?(sender.tag)
+  }
+
+  private func refresh(animated: Bool = false) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(!animated)
+    CATransaction.setAnimationDuration(0.25)
+    CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
     for (index, dot) in dots.enumerated() {
       let isCurrent = index == current
-      let width = isCurrent ? Self.activeWidth : Self.size
-      dot.frame = NSRect(x: x, y: 0, width: width, height: Self.size)
+      let width: CGFloat = isCurrent ? 18 : Self.dotSize
+      dot.frame = NSRect(
+        x: (Self.hitSize - width) / 2, y: (Self.hitSize - Self.dotSize) / 2,
+        width: width, height: Self.dotSize
+      )
       dot.backgroundColor = (isCurrent ? tint : trackTint).cgColor
-      x += width + Self.gap
+      buttons[index].setAccessibilityValue(isCurrent ? "Current page" : "")
     }
+    CATransaction.commit()
   }
 
   override func layout() {
     super.layout()
+    for (index, button) in buttons.enumerated() {
+      button.frame = NSRect(
+        x: CGFloat(index) * Self.hitSize, y: 0, width: Self.hitSize, height: Self.hitSize)
+    }
     refresh()
   }
 }
@@ -530,12 +599,13 @@ public final class MosaicTourWindowController {
       self?.close()
     }
 
-    let window = NSWindow(
+    let window = TourWindow(
       contentRect: NSRect(origin: .zero, size: view.frame.size),
       styleMask: [.borderless, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
+    window.title = "Mosaic Tour"
     window.isOpaque = false
     window.backgroundColor = .clear
     window.hasShadow = true
@@ -565,6 +635,10 @@ public final class MosaicTourWindowController {
     window?.close()
     window = nil
     delegate = nil
+  }
+
+  private final class TourWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
   }
 
   private final class WindowDelegate: NSObject, NSWindowDelegate {

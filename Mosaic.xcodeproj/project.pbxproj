@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		08012B5F840C163E412EDA6F /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD1A62A36F729DCA4150C176 /* Feedback.swift */; };
 		175E26E991CA6E7D5C084DD6 /* MosaicPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 1CE875E09B29685B48114768 /* MosaicPersistence */; };
 		5AFDFA5B0544F6CE77CE14FC /* WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A751E9DF625D6D668945EA /* WhatsNew.swift */; };
 		5F625B6E35783065AEE536FE /* MosaicFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 585ACC54C123D76DC716CB2D /* MosaicFeatures */; };
@@ -29,6 +30,7 @@
 		81257677E531038EC8AEEB39 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AE0A964D91176B46161E46CB /* AppIcon.icon */ = {isa = PBXFileReference; path = AppIcon.icon; sourceTree = "<group>"; };
 		C8A751E9DF625D6D668945EA /* WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNew.swift; sourceTree = "<group>"; };
+		CD1A62A36F729DCA4150C176 /* Feedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feedback.swift; sourceTree = "<group>"; };
 		FF5394490B741D70C1EF8456 /* MosaicWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicWindowController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -61,6 +63,7 @@
 			children = (
 				AE0A964D91176B46161E46CB /* AppIcon.icon */,
 				125C8E7EB1E1D605CC8F3116 /* Assets.xcassets */,
+				CD1A62A36F729DCA4150C176 /* Feedback.swift */,
 				81257677E531038EC8AEEB39 /* Info.plist */,
 				60565DF6711EDC38843528B5 /* MosaicApplication.swift */,
 				4AE305564EFD95E7213C3C1B /* MosaicApplicationDelegate.swift */,
@@ -169,6 +172,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				08012B5F840C163E412EDA6F /* Feedback.swift in Sources */,
 				7D91C2EE0C39FBC6D99D3208 /* MosaicApplication.swift in Sources */,
 				DAC2114D149D877413010F79 /* MosaicApplicationDelegate.swift in Sources */,
 				832E3632F8B96571D27D9BDC /* MosaicWindowController.swift in Sources */,

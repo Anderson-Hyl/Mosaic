@@ -121,4 +121,47 @@ struct MarketingSceneTests {
     #expect(!MarketingShot.tourWaiting.showsNavigationChrome)
     #expect(!MarketingShot.tourBeside.showsNavigationChrome)
   }
+
+  @Test func tourCompositionsKeepTheirSubjectsInsideTheArtwork() throws {
+    let scene = try MarketingScene.make(compactDiff: true)
+    defer { try? FileManager.default.removeItem(at: scene.fixtureRoot) }
+    for shot in MarketingShot.allCases where shot.isTour {
+      let visible = shot.viewport(in: scene).visibleWorldRect(viewSize: CanvasSize(width: 660, height: 412))
+      let safe = CanvasRect(x: visible.minX + 24, y: visible.minY + 24, width: 612, height: 364)
+      let nodes = shot.nodes(in: scene)
+      let hubs = shot.workspaces(in: scene)
+      #expect(nodes.count <= 4)
+      #expect(!shot.showsNavigationChrome)
+      #expect(!shot.showsSoundtrack)
+      for node in nodes {
+        #expect(node.frame.minX >= safe.minX && node.frame.maxX <= safe.maxX)
+        #expect(node.frame.minY >= safe.minY && node.frame.maxY <= safe.maxY)
+        #expect(node.workspaceID == nil || hubs.contains { $0.id == node.workspaceID })
+      }
+      for hub in hubs {
+        let frame = MarketingScene.hubRect(hub)
+        #expect(frame.minX >= safe.minX && frame.maxX <= safe.maxX)
+        #expect(frame.minY >= safe.minY && frame.maxY <= safe.maxY)
+      }
+    }
+    let ground = MarketingShot.tourGround
+    #expect(ground.nodes(in: scene).allSatisfy { $0.workspaceID == MarketingID.payments })
+    let waiting = MarketingShot.tourWaiting
+    let hidden = WorkspaceHubProjection.hiddenMemberIDs(
+      workspaces: waiting.workspaces(in: scene), nodes: waiting.nodes(in: scene), revealedIDs: []
+    )
+    #expect(hidden == [MarketingID.grokRelease])
+    #expect(MarketingShot.tourGlance.nodes(in: scene).allSatisfy { $0.workspaceID == nil })
+  }
+
+  @Test func tourDiffUsesShortReadableLinesInARealRepository() throws {
+    let scene = try MarketingScene.make(compactDiff: true)
+    defer { try? FileManager.default.removeItem(at: scene.fixtureRoot) }
+    let diff = try MarketingScene.runGit(in: scene.gitRoot, ["diff", "--", "Retry.swift"])
+    #expect(diff.contains("-  let windowHours = 72"))
+    #expect(diff.contains("+  let windowHours = 24"))
+    #expect(diff.contains("+  let retriesDuplicates = false"))
+    let configuration = GitTileConfiguration.parse(content: scene.gitPayments.content)
+    #expect(configuration.selectedItem == GitSelection.changed(path: "Retry.swift").itemID)
+  }
 }

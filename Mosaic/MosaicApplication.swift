@@ -227,6 +227,14 @@ enum MosaicApplication {
     )
     whatsNew.target = delegate
     helpMenu.addItem(whatsNew)
+    helpMenu.addItem(.separator())
+    let feedback = NSMenuItem(
+      title: "Send Feedback by Email…",
+      action: #selector(MosaicApplicationDelegate.sendFeedback(_:)),
+      keyEquivalent: ""
+    )
+    feedback.target = delegate
+    helpMenu.addItem(feedback)
     let helpItem = NSMenuItem()
     helpItem.submenu = helpMenu
     mainMenu.addItem(helpItem)

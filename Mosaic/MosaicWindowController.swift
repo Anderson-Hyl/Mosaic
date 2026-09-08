@@ -10,6 +10,7 @@ final class MosaicWindowController: NSWindowController, NSWindowDelegate {
   convenience init() {
     let theme = MosaicTheme(tint: MosaicBrand.tint)
     let rootController = MosaicRootViewController()
+    rootController.onSendFeedback = { Feedback.openEmailDraft() }
 
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1_120, height: 760),
