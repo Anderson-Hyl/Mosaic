@@ -104,6 +104,8 @@ public enum RoomStore {
   /// Selection and focus are intentionally omitted — they are runtime-only.
   /// `workspaceID` is accepted for call-site continuity but unused: one room
   /// is one canvas, and the save covers all of it.
+  /// A token lets effect-driven callers discard superseded snapshots inside
+  /// the serialized write. Direct, awaited saves can omit it.
   public static func persistCanvas(
     roomID: UUID,
     workspaceID: UUID? = nil,
@@ -112,13 +114,15 @@ public enum RoomStore {
     workspaces: [CanvasWorkspace] = [],
     workspacePresentations: [CanvasWorkspacePresentation] = [],
     nodes: [CanvasNode],
-    pruneMissingWorkspaces: Bool = false
+    pruneMissingWorkspaces: Bool = false,
+    saveToken: CanvasSaveToken? = nil
   ) async throws {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
 
     let clamped = viewport.clamped()
     try await database.write { db in
+      guard saveToken?.isCurrent(for: roomID) != false else { return }
       guard let existingRoom = try Room.find(roomID).fetchOne(db) else {
         throw CanvasPersistenceError.missingRoom(roomID)
       }

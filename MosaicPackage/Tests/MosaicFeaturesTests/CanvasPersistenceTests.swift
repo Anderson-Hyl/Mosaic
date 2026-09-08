@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
@@ -24,14 +25,66 @@ import Testing
 )
 @MainActor
 struct CanvasPersistenceTests {
-  private func readyStore() async throws -> TestStoreOf<AppFeature> {
+  private func readyStore(
+    saveSequence: CanvasSaveSequence = CanvasSaveSequence()
+  ) async throws -> TestStoreOf<AppFeature> {
     _ = try await RoomStore.seedDemoRoom()
-    let store = TestStore(initialState: AppFeature.State()) { AppFeature() }
+    let store = TestStore(initialState: AppFeature.State()) {
+      AppFeature()
+    } withDependencies: {
+      $0.canvasSaveSequence = saveSequence
+    }
     store.exhaustivity = .off
     await store.send(.viewAppeared)
     await store.receive(\.roomLoaded)
     await store.receive(\.outlineLoaded)
     return store
+  }
+
+  @Test
+  func editingSupersedesAnOlderSnapshotThatStartsAfterwards() async throws {
+    let sequence = CanvasSaveSequence()
+    let store = try await readyStore(saveSequence: sequence)
+    let original = try await RoomStore.loadOrCreateActiveRoom()
+    let workspaceID = try #require(store.state.activeWorkspaceID)
+    let pending = sequence.next(roomID: original.roomID)
+
+    await store.send(.canvas(.regionAccentChanged(id: workspaceID, accent: .orange)))
+    await store.finish()
+    try await RoomStore.persistCanvas(
+      roomID: original.roomID, viewport: original.viewport,
+      backgroundStyle: original.backgroundStyle, workspaces: original.workspaces,
+      nodes: original.nodes, pruneMissingWorkspaces: true, saveToken: pending
+    )
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(reloaded.workspaces.first { $0.id == workspaceID }?.accent, .orange)
+  }
+
+  @Test
+  func preparingForTerminationInvalidatesPendingSnapshots() async throws {
+    let sequence = CanvasSaveSequence()
+    let store = try await readyStore(saveSequence: sequence)
+    let original = try await RoomStore.loadOrCreateActiveRoom()
+    let pending = sequence.next(roomID: original.roomID)
+
+    await store.send(.prepareForTermination)
+    await store.finish()
+    var finalNodes = original.nodes
+    finalNodes[0].title = "Final saved edit"
+    try await RoomStore.persistCanvas(
+      roomID: original.roomID, viewport: original.viewport,
+      backgroundStyle: original.backgroundStyle, workspaces: original.workspaces,
+      nodes: finalNodes, pruneMissingWorkspaces: true
+    )
+    try await RoomStore.persistCanvas(
+      roomID: original.roomID, viewport: original.viewport,
+      backgroundStyle: original.backgroundStyle, workspaces: original.workspaces,
+      nodes: original.nodes, pruneMissingWorkspaces: true, saveToken: pending
+    )
+
+    let reloaded = try await RoomStore.loadOrCreateActiveRoom()
+    expectNoDifference(reloaded.nodes, finalNodes)
   }
 
   @Test

@@ -1149,6 +1149,7 @@ public struct AppFeature {
   }
 
   @Dependency(\.continuousClock) var clock
+  @Dependency(\.canvasSaveSequence) var canvasSaveSequence
 
   public init() {}
 
@@ -2995,6 +2996,7 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case .prepareForTermination:
+        canvasSaveSequence.invalidateAll()
         return .merge(
           .cancel(id: CancelID.persistCanvas),
           .cancel(id: CancelID.persistContent)
@@ -3437,13 +3439,6 @@ public struct AppFeature {
     return .concatenate(persistCanvasEffect(state: state, cancellable: false), apply)
   }
 
-  /// One room is one canvas: saving needs the room, not an active workspace —
-  /// there may be none (deleted, or deselected by an empty-canvas click).
-  ///
-  /// Ordinary saves are cancellable: each one carries the full canvas state,
-  /// so a newer save for the *same* room supersedes an in-flight one. A
-  /// room-switch flush must pass `cancellable: false` — the next save belongs
-  /// to a different room and supersedes nothing.
   @discardableResult
   private func clearGitPin(nodeID: CanvasNodeID, state: inout State) -> Bool {
     guard let node = state.canvas.nodes[id: nodeID], node.kind == .git else { return false }
@@ -3778,11 +3773,15 @@ public struct AppFeature {
     }
   }
 
+  /// Saves a room even when it has no active workspace. Tokens supersede older
+  /// snapshots of the same room; the cancellation ID only handles shutdown.
+  /// Room-switch flushes are awaited and remain outside that cancellation group.
   private func persistCanvasEffect(state: State, cancellable: Bool = true) -> Effect<Action> {
     guard let roomID = state.roomID else {
       return .none
     }
 
+    let saveToken = canvasSaveSequence.next(roomID: roomID)
     let viewport = state.overview?.originViewport ?? state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
     let workspaces = state.canvas.workspaceDomains
@@ -3798,11 +3797,14 @@ public struct AppFeature {
           workspaces: workspaces,
           workspacePresentations: workspacePresentations,
           nodes: nodes,
-          pruneMissingWorkspaces: true
+          pruneMissingWorkspaces: true,
+          saveToken: saveToken
         )
       }
     }
     guard cancellable else { return effect }
-    return effect.cancellable(id: CancelID.persistCanvas, cancelInFlight: true)
+    // An older effect may start last. It must not cancel the newest snapshot;
+    // the token chooses the current save regardless of task scheduling order.
+    return effect.cancellable(id: CancelID.persistCanvas)
   }
 }
