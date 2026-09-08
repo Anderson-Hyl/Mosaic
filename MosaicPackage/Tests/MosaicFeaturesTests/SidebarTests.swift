@@ -570,7 +570,7 @@ struct SidebarTests {
   func overlayHeightCoversRoomAndTileRows() {
     let outlineHeight: CGFloat = 4 * 28 + 3 * 2
     let card = SidebarViewController.overlayHeight(outlineHeight: outlineHeight)
-    #expect(card == 12 + 13 + 8 + outlineHeight + 8)
+    #expect(card == 12 + 13 + 8 + outlineHeight + 8 + 1 + 8 + 28 + 8)
     #expect(card > outlineHeight, "the card must include the header, not hug the first row")
   }
 
@@ -630,6 +630,23 @@ struct SidebarTests {
         }
     )
     #expect(list.numberOfRows >= 3, "room, workspace, free tile")
+
+    let feedback = try #require(
+      sidebar.view.subviews.flatMap(\.subviews)
+        .compactMap { $0 as? MosaicButton }
+        .first { $0.title == "Send Feedback…" }
+    )
+    let feedbackCenter = feedback.convert(
+      NSPoint(x: feedback.bounds.midX, y: feedback.bounds.midY), to: sidebar.view
+    )
+    #expect(sidebar.view.bounds.contains(feedbackCenter))
+    let feedbackHit = workspace.hitTest(sidebar.view.convert(feedbackCenter, to: workspace))
+    #expect(feedbackHit === feedback || feedbackHit?.isDescendant(of: feedback) == true)
+    var feedbackRequests = 0
+    sidebar.onSendFeedback = { feedbackRequests += 1 }
+    feedback.onActivate?()
+    #expect(feedbackRequests == 1)
+
 
     for row in 0..<list.numberOfRows {
       let rect = list.rect(ofRow: row)

@@ -263,6 +263,6 @@ curl -I https://anderson-hyl.github.io/mosaic-web/
 
 2026-09-08：Tour 第二版。参考 TourKit 的视觉层级，原生 `MosaicTour` 改为有留白的完整媒体区、居中标题/说明、胶囊主按钮、可点击进度、常驻关闭与返回按钮；支持方向键、Return/Space、Escape 和减少动态效果。快速翻页同步更新文案，边框窗口可获得键盘焦点。`TourComposition` 单独安排四页的 native canvas 构图，移除邻接 Hub 截断、导航杂项与格网；真实 Git fixture 改用适合小画面的短行文件。8 张深浅色 2× 素材已写入应用资产，内容 revision 为 `tour-v2`。
 
-反馈：Help → Send Feedback by Email… 打开默认邮件应用，收件人为 `lamberthyl@gmail.com`，预填主题、app/build/macOS 版本及报告骨架。用户编辑后自行发送；不采集会话、文件路径或日志。无法打开邮件应用时提供复制邮箱地址。官网导航与页脚也提供邮件反馈入口，无运行时依赖或服务端。
+反馈：侧边栏底部的 Send Feedback…（固定列和浮层均可用），以及 Help → Send Feedback by Email…，打开默认邮件应用，收件人为 `lamberthyl@gmail.com`，预填主题、app/build/macOS 版本及报告骨架。用户编辑后自行发送；不采集会话、文件路径或日志。无法打开邮件应用时提供复制邮箱地址。官网导航与页脚也提供邮件反馈入口，无运行时依赖或服务端。
 
 2026-09-08：按用户提供的 TourKit 组合图继续调整为 `tour-v3`。前两张截图保留；后两张改为独立原生截图组成的透明叠层：第三页把会话、放大的真实 Git preview 和 Handoff 放在一起，第四页展示 ⌥O 总览中的同一 tile 到具体会话的跳转关系。`TourArtworkStage` 只在素材录制测试中运行；发布包仍使用 PNG。`MosaicTourPage.artworkStyle` 区分普通截图与透明组合图，后者不铺第二层 canvas 背板。原生 `MosaicTourBackdropView` 使用现有 accent/slate 颜色做静态多点径向渐变，底部融入说明区，无新增动效或定时器。渐变不覆盖截图文字。
