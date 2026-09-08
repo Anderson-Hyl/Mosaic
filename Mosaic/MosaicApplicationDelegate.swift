@@ -127,7 +127,7 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc func sendFeedback(_ sender: Any?) {
-    Feedback.openIssueDraft()
+    Feedback.openEmailDraft()
   }
 
   @objc func showWhatsNew(_ sender: Any?) {

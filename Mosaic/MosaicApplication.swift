@@ -229,7 +229,7 @@ enum MosaicApplication {
     helpMenu.addItem(whatsNew)
     helpMenu.addItem(.separator())
     let feedback = NSMenuItem(
-      title: "Send Feedback on GitHub…",
+      title: "Send Feedback by Email…",
       action: #selector(MosaicApplicationDelegate.sendFeedback(_:)),
       keyEquivalent: ""
     )
