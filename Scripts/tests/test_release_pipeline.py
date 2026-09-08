@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +25,33 @@ def load(name):
 release = load("release")
 tests = load("release-tests")
 publish = load("publish-release")
+
+
+class AppcastFormatTests(unittest.TestCase):
+    def feed(self):
+        return ET.fromstring('''<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+          <channel><item><sparkle:version>2</sparkle:version>
+          <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
+          <enclosure url="https://example.com/Mosaic-1.0.1-2.dmg"
+            sparkle:edSignature="test-signature" length="123" type="application/octet-stream"/>
+          </item></channel></rss>''')
+
+    def test_accepts_version_element_emitted_by_sparkle_2_9(self):
+        feed = self.feed()
+        item = publish.validate_appcast(feed, "https://example.com/Mosaic-1.0.1-2.dmg", "2")
+        self.assertIs(item, feed.find("./channel/item"))
+
+    def test_rejects_wrong_build_url_and_missing_signature(self):
+        for field in ["build", "url", "signature"]:
+            with self.subTest(field=field):
+                feed = self.feed()
+                if field == "build":
+                    feed.find(f"./channel/item/{{{publish.SPARKLE}}}version").text = "1"
+                else:
+                    key = "url" if field == "url" else f"{{{publish.SPARKLE}}}edSignature"
+                    feed.find("./channel/item/enclosure").set(key, "")
+                with self.assertRaises(RuntimeError):
+                    publish.validate_appcast(feed, "https://example.com/Mosaic-1.0.1-2.dmg", "2")
 
 
 class ReleaseGateTests(unittest.TestCase):

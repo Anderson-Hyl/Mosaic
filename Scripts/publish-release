@@ -80,6 +80,16 @@ def tools_directory():
     return directory / "bin"
 
 
+def validate_appcast(feed, url, build):
+    item = feed.find("./channel/item")
+    enclosure = item.find("enclosure") if item is not None else None
+    if enclosure is None or enclosure.get("url") != url or not enclosure.get(f"{{{SPARKLE}}}edSignature"):
+        raise RuntimeError("Generated appcast has the wrong URL or no EdDSA signature")
+    if item.findtext(f"{{{SPARKLE}}}version") != str(build):
+        raise RuntimeError("Appcast build does not match the verified release")
+    return item
+
+
 def verify_live_website(manifest, url):
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
@@ -150,12 +160,7 @@ def main():
         "--release-notes-url-prefix", WEBSITE + "updates/", "--link", WEBSITE,
         "--maximum-deltas", "0", "--maximum-versions", "0", "-o", staging / "appcast.xml", staging)
     feed = ET.parse(staging / "appcast.xml")
-    item = feed.find("./channel/item")
-    enclosure = item.find("enclosure") if item is not None else None
-    if enclosure is None or enclosure.get("url") != url or not enclosure.get(f"{{{SPARKLE}}}edSignature"):
-        raise RuntimeError("Generated appcast has the wrong URL or no EdDSA signature")
-    if enclosure.get(f"{{{SPARKLE}}}version") != build:
-        raise RuntimeError("Appcast build does not match the verified release")
+    item = validate_appcast(feed, url, build)
     hardware = item.find(f"{{{SPARKLE}}}hardwareRequirements")
     if hardware is None:
         hardware = ET.SubElement(item, f"{{{SPARKLE}}}hardwareRequirements")
