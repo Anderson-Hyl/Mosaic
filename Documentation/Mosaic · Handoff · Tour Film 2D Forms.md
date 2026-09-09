@@ -1,8 +1,8 @@
 # Handoff · Tour film 2D forms + guitar-drum preview
 
 > **Session 2026-09-09.** 营销片从「模仿 Muse 的 3D 糖豆开场」拆开：先定功能形，
-> 再用一首歌当时间骨架。2D 图标成套；开场（吉他）+ 第一段鼓点有可看的预览：
-> 片名、打字机、图标扩大成画布、Belong、Wait、Keep。本文是设计/成片交接，
+> 再用一首歌当时间骨架。2D 图标成套；开场（吉他）+ 两段鼓点有可看的预览：
+> 片名、打字机、图标扩大成画布、Belong、Wait、Keep、Beside、MRU、收束。本文是设计/成片交接，
 > **没有改产品代码。**
 
 **Branch:** `main`
@@ -29,14 +29,15 @@
 贴纸墙。Mosaic 的画布和 App Icon 都是正对镜头的 2.5D。新的形跟产品走：tile
 是圆角矩形，Hub 是空的身份色圆，waiting 是胶囊，接线是电路直颈。App Icon
 上的格子就是画布；应用图标扩大铺满画面，格子是那块板上的地，不是另一次铺开。
-场景过渡落在已有屏幕元素上：图标变成地，tile 收进同一个 hub，glance 卡从那个 hub 长出。不要切到空场再摆新东西。
+场景过渡落在已有屏幕元素上：图标变成地，tile 收进同一个 hub，glance 卡从那个 hub 长出，再落到 diff 旁边的那问，然后收成 MRU 条。不要切到空场再摆新东西。
 
 时间骨架跟音乐对位，而不是原先语法表里的 0–12 / 12–34 秒：
 
 | 音乐 | 时间 | 画面 |
 | --- | --- | --- |
 | 吉他，没套鼓 | 0.00–17.34 | Shot 1：mark + 大号片名 → 内圈/外圈/agent 芯片 + 打字机 → **图标扩大铺满，格子就是板上的地** |
-| 第一段 8 小节带鼓 | 17.34–36.14 | Shot 2：2 小节 Belong，2 小节 Wait，4 小节 Keep。同一张画布 |
+| 第一段 8 小节带鼓 | 17.34–36.14 | Shot 2：2 小节 Belong，2 小节 Wait，2 小节 Keep，末 2 小节已经起 Beside。同一张画布 |
+| 第二段 8 小节带鼓 | 36.14–54.94 | Shot 3：Beside 收完，MRU（⌥Tab），盖章后立刻收束 |
 
 鼓点落下是这首里最硬的一下：它打在**已经展开的空画布**上，不要浪费在继续播 logo。
 
@@ -80,8 +81,8 @@ Palmier `generate_*` 当摄像机，也不要为了改一个切点去重做形�
 | 本机音乐文件 2:28、320 kb/s，时长对得上户田信子 × 阵内一真《攻壳 SAC_2045》OST **Team Ghost**（Flying Dog / JVC），不是法国 shoegaze 那支 Team Ghost | `ffprobe`；文件名来自 mp3.pm |
 | 吉他段约 0.25–**17.34s**（高频在 17.34 从约 −28 dB 跳到 −15，套鼓进入） | 本机分段 RMS / HF |
 | 鼓后小节约 **2.35s**（~103 BPM）；8 小节 ≈ 18.8s | onset 自相关 1.17s / 2.35s |
-| 预览 `guitar-drum.mp4` 36.14s、1920×1080、36 fps、有声 | `Design/Redesign/tour-film-muse/guitar-drum/` |
-| 重渲：`python3 Design/Redesign/tour-film-muse/guitar-drum/render.py`（Pillow + ffmpeg；读 Downloads 里那条 mp3） | 同目录 `render.py`：`DRUM = 17.34`，`T_INHALE = 14.95`，`WAIT_AT = 4.70`，`KEEP_AT = 9.40`，`BAR = 2.35` |
+| 预览 `guitar-drum.mp4` 54.94s、1920×1080、36 fps、有声 | `Design/Redesign/tour-film-muse/guitar-drum/` |
+| 重渲：`python3 Design/Redesign/tour-film-muse/guitar-drum/render.py`（Pillow + ffmpeg；读 Downloads 里那条 mp3） | 同目录 `render.py`：`DRUM = 17.34`，`T_INHALE = 14.95`，`WAIT_AT = 4.70`，`KEEP_AT = 9.40`，`MRU_AT = 9.40`（相对第二段），`BAR = 2.35` |
 | Palmier：`/Applications/PalmierPro.app` 0.8.1；MCP `http://127.0.0.1:19789/mcp`；工程 `/Users/anderson/Documents/Palmier Pro/Mosaic.palmier`（1920×1080，36 fps） | 语法文 Palmier 节；2026-09-09 `manage_project` |
 | 时间线 `guitar-drum`（id `788B2730`）曾铺过一版预览 clip，标记「drum in · belong」= 帧 **624**（17.33s） | Palmier `get_timeline` / `manage_markers`。**本切重渲后要重新导入**，不要改 Timeline 1 |
 | Timeline 1（`BCFA0030`）仍是 74s，未改 | `get_timeline` 切换前 |
@@ -115,9 +116,11 @@ Hub 接线的形：直颈是真的 16pt 电路直颈；碎片能认出琥珀 age
 | --- | --- |
 | `shot-01.mp4` | 0–17.34 身份 |
 | `shot-02-belong.mp4` | 17.34–36.14 Belong + Wait + Keep（文件名是历史） |
-| `shot-03-keep.mp4` | 9.40–18.80 相对鼓点的 Keep 切片，便于 NLE |
-| `guitar-drum.mp4` | shot 1 + shot 2 接好、一条音轨 |
-| `01a`–`01d` / `02a`–`02d` / `03a`–`03d`.png | 静帧（`01d` 图标扩大，`02d` Wait，`03a` 折进 hub） |
+| `shot-03-keep.mp4` | 9.40–13.60 相对鼓点的 Keep 切片（盖章即切，不含后面的停） |
+| `shot-04-beside.mp4` | 第二段前半：Beside 收完 + MRU |
+| `shot-05-close.mp4` | 第二段后半：收束。`Back where you were.` 盖章后立刻接，不另停一段鼓 |
+| `guitar-drum.mp4` | shot 1 + shot 2 + shot 4 + shot 5 接好、一条音轨 |
+| `01a`–`01d` / `02a`–`02d` / `03a`–`03d` / `04a`–`04d` / `05a`–`05d`.png | 静帧（`01d` 格子铺开、三块矩形已收，`05c` 主张，`05d` 小图标） |
 
 重渲：
 
@@ -140,7 +143,7 @@ python3 Design/Redesign/tour-film-muse/guitar-drum/render.py --stills
 | 8.20–10.90 | 打字 `Mosaic holds your work.` |
 | 11.35 | 第三圈三枚 agent 芯片（0° Claude、120° Codex、240° Grok） |
 | 11.45–14.30 | 打字 `Claude. Codex. Grok.` |
-| 14.95–17.34 | 应用图标扩大铺满画面；格子锁在同一块圆角板上。鼓点打在空画布上 |
+| 14.95–17.34 | 应用图标扩大铺满画面。上面三块矩形随放大收掉，只留板上的格子当地。鼓点打在空画布上 |
 
 ### Shot 2 · 0–18.80 相对鼓点
 
@@ -157,16 +160,44 @@ Hub 在左，线接到右上 agent、右中 git、右下 shell（约 2.8s 内三
 
 4.70 BEL；5.02 换成 `hub-waiting`；5.28 药丸 `1 waiting`；5.80 左下 `Who's waiting`。
 
-**Keep · 9.40–18.80**
+**Keep · 9.40–13.60**
 
-9.40 药丸退、tile 收进同一个 hub（琥珀弧还在），鬼影底板垫在圆下，左下 `Still running`。11.75 两张身份卡从 hub 长出：绿 `done`、红 `exit 65`，药丸位置换成 `⌥O`。12.75 左下 `Nothing lost.`
+9.40 药丸退、tile 收进同一个 hub（琥珀弧还在），鬼影底板垫在圆下，左下 `Still running`。11.75 两张身份卡从 hub 长出：绿 `done`、红 `exit 65`，药丸位置换成 `⌥O`。12.75 左下 `Nothing lost.` 盖章约 0.8s，13.60 就开始 Beside——不要再停 6 秒。
+
+### Shot 3 · Beside 从 13.60 起（第一段鼓点末 2 小节接进第二段）
+
+`Nothing lost.` 一收，glance 卡立刻变成左 git / 右 agent。提问、决定钮、MRU 接着拍。无配音。
+
+**Beside · 13.60–23.00 相对鼓点（约 4 小节）**
+
+`done` 卡走到右边变成 agent，git 从 hub 长到左边（板 O）。提问打在 agent 下：`Use a 24-hour retry window?`（板 H）。中间两枚决定钮 `[y] apply` / `[d] inspect the diff`（板 K）。左下：`The answer was already beside the question.`
+
+打断：agent 在问，证据已经在旁边，不用去另一个 tab 找。
+
+**MRU · Beside 时钟 9.40 起**
+
+agent / git / note 收成 HUD 三卡，卡本身滑到新槽位（不是换身份）。当前加圈，两边退开。走一步：琥珀 agent 滑到左边，note 滑到中间。顶上 `⌥Tab`。左下：`Back where you were.`
+
+打断：跳去 waiting 之后，回「刚才那个」不用想它在哪。
+
+Hub 在 eatable 尺度写圆内名称 `Release`（agent / git / shell 这条线），图标套本身仍不写字。
+
+### Close · 接在 `Back where you were.` 之后（第二段鼓点后半，约 10.5s）
+
+从 MRU 接着，不切空场。板 S：大号字，不是 note。强调色是玻璃字：饱和填充 + 字顶高光，不用灰雾光晕。
+
+- HUD 与 stamp 收向中心、淡出
+- `Many threads.` → `One surface.` → `Nothing lost.`
+- 字退，图标小回来，空场短停到这段鼓结束（约 54.9s）
+
+⌘K palette 仍不入镜：单房里 ⌥Tab / ⌥O 已经覆盖「我知道名字」之外的打断，跟证明片同一裁法。
 
 已知画面缺陷（未修，写入以免重踩）：
 
-- PIL 折线转角比 SVG 电路钝，hub 端仍有一点直颈折。
-- 扩大仍是把 mark PNG 放大，中段会软；产品格子裁在同一块板上，鼓点那一帧应是干净格子。
+- 扩大时 mark PNG（三块矩形）在 u≈0.10 就收掉，之后只画板上的格子；鼓点那一帧应是干净格子。
 - 混音一律 −5 dB，鼓段仍然满。BEL 是合成 beep，床垫未闪避。
 - Palmier 时间线 `guitar-drum` 上的 clip 还是展开/打字机之前的版本，重渲后要按路径重新导入。
+- 电路用圆点描边 + 转角圆角，hub 端仍略短于 SVG 直颈。
 
 ---
 
@@ -178,10 +209,9 @@ Hub 在左，线接到右上 agent、右中 git、右下 shell（约 2.8s 内三
 | --- | --- | --- |
 | 吉他 | 0–17.3 | 身份（已有预览：片名、打字、展开成画布） |
 | 1 | 17.3–36 | Belong + Wait + Keep（已有预览，同一 8 小节） |
-| 2 | 36–55 | 若还要 MRU / palette，4 小节一切 |
-| 收 | 74 附近 | 图标小回来 |
+| 2 | 36–55 | Beside + MRU + 收束（已有预览，同一 8 小节） |
 
-若要多拿 MRU / palette / succeeded，改 4 小节（约 9.4s）一镜。加镜头前仍问：它回应哪一次打断。
+palette 不入镜。加镜头前仍问：它回应哪一次打断。
 
 Plate D 已定：大号片名，内圈之前；之后是图标扩大成画布，不是再叠 `Introducing`。不要往 Timeline 1 上叠字。
 
@@ -194,7 +224,7 @@ Plate D 已定：大号片名，内圈之前；之后是图标扩大成画布，
 ```
 打开 Mosaic.palmier → 时间线 guitar-drum（不要选 Timeline 1）
 标记「drum in · belong」= 帧 624
-本切重渲后：按路径重新导入 guitar-drum.mp4 / shot-01.mp4 / shot-02-belong.mp4 / shot-03-keep.mp4
+本切重渲后：按路径重新导入 guitar-drum.mp4 / shot-01.mp4 / shot-02-belong.mp4 / shot-03-keep.mp4 / shot-04-beside.mp4 / shot-05-close.mp4
 ```
 
 免费能用：时间线、MCP、按路径导入、字、几何蒙版、色/FX、导出。  

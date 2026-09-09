@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guitar intro + first two drum loops (belong/wait, keep). 1920×1080 36fps."""
+"""Guitar intro + drum loops + close. 1920×1080 36fps."""
 
 from __future__ import annotations
 
@@ -26,8 +26,10 @@ WIRE = (74, 83, 97, 210)
 INK = (30, 36, 43, 255)
 MUTE = (98, 108, 122, 255)
 ACCENT = (68, 146, 242, 255)
-ACCENT_TOP = (111, 175, 247, 255)
-ACCENT_BOT = (45, 116, 204, 255)
+ACCENT_TOP = (168, 214, 255, 255)
+ACCENT_MID = (74, 152, 245, 255)
+ACCENT_BOT = (40, 118, 226, 255)
+GLASS = (255, 255, 255, 255)
 SLATE50 = (242, 245, 250, 255)
 SLATE100 = (225, 230, 237, 255)
 SLATE200 = (197, 204, 214, 255)
@@ -42,7 +44,7 @@ DANGER = (242, 109, 106, 255)
 DRUM = 17.34
 BAR = 2.35
 SHOT2 = 8 * BAR
-TOTAL = DRUM + SHOT2
+LOOP2 = 8 * BAR
 WAIT_AT = 2 * BAR
 KEEP_AT = 4 * BAR
 T_ARC = WAIT_AT + 0.32
@@ -52,7 +54,27 @@ WAIT_PUSH = 1.028
 FOLD_AT = 0.0
 FOLD_DUR = 2.15
 GLANCE_AT = 2.35
-SHOT3 = SHOT2 - KEEP_AT
+BESIDE_AT = KEEP_AT + 4.20
+SHOT3 = BESIDE_AT - KEEP_AT
+SHOT4_OFFSET = SHOT2 - BESIDE_AT
+MRU_AT = 4 * BAR
+T_QUESTION = 1.10
+T_CHOICE = 3.20
+T_BESIDE_NOTE = 4.70
+T_HUD_WALK = MRU_AT + 2.35
+T_BACK_NOTE = MRU_AT + 3.15
+CLOSE_AT = T_BACK_NOTE + 0.95
+SHOT4 = CLOSE_AT - SHOT4_OFFSET
+SHOT5 = LOOP2 - SHOT4
+TOTAL = DRUM + SHOT2 + LOOP2
+BESIDE_MORPH = 1.20
+T_CLOSE_TYPE = 0.50
+T_CLOSE_LINE2 = 1.55
+T_CLOSE_LINE3 = 2.70
+T_CLOSE_OUT = 5.20
+T_CLOSE_GONE = 6.20
+T_CLOSE_MARK = 5.60
+HUB_TITLE = "Release"
 
 MARK_SIZE = 268
 PLATE_W0 = MARK_SIZE * 360 / 512
@@ -122,10 +144,24 @@ MEMBERS = [
 DONE_CARD = (1100.0, 300.0)
 FAIL_CARD = (1120.0, 800.0)
 CHIP = (640.0, 128.0)
+AGENT4 = (1440.0, 470.0, 540.0)
+GIT4 = (480.0, 470.0, 540.0)
+HUB4 = (200.0, 156.0, 160.0)
+Q_BUBBLE = (1440.0, 820.0)
+CHOICE_Y = (960.0, 430.0)
+CHOICE_D = (960.0, 534.0)
+HUD_MID = (960.0, 470.0, 400.0)
+HUD_LEFT = (540.0, 540.0, 260.0)
+HUD_RIGHT = (1380.0, 540.0, 260.0)
+HUD_SLOTS = (HUD_LEFT, HUD_MID, HUD_RIGHT)
+TAB_CHIP = (960.0, 132.0)
+MRU_START = {"git": 0, "agent": 1, "note": 2}
+MRU_END = {"git": 2, "agent": 0, "note": 1}
 
 BELONG_NOTE = (430.0, 860.0, 680.0, 208.0)
 STAMP_NOTE = (400.0, 900.0, 460.0, 176.0)
 WAIT_NOTE = (400.0, 900.0, 500.0, 176.0)
+BESIDE_NOTE = (400.0, 900.0, 740.0, 200.0)
 PILL = (640.0, 128.0, 560.0, 132.0)
 
 
@@ -144,12 +180,20 @@ def ease_in_out(t: float) -> float:
   return t * t * (3.0 - 2.0 * t)
 
 
+def lerp(a: float, b: float, u: float) -> float:
+  return a + (b - a) * u
+
+
+def lerp2(a: tuple[float, float], b: tuple[float, float], u: float) -> tuple[float, float]:
+  return lerp(a[0], b[0], u), lerp(a[1], b[1], u)
+
+
 def polar(radius: float, deg: float) -> tuple[float, float]:
   rad = math.radians(deg - 90.0)
   return CX + radius * math.cos(rad), CY + radius * math.sin(rad)
 
 
-def toward(cx: float, cy: float, r: float, tx: float, ty: float, neck: float = 28.0):
+def toward(cx: float, cy: float, r: float, tx: float, ty: float, neck: float = 22.0):
   dx, dy = tx - cx, ty - cy
   length = math.hypot(dx, dy) or 1.0
   u = (dx / length, dy / length)
@@ -162,14 +206,37 @@ def circuit_pts(s, n, t):
   pts = [s, n]
   if abs(n[0] - t[0]) < 3 or abs(n[1] - t[1]) < 3:
     pts.append(t)
-    return pts
+    return fillet_path(pts, 14.0)
   ndx, ndy = n[0] - s[0], n[1] - s[1]
   if abs(ndx) >= abs(ndy):
     pts.append((n[0], t[1]))
   else:
     pts.append((t[0], n[1]))
   pts.append(t)
-  return pts
+  return fillet_path(pts, 16.0)
+
+
+def fillet_path(pts: list[tuple[float, float]], radius: float) -> list[tuple[float, float]]:
+  if len(pts) < 3:
+    return pts
+  out = [pts[0]]
+  for i in range(1, len(pts) - 1):
+    p0, p1, p2 = pts[i - 1], pts[i], pts[i + 1]
+    v0 = (p0[0] - p1[0], p0[1] - p1[1])
+    v2 = (p2[0] - p1[0], p2[1] - p1[1])
+    l0 = math.hypot(*v0) or 1.0
+    l2 = math.hypot(*v2) or 1.0
+    r = min(radius, l0 * 0.45, l2 * 0.45)
+    a = (p1[0] + v0[0] / l0 * r, p1[1] + v0[1] / l0 * r)
+    b = (p1[0] + v2[0] / l2 * r, p1[1] + v2[1] / l2 * r)
+    out.append(a)
+    for k in range(1, 6):
+      u = k / 6.0
+      om = 1.0 - u
+      out.append((om * om * a[0] + 2 * om * u * p1[0] + u * u * b[0], om * om * a[1] + 2 * om * u * p1[1] + u * u * b[1]))
+    out.append(b)
+  out.append(pts[-1])
+  return out
 
 
 def sample_path(pts: list[tuple[float, float]], step: float = 3.0) -> list[tuple[float, float]]:
@@ -192,6 +259,19 @@ def left_anchor(x: float, y: float, size: float) -> tuple[float, float]:
 
 def hub_radius(size: float) -> float:
   return size * 0.29
+
+
+def draw_hub_title(canvas: Image.Image, hx: float, hy: float, hs: float, opacity: float) -> None:
+  if opacity <= 0.002 or hs < 210:
+    return
+  fnt = font(max(20, int(hs * 0.105)), 600, 34)
+  tw = fnt.getlength(HUB_TITLE)
+  bb = fnt.getbbox(HUB_TITLE)
+  th = bb[3] - bb[1]
+  x = hx - tw / 2.0
+  y = hy - th / 2.0 - bb[1]
+  fill = (INK[0], INK[1], INK[2], int(220 * opacity))
+  ImageDraw.Draw(canvas).text((x, y), HUB_TITLE, font=fnt, fill=fill)
 
 
 def sf_font(size: float, weight: float = 400, opsz: float | None = None) -> ImageFont.FreeTypeFont:
@@ -296,6 +376,29 @@ def mark_plate(scale: float, u: float) -> tuple[float, float, float, float, floa
   return CX - pw / 2.0, CY - ph / 2.0, CX + pw / 2.0, CY + ph / 2.0, max(0.0, radius)
 
 
+def draw_mark_floor(canvas: Image.Image, u: float) -> None:
+  if u <= 0.001:
+    return
+  x0, y0, x1, y1, radius = mark_plate(mark_scale_at(u), u)
+  fill = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+  d = ImageDraw.Draw(fill)
+  thick = 6.0 * (1.0 - ease_in(u))
+  if thick > 0.6:
+    d.rounded_rectangle(
+      (x0, y0 + thick, x1, y1 + thick),
+      radius,
+      fill=(197, 204, 214, int(160 * (1.0 - u))),
+    )
+  tone = (
+    int(lerp(245, FLOOR[0], u)),
+    int(lerp(248, FLOOR[1], u)),
+    int(lerp(252, FLOOR[2], u)),
+    255,
+  )
+  d.rounded_rectangle((x0, y0, x1, y1), radius, fill=tone)
+  canvas.alpha_composite(fill)
+
+
 def token_state(t: float, appear: float, pop: float, ox: float, oy: float, inhale_t: float):
   if t < appear:
     return ox, oy, 0.0, 0.42
@@ -306,7 +409,7 @@ def token_state(t: float, appear: float, pop: float, ox: float, oy: float, inhal
   travel = 0.16 * u
   x = ox + (CX - ox) * travel
   y = oy + (CY - oy) * travel
-  fade = max(0.0, 1.0 - ease_in(max(0.0, (u - 0.45) / 0.38)))
+  fade = max(0.0, 1.0 - ease_in(min(1.0, u / 0.12)))
   return x, y, fade, 1.0 - 0.18 * u
 
 
@@ -319,7 +422,7 @@ def mark_state(t: float) -> tuple[float, float]:
   if t < T_INHALE:
     return 1.0, 1.0
   u = expand_u(t)
-  fade = 1.0 - ease_in(max(0.0, (u - 0.42) / 0.40))
+  fade = 1.0 - ease_in(min(1.0, u / 0.10))
   return fade, mark_scale_at(u)
 
 
@@ -441,29 +544,7 @@ def draw_wordmark(canvas: Image.Image, t: float, mx: float, my: float) -> None:
   )
   name_x = mx - name_w / 2
   name_y = my + 178
-  glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-  letters = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-  cursor = name_x
-  for i, ch in enumerate(name):
-    p = letter_p(t, T_NAME, i, stagger=0.055, dur=0.34)
-    adv = name_fnt.getlength(ch)
-    if p > 0.002:
-      dy = (1.0 - p) * 16.0
-      bb = name_fnt.getbbox(ch)
-      gw = max(2, int(adv) + 8)
-      gh = max(2, bb[3] - bb[1] + 28)
-      mask = Image.new("L", (gw, gh), 0)
-      ImageDraw.Draw(mask).text((-bb[0] + 2, -bb[1] + 6), ch, font=name_fnt, fill=int(255 * p))
-      grad = accent_band(gw, gh)
-      grad.putalpha(mask)
-      letters.alpha_composite(grad, (int(cursor + bb[0] - 2), int(name_y + dy + bb[1] - 6)))
-      ImageDraw.Draw(glow).text((cursor, name_y + dy), ch, font=name_fnt, fill=(ACCENT[0], ACCENT[1], ACCENT[2], int(160 * p)))
-    cursor += adv
-  glow = glow.filter(ImageFilter.GaussianBlur(12))
-  glow.putalpha(glow.getchannel("A").point(lambda a, h=hold: int(a * 0.50 * h)))
-  letters.putalpha(letters.getchannel("A").point(lambda a, h=hold: int(a * h)))
-  canvas.alpha_composite(glow)
-  canvas.alpha_composite(letters)
+  draw_glass_text(canvas, name, name_x, name_y, name_fnt, t, T_NAME, hold, stagger=0.055, dur=0.34)
 
 
 _accent_band: Image.Image | None = None
@@ -472,18 +553,78 @@ _accent_band: Image.Image | None = None
 def accent_band(w: int, h: int) -> Image.Image:
   global _accent_band
   if _accent_band is None or _accent_band.size[1] < h:
-    src = Image.new("RGB", (4, max(h, 160)))
+    src = Image.new("RGB", (4, max(h, 180)))
     pix = src.load()
     hh = src.size[1]
     for yy in range(hh):
       a = yy / max(1, hh - 1)
+      if a < 0.38:
+        u = a / 0.38
+        c0, c1 = ACCENT_TOP, ACCENT_MID
+      else:
+        u = (a - 0.38) / 0.62
+        c0, c1 = ACCENT_MID, ACCENT_BOT
       pix[0, yy] = pix[1, yy] = pix[2, yy] = pix[3, yy] = (
-        int(ACCENT_TOP[0] + (ACCENT_BOT[0] - ACCENT_TOP[0]) * a),
-        int(ACCENT_TOP[1] + (ACCENT_BOT[1] - ACCENT_TOP[1]) * a),
-        int(ACCENT_TOP[2] + (ACCENT_BOT[2] - ACCENT_TOP[2]) * a),
+        int(c0[0] + (c1[0] - c0[0]) * u),
+        int(c0[1] + (c1[1] - c0[1]) * u),
+        int(c0[2] + (c1[2] - c0[2]) * u),
       )
     _accent_band = src
   return _accent_band.resize((w, h), Image.Resampling.BILINEAR).convert("RGBA")
+
+
+_glass_sheen: dict[int, Image.Image] = {}
+
+
+def glass_sheen(w: int, h: int) -> Image.Image:
+  if h not in _glass_sheen:
+    col = Image.new("L", (1, h), 0)
+    pix = col.load()
+    for yy in range(h):
+      a = yy / max(1, h - 1)
+      pix[0, yy] = int(210 * (1.0 - a / 0.42) ** 1.15) if a < 0.42 else 0
+    _glass_sheen[h] = col
+  return _glass_sheen[h].resize((w, h), Image.Resampling.BILINEAR)
+
+
+def draw_glass_text(canvas: Image.Image, text: str, x: float, y: float, fnt, t: float, t0: float, hold: float, stagger: float = 0.048, dur: float = 0.32) -> None:
+  if hold <= 0.002:
+    return
+  cursor = x
+  glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+  letters = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+  sheen = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+  for i, ch in enumerate(text):
+    p = letter_p(t, t0, i, stagger=stagger, dur=dur) * hold
+    adv = fnt.getlength(ch)
+    if p > 0.002:
+      dy = (1.0 - min(1.0, p / max(hold, 0.001))) * 14.0
+      bb = fnt.getbbox(ch)
+      gw = max(2, int(adv) + 10)
+      gh = max(2, bb[3] - bb[1] + 32)
+      mask = Image.new("L", (gw, gh), 0)
+      ImageDraw.Draw(mask).text((-bb[0] + 3, -bb[1] + 8), ch, font=fnt, fill=int(255 * p))
+      grad = accent_band(gw, gh)
+      glyph = grad.copy()
+      glyph.putalpha(mask)
+      shine = Image.new("RGBA", (gw, gh), (255, 255, 255, 255))
+      shine.putalpha(ImageChops.multiply(mask, glass_sheen(gw, gh)))
+      ox = int(cursor + bb[0] - 3)
+      oy = int(y + dy + bb[1] - 8)
+      letters.alpha_composite(glyph, (ox, oy))
+      sheen.alpha_composite(shine, (ox, oy))
+      ImageDraw.Draw(glow).text(
+        (cursor, y + dy), ch, font=fnt,
+        fill=(ACCENT_MID[0], ACCENT_MID[1], ACCENT_MID[2], int(70 * p)),
+      )
+    cursor += adv
+  glow = glow.filter(ImageFilter.GaussianBlur(5))
+  glow.putalpha(glow.getchannel("A").point(lambda a, h=hold: int(a * 0.28 * h)))
+  letters.putalpha(letters.getchannel("A").point(lambda a, h=hold: int(a * h)))
+  sheen.putalpha(sheen.getchannel("A").point(lambda a, h=hold: int(a * 0.42 * h)))
+  canvas.alpha_composite(glow)
+  canvas.alpha_composite(letters)
+  canvas.alpha_composite(sheen)
 
 
 def draw_typewriter(canvas: Image.Image, t: float) -> None:
@@ -567,6 +708,8 @@ def plate(kind: str) -> NotePlate:
   if kind not in _plates:
     if kind == "belong":
       _plates[kind] = NotePlate(BELONG_NOTE[2], BELONG_NOTE[3], chrome_h=48)
+    elif kind == "beside":
+      _plates[kind] = NotePlate(BESIDE_NOTE[2], BESIDE_NOTE[3], chrome_h=48)
     elif kind in ("wait", "running", "lost"):
       _plates[kind] = NotePlate(WAIT_NOTE[2], WAIT_NOTE[3], chrome_h=48)
     else:
@@ -678,6 +821,23 @@ def lost_note() -> tuple[Image.Image, tuple[float, float]]:
   return _static["lost"]
 
 
+def beside_note() -> tuple[Image.Image, tuple[float, float]]:
+  if "beside" not in _static:
+    fnt = font(34, 560, 38)
+    _static["beside"] = compose_static_note(
+      "beside",
+      [("The answer was already", fnt, INK), ("beside the question.", fnt, INK)],
+    )
+  return _static["beside"]
+
+
+def back_note() -> tuple[Image.Image, tuple[float, float]]:
+  if "back" not in _static:
+    fnt = font(36, 560, 40)
+    _static["back"] = compose_static_note("wait", [("Back where you were.", fnt, INK)])
+  return _static["back"]
+
+
 def glance_card(kind: str) -> tuple[Image.Image, tuple[float, float]]:
   if kind not in _static:
     w, h = 420.0, 248.0
@@ -721,9 +881,11 @@ def glance_card(kind: str) -> tuple[Image.Image, tuple[float, float]]:
   return _static[kind]
 
 
-def option_chip() -> tuple[Image.Image, tuple[float, float]]:
-  if "chip" not in _static:
-    w, h = 132.0, 64.0
+def option_chip(label: str = "⌥O") -> tuple[Image.Image, tuple[float, float]]:
+  key = f"chip:{label}"
+  if key not in _static:
+    w = 132.0 if len(label) <= 3 else 168.0
+    h = 64.0
     radius = h / 2.0
     thick = 5.0
     pad = 24
@@ -743,15 +905,112 @@ def option_chip() -> tuple[Image.Image, tuple[float, float]]:
     out.alpha_composite(shadow)
     out.alpha_composite(face)
     fnt = font(28, 560, 32)
-    label = "⌥O"
     tw = fnt.getlength(label)
     bb = fnt.getbbox(label)
     ImageDraw.Draw(out).text(
       (pad + (w - tw) / 2.0, pad + (h - (bb[3] - bb[1])) / 2.0 - bb[1]),
       label, font=fnt, fill=MUTE,
     )
-    _static["chip"] = (out, (pad + w / 2.0, pad + h / 2.0))
-  return _static["chip"]
+    _static[key] = (out, (pad + w / 2.0, pad + h / 2.0))
+  return _static[key]
+
+
+def question_bubble() -> tuple[Image.Image, tuple[float, float], tuple[float, float]]:
+  if "qbubble" not in _static:
+    w, h = 560.0, 148.0
+    radius = 28.0
+    thick = 6.0
+    pad = 36
+    iw = int(w) + pad * 2
+    ih = int(h) + pad * 2 + int(thick) + 16
+    shadow = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+      (pad, pad + 8, pad + w, pad + 8 + h), radius, fill=(21, 25, 31, 50)
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(11))
+    face = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(face)
+    fd.rounded_rectangle((pad, pad + thick, pad + w, pad + thick + h), radius, fill=(21, 25, 31, 255))
+    fbox = (pad, pad, pad + w, pad + h)
+    fd.rounded_rectangle(fbox, radius, fill=(42, 50, 60, 255), outline=(56, 64, 76, 255), width=1)
+    out = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    out.alpha_composite(shadow)
+    out.alpha_composite(face)
+    draw = ImageDraw.Draw(out)
+    draw.ellipse((pad + 28, pad + 28, pad + 52, pad + 52), fill=AMBER)
+    _static["qbubble"] = (out, (pad + w / 2.0, pad + h / 2.0), (pad + 68.0, pad + 34.0))
+  return _static["qbubble"]
+
+
+def choice_chip(label: str, accent: bool) -> tuple[Image.Image, tuple[float, float]]:
+  key = f"choice:{label}:{accent}"
+  if key not in _static:
+    w, h = 340.0, 72.0
+    radius = h / 2.0
+    thick = 5.0
+    pad = 28
+    iw = int(w) + pad * 2
+    ih = int(h) + pad * 2 + int(thick) + 12
+    shadow = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+      (pad, pad + 6, pad + w, pad + 6 + h), radius, fill=(21, 25, 31, 36)
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(8))
+    face = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(face)
+    fd.rounded_rectangle((pad, pad + thick, pad + w, pad + thick + h), radius, fill=THICK_FILL)
+    fbox = (pad, pad, pad + w, pad + h)
+    fill = (255, 255, 255, 255)
+    outline = ACCENT if accent else SLATE100
+    fd.rounded_rectangle(fbox, radius, fill=fill, outline=outline, width=2 if accent else 1)
+    out = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    out.alpha_composite(shadow)
+    out.alpha_composite(face)
+    fnt = font(28, 560, 32)
+    tw = fnt.getlength(label)
+    bb = fnt.getbbox(label)
+    color = ACCENT if accent else INK
+    ImageDraw.Draw(out).text(
+      (pad + (w - tw) / 2.0, pad + (h - (bb[3] - bb[1])) / 2.0 - bb[1]),
+      label, font=fnt, fill=color,
+    )
+    _static[key] = (out, (pad + w / 2.0, pad + h / 2.0))
+  return _static[key]
+
+
+def hud_card(kind: str, selected: bool) -> tuple[Image.Image, tuple[float, float]]:
+  key = f"hud:{kind}:{int(selected)}"
+  if key not in _static:
+    w, h = (280.0, 360.0) if selected else (220.0, 280.0)
+    radius = 28.0
+    thick = 6.0
+    pad = 36
+    iw = int(w) + pad * 2
+    ih = int(h) + pad * 2 + int(thick) + 18
+    shadow = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+      (pad, pad + 10, pad + w, pad + 10 + h), radius, fill=(21, 25, 31, 40)
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(12))
+    face = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(face)
+    fd.rounded_rectangle((pad, pad + thick, pad + w, pad + thick + h), radius, fill=THICK_FILL)
+    fbox = (pad, pad, pad + w, pad + h)
+    ring = ACCENT if selected and kind != "agent" else (AMBER if selected else SLATE100)
+    width = 4 if selected else 1
+    fd.rounded_rectangle(fbox, radius, fill=(255, 255, 255, 255), outline=ring, width=width)
+    out = Image.new("RGBA", (iw, ih), (0, 0, 0, 0))
+    out.alpha_composite(shadow)
+    out.alpha_composite(face)
+    draw = ImageDraw.Draw(out)
+    dot = AMBER if kind == "agent" else (SUCCESS if kind == "git" else SLATE300)
+    draw.ellipse((pad + 28, pad + 28, pad + 56, pad + 56), fill=dot)
+    draw.rounded_rectangle((pad + 28, pad + 88, pad + 28 + (w - 72), pad + 102), 6, fill=SLATE200)
+    draw.rounded_rectangle((pad + 28, pad + 122, pad + 28 + (w - 120), pad + 136), 6, fill=SLATE100)
+    if selected:
+      draw.rounded_rectangle((pad + 28, pad + 156, pad + 28 + (w - 150), pad + 168), 6, fill=SLATE100)
+    _static[key] = (out, (pad + w / 2.0, pad + h / 2.0))
+  return _static[key]
 
 
 def apply_push(canvas: Image.Image, push: float) -> Image.Image:
@@ -786,6 +1045,7 @@ def render_shot1(t: float, icons) -> Image.Image:
   canvas = Image.new("RGBA", (W, H), FLOOR)
   u = expand_u(t)
   if u > 0.001:
+    draw_mark_floor(canvas, u)
     x0, y0, x1, y1, radius = mark_plate(mark_scale_at(u), u)
     draw_canvas_grid(canvas, 1.0, (x0, y0, x1, y1), radius)
   mx, my = mark_center(t)
@@ -819,22 +1079,18 @@ def wire_progress(t: float, t0: float, dur: float = 0.66) -> float:
 def draw_wire(layer: Image.Image, pts: list[tuple[float, float]], progress: float, width: int = 7) -> None:
   if progress <= 0.01:
     return
-  sampled = sample_path(pts, 2.5)
+  sampled = sample_path(pts, 1.4)
   n = max(2, int(len(sampled) * min(1.0, progress)))
   draw = ImageDraw.Draw(layer)
-  seq = sampled[:n]
-  draw.line(seq, fill=WIRE, width=width, joint="curve")
-  x, y = seq[0]
-  r = width // 2 + 1
-  draw.ellipse((x - r, y - r, x + r, y + r), fill=WIRE)
-  x, y = seq[-1]
-  draw.ellipse((x - r, y - r, x + r, y + r), fill=WIRE)
+  r = width / 2.0 + 0.4
+  for x, y in sampled[:n]:
+    draw.ellipse((x - r, y - r, x + r, y + r), fill=WIRE)
 
 
 def member_path(hx, hy, hs, tile) -> list[tuple[float, float]]:
   tx, ty, ts = tile
   ax, ay = left_anchor(tx, ty, ts)
-  s, n = toward(hx, hy, hub_radius(hs), ax, ay, neck=32)
+  s, n = toward(hx, hy, hub_radius(hs), ax, ay, neck=20)
   return circuit_pts(s, n, (ax, ay))
 
 
@@ -886,6 +1142,7 @@ def draw_membership_room(canvas: Image.Image, icons, t: float, collapse: float =
   else:
     hub_name = "hub-waiting" if t >= T_ARC + 0.28 else "hub"
     paste(canvas, icons, hub_name, hx, hy, hs, hop, hsc * swell)
+  draw_hub_title(canvas, hx, hy, hs * hsc * swell, hop)
 
   bop, bsc = pop_in(t, 0.16, 0.34)
   bop *= fade_out(t, 2.55, 0.40)
@@ -933,12 +1190,15 @@ def draw_keep_claims(canvas: Image.Image, t3: float) -> None:
       paste_layer(canvas, cim, CHIP[0], CHIP[1], cop, csc, cor)
 
   lop, lsc = pop_in(t3, 3.35, 0.32)
+  lop *= fade_out(t3, 4.20, 0.50)
   if lop > 0.002:
     lim, lor = lost_note()
     paste_layer(canvas, lim, WAIT_NOTE[0], WAIT_NOTE[1], lop, lsc, lor)
 
 
 def render_shot2(t: float, icons) -> Image.Image:
+  if t >= BESIDE_AT:
+    return render_beside(t - BESIDE_AT, icons)
   canvas = Image.new("RGBA", (W, H), FLOOR)
   draw_canvas_grid(canvas, 1.0 - 0.72 * ease_out(min(1.0, t / 1.85)))
   t3 = max(0.0, t - KEEP_AT)
@@ -955,6 +1215,208 @@ def render_shot2(t: float, icons) -> Image.Image:
 
 def render_shot3(t: float, icons) -> Image.Image:
   return render_shot2(KEEP_AT + t, icons)
+
+
+def draw_question_type(canvas: Image.Image, t: float, x: float, y: float, opacity: float) -> None:
+  if opacity <= 0.002:
+    return
+  qim, qor, text_origin = question_bubble()
+  paste_layer(canvas, qim, x, y, opacity, 1.0, qor)
+  line1 = "Use a 24-hour"
+  line2 = "retry window?"
+  fnt = font(32, 560, 34)
+  ink = (232, 236, 242, int(240 * opacity))
+  ox = x - qor[0] + text_origin[0]
+  oy = y - qor[1] + text_origin[1]
+  typed = min(len(line1) + len(line2), max(0, int((t - T_QUESTION) * TYPE_CPS)))
+  if typed <= 0:
+    return
+  draw = ImageDraw.Draw(canvas)
+  a = min(len(line1), typed)
+  draw.text((ox, oy), line1[:a], font=fnt, fill=ink)
+  if typed > len(line1):
+    draw.text((ox, oy + 42), line2[: typed - len(line1)], font=fnt, fill=ink)
+
+
+def render_beside(t: float, icons) -> Image.Image:
+  canvas = Image.new("RGBA", (W, H), FLOOR)
+  draw_canvas_grid(canvas, 0.28)
+  u = ease_in_out(min(1.0, t / BESIDE_MORPH))
+  mu = ease_in_out(max(0.0, min(1.0, (t - MRU_AT) / 1.50)))
+  keep = max(0.0, 1.0 - u)
+
+  hx, hy, hs = HUB
+  hx = lerp(hx, HUB4[0], u)
+  hy = lerp(hy, HUB4[1], u)
+  hs = lerp(hs, HUB4[2], u)
+  hop = fade_out(t, 0.18, 0.75) * (1.0 - mu)
+  draw_ghost_tile(canvas, hx, hy, 0.72 * keep)
+  if hop > 0.002:
+    paste(canvas, icons, "hub-waiting", hx, hy, hs, hop, 1.0)
+    draw_hub_title(canvas, hx, hy, hs, hop)
+
+  fail_op = fade_out(t, 0.04, 0.48)
+  if fail_op > 0.002:
+    fim, forigin = glance_card("fail")
+    paste_layer(canvas, fim, FAIL_CARD[0], FAIL_CARD[1], fail_op, 1.0, forigin)
+
+  reveal = ease_out(max(0.0, (u - 0.28) / 0.72))
+  tile_op = reveal * (1.0 - mu)
+  git_x = lerp(HUB[0], GIT4[0], ease_in_out(max(0.0, (u - 0.16) / 0.84)))
+  git_y = lerp(HUB[1], GIT4[1], ease_in_out(max(0.0, (u - 0.16) / 0.84)))
+  git_s = lerp(8.0, GIT4[2], reveal)
+  agent_s = lerp(120.0, AGENT4[2], reveal)
+  if tile_op > 0.002:
+    paste(canvas, icons, "git", git_x, git_y, git_s, tile_op, 1.0)
+    paste(canvas, icons, "agent", AGENT4[0], AGENT4[1], agent_s, tile_op, 1.0)
+
+  dim, dor = glance_card("done")
+  dop = fade_out(t, 0.02, 0.48)
+  if dop > 0.002:
+    paste_layer(canvas, dim, DONE_CARD[0], DONE_CARD[1], dop, 1.0, dor)
+
+  cop = fade_out(t, 0.04, 0.32)
+  if cop > 0.002:
+    cim, cor = option_chip("⌥O")
+    paste_layer(canvas, cim, CHIP[0], CHIP[1], cop, 1.0, cor)
+
+  lop = fade_out(t, 0.00, 0.50)
+  if lop > 0.002:
+    lim, lor = lost_note()
+    paste_layer(canvas, lim, WAIT_NOTE[0], WAIT_NOTE[1], lop, 1.0, lor)
+
+  qop, _qsc = pop_in(t, T_QUESTION, 0.34)
+  qop *= fade_out(t, MRU_AT - 0.35, 0.40)
+  if qop > 0.002:
+    qx = lerp(AGENT4[0], Q_BUBBLE[0], min(1.0, max(0.0, (t - T_QUESTION) / 0.55)))
+    qy = lerp(AGENT4[1] + 180.0, Q_BUBBLE[1], min(1.0, max(0.0, (t - T_QUESTION) / 0.55)))
+    draw_question_type(canvas, t, qx, qy, qop)
+
+  yop, ysc = pop_in(t, T_CHOICE, 0.30)
+  yop *= fade_out(t, MRU_AT - 0.35, 0.40)
+  if yop > 0.002:
+    yim, yor = choice_chip("[y] apply", True)
+    dimg, dor2 = choice_chip("[d] inspect the diff", False)
+    paste_layer(canvas, yim, CHOICE_Y[0], CHOICE_Y[1], yop, ysc, yor)
+    paste_layer(canvas, dimg, CHOICE_D[0], CHOICE_D[1], yop, ysc, dor2)
+
+  bop, bsc = pop_in(t, T_BESIDE_NOTE, 0.32)
+  bop *= fade_out(t, MRU_AT - 0.20, 0.36)
+  if bop > 0.002:
+    bim, bor = beside_note()
+    paste_layer(canvas, bim, BESIDE_NOTE[0], BESIDE_NOTE[1], bop, bsc, bor)
+
+  if mu > 0.002:
+    walk = ease_in_out(max(0.0, min(1.0, (t - T_HUD_WALK) / 0.85)))
+    hop_hud = mu
+    parked = {
+      "git": (GIT4[0], GIT4[1]),
+      "agent": (AGENT4[0], AGENT4[1]),
+      "note": (AGENT4[0] + 80.0, AGENT4[1] + 220.0),
+    }
+    order = []
+    slots_now = {}
+    for kind in ("git", "agent", "note"):
+      i0 = MRU_START[kind]
+      i1 = MRU_END[kind]
+      slot_i = lerp(i0, i1, walk)
+      a = int(math.floor(slot_i))
+      b = min(2, a + 1)
+      u = slot_i - a
+      sa, sb = HUD_SLOTS[a], HUD_SLOTS[b]
+      rest = (lerp(sa[0], sb[0], u), lerp(sa[1], sb[1], u))
+      src = parked[kind]
+      x = lerp(src[0], rest[0], mu)
+      y = lerp(src[1], rest[1], mu)
+      slots_now[kind] = (x, y, abs(slot_i - 1.0), slot_i)
+    mid_kind = min(slots_now, key=lambda k: slots_now[k][2])
+    for kind, (x, y, dist, _si) in slots_now.items():
+      selected = kind == mid_kind
+      order.append((0 if selected else 1, kind, x, y, selected, dist))
+    order.sort()
+    for _z, kind, x, y, selected, dist in reversed(order):
+      im, origin = hud_card(kind, selected)
+      sc = lerp(0.82, 1.0, mu) * (1.0 if selected else 0.86 + 0.08 * (1.0 - min(1.0, dist)))
+      paste_layer(canvas, im, x, y, hop_hud * (1.0 if selected else 0.92), sc, origin)
+    top, tsc = pop_in(t, MRU_AT + 0.28, 0.28)
+    if top > 0.002:
+      tim, tor = option_chip("⌥Tab")
+      paste_layer(canvas, tim, TAB_CHIP[0], TAB_CHIP[1], top, tsc, tor)
+    knop, knsc = pop_in(t, T_BACK_NOTE, 0.32)
+    if knop > 0.002:
+      kim, kor = back_note()
+      paste_layer(canvas, kim, WAIT_NOTE[0], WAIT_NOTE[1], knop, knsc, kor)
+
+  return canvas
+
+
+def render_shot4(t: float, icons) -> Image.Image:
+  return render_beside(t + SHOT4_OFFSET, icons)
+
+
+def draw_mru_rest(canvas: Image.Image, opacity: float, converge: float = 0.0) -> None:
+  if opacity <= 0.002:
+    return
+  cards = (
+    ("agent", HUD_LEFT, False),
+    ("git", HUD_RIGHT, False),
+    ("note", HUD_MID, True),
+  )
+  for kind, pos, selected in cards:
+    x = lerp(pos[0], CX, converge)
+    y = lerp(pos[1], CY, converge)
+    im, origin = hud_card(kind, selected)
+    op = opacity * (1.0 if selected else 0.92)
+    sc = 1.0 - 0.18 * converge
+    paste_layer(canvas, im, x, y, op, sc, origin)
+  tim, tor = option_chip("⌥Tab")
+  tx = lerp(TAB_CHIP[0], CX, converge)
+  ty = lerp(TAB_CHIP[1], CY, converge)
+  paste_layer(canvas, tim, tx, ty, opacity, 1.0 - 0.12 * converge, tor)
+  kim, kor = back_note()
+  nx = lerp(WAIT_NOTE[0], CX, converge)
+  ny = lerp(WAIT_NOTE[1], CY, converge)
+  paste_layer(canvas, kim, nx, ny, opacity, 1.0 - 0.12 * converge, kor)
+
+
+def draw_close_type(canvas: Image.Image, t: float) -> None:
+  hold = 1.0 if t < T_CLOSE_OUT else fade_out(t, T_CLOSE_OUT, T_CLOSE_GONE - T_CLOSE_OUT)
+  if hold <= 0.002:
+    return
+  lines = (
+    (T_CLOSE_TYPE, "Many threads.", font(48, 520, 52), MUTE, False, CY - 168.0),
+    (T_CLOSE_LINE2, "One surface.", font(68, 560, 72), INK, False, CY - 88.0),
+    (T_CLOSE_LINE3, "Nothing lost.", font(92, 620, 96), ACCENT, True, CY + 8.0),
+  )
+  for t0, text, fnt, fill, accent, y in lines:
+    if t < t0:
+      continue
+    tw = fnt.getlength(text)
+    x = CX - tw / 2.0
+    if accent:
+      draw_glass_text(canvas, text, x, y, fnt, t, t0, hold, stagger=0.042, dur=0.30)
+    else:
+      layer, _grown = draw_letters(canvas.size, text, x, y, fnt, fill, t, t0)
+      if hold < 0.999:
+        layer.putalpha(layer.getchannel("A").point(lambda a, h=hold: int(a * h)))
+      canvas.alpha_composite(layer)
+
+
+def render_close(t: float, icons) -> Image.Image:
+  canvas = Image.new("RGBA", (W, H), FLOOR)
+  grid_op = 0.28 * fade_out(t, 0.25, 1.15)
+  draw_canvas_grid(canvas, grid_op)
+  obj = fade_out(t, 0.12, 1.00)
+  draw_mru_rest(canvas, obj, 1.0 - obj)
+  draw_close_type(canvas, t)
+  mop, msc = pop_in(t, T_CLOSE_MARK, 0.50)
+  if mop > 0.002:
+    paste_mark(canvas, icons["mark"], CX, CY, mop, 0.78 + 0.08 * msc)
+  return canvas
+
+
+def render_shot5(t: float, icons) -> Image.Image:
+  return render_close(t, icons)
 
 
 def write_frames(prefix: str, n: int, fn, icons, tmp: Path) -> None:
@@ -1011,7 +1473,7 @@ def write_stills(icons) -> None:
   render_shot1(1.80, icons).convert("RGB").save(OUT / "01a-icon.png")
   render_shot1(6.4, icons).convert("RGB").save(OUT / "01b-ring.png")
   render_shot1(13.4, icons).convert("RGB").save(OUT / "01c-dense.png")
-  render_shot1(15.95, icons).convert("RGB").save(OUT / "01d-inhale.png")
+  render_shot1(16.20, icons).convert("RGB").save(OUT / "01d-inhale.png")
   render_shot2(0.95, icons).convert("RGB").save(OUT / "02a-hub.png")
   render_shot2(1.70, icons).convert("RGB").save(OUT / "02b-wire.png")
   render_shot2(3.85, icons).convert("RGB").save(OUT / "02c-three.png")
@@ -1019,7 +1481,15 @@ def write_stills(icons) -> None:
   render_shot3(1.20, icons).convert("RGB").save(OUT / "03a-fold.png")
   render_shot3(2.20, icons).convert("RGB").save(OUT / "03b-folded.png")
   render_shot3(3.40, icons).convert("RGB").save(OUT / "03c-glance.png")
-  render_shot3(5.20, icons).convert("RGB").save(OUT / "03d-keep.png")
+  render_shot3(3.90, icons).convert("RGB").save(OUT / "03d-keep.png")
+  render_beside(0.85, icons).convert("RGB").save(OUT / "04a-from-glance.png")
+  render_beside(2.40, icons).convert("RGB").save(OUT / "04b-beside.png")
+  render_beside(4.90, icons).convert("RGB").save(OUT / "04c-choose.png")
+  render_shot4(max(0.0, SHOT4 - 0.45), icons).convert("RGB").save(OUT / "04d-mru.png")
+  render_close(0.40, icons).convert("RGB").save(OUT / "05a-from-mru.png")
+  render_close(1.80, icons).convert("RGB").save(OUT / "05b-type.png")
+  render_close(4.20, icons).convert("RGB").save(OUT / "05c-lost.png")
+  render_close(8.00, icons).convert("RGB").save(OUT / "05d-mark.png")
 
 
 def main() -> None:
@@ -1032,24 +1502,34 @@ def main() -> None:
   n1 = int(round(DRUM * FPS))
   n2 = int(round(SHOT2 * FPS))
   n3 = int(round(SHOT3 * FPS))
+  n4 = int(round(SHOT4 * FPS))
+  n5 = int(round(SHOT5 * FPS))
   tmp = Path(tempfile.mkdtemp(prefix="mosaic-gd-"))
   try:
     write_frames("a", n1, render_shot1, icons, tmp)
     write_frames("b", n2, render_shot2, icons, tmp)
     write_frames("c", n3, render_shot3, icons, tmp)
+    write_frames("d", n4, render_shot4, icons, tmp)
+    write_frames("e", n5, render_shot5, icons, tmp)
     shot1v = tmp / "shot-01-v.mp4"
     shot2v = tmp / "shot-02-v.mp4"
     shot3v = tmp / "shot-03-v.mp4"
+    shot4v = tmp / "shot-04-v.mp4"
+    shot5v = tmp / "shot-05-v.mp4"
     encode_video(tmp, "a%04d.png", shot1v)
     encode_video(tmp, "b%04d.png", shot2v)
     encode_video(tmp, "c%04d.png", shot3v)
+    encode_video(tmp, "d%04d.png", shot4v)
+    encode_video(tmp, "e%04d.png", shot5v)
     bel = tmp / "bel.wav"
     write_bel(bel)
     mux_audio(shot1v, OUT / "shot-01.mp4", 0.0, DRUM)
     mux_audio(shot2v, OUT / "shot-02-belong.mp4", DRUM, SHOT2, bel, WAIT_AT)
     mux_audio(shot3v, OUT / "shot-03-keep.mp4", DRUM + KEEP_AT, SHOT3)
+    mux_audio(shot4v, OUT / "shot-04-beside.mp4", DRUM + SHOT2, SHOT4)
+    mux_audio(shot5v, OUT / "shot-05-close.mp4", DRUM + SHOT2 + SHOT4, SHOT5)
     concat = tmp / "list.txt"
-    concat.write_text(f"file '{shot1v}'\nfile '{shot2v}'\n")
+    concat.write_text(f"file '{shot1v}'\nfile '{shot2v}'\nfile '{shot4v}'\nfile '{shot5v}'\n")
     joined = tmp / "joined.mp4"
     subprocess.run(
       ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(joined)],
@@ -1058,7 +1538,10 @@ def main() -> None:
     mux_audio(joined, OUT / "guitar-drum.mp4", 0.0, TOTAL, bel, DRUM + WAIT_AT)
   finally:
     shutil.rmtree(tmp, ignore_errors=True)
-  print(f"shot1 {DRUM:.2f}s  shot2 {SHOT2:.2f}s  keep {SHOT3:.2f}s  total {TOTAL:.2f}s")
+  print(
+    f"shot1 {DRUM:.2f}s  shot2 {SHOT2:.2f}s  keep {SHOT3:.2f}s  "
+    f"shot4 {SHOT4:.2f}s  close {SHOT5:.2f}s  total {TOTAL:.2f}s"
+  )
   print(OUT / "guitar-drum.mp4")
 
 

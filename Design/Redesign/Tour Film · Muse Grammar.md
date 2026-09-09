@@ -122,7 +122,9 @@ Current preview (2026-09-09): Palmier timeline **`guitar-drum`**, not Timeline 1
 Do not generate. Plate D is large type; the mark expands to fill the
 frame and its grid is the floor. First drum loop is Belong, Wait, then Keep on the same
 objects — 2 bars / 2 bars / 4 bars, no hold between claims.
-Tiles fold into the hub, glance cards bloom out. Re-import the mp4 after a `render.py` run — see the handoff.
+Tiles fold into the hub, glance cards bloom out. Second drum loop stays
+on those cards: Beside (diff left, question right, `[y]` / `[d]` in the
+gap) then MRU (⌥Tab). Close is plate S on the same drum loop as MRU, then the icon small. Re-import the mp4 after a `render.py` run — see the handoff.
 
 Handoff: [`Documentation/Mosaic · Handoff · Tour Film 2D Forms.md`](../../Documentation/Mosaic%20·%20Handoff%20·%20Tour%20Film%202D%20Forms.md).
 
@@ -150,6 +152,9 @@ isometric experiment.
 Plate D is large type under the mark (`Introducing` / `Mosaic`), not a
 note. The mark expands to fill the frame — the grid on that plate *is*
 the floor. Drum hit lands on that canvas. Shot 2 stays on those objects:
-Belong, Wait, then Keep (2 / 2 / 4 bars). Treated notes: `Work that
+Belong, Wait, then Keep (2 / 2 / 4 bars). Shot 3 is the next 8 bars:
+Beside then MRU (4 / 4). Treated notes: `Work that
 belongs together`, `It belongs.`, `Who's waiting`, `Still running`,
+`Nothing lost.`, `The answer was already beside the question.`,
+`Back where you were.` Close type: `Many threads.` / `One surface.` /
 `Nothing lost.` Do not stack type on Timeline 1.
