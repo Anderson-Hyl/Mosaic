@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>Tour plates · Muse grammar on Mosaic</title>
+<style>
+  :root {
+    --accent: #4492f2;
+    --accent-deep: #2d74cc;
+    --amber: #f5b441;
+    --green: #4fb477;
+    --red: #e5484d;
+    --floor: #f2f5fa;
+    --ink: #1e242b;
+    --mute: #626c7a;
+    --tile: #1e242b;
+    --t: 14s;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100%;
+    background: #0c0e12;
+    color: #c5ccd6;
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { padding: 28px 20px 64px; }
+  .wrap {
+    width: min(96vw, calc(86vh * 16 / 9));
+    margin: 0 auto;
+  }
+  h1 {
+    font: 600 15px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    color: #e8edf4;
+    margin-bottom: 6px;
+  }
+  .lede {
+    color: #818b99;
+    font-size: 13px;
+    margin-bottom: 16px;
+    max-width: 62ch;
+  }
+  .frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--floor);
+    box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  }
+  .frame:not(.is-playing) .anim { animation: none !important; }
+
+  .stage { position: absolute; inset: 0; }
+
+  .icon {
+    position: absolute;
+    left: 50%; top: 50%;
+    width: 13.5%;
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
+    z-index: 4;
+    filter: drop-shadow(0 18px 28px rgba(45, 116, 204, .22));
+  }
+  .icon img { width: 100%; height: 100%; display: block; }
+  .is-playing .icon.anim { animation: iconLife var(--t) cubic-bezier(.16, 1, .3, 1) both; }
+  @keyframes iconLife {
+    0% { transform: translate(-50%, -50%) scale(.92); opacity: 0; }
+    4% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    38% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    48% { transform: translate(-50%, -50%) scale(.42); opacity: 0; }
+    100% { opacity: 0; }
+  }
+
+  .tok {
+    position: absolute;
+    width: 6.4%;
+    aspect-ratio: 1.15 / 1;
+    border-radius: 14px;
+    transform: translate(-50%, -50%) scale(.4);
+    opacity: 0;
+    overflow: hidden;
+    box-shadow: 0 10px 22px rgba(30, 36, 43, .16);
+    z-index: 2;
+  }
+  .is-playing .tok.anim { animation: tokIn var(--t) cubic-bezier(.16, 1, .3, 1) both; }
+  @keyframes tokIn {
+    0%, 12% { opacity: 0; transform: translate(-50%, -50%) scale(.45); filter: blur(0); }
+    18% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
+    36% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: blur(0); }
+    46% {
+      opacity: 0;
+      transform: translate(-50%, -50%) translate(var(--in-x), var(--in-y)) scale(.2);
+      filter: blur(8px);
+    }
+    100% { opacity: 0; }
+  }
+  .tok.late { animation-delay: calc(var(--t) * 0.055); }
+  .tok.shell, .tok.agent, .tok.git, .tok.code, .tok.diff, .tok.test {
+    background: #1e242b; color: #c5ccd6;
+  }
+  .tok.files, .tok.web, .tok.note, .tok.text, .tok.glance, .tok.image {
+    background: #fff; color: #1e242b; border: 1px solid #e1e6ed;
+  }
+  .tok.sticky { background: #f3e2a0; }
+  .tok.rain { background: #15202b; }
+  .tok.hub {
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 10px 22px rgba(45, 116, 204, .28);
+  }
+  .tok.wait {
+    aspect-ratio: 2.4 / 1;
+    width: 8.2%;
+    border-radius: 999px;
+    background: #3a3428;
+    color: var(--amber);
+    display: grid;
+    place-items: center;
+    font: 600 12px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  .tok .g {
+    position: absolute; inset: 7px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .tok .ln { height: 3px; border-radius: 2px; background: currentColor; opacity: .35; }
+  .tok .ln.w { width: 70%; }
+  .tok .ln.a { background: var(--accent); opacity: .9; width: 55%; }
+  .tok .ln.ok { background: var(--green); opacity: .9; width: 40%; }
+  .tok .ln.bad { background: var(--red); opacity: .9; width: 48%; }
+  .tok .prompt {
+    font: 600 13px/1 ui-monospace, Menlo, monospace;
+    color: var(--green);
+    margin-top: 2px;
+  }
+  .tok .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--amber);
+    margin: 2px 0 4px;
+  }
+  .tok.hub .g { inset: 0; align-items: center; justify-content: center; }
+  .tok.hub .grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 38%;
+  }
+  .tok.hub .grid i {
+    display: block; aspect-ratio: 1; border-radius: 2px; background: #fff; opacity: .92;
+  }
+  .tok.rain .g { inset: 6px; }
+  .tok.rain .drop {
+    width: 2px; height: 9px; border-radius: 2px; background: #7eb6ff; opacity: .7;
+  }
+  .tok.rain .g { flex-direction: row; flex-wrap: wrap; gap: 5px; align-content: center; }
+  .aa {
+    font: 650 18px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -.03em;
+    padding: 8px;
+  }
+
+  .title {
+    position: absolute; inset: 0;
+    display: grid; place-items: center;
+    text-align: center;
+    opacity: 0;
+    z-index: 5;
+  }
+  .is-playing .title.anim { animation: titleIn var(--t) ease both; }
+  @keyframes titleIn {
+    0%, 48% { opacity: 0; transform: translateY(8px); }
+    54% { opacity: 1; transform: none; }
+    68% { opacity: 1; }
+    74%, 100% { opacity: 0; }
+  }
+  .title .kicker {
+    font: 500 18px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink);
+    letter-spacing: -.02em;
+  }
+  .title .name {
+    font: 650 56px/1.05 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    color: var(--accent);
+    letter-spacing: -.04em;
+  }
+
+  .sentence {
+    position: absolute; inset: 0;
+    display: grid; place-items: center;
+    opacity: 0;
+    z-index: 5;
+  }
+  .is-playing .sentence.anim { animation: sentIn var(--t) ease both; }
+  @keyframes sentIn {
+    0%, 72% { opacity: 0; }
+    78% { opacity: 1; }
+    96% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  .sentence .line {
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    font: 650 42px/1.15 -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    color: var(--ink);
+    letter-spacing: -.04em;
+  }
+  .sentence .stack { display: grid; gap: 14px; justify-items: center; }
+  .inline {
+    width: 52px; height: 52px; border-radius: 14px;
+    box-shadow: 0 10px 22px rgba(30, 36, 43, .16);
+    overflow: hidden;
+    flex: none;
+  }
+  .inline.hub {
+    border-radius: 50%; background: var(--accent);
+    display: grid; place-items: center;
+  }
+  .inline.hub .grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 40%;
+  }
+  .inline.hub .grid i { aspect-ratio: 1; border-radius: 2px; background: #fff; }
+  .inline.agent, .inline.shell {
+    background: #1e242b;
+    display: grid;
+    align-content: center;
+    padding: 10px;
+    gap: 5px;
+  }
+  .inline.agent .dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--amber);
+  }
+  .inline.agent .ln, .inline.shell .ln {
+    height: 3px; border-radius: 2px; background: #c5ccd6; opacity: .35;
+  }
+  .inline.shell .prompt {
+    font: 600 13px/1 ui-monospace, Menlo, monospace; color: var(--green);
+  }
+  .inline.text { background: #fff; border: 1px solid #e1e6ed; display: grid; place-items: center;
+    font: 650 18px/1 -apple-system, sans-serif; }
+
+  .play-gate {
+    position: absolute; inset: 0;
+    border: 0; background: transparent; cursor: pointer; z-index: 8;
+    display: grid; place-items: center;
+  }
+  .frame.is-playing .play-gate { display: none; }
+  .play-gate span {
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: #1e242b;
+    color: #fff;
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    box-shadow: 0 12px 32px rgba(0,0,0,.28);
+  }
+
+  .plates {
+    margin-top: 28px;
+    display: grid;
+    gap: 8px;
+  }
+  .plates h2 {
+    font: 600 13px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #e8edf4;
+    margin: 8px 0 4px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #2a313c;
+    vertical-align: top;
+  }
+  th { color: #818b99; font-weight: 600; }
+  td:first-child { color: var(--accent); font-weight: 600; white-space: nowrap; width: 3.5em; }
+  .muse { color: #a2abb8; }
+  .mosaic { color: #e8edf4; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>镜头板 · 把 Muse 的组织方式贴到 Mosaic</h1>
+    <p class="lede">
+      不搬内容，搬构图。开场按 Muse 第一镜：图标独占 → 常用 tile 围上来 →
+      吸入图标 → 引出名字。下面的表是整支片子的板，开场动画只演 A–F。
+    </p>
+
+    <div class="frame" id="frame">
+      <div class="stage">
+        <img class="icon anim" src="../AppIcon.png" alt="Mosaic">
+
+        <div class="tok shell anim" style="left:38%;top:38%;--in-x:40%;--in-y:40%">
+          <div class="g"><span class="prompt">❯</span><span class="ln"></span><span class="ln w"></span></div>
+        </div>
+        <div class="tok agent anim" style="left:62%;top:38%;--in-x:-40%;--in-y:40%">
+          <div class="g"><span class="dot"></span><span class="ln a"></span><span class="ln w"></span></div>
+        </div>
+        <div class="tok text anim" style="left:38%;top:62%;--in-x:40%;--in-y:-40%">
+          <div class="aa">Aa</div>
+        </div>
+        <div class="tok git anim" style="left:62%;top:62%;--in-x:-40%;--in-y:-40%">
+          <div class="g"><span class="ln a"></span><span class="ln"></span><span class="ln ok"></span></div>
+        </div>
+        <div class="tok hub anim" style="left:50%;top:28%;--in-x:0;--in-y:70%">
+          <div class="g"><div class="grid"><i></i><i></i><i></i><i></i></div></div>
+        </div>
+        <div class="tok wait anim" style="left:50%;top:73%;--in-x:0;--in-y:-70%">1 waiting</div>
+        <div class="tok files anim" style="left:27%;top:50%;--in-x:80%;--in-y:0">
+          <div class="g"><span class="ln"></span><span class="ln w"></span><span class="ln a"></span></div>
+        </div>
+        <div class="tok note anim" style="left:73%;top:50%;--in-x:-80%;--in-y:0">
+          <div class="g"><span class="ln"></span><span class="ln"></span><span class="ln w"></span></div>
+        </div>
+
+        <div class="tok sticky anim late" style="left:22%;top:28%;--in-x:90%;--in-y:70%">
+          <div class="g"><span class="ln"></span><span class="ln w"></span></div>
+        </div>
+        <div class="tok code anim late" style="left:78%;top:28%;--in-x:-90%;--in-y:70%">
+          <div class="g"><span class="ln a"></span><span class="ln w"></span><span class="ln"></span></div>
+        </div>
+        <div class="tok web anim late" style="left:22%;top:72%;--in-x:90%;--in-y:-70%">
+          <div class="g"><span class="ln a"></span><span class="ln"></span></div>
+        </div>
+        <div class="tok rain anim late" style="left:78%;top:72%;--in-x:-90%;--in-y:-70%">
+          <div class="g"><span class="drop"></span><span class="drop"></span><span class="drop"></span><span class="drop"></span><span class="drop"></span><span class="drop"></span></div>
+        </div>
+        <div class="tok diff anim late" style="left:31%;top:20%;--in-x:55%;--in-y:90%">
+          <div class="g"><span class="ln ok"></span><span class="ln bad"></span><span class="ln ok"></span></div>
+        </div>
+        <div class="tok glance anim late" style="left:69%;top:20%;--in-x:-55%;--in-y:90%">
+          <div class="g"><span class="ln a"></span><span class="ln w"></span></div>
+        </div>
+        <div class="tok test anim late" style="left:31%;top:80%;--in-x:55%;--in-y:-90%">
+          <div class="g"><span class="ln ok"></span><span class="ln"></span></div>
+        </div>
+        <div class="tok agent anim late" style="left:69%;top:80%;--in-x:-55%;--in-y:-90%">
+          <div class="g"><span class="dot"></span><span class="ln"></span></div>
+        </div>
+        <div class="tok image anim late" style="left:14%;top:50%;--in-x:140%;--in-y:0">
+          <div class="g"><span class="ln w"></span><span class="ln"></span></div>
+        </div>
+        <div class="tok shell anim late" style="left:86%;top:50%;--in-x:-140%;--in-y:0">
+          <div class="g"><span class="prompt">❯</span><span class="ln w"></span></div>
+        </div>
+
+        <div class="title anim">
+          <div>
+            <div class="kicker">Introducing</div>
+            <div class="name">Mosaic</div>
+          </div>
+        </div>
+
+        <div class="sentence anim">
+          <div class="stack">
+            <div class="line">
+              Mosaic
+              <span class="inline hub"><span class="grid"><i></i><i></i><i></i><i></i></span></span>
+              holds
+            </div>
+            <div class="line">
+              your
+              <span class="inline agent"><span class="dot"></span><span class="ln"></span></span>
+              <span class="inline shell"><span class="prompt">❯</span><span class="ln"></span></span>
+              <span class="inline text">Aa</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button class="play-gate" type="button"><span>播放开场</span></button>
+    </div>
+
+    <div class="plates">
+      <h2>构图板（Muse 组织 → Mosaic 填充）</h2>
+      <table>
+        <thead>
+          <tr><th></th><th>构图（可搬）</th><th>Muse 填了什么</th><th>Mosaic 填什么</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>A</td>
+            <td>中心标志，空场</td>
+            <td class="muse">App 图标独占</td>
+            <td class="mosaic">Mosaic 图标独占</td>
+          </tr>
+          <tr>
+            <td>B</td>
+            <td>中心标志 + 周围一圈「这个产品里的东西」</td>
+            <td class="muse">相机、钱包、日历、信封…</td>
+            <td class="mosaic">Shell、Agent、Text、Git、Files、Hub、waiting…</td>
+          </tr>
+          <tr>
+            <td>C</td>
+            <td>周围的东西吸入中心</td>
+            <td class="muse">物体飞向图标</td>
+            <td class="mosaic">tile 吸入图标（图标本身就是三块 tile）</td>
+          </tr>
+          <tr>
+            <td>D</td>
+            <td>两行片名，无其它</td>
+            <td class="muse">Introducing / Muse</td>
+            <td class="mosaic">Introducing / Mosaic</td>
+          </tr>
+          <tr>
+            <td>E</td>
+            <td>句子里嵌物体，物体当词</td>
+            <td class="muse">Muse [角色] is your [日历] personal AI [笔记本] agent</td>
+            <td class="mosaic">Mosaic [Hub] holds your [Agent] [Shell] [Text]</td>
+          </tr>
+          <tr>
+            <td>F</td>
+            <td>物体退场，只留贯穿主体</td>
+            <td class="muse">毛绒角色独自站在白场</td>
+            <td class="mosaic">Hub 圆独自留下（贯穿全片的主体，不是吉祥物）</td>
+          </tr>
+          <tr>
+            <td>G</td>
+            <td>一个控件，没有 chrome</td>
+            <td class="muse">输入条 + 发送</td>
+            <td class="mosaic">waiting 药丸，或 ⌥O，或新建 tile 的那一条</td>
+          </tr>
+          <tr>
+            <td>H</td>
+            <td>空场上的两枚气泡</td>
+            <td class="muse">用户句 + 正在输入</td>
+            <td class="mosaic">agent 提问气泡 + 等待点。不是整块终端</td>
+          </tr>
+          <tr>
+            <td>I</td>
+            <td>一张结果卡片，推近</td>
+            <td class="muse">Inbox / 邮件正文</td>
+            <td class="mosaic">一块 agent tile，或一块 diff，单独浮着</td>
+          </tr>
+          <tr>
+            <td>J</td>
+            <td>状态头像叠在工作碎片上</td>
+            <td class="muse">「is working / Adding to cart」</td>
+            <td class="mosaic">Hub 或 waiting 弧叠在那条 session 上</td>
+          </tr>
+          <tr>
+            <td>K</td>
+            <td>决定面占满画面</td>
+            <td class="muse">Deny / Allow</td>
+            <td class="mosaic">agent 的 y / inspect 那一问，巨大</td>
+          </tr>
+          <tr>
+            <td>L</td>
+            <td>仪式戳</td>
+            <td class="muse">Done! + 挥手</td>
+            <td class="mosaic">Fold 完成，弧还亮；或绿点 + 仍在跑</td>
+          </tr>
+          <tr>
+            <td>M</td>
+            <td>能力标题，一行里塞一个物体</td>
+            <td class="muse">AI that [日历] books meetings for you</td>
+            <td class="mosaic">A room that [线] belongs · Work that [琥珀弧] waits</td>
+          </tr>
+          <tr>
+            <td>N</td>
+            <td>仪表盘裁一块</td>
+            <td class="muse">Sleep score / Training plan</td>
+            <td class="mosaic">Glance 卡，或 Hub 摘要行</td>
+          </tr>
+          <tr>
+            <td>O</td>
+            <td>左工作、右状态</td>
+            <td class="muse">浏览器表单 + Signing you up</td>
+            <td class="mosaic">左边 diff 在滚，右边 agent 在问</td>
+          </tr>
+          <tr>
+            <td>P</td>
+            <td>能力的体感，不是 UI</td>
+            <td class="muse">跑步机 + 彩纸</td>
+            <td class="mosaic">tile 吸进圆，或雨，或 Lock。不要吉祥物表演</td>
+          </tr>
+          <tr>
+            <td>Q</td>
+            <td>一个 UI 原子放到能吃的尺度</td>
+            <td class="muse">日历格 18 / 19</td>
+            <td class="mosaic">Hub 上的琥珀弧，或药丸，或折叠后的圆</td>
+          </tr>
+          <tr>
+            <td>R</td>
+            <td>字大到裁出画框</td>
+            <td class="muse">Would you like… / Yes, please!</td>
+            <td class="mosaic">One waiting. / Still running.</td>
+          </tr>
+          <tr>
+            <td>S</td>
+            <td>收束主张，不再给物体</td>
+            <td class="muse">AI that looks out for you</td>
+            <td class="mosaic">Many threads. One surface. Nothing lost.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    const frame = document.getElementById("frame");
+    const gate = frame.querySelector(".play-gate");
+    let audio;
+
+    function blip(ctx, t, freq, dur, gain) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(freq, t);
+      o.frequency.exponentialRampToValueAtTime(freq * 1.4, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    }
+
+    function whoosh(ctx, t) {
+      const dur = 0.7;
+      const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const f = ctx.createBiquadFilter();
+      f.type = "lowpass";
+      f.frequency.setValueAtTime(400, t);
+      f.frequency.exponentialRampToValueAtTime(2400, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.12, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f).connect(g).connect(ctx.destination);
+      src.start(t);
+    }
+
+    function chord(ctx, t) {
+      [329.63, 415.3, 493.88].forEach((freq, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.07 - i * 0.015, t + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+        o.connect(g).connect(ctx.destination);
+        o.start(t); o.stop(t + 1.7);
+      });
+    }
+
+    function playScore() {
+      const ctx = audio || (audio = new AudioContext());
+      if (ctx.state === "suspended") ctx.resume();
+      const t0 = ctx.currentTime;
+      blip(ctx, t0 + 0.3, 392, 0.18, 0.05);
+      [2.5, 2.65, 2.8, 2.95, 3.1, 3.25, 3.4].forEach((s, i) => {
+        blip(ctx, t0 + s, 520 + i * 18, 0.09, 0.035);
+      });
+      whoosh(ctx, t0 + 5.1);
+      chord(ctx, t0 + 7.4);
+      blip(ctx, t0 + 10.4, 494, 0.2, 0.05);
+    }
+
+    function start() {
+      frame.classList.remove("is-playing");
+      void frame.offsetWidth;
+      frame.classList.add("is-playing");
+      playScore();
+    }
+
+    gate.addEventListener("click", start);
+    frame.addEventListener("click", (e) => {
+      if (e.target.closest(".play-gate")) return;
+      if (frame.classList.contains("is-playing")) start();
+    });
+  </script>
+</body>
+</html>

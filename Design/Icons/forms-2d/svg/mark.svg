@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+  <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
+    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="faceDark" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#2A323C"/>
+    <stop offset="100%" stop-color="#1E242B"/>
+  </linearGradient>
+  <linearGradient id="faceLight" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FFFFFF"/>
+    <stop offset="100%" stop-color="#F3F6FA"/>
+  </linearGradient>
+  <linearGradient id="faceNavy" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#1C2A44"/>
+    <stop offset="100%" stop-color="#15202B"/>
+  </linearGradient>
+  <linearGradient id="faceSticky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FBF1C0"/>
+    <stop offset="100%" stop-color="#F6E7A2"/>
+  </linearGradient>
+  <linearGradient id="faceHub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#E7F1FC"/>
+    <stop offset="100%" stop-color="#D4E5F8"/>
+  </linearGradient>
+  <linearGradient id="facePlate" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#F5F8FC"/>
+    <stop offset="100%" stop-color="#E3EAF3"/>
+  </linearGradient>
+  <linearGradient id="faceBlue" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#5A9EF5"/>
+    <stop offset="100%" stop-color="#2D74CC"/>
+  </linearGradient>
+  <filter id="lift" x="-40%" y="-25%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#15191F" flood-opacity="0.16"/>
+  </filter>
+  <filter id="liftSoft" x="-40%" y="-25%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#15191F" flood-opacity="0.12"/>
+  </filter>
+
+  </defs>
+  
+    <g>
+      <rect x="76.0" y="86.0" width="360.0" height="352.0" rx="52.0" fill="#C5D0DE"/>
+      <rect x="76.0" y="80.0" width="360.0" height="352.0" rx="52.0" fill="url(#facePlate)" stroke="#D3DCE6" stroke-width="1.25" filter="url(#lift)"/>
+      <clipPath id="clipmarki2"><rect x="76.0" y="80.0" width="360.0" height="352.0" rx="52.0"/></clipPath>
+      <rect x="76.0" y="80.0" width="360.0" height="98.6" fill="url(#sheen)" clip-path="url(#clipmarki2)" opacity="0.35"/>
+    </g>
+    <clipPath id="markc1"><rect x="76.0" y="80.0" width="360.0" height="352.0" rx="52.0"/></clipPath>
+    <g clip-path="url(#markc1)">
+      <line x1="94" y1="94" x2="94" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="118" y1="94" x2="118" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="142" y1="94" x2="142" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="166" y1="94" x2="166" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="190" y1="94" x2="190" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="214" y1="94" x2="214" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="238" y1="94" x2="238" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="262" y1="94" x2="262" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="286" y1="94" x2="286" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="310" y1="94" x2="310" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="334" y1="94" x2="334" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="358" y1="94" x2="358" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="382" y1="94" x2="382" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="406" y1="94" x2="406" y2="418" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="98" x2="422" y2="98" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="122" x2="422" y2="122" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="146" x2="422" y2="146" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="170" x2="422" y2="170" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="194" x2="422" y2="194" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="218" x2="422" y2="218" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="242" x2="422" y2="242" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="266" x2="422" y2="266" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="290" x2="422" y2="290" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="314" x2="422" y2="314" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="338" x2="422" y2="338" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="362" x2="422" y2="362" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="386" x2="422" y2="386" stroke="#C5D0DE" stroke-width="1.2"/><line x1="90" y1="410" x2="422" y2="410" stroke="#C5D0DE" stroke-width="1.2"/>
+    </g>
+    <g>
+      <rect x="108.0" y="117.0" width="132.0" height="132.0" rx="26.0" fill="#C5CCD6"/>
+      <rect x="108.0" y="112.0" width="132.0" height="132.0" rx="26.0" fill="url(#faceLight)" stroke="#E1E6ED" stroke-width="1.25" filter="url(#liftSoft)"/>
+      <clipPath id="clipmarki3"><rect x="108.0" y="112.0" width="132.0" height="132.0" rx="26.0"/></clipPath>
+      <rect x="108.0" y="112.0" width="132.0" height="37.0" fill="url(#sheen)" clip-path="url(#clipmarki3)" opacity="0.35"/>
+    </g>
+    <g>
+      <rect x="256.0" y="113.0" width="148.0" height="196.0" rx="26.0" fill="#C5CCD6"/>
+      <rect x="256.0" y="108.0" width="148.0" height="196.0" rx="26.0" fill="url(#faceLight)" stroke="#E1E6ED" stroke-width="1.25" filter="url(#liftSoft)"/>
+      <clipPath id="clipmarki4"><rect x="256.0" y="108.0" width="148.0" height="196.0" rx="26.0"/></clipPath>
+      <rect x="256.0" y="108.0" width="148.0" height="54.9" fill="url(#sheen)" clip-path="url(#clipmarki4)" opacity="0.35"/>
+    </g>
+    <g>
+      <rect x="108.0" y="273.0" width="232.0" height="118.0" rx="26.0" fill="#235A9E"/>
+      <rect x="108.0" y="268.0" width="232.0" height="118.0" rx="26.0" fill="url(#faceBlue)" filter="url(#liftSoft)"/>
+      <clipPath id="clipmarki5"><rect x="108.0" y="268.0" width="232.0" height="118.0" rx="26.0"/></clipPath>
+      <rect x="108.0" y="268.0" width="232.0" height="33.0" fill="url(#sheen)" clip-path="url(#clipmarki5)" opacity="0.35"/>
+    </g>
+  
+</svg>

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+  <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
+    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="faceDark" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#2A323C"/>
+    <stop offset="100%" stop-color="#1E242B"/>
+  </linearGradient>
+  <linearGradient id="faceLight" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FFFFFF"/>
+    <stop offset="100%" stop-color="#F3F6FA"/>
+  </linearGradient>
+  <linearGradient id="faceNavy" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#1C2A44"/>
+    <stop offset="100%" stop-color="#15202B"/>
+  </linearGradient>
+  <linearGradient id="faceSticky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FBF1C0"/>
+    <stop offset="100%" stop-color="#F6E7A2"/>
+  </linearGradient>
+  <linearGradient id="faceHub" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#E7F1FC"/>
+    <stop offset="100%" stop-color="#D4E5F8"/>
+  </linearGradient>
+  <linearGradient id="facePlate" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#F5F8FC"/>
+    <stop offset="100%" stop-color="#E3EAF3"/>
+  </linearGradient>
+  <linearGradient id="faceBlue" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#5A9EF5"/>
+    <stop offset="100%" stop-color="#2D74CC"/>
+  </linearGradient>
+  <filter id="lift" x="-40%" y="-25%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#15191F" flood-opacity="0.16"/>
+  </filter>
+  <filter id="liftSoft" x="-40%" y="-25%" width="180%" height="180%">
+    <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#15191F" flood-opacity="0.12"/>
+  </filter>
+
+  </defs>
+  
+    <path d="M167.2,239.0 L176.5,235.8 Q184.2,233.2 184.2,225.1 L184.2,212.0 Q184.2,196.0 200.2,196.0 L292.0,196.0" stroke="#4A5361" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" fill="none"/>
+    <g>
+      <circle cx="118.0" cy="262.0" r="52.0" fill="#8FB4E0"/>
+      <circle cx="118.0" cy="256.0" r="52.0" fill="url(#faceHub)" stroke="#2D74CC" stroke-width="5" filter="url(#liftSoft)"/>
+      <clipPath id="dclipwirei1"><circle cx="118.0" cy="256.0" r="52.0"/></clipPath>
+      <ellipse cx="118.0" cy="236.2" rx="37.4" ry="19.8" fill="url(#sheen)" clip-path="url(#dclipwirei1)" opacity="0.4"/>
+    </g>
+    
+    <g>
+      <rect x="292.0" y="173.0" width="156.0" height="176.0" rx="18.0" fill="#15191F"/>
+      <rect x="292.0" y="168.0" width="156.0" height="176.0" rx="18.0" fill="#1E242B" stroke="#29303A" stroke-width="1.25" filter="url(#liftSoft)"/>
+    </g>
+    <clipPath id="wirec2"><rect x="292.0" y="168.0" width="156.0" height="176.0" rx="18.0"/></clipPath>
+    <rect x="292.0" y="168.0" width="156.0" height="22.0" fill="#2A323C" clip-path="url(#wirec2)"/>
+    <circle cx="308" cy="179" r="5" fill="#F5B441"/>
+    <rect x="306.0" y="204.0" width="96.7" height="7.0" rx="2.5" fill="#4A5361"/>
+      <rect x="306.0" y="221.0" width="65.5" height="7.0" rx="2.5" fill="#4A5361"/>
+  
+  
+</svg>

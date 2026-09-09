@@ -78,6 +78,18 @@ from the phone; the draft mixed that with a Mosaic attention pager.
 Rethink the shape before any implementation. The snapshot is
 `Documentation/Mosaic · Companion.md`.
 
+When working on the **marketing tour film**, Muse-grammar plates, 2D feature-form
+icons, or the guitar-drum preview, also read:
+
+24. `Documentation/Mosaic · Handoff · Tour Film 2D Forms.md`
+25. `Design/Redesign/Tour Film · Muse Grammar.md`
+26. `Design/Icons/forms-2d/README.md`
+
+Do not go back to the isometric Blender candy for new film work. Do not commit
+the Team Ghost mp3. Do not edit Palmier Timeline 1; the preview lives on the
+`guitar-drum` timeline. The in-app proof reel stays
+`Documentation/Mosaic · Product Tour.md`.
+
 When working on **UI redesign**, design tokens, selection language, workspace
 chrome, `MosaicTheme` scales, or **tile chrome** (title bar, ⌘ badge, empty
 state, NodeView metrics), also read:

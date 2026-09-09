@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>功能形 · 2D</title>
+<style>
+  :root {
+    --page: #15191F;
+    --surface: #1E242B;
+    --plate: #29303A;
+    --ink: #F2F5FA;
+    --muted: #A2ABB8;
+    --tertiary: #818B99;
+    --line: #38404D;
+    --accent: #2D74CC;
+    --accent-bright: #4492F2;
+    --waiting: #F5B441;
+    --ok: #6FBF8A;
+    --floor: #F2F5FA;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--page); color: var(--ink); }
+  body {
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 96px; }
+  .eyebrow {
+    font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--tertiary);
+  }
+  h1 { font-size: 28px; line-height: 1.25; font-weight: 600; margin: 12px 0 14px; }
+  h2 {
+    font-size: 18px; font-weight: 600; margin: 56px 0 12px; padding-top: 22px;
+    border-top: 1px solid var(--line);
+  }
+  p { margin: 0 0 12px; max-width: 46em; }
+  .lead { font-size: 17px; line-height: 1.6; color: var(--muted); }
+  .verdict {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px 20px; margin: 20px 0 8px; max-width: 52em;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 12px;
+    margin: 18px 0 8px;
+  }
+  .cell {
+    background: var(--floor);
+    border-radius: 14px;
+    padding: 18px 12px 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+  }
+  .cell img { width: 104px; height: 104px; display: block; }
+  .cell .name {
+    font: 500 11px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+    color: #5B6572; letter-spacing: .02em;
+  }
+  .hero {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 18px 0;
+  }
+  .hero .cell { padding: 28px 18px 16px; }
+  .hero img { width: min(100%, 280px); height: auto; aspect-ratio: 1; }
+  .scale {
+    background: var(--floor);
+    border-radius: 14px;
+    padding: 22px 20px;
+    display: flex; flex-wrap: wrap; align-items: end; gap: 28px;
+    margin: 16px 0;
+  }
+  .scale figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .scale img { display: block; }
+  .scale figcaption {
+    font: 500 11px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #5B6572;
+  }
+  ul { margin: 8px 0 12px; padding-left: 1.2em; max-width: 46em; color: var(--muted); }
+  li { margin: 0 0 6px; }
+  code { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent-bright); }
+  @media (max-width: 720px) {
+    .hero { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Design / Icons / forms-2d</div>
+  <h1>功能形 · 2D</h1>
+  <p class="lead">正对镜头。轮廓跟产品走：tile 是圆角矩形，Hub 是圆，waiting 是胶囊。深度只用厚度和影子，不用等距相机。</p>
+
+  <div class="verdict">
+    Blender 那套把每一种功能压成同一颗等距糖豆，Hub 读成四格圆盘。Mosaic 的画布和 App Icon 都是正对的 2.5D，3D 不是必须的。这套 SVG 用产品自己的形：空的身份色圆、电路直颈、琥珀弧、真实的 tile 脸。
+  </div>
+
+  <h2>Hub 怎么接上 tile</h2>
+  <p>真实现：圆（名称在圆内，图标里不写字）、电路圆角正交线从圆周直颈接到成员标题栏、成员围在四周、等待画在圆的弧上。趣味在线的插头感和三种 tile 还能认出来，不在 3D 电缆、USB 口或圆内四格。</p>
+  <ul>
+    <li><code>hub</code> 名词：空的身份色圆。格子和数字都不是身份。</li>
+    <li><code>connect</code> 小尺寸：圆 + 三根直颈 + 三块能认出的碎片（琥珀 agent、绿色 shell、白 note）。</li>
+    <li><code>belong</code> 大尺寸：缩小的真 tile + 电路走线。接线这件事本身。</li>
+    <li><code>fold</code> 收起：圆压在一块鬼影 tile 上，跟真折叠一样。</li>
+    <li><code>wire</code> 一根线落到一块 tile 上。</li>
+    <li><code>hub-waiting</code> 圆上的琥珀弧，不是吉祥物。</li>
+  </ul>
+  <div class="hero">
+    <div class="cell">
+      <img src="svg/connect.svg" alt="connect">
+      <div class="name">connect</div>
+    </div>
+    <div class="cell">
+      <img src="svg/belong.svg" alt="belong">
+      <div class="name">belong</div>
+    </div>
+    <div class="cell">
+      <img src="svg/fold.svg" alt="fold">
+      <div class="name">fold</div>
+    </div>
+    <div class="cell">
+      <img src="svg/wire.svg" alt="wire">
+      <div class="name">wire</div>
+    </div>
+  </div>
+
+  <h2>Tile 与状态</h2>
+  <div class="grid">
+    <div class="cell"><img src="svg/mark.svg" alt="mark"><div class="name">mark</div></div>
+    <div class="cell"><img src="svg/shell.svg" alt="shell"><div class="name">shell</div></div>
+    <div class="cell"><img src="svg/agent.svg" alt="agent"><div class="name">agent</div></div>
+    <div class="cell"><img src="svg/agent-claude.svg" alt="agent-claude"><div class="name">agent-claude</div></div>
+    <div class="cell"><img src="svg/agent-codex.svg" alt="agent-codex"><div class="name">agent-codex</div></div>
+    <div class="cell"><img src="svg/agent-grok.svg" alt="agent-grok"><div class="name">agent-grok</div></div>
+    <div class="cell"><img src="svg/note.svg" alt="note"><div class="name">note</div></div>
+    <div class="cell"><img src="svg/text.svg" alt="text"><div class="name">text</div></div>
+    <div class="cell"><img src="svg/sticky.svg" alt="sticky"><div class="name">sticky</div></div>
+    <div class="cell"><img src="svg/git.svg" alt="git"><div class="name">git</div></div>
+    <div class="cell"><img src="svg/files.svg" alt="files"><div class="name">files</div></div>
+    <div class="cell"><img src="svg/code.svg" alt="code"><div class="name">code</div></div>
+    <div class="cell"><img src="svg/web.svg" alt="web"><div class="name">web</div></div>
+    <div class="cell"><img src="svg/window.svg" alt="window"><div class="name">window</div></div>
+    <div class="cell"><img src="svg/image.svg" alt="image"><div class="name">image</div></div>
+    <div class="cell"><img src="svg/rain.svg" alt="rain"><div class="name">rain</div></div>
+    <div class="cell"><img src="svg/hub.svg" alt="hub"><div class="name">hub</div></div>
+    <div class="cell"><img src="svg/hub-waiting.svg" alt="hub-waiting"><div class="name">hub-waiting</div></div>
+  </div>
+
+  <h2>注意力</h2>
+  <p>状态是标题栏上的点：安静灰、等待琥珀、运行强调蓝（有呼吸环、没有 tag）、完成绿、失败红。药丸只数 waiting。总览是 glance 卡；⌥Tab 是 HUD 里当前那一张带环；⌘K 是跳转面板，waiting 排在最前。</p>
+  <div class="grid">
+    <div class="cell"><img src="svg/quiet.svg" alt="quiet"><div class="name">quiet</div></div>
+    <div class="cell"><img src="svg/waiting.svg" alt="waiting"><div class="name">waiting</div></div>
+    <div class="cell"><img src="svg/running.svg" alt="running"><div class="name">running</div></div>
+    <div class="cell"><img src="svg/succeeded.svg" alt="succeeded"><div class="name">succeeded</div></div>
+    <div class="cell"><img src="svg/failed.svg" alt="failed"><div class="name">failed</div></div>
+    <div class="cell"><img src="svg/glance.svg" alt="glance"><div class="name">glance</div></div>
+    <div class="cell"><img src="svg/mru.svg" alt="mru"><div class="name">mru</div></div>
+    <div class="cell"><img src="svg/palette.svg" alt="palette"><div class="name">palette</div></div>
+  </div>
+
+  <h2>缩到 32</h2>
+  <p>名词形（单块 tile、圆、胶囊）应在 32px 可认。<code>belong</code> 是场面，64px 以下用 <code>connect</code> 或 <code>hub</code>。</p>
+  <div class="scale">
+    <figure>
+      <img src="svg/hub.svg" width="128" height="128" alt="hub 128">
+      <figcaption>128</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/hub.svg" width="64" height="64" alt="hub 64">
+      <figcaption>64</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/hub.svg" width="32" height="32" alt="hub 32">
+      <figcaption>32</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/connect.svg" width="128" height="128" alt="connect 128">
+      <figcaption>connect 128</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/connect.svg" width="64" height="64" alt="connect 64">
+      <figcaption>64</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/connect.svg" width="32" height="32" alt="connect 32">
+      <figcaption>32</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/agent.svg" width="32" height="32" alt="agent 32">
+      <figcaption>agent 32</figcaption>
+    </figure>
+    <figure>
+      <img src="svg/waiting.svg" width="64" height="64" alt="waiting 64">
+      <figcaption>waiting 64</figcaption>
+    </figure>
+  </div>
+</div>
+</body>
+</html>
