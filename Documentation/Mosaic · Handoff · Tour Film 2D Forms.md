@@ -1,8 +1,8 @@
 # Handoff · Tour film 2D forms + guitar-drum preview
 
 > **Session 2026-09-09.** 营销片从「模仿 Muse 的 3D 糖豆开场」拆开：先定功能形，
-> 再用一首歌当时间骨架。2D 图标成套；开场（吉他）+ 第一段鼓点（Belong）有可看
-> 的预览：片名、打字机、agent 芯片、图标展开成画布。本文是设计/成片交接，
+> 再用一首歌当时间骨架。2D 图标成套；开场（吉他）+ 第一段鼓点有可看的预览：
+> 片名、打字机、图标扩大成画布、Belong、Wait、Keep。本文是设计/成片交接，
 > **没有改产品代码。**
 
 **Branch:** `main`
@@ -28,15 +28,15 @@
 等距 Blender 糖豆把每种功能压成同一颗方块，Hub 读成四格圆盘，开场铺成 5×9
 贴纸墙。Mosaic 的画布和 App Icon 都是正对镜头的 2.5D。新的形跟产品走：tile
 是圆角矩形，Hub 是空的身份色圆，waiting 是胶囊，接线是电路直颈。App Icon
-上的格子就是画布；吸入之后图标展开成那张地。
+上的格子就是画布；应用图标扩大铺满画面，格子是那块板上的地，不是另一次铺开。
+场景过渡落在已有屏幕元素上：图标变成地，tile 收进同一个 hub，glance 卡从那个 hub 长出。不要切到空场再摆新东西。
 
 时间骨架跟音乐对位，而不是原先语法表里的 0–12 / 12–34 秒：
 
 | 音乐 | 时间 | 画面 |
 | --- | --- | --- |
-| 吉他，没套鼓 | 0.00–17.34 | Shot 1：mark + 大号片名 → 内圈/外圈/agent 芯片 + 打字机 → 吸入 → **图标展开成画布** |
-| 第一段 8 小节带鼓 | 17.34–36.14 | Shot 2 Belong：hub 落在那张画布上，三条线接到 agent / git / shell，琥珀弧 |
-| 之后每 4 或 8 小节一循环 | 未拍 | Wait / Keep / 其它功能，一循环一主张 |
+| 吉他，没套鼓 | 0.00–17.34 | Shot 1：mark + 大号片名 → 内圈/外圈/agent 芯片 + 打字机 → **图标扩大铺满，格子就是板上的地** |
+| 第一段 8 小节带鼓 | 17.34–36.14 | Shot 2：2 小节 Belong，2 小节 Wait，4 小节 Keep。同一张画布 |
 
 鼓点落下是这首里最硬的一下：它打在**已经展开的空画布**上，不要浪费在继续播 logo。
 
@@ -65,7 +65,7 @@ Palmier `generate_*` 当摄像机，也不要为了改一个切点去重做形�
 | 把 rain / soundtrack picker / New Room 加回本片 | **不要。** 语法表已裁。`rain` 图标留在套里，本 cut 不用 |
 | 给英雄切加 VO | **不要。** 声音是 BEL、snap、whoosh、床垫、戳。床垫要给 BEL 让位 |
 | 把 drops / noise 加回图标套 | **不要。** 已删。注意力层用 quiet / running / succeeded / failed / mru / palette |
-| Shot 1 片名再塞进 note tile | **不要。** 片名是大号字。note 只给 Shot 2 的 Belong 说明 |
+| Shot 1 片名再塞进 note tile | **不要。** 片名是大号字。note 只给 Shot 2 的说明（Belong / Wait / Keep） |
 | 三家 App 标进开场圈 | **不要。** 用同一块 agent 板 + `AgentTool.systemImage` + 厂商色 |
 | 把 SF Symbol PNG 当可再分发的图标套 | **不要。** `stamp_symbols.swift` 本机渲进片子 |
 
@@ -81,7 +81,7 @@ Palmier `generate_*` 当摄像机，也不要为了改一个切点去重做形�
 | 吉他段约 0.25–**17.34s**（高频在 17.34 从约 −28 dB 跳到 −15，套鼓进入） | 本机分段 RMS / HF |
 | 鼓后小节约 **2.35s**（~103 BPM）；8 小节 ≈ 18.8s | onset 自相关 1.17s / 2.35s |
 | 预览 `guitar-drum.mp4` 36.14s、1920×1080、36 fps、有声 | `Design/Redesign/tour-film-muse/guitar-drum/` |
-| 重渲：`python3 Design/Redesign/tour-film-muse/guitar-drum/render.py`（Pillow + ffmpeg；读 Downloads 里那条 mp3） | 同目录 `render.py`：`DRUM = 17.34`，`T_UNFOLD = 16.05`，`BAR = 2.35` |
+| 重渲：`python3 Design/Redesign/tour-film-muse/guitar-drum/render.py`（Pillow + ffmpeg；读 Downloads 里那条 mp3） | 同目录 `render.py`：`DRUM = 17.34`，`T_INHALE = 14.95`，`WAIT_AT = 4.70`，`KEEP_AT = 9.40`，`BAR = 2.35` |
 | Palmier：`/Applications/PalmierPro.app` 0.8.1；MCP `http://127.0.0.1:19789/mcp`；工程 `/Users/anderson/Documents/Palmier Pro/Mosaic.palmier`（1920×1080，36 fps） | 语法文 Palmier 节；2026-09-09 `manage_project` |
 | 时间线 `guitar-drum`（id `788B2730`）曾铺过一版预览 clip，标记「drum in · belong」= 帧 **624**（17.33s） | Palmier `get_timeline` / `manage_markers`。**本切重渲后要重新导入**，不要改 Timeline 1 |
 | Timeline 1（`BCFA0030`）仍是 74s，未改 | `get_timeline` 切换前 |
@@ -114,9 +114,10 @@ Hub 接线的形：直颈是真的 16pt 电路直颈；碎片能认出琥珀 age
 | 文件 | 内容 |
 | --- | --- |
 | `shot-01.mp4` | 0–17.34 身份 |
-| `shot-02-belong.mp4` | 17.34–36.14 Belong |
-| `guitar-drum.mp4` | 两段接好、一条音轨 |
-| `01a`–`01d` / `02a`–`02d`.png | 静帧（`01a` 片名，`01d` 展开中） |
+| `shot-02-belong.mp4` | 17.34–36.14 Belong + Wait + Keep（文件名是历史） |
+| `shot-03-keep.mp4` | 9.40–18.80 相对鼓点的 Keep 切片，便于 NLE |
+| `guitar-drum.mp4` | shot 1 + shot 2 接好、一条音轨 |
+| `01a`–`01d` / `02a`–`02d` / `03a`–`03d`.png | 静帧（`01d` 图标扩大，`02d` Wait，`03a` 折进 hub） |
 
 重渲：
 
@@ -139,43 +140,50 @@ python3 Design/Redesign/tour-film-muse/guitar-drum/render.py --stills
 | 8.20–10.90 | 打字 `Mosaic holds your work.` |
 | 11.35 | 第三圈三枚 agent 芯片（0° Claude、120° Codex、240° Grok） |
 | 11.45–14.30 | 打字 `Claude. Codex. Grok.` |
-| 14.95–16.05 | 吸入；token 在展开前吸完 |
-| 16.05–17.34 | mark 放大，格子铺满画面。鼓点打在空画布上 |
+| 14.95–17.34 | 应用图标扩大铺满画面；格子锁在同一块圆角板上。鼓点打在空画布上 |
 
 ### Shot 2 · 0–18.80 相对鼓点
 
-Hub 在左，线画到右上 agent、右中 git、右下 shell；约 8.4s 换成 `hub-waiting`。
-画布格子从第一镜带过来，约 1.8s 内淡到很浅。
+8 小节里三个主张，2 小节一切。画布格子从第一镜带过来，约 1.8s 内淡到很浅。说明仍是处理后的 note。无配音。BEL 是一声短 beep，画面晚约 0.3s 再动。过渡落在已有元素上，不切空场。
 
-说明走 Muse 输入框那一板：处理后的 note（2.5D、厚度、影子、chrome；真字，无按钮）。无配音。
+**Belong · 0–4.70**
 
-- 0.38–2.98s：hub 右侧 `Work that belongs together`
-- 13.35s–镜尾：左下 `It belongs.`
+Hub 在左，线接到右上 agent、右中 git、右下 shell（约 2.8s 内三连）。左下 note：
+
+- 0.16–2.95s：`Work that belongs together`
+- 3.40–4.52s：`It belongs.`
+
+**Wait · 4.70–9.40**
+
+4.70 BEL；5.02 换成 `hub-waiting`；5.28 药丸 `1 waiting`；5.80 左下 `Who's waiting`。
+
+**Keep · 9.40–18.80**
+
+9.40 药丸退、tile 收进同一个 hub（琥珀弧还在），鬼影底板垫在圆下，左下 `Still running`。11.75 两张身份卡从 hub 长出：绿 `done`、红 `exit 65`，药丸位置换成 `⌥O`。12.75 左下 `Nothing lost.`
 
 已知画面缺陷（未修，写入以免重踩）：
 
 - PIL 折线转角比 SVG 电路钝，hub 端仍有一点直颈折。
-- 展开是把 mark PNG 放大再叠产品格子，中段会软。鼓点那一帧应是干净格子。
-- 混音一律 −5 dB，鼓段仍然满。BEL 段以后要按句闪避，不要整轨压。
+- 扩大仍是把 mark PNG 放大，中段会软；产品格子裁在同一块板上，鼓点那一帧应是干净格子。
+- 混音一律 −5 dB，鼓段仍然满。BEL 是合成 beep，床垫未闪避。
 - Palmier 时间线 `guitar-drum` 上的 clip 还是展开/打字机之前的版本，重渲后要按路径重新导入。
 
 ---
 
 ## 建议的后续循环（未拍，未定死）
 
-8 小节一主张（约 18.8s），对齐原片三个 cycle：
+第一段鼓点已把 Belong、Wait、Keep 收进同一 8 小节。后面仍可 8 小节一循环：
 
 | 循环 | 时间（约） | 功能 |
 | --- | --- | --- |
 | 吉他 | 0–17.3 | 身份（已有预览：片名、打字、展开成画布） |
-| 1 | 17.3–36 | Belong（已有预览） |
-| 2 | 36–55 | Wait：药丸、琥珀弧、提问 |
-| 3 | 55–74 | Keep：fold、glance |
+| 1 | 17.3–36 | Belong + Wait + Keep（已有预览，同一 8 小节） |
+| 2 | 36–55 | 若还要 MRU / palette，4 小节一切 |
 | 收 | 74 附近 | 图标小回来 |
 
 若要多拿 MRU / palette / succeeded，改 4 小节（约 9.4s）一镜。加镜头前仍问：它回应哪一次打断。
 
-Plate D 已定：大号片名，内圈之前；吸入之后是图标→画布，不是再叠 `Introducing`。不要往 Timeline 1 上叠字。
+Plate D 已定：大号片名，内圈之前；之后是图标扩大成画布，不是再叠 `Introducing`。不要往 Timeline 1 上叠字。
 
 ---
 
@@ -186,13 +194,13 @@ Plate D 已定：大号片名，内圈之前；吸入之后是图标→画布，
 ```
 打开 Mosaic.palmier → 时间线 guitar-drum（不要选 Timeline 1）
 标记「drum in · belong」= 帧 624
-本切重渲后：按路径重新导入 guitar-drum.mp4 / shot-01.mp4 / shot-02-belong.mp4
+本切重渲后：按路径重新导入 guitar-drum.mp4 / shot-01.mp4 / shot-02-belong.mp4 / shot-03-keep.mp4
 ```
 
 免费能用：时间线、MCP、按路径导入、字、几何蒙版、色/FX、导出。  
 付费：`generate_*`、upscale、Magic Mask、云转写。本片不走那些。
 
-微调切点：改 `render.py` 的 `DRUM` / `T_INHALE` / `T_UNFOLD` / `TYPE_LINES` 再渲。成片导出用 `export_project`。
+微调切点：改 `render.py` 的 `DRUM` / `T_INHALE` / `WAIT_AT` / `KEEP_AT` / `TYPE_LINES` 再渲。成片导出用 `export_project`。
 
 ---
 
@@ -207,8 +215,7 @@ Agent 芯片用的是本机 SF Symbols 渲进 PNG，不是 Anthropic / OpenAI / 
 ## 下一手（按判断，不必全做）
 
 1. 把新的 `guitar-drum.mp4` 重新导入 Palmier 时间线 `guitar-drum`。不要动 Timeline 1。
-2. Wait 循环：药丸 + 弧，画面要能让 BEL 先出声。说明继续用处理后的 note，文案 `Who’s waiting`。
-3. Keep 循环：fold（圆压在鬼影 tile 上）和 glance 卡。
-4. 授权或换曲，再谈 Palmier 导出。
+2. BEL 现在是合成 beep，成片再换成产品铃声并按句闪避床垫。
+3. 授权或换曲，再谈 Palmier 导出。
 
 产品代码、MCP、注意力层实现：**不要在本片工作里改。**

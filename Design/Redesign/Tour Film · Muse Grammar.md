@@ -119,8 +119,10 @@ point generation at our own keys is legal but a new backend, and it would
 drop 0.8.1-only features. Not worth it for this film.
 
 Current preview (2026-09-09): Palmier timeline **`guitar-drum`**, not Timeline 1.
-Do not generate. Plate D is large type; after inhale the mark unfolds into
-the canvas. Re-import the mp4 after a `render.py` run — see the handoff.
+Do not generate. Plate D is large type; the mark expands to fill the
+frame and its grid is the floor. First drum loop is Belong, Wait, then Keep on the same
+objects — 2 bars / 2 bars / 4 bars, no hold between claims.
+Tiles fold into the hub, glance cards bloom out. Re-import the mp4 after a `render.py` run — see the handoff.
 
 Handoff: [`Documentation/Mosaic · Handoff · Tour Film 2D Forms.md`](../../Documentation/Mosaic%20·%20Handoff%20·%20Tour%20Film%202D%20Forms.md).
 
@@ -146,7 +148,8 @@ python3 Design/Redesign/tour-film-muse/guitar-drum/render.py
 isometric experiment.
 
 Plate D is large type under the mark (`Introducing` / `Mosaic`), not a
-note. After the rings inhale, the mark unfolds into the canvas grid —
-the icon *is* the floor. Drum hit lands on that canvas; Belong starts
-there. Shot 2 still uses treated notes for `Work that belongs together`
-and `It belongs.` Do not stack type on Timeline 1.
+note. The mark expands to fill the frame — the grid on that plate *is*
+the floor. Drum hit lands on that canvas. Shot 2 stays on those objects:
+Belong, Wait, then Keep (2 / 2 / 4 bars). Treated notes: `Work that
+belongs together`, `It belongs.`, `Who's waiting`, `Still running`,
+`Nothing lost.` Do not stack type on Timeline 1.
