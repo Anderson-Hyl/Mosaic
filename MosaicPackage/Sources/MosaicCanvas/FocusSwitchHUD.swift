@@ -14,19 +14,22 @@ public final class FocusSwitchHUD: NSView {
     public var systemImage: String
     public var status: TileAttentionStatus
     public var isSelected: Bool
+    public var profile: AgentProfile?
 
     public init(
       id: CanvasNodeID,
       title: String,
       systemImage: String,
       status: TileAttentionStatus = .quiet,
-      isSelected: Bool
+      isSelected: Bool,
+      profile: AgentProfile? = nil
     ) {
       self.id = id
       self.title = title
       self.systemImage = systemImage
       self.status = status
       self.isSelected = isSelected
+      self.profile = profile
     }
   }
 
@@ -156,6 +159,7 @@ public final class FocusSwitchHUD: NSView {
 @MainActor
 private final class FocusSwitchCard: NSView {
   private let icon = NSImageView()
+  private let avatar = AgentAvatarView(frame: .zero)
   private let title = NSTextField(labelWithString: "")
   private let dot = TileAttentionDot()
   private var theme = MosaicTheme.standard
@@ -171,6 +175,8 @@ private final class FocusSwitchCard: NSView {
     icon.imageScaling = .scaleProportionallyUpOrDown
     icon.translatesAutoresizingMaskIntoConstraints = false
     addSubview(icon)
+    avatar.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(avatar)
 
     title.font = theme.fontCaption
     title.alignment = .center
@@ -190,6 +196,10 @@ private final class FocusSwitchCard: NSView {
       icon.centerXAnchor.constraint(equalTo: centerXAnchor),
       icon.widthAnchor.constraint(equalToConstant: 22),
       icon.heightAnchor.constraint(equalToConstant: 22),
+      avatar.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
+      avatar.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+      avatar.widthAnchor.constraint(equalToConstant: 28),
+      avatar.heightAnchor.constraint(equalToConstant: 28),
 
       title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
       title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -216,9 +226,23 @@ private final class FocusSwitchCard: NSView {
     apply(theme: theme)
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    paint()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    paint()
+  }
+
   func apply(theme: MosaicTheme) {
     self.theme = theme
     title.stringValue = item.title
+    avatar.profile = item.profile
+    avatar.theme = theme
+    avatar.isHidden = item.profile == nil
+    icon.isHidden = item.profile != nil
     title.font = theme.fontCaption
     title.textColor = theme.colors.text
     icon.image = NSImage(systemSymbolName: item.systemImage, accessibilityDescription: item.title)

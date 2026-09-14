@@ -63,6 +63,11 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public var launchInstructions: String {
     "Your working identity in Mosaic is \(name).\n\(instructions)"
   }
+
+  /// Keep the tile's own title available when several tiles share one profile.
+  public func title(for tileTitle: String) -> String {
+    tileTitle.isEmpty || tileTitle == name ? name : "\(name) · \(tileTitle)"
+  }
 }
 
 public enum RobotFaceStyle: String, Codable, CaseIterable, Sendable {

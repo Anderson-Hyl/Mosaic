@@ -288,8 +288,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     )
   }
 
-  public func applyAttention(count: Int, titles: [String]) {
-    workspaceView?.applyAttention(count: count, titles: titles)
+  public func applyAttention(count: Int, titles: [String], nextProfile: AgentProfile? = nil,
+    nextTitle: String? = nil) {
+    workspaceView?.applyAttention(count: count, titles: titles, nextProfile: nextProfile, nextTitle: nextTitle)
   }
 
   public func applyPathFocus(_ focus: RoomPathFocus?) {

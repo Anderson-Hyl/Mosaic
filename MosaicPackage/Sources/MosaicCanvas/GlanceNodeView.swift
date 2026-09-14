@@ -110,13 +110,13 @@ final class GlanceNodeView: NSView {
       self?.refreshStatus()
     }
     let label = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
-    title.stringValue = node.effectiveProfile.map { "\($0.name) · \(label)" } ?? label
+    title.stringValue = node.profileTitle
     title.font = theme.fontCaption
     icon.image = NSImage(systemSymbolName: node.kind.systemImage, accessibilityDescription: label)
     icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
     avatar.profile = node.effectiveProfile
     avatar.theme = theme
-    setAccessibilityLabel(label)
+    setAccessibilityLabel(node.profileTitle)
     refreshStatus()
     paint()
   }

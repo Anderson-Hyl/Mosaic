@@ -41,7 +41,8 @@ enum JumpPaletteAssembly {
         shortcutDigit: node.shortcutDigit,
         status: record?.status ?? .quiet,
         subtitle: record.flatMap { TileAttentionCopy.tag(for: $0, now: now) },
-        waitingAt: record?.status == .waiting ? record?.updatedAt : nil
+        waitingAt: record?.status == .waiting ? record?.updatedAt : nil,
+        profile: node.effectiveProfile
       )
     }
     let loadedIDs = Set(nodes.map(\.id))
@@ -58,7 +59,8 @@ enum JumpPaletteAssembly {
         shortcutDigit: tile.shortcutDigit,
         status: record?.status ?? .waiting,
         subtitle: record.flatMap { TileAttentionCopy.tag(for: $0, now: now) },
-        waitingAt: record?.updatedAt
+        waitingAt: record?.updatedAt,
+        profile: tile.profile
       )
     }
     let rooms = outline.compactMap { room -> JumpPaletteSourceRoom? in

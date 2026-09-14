@@ -201,6 +201,11 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     profile ?? (kind == .agent ? AgentTileConfiguration.parse(content: content)?.profile : nil)
   }
 
+  public var profileTitle: String {
+    let label = title.isEmpty ? kind.rawValue.capitalized : title
+    return effectiveProfile?.title(for: label) ?? label
+  }
+
   public init(
     id: CanvasNodeID = CanvasNodeID(),
     kind: CanvasNodeKind = .placeholder,

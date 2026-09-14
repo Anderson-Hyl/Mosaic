@@ -2291,11 +2291,20 @@ public final class MosaicRootViewController: NSViewController {
       loaded: Array(store.canvas.nodes),
       elsewhere: waitingElsewhere
     )
-    canvasController?.applyAttention(count: waiting.count, titles: titles)
+    let next = terminalSessions.attention.nextWaitingID(in: waiting, after: store.canvas.focusedNodeID)
+    let profile = next.flatMap { id in
+      if let node = store.canvas.nodes[id: id] { return node.effectiveProfile }
+      return waitingElsewhere.first(where: { $0.id == id.rawValue })?.profile
+    }
+    let nextTitle = next.flatMap { id in
+      Self.waitingTitles(waiting: [id], loaded: Array(store.canvas.nodes), elsewhere: waitingElsewhere).first
+    }
+    canvasController?.applyAttention(count: waiting.count, titles: titles, nextProfile: profile, nextTitle: nextTitle)
   }
 
   private func refreshWaitingElsewhere(from waiting: [CanvasNodeID]) {
     let loaded = Set(store.canvas.nodes.map(\.id))
+    waitingElsewhere.removeAll { loaded.contains(CanvasNodeID(rawValue: $0.id)) }
     let remoteIDs = waiting.filter { !loaded.contains($0) }.map(\.rawValue)
     let known = waitingElsewhere.map(\.id)
     guard remoteIDs != known else { return }
@@ -2359,10 +2368,11 @@ public final class MosaicRootViewController: NSViewController {
   ) -> [String] {
     waiting.compactMap { id in
       if let node = loaded.first(where: { $0.id == id }) {
-        return node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+        return node.profileTitle
       }
       guard let record = elsewhere.first(where: { $0.id == id.rawValue }) else { return nil }
-      let title = record.title.isEmpty ? record.kind.rawValue.capitalized : record.title
+      let original = record.title.isEmpty ? record.kind.rawValue.capitalized : record.title
+      let title = record.profile?.title(for: original) ?? original
       return record.roomName.isEmpty ? title : "\(title) — \(record.roomName)"
     }
   }
@@ -2848,13 +2858,14 @@ public final class MosaicRootViewController: NSViewController {
     }
     let items = walk.ids.compactMap { id -> FocusSwitchHUD.Item? in
       guard let node = store.canvas.nodes[id: id] else { return nil }
-      let title = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
+      let title = node.profileTitle
       return FocusSwitchHUD.Item(
         id: id,
         title: title,
         systemImage: node.kind.systemImage,
         status: terminalSessions.attention.status(for: id),
-        isSelected: id == walk.highlightedID
+        isSelected: id == walk.highlightedID,
+        profile: node.effectiveProfile
       )
     }
     focusSwitchHUD.apply(items: items, theme: theme)

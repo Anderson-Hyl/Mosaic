@@ -58,6 +58,7 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
   public var shortcutDigit: Int?
   public var shortcut: JumpPaletteShortcut?
   public var destination: JumpPaletteDestination
+  public var profile: AgentProfile?
 
   public init(
     id: String,
@@ -68,7 +69,8 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
     status: TileAttentionStatus? = nil,
     shortcutDigit: Int? = nil,
     shortcut: JumpPaletteShortcut? = nil,
-    destination: JumpPaletteDestination
+    destination: JumpPaletteDestination,
+    profile: AgentProfile? = nil
   ) {
     self.id = id
     self.section = section
@@ -79,6 +81,7 @@ public struct JumpPaletteItem: Equatable, Identifiable, Sendable {
     self.shortcutDigit = shortcutDigit
     self.shortcut = shortcut ?? shortcutDigit.map(JumpPaletteShortcut.commandDigit)
     self.destination = destination
+    self.profile = profile
   }
 }
 
@@ -114,6 +117,7 @@ public struct JumpPaletteSourceTile: Equatable, Sendable {
   public var status: TileAttentionStatus
   public var subtitle: String?
   public var waitingAt: Date?
+  public var profile: AgentProfile?
 
   public init(
     id: CanvasNodeID,
@@ -124,7 +128,8 @@ public struct JumpPaletteSourceTile: Equatable, Sendable {
     shortcutDigit: Int? = nil,
     status: TileAttentionStatus = .quiet,
     subtitle: String? = nil,
-    waitingAt: Date? = nil
+    waitingAt: Date? = nil,
+    profile: AgentProfile? = nil
   ) {
     self.id = id
     self.title = title
@@ -135,10 +140,12 @@ public struct JumpPaletteSourceTile: Equatable, Sendable {
     self.status = status
     self.subtitle = subtitle
     self.waitingAt = waitingAt
+    self.profile = profile
   }
 
   public var displayTitle: String {
-    title.isEmpty ? kind.rawValue.capitalized : title
+    let label = title.isEmpty ? kind.rawValue.capitalized : title
+    return profile?.title(for: label) ?? label
   }
 }
 
@@ -223,7 +230,8 @@ public enum JumpPaletteCatalog: Sendable {
           systemImage: tile.kind.systemImage,
           status: tile.status,
           shortcutDigit: tile.shortcutDigit,
-          destination: .tile(tile.id)
+          destination: .tile(tile.id),
+          profile: tile.profile
         )
       }
   }
@@ -249,7 +257,8 @@ public enum JumpPaletteCatalog: Sendable {
           destination: .elsewhere(
             roomID: tile.roomID ?? UUID(),
             tileID: tile.id
-          )
+          ),
+          profile: tile.profile
         )
       }
   }
