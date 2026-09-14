@@ -16,6 +16,7 @@ final class ParticleNodeView: NSView {
   private var isMaximized = false
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   let particleView: ParticleHostView
   private let intensityPlate = NSView(frame: .zero)
@@ -109,7 +110,7 @@ final class ParticleNodeView: NSView {
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: settingsButton.leadingAnchor,
@@ -214,6 +215,7 @@ final class ParticleNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: tier == .thumbnail)
     let chromeHidden = tier == .thumbnail
     titleLabel.isHidden = chromeHidden
     TileChrome.applyShortcut(

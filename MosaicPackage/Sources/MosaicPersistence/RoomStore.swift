@@ -259,6 +259,7 @@ public enum RoomStore {
           tile.zIndex = index
           tile.shortcutDigit = node.shortcutDigit
           tile.stickyColor = node.stickyColor
+          tile.profileRaw = try node.profile.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)
         } else {

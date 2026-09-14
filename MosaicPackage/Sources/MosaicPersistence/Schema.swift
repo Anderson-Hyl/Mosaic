@@ -291,6 +291,14 @@ internal func makeMosaicMigrator() -> DatabaseMigrator {
     try migrateWorkspaceFoldV11(db: db)
   }
 
+  migrator.registerMigration("Add agent identity catalog v12") { db in
+    try #sql("ALTER TABLE \"appSettings\" ADD COLUMN \"agentProfilesRaw\" TEXT").execute(db)
+  }
+
+  migrator.registerMigration("Add tile profiles v13") { db in
+    try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"profileRaw\" TEXT").execute(db)
+  }
+
   return migrator
 }
 

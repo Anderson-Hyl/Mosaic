@@ -457,14 +457,25 @@ public struct CanvasFeature {
   static func newTile(id: CanvasNodeID, kind: CanvasNodeKind, frame: CanvasRect,
     agent: AgentTool? = nil, content: String = "", workspaceID: UUID? = nil) -> CanvasNode {
     let title: String
-    if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
+    if kind == .agent, let profile = AgentTileConfiguration.parse(content: content)?.profile {
+      title = profile.name
+    } else if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
       title = noteTitle(for: content, kind: kind)
     } else {
       title = agent?.title ?? defaultTitle(for: kind)
     }
+    var storedContent = agent?.rawValue ?? content
+    var profile: AgentProfile?
+    if kind == .agent, var configuration = AgentTileConfiguration.parse(content: storedContent) {
+      profile = configuration.profile
+      if profile != nil {
+        configuration.profile = nil
+        storedContent = configuration.contentValue
+      }
+    }
     return CanvasNode(id: id, kind: kind, title: title, frame: frame,
-      content: agent?.rawValue ?? content, workspaceID: workspaceID,
-      stickyColor: kind == .sticky ? .standard : nil)
+      content: storedContent, workspaceID: workspaceID,
+      stickyColor: kind == .sticky ? .standard : nil, profile: profile)
   }
 
   static func noteTitle(for content: String, kind: CanvasNodeKind = .note) -> String {
@@ -706,7 +717,8 @@ public struct CanvasFeature {
           node.title = Self.noteTitle(for: content, kind: node.kind)
         }
         if node.kind == .text {
-          node.frame.size = TextTileMetrics.fittedSize(for: content, width: node.frame.width)
+          node.frame.size = TextTileMetrics.fittedSize(for: content, width: node.frame.width,
+            hasProfile: node.effectiveProfile != nil)
         }
         // Assign the whole node so Observation sees the mutation. Field writes
         // through `nodes[id:]?.frame` can stay invisible to the canvas observe.
@@ -720,7 +732,11 @@ public struct CanvasFeature {
         if node.kind == .agent, let existing = node.agentTool, existing != configuration.tool {
           return .none
         }
-        let content = configuration.contentValue
+        var binding = configuration
+        // Discovery may finish after a picker edit. The current tile owns the
+        // profile; a stale runtime callback must never restore a removed one.
+        binding.profile = node.profile == nil ? node.effectiveProfile : nil
+        let content = binding.contentValue
         var changed = false
         if node.kind != .agent {
           node.kind = .agent
@@ -798,7 +814,9 @@ public struct CanvasFeature {
         // A clone is a new tile: it does not inherit the camera chord.
         clone.shortcutDigit = nil
         if clone.kind == .agent, let configuration = clone.agentConfiguration {
-          clone.content = configuration.forgettingSession().contentValue
+          var fresh = configuration.forgettingSession()
+          if clone.profile != nil { fresh.profile = nil }
+          clone.content = fresh.contentValue
         }
         state.nodes.append(clone)
         state.selection = [cloneID]

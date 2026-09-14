@@ -31,6 +31,7 @@ public final class MosaicRootViewController: NSViewController {
   private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
   private var newItemSheet: NewItemSheetViewController?
+  private var agentIdentityPicker: AgentIdentityPickerViewController?
   private var jumpPalette: JumpPaletteViewController?
   private var jumpPaletteElsewhere: [RoomStore.TileJumpRecord] = []
   private var launchingView: NSView?
@@ -1015,6 +1016,12 @@ public final class MosaicRootViewController: NSViewController {
       guard let roomID = self?.store.roomID else { return }
       self?.store.send(.createWorkspaceTapped(roomID: roomID, frame: frame))
     }
+    canvas.onChooseAgentIdentity = { [weak self] point in
+      self?.store.send(.agentIdentityRequested(at: point))
+    }
+    canvas.onChooseTileProfile = { [weak self] id in
+      self?.store.send(.tileProfileRequested(id))
+    }
     canvas.onOverviewPick = { [weak self] id in
       self?.pickOverviewTile(id)
     }
@@ -1638,6 +1645,15 @@ public final class MosaicRootViewController: NSViewController {
       newItemSheet = nil
     }
 
+    if let id = store.tileProfileTarget, agentIdentityPicker == nil {
+      presentTileProfilePicker(for: id)
+    } else if let point = store.agentIdentityPlacement, agentIdentityPicker == nil {
+      presentAgentIdentityPicker(at: point)
+    } else if store.agentIdentityPlacement == nil, store.tileProfileTarget == nil, let picker = agentIdentityPicker {
+      dismiss(sheet: picker)
+      agentIdentityPicker = nil
+    }
+
     ensureSheetsAreHosted()
   }
 
@@ -1756,6 +1772,7 @@ public final class MosaicRootViewController: NSViewController {
       roomCloseConfirm,
       roomEditor,
       newItemSheet,
+      agentIdentityPicker,
       tileDeleteSheet,
     ]
     for sheet in sheets.compactMap({ $0 }) where sheet.view.superview !== host {
@@ -1769,6 +1786,70 @@ public final class MosaicRootViewController: NSViewController {
   private func dismiss(sheet: MosaicSheetViewController) {
     sheet.view.removeFromSuperview()
     sheet.removeFromParent()
+  }
+
+  private func presentAgentIdentityPicker(at point: CanvasPoint) {
+    guard agentIdentityPicker == nil, let roomID = store.roomID else { return }
+    let theme = MosaicTheme(tint: store.tint)
+    do {
+      let profiles = try AppSettingsStore.loadAgentProfiles()
+      let picker = AgentIdentityPickerViewController(
+        theme: theme, profiles: profiles,
+        onSubmit: { [weak self] profile in
+          guard let self else { return }
+          guard self.store.roomID == roomID else {
+            throw NSError(domain: "Mosaic.AgentIdentity", code: 1,
+              userInfo: [NSLocalizedDescriptionKey: "The room changed. Close this picker and try again."])
+          }
+          try AppSettingsStore.saveAgentProfile(profile)
+          let configuration = AgentTileConfiguration(tool: .claude, profile: profile)
+          self.dismissAgentIdentityPicker()
+          self.store.send(.canvas(.createTile(kind: .agent, at: point,
+            content: configuration.contentValue)))
+        },
+        onCancel: { [weak self] in self?.dismissAgentIdentityPicker() }
+      )
+      agentIdentityPicker = picker
+      install(sheet: picker)
+    } catch {
+      store.send(.agentIdentityCancelled)
+      showStatusToast("Could not load identities: \(error.localizedDescription)", theme: theme)
+    }
+  }
+
+  private func presentTileProfilePicker(for id: CanvasNodeID) {
+    guard let node = store.canvas.nodes[id: id], let roomID = store.roomID else {
+      store.send(.agentIdentityCancelled)
+      return
+    }
+    let theme = MosaicTheme(tint: store.tint)
+    do {
+      let picker = AgentIdentityPickerViewController(
+        theme: theme, profiles: try AppSettingsStore.loadAgentProfiles(), tile: node,
+        onSubmit: { [weak self] profile in
+          guard let self else { return }
+          guard self.store.roomID == roomID, self.store.canvas.nodes[id: id] != nil else {
+            throw NSError(domain: "Mosaic.TileProfile", code: 1,
+              userInfo: [NSLocalizedDescriptionKey: "This tile is no longer in the current room."])
+          }
+          try AppSettingsStore.saveAgentProfile(profile)
+          self.store.send(.tileProfileSubmitted(profile))
+        }, onCancel: { [weak self] in self?.dismissAgentIdentityPicker() },
+        onRemove: { [weak self] in self?.store.send(.tileProfileSubmitted(nil)) }
+      )
+      agentIdentityPicker = picker
+      install(sheet: picker)
+    } catch {
+      store.send(.agentIdentityCancelled)
+      showStatusToast("Could not load profiles: \(error.localizedDescription)", theme: theme)
+    }
+  }
+
+  private func dismissAgentIdentityPicker() {
+    guard let picker = agentIdentityPicker else { return }
+    dismiss(sheet: picker)
+    agentIdentityPicker = nil
+    store.send(.agentIdentityCancelled)
   }
 
   /// Edit ▸ Undo, reached through the responder chain. A text view being

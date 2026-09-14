@@ -74,6 +74,11 @@ tccutil reset ScreenCapture com.stareraadaspace.mosaic.debug   # debug build
 
 ## Agent integration (MCP)
 
+The Claude creation menu now offers a small identity picker: reusable names,
+working instructions and locally generated robot faces. Each tile still owns
+its own conversation. See [Agent Identity MVP](<Documentation/Mosaic · Agent Identity MVP.md>)
+for the trial flow and current limits.
+
 The running app hosts an MCP server on a Unix socket
 (`~/Library/Application Support/Mosaic/mcp.sock` — `Mosaic Debug/` for a Debug
 build, override with `MOSAIC_MCP_SOCKET`). Agents speak ordinary stdio MCP to

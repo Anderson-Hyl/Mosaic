@@ -31,6 +31,7 @@ final class StickyNodeView: NSView {
   private var paintedColor: StickyColor?
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NoteTextView?
@@ -104,7 +105,7 @@ final class StickyNodeView: NSView {
 
     shortcutBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
@@ -200,6 +201,7 @@ final class StickyNodeView: NSView {
     storedBody = node.content
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     copyButton.isHidden = tier == .thumbnail
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail

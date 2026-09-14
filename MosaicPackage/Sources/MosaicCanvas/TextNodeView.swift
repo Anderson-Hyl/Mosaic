@@ -6,6 +6,7 @@ import MosaicCore
 final class TextNodeView: NSView {
   var onContentChange: ((CanvasNodeID, String) -> Void)?
   var onEndEditing: ((CanvasNodeID) -> Void)?
+  var onRequestSettings: (() -> Void)?
 
   private(set) var nodeID: CanvasNodeID
   private var tier: NodeRenderTier
@@ -18,6 +19,12 @@ final class TextNodeView: NSView {
   private var paintedSelected: Bool?
 
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
+  private let profileLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
+  private let settingsButton = TileTitleBarButton(systemImage: "gearshape", accessibilityLabel: "Tile Settings")
+  private var bodyTop: NSLayoutConstraint?
+  private var editorTop: NSLayoutConstraint?
+  private var profileHeaderHeight: CGFloat = 0
   private var textView: NoteTextView?
   private var labelBottom: NSLayoutConstraint?
 
@@ -39,16 +46,32 @@ final class TextNodeView: NSView {
     bodyLabel.cell?.truncatesLastVisibleLine = false
     bodyLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(bodyLabel)
+    profileLabel.translatesAutoresizingMaskIntoConstraints = false
+    profileLabel.lineBreakMode = .byTruncatingTail
+    profileLabel.font = theme.fontHeadline
+    addSubview(profileLabel)
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
+    settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
+    addSubview(settingsButton)
+    NSLayoutConstraint.activate([
+      profileChrome.titleLeadingConstraint(title: profileLabel, in: self, padding: padding),
+      profileLabel.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding),
+      profileLabel.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -6),
+      settingsButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+      settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+    ])
 
     let bottom = bodyLabel.bottomAnchor.constraint(
       equalTo: bottomAnchor,
       constant: -verticalPadding
     )
     labelBottom = bottom
+    let top = bodyLabel.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding)
+    bodyTop = top
     NSLayoutConstraint.activate([
       bodyLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       bodyLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      bodyLabel.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding),
+      top,
       bottom,
     ])
 
@@ -64,6 +87,7 @@ final class TextNodeView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
+    if !settingsButton.isHidden, settingsButton.frame.contains(local) { return settingsButton }
     if !isMaximized, resizeHandleRect.contains(local) { return nil }
     guard tier == .live else { return nil }
     return super.hitTest(point)
@@ -86,6 +110,15 @@ final class TextNodeView: NSView {
     self.isSelected = isSelected
     self.isMaximized = isMaximized
     storedBody = node.content
+    profileHeaderHeight = node.effectiveProfile == nil ? 0 : TextTileMetrics.profileHeaderHeight
+    bodyTop?.constant = verticalPadding + profileHeaderHeight
+    editorTop?.constant = verticalPadding + profileHeaderHeight
+    profileLabel.stringValue = node.effectiveProfile?.name ?? ""
+    profileLabel.textColor = theme.colors.text
+    profileLabel.isHidden = node.effectiveProfile == nil
+    profileChrome.apply(node: node, title: profileLabel, theme: theme)
+    settingsButton.isHidden = tier == .thumbnail || (!isSelected && tier != .live)
+    settingsButton.apply(tint: theme.colors.grayText)
 
     switch tier {
     case .thumbnail, .preview:
@@ -179,10 +212,12 @@ final class TextNodeView: NSView {
       self.onEndEditing?(self.nodeID)
     }
     addSubview(text)
+    let top = text.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding + profileHeaderHeight)
+    editorTop = top
     NSLayoutConstraint.activate([
       text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
-      text.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding),
+      top,
       text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalPadding),
     ])
     textView = text

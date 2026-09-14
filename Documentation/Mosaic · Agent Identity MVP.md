@@ -1,0 +1,147 @@
+# Mosaic · Agent Identity MVP
+
+Status: expanded to tile profiles for local trial, 2026-09-14.
+
+## What we are trying
+
+在同一个目录运行两个 Claude，一个实现功能，一个审查代码。用户先选身份，
+Mosaic 为身份保存一张机器人脸。目录与 CLI 不决定身份，头像也不决定会话记忆。
+
+```text
+Project directory
+  ├─ Tile A → Claude conversation A → Builder profile → robot A
+  └─ Tile B → Claude conversation B → Reviewer profile → robot B
+```
+
+Profile = stable UUID + name + instructions + avatar seed + face style + color. A tile keeps a
+snapshot of the selected profile, alongside its own tool/session binding.
+Reusing a profile creates a new conversation; resuming a tile resumes that
+tile's conversation. Names, folders, PIDs and session IDs never generate a
+profile's seed. Changing the face does not change the profile ID.
+
+## Current interaction
+
+Every tile kind supports a profile. Open its **settings gear → Profile…**;
+Files and Git put the same button in their Tile settings card. For a Text tile,
+select it to reveal the gear. Choose a saved profile or create one, choose a
+face and color, then **Apply profile**. **Remove from this tile** detaches it
+without deleting the saved profile.
+
+The title chrome and overview show the face and profile name. The underlying
+tile title, note text, URL, folder settings, and provider/session stay intact.
+Text tiles gain a compact identity row and continue to fit their body height.
+Assignment and removal support canvas undo/redo; cancelling discards the draft.
+
+Six face styles are available: Classic, Visor, Cyclops, Cat, Satellite and Arcade.
+Choose Blue, Teal, Orange, Green, Pink or Red from Mosaic's existing workspace
+palette, or Theme to follow the app tint. **Another face** regenerates the seed
+while preserving the selected style, color and profile ID.
+
+For notes, browsers, files, terminals, and other non-Claude tiles the profile
+is a visual identity. Instructions are shown and applied only for managed Claude
+tiles. Manually starting Claude inside a shell is not intercepted; assigning a
+profile never injects text into a running shell or model conversation.
+
+Claude creation still offers the picker before a conversation is started:
+
+1. Choose Claude from the existing canvas menu or New Item picker.
+2. Choose Builder, Reviewer, or New identity. Existing saved identities are
+   reusable across rooms and directories.
+3. Preview the generated robot, edit the name and working instructions, or
+   choose Another face. Cancel discards the draft.
+4. Add Claude saves the identity and creates an agent tile, with its name,
+   robot and Claude label. Focus/launch remains on the existing terminal path.
+5. Repeat in the same directory with another identity. Both sessions use
+   distinct conversation IDs and different working instructions.
+
+Builder and Reviewer are editable starting examples. Reviewer instructions
+ask it to inspect and report without editing by default; these are behavioral
+instructions, not a security sandbox. Existing CLI permissions remain intact.
+
+## Persistence and startup
+
+- The reusable catalog is JSON in `appSettings.agentProfilesRaw` (additive v12
+  migration). No process state, prompt output or image bytes are stored there.
+- Each tile stores its own snapshot in `tiles.profileRaw` (additive v13 migration),
+  separately from its contents. Legacy agent content JSON containing `profile`
+  is still readable; explicitly editing that tile moves its snapshot to the
+  new field without changing its provider/session binding.
+- Updating the catalog and applying a profile changes only the selected tile.
+  Other tiles retain their snapshots. Appearance changes immediately; Claude
+  instructions take effect on its next start/resume. A live process is reused.
+- Cloning an identity tile keeps its profile but drops the session binding.
+- Claude starts with its tile UUID via `--session-id`; restoration uses
+  `--resume`. Profile instructions are passed using `--append-system-prompt`
+  on both paths, as one safely shell-quoted argument. Bash/zsh ANSI-C quoting
+  escapes control characters; bounded continuation lines avoid the PTY's
+  canonical input limit for longer instructions (the picker accepts up to 8 KB).
+- Session discovery must preserve the profile snapshot when updating the
+  provider/session/directory fields.
+- Avatars use a versioned local vector/pixel recipe and a fixed UTF-8 hash,
+  never Swift's process-randomized `Hasher`. Rendering is offline, with no
+  image service, library or network dependency. Identity stays the same across
+  light/dark appearance; foreground/background use Mosaic theme tokens.
+
+Claude flags verified in the installed CLI help and the
+[official CLI reference](https://code.claude.com/docs/en/cli-reference).
+The implementation appends instructions to the normal system prompt rather
+than replacing the tool's defaults.
+
+## Deliberately deferred
+
+- Codex/Grok role adapters; their existing creation flow is retained.
+- Applying role instructions to an already-running manually launched shell.
+- Global live profile editing, deleting profiles, automatic delegation,
+  shared memories, profile-owned tools or model selection.
+- Animated thinking/working expressions. Existing attention signals continue
+  to mean what they mean today; no inferred thought state.
+
+## Acceptance and trial
+
+- Create Builder and Reviewer in the same folder: distinct faces, session IDs
+  and startup instructions.
+- Select a saved identity again: same face and profile ID, new conversation.
+- Restart the app and resume a tile: same profile/face, same bound conversation.
+- Rename a profile or change instructions: face stays fixed. Another face
+  changes the seed only. Cancel makes no persistent change.
+- Duplicate a tile: same profile, fresh session.
+- Assign and remove profiles on all tile kinds, then undo/redo and reload:
+  preserve the body/title, role appearance, and provider/session binding.
+- Decode old profiles without style/color fields: keep Classic and Theme.
+- Session discovery never strips the profile. Legacy unprofiled tiles still
+  launch as before.
+- Names/instructions containing quotes, dollar signs, backticks or newlines
+  remain data and cannot execute as shell syntax.
+- Verify persistence migration and backward decoding, then build the app and
+  inspect the actual picker and terminal title chrome.
+
+Trial questions: Can you identify the two roles at a glance? Does selecting a
+role before starting feel useful? Do you expect one profile to represent one
+worker or several simultaneous workers? These answers determine the next step.
+
+## Local validation
+
+- All-tile expansion: 523 tests across 111 suites passed, covering profile
+  assignment/removal and undo/redo for all 15 kinds, migration from v12 and
+  reopening, legacy decoding, session discovery, room moves and tile input.
+  A further 5 picker checks passed after moving its render fixture into a real
+  AppKit window; all six face names and seven color options remain visible.
+- Swift package build and signed Xcode Debug app build.
+- Focused identity/session/menu/tile/persistence tests, including upgrading a
+  v11 database and reopening it, reuse vs clone, and modal cancellation.
+- Real zsh PTY with a local Claude stub: quotes, command-substitution syntax,
+  newlines, tabs/control characters, and a 7,500-byte instruction all arrive as
+  a single literal argument. No model is called by these tests.
+- Native picker and title/overview render checks; optional PNGs are emitted
+  under `.build/agent-identity-preview` when `MOSAIC_IDENTITY_PREVIEW_DIR` is set.
+- Initial MVP focused run: 55 tests passed. In the running Debug app, the Claude menu
+  opened the picker; Add Claude saved Builder and launched Claude successfully
+  in the `Agent Identity Trial` room. The CLI reached its input prompt with the
+  tile UUID as its conversation ID. No work prompt was submitted to that agent.
+
+To try: open `.build/IdentityDerivedData/Build/Products/Debug/Mosaic.app`,
+choose Claude from the canvas menu, then choose an identity and Add Claude.
+Repeat with a different identity in the same room/project directory.
+For an existing tile, open its gear and choose **Profile…**. If Debug Mosaic
+is already running, restart it after finishing any terminal work to load the
+new build. The implementation did not terminate the existing trial sessions.

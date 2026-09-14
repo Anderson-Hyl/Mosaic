@@ -89,6 +89,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
+  public var onChooseAgentIdentity: ((CanvasPoint) -> Void)?
   public var onFilesDropped: (([DroppedFile], CanvasPoint, Bool) -> Void)?
   /// A glance card was clicked in room overview.
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
@@ -123,6 +124,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onRenameWorkspace: ((UUID) -> Void)?
   /// Same for a tile's rename sheet — the gear menu only names the tile.
   public var onRenameTile: ((CanvasNodeID) -> Void)?
+  public var onChooseTileProfile: ((CanvasNodeID) -> Void)?
   /// Apply / Clear in a files tile's configuration card — durable tile state,
   /// which belongs to the app feature.
   public var onFilesConfigurationSubmitted: ((CanvasNodeID, FilesTileConfiguration) -> Void)?
@@ -1216,6 +1218,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if id.hasPrefix(Self.agentPrefix),
       let tool = AgentTool(rawValue: String(id.dropFirst(Self.agentPrefix.count)))
     {
+      if tool == .claude, let onChooseAgentIdentity {
+        onChooseAgentIdentity(worldPoint)
+        return
+      }
       store.send(
         .createTile(
           kind: .agent,
@@ -1574,6 +1580,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
+    entries.append(.item(MosaicContextMenuItem(
+      id: Self.profileTileItemID, title: "Profile…", systemImage: "person.crop.square")))
     // A self-titling tile names itself from its first line; offering a rename
     // would write a title the next keystroke overwrites.
     if !kind.isSelfTitling {
@@ -1849,6 +1857,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         case Self.renameTileItemID:
           self.onRenameTile?(id)
           return
+        case Self.profileTileItemID:
+          self.onChooseTileProfile?(id)
+          return
         case Self.fitTileItemID:
           self.store.send(.focusTile(id, fit: true))
           return
@@ -2074,7 +2085,13 @@ public final class CanvasWorkspaceViewController: NSViewController {
       self?.performMoveToOpenSpace(.nodes([id]))
     }
 
-    var settingsViews: [NSView] = [caption, description, shortcut, rename]
+    let profile = MosaicButton(title: "Profile…", style: .secondary)
+    profile.theme = theme
+    profile.onActivate = { [weak self] in
+      MosaicCardStack.dismiss()
+      self?.onChooseTileProfile?(id)
+    }
+    var settingsViews: [NSView] = [profile, caption, description, shortcut, rename]
     if !store.isPresentingMaximize {
       let fit = MosaicButton(title: "Fit tile", style: .secondary)
       fit.theme = theme
@@ -2261,6 +2278,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let cloneRightItemID = "mosaic.clone.right"
   static let cloneBottomItemID = "mosaic.clone.bottom"
   static let renameTileItemID = "mosaic.tile.rename"
+  static let profileTileItemID = "mosaic.tile.profile"
   static let fitTileItemID = "mosaic.fit-tile"
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"

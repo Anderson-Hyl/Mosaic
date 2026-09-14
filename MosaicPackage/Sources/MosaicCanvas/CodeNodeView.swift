@@ -23,6 +23,7 @@ final class CodeNodeView: NSView {
   private var text: String?
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let shortcutBadge = TileChrome.makeShortcutBadge(theme: .standard)
   private let previewLabel = NSTextField(wrappingLabelWithString: "")
   private let emptyState = TileEmptyState()
@@ -90,7 +91,7 @@ final class CodeNodeView: NSView {
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: copyButton.leadingAnchor,
@@ -160,6 +161,7 @@ final class CodeNodeView: NSView {
     self.isMaximized = isMaximized
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     let chromeHidden = tier == .thumbnail
     TileChrome.applyShortcut(
       shortcutBadge,

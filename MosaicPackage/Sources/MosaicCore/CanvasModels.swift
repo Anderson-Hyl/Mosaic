@@ -194,6 +194,12 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// Sticky tiles only; nil reads as `StickyColor.standard`. Its own column
   /// rather than content JSON so the body stays plain agent-legible text.
   public var stickyColor: StickyColor?
+  /// Independent of tile content, directory and provider session.
+  public var profile: AgentProfile?
+
+  public var effectiveProfile: AgentProfile? {
+    profile ?? (kind == .agent ? AgentTileConfiguration.parse(content: content)?.profile : nil)
+  }
 
   public init(
     id: CanvasNodeID = CanvasNodeID(),
@@ -203,7 +209,8 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     content: String = "",
     workspaceID: UUID? = nil,
     shortcutDigit: Int? = nil,
-    stickyColor: StickyColor? = nil
+    stickyColor: StickyColor? = nil,
+    profile: AgentProfile? = nil
   ) {
     self.id = id
     self.kind = kind
@@ -213,6 +220,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.workspaceID = workspaceID
     self.shortcutDigit = shortcutDigit
     self.stickyColor = stickyColor
+    self.profile = profile
   }
 
   public var agentTool: AgentTool? {
@@ -221,7 +229,9 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
 
   public var agentConfiguration: AgentTileConfiguration? {
     guard kind == .agent else { return nil }
-    return AgentTileConfiguration.parse(content: content)
+    guard var configuration = AgentTileConfiguration.parse(content: content) else { return nil }
+    configuration.profile = effectiveProfile
+    return configuration
   }
 
   /// Session this tile enters. Explicit when stored; otherwise the tile id.

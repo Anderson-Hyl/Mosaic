@@ -9,6 +9,7 @@ import MosaicCore
 @MainActor
 final class GlanceNodeView: NSView {
   private let icon = NSImageView()
+  private let avatar = AgentAvatarView(frame: .zero)
   private let title = NSTextField(labelWithString: "")
   private let statusLine = NSTextField(labelWithString: "")
   private let dot = TileAttentionDot()
@@ -26,6 +27,8 @@ final class GlanceNodeView: NSView {
     icon.imageScaling = .scaleProportionallyUpOrDown
     icon.translatesAutoresizingMaskIntoConstraints = false
     addSubview(icon)
+    avatar.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(avatar)
 
     title.font = theme.fontCaption
     title.alignment = .center
@@ -49,6 +52,10 @@ final class GlanceNodeView: NSView {
       icon.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -10),
       icon.widthAnchor.constraint(equalToConstant: 22),
       icon.heightAnchor.constraint(equalToConstant: 22),
+      avatar.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
+      avatar.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+      avatar.widthAnchor.constraint(equalTo: icon.widthAnchor),
+      avatar.heightAnchor.constraint(equalTo: icon.heightAnchor),
 
       title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
       title.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -103,10 +110,12 @@ final class GlanceNodeView: NSView {
       self?.refreshStatus()
     }
     let label = node.title.isEmpty ? node.kind.rawValue.capitalized : node.title
-    title.stringValue = label
+    title.stringValue = node.effectiveProfile.map { "\($0.name) · \(label)" } ?? label
     title.font = theme.fontCaption
     icon.image = NSImage(systemSymbolName: node.kind.systemImage, accessibilityDescription: label)
     icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+    avatar.profile = node.effectiveProfile
+    avatar.theme = theme
     setAccessibilityLabel(label)
     refreshStatus()
     paint()
@@ -156,7 +165,9 @@ final class GlanceNodeView: NSView {
     let compact = hasSize && (bounds.height < 56 || bounds.width < 72)
     title.isHidden = compact
     statusLine.isHidden = compact || statusLine.stringValue.isEmpty
-    icon.isHidden = compact && bounds.height < 28
+    let hidesPortrait = compact && bounds.height < 28
+    icon.isHidden = avatar.profile != nil || hidesPortrait
+    avatar.isHidden = avatar.profile == nil || hidesPortrait
     withEffectiveAppearance {
       guard let layer else { return }
       layer.cornerRadius = theme.cornerRadiusMedium
