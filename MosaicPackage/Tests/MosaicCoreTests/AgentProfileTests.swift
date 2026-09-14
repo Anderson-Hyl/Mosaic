@@ -4,11 +4,10 @@ import Testing
 @testable import MosaicCore
 
 @Suite struct AgentProfileTests {
-  @Test func legacyProfilesKeepTheirFaceAndNewStylesRoundTrip() throws {
+  @Test func legacyProfilesKeepTheirIdentityAndNewStylesRoundTrip() throws {
     let raw = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello"}"#
     let old = try JSONDecoder().decode(AgentProfile.self, from: Data(raw.utf8))
     expectNoDifference(old.faceStyle, .classic)
-    expectNoDifference(old.avatarRecipe, .original)
     #expect(old.color == nil)
     expectNoDifference(old.avatarCode, 0xa430d84680aabd0b)
     for style in RobotFaceStyle.allCases {
@@ -25,7 +24,6 @@ import Testing
     expectNoDifference([traits.shell, traits.eyes, traits.mouth, traits.antenna, traits.ears, traits.panel],
       [1, 5, 4, 0, 0, 3])
     let profile = AgentProfile(name: "Builder", avatarSeed: "stable-face")
-    expectNoDifference(profile.avatarRecipe, .layered)
     let decoded = try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(profile))
     expectNoDifference(decoded, profile)
     var tile = CanvasNode(kind: .files, title: "Build", frame: .zero, profile: profile)

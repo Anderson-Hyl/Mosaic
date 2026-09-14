@@ -767,6 +767,11 @@ public final class MosaicSheetHostView: NSView {
   }
 
   public override func mouseDown(with event: NSEvent) {
+    // Passive views (labels, portraits and empty space) can forward an unhandled
+    // mouseDown here through the responder chain. Only the backdrop dismisses.
+    let point = convert(event.locationInWindow, from: nil)
+    guard bounds.contains(point) else { return }
+    if let panel, panel.bounds.contains(panel.convert(point, from: self)) { return }
     onBackdropClick?()
   }
 

@@ -13,7 +13,7 @@ Project directory
   └─ Tile B → Claude conversation B → Reviewer profile → robot B
 ```
 
-Profile = stable UUID + name + instructions + avatar seed + recipe version + face style + color. A tile keeps a
+Profile = stable UUID + name + instructions + avatar seed + face style + color. A tile keeps a
 snapshot of the selected profile, alongside its own tool/session binding.
 Reusing a profile creates a new conversation; resuming a tile resumes that
 tile's conversation. Names, folders, PIDs and session IDs never generate a
@@ -39,18 +39,21 @@ while preserving the selected style, color and profile ID.
 
 ### Layered artwork (2026-09-14)
 
-New profiles use the second robot recipe. All six families combine seed-driven
+All profiles use the layered robot recipe. All six families combine seed-driven
 eyes, mouths, shell details and appropriate antennas/accessories. The identity
 tint supplies a shaded shell, highlight, recessed screen and bright lenses.
 Small portraits keep the same silhouette and face, omitting fine panel details
 below 24 pt. Picker, chrome, navigation and waiting share this renderer.
 
-Existing saved profiles without `avatarRecipe` keep the original renderer.
-**Update artwork** previews the new recipe using the same saved seed; it keeps
-the profile ID, name, instructions, face family and color. **Apply profile**
-saves that tile's draft; Cancel leaves the existing face alone. Choosing a new
-face family or **Another face** also opts the draft into the new artwork.
-Other tiles retain their saved snapshots, as with ordinary profile edits.
+Existing profiles immediately use the same artwork, retaining their saved seed,
+ID, name, instructions, family and color. The earlier `avatarRecipe` field is
+ignored on decode; there is no upgrade button or old renderer. **Apply profile**
+saves edits to the tile's draft, and Cancel discards those edits.
+
+Clicks on portraits, labels or empty space inside the picker leave it open.
+Only clicks outside the panel dismiss through the backdrop; Cancel, Escape and
+the close button remain explicit dismissal controls. The shared sheet host
+checks the event's window location so unhandled child clicks cannot dismiss it.
 
 The seed remains a saved, independently generated value. Adding a folder and
 tile name would not create additional visual combinations; the generator now
@@ -101,7 +104,7 @@ instructions, not a security sandbox. Existing CLI permissions remain intact.
   canonical input limit for longer instructions (the picker accepts up to 8 KB).
 - Session discovery must preserve the profile snapshot when updating the
   provider/session/directory fields.
-- Avatars use a versioned local vector/pixel recipe and a fixed UTF-8 hash,
+- Avatars use a shared local vector/pixel recipe and a fixed UTF-8 hash,
   never Swift's process-randomized `Hasher`. Rendering is offline, with no
   image service, library or network dependency. Identity stays the same across
   light/dark appearance; foreground/background use Mosaic theme tokens.
@@ -133,8 +136,8 @@ than replacing the tool's defaults.
 - Assign and remove profiles on all tile kinds, then undo/redo and reload:
   preserve the body/title, role appearance, and provider/session binding.
 - Decode old profiles without style/color fields: keep Classic and Theme.
-- Decode saved profiles without a recipe version: keep the original artwork.
-  Updating artwork preserves the seed and other fields, and only saves on Apply.
+- Decode saved profiles with or without the earlier recipe field: use current
+  artwork and preserve the identity fields and seed.
 - Session discovery never strips the profile. Legacy unprofiled tiles still
   launch as before.
 - Names/instructions containing quotes, dollar signs, backticks or newlines
@@ -148,7 +151,12 @@ worker or several simultaneous workers? These answers determine the next step.
 
 ## Local validation
 
-- Layered artwork: 33 tests across 8 suites passed, including all-tile profile
+- Picker simplification and click handling: 58 tests across 11 suites passed.
+  Old recipe values render identically to current profiles with the same seed;
+  avatar/panel-padding clicks stay open, backdrop clicks cancel, and forwarded
+  clicks in an offset sheet use correct window coordinates. The native picker
+  preview shows no upgrade button. Signed Xcode Debug build succeeded.
+- Initial layered artwork: 33 tests across 8 suites passed, including all-tile profile
   persistence/undo, old-recipe decoding, explicit artwork updates and cancellation.
   Each of the six families produced at least 56 distinct images from 64 seeds
   at both 16 and 32 pt. Saved/renamed profiles rendered identically after decoding.

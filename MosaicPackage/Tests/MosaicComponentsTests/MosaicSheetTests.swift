@@ -306,6 +306,32 @@ struct MosaicSheetTests {
     #expect(host.hitTest(outsideParent) === host)
   }
 
+  @Test func forwardedPanelClicksDoNotDismissAnOffsetSheet() throws {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    let host = try #require(sheet.view as? MosaicSheetHostView)
+    var dismissed = 0
+    sheet.setDismissAction(.init(title: "Done") { dismissed += 1 })
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_100, height: 800),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.orderOut(nil) }
+    host.frame = NSRect(x: 80, y: 50, width: 900, height: 620)
+    window.contentView?.addSubview(host)
+    window.layoutIfNeeded()
+    host.layoutSubtreeIfNeeded()
+    let panel = sheet.panelFrameForTesting
+    for point in [NSPoint(x: panel.midX, y: panel.midY),
+      NSPoint(x: panel.minX + 8, y: panel.minY + 8), NSPoint(x: 8, y: 8)] {
+      let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+        location: host.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      // Simulate an unhandled event arriving from a passive descendant.
+      host.mouseDown(with: event)
+      #expect(dismissed == (panel.contains(point) ? 0 : 1))
+    }
+  }
+
   @Test func sheetChromeHidesCloseAndShowsAFooterNote() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)

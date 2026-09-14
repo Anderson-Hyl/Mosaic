@@ -5,6 +5,19 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct RobotAvatarTests {
+  @Test(arguments: [1, 2])
+  func savedArtworkVersionsRenderWithTheCurrentRecipe(version: Int) throws {
+    let raw = """
+      {"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello","avatarRecipe":\(version)}
+      """
+    let saved = try JSONDecoder().decode(AgentProfile.self, from: Data(raw.utf8))
+    let current = AgentProfile(name: "Builder", instructions: "Build", avatarSeed: "hello")
+    let oldImage = try render(saved, size: 48)
+    let newImage = try render(current, size: 48)
+    #expect(oldImage.representation(using: .png, properties: [:]) == newImage.representation(using: .png, properties: [:]))
+    #expect(saved.avatarSeed == "hello")
+  }
+
   @Test(arguments: RobotFaceStyle.allCases)
   func everyFamilyHasDistinctSeededFacesAtSmallSizes(style: RobotFaceStyle) throws {
     for size in [16, 32] {

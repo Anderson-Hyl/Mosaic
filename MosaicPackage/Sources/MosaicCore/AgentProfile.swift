@@ -9,13 +9,11 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public var avatarSeed: String
   public var faceStyle: RobotFaceStyle
   public var color: WorkspaceAccent?
-  public var avatarRecipe: RobotAvatarRecipe
 
   public init(
     id: UUID = UUID(), name: String, instructions: String = "",
     avatarSeed: String = UUID().uuidString,
-    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent? = nil,
-    avatarRecipe: RobotAvatarRecipe = .layered
+    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent? = nil
   ) {
     self.id = id
     self.name = name
@@ -23,11 +21,10 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     self.avatarSeed = avatarSeed
     self.faceStyle = faceStyle
     self.color = color
-    self.avatarRecipe = avatarRecipe
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, instructions, avatarSeed, faceStyle, color, avatarRecipe
+    case id, name, instructions, avatarSeed, faceStyle, color
   }
 
   public init(from decoder: any Decoder) throws {
@@ -38,7 +35,6 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     avatarSeed = try values.decode(String.self, forKey: .avatarSeed)
     faceStyle = try values.decodeIfPresent(RobotFaceStyle.self, forKey: .faceStyle) ?? .classic
     color = try values.decodeIfPresent(WorkspaceAccent.self, forKey: .color)
-    avatarRecipe = try values.decodeIfPresent(RobotAvatarRecipe.self, forKey: .avatarRecipe) ?? .original
   }
 
   public static let examples: [Self] = [
@@ -57,7 +53,7 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   ]
 
   /// Fixed FNV-1a over UTF-8. Do not use Swift's randomized Hasher here.
-  /// This recipe is v1: preserve it so saved faces do not change on upgrade.
+  /// Keep seed hashing stable independently of the artwork that consumes it.
   public var avatarCode: UInt64 {
     avatarSeed.utf8.reduce(14_695_981_039_346_656_037) {
       ($0 ^ UInt64($1)) &* 1_099_511_628_211
@@ -72,12 +68,6 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public func title(for tileTitle: String) -> String {
     tileTitle.isEmpty || tileTitle == name ? name : "\(name) · \(tileTitle)"
   }
-}
-
-/// Missing versions decode as the original artwork. Upgrades are explicit.
-public enum RobotAvatarRecipe: Int, Codable, Sendable {
-  case original = 1
-  case layered = 2
 }
 
 public enum RobotFaceStyle: String, Codable, CaseIterable, Sendable {

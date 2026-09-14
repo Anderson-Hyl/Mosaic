@@ -96,9 +96,9 @@ import Testing
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
-  @Test func updatingOldArtworkIsAnExplicitCancellableDraft() throws {
+  @Test func legacyPickerUsesCurrentArtworkAndOnlyOutsideClicksDismiss() throws {
     _ = NSApplication.shared
-    let raw = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello"}"#
+    let raw = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello","avatarRecipe":1}"#
     let old = try JSONDecoder().decode(AgentProfile.self, from: Data(raw.utf8))
     var submitted: AgentProfile?
     var cancelled = false
@@ -112,29 +112,33 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    try export(picker.view, named: "identity-original")
     let portrait = try #require(descendants(picker.view).compactMap { $0 as? AgentAvatarView }.first)
     expectNoDifference(portrait.profile, old)
-    let update = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
-      .first { $0.title == "Update artwork" })
-    #expect(!update.isHidden)
-    update.onActivate?()
-    #expect(update.isHidden)
-    var upgraded = old
-    upgraded.avatarRecipe = .layered
-    expectNoDifference(portrait.profile, upgraded)
-    window.layoutIfNeeded()
-    picker.view.layoutSubtreeIfNeeded()
-    try export(picker.view, named: "identity-updated")
+    #expect(!descendants(picker.view).compactMap { $0 as? MosaicButton }
+      .contains { $0.title == "Update artwork" })
+    let host = try #require(picker.view as? MosaicSheetHostView)
+    let panel = try #require(host.panel)
+    let targets = [
+      portrait.convert(NSPoint(x: portrait.bounds.midX, y: portrait.bounds.midY), to: host),
+      panel.convert(NSPoint(x: 8, y: panel.bounds.midY), to: host),
+    ]
+    for target in targets {
+      let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+        location: host.convert(target, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      let hit = try #require(host.hitTest(host.convert(target, to: host.superview)))
+      hit.mouseDown(with: event)
+      #expect(!cancelled)
+      #expect(submitted == nil)
+    }
+    try export(picker.view, named: "identity-current")
+    let outside = NSPoint(x: 8, y: 8)
+    let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+      location: host.convert(outside, to: nil), modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    try #require(host.hitTest(host.convert(outside, to: host.superview))).mouseDown(with: event)
+    #expect(cancelled)
     #expect(submitted == nil)
-    picker.cancel()
-    #expect(cancelled && submitted == nil)
-    let saving = AgentIdentityPickerViewController(theme: .standard, profiles: [old],
-      onSubmit: { submitted = $0 }, onCancel: {})
-    try #require(descendants(saving.view).compactMap { $0 as? MosaicButton }
-      .first { $0.title == "Update artwork" }).onActivate?()
-    saving.confirmButton?.onActivate?()
-    expectNoDifference(submitted, upgraded)
   }
 
   @Test func tilePickerLoadsItsSnapshotAndAppliesStyleAndColor() throws {

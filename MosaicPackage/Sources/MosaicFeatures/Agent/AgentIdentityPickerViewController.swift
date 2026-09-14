@@ -21,7 +21,6 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
   private let instructionsScroll = NSScrollView()
   private let avatar = AgentAvatarView(frame: .zero)
   private let anotherFaceButton = MosaicButton(title: "Another face", style: .secondary)
-  private let updateArtworkButton = MosaicButton(title: "Update artwork", style: .secondary)
   private let noteLabel = NSTextField(wrappingLabelWithString:
     "Each new tile starts a separate conversation. Reusing an identity keeps its face and working instructions.")
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
@@ -80,11 +79,6 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     }
     nameField.onCommit = { [weak self] _ in self?.submit() }
     anotherFaceButton.onActivate = { [weak self] in self?.anotherFaceTapped() }
-    updateArtworkButton.toolTip = "Preview richer details for this identity. Apply to keep the change."
-    updateArtworkButton.onActivate = { [weak self] in
-      self?.draft.avatarRecipe = .layered
-      self?.refreshAppearance()
-    }
 
     instructionsView.isRichText = false
     instructionsView.isAutomaticQuoteSubstitutionEnabled = false
@@ -117,7 +111,7 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     }
     form.setCustomSpacing(16, after: identityPicker)
 
-    let portrait = NSStackView(views: [avatar, anotherFaceButton, updateArtworkButton])
+    let portrait = NSStackView(views: [avatar, anotherFaceButton])
     portrait.orientation = .vertical
     portrait.alignment = .centerX
     portrait.spacing = 12
@@ -137,7 +131,6 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
       let button = MosaicButton(title: style.title, style: .secondary)
       button.onActivate = { [weak self] in
         self?.draft.faceStyle = style
-        self?.draft.avatarRecipe = .layered
         self?.refreshAppearance()
       }
       let choice = NSStackView(views: [preview, button])
@@ -212,7 +205,6 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     nameField.theme = theme
     avatar.theme = theme
     anotherFaceButton.theme = theme
-    updateArtworkButton.theme = theme
     refreshAppearance()
     for label in labels {
       label.font = theme.fontMedium
@@ -254,17 +246,14 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
 
   private func anotherFaceTapped() {
     draft.avatarSeed = UUID().uuidString
-    draft.avatarRecipe = .layered
     refreshAppearance()
   }
 
   private func refreshAppearance() {
     avatar.profile = draft
-    updateArtworkButton.isHidden = draft.avatarRecipe != .original
     for (index, style) in RobotFaceStyle.allCases.enumerated() where faceButtons.indices.contains(index) {
       var sample = draft
       sample.faceStyle = style
-      sample.avatarRecipe = .layered
       facePreviews[index].profile = sample
       facePreviews[index].theme = theme
       faceButtons[index].theme = theme
