@@ -30,6 +30,10 @@ public final class AgentAvatarView: NSView {
 
   /// The same pixel recipe can be painted on a small map without creating views.
   public static func draw(profile: AgentProfile, theme: MosaicTheme, in bounds: NSRect) {
+    if profile.avatarRecipe == .layered {
+      LayeredRobotAvatar.draw(profile: profile, theme: theme, in: bounds)
+      return
+    }
     let code = profile.avatarCode
     let unit = min(bounds.width, bounds.height) / 16
     let origin = NSPoint(x: bounds.midX - 8 * unit, y: bounds.midY - 8 * unit)

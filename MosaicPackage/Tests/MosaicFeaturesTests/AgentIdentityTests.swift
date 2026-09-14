@@ -96,6 +96,47 @@ import Testing
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
+  @Test func updatingOldArtworkIsAnExplicitCancellableDraft() throws {
+    _ = NSApplication.shared
+    let raw = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello"}"#
+    let old = try JSONDecoder().decode(AgentProfile.self, from: Data(raw.utf8))
+    var submitted: AgentProfile?
+    var cancelled = false
+    let picker = AgentIdentityPickerViewController(theme: .standard, profiles: [old],
+      onSubmit: { submitted = $0 }, onCancel: { cancelled = true })
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 800),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = picker
+    picker.view.frame = .init(x: 0, y: 0, width: 900, height: 800)
+    window.layoutIfNeeded()
+    picker.view.layoutSubtreeIfNeeded()
+    defer { window.orderOut(nil) }
+    try export(picker.view, named: "identity-original")
+    let portrait = try #require(descendants(picker.view).compactMap { $0 as? AgentAvatarView }.first)
+    expectNoDifference(portrait.profile, old)
+    let update = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
+      .first { $0.title == "Update artwork" })
+    #expect(!update.isHidden)
+    update.onActivate?()
+    #expect(update.isHidden)
+    var upgraded = old
+    upgraded.avatarRecipe = .layered
+    expectNoDifference(portrait.profile, upgraded)
+    window.layoutIfNeeded()
+    picker.view.layoutSubtreeIfNeeded()
+    try export(picker.view, named: "identity-updated")
+    #expect(submitted == nil)
+    picker.cancel()
+    #expect(cancelled && submitted == nil)
+    let saving = AgentIdentityPickerViewController(theme: .standard, profiles: [old],
+      onSubmit: { submitted = $0 }, onCancel: {})
+    try #require(descendants(saving.view).compactMap { $0 as? MosaicButton }
+      .first { $0.title == "Update artwork" }).onActivate?()
+    saving.confirmButton?.onActivate?()
+    expectNoDifference(submitted, upgraded)
+  }
+
   @Test func tilePickerLoadsItsSnapshotAndAppliesStyleAndColor() throws {
     _ = NSApplication.shared
     var snapshot = AgentProfile.examples[0]

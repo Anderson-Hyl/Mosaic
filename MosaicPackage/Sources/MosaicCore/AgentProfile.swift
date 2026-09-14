@@ -9,11 +9,13 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public var avatarSeed: String
   public var faceStyle: RobotFaceStyle
   public var color: WorkspaceAccent?
+  public var avatarRecipe: RobotAvatarRecipe
 
   public init(
     id: UUID = UUID(), name: String, instructions: String = "",
     avatarSeed: String = UUID().uuidString,
-    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent? = nil
+    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent? = nil,
+    avatarRecipe: RobotAvatarRecipe = .layered
   ) {
     self.id = id
     self.name = name
@@ -21,10 +23,11 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     self.avatarSeed = avatarSeed
     self.faceStyle = faceStyle
     self.color = color
+    self.avatarRecipe = avatarRecipe
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, instructions, avatarSeed, faceStyle, color
+    case id, name, instructions, avatarSeed, faceStyle, color, avatarRecipe
   }
 
   public init(from decoder: any Decoder) throws {
@@ -35,6 +38,7 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     avatarSeed = try values.decode(String.self, forKey: .avatarSeed)
     faceStyle = try values.decodeIfPresent(RobotFaceStyle.self, forKey: .faceStyle) ?? .classic
     color = try values.decodeIfPresent(WorkspaceAccent.self, forKey: .color)
+    avatarRecipe = try values.decodeIfPresent(RobotAvatarRecipe.self, forKey: .avatarRecipe) ?? .original
   }
 
   public static let examples: [Self] = [
@@ -68,6 +72,12 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public func title(for tileTitle: String) -> String {
     tileTitle.isEmpty || tileTitle == name ? name : "\(name) · \(tileTitle)"
   }
+}
+
+/// Missing versions decode as the original artwork. Upgrades are explicit.
+public enum RobotAvatarRecipe: Int, Codable, Sendable {
+  case original = 1
+  case layered = 2
 }
 
 public enum RobotFaceStyle: String, Codable, CaseIterable, Sendable {

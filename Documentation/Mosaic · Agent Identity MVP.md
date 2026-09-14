@@ -13,7 +13,7 @@ Project directory
   └─ Tile B → Claude conversation B → Reviewer profile → robot B
 ```
 
-Profile = stable UUID + name + instructions + avatar seed + face style + color. A tile keeps a
+Profile = stable UUID + name + instructions + avatar seed + recipe version + face style + color. A tile keeps a
 snapshot of the selected profile, alongside its own tool/session binding.
 Reusing a profile creates a new conversation; resuming a tile resumes that
 tile's conversation. Names, folders, PIDs and session IDs never generate a
@@ -36,6 +36,30 @@ Six face styles are available: Classic, Visor, Cyclops, Cat, Satellite and Arcad
 Choose Blue, Teal, Orange, Green, Pink or Red from Mosaic's existing workspace
 palette, or Theme to follow the app tint. **Another face** regenerates the seed
 while preserving the selected style, color and profile ID.
+
+### Layered artwork (2026-09-14)
+
+New profiles use the second robot recipe. All six families combine seed-driven
+eyes, mouths, shell details and appropriate antennas/accessories. The identity
+tint supplies a shaded shell, highlight, recessed screen and bright lenses.
+Small portraits keep the same silhouette and face, omitting fine panel details
+below 24 pt. Picker, chrome, navigation and waiting share this renderer.
+
+Existing saved profiles without `avatarRecipe` keep the original renderer.
+**Update artwork** previews the new recipe using the same saved seed; it keeps
+the profile ID, name, instructions, face family and color. **Apply profile**
+saves that tile's draft; Cancel leaves the existing face alone. Choosing a new
+face family or **Another face** also opts the draft into the new artwork.
+Other tiles retain their saved snapshots, as with ordinary profile edits.
+
+The seed remains a saved, independently generated value. Adding a folder and
+tile name would not create additional visual combinations; the generator now
+provides those. Same-name identities get distinct seeds, reusing a profile
+keeps its face, and renaming or moving a tile never silently changes it.
+
+Visual inspiration: [Agent Avatar Laboratory](https://botbin.io/2fu56d).
+Mosaic uses its own AppKit artwork and its existing identity color palette;
+the reference's JavaScript and image assets are not bundled.
 
 For notes, browsers, files, terminals, and other non-Claude tiles the profile
 is a visual identity. Instructions are shown and applied only for managed Claude
@@ -103,11 +127,14 @@ than replacing the tool's defaults.
 - Select a saved identity again: same face and profile ID, new conversation.
 - Restart the app and resume a tile: same profile/face, same bound conversation.
 - Rename a profile or change instructions: face stays fixed. Another face
-  changes the seed only. Cancel makes no persistent change.
+  generates a new seed with the current artwork while retaining the identity
+  and instructions. Cancel makes no persistent change.
 - Duplicate a tile: same profile, fresh session.
 - Assign and remove profiles on all tile kinds, then undo/redo and reload:
   preserve the body/title, role appearance, and provider/session binding.
 - Decode old profiles without style/color fields: keep Classic and Theme.
+- Decode saved profiles without a recipe version: keep the original artwork.
+  Updating artwork preserves the seed and other fields, and only saves on Apply.
 - Session discovery never strips the profile. Legacy unprofiled tiles still
   launch as before.
 - Names/instructions containing quotes, dollar signs, backticks or newlines
@@ -121,6 +148,13 @@ worker or several simultaneous workers? These answers determine the next step.
 
 ## Local validation
 
+- Layered artwork: 33 tests across 8 suites passed, including all-tile profile
+  persistence/undo, old-recipe decoding, explicit artwork updates and cancellation.
+  Each of the six families produced at least 56 distinct images from 64 seeds
+  at both 16 and 32 pt. Saved/renamed profiles rendered identically after decoding.
+  The signed Xcode Debug build succeeded. Native light/dark contact sheets,
+  old/new pickers, minimap and waiting/HUD previews were visually inspected.
+  Set `MOSAIC_AVATAR_PREVIEW_DIR` for the `RobotAvatarTests` contact sheets.
 - All-tile expansion: 523 tests across 111 suites passed, covering profile
   assignment/removal and undo/redo for all 15 kinds, migration from v12 and
   reopening, legacy decoding, session discovery, room moves and tile input.
