@@ -373,6 +373,12 @@ struct WorkspaceMembershipPersistenceTests {
     migrator.registerMigration("v11 fixture") { db in
       try migrateWorkspaceFoldV11(db: db)
     }
+    // A real v9 database reaching today's `Tile` model also gains the columns
+    // added after v9. The migration under test touches none of them, but the
+    // fixture has to carry every column the model reads or the fetch fails.
+    migrator.registerMigration("v13 fixture") { db in
+      try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"profileRaw\" TEXT").execute(db)
+    }
     try migrator.migrate(database)
 
     try database.read { db in
