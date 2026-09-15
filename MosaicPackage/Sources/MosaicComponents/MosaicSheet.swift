@@ -98,6 +98,7 @@ open class MosaicSheetViewController: NSViewController {
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
   private let headerTrailingStack = NSStackView()
   private var headerAccessory: NSView?
+  private var footerAccessory: NSView?
   private let footerBar = NSView(frame: .zero)
   private let footerNoteLabel = NSTextField(labelWithString: "")
   private let footerStack = NSStackView()
@@ -117,6 +118,7 @@ open class MosaicSheetViewController: NSViewController {
   private var iconHeightConstraint: NSLayoutConstraint?
   private var headerShowsArtwork = false
   private var footerNoteLeadingConstraint: NSLayoutConstraint?
+  private var footerAccessoryLeadingConstraint: NSLayoutConstraint?
   private var footerStackTrailingConstraint: NSLayoutConstraint?
   private var footerStackLeadingMinConstraint: NSLayoutConstraint?
   private var footerTopConstraint: NSLayoutConstraint?
@@ -491,9 +493,45 @@ open class MosaicSheetViewController: NSViewController {
   public var headerSubtitle: String { subtitleLabel.isHidden ? "" : subtitleLabel.stringValue }
 
   public func setFooterNote(_ text: String?) {
-    let note = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    footerNoteLabel.stringValue = note
-    footerNoteLabel.isHidden = note.isEmpty
+    footerNoteLabel.stringValue = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    applyFooterNoteVisibility()
+  }
+
+  /// A control row that shares the commit bar with the footer's buttons: a
+  /// sheet's name and color fields belong on the same plate as Cancel and the
+  /// primary action rather than floating in the content. It takes the leading
+  /// edge the footer note uses, so the two are mutually exclusive.
+  public func setFooterAccessory(_ view: NSView?) {
+    footerAccessory?.removeFromSuperview()
+    footerAccessory = view
+    footerAccessoryLeadingConstraint = nil
+    guard isViewLoaded, let view else { return }
+    view.translatesAutoresizingMaskIntoConstraints = false
+    footerBar.addSubview(view)
+    let leading = view.leadingAnchor.constraint(
+      equalTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    footerAccessoryLeadingConstraint = leading
+    // A commit row is a control tall; a taller one may overhang its bar rather
+    // than break the sheet's layout.
+    let top = view.topAnchor.constraint(
+      greaterThanOrEqualTo: footerBar.topAnchor,
+      constant: 8
+    )
+    top.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      leading,
+      view.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+      view.trailingAnchor.constraint(lessThanOrEqualTo: footerStack.leadingAnchor, constant: -12),
+      top,
+    ])
+    applyFooterNoteVisibility()
+  }
+
+  private func applyFooterNoteVisibility() {
+    let note = footerNoteLabel.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    footerNoteLabel.isHidden = note.isEmpty || footerAccessory != nil
   }
 
   /// Sits in the title row, trailing, hugging its content. Use it for a compact
@@ -628,6 +666,7 @@ open class MosaicSheetViewController: NSViewController {
     titleLeadingToPanel?.constant = contentInset
     titleTrailingToPanel?.constant = -contentInset
     footerNoteLeadingConstraint?.constant = footerInset
+    footerAccessoryLeadingConstraint?.constant = footerInset
     footerStackTrailingConstraint?.constant = -footerInset
     footerStackLeadingMinConstraint?.constant = footerInset
     footerLeadingEqual?.constant = footerInset
@@ -757,6 +796,8 @@ extension MosaicSheetViewController {
     headerBadge.layer?.backgroundColor != nil && !headerShowsArtwork
   }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
+  var footerNoteIsHiddenForTesting: Bool { footerNoteLabel.isHidden }
+  var footerAccessoryForTesting: NSView? { footerAccessory }
   var footerFrameForTesting: NSRect { footerBar.frame }
   public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }
 }

@@ -4,12 +4,6 @@ import MosaicCore
 /// One offline robot recipe shared by the picker and tile chrome.
 @MainActor
 public final class AgentAvatarView: NSView {
-  /// The sizes the canvas actually draws a face at, so a picker can prove the
-  /// mark still reads there and the hosts cannot drift apart.
-  public static let chromeSize: CGFloat = 22
-  public static let menuMarkSize: CGFloat = 18
-  public static let portraitSize: CGFloat = 96
-
   public var profile: AgentProfile? {
     didSet {
       setAccessibilityLabel(profile.map { "\($0.name) robot avatar" })
@@ -69,9 +63,9 @@ public final class AgentAvatarView: NSView {
     name: "", avatarSeed: "mosaic-placeholder-v1", faceStyle: .classic)
 
   /// A profile's mark as an image, for surfaces that need artwork instead of a
-  /// view: the sheet header, a context-menu row, a settings button. Pass a nil
-  /// profile for the neutral placeholder, so no surface has to reach for an SF
-  /// Symbol to mean "profile".
+  /// view: the sheet header, a card. Pass a nil profile for the neutral
+  /// placeholder. A menu row speaks its neighbours' glyph language instead —
+  /// see `MosaicContextMenuItem.systemImage`.
   ///
   /// Pass the destination's `scale`: the bitmap is rendered at that resolution
   /// and tagged with `size` in points. `well` paints the recessed plate the
@@ -89,10 +83,15 @@ public final class AgentAvatarView: NSView {
         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
       let context = NSGraphicsContext(bitmapImageRep: rep)
     else { return image }
+    // The context's unit is one device pixel, but the recipe is authored in
+    // points: without the backing scale on the CTM the face lands in the
+    // top-left quarter of its own image. Derive it from the rounded pixel size
+    // so the two cannot disagree by a fraction.
+    let pixelScale = CGFloat(pixels) / size
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
     context.cgContext.translateBy(x: 0, y: CGFloat(pixels))
-    context.cgContext.scaleBy(x: 1, y: -1)
+    context.cgContext.scaleBy(x: pixelScale, y: -pixelScale)
     let bounds = NSRect(x: 0, y: 0, width: size, height: size)
     var art = bounds
     if well {
@@ -102,7 +101,7 @@ public final class AgentAvatarView: NSView {
       art = bounds.insetBy(dx: size * Self.wellPadding, dy: size * Self.wellPadding)
     }
     LayeredRobotAvatar.draw(
-      profile: profile ?? placeholder, theme: theme, in: art, scale: scale,
+      profile: profile ?? placeholder, theme: theme, in: art, scale: pixelScale,
       baseColor: profile == nil ? MosaicPalette.color(MosaicPalette.slate500) : nil)
     NSGraphicsContext.restoreGraphicsState()
     rep.size = NSSize(width: size, height: size)

@@ -5,16 +5,20 @@ import MosaicCore
 /// A draft is only saved on submission. The catalog is never
 /// mutated by selection, typing or regenerating a face.
 ///
-/// The sheet is laid out as a specimen gallery: the face is shown in a well,
-/// the seed that generates it is legible and shufflable, and each family is one
-/// selectable card. Nothing here is an SF Symbol — a profile is a robot
-/// everywhere in the app.
+/// The sheet is one act of choosing, in the order the choice is actually made:
+/// the saved identities are pills in the header, the seed that draws the face
+/// is the first field, the six families stand side by side at that seed, and
+/// the name, the color and the only solid button share the footer. Nothing that
+/// stands for a profile here is an SF Symbol — the `+` starts one.
 @MainActor
 final class AgentIdentityPickerViewController: MosaicSheetViewController {
-  /// The face sits in a well rather than on the bare sheet.
-  private static let portraitWell: CGFloat = 108
-  /// Identity chips per row in the hero.
-  private static let chipsPerRow = 3
+  /// The gap between family columns. Six across is the point: the wells stay
+  /// square and every family is drawn at the same seed.
+  private static let familySpacing: CGFloat = 12
+  /// Wide enough for six family columns and for the footer's commit row.
+  private static let panelWidth: CGFloat = 780
+  /// Preferred width of the name field; it gives way before the swatches do.
+  private static let nameFieldWidth: CGFloat = 200
 
   private let profiles: [AgentProfile]
   private var draft: AgentProfile
@@ -22,26 +26,21 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
   private let onCancelled: () -> Void
   private let tile: CanvasNode?
   private let onRemove: (() -> Void)?
-  private var faceCards: [AgentFaceCard] = []
-  private var identityCards: [AgentFaceCard] = []
+  private var familyCards: [AgentFaceCard] = []
+  private var identityPills: [AgentIdentityPill] = []
   private var colorButtons: [AccentSwatchButton] = []
-  private var scaleSamples: [AgentAvatarView] = []
   private let nameField = MosaicTextField(frame: .zero)
-  private let seedValueLabel = NSTextField(labelWithString: "")
+  private let seedField = AgentSeedField(frame: .zero)
   private let traitsLabel = NSTextField(labelWithString: "")
   private let instructionsView = NSTextView()
   private let instructionsScroll = NSScrollView()
-  private let avatar = AgentAvatarView(frame: .zero)
-  private let shuffleButton = MosaicButton(
-    title: "Shuffle", systemImage: "arrow.triangle.2.circlepath", style: .secondary)
   /// Working instructions are a preset for Claude, not part of picking a face,
   /// so they stay folded away until asked for.
   private let instructionsToggle = MosaicButton(
     title: "Working instructions (optional)", systemImage: "chevron.right", style: .plain)
   private let instructionsLabel = NSTextField(labelWithString: "Working instructions")
   private var showsInstructions = false
-  private let noteLabel = NSTextField(wrappingLabelWithString:
-    "Each new tile starts a separate conversation. Reusing an identity keeps its face and working instructions.")
+  private let noteLabel = NSTextField(wrappingLabelWithString: "")
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private var labels: [NSTextField] = []
   private var headings: [NSTextField] = []
@@ -63,8 +62,10 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     // The symbol only reserves the badge slot for layout; `refreshHeaderMark`
     // replaces it with the draft's robot, which is what a profile looks like
     // everywhere else in the app.
-    super.init(title: "Choose a profile", subtitle: tile?.title ?? "Claude · A new conversation",
-      systemImage: "cpu", symbolPointSize: 18, artworkSize: 32, width: 560, theme: theme)
+    super.init(title: tile == nil ? "New agent identity" : "Choose a profile",
+      subtitle: tile?.title ?? "Choose the shape, then name it.",
+      systemImage: "cpu", symbolPointSize: 18, artworkSize: 32,
+      width: Self.panelWidth, theme: theme)
   }
 
   @available(*, unavailable)
@@ -72,12 +73,13 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    buildFooter()
     buildContent()
+    setHeaderPills()
     setActions(
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in self?.onCancelled() },
       confirm: .init(title: tile == nil ? "Add Claude" : "Apply profile", style: .primary) { [weak self] in self?.submit() }
     )
-    setFooterNote(tile == nil ? "Other tiles keep their saved profiles." : "Applies to this tile. Other tiles keep their saved profiles.")
     populateDraft()
   }
 
@@ -86,28 +88,64 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     view.window?.makeFirstResponder(nameField)
   }
 
+  // MARK: - Header
+
+  /// Saved identities are chosen the way faces are: pills, each a face with its
+  /// name, and `New` last. They share the header with the title so the sheet's
+  /// first question — reuse a face or start one — is answered before the form.
+  private func setHeaderPills() {
+    var pills: [AgentIdentityPill] = []
+    for (index, profile) in profiles.enumerated() {
+      let pill = AgentIdentityPill(frame: .zero)
+      pill.name = profile.name
+      pill.profile = profile
+      pill.target = self
+      pill.action = #selector(identitySelected(_:))
+      pill.tag = index
+      pill.toolTip = profile.name
+      identityPills.append(pill)
+      pills.append(pill)
+    }
+    let add = AgentIdentityPill(frame: .zero)
+    add.name = "New"
+    add.systemImage = "plus"
+    add.target = self
+    add.action = #selector(identitySelected(_:))
+    add.tag = profiles.count
+    add.toolTip = "Start a new identity"
+    identityPills.append(add)
+    pills.append(add)
+
+    let row = NSStackView(views: pills)
+    row.orientation = .horizontal
+    row.alignment = .centerY
+    row.spacing = 7
+    setHeaderAccessory(row)
+  }
+
   // MARK: - Content
 
   private func buildContent() {
     buildInstructionsEditor()
     errorLabel.isHidden = true
+    buildSeedField()
+    buildNameField()
 
-    let hero = buildHero()
-    let canvasRow = buildCanvasRow()
-    let gallery = buildFaceGallery()
-    let colors = buildColorRow()
-    instructionsToggle.onActivate = { [weak self] in self?.toggleInstructions() }
-    let usesInstructions = tile == nil || tile?.agentTool == .claude
-    noteLabel.stringValue = tile == nil
+    let noteLine = tile == nil
       ? "The name shows on the tile; the face keeps tiles apart."
-      : usesInstructions
+      : tile?.agentTool == .claude
         ? "Appearance updates now. Instructions apply the next time Claude starts."
         : "A profile gives this tile a visual identity."
-    // One rhythm: sections are separated by 20, the things inside them by 8.
-    let appearanceGroup = group([hero, canvasRow])
-    let faceGroup = group([heading("Face"), gallery])
-    let colorGroup = group([colorHeadingRow(colors)])
-    var sections: [NSView] = [appearanceGroup, faceGroup, colorGroup]
+    noteLabel.stringValue = noteLine
+
+    let usesInstructions = tile == nil || tile?.agentTool == .claude
+    instructionsToggle.onActivate = { [weak self] in self?.toggleInstructions() }
+    // One rhythm: sections are separated by 20, the things inside them by 8,
+    // and the family heading sits 9 above its lineup.
+    var sections: [NSView] = [
+      seedField,
+      group([familyHeadingRow(), buildFamilyLineup()], spacing: 9),
+    ]
     if usesInstructions {
       sections.append(
         group([instructionsToggle, instructionsLabel, instructionsScroll], intrinsic: [instructionsToggle]))
@@ -129,9 +167,9 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     }
     applyInstructionsVisibility()
 
-    // A gallery this tall must not be clipped by a short window, so it scrolls
-    // once it would take more than its share of the sheet. On a tall window the
-    // fit constraint wins and nothing scrolls.
+    // A sheet this tall must not be clipped by a short window, so the form
+    // scrolls once it would take more than its share of the sheet. On a tall
+    // window the fit constraint wins and nothing scrolls.
     let scroll = NSScrollView()
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
@@ -151,216 +189,106 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
       fits,
       // Everything the panel spends outside this scroll area: header, footer,
       // insets and the host's own margin. A tall window therefore shows the
-      // whole gallery and only a short one scrolls.
+      // whole form and only a short one scrolls.
       scroll.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, constant: -156),
     ])
     NSLayoutConstraint.activate([
-      avatar.widthAnchor.constraint(equalToConstant: Self.portraitWell),
-      avatar.heightAnchor.constraint(equalToConstant: Self.portraitWell),
       instructionsScroll.heightAnchor.constraint(equalToConstant: 120),
     ])
     applyTheme()
   }
 
-  /// Saved identities are chosen the same way faces are: chips, each a face with
-  /// its name. `New identity` is the last chip. They wrap rather than scroll, so
-  /// a long catalog stays readable and the hero keeps a predictable height.
-  private func buildIdentityRow() -> NSView {
-    var chips: [AgentFaceCard] = []
-    for (index, profile) in profiles.enumerated() {
-      let card = AgentFaceCard(frame: .zero)
-      card.scale = .chip
-      card.profile = profile
-      card.caption = profile.name
-      card.target = self
-      card.action = #selector(identitySelected(_:))
-      card.tag = index
-      card.toolTip = profile.name
-      identityCards.append(card)
-      chips.append(card)
+  /// The seed is the face's only input, so it leads the form.
+  private func buildSeedField() {
+    seedField.placeholder = AgentProfile.randomSeed()
+    seedField.onChange = { [weak self] seed in
+      guard let self else { return }
+      self.draft.avatarSeed = seed
+      self.refreshAppearance()
     }
-    let add = AgentFaceCard(frame: .zero)
-    add.scale = .chip
-    add.profile = nil
-    add.symbol = "plus"
-    add.caption = "New identity"
-    add.target = self
-    add.action = #selector(identitySelected(_:))
-    add.tag = profiles.count
-    add.toolTip = "Start a new identity"
-    identityCards.append(add)
-    chips.append(add)
-
-    let grid = NSStackView()
-    grid.orientation = .vertical
-    grid.alignment = .leading
-    grid.spacing = 8
-    for start in stride(from: 0, to: chips.count, by: Self.chipsPerRow) {
-      var row: [NSView] = Array(chips[start..<min(start + Self.chipsPerRow, chips.count)])
-      // Equal columns, so one long name cannot squeeze its neighbour; a short
-      // last row keeps its shape with invisible spacers.
-      while row.count < Self.chipsPerRow { row.append(NSView()) }
-      let line = NSStackView(views: row)
-      line.orientation = .horizontal
-      line.alignment = .top
-      line.distribution = .fillEqually
-      line.spacing = 8
-      grid.addArrangedSubview(line)
-      line.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
-    }
-    return grid
+    seedField.onShuffle = { [weak self] in self?.shuffleSeed() }
   }
 
-  private func buildHero() -> NSView {
-    avatar.showsWell = true
+  private func buildNameField() {
     nameField.placeholder = "Identity name"
     nameField.setAccessibilityLabel("Identity name")
     nameField.onChange = { [weak self] name in
       guard let self else { return }
       self.draft.name = name
-      self.avatar.profile = self.draft
       self.refreshConfirmState()
     }
     nameField.onCommit = { [weak self] _ in self?.submit() }
-    seedValueLabel.lineBreakMode = .byTruncatingMiddle
-    shuffleButton.onActivate = { [weak self] in self?.shuffleSeed() }
-
-    let seedPrefix = NSTextField(labelWithString: "seed://")
-    seedPrefix.setContentHuggingPriority(.required, for: .horizontal)
-    let seedRow = NSStackView(views: [seedPrefix, seedValueLabel, NSView(), shuffleButton])
-    seedRow.orientation = .horizontal
-    seedRow.alignment = .centerY
-    seedRow.spacing = 6
-    seedRow.views[2].setContentHuggingPriority(.init(1), for: .horizontal)
-
-    let nameColumn = fieldColumn(label("Name"), control: nameField)
-    let form = NSStackView(views: [buildIdentityRow(), nameColumn, seedRow, traitsLabel])
-    form.orientation = .vertical
-    form.alignment = .leading
-    form.spacing = 10
-    for item in form.arrangedSubviews {
-      item.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
-    }
-
-    let hero = NSStackView(views: [avatar, form])
-    hero.orientation = .horizontal
-    hero.alignment = .top
-    hero.spacing = 20
-    form.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    return hero
   }
 
-  private func fieldColumn(_ caption: NSTextField, control: NSView) -> NSView {
-    control.translatesAutoresizingMaskIntoConstraints = false
-    let column = NSStackView(views: [caption, control])
-    column.orientation = .vertical
-    column.alignment = .leading
-    column.spacing = 6
-    control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-    return column
-  }
-
-  /// A section: its parts, spaced 8. Members are pinned to the section's width
-  /// unless listed in `intrinsic` — a disclosure row must keep its own width
-  /// instead of becoming a full-width bar with a centered label.
-  private func group(_ views: [NSView], intrinsic: [NSView] = []) -> NSStackView {
-    let stack = NSStackView(views: views)
-    stack.orientation = .vertical
-    stack.alignment = .leading
-    stack.spacing = 8
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    for view in views where !intrinsic.contains(where: { $0 === view }) {
-      view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    }
-    return stack
-  }
-
-  /// The color section's heading and its swatches share one line: the strip is
-  /// narrow and would otherwise leave a whole row half empty.
-  private func colorHeadingRow(_ colors: NSView) -> NSView {
-    let caption = heading("Color")
-    caption.setContentHuggingPriority(.required, for: .horizontal)
-    let row = NSStackView(views: [caption, colors, NSView()])
+  /// Name, color and the commit buttons are one bar; the fields go into the
+  /// sheet's footer so the plate that holds Cancel and Add Claude is the same
+  /// plate the draft is named on.
+  private func buildFooter() {
+    let nameWidth = nameField.widthAnchor.constraint(equalToConstant: Self.nameFieldWidth)
+    nameWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      nameWidth,
+      nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
+    ])
+    let row = NSStackView(views: [nameField, colorHeading(), buildColorRow()])
     row.orientation = .horizontal
     row.alignment = .centerY
-    row.spacing = 12
-    row.views[2].setContentHuggingPriority(.init(1), for: .horizontal)
+    row.spacing = 16
+    row.setCustomSpacing(8, after: row.arrangedSubviews[1])
+    setFooterAccessory(row)
+  }
+
+  /// `FAMILY` names the section; the feature counts say what the seed above it
+  /// actually varies, so the numbers live with the model that owns them.
+  private func familyHeadingRow() -> NSView {
+    let caption = eyebrow("Family")
+    caption.setContentHuggingPriority(.required, for: .horizontal)
+    traitsLabel.stringValue = [
+      "seed varies shell \(RobotAvatarTraits.shellCount)",
+      "eyes \(RobotAvatarTraits.eyeCount)",
+      "mouth \(RobotAvatarTraits.mouthCount)",
+      "antenna \(RobotAvatarTraits.antennaCount)",
+      "ears \(RobotAvatarTraits.earCount)",
+      "panels \(RobotAvatarTraits.panelCount)",
+    ].joined(separator: " · ")
+    traitsLabel.lineBreakMode = .byTruncatingTail
+    traitsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let spacer = NSView()
+    spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+    let row = NSStackView(views: [caption, spacer, traitsLabel])
+    row.orientation = .horizontal
+    row.alignment = .firstBaseline
+    row.spacing = 14
     return row
   }
 
-  /// The reference set proves a face at 32 px; this proves ours at the two sizes
-  /// the canvas actually draws it — the tile title bar and a menu row.
-  private func buildCanvasRow() -> NSView {
-    let row = NSView()
-    row.wantsLayer = true
-    row.layer?.cornerRadius = theme.cornerRadiusSmall
-    row.layer?.borderWidth = 1
-    row.layer?.backgroundColor = theme.colors.controlTrack.cgColor
-    row.layer?.borderColor = theme.colors.subtleBorder.cgColor
-    let caption = NSTextField(labelWithString: "On canvas")
-    labels.append(caption)
-    var samples: [NSView] = [caption, NSView()]
-    for (size, tip) in [
-      (AgentAvatarView.chromeSize, "Tile title bar"),
-      (AgentAvatarView.menuMarkSize, "Menu row"),
-    ] {
-      let sample = AgentAvatarView(frame: .zero)
-      sample.toolTip = tip
-      sample.translatesAutoresizingMaskIntoConstraints = false
-      sample.widthAnchor.constraint(equalToConstant: size).isActive = true
-      sample.heightAnchor.constraint(equalToConstant: size).isActive = true
-      scaleSamples.append(sample)
-      samples.append(sample)
-    }
-    let stack = NSStackView(views: samples)
-    stack.orientation = .horizontal
-    stack.alignment = .centerY
-    stack.spacing = 10
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    row.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 10),
-      stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -10),
-      stack.topAnchor.constraint(equalTo: row.topAnchor, constant: 5),
-      stack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -5),
-    ])
-    return row
-  }
-
-  /// Six families, three to a row. Each card is one control: the picture is the
-  /// target, and selection is an accent edge rather than a mutated label.
-  private func buildFaceGallery() -> NSView {
+  /// Six families, all drawn at the current seed and color, side by side. Each
+  /// card is one control: the well is the target, and selection is an accent
+  /// edge plus a wash (`MosaicSelectionChrome`), never a mutated label.
+  private func buildFamilyLineup() -> NSView {
     for (index, style) in RobotFaceStyle.allCases.enumerated() {
       let card = AgentFaceCard(frame: .zero)
-      card.eyebrow = String(format: "%02d", index + 1)
       card.caption = style.title
       card.detail = style.blurb
       card.target = self
       card.action = #selector(faceSelected(_:))
       card.tag = index
       card.translatesAutoresizingMaskIntoConstraints = false
-      card.heightAnchor.constraint(greaterThanOrEqualToConstant: 146).isActive = true
-      faceCards.append(card)
+      familyCards.append(card)
     }
-    let grid = NSStackView()
-    grid.orientation = .vertical
-    grid.alignment = .leading
-    grid.spacing = 8
-    for row in stride(from: 0, to: faceCards.count, by: 3) {
-      let line = NSStackView(views: Array(faceCards[row..<min(row + 3, faceCards.count)]))
-      line.orientation = .horizontal
-      line.distribution = .fillEqually
-      line.spacing = 8
-      grid.addArrangedSubview(line)
-      line.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
-    }
-    return grid
+    let lineup = NSStackView(views: familyCards)
+    lineup.orientation = .horizontal
+    lineup.alignment = .top
+    lineup.distribution = .fillEqually
+    lineup.spacing = Self.familySpacing
+    return lineup
   }
 
   private func buildColorRow() -> NSView {
     let colors = NSStackView()
     colors.orientation = .horizontal
-    colors.spacing = 4
+    // 8 pt between 32 pt swatches: the pitch `AccentSwatchButton` publishes.
+    colors.spacing = AccentSwatchButton.pitch - AccentSwatchButton.side
     for accent in WorkspaceAccent.allCases {
       let button = AccentSwatchButton(frame: .zero)
       button.accent = accent
@@ -374,6 +302,12 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
       colors.addArrangedSubview(button)
     }
     return colors
+  }
+
+  private func colorHeading() -> NSTextField {
+    let caption = eyebrow("Color")
+    caption.setContentHuggingPriority(.required, for: .horizontal)
+    return caption
   }
 
   private func buildInstructionsEditor() {
@@ -396,21 +330,38 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     labels.append(instructionsLabel)
   }
 
-  private func label(_ title: String) -> NSTextField {
-    let field = NSTextField(labelWithString: title)
-    labels.append(field)
-    return field
+  /// A section: its parts, spaced 8 unless it needs a tighter or looser fit.
+  /// Members are pinned to the section's width unless listed in `intrinsic` — a
+  /// disclosure row must keep its own width instead of becoming a full-width
+  /// bar with a centered label.
+  private func group(_ views: [NSView], spacing: CGFloat = 8, intrinsic: [NSView] = []) -> NSStackView {
+    let stack = NSStackView(views: views)
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = spacing
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    for view in views where !intrinsic.contains(where: { $0 === view }) {
+      view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+    return stack
   }
 
-  /// The hero portrait, not one of the small faces on a card.
-  var portraitViewForTesting: AgentAvatarView { avatar }
-
-  /// Section heading: the small uppercase eyebrow the reference set uses.
-  private func heading(_ title: String) -> NSTextField {
+  /// Section eyebrow: the small mono caps the reference set uses.
+  private func eyebrow(_ title: String) -> NSTextField {
     let field = NSTextField(labelWithString: title.uppercased())
     headings.append(field)
     return field
   }
+
+  /// The face the draft is drawn with. In this sheet the chosen family's well
+  /// *is* the preview — that is what the lineup is for.
+  var draftFaceForTesting: AgentAvatarView {
+    let index = RobotFaceStyle.allCases.firstIndex(of: draft.faceStyle) ?? 0
+    return familyCards[index].avatarView
+  }
+
+  /// The seed row, for a host that types a seed the way a person does.
+  var seedFieldForTesting: AgentSeedField { seedField }
 
   // MARK: - Theme
 
@@ -418,25 +369,18 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     super.applyTheme()
     guard isViewLoaded else { return }
     nameField.theme = theme
-    avatar.theme = theme
-    shuffleButton.theme = theme
+    seedField.theme = theme
     instructionsToggle.theme = theme
-    for sample in scaleSamples { sample.theme = theme }
     refreshAppearance()
     for label in labels {
-      label.font = theme.fontMedium
+      label.font = theme.fontRegular
       label.textColor = theme.colors.grayText
     }
     for heading in headings {
-      heading.font = theme.fontCaptionSemibold
+      heading.font = theme.fontMonoCaptionMedium
       heading.textColor = theme.colors.grayText
     }
-    for card in identityCards {
-      card.theme = theme
-    }
-    seedValueLabel.font = theme.fontMono
-    seedValueLabel.textColor = theme.colors.text
-    traitsLabel.font = theme.fontCaption
+    traitsLabel.font = theme.fontMonoCaption
     traitsLabel.textColor = theme.colors.grayText
     instructionsView.font = theme.fontRegular
     instructionsView.textColor = theme.colors.text
@@ -452,7 +396,7 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
 
   // MARK: - Actions
 
-  @objc private func identitySelected(_ sender: AgentFaceCard) {
+  @objc private func identitySelected(_ sender: AgentIdentityPill) {
     let index = sender.tag
     let startingFresh = !profiles.indices.contains(index)
     draft = startingFresh ? AgentProfile(name: "") : profiles[index]
@@ -482,7 +426,6 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
     nameField.text = draft.name
     instructionsView.string = draft.instructions
     instructionsView.undoManager?.removeAllActions()
-    avatar.profile = draft
     refreshAppearance()
     errorLabel.isHidden = true
     refreshConfirmState()
@@ -493,12 +436,16 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
   }
 
   /// The header badge shows the draft's robot, in the same well the canvas uses,
-  /// so the sheet that is *about* faces is not the one place without one.
+  /// so the sheet that is *about* faces is not the one place without one. The
+  /// mark is an appearance-independent bitmap: resolve it against this sheet's
+  /// appearance, not whatever the app happens to be drawing with.
   private func refreshHeaderMark() {
-    setHeaderArtwork(
-      AgentAvatarView.mark(
-        for: draft, theme: theme, size: 32, scale: AgentAvatarView.scale(of: view),
-        well: true))
+    view.withEffectiveAppearance {
+      setHeaderArtwork(
+        AgentAvatarView.mark(
+          for: draft, theme: theme, size: 32, scale: AgentAvatarView.scale(of: view),
+          well: true))
+    }
   }
 
   /// A disclosure row: the chevron turns, the label stays put.
@@ -521,34 +468,25 @@ final class AgentIdentityPickerViewController: MosaicSheetViewController {
   }
 
   private func refreshAppearance() {
-    avatar.profile = draft
     refreshHeaderMark()
-    seedValueLabel.stringValue = draft.avatarSeed
-    traitsLabel.stringValue = [
-      "Eyes \(RobotAvatarTraits.eyeCount)",
-      "Mouths \(RobotAvatarTraits.mouthCount)",
-      "Antennas \(RobotAvatarTraits.antennaCount)",
-      "Ears \(RobotAvatarTraits.earCount)",
-      "Panels \(RobotAvatarTraits.panelCount)",
-    ].joined(separator: " · ")
-    for (index, profile) in profiles.enumerated() where identityCards.indices.contains(index) {
-      identityCards[index].theme = theme
-      identityCards[index].state = profile.id == draft.id ? .on : .off
-    }
-    // The last chip starts a fresh identity, so it is the selection whenever the
-    // draft is not one of the saved ones.
-    if let addChip = identityCards.last {
-      addChip.theme = theme
-      addChip.state = profiles.contains { $0.id == draft.id } ? .off : .on
-    }
-    for (index, style) in RobotFaceStyle.allCases.enumerated() where faceCards.indices.contains(index) {
+    seedField.value = draft.avatarSeed
+    for (index, style) in RobotFaceStyle.allCases.enumerated() where familyCards.indices.contains(index) {
       var sample = draft
       sample.faceStyle = style
-      faceCards[index].profile = sample
-      faceCards[index].theme = theme
-      faceCards[index].state = draft.faceStyle == style ? .on : .off
+      familyCards[index].profile = sample
+      familyCards[index].theme = theme
+      familyCards[index].state = draft.faceStyle == style ? .on : .off
     }
-    for sample in scaleSamples { sample.profile = draft }
+    for (index, profile) in profiles.enumerated() where identityPills.indices.contains(index) {
+      identityPills[index].theme = theme
+      identityPills[index].state = profile.id == draft.id ? .on : .off
+    }
+    // The last pill starts a fresh identity, so it is the current one whenever
+    // the draft is not one of the saved identities.
+    if let addPill = identityPills.last {
+      addPill.theme = theme
+      addPill.state = profiles.contains { $0.id == draft.id } ? .off : .on
+    }
     for (index, accent) in WorkspaceAccent.allCases.enumerated() where colorButtons.indices.contains(index) {
       colorButtons[index].state = draft.color == accent ? .on : .off
     }

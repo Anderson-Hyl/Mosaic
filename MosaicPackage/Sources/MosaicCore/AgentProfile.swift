@@ -91,9 +91,9 @@ public enum RobotFaceStyle: String, Codable, CaseIterable, Sendable {
   public var title: String { rawValue.capitalized }
 
   // TODO: localize once a String Catalog is in place.
-  /// The silhouette in one line, for the picker's specimen cards. The seed
+  /// The silhouette in one line, for the picker's family columns. The seed
   /// varies the features; the family owns the shape. Kept short enough to sit
-  /// on one line in a card.
+  /// on one line under a family's well.
   public var blurb: String {
     switch self {
     case .classic: "Side ears and two feet"

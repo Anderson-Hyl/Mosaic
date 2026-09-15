@@ -1,72 +1,27 @@
 import AppKit
 import MosaicCore
 
-/// One face offered as a choice: the face in its own well with a caption, as a
-/// single control, so choosing happens on the picture instead of on a label
-/// beside it. Two scales share the anatomy — a gallery specimen and a compact
-/// chip — so the picker speaks one language for faces and for saved identities.
+/// One family offered as a choice: the face in its own well, the family's name
+/// and the silhouette in one line. In the picker's lineup the **well is the
+/// control** rather than a card around it, so six families can stand in one row
+/// at one seed and be read side by side — choosing an outline is recognizing a
+/// character, not comparing small cards.
 @MainActor
 public final class AgentFaceCard: NSButton {
-  public enum Scale {
-    /// A gallery specimen: eyebrow, large well, name and a detail line.
-    case specimen
-    /// A compact chip: small well and a one-line name.
-    case chip
-
-    var well: CGFloat {
-      switch self {
-      // 75 pt leaves a 60 pt face once the well's padding is taken out, which
-      // is five whole device pixels per unit on a 2x display.
-      case .specimen: 75
-      case .chip: 34
-      }
-    }
-
-    var padding: CGFloat {
-      switch self {
-      case .specimen: 10
-      case .chip: 8
-      }
-    }
-
-    var verticalPadding: CGFloat {
-      switch self {
-      case .specimen: 8
-      case .chip: 6
-      }
-    }
-
-    var showsEyebrow: Bool { self == .specimen }
-    var showsDetail: Bool { self == .specimen }
-  }
-
-  public var scale: Scale = .specimen {
-    didSet {
-      applyScale()
-      refreshAppearance()
-      invalidateIntrinsicContentSize()
-    }
-  }
+  /// The gap between the well and the name, and between the name and the
+  /// silhouette note: the reference set's rhythm inside a family column.
+  private static let captionGap: CGFloat = 11
+  private static let detailGap: CGFloat = 3
+  /// Share of the well the face fills, matching `AgentAvatarView.wellPadding`.
+  private static let faceFraction: CGFloat = 0.8
+  /// The silhouette note reserves two lines, so one long blurb cannot make its
+  /// column taller than its neighbours.
+  private static let detailLines: CGFloat = 2
 
   public var profile: AgentProfile? {
     didSet {
       avatar.profile = profile
       setAccessibilityLabel(profile.map { "\($0.faceStyle.title) face" })
-    }
-  }
-
-  /// A glyph in the well instead of a face — for a card that is an *action*
-  /// rather than a profile, like "New identity". Never used to stand in for a
-  /// profile, which always shows its own robot.
-  public var symbol: String? {
-    didSet {
-      symbolView.image = symbol.flatMap {
-        NSImage(systemSymbolName: $0, accessibilityDescription: caption)
-      }
-      symbolView.symbolConfiguration = .init(
-        pointSize: scale == .specimen ? 20 : 13, weight: .medium)
-      symbolView.isHidden = symbol == nil
-      refreshAppearance()
     }
   }
 
@@ -77,37 +32,34 @@ public final class AgentFaceCard: NSButton {
     }
   }
 
-  /// A small label above the well — the family's place in the set ("01").
-  public var eyebrow: String? {
-    didSet { eyebrowLabel.stringValue = eyebrow ?? ""; refreshLayout() }
-  }
-
-  /// The family name, or the identity name, under the well.
+  /// The family name, under the well.
   public var caption: String = "" {
     didSet { captionLabel.stringValue = caption }
   }
 
-  /// What the seed varies in this family, in one line.
+  /// What the family's silhouette is, in one line.
   public var detail: String? {
-    didSet { detailLabel.stringValue = detail ?? ""; refreshLayout() }
+    didSet {
+      detailLabel.stringValue = detail ?? ""
+      refreshLayout()
+    }
   }
 
   public override var state: NSControl.StateValue {
     didSet { refreshAppearance() }
   }
 
-  private let eyebrowLabel = NSTextField(labelWithString: "")
-  private let captionLabel = NSTextField(labelWithString: "")
-  private let detailLabel = NSTextField(labelWithString: "")
+  /// The face this card draws, for a host that wants to preview its own draft
+  /// through the card the draft is chosen on.
+  public var avatarView: AgentAvatarView { avatar }
+
+  private let well = AgentFaceWell(frame: .zero)
   private let avatar = AgentAvatarView(frame: .zero)
-  private let symbolView = NSImageView(frame: .zero)
-  private let column = NSStackView()
-  private var wellConstraints: [NSLayoutConstraint] = []
+  private let captionLabel = NSTextField(labelWithString: "")
+  private let detailLabel = NSTextField(wrappingLabelWithString: "")
+  private var detailHeight: NSLayoutConstraint?
+  private var isHovered = false
   private var isPressed = false
-  private var leadingPadding: NSLayoutConstraint?
-  private var trailingPadding: NSLayoutConstraint?
-  private var topPadding: NSLayoutConstraint?
-  private var bottomPadding: NSLayoutConstraint?
 
   public override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -115,93 +67,87 @@ public final class AgentFaceCard: NSButton {
     title = ""
     setButtonType(.momentaryPushIn)
     wantsLayer = true
+    // The card is the target, not the plate: the well draws the border and the
+    // wash so it can be the picture a family is judged by.
+    layer?.backgroundColor = NSColor.clear.cgColor
 
-    avatar.showsWell = true
+    well.translatesAutoresizingMaskIntoConstraints = false
+    avatar.showsWell = false
     avatar.translatesAutoresizingMaskIntoConstraints = false
-    symbolView.imageScaling = .scaleProportionallyDown
-    symbolView.isHidden = true
-    symbolView.translatesAutoresizingMaskIntoConstraints = false
+    well.addSubview(avatar)
 
-    eyebrowLabel.alignment = .center
     captionLabel.alignment = .center
-    detailLabel.alignment = .center
-    detailLabel.lineBreakMode = .byTruncatingTail
     captionLabel.lineBreakMode = .byTruncatingTail
+    captionLabel.maximumNumberOfLines = 1
+    captionLabel.translatesAutoresizingMaskIntoConstraints = false
+    detailLabel.alignment = .center
+    detailLabel.lineBreakMode = .byWordWrapping
+    detailLabel.maximumNumberOfLines = Int(Self.detailLines)
+    detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    column.orientation = .vertical
-    column.alignment = .centerX
-    column.spacing = 4
-    column.translatesAutoresizingMaskIntoConstraints = false
-    for view in [eyebrowLabel, avatar, captionLabel, detailLabel] {
-      column.addArrangedSubview(view)
-    }
-    column.addSubview(symbolView)
+    addSubview(well)
+    addSubview(captionLabel)
+    addSubview(detailLabel)
+
+    let detailHeight = detailLabel.heightAnchor.constraint(equalToConstant: 0)
+    self.detailHeight = detailHeight
     NSLayoutConstraint.activate([
-      symbolView.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
-      symbolView.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
-      symbolView.widthAnchor.constraint(equalTo: avatar.widthAnchor),
-      symbolView.heightAnchor.constraint(equalTo: avatar.heightAnchor),
+      well.leadingAnchor.constraint(equalTo: leadingAnchor),
+      well.trailingAnchor.constraint(equalTo: trailingAnchor),
+      well.topAnchor.constraint(equalTo: topAnchor),
+      well.heightAnchor.constraint(equalTo: well.widthAnchor),
+
+      avatar.centerXAnchor.constraint(equalTo: well.centerXAnchor),
+      avatar.centerYAnchor.constraint(equalTo: well.centerYAnchor),
+      avatar.widthAnchor.constraint(equalTo: well.widthAnchor, multiplier: Self.faceFraction),
+      avatar.heightAnchor.constraint(equalTo: avatar.widthAnchor),
+
+      captionLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      captionLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+      captionLabel.topAnchor.constraint(equalTo: well.bottomAnchor, constant: Self.captionGap),
+
+      detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+      detailLabel.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: Self.detailGap),
+      detailHeight,
+      detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
-    addSubview(column)
-    let leading = column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Scale.specimen.padding)
-    let trailing = column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Scale.specimen.padding)
-    let top = column.topAnchor.constraint(equalTo: topAnchor, constant: Scale.specimen.verticalPadding)
-    let bottom = column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Scale.specimen.verticalPadding)
-    leadingPadding = leading
-    trailingPadding = trailing
-    topPadding = top
-    bottomPadding = bottom
-    NSLayoutConstraint.activate([leading, trailing, top, bottom])
+
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+        owner: self,
+        userInfo: nil
+      )
+    )
+
     setAccessibilityRole(.button)
-    applyScale()
+    refreshLayout()
     refreshAppearance()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  public override var isFlipped: Bool { true }
-
-  private func applyScale() {
-    NSLayoutConstraint.deactivate(wellConstraints)
-    wellConstraints = [
-      avatar.widthAnchor.constraint(equalToConstant: scale.well),
-      avatar.heightAnchor.constraint(equalToConstant: scale.well),
-    ]
-    NSLayoutConstraint.activate(wellConstraints)
-    symbolView.symbolConfiguration = .init(
-      pointSize: scale == .specimen ? 20 : 13, weight: .medium)
-    column.spacing = scale == .specimen ? 4 : 5
-    leadingPadding?.constant = scale.padding
-    trailingPadding?.constant = -scale.padding
-    topPadding?.constant = scale.verticalPadding
-    bottomPadding?.constant = -scale.verticalPadding
-    refreshLayout()
-  }
-
   private func refreshLayout() {
-    eyebrowLabel.isHidden = !scale.showsEyebrow || (eyebrow ?? "").isEmpty
-    detailLabel.isHidden = !scale.showsDetail || (detail ?? "").isEmpty
+    detailLabel.isHidden = (detail ?? "").isEmpty
   }
 
   private func refreshAppearance() {
     let chosen = state == .on
-    eyebrowLabel.font = theme.fontMonoCaptionMedium
-    eyebrowLabel.textColor = chosen ? theme.colors.accent : theme.colors.grayText
-    captionLabel.font = scale == .specimen ? theme.fontMedium : theme.fontCaption
-    captionLabel.textColor = theme.colors.text
+    captionLabel.font = theme.fontSemibold
+    captionLabel.textColor = chosen || isHovered ? theme.colors.text : theme.colors.grayText
     detailLabel.font = theme.fontCaption
     detailLabel.textColor = theme.colors.grayText
-    symbolView.contentTintColor = chosen ? theme.colors.accent : theme.colors.grayText
-    symbolView.wantsLayer = true
-    symbolView.layer?.cornerRadius = scale == .specimen ? theme.cornerRadiusSmall : theme.cornerRadiusNested
-    symbolView.layer?.backgroundColor = symbol == nil ? nil : theme.colors.canvasBackground.cgColor
-    layer?.cornerRadius = scale == .specimen ? theme.cornerRadiusMedium : theme.cornerRadiusSmall
-    layer?.borderWidth = chosen ? MosaicSelectionChrome.selectedBorderWidth : 1
-    layer?.borderColor = (chosen || isPressed ? theme.colors.accent : theme.colors.subtleBorder).cgColor
-    layer?.backgroundColor = (chosen || isPressed)
-      ? theme.colors.accent.withAlphaComponent(theme.alphaSelected).cgColor
-      : theme.colors.controlTrack.cgColor
+    detailHeight?.constant = detailLabel.isHidden
+      ? 0
+      : (theme.fontCaption.boundingRectForFont.height * Self.detailLines).rounded(.up)
+
+    well.theme = theme
+    well.isChosen = chosen
+    well.isHovered = isHovered
+    well.isPressed = isPressed
   }
 
   /// The card is the target: one click chooses it, on release inside its
@@ -224,8 +170,58 @@ public final class AgentFaceCard: NSButton {
     }
   }
 
+  public override func mouseEntered(with event: NSEvent) {
+    guard isEnabled else { return }
+    isHovered = true
+    refreshAppearance()
+  }
+
   public override func mouseExited(with event: NSEvent) {
+    isHovered = false
     isPressed = false
     refreshAppearance()
+  }
+}
+
+/// The recessed plate a family's face is judged in. The well owns the border,
+/// the hover step and the app's selection wash, because in the lineup the well
+/// is the control rather than a card around it.
+@MainActor
+private final class AgentFaceWell: NSView {
+  var theme: MosaicTheme = .standard { didSet { refresh() } }
+  var isChosen = false { didSet { refresh() } }
+  var isHovered = false { didSet { refresh() } }
+  var isPressed = false { didSet { refresh() } }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  /// The plate is an `NSColor` snapshotted into a `CGColor`, so it has to be
+  /// resolved again when the view moves into a window with another appearance.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refresh()
+  }
+
+  private func refresh() {
+    guard let layer else { return }
+    withEffectiveAppearance {
+      layer.cornerRadius = theme.cornerRadiusMedium
+      theme.paintSelection(
+        on: layer,
+        isSelected: isChosen,
+        isHovered: isHovered,
+        isPressed: isPressed,
+        plate: theme.colors.controlTrack,
+        idleBorder: theme.colors.subtleBorder
+      )
+    }
   }
 }

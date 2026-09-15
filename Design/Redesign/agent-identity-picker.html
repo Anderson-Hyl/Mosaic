@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · New agent identity — 重新设计</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --page: #15191F;
+    --page-fg: #F2F5FA;
+    --page-muted: #9BA5B2;
+    --page-body: #C4CBD6;
+    --page-line: rgba(255, 255, 255, .09);
+
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+    --id-blue: #2D74CC;
+    --id-teal: #3E9294;
+    --id-orange: #D29752;
+    --id-green: #7CB878;
+    --id-pink: #C98BC4;
+    --id-red: #D96B66;
+  }
+
+  html, body { margin: 0; }
+  body {
+    background: var(--page);
+    color: var(--page-fg);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    padding: 56px 40px 96px;
+  }
+  .board { max-width: 1100px; margin: 0 auto; }
+  :focus-visible { outline: 2px solid var(--id-blue); outline-offset: 2px; }
+
+  .eyebrow {
+    margin: 0; font-family: var(--font-mono); font-size: 11px;
+    letter-spacing: .16em; text-transform: uppercase; color: var(--page-muted);
+  }
+  h1 {
+    margin: 14px 0 0; max-width: 34ch;
+    font-family: var(--font-ui); font-size: clamp(26px, 3.1vw, 34px);
+    font-weight: 600; letter-spacing: -.02em; line-height: 1.32;
+    text-wrap: balance;
+  }
+  .lede {
+    margin: 16px 0 0; max-width: 70ch; font-size: 15px; line-height: 1.8;
+    color: var(--page-muted); text-wrap: balance;
+  }
+  .lede b { color: var(--page-fg); font-weight: 600; }
+
+  .figure { margin-top: 52px; }
+  .figcap {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em;
+    color: var(--page-muted);
+  }
+  .figkey {
+    display: inline-grid; place-items: center; width: 20px; height: 20px;
+    border-radius: 5px; border: 1px solid var(--page-line);
+    color: var(--page-fg); font-size: 10.5px;
+  }
+  .stage {
+    border-radius: 18px; padding: 42px; border: 1px solid var(--page-line);
+    overflow: hidden;
+  }
+  .stage.dark { background: #101318; }
+  .stage.light { background: #E6EBF2; border-color: rgba(0, 0, 0, .08); }
+
+  .sheetwrap { position: relative; overflow: hidden; }
+
+  .notes {
+    margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--page-line);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 26px;
+  }
+  .note .k {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--page-muted);
+  }
+  .note p { margin: 9px 0 0; font-size: 13px; line-height: 1.7; color: var(--page-body); text-wrap: balance; }
+
+  /* ── the sheet ────────────────────────────────────────────── */
+  .sheet {
+    width: 940px; transform-origin: top left;
+    border-radius: 14px; overflow: hidden;
+    font-family: var(--font-ui); font-size: 13px; line-height: 1.45;
+    background: var(--s-surface); color: var(--s-fg);
+    border: 1px solid var(--s-hair);
+    box-shadow: 0 34px 74px -26px rgba(0, 0, 0, .8), 0 2px 7px rgba(0, 0, 0, .5);
+
+    --s-surface: #292B2F;
+    --s-fg: #F2F5FA;
+    --s-muted: #A2ABB8;
+    --s-border: #38404D;
+    --s-hover-border: #5C6877;
+    --s-well: #15191F;
+    --s-raised: #38404D;
+    --s-hair: rgba(255, 255, 255, .09);
+    --s-footer: rgba(0, 0, 0, .14);
+    --s-hover: rgba(255, 255, 255, .055);
+    --s-accent: #2D74CC;
+    --s-accent-hover: #245FA8;
+    --s-sel-wash: rgba(45, 116, 204, .22);
+    --s-on-accent: #FFFFFF;
+    --s-well-ring: rgba(255, 255, 255, .09);
+    --s-glow-a: .30;
+  }
+  .sheet.light {
+    --s-surface: #F4F4F5;
+    --s-fg: #15191F;
+    --s-muted: #626C7A;
+    --s-border: #E1E6ED;
+    --s-hover-border: #AAB4C1;
+    --s-well: #F2F5FA;
+    --s-raised: #E1E6ED;
+    --s-hair: rgba(0, 0, 0, .08);
+    --s-footer: rgba(0, 0, 0, .035);
+    --s-hover: rgba(0, 0, 0, .045);
+    --s-sel-wash: rgba(45, 116, 204, .13);
+    --s-well-ring: rgba(0, 0, 0, .10);
+    --s-glow-a: .18;
+    box-shadow: 0 34px 74px -28px rgba(0, 0, 0, .5), 0 2px 7px rgba(0, 0, 0, .28);
+  }
+  .sheet :focus-visible { outline: 2px solid var(--s-accent); outline-offset: 2px; }
+
+  /* header */
+  .sh-head {
+    display: flex; align-items: center; gap: 20px;
+    padding: 15px 22px 14px; border-bottom: 1px solid var(--s-hair);
+  }
+  .sh-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.012em; }
+  .sh-sub { margin: 3px 0 0; font-size: 12px; color: var(--s-muted); }
+  .pills { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; height: 30px;
+    padding: 0 11px 0 5px; border-radius: 999px; flex: none;
+    background: transparent; border: 1px solid var(--s-border);
+    color: var(--s-muted); font: inherit; font-size: 12px; cursor: pointer;
+    transition: background .13s ease, border-color .13s ease, color .13s ease;
+  }
+  .pill:hover { background: var(--s-hover); border-color: var(--s-hover-border); color: var(--s-fg); }
+  .pill.current { background: var(--s-raised); border-color: transparent; color: var(--s-fg); }
+  .pill.noicon { padding: 0 12px; gap: 6px; }
+  .pill-face {
+    display: block; flex: none; width: 22px; height: 22px;
+    border-radius: 6px; overflow: hidden; background: var(--s-well);
+    box-shadow: inset 0 0 0 1px var(--s-well-ring);
+  }
+  .pill svg { color: currentColor; }
+
+  /* seed bar — the one generator */
+  .sh-seed { padding: 16px 22px 0; }
+  .seedfield {
+    display: flex; align-items: center; height: 34px;
+    border: 1px solid var(--s-border); border-radius: 6px; background: var(--s-well);
+    transition: border-color .13s ease, box-shadow .13s ease;
+  }
+  .seedfield:hover { border-color: var(--s-hover-border); }
+  .seedfield:focus-within { border-color: var(--s-accent); box-shadow: 0 0 0 3px var(--s-sel-wash); }
+  .seed-prefix {
+    flex: none; padding: 0 0 0 11px;
+    font-family: var(--font-mono); font-size: 12px; color: var(--s-muted);
+  }
+  .seedinput {
+    flex: 1; min-width: 0; height: 100%; padding: 0 10px;
+    background: transparent; border: 0; outline: none;
+    color: var(--s-fg); font-family: var(--font-mono); font-size: 12.5px;
+  }
+  .seedinput::placeholder { color: var(--s-muted); }
+  .shuffle {
+    display: inline-flex; align-items: center; gap: 7px; flex: none;
+    height: 100%; padding: 0 13px; border: 0;
+    border-left: 1px solid var(--s-border);
+    background: transparent; color: var(--s-fg);
+    font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+    transition: background .13s ease;
+  }
+  .shuffle:hover { background: var(--s-hover); }
+  .shuffle svg { color: var(--s-muted); transition: color .13s ease; }
+  .shuffle:hover svg { color: var(--s-fg); }
+
+  /* lineup */
+  .sh-rowhead {
+    display: flex; align-items: baseline; gap: 14px;
+    padding: 20px 22px 0;
+  }
+  .mono {
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--s-muted);
+  }
+  .mono.dim { margin-left: auto; letter-spacing: .02em; text-transform: none; font-size: 11px; }
+
+  .lineup {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px; padding: 9px 22px 0;
+  }
+  .fam {
+    display: flex; flex-direction: column; align-items: center;
+    padding: 0; border: 0; background: none; color: inherit;
+    font: inherit; text-align: center; cursor: pointer;
+  }
+  .famwell {
+    position: relative; width: 100%; aspect-ratio: 1 / 1;
+    border-radius: 10px; border: 1px solid var(--s-border);
+    background-color: var(--s-well); overflow: hidden;
+    display: grid; place-items: center;
+    transition: border-color .14s ease, background-color .14s ease;
+  }
+  .famwell::before, .famwell::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    transition: opacity .18s ease;
+  }
+  .famwell::before {
+    z-index: 0; opacity: 0;
+    background-image: radial-gradient(58% 54% at 50% 47%,
+      rgba(var(--glow-rgb), var(--s-glow-a)),
+      rgba(var(--glow-rgb), calc(var(--s-glow-a) * .3)) 54%, transparent 74%);
+  }
+  .famwell::after { z-index: 1; opacity: 0; background: var(--s-sel-wash); }
+  .famwell canvas { position: relative; z-index: 2; }
+  .fam:hover .famwell { border-color: var(--s-hover-border); }
+  .fam.sel .famwell { border-color: var(--s-accent); }
+  .fam.sel .famwell::before, .fam.sel .famwell::after { opacity: 1; }
+
+  .famname {
+    margin-top: 11px; font-size: 13px; font-weight: 600;
+    color: var(--s-muted); transition: color .13s ease;
+  }
+  .fam:hover .famname, .fam.sel .famname { color: var(--s-fg); }
+  .famblurb { margin-top: 3px; height: 2.6em; font-size: 11px; line-height: 1.3; color: var(--s-muted); }
+
+  /* instructions */
+  .sh-instr { padding: 18px 22px 0; }
+  .disc {
+    display: inline-flex; align-items: center; gap: 8px; padding: 5px 0;
+    border: 0; background: none; color: var(--s-fg);
+    font: inherit; font-size: 12.5px; cursor: pointer;
+  }
+  .disc .dim { color: var(--s-muted); }
+  .chev { display: inline-flex; color: var(--s-muted); transition: transform .16s ease, color .13s ease; }
+  .disc[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .disc:hover .chev { color: var(--s-fg); }
+  .instr { display: none; margin: 9px 0 2px; }
+  .instr[data-open="true"] { display: block; }
+  .instr textarea {
+    width: 100%; height: 84px; padding: 9px 11px; resize: vertical;
+    border: 1px solid var(--s-border); border-radius: 6px; background: var(--s-well);
+    color: var(--s-fg); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.6;
+    outline: none; transition: border-color .13s ease, box-shadow .13s ease;
+  }
+  .instr textarea::placeholder { color: var(--s-muted); }
+  .instr textarea:focus { border-color: var(--s-accent); box-shadow: 0 0 0 3px var(--s-sel-wash); }
+
+  /* commit bar */
+  .sh-commit {
+    display: flex; align-items: center; gap: 22px;
+    margin-top: 20px; padding: 14px 22px;
+    border-top: 1px solid var(--s-hair); background: var(--s-footer);
+  }
+  .namefield {
+    flex: none; width: 268px; height: 34px; padding: 0 11px;
+    border: 1px solid var(--s-border); border-radius: 6px; background: var(--s-well);
+    color: var(--s-fg); font-family: var(--font-ui); font-size: 14px; font-weight: 500;
+    outline: none; transition: border-color .13s ease, box-shadow .13s ease;
+  }
+  .namefield::placeholder { color: var(--s-muted); font-weight: 400; }
+  .namefield:hover { border-color: var(--s-hover-border); }
+  .namefield:focus { border-color: var(--s-accent); box-shadow: 0 0 0 3px var(--s-sel-wash); }
+
+  .colorblock { display: flex; align-items: center; gap: 10px; }
+  .swatches { display: flex; gap: 8px; }
+  .swatch {
+    width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px;
+    background: var(--sw); cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22);
+    transition: box-shadow .14s ease, transform .14s ease;
+  }
+  .swatch:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .28), 0 0 0 2px var(--s-hover-border);
+  }
+  .swatch.sel {
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22),
+                0 0 0 2px var(--s-surface), 0 0 0 4px var(--s-accent);
+  }
+  .btnrow { display: flex; gap: 8px; margin-left: auto; }
+  .btn {
+    height: 34px; padding: 0 15px; border-radius: 6px;
+    border: 1px solid transparent; font-family: inherit;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: background .13s ease, border-color .13s ease;
+  }
+  .btn.ghost { background: transparent; border-color: var(--s-border); color: var(--s-fg); }
+  .btn.ghost:hover { background: var(--s-hover); border-color: var(--s-hover-border); }
+  .btn.primary { background: var(--s-accent); color: var(--s-on-accent); padding: 0 16px; }
+  .btn.primary:hover { background: var(--s-accent-hover); }
+
+  @media (max-width: 900px) {
+    body { padding: 36px 22px 64px; }
+    .stage { padding: 20px; border-radius: 14px; }
+    .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 560px) {
+    .notes { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="board">
+
+  <header>
+    <p class="eyebrow">Mosaic · Agent identity</p>
+    <h1>同一颗种子，六个家族，并排站开</h1>
+    <p class="lede">Mosaic 的身份只有四个变量：<b>seed</b> 决定五官，<b>family</b> 决定轮廓，<b>color</b> 决定光照，<b>name</b> 决定它叫什么。这一版把它们排成一次挑选——六个家族在同一颗种子下同时出现，先看见，再决定。</p>
+  </header>
+
+  <section class="figure" data-od-id="figure-dark">
+    <div class="figcap"><span class="figkey">A</span><span>New agent identity · 深色 · 可交互：点家族、换颜色、shuffle 种子</span></div>
+    <div class="stage dark">
+      <div class="sheetwrap"><div class="sheet dark" id="sheet-dark" data-od-id="sheet-dark"></div></div>
+    </div>
+  </section>
+
+  <section class="figure" data-od-id="figure-light">
+    <div class="figcap"><span class="figkey">B</span><span>同一张表 · 浅色外观 · 身份色在两种外观下取同一个值</span></div>
+    <div class="stage light">
+      <div class="sheetwrap"><div class="sheet light" id="sheet-light" data-od-id="sheet-light"></div></div>
+    </div>
+  </section>
+
+  <section class="notes" data-od-id="design-notes">
+    <div class="note">
+      <div class="k">Seed</div>
+      <p>seed 是脸部唯一的开关，所以它和 shuffle 合成同一条控件，横在整张表的最上面。</p>
+    </div>
+    <div class="note">
+      <div class="k">Family</div>
+      <p>六个家族用同一颗种子并排渲染。选轮廓是指认一个角色，不是在小卡里逐块比对。</p>
+    </div>
+    <div class="note">
+      <div class="k">Color</div>
+      <p>身份色是绝对色，用 32pt 实心色块呈现——正是 app 里 AccentSwatchButton 的尺寸与 8pt 间距。</p>
+    </div>
+    <div class="note">
+      <div class="k">Commit</div>
+      <p>名字、颜色、主按钮收进底部一条 commit bar，整张表只有一个实心按钮。</p>
+    </div>
+  </section>
+
+</div>
+
+<script>
+const M64 = (1n << 64n) - 1n;
+
+const STYLES = ["classic", "visor", "cyclops", "cat", "satellite", "arcade"];
+const STYLE_TITLE = { classic: "Classic", visor: "Visor", cyclops: "Cyclops", cat: "Cat", satellite: "Satellite", arcade: "Arcade" };
+const STYLE_BLURB = {
+  classic: "Side ears and two feet", visor: "One wide lens", cyclops: "A single large eye",
+  cat: "Ears and whiskers", satellite: "Side panels", arcade: "Console ledge"
+};
+const COLORS = ["blue", "teal", "orange", "green", "pink", "red"];
+const COLOR_TITLE = { blue: "Blue", teal: "Teal", orange: "Orange", green: "Green", pink: "Pink", red: "Red" };
+
+const SEED_WORDS = ["amber","basalt","cinder","cobalt","delta","ember","flint","garnet","harbor","indigo",
+  "jasper","kelp","lantern","nimbus","onyx","prism","quartz","rivet","sable","tundra","umber","verdigris","willow","zircon"];
+
+const PROFILES = [
+  { id: "builder", name: "Builder", seed: "mosaic-builder-v1", style: "classic", color: "blue" },
+  { id: "reviewer", name: "Reviewer", seed: "mosaic-reviewer-v1", style: "classic", color: "blue" },
+  { id: "scout", name: "Scout", seed: "willow-317", style: "cat", color: "teal" }
+];
+
+/* ── seed → traits → robot. Ported from RobotAvatarTraits.swift + LayeredRobotAvatar.swift, verified against Swift. ── */
+function avatarCode(seed) {
+  let h = 14695981039346656037n;
+  for (const b of new TextEncoder().encode(seed)) h = ((h ^ BigInt(b)) * 1099511628211n) & M64;
+  return h;
+}
+function traits(code) {
+  const pick = (salt, count) => {
+    let v = (code + salt) & M64;
+    v = ((v ^ (v >> 30n)) * 0xbf58476d1ce4e5b9n) & M64;
+    v = ((v ^ (v >> 27n)) * 0x94d049bb133111ebn) & M64;
+    return Number(((v ^ (v >> 31n)) & M64) % BigInt(count));
+  };
+  return {
+    shell: pick(0x9e3779b97f4a7c15n, 3), eyes: pick(0x243f6a8885a308d3n, 8),
+    mouth: pick(0x13198a2e03707344n, 6), antenna: pick(0xa4093822299f31d0n, 5),
+    ears: pick(0x082efa98ec4e6c89n, 4), panel: pick(0x452821e638d01377n, 4)
+  };
+}
+function randomSeed() {
+  return SEED_WORDS[Math.floor(Math.random() * SEED_WORDS.length)] + "-" + (100 + Math.floor(Math.random() * 900));
+}
+
+const docCSS = getComputedStyle(document.documentElement);
+function accentRGB(name) {
+  const hex = docCSS.getPropertyValue("--id-" + name).trim();
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const rgb = (c) => "rgb(" + c[0].toFixed(2) + "," + c[1].toFixed(2) + "," + c[2].toFixed(2) + ")";
+const BLACK = [0, 0, 0], WHITE = [255, 255, 255];
+
+function robotColors(base) {
+  return {
+    body: base,
+    shadow: mix(base, BLACK, 0.40),
+    highlight: mix(base, WHITE, 0.38),
+    screen: mix(base, BLACK, 0.88),
+    lens: mix(base, WHITE, 0.76),
+    reflection: mix(base, BLACK, 0.74)
+  };
+}
+
+function drawRobot(ctx, well, seed, style, colorName, scale) {
+  const art = well * 0.8;
+  const device = art * scale;
+  const fine = Math.floor(device / 24) >= 2;
+  const units = fine ? 24 : 12;
+  const unitDevice = Math.max(1, Math.floor(device / units));
+  const step = fine ? 1 : 2;
+  const detailed = unitDevice >= 3;
+  const unit = unitDevice / scale;
+
+  const side = units * unit;
+  const originX = Math.floor((well / 2 - side / 2) * scale) / scale;
+  const originY = Math.floor((well / 2 - side / 2) * scale) / scale;
+
+  const t = traits(avatarCode(seed));
+  const c = robotColors(accentRGB(colorName));
+
+  const block = (x, y, w, h, col) => {
+    const cx = Math.floor(x / step), cy = Math.floor(y / step);
+    const cw = Math.max(1, Math.floor((w + step - 1) / step));
+    const ch = Math.max(1, Math.floor((h + step - 1) / step));
+    ctx.fillStyle = rgb(col);
+    ctx.fillRect(originX + cx * unit, originY + cy * unit, cw * unit, ch * unit);
+  };
+  const shell = (x, y, w, h) => {
+    block(x, y, w, h, c.shadow);
+    block(x, y, w - 1, h - 1, c.body);
+    block(x, y, w - 1, 1, c.highlight);
+    if (detailed) block(x, y + 1, 1, h - 2, c.highlight);
+  };
+
+  switch (style) {
+    case "classic": {
+      const inset = t.shell === 0 ? 1 : 0;
+      shell(3 + inset, 5, 18 - inset * 2, 15); shell(5, 4, 14, 2);
+      shell(6, 20, 4, 3); shell(14, 20, 4, 3); break;
+    }
+    case "visor":
+      shell(3, 5, 18, 15); shell(5 - t.shell, 3, 14 + t.shell * 2, 3); shell(6, 20, 12, 2); break;
+    case "cyclops":
+      shell(5, 3, 14, 18); shell(3, 6, 18, 12);
+      if (t.shell === 1) shell(7, 1, 10, 3);
+      if (t.shell === 2) { shell(4, 19, 4, 3); shell(16, 19, 4, 3); } break;
+    case "cat": {
+      const ew = 3 + (t.ears % 2) * 2, ey = 1 + Math.floor(t.ears / 2) * 2;
+      shell(3, ey, ew, 8 - ey); shell(21 - ew, ey, ew, 8 - ey);
+      block(4, ey + 2, ew - 2, 2, c.screen); block(22 - ew, ey + 2, ew - 2, 2, c.screen);
+      shell(3, 7, 18, 12); shell(5 + t.shell, 19, 14 - t.shell * 2, 3); break;
+    }
+    case "satellite":
+      shell(5, 4, 14, 17); shell(0, 6 - t.shell, 4, 13 + t.shell); shell(20, 6 - t.shell, 4, 13 + t.shell);
+      block(1, 8, 2, 8, c.screen); block(21, 8, 2, 8, c.screen);
+      block(3, 11, 3, 3, c.shadow); block(18, 11, 3, 3, c.shadow);
+      if (detailed) for (let y = 9; y <= 15; y += 3) { block(1, y, 2, 1, c.highlight); block(21, y, 2, 1, c.highlight); }
+      break;
+    case "arcade":
+      shell(4, 2, 16, 20); shell(3 - t.shell, 21, 18 + t.shell * 2, 2);
+      block(7, 18, 1, 3, c.screen); block(6, 19, 3, 1, c.screen); block(15, 19, 2, 1, c.lens); break;
+  }
+
+  if (style !== "cat" && style !== "arcade") {
+    switch (t.antenna) {
+      case 0: block(11, 1, 2, 4, c.shadow); block(10, 0, 4, 2, c.lens); break;
+      case 1: block(7, 1, 1, 4, c.shadow); block(16, 1, 1, 4, c.shadow); block(6, 0, 3, 2, c.highlight); block(15, 0, 3, 2, c.highlight); break;
+      case 2: block(10, 1, 4, 3, c.shadow); block(8, 0, 8, 1, c.highlight); break;
+      case 3: block(11, 2, 2, 2, c.shadow); block(9, 1, 6, 1, c.lens); break;
+    }
+  }
+  if (style !== "satellite" && style !== "cat") {
+    const y = 8 + t.ears;
+    if (t.ears < 3) { shell(1, y, 3, 5 - t.ears); shell(20, y, 3, 5 - t.ears); }
+  }
+
+  const screenY = style === "cat" ? 8 : 7;
+  const screenH = style === "arcade" ? 10 : 11;
+  block(5, screenY - 1, 14, screenH + 1, c.shadow);
+  block(5, screenY, 14, screenH, c.screen);
+  if (detailed) block(6, screenY, 12, 1, c.reflection);
+  const eyeY = screenY + 2;
+
+  if (style === "cyclops") {
+    const w = t.eyes < 4 ? 8 : 10, x = 12 - w / 2;
+    block(x, eyeY - 1, w, 5, c.body); block(x + 1, eyeY, w - 2, 3, c.shadow);
+    block(9 + t.eyes % 4, eyeY, 3, t.eyes % 2 === 0 ? 3 : 2, c.lens);
+  } else if (style === "visor") {
+    block(6, eyeY, 12, 3, c.body); block(7 + t.eyes, eyeY, 3, 3, c.lens);
+    if (t.eyes % 2 === 0) block(6, eyeY + 2, 12, 1, c.shadow);
+  } else {
+    for (const x of [7, 14]) {
+      switch (t.eyes) {
+        case 0: block(x, eyeY, 3, 3, c.lens); break;
+        case 1: block(x, eyeY + 1, 3, 1, c.lens); break;
+        case 2: block(x, eyeY, 3, 1, c.lens); block(x, eyeY + 1, 1, 2, c.lens); block(x + 2, eyeY + 1, 1, 2, c.lens); break;
+        case 3: block(x, eyeY, 3, 4, c.body); block(x + 1, eyeY + 1, 1, 2, c.lens); break;
+        case 4: block(x + 1, eyeY, 2, 4, c.lens); break;
+        case 5: block(x, eyeY + 1, 4, 1, c.lens); block(x + 1, eyeY, 1, 3, c.lens); break;
+        case 6: block(x, eyeY, 3, 3, c.lens); block(x + 1, eyeY + 1, 1, 1, c.screen); break;
+        default: block(x, eyeY, 2, 2, c.lens); block(x + 1, eyeY + 2, 2, 1, c.lens);
+      }
+    }
+  }
+
+  const mouthY = screenY + 7;
+  switch (t.mouth) {
+    case 0: block(9, mouthY, 6, 1, c.body); break;
+    case 1: block(8, mouthY, 2, 1, c.body); block(14, mouthY, 2, 1, c.body); block(10, mouthY + 1, 4, 1, c.body); break;
+    case 2: for (let x = 9; x <= 15; x += 2) block(x, mouthY, 1, 2, c.body); break;
+    case 3: block(10, mouthY - 1, 4, 3, c.body); block(11, mouthY, 2, 1, c.screen); break;
+    case 4: block(8, mouthY, 3, 1, c.body); block(13, mouthY, 3, 1, c.body); break;
+    default: block(9, mouthY + 1, 5, 1, c.body); block(14, mouthY, 2, 1, c.body);
+  }
+  if (style === "cat" && detailed) { block(1, 16, 3, 1, c.highlight); block(20, 16, 3, 1, c.highlight); }
+  if (detailed && style !== "arcade") for (let i = 0; i <= t.panel; i++) block(7 + i * 3, 19, 1, 1, i === 0 ? c.lens : c.shadow);
+}
+
+const DPR = Math.min(window.devicePixelRatio || 1, 3);
+
+function paint(el) {
+  const well = el.clientWidth || parseFloat(el.dataset.well) || 24;
+  el.dataset.well = well;
+  el.querySelector("canvas")?.remove();
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(well * DPR);
+  canvas.height = Math.round(well * DPR);
+  canvas.style.width = well + "px";
+  canvas.style.height = well + "px";
+  el.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawRobot(ctx, well, el.dataset.seed, el.dataset.style, el.dataset.color, DPR);
+}
+
+function paintAll(root) {
+  root.querySelectorAll("[data-robot]").forEach((el) => {
+    if (el.clientWidth === 0 && el.parentElement?.clientWidth === 0) return;
+    paint(el);
+  });
+}
+
+const ICON_SHUFFLE = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5h2.2c1 0 1.9.4 2.5 1.2l2.6 3.6c.6.8 1.5 1.2 2.5 1.2H14"/><path d="M12 3 14 4.5 12 6"/><path d="M2 11.5h2.2c1 0 1.9-.4 2.5-1.2l.6-.8"/><path d="M10.4 5.9l.6-.8c.6-.8 1.5-1.2 2.5-1.2H14"/><path d="M12 10 14 11.5 12 13"/></svg>';
+const ICON_PLUS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 1.5v9M1.5 6h9"/></svg>';
+const ICON_CHEV = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5 7 5l-3.5 3.5"/></svg>';
+
+const state = { seed: "cobalt-318", style: "classic", color: "blue", name: "", instr: false };
+const sheets = [];
+
+function sheetHTML(sheetId) {
+  const oid = (s) => sheetId + "-" + s;
+  return '' +
+  '<div class="sh-head">' +
+    '<div>' +
+      '<h2 class="sh-title">New agent identity</h2>' +
+      '<p class="sh-sub">Choose the shape, then name it.</p>' +
+    '</div>' +
+    '<div class="pills" data-od-id="' + oid("profile-pills") + '">' +
+      PROFILES.map((p) =>
+        '<button class="pill" data-profile="' + p.id + '">' +
+          '<span class="pill-face" data-robot data-seed="' + p.seed + '" data-style="' + p.style + '" data-color="' + p.color + '"></span>' +
+          '<span>' + p.name + '</span>' +
+        '</button>').join("") +
+      '<button class="pill noicon current" data-od-id="' + oid("pill-new") + '">' + ICON_PLUS + '<span>New</span></button>' +
+    '</div>' +
+  '</div>' +
+
+  '<div class="sh-seed">' +
+    '<div class="seedfield" data-od-id="' + oid("seed-field") + '">' +
+      '<span class="seed-prefix">seed://</span>' +
+      '<input class="seedinput" spellcheck="false" autocomplete="off" aria-label="Avatar seed" placeholder="' + randomSeed() + '">' +
+      '<button class="shuffle" data-od-id="' + oid("shuffle") + '">' + ICON_SHUFFLE + '<span>Shuffle</span></button>' +
+    '</div>' +
+  '</div>' +
+
+  '<div class="sh-rowhead">' +
+    '<span class="mono">Family</span>' +
+    '<span class="mono dim">seed varies shell 3 · eyes 8 · mouth 6 · antenna 5 · ears 4 · panels 4</span>' +
+  '</div>' +
+
+  '<div class="lineup" data-od-id="' + oid("family-lineup") + '">' +
+    STYLES.map((s) =>
+      '<button class="fam" data-style="' + s + '" aria-pressed="false" data-od-id="' + oid("family-" + s) + '">' +
+        '<span class="famwell" data-robot data-seed="" data-style="' + s + '" data-color=""></span>' +
+        '<span class="famname">' + STYLE_TITLE[s] + '</span>' +
+        '<span class="famblurb">' + STYLE_BLURB[s] + '</span>' +
+      '</button>').join("") +
+  '</div>' +
+
+  '<div class="sh-instr">' +
+    '<button class="disc" aria-expanded="false" data-od-id="' + oid("instructions-toggle") + '">' +
+      '<span class="chev">' + ICON_CHEV + '</span><span>Working instructions</span><span class="dim">optional</span>' +
+    '</button>' +
+    '<div class="instr" data-open="false">' +
+      '<textarea spellcheck="false" aria-label="Working instructions" placeholder="How should this identity behave?"></textarea>' +
+    '</div>' +
+  '</div>' +
+
+  '<div class="sh-commit">' +
+    '<input class="namefield" spellcheck="false" aria-label="Identity name" placeholder="Identity name" data-od-id="' + oid("name-field") + '">' +
+    '<div class="colorblock">' +
+      '<span class="mono">Color</span>' +
+      '<div class="swatches" data-od-id="' + oid("color-swatches") + '">' +
+        COLORS.map((c) =>
+          '<button class="swatch" style="--sw:' + docCSS.getPropertyValue("--id-" + c).trim() + '"' +
+          ' data-color="' + c + '" aria-pressed="false" title="' + COLOR_TITLE[c] + '" aria-label="' + COLOR_TITLE[c] + '"' +
+          ' data-od-id="' + oid("color-" + c) + '"></button>').join("") +
+      '</div>' +
+    '</div>' +
+    '<div class="btnrow">' +
+      '<button class="btn ghost" data-od-id="' + oid("cta-cancel") + '">Cancel</button>' +
+      '<button class="btn primary" data-od-id="' + oid("cta-create") + '">Create &amp; start</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function update() {
+  const triple = accentRGB(state.color).join(",");
+  sheets.forEach(({ root }) => {
+    root.style.setProperty("--glow-rgb", triple);
+
+    const seedInput = root.querySelector(".seedinput");
+    if (document.activeElement !== seedInput) seedInput.value = state.seed;
+    const nameInput = root.querySelector(".namefield");
+    if (document.activeElement !== nameInput) nameInput.value = state.name;
+
+    root.querySelector(".instr").dataset.open = state.instr ? "true" : "false";
+    root.querySelector(".disc").setAttribute("aria-expanded", state.instr ? "true" : "false");
+
+    root.querySelectorAll(".fam").forEach((b) => {
+      const sel = b.dataset.style === state.style;
+      b.classList.toggle("sel", sel);
+      b.setAttribute("aria-pressed", sel ? "true" : "false");
+      const well = b.querySelector(".famwell");
+      well.dataset.seed = state.seed;
+      well.dataset.color = state.color;
+    });
+
+    root.querySelectorAll(".swatch").forEach((b) => {
+      const sel = b.dataset.color === state.color;
+      b.classList.toggle("sel", sel);
+      b.setAttribute("aria-pressed", sel ? "true" : "false");
+    });
+
+    paintAll(root);
+  });
+  fit();
+}
+
+function fit() {
+  document.querySelectorAll(".sheetwrap").forEach((wrap) => {
+    const sheet = wrap.querySelector(".sheet");
+    const s = Math.min(1, wrap.clientWidth / 940);
+    sheet.style.transform = "scale(" + s + ")";
+    wrap.style.height = sheet.offsetHeight * s + "px";
+  });
+}
+
+function mount(host) {
+  host.innerHTML = sheetHTML(host.id.replace("sheet-", ""));
+  const root = host;
+  const seedInput = root.querySelector(".seedinput");
+  seedInput.value = state.seed;
+
+  root.querySelector(".shuffle").addEventListener("click", () => { state.seed = randomSeed(); update(); });
+  seedInput.addEventListener("input", () => { state.seed = seedInput.value; update(); });
+  root.querySelector(".namefield").addEventListener("input", (e) => { state.name = e.target.value; });
+  root.querySelector(".disc").addEventListener("click", () => { state.instr = !state.instr; update(); });
+  root.querySelectorAll(".fam").forEach((b) => b.addEventListener("click", () => { state.style = b.dataset.style; update(); }));
+  root.querySelectorAll(".swatch").forEach((b) => b.addEventListener("click", () => { state.color = b.dataset.color; update(); }));
+
+  sheets.push({ root });
+}
+
+document.querySelectorAll(".sheet").forEach(mount);
+update();
+window.addEventListener("resize", fit);
+</script>
+</body>
+</html>

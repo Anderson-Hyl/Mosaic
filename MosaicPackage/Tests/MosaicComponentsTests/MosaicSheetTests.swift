@@ -343,6 +343,38 @@ struct MosaicSheetTests {
     #expect(sheet.footerNoteForTesting == "Double-click an item to add it instantly")
   }
 
+  @Test func theFooterAccessorySharesTheCommitBarWithTheButtons() throws {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 560)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = sheet
+    sheet.view.frame = NSRect(x: 0, y: 0, width: 900, height: 620)
+    defer { window.orderOut(nil) }
+
+    let accessory = NSTextField(labelWithString: "Identity name")
+    sheet.setFooterAccessory(accessory)
+    // The note and the accessory both want the footer's leading edge.
+    sheet.setFooterNote("Replaced by the commit row")
+    sheet.setActions(
+      cancel: .init(title: "Cancel") {},
+      confirm: .init(title: "Add Claude", style: .primary) {})
+    window.layoutIfNeeded()
+    sheet.view.layoutSubtreeIfNeeded()
+
+    #expect(sheet.footerAccessoryForTesting === accessory)
+    #expect(sheet.footerNoteIsHiddenForTesting)
+    let cancel = try #require(sheet.cancelButton)
+    let accessoryFrame = accessory.convert(accessory.bounds, to: sheet.view)
+    let cancelFrame = cancel.convert(cancel.bounds, to: sheet.view)
+    #expect(!accessoryFrame.isEmpty)
+    // One row: the commit fields keep their own width and stop before the
+    // buttons rather than pushing them off the plate.
+    #expect(abs(accessoryFrame.midY - cancelFrame.midY) < 1)
+    #expect(accessoryFrame.maxX <= cancelFrame.minX)
+  }
+
   @Test func floatingChromeUsesTheLargeShadowAndHairline() {
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
     _ = sheet.view

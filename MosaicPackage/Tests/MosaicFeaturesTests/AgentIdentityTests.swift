@@ -64,9 +64,9 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let portrait = picker.portraitViewForTesting
-    expectNoDifference(portrait.profile, AgentProfile.examples[0])
-    #expect(portrait.bounds.width > 0 && portrait.bounds.height > 0)
+    let face = picker.draftFaceForTesting
+    expectNoDifference(face.profile, AgentProfile.examples[0])
+    #expect(face.bounds.width > 0 && face.bounds.height > 0)
     try export(picker.view, named: "identity-builder")
     // Working instructions stay folded until asked for, and unfolding must not
     // drop what the draft already carries.
@@ -84,7 +84,7 @@ import Testing
     picker.view.layoutSubtreeIfNeeded()
     #expect(instructionsScroll.isHidden)
     try chooseIdentity(1, in: picker)
-    expectNoDifference(portrait.profile, AgentProfile.examples[1])
+    expectNoDifference(face.profile, AgentProfile.examples[1])
     picker.view.layoutSubtreeIfNeeded()
     try export(picker.view, named: "identity-reviewer")
     picker.confirmButton?.onActivate?()
@@ -92,17 +92,23 @@ import Testing
     submitted = nil
     try chooseIdentity(AgentProfile.examples.count, in: picker)
     #expect(picker.confirmButton?.isEnabled == false)
-    let fresh = try #require(portrait.profile)
+    let fresh = try #require(face.profile)
     #expect(!AgentProfile.examples.contains { $0.id == fresh.id })
     let shuffle = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
       .first { $0.title == "Shuffle" })
     shuffle.onActivate?()
-    expectNoDifference(portrait.profile?.id, fresh.id)
-    #expect(portrait.profile?.avatarSeed != fresh.avatarSeed)
+    expectNoDifference(face.profile?.id, fresh.id)
+    #expect(face.profile?.avatarSeed != fresh.avatarSeed)
+    // The seed is the face's only input, so it is a field and not a label:
+    // typing one draws that face.
+    let seedField = picker.seedFieldForTesting
+    seedField.insertCharacters("amber-123")
+    expectNoDifference(face.profile?.avatarSeed, seedField.value)
+    #expect(seedField.value.contains("amber-123"))
     // The seed that generated the face is legible, not hidden.
-    let seedRow = try #require(descendants(picker.view).compactMap { $0 as? NSTextField }
-      .first { $0.stringValue == portrait.profile?.avatarSeed })
-    #expect(seedRow.font?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
+    let seedText = try #require(descendants(picker.view).compactMap { $0 as? NSTextField }
+      .first { $0.stringValue == seedField.value && $0.isEditable })
+    #expect(seedText.font?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
     picker.cancel()
     #expect(cancelled)
     #expect(submitted == nil)
@@ -112,12 +118,11 @@ import Testing
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
-  /// Saved identities are chips, so choosing one is choosing a card.
+  /// Saved identities are pills, so choosing one is choosing a capsule.
   private func chooseIdentity(_ index: Int, in picker: AgentIdentityPickerViewController) throws {
-    let chips = descendants(picker.view).compactMap { $0 as? AgentFaceCard }
-      .filter { $0.scale == .chip }
-    let chip = try #require(chips.first { $0.tag == index })
-    chip.sendAction(chip.action, to: chip.target)
+    let pills = descendants(picker.view).compactMap { $0 as? AgentIdentityPill }
+    let pill = try #require(pills.first { $0.tag == index })
+    pill.sendAction(pill.action, to: pill.target)
   }
 
   @Test func legacyPickerUsesCurrentArtworkAndOnlyOutsideClicksDismiss() throws {
@@ -136,14 +141,14 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let portrait = picker.portraitViewForTesting
-    expectNoDifference(portrait.profile, old)
+    let face = picker.draftFaceForTesting
+    expectNoDifference(face.profile, old)
     #expect(!descendants(picker.view).compactMap { $0 as? MosaicButton }
       .contains { $0.title == "Update artwork" })
     let host = try #require(picker.view as? MosaicSheetHostView)
     let panel = try #require(host.panel)
     let targets = [
-      portrait.convert(NSPoint(x: portrait.bounds.midX, y: portrait.bounds.midY), to: host),
+      face.convert(NSPoint(x: face.bounds.midX, y: face.bounds.midY), to: host),
       panel.convert(NSPoint(x: 8, y: panel.bounds.midY), to: host),
     ]
     for target in targets {
@@ -183,12 +188,11 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let portrait = picker.portraitViewForTesting
-    expectNoDifference(portrait.profile, snapshot)
-    // A face is chosen on the picture: the card is the control. Only the
-    // gallery's specimens count — the identity chips share the same component.
+    let face = picker.draftFaceForTesting
+    expectNoDifference(face.profile, snapshot)
+    // A face is chosen on the picture: the well is the control. Six families
+    // stand in one lineup at the draft's seed, and exactly one is current.
     let cards = descendants(picker.view).compactMap { $0 as? AgentFaceCard }
-      .filter { $0.scale == .specimen }
     #expect(cards.count == RobotFaceStyle.allCases.count)
     #expect(cards.filter { $0.state == .on }.count == 1)
     let satellite = try #require(cards.first { $0.caption == "Satellite" })
@@ -204,6 +208,29 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     try export(picker.view, named: "tile-profile-picker")
+  }
+
+  /// The sheet's chrome follows the appearance; a profile's color does not, so
+  /// the same identity reads the same in both. Opt into PNGs with
+  /// `MOSAIC_IDENTITY_PREVIEW_DIR`.
+  @Test func pickerKeepsIdentityColorsInBothAppearances() throws {
+    _ = NSApplication.shared
+    for name in [NSAppearance.Name.darkAqua, .aqua] {
+      let appearance = try #require(NSAppearance(named: name))
+      let picker = AgentIdentityPickerViewController(theme: .standard, profiles: AgentProfile.examples,
+        onSubmit: { _ in }, onCancel: {})
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 900),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.appearance = appearance
+      window.contentViewController = picker
+      picker.view.frame = NSRect(x: 0, y: 0, width: 900, height: 900)
+      window.layoutIfNeeded()
+      picker.view.layoutSubtreeIfNeeded()
+      defer { window.orderOut(nil) }
+      #expect(picker.draftFaceForTesting.profile == AgentProfile.examples[0])
+      try export(picker.view, named: "identity-\(name.rawValue)")
+    }
   }
 
   private func export(_ view: NSView, named name: String) throws {

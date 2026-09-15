@@ -38,58 +38,75 @@ palette. The color is required — there is no Theme option — and the swatch s
 is the same `AccentSwatchButton` the workspace inspector uses, so both surfaces
 stay in step. Profiles saved before that (with a null color) decode to Blue.
 
-### The picker is a specimen gallery (2026-09-14)
+### The picker is one act of choosing (2026-09-15)
 
-The sheet reads as a small laboratory, following the reference set's card
-anatomy without borrowing its assets or its radii (8/12 become 6/10):
+The sheet follows `Design/Redesign/agent-identity-picker.html`: a profile's four
+variables — seed, family, color, name — are asked for in the order they are
+actually decided, and the six families are always drawn at the same seed.
 
-- **A hero well.** The draft's face sits in the recessed plate (`well`) the
-  canvas uses. Beside it: the saved identities as **chips** — each a small face
-  with its name, `New identity` (`+`) last, three to a row — then the Name field,
-  the seed and the trait counts. There is no `NSPopUpButton` left in the sheet:
-  identities are chosen the same way faces are.
-- **A legible seed.** `seed:// <seed>` in the theme's mono font, next to
-  **Shuffle**. The seed is what varies the face, so showing it explains why two
-  profiles in the same family look different. Shuffle rewrites only the seed,
-  keeping the family, color and profile id. New seeds read as `word-NNN`
+- **Identity pills in the header.** Saved identities are capsules beside the
+  sheet title: each is its own face in a 22 pt well plus its name, and `New`
+  (`+`) is last. They share the header so the first question — reuse a face or
+  start one — is answered before the form. The current identity is *raised*
+  (`controlSurface`), not labelled, while a pill that can still be chosen keeps
+  its outline.
+- **The seed leads the form.** `seed://` and its value share one box with
+  **Shuffle** (`AgentSeedField`): the seed is the face's only input, so it is
+  editable and mono, and the button that regenerates it sits inside the same
+  control. Typing a seed draws that face; shuffle rewrites only the seed, keeping
+  family, color and profile id. New seeds read as `word-NNN`
   (`AgentProfile.randomSeed()`); the shape is free because the artwork only
   hashes the string, and old UUID seeds keep working unchanged.
-- **What the seed varies.** One line under the seed names the feature counts
-  (`RobotAvatarTraits.eyeCount` and friends), so the numbers live with the model
-  that owns them.
-- **A scale proof.** `On canvas` renders the same face at 22 pt (tile title bar)
-  and 18 pt (menu row) — `AgentAvatarView.chromeSize` / `.menuMarkSize`, the same
-  constants those hosts use, so the row cannot drift from reality.
-- **Six specimen cards, 3 × 2.** Each card is one control: eyebrow (`01`), the
-  face in its own well, the family name, and a one-line silhouette note
-  (`RobotFaceStyle.blurb`). Selection is an accent edge plus a wash
-  (`MosaicSelectionChrome`), never a mutated label. `AgentFaceCard` owns this
-  anatomy at two scales — `.specimen` for the gallery, `.chip` for the identity
-  row — so one component speaks for every face that can be chosen.
-- **Color inline.** The swatches share a line with their `COLOR` heading.
+- **Six families across, at one seed.** `AgentFaceCard` is now a family column:
+  a square well, the family name and the silhouette in one line
+  (`RobotFaceStyle.blurb`). The **well is the control** — border, hover and the
+  app's one selection wash live on the plate under the face
+  (`MosaicSelectionChrome`) — so choosing an outline is recognizing a character
+  rather than comparing small cards. The chosen family's well *is* the draft's
+  preview; there is no second hero portrait to keep in step.
+- **What the seed varies.** One dim line beside `FAMILY` names the feature
+  counts (`RobotAvatarTraits.shellCount` and friends), so the numbers live with
+  the model that owns them.
+- **One commit bar.** The name field, the `COLOR` heading and its swatches share
+  the sheet's footer (`setFooterAccessory`), on the same plate as Cancel and the
+  sheet's only solid button. The strip is the `AccentSwatchButton` the workspace
+  inspector uses, at its published 32 pt pitch, so both surfaces stay in step.
+- Working instructions remain a plain disclosure row (`chevron.right` →
+  `chevron.down`), left-aligned at its own width: it must not become a
+  full-width bar with a centered label.
 
-Working instructions are a plain disclosure row (`chevron.right` →
-`chevron.down`), left-aligned at its own width: it must not become a full-width
-bar with a centered label.
+The panel is 780 pt wide — six family columns and one commit row. Its form
+scrolls only when the window cannot give it the height it wants, so a short
+window degrades instead of clipping.
 
-`AgentFaceCard` handles its own `mouseDown`/`mouseUp` instead of letting
-`NSButtonCell` track the mouse. The cell's tracking loop blocks in
-`nextEventMatchingMask` until a mouse up arrives, which deadlocks anything that
-sends a synthetic click — a test host hung for 14 hours on exactly that before
-it was found. `MosaicButton` follows the same rule.
+`AgentFaceCard` and `AgentIdentityPill` handle their own `mouseDown`/`mouseUp`
+instead of letting `NSButtonCell` track the mouse. The cell's tracking loop
+blocks in `nextEventMatchingMask` until a mouse up arrives, which deadlocks
+anything that sends a synthetic click — a test host hung for 14 hours on exactly
+that before it was found. `MosaicButton` follows the same rule.
 
-The panel is 560 pt wide and about 850 pt tall. Its content scrolls only when the
-window cannot give it the height it wants, so a short window degrades instead of
-clipping.
+A pill or a well paints its plate as a `CGColor`, so both re-resolve it in
+`viewDidChangeEffectiveAppearance`; a snapshotted plate would otherwise keep the
+appearance the sheet was built in.
 
-### The header mark
+### Where the face is the content (2026-09-15)
 
-The sheet header carries the draft's own robot in a 32 pt well, not a symbol:
-a profile is a face for a tile, not a photo of somebody. The same mark
-(`AgentAvatarView.mark`) is what a menu row and the tile-settings button draw, so
-a profile is never represented by an SF Symbol anywhere — `person.crop.square` is
-gone from the codebase. A tile with no profile yet draws the neutral grey
-placeholder, which means "no face yet" rather than "a profile you forgot".
+The sheet header carries the draft's own robot in a 32 pt well, the tile title
+chrome carries the tile's, and the picker's pills and lineup are nothing *but*
+faces: where a profile **is** the subject, its robot is the content.
+
+A menu row is not the subject — it is one command among commands. The context
+menu's `Profile…` row and the tile-settings card's button therefore draw
+`face.dashed`, the nearest glyph to what a profile actually is here: a blocky
+robot face, not a human avatar. An 18 pt robot among 13 pt glyphs read as a
+smudge in the corner. A tile with no profile still draws the neutral grey
+placeholder wherever the face is the content, which means "no face yet" rather
+than "a profile you forgot".
+
+`AgentAvatarView.mark` paints into a bitmap of device pixels while the recipe is
+authored in points, so the CTM must carry the backing scale — without it the
+whole mark lands in the top-left quarter of its own image. The 32 pt header
+plate is what made that visible.
 
 ### Working instructions are optional (2026-09-14)
 
@@ -264,6 +281,17 @@ worker or several simultaneous workers? These answers determine the next step.
   opened the picker; Add Claude saved Builder and launched Claude successfully
   in the `Agent Identity Trial` room. The CLI reached its input prompt with the
   tile UUID as its conversation ID. No work prompt was submitted to that agent.
+- Picker redesign (2026-09-15): the sheet follows
+  `Design/Redesign/agent-identity-picker.html` — identity pills in the header,
+  an editable seed sharing one box with Shuffle, six families in one lineup, and
+  a footer commit bar (name, color, Cancel, primary). The picker, sheet, avatar
+  and profile-mark suites pass (39 tests in 6 suites), including typing a seed
+  and rendering the sheet in both appearances; PNGs land in
+  `.build/identity-preview` when `MOSAIC_IDENTITY_PREVIEW_DIR` is set. The full
+  package run (1512 tests, 200 suites) failed only in the suites that need a real
+  PTY, a control socket or a focused window, and the identical failing set
+  reproduces on the parent commit in this environment. Signed Xcode Debug app
+  build succeeded.
 
 To try: open `.build/IdentityDerivedData/Build/Products/Debug/Mosaic.app`,
 choose Claude from the canvas menu, then choose an identity and Add Claude.

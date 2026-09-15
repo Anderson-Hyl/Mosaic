@@ -5,9 +5,10 @@ import Testing
 @testable import MosaicComponents
 @testable import MosaicFeatures
 
-/// A profile is identified by its robot everywhere it appears, including the
-/// surfaces that *offer* it. A menu row or a button must never fall back to a
-/// generic SF Symbol. Opt into PNG dumps with `MOSAIC_DUMP_PROFILE_MARK=<dir>`.
+/// A profile's face is the content where the profile *is* the subject: the tile
+/// title chrome, the picker's lineup and its header mark. A menu row is a list
+/// of commands, so it takes the glyph language of the rows beside it. Opt into
+/// PNG dumps with `MOSAIC_DUMP_PROFILE_MARK=<dir>`.
 @MainActor @Suite(.serialized)
 struct ProfileMarkTests {
   private let builder = AgentProfile(
@@ -15,9 +16,9 @@ struct ProfileMarkTests {
   private let reviewer = AgentProfile(
     name: "Reviewer", avatarSeed: "mosaic-reviewer-v1", faceStyle: .cat, color: .orange)
 
-  private func profileEntry(_ profile: AgentProfile?) throws -> MosaicContextMenuItem {
+  private func profileRow() throws -> MosaicContextMenuItem {
     let entries = CanvasWorkspaceViewController.tileSettingsEntries(
-      kind: .note, currentDigit: nil, usedDigits: [], profile: profile)
+      kind: .note, currentDigit: nil, usedDigits: [])
     let item = entries.compactMap { entry -> MosaicContextMenuItem? in
       guard case let .item(item) = entry,
         item.id == CanvasWorkspaceViewController.profileTileItemID else { return nil }
@@ -26,16 +27,12 @@ struct ProfileMarkTests {
     return try #require(item)
   }
 
-  @Test func profileRowsCarryTheFaceRatherThanAGlyph() throws {
-    let withFace = try profileEntry(builder)
-    #expect(withFace.artwork != nil)
-    #expect(withFace.systemImage == nil)
-
-    // A tile without a profile still gets a mark: the neutral placeholder, so
-    // the row never becomes a symbol.
-    let withoutFace = try profileEntry(nil)
-    #expect(withoutFace.artwork != nil)
-    #expect(withoutFace.systemImage == nil)
+  /// `face.dashed` is the nearest glyph to what a profile actually is here — a
+  /// blocky robot face — without reaching for a human avatar.
+  @Test func profileRowsSpeakTheMenuGlyphLanguage() throws {
+    let row = try profileRow()
+    #expect(row.systemImage == "face.dashed")
+    #expect(row.artwork == nil)
   }
 
   @Test func thePlaceholderIsNeutralAndDistinctFromARealFace() throws {
@@ -48,6 +45,20 @@ struct ProfileMarkTests {
     // Two different profiles must not collapse to the same mark.
     #expect(face.tiffRepresentation != AgentAvatarView.mark(for: reviewer, theme: .standard, size: 18)
       .tiffRepresentation)
+  }
+
+  /// The recipe is authored in points on a bitmap of device pixels, so the CTM
+  /// has to carry the backing scale: without it the face lands in the top-left
+  /// quarter of its plate and every mark reads as a tiny smudge in the corner.
+  @Test func theMarkFillsItsWholeImage() throws {
+    let image = AgentAvatarView.mark(for: builder, theme: .standard, size: 32, well: true)
+    let rep = try #require(image.representations.first as? NSBitmapImageRep)
+    #expect(rep.pixelsWide == 64)
+    #expect(rep.pixelsHigh == 64)
+    // Eight points in from the far corner: inside the plate's rounded corner
+    // and, before the fix, outside everything the recipe painted.
+    let sample = try #require(rep.colorAt(x: 44, y: 44))
+    #expect(sample.alphaComponent > 0.5)
   }
 
   @Test func theSheetHeaderShowsTheDraftsFace() throws {
@@ -68,14 +79,16 @@ struct ProfileMarkTests {
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
     #expect(picker.headerShowsArtworkForTesting)
-    // The sheet must still fit a laptop-sized window: the gallery is the tallest
+    // The mark stands beside a 16 pt title, on the same 32 pt plate the canvas
+    // uses for a profile, and it is a square rather than a corner of one.
+    #expect(picker.headerBadgeFrameForTesting.size == NSSize(width: 32, height: 32))
+    // The sheet must still fit a laptop-sized window: the lineup is the tallest
     // thing Mosaic presents. 900 pt of host stands in for a full-size window.
     let panel = picker.panelFrameForTesting.height
-    print("PROFILE PICKER PANEL HEIGHT: \(panel)")
     #expect(panel <= 900)
   }
 
-  /// Renders the tile-settings menu so the profile row can be reviewed without
+  /// Renders the tile-settings menu so its rows can be reviewed without
   /// screen-recording permission.
   @Test func dumpTileSettingsMenu() throws {
     guard let directory = ProcessInfo.processInfo.environment["MOSAIC_DUMP_PROFILE_MARK"] else {
@@ -83,46 +96,44 @@ struct ProfileMarkTests {
     }
     try FileManager.default.createDirectory(
       atPath: directory, withIntermediateDirectories: true)
-    for (name, profile) in [("with-face", builder), ("placeholder", nil)] as [(String, AgentProfile?)] {
-      _ = NSApplication.shared
-      let appearance = NSAppearance(named: .darkAqua)!
-      NSApp.appearance = appearance
-      let size = NSSize(width: 760, height: 560)
-      let window = NSWindow(
-        contentRect: NSRect(origin: NSPoint(x: 140, y: 140), size: size),
-        styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      window.appearance = appearance
-      let host = NSView(frame: NSRect(origin: .zero, size: size))
-      host.wantsLayer = true
-      window.contentView = host
-      window.makeKeyAndOrderFront(nil)
-      host.layoutSubtreeIfNeeded()
+    _ = NSApplication.shared
+    let appearance = NSAppearance(named: .darkAqua)!
+    NSApp.appearance = appearance
+    let size = NSSize(width: 760, height: 560)
+    let window = NSWindow(
+      contentRect: NSRect(origin: NSPoint(x: 140, y: 140), size: size),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = appearance
+    let host = NSView(frame: NSRect(origin: .zero, size: size))
+    host.wantsLayer = true
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    host.layoutSubtreeIfNeeded()
 
-      let event = try #require(NSEvent.mouseEvent(
-        with: .rightMouseDown, location: NSPoint(x: 300, y: 300), modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-      MosaicContextMenu.present(
-        entries: CanvasWorkspaceViewController.tileSettingsEntries(
-          kind: .note, currentDigit: nil, usedDigits: [], profile: profile),
-        theme: .standard, relativeTo: host, event: event, onSelect: { _ in })
+    let event = try #require(NSEvent.mouseEvent(
+      with: .rightMouseDown, location: NSPoint(x: 300, y: 300), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    MosaicContextMenu.present(
+      entries: CanvasWorkspaceViewController.tileSettingsEntries(
+        kind: .note, currentDigit: nil, usedDigits: []),
+      theme: .standard, relativeTo: host, event: event, onSelect: { _ in })
 
-      // The previous presentation's panel lingers in NSApp.windows, so match the
-      // one that is actually on screen.
-      let panel = try #require(NSApp.windows.last {
-        String(describing: type(of: $0)).contains("MosaicContextMenuPanel") && $0.isVisible
-      })
-      let content = try #require(panel.contentView)
-      content.layoutSubtreeIfNeeded()
-      let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-      content.cacheDisplay(in: content.bounds, to: rep)
-      try #require(rep.representation(using: .png, properties: [:]))
-        .write(to: URL(fileURLWithPath: "\(directory)/tile-settings-\(name).png"))
-      print("wrote \(directory)/tile-settings-\(name).png")
+    // The previous presentation's panel lingers in NSApp.windows, so match the
+    // one that is actually on screen.
+    let panel = try #require(NSApp.windows.last {
+      String(describing: type(of: $0)).contains("MosaicContextMenuPanel") && $0.isVisible
+    })
+    let content = try #require(panel.contentView)
+    content.layoutSubtreeIfNeeded()
+    let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+    content.cacheDisplay(in: content.bounds, to: rep)
+    try #require(rep.representation(using: .png, properties: [:]))
+      .write(to: URL(fileURLWithPath: "\(directory)/tile-settings.png"))
+    print("wrote \(directory)/tile-settings.png")
 
-      MosaicContextMenu.dismiss()
-      window.orderOut(nil)
-    }
+    MosaicContextMenu.dismiss()
+    window.orderOut(nil)
   }
 }

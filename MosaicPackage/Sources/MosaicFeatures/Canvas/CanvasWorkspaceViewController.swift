@@ -1572,7 +1572,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
     kind: CanvasNodeKind,
     currentDigit: Int?,
     usedDigits: Set<Int>,
-    profile: AgentProfile? = nil,
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
     isPresentingMaximize: Bool = false,
@@ -1582,12 +1581,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
-    // The row is the tile's face — its own mark, or the neutral placeholder
-    // when it has none yet. Never a generic glyph: every other surface
-    // identifies a profile by its robot.
+    // A menu row speaks its neighbours' glyph language. The face itself is the
+    // content where a profile *is* the subject — the tile's title chrome, the
+    // picker's lineup and its header mark — not in a list of commands.
     entries.append(.item(MosaicContextMenuItem(
-      id: Self.profileTileItemID, title: "Profile…",
-      artwork: AgentAvatarView.mark(for: profile, theme: .standard, size: 18))))
+      id: Self.profileTileItemID, title: "Profile…", systemImage: "face.dashed")))
     // A self-titling tile names itself from its first line; offering a rename
     // would write a title the next keystroke overwrites.
     if !kind.isSelfTitling {
@@ -1824,7 +1822,6 @@ public final class CanvasWorkspaceViewController: NSViewController {
         kind: node.kind,
         currentDigit: node.shortcutDigit,
         usedDigits: usedByOthers,
-        profile: node.effectiveProfile,
         windowStream: windowStream,
         web: web,
         isPresentingMaximize: store.isPresentingMaximize,
@@ -2092,11 +2089,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
       self?.performMoveToOpenSpace(.nodes([id]))
     }
 
-    let profile = MosaicButton(title: "Profile…", style: .secondary)
+    let profile = MosaicButton(
+      title: "Profile…", systemImage: "face.dashed", style: .secondary)
     profile.theme = theme
-    profile.image = AgentAvatarView.mark(
-      for: node.effectiveProfile, theme: theme, size: 18,
-      scale: AgentAvatarView.scale(of: view))
     profile.onActivate = { [weak self] in
       MosaicCardStack.dismiss()
       self?.onChooseTileProfile?(id)
