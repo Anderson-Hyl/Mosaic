@@ -46,22 +46,32 @@ final class AgentSeedField: NSView {
     }
   }
 
+  var accentColor: NSColor? {
+    didSet { refreshAppearance() }
+  }
+
   let field = NSTextField(string: "")
-  private let prefix = NSTextField(labelWithString: "seed://")
+  private let starPrefix = NSTextField(labelWithString: "✦")
+  private let pillBox = NSView(frame: .zero)
   private let shuffle = MosaicButton(
-    title: "Shuffle", systemImage: "arrow.triangle.2.circlepath", style: .plain)
-  private let separator = NSView(frame: .zero)
+    title: "Shuffle", systemImage: "arrow.triangle.2.circlepath", style: .secondary)
   private var heightConstraint: NSLayoutConstraint?
-  private var isHovered = false
+  private var isPillHovered = false
   private var isFocused = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.masksToBounds = true
 
-    prefix.translatesAutoresizingMaskIntoConstraints = false
-    prefix.setContentHuggingPriority(.required, for: .horizontal)
+    shuffle.translatesAutoresizingMaskIntoConstraints = false
+    shuffle.onActivate = { [weak self] in self?.onShuffle?() }
+
+    pillBox.wantsLayer = true
+    pillBox.layer?.masksToBounds = true
+    pillBox.translatesAutoresizingMaskIntoConstraints = false
+
+    starPrefix.translatesAutoresizingMaskIntoConstraints = false
+    starPrefix.setContentHuggingPriority(.required, for: .horizontal)
 
     field.translatesAutoresizingMaskIntoConstraints = false
     field.isBordered = false
@@ -72,33 +82,36 @@ final class AgentSeedField: NSView {
     field.delegate = self
     field.setAccessibilityLabel("Avatar seed")
 
-    separator.wantsLayer = true
-    separator.translatesAutoresizingMaskIntoConstraints = false
+    pillBox.addSubview(starPrefix)
+    pillBox.addSubview(field)
 
-    shuffle.translatesAutoresizingMaskIntoConstraints = false
-    shuffle.onActivate = { [weak self] in self?.onShuffle?() }
-
-    for view in [prefix, field, separator, shuffle] { addSubview(view) }
+    addSubview(shuffle)
+    addSubview(pillBox)
 
     let height = heightAnchor.constraint(equalToConstant: theme.controlHeight)
     heightConstraint = height
     NSLayoutConstraint.activate([
       height,
-      prefix.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
-      prefix.centerYAnchor.constraint(equalTo: centerYAnchor),
-      field.leadingAnchor.constraint(equalTo: prefix.trailingAnchor, constant: 7),
-      field.centerYAnchor.constraint(equalTo: centerYAnchor),
-      separator.leadingAnchor.constraint(equalTo: field.trailingAnchor, constant: 9),
-      separator.widthAnchor.constraint(equalToConstant: 1),
-      separator.topAnchor.constraint(equalTo: topAnchor),
-      separator.bottomAnchor.constraint(equalTo: bottomAnchor),
-      shuffle.leadingAnchor.constraint(equalTo: separator.trailingAnchor),
-      shuffle.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+      shuffle.leadingAnchor.constraint(equalTo: leadingAnchor),
       shuffle.topAnchor.constraint(equalTo: topAnchor),
       shuffle.bottomAnchor.constraint(equalTo: bottomAnchor),
+      shuffle.widthAnchor.constraint(equalToConstant: 95),
+
+      pillBox.leadingAnchor.constraint(equalTo: shuffle.trailingAnchor, constant: 8),
+      pillBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+      pillBox.topAnchor.constraint(equalTo: topAnchor),
+      pillBox.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+      starPrefix.leadingAnchor.constraint(equalTo: pillBox.leadingAnchor, constant: 10),
+      starPrefix.centerYAnchor.constraint(equalTo: pillBox.centerYAnchor),
+
+      field.leadingAnchor.constraint(equalTo: starPrefix.trailingAnchor, constant: 6),
+      field.trailingAnchor.constraint(equalTo: pillBox.trailingAnchor, constant: -8),
+      field.centerYAnchor.constraint(equalTo: pillBox.centerYAnchor),
     ])
 
-    addTrackingArea(
+    pillBox.addTrackingArea(
       NSTrackingArea(
         rect: .zero,
         options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
@@ -120,8 +133,7 @@ final class AgentSeedField: NSView {
 
   private func applyTheme() {
     heightConstraint?.constant = theme.controlHeight
-    prefix.font = theme.fontMono
-    prefix.textColor = theme.colors.grayText
+    starPrefix.font = theme.fontRegular
     field.font = theme.fontMono
     shuffle.theme = theme
     refreshAppearance()
@@ -129,31 +141,35 @@ final class AgentSeedField: NSView {
 
   private func refreshAppearance() {
     withEffectiveAppearance {
-      layer?.cornerRadius = theme.cornerRadiusSmall
-      layer?.backgroundColor = theme.colors.controlTrack.cgColor
-      layer?.borderWidth = isFocused ? 2 : 1
-      layer?.borderColor = (isFocused
-        ? theme.colors.accent
-        : isHovered ? theme.colors.border : theme.colors.subtleBorder).cgColor
-      separator.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
-    }
-    if field.currentEditor() == nil {
+      let corner = theme.cornerRadiusSmall
+      pillBox.layer?.cornerRadius = corner
+      pillBox.layer?.backgroundColor = theme.colors.controlTrack.cgColor
+      let accent = accentColor ?? theme.colors.accent
+      pillBox.layer?.borderWidth = isFocused ? 2 : 1
+      pillBox.layer?.borderColor = (isFocused
+        ? accent
+        : isPillHovered ? theme.colors.border : theme.colors.subtleBorder).cgColor
+
+      starPrefix.textColor = accent
       field.textColor = theme.colors.text
     }
   }
 
-  /// Focus follows clicks anywhere in the box, not just on the text itself.
+  /// Focus follows clicks anywhere in the pill box.
   override func mouseDown(with event: NSEvent) {
-    window?.makeFirstResponder(field)
+    let location = convert(event.locationInWindow, from: nil)
+    if pillBox.frame.contains(location) {
+      window?.makeFirstResponder(field)
+    }
   }
 
   override func mouseEntered(with event: NSEvent) {
-    isHovered = true
+    isPillHovered = true
     refreshAppearance()
   }
 
   override func mouseExited(with event: NSEvent) {
-    isHovered = false
+    isPillHovered = false
     refreshAppearance()
   }
 }

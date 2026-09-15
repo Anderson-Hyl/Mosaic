@@ -54,6 +54,11 @@ public final class AgentIdentityPill: NSButton {
     }
   }
 
+  /// The accent color used when this pill is active.
+  public var accentColor: NSColor? {
+    didSet { refreshAppearance() }
+  }
+
   public override var state: NSControl.StateValue {
     didSet {
       setAccessibilityValue(state == .on ? "Current" : "")
@@ -160,6 +165,7 @@ public final class AgentIdentityPill: NSButton {
   private func refreshAppearance() {
     heightConstraint?.constant = Self.height
     let current = state == .on
+    let accent = accentColor ?? theme.colors.accent
     let fill: NSColor =
       if current {
         theme.colors.controlSurface
@@ -173,14 +179,14 @@ public final class AgentIdentityPill: NSButton {
     withEffectiveAppearance {
       layer?.cornerRadius = Self.height / 2
       layer?.backgroundColor = fill.cgColor
-      // The current identity is a raised plate, not an outlined one; the
-      // outline marks every identity that can still be chosen.
-      layer?.borderWidth = current ? 0 : 1
-      layer?.borderColor = (isHovered ? theme.colors.border : theme.colors.subtleBorder).cgColor
+      layer?.borderWidth = current ? 1.5 : 1
+      layer?.borderColor = current
+        ? accent.cgColor
+        : (isHovered ? theme.colors.border : theme.colors.subtleBorder).cgColor
     }
-    label.font = theme.fontRegular
+    label.font = current ? theme.fontSemibold : theme.fontRegular
     label.textColor = current || isHovered ? theme.colors.text : theme.colors.grayText
-    iconView.contentTintColor = label.textColor
+    iconView.contentTintColor = current ? accent : label.textColor
   }
 
   /// Like every other control here, the pill tracks the mouse itself: a sheet

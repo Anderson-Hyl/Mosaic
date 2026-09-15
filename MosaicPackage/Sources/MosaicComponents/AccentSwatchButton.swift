@@ -35,19 +35,31 @@ open class AccentSwatchButton: NSButton {
   @available(*, unavailable)
   required public init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  /// A dot of the identity color, ringed while selected. Kept off the tooltip
+  /// A rounded swatch of the identity color, ringed while selected. Kept off the tooltip
   /// and title so the caller owns both.
   public func refreshSwatch() {
     let fill = MosaicPalette.color(accent.rgba)
     let ringed = state == .on
     image = NSImage(size: NSSize(width: Self.side, height: Self.side), flipped: false) { rect in
+      let innerRect = rect.insetBy(dx: 2, dy: 2)
+      let path = NSBezierPath(roundedRect: innerRect, xRadius: 7, yRadius: 7)
       fill.setFill()
-      NSBezierPath(ovalIn: rect.insetBy(dx: 6, dy: 6)).fill()
+      path.fill()
       if ringed {
-        NSColor.labelColor.setStroke()
-        let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
-        ring.lineWidth = 2
-        ring.stroke()
+        NSColor.white.setStroke()
+        let innerRing = NSBezierPath(roundedRect: innerRect.insetBy(dx: 1.5, dy: 1.5), xRadius: 5.5, yRadius: 5.5)
+        innerRing.lineWidth = 1.5
+        innerRing.stroke()
+
+        fill.setStroke()
+        let outerRing = NSBezierPath(roundedRect: innerRect, xRadius: 7, yRadius: 7)
+        outerRing.lineWidth = 2
+        outerRing.stroke()
+      } else {
+        NSColor.black.withAlphaComponent(0.2).setStroke()
+        let border = NSBezierPath(roundedRect: innerRect, xRadius: 7, yRadius: 7)
+        border.lineWidth = 1
+        border.stroke()
       }
       return true
     }

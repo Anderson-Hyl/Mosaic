@@ -1,22 +1,14 @@
 import AppKit
 import MosaicCore
 
-/// One family offered as a choice: the face in its own well, the family's name
-/// and the silhouette in one line. In the picker's lineup the **well is the
-/// control** rather than a card around it, so six families can stand in one row
-/// at one seed and be read side by side — choosing an outline is recognizing a
-/// character, not comparing small cards.
+/// One family offered as a choice: a compact horizontal card featuring a
+/// 44x44 thumbnail well on the left, and title, subtitle and archetype tag on
+/// the right. In the 3x2 chassis grid, selection highlights the card with the
+/// current profile's radiance accent.
 @MainActor
 public final class AgentFaceCard: NSButton {
-  /// The gap between the well and the name, and between the name and the
-  /// silhouette note: the reference set's rhythm inside a family column.
-  private static let captionGap: CGFloat = 11
-  private static let detailGap: CGFloat = 3
-  /// Share of the well the face fills, matching `AgentAvatarView.wellPadding`.
-  private static let faceFraction: CGFloat = 0.8
-  /// The silhouette note reserves two lines, so one long blurb cannot make its
-  /// column taller than its neighbours.
-  private static let detailLines: CGFloat = 2
+  public static let thumbnailSize: CGFloat = 44
+  private static let faceFraction: CGFloat = 0.85
 
   public var profile: AgentProfile? {
     didSet {
@@ -32,32 +24,41 @@ public final class AgentFaceCard: NSButton {
     }
   }
 
-  /// The family name, under the well.
+  /// The family name (e.g., "Classic").
   public var caption: String = "" {
-    didSet { captionLabel.stringValue = caption }
+    didSet { updateTitleText() }
+  }
+
+  /// Secondary Chinese label or subtitle (e.g., "经典双足").
+  public var subtitle: String? {
+    didSet { updateTitleText() }
   }
 
   /// What the family's silhouette is, in one line.
   public var detail: String? {
     didSet {
       detailLabel.stringValue = detail ?? ""
-      refreshLayout()
+      detailLabel.isHidden = (detail ?? "").isEmpty
     }
+  }
+
+  /// The identity accent color when selected.
+  public var accentColor: NSColor? {
+    didSet { refreshAppearance() }
   }
 
   public override var state: NSControl.StateValue {
     didSet { refreshAppearance() }
   }
 
-  /// The face this card draws, for a host that wants to preview its own draft
-  /// through the card the draft is chosen on.
+  /// The face this card draws, for previewing or testing.
   public var avatarView: AgentAvatarView { avatar }
 
-  private let well = AgentFaceWell(frame: .zero)
+  private let thumbnailWell = NSView(frame: .zero)
   private let avatar = AgentAvatarView(frame: .zero)
-  private let captionLabel = NSTextField(labelWithString: "")
-  private let detailLabel = NSTextField(wrappingLabelWithString: "")
-  private var detailHeight: NSLayoutConstraint?
+  private let titleLabel = NSTextField(labelWithString: "")
+  private let detailLabel = NSTextField(labelWithString: "")
+  private let textStack = NSStackView()
   private var isHovered = false
   private var isPressed = false
 
@@ -67,50 +68,50 @@ public final class AgentFaceCard: NSButton {
     title = ""
     setButtonType(.momentaryPushIn)
     wantsLayer = true
-    // The card is the target, not the plate: the well draws the border and the
-    // wash so it can be the picture a family is judged by.
-    layer?.backgroundColor = NSColor.clear.cgColor
+    layer?.masksToBounds = false
 
-    well.translatesAutoresizingMaskIntoConstraints = false
+    thumbnailWell.wantsLayer = true
+    thumbnailWell.layer?.masksToBounds = true
+    thumbnailWell.translatesAutoresizingMaskIntoConstraints = false
+
     avatar.showsWell = false
     avatar.translatesAutoresizingMaskIntoConstraints = false
-    well.addSubview(avatar)
+    thumbnailWell.addSubview(avatar)
 
-    captionLabel.alignment = .center
-    captionLabel.lineBreakMode = .byTruncatingTail
-    captionLabel.maximumNumberOfLines = 1
-    captionLabel.translatesAutoresizingMaskIntoConstraints = false
-    detailLabel.alignment = .center
-    detailLabel.lineBreakMode = .byWordWrapping
-    detailLabel.maximumNumberOfLines = Int(Self.detailLines)
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    detailLabel.lineBreakMode = .byTruncatingTail
+    detailLabel.maximumNumberOfLines = 1
+    detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    addSubview(well)
-    addSubview(captionLabel)
-    addSubview(detailLabel)
+    textStack.orientation = .vertical
+    textStack.alignment = .leading
+    textStack.spacing = 2
+    textStack.translatesAutoresizingMaskIntoConstraints = false
+    textStack.addArrangedSubview(titleLabel)
+    textStack.addArrangedSubview(detailLabel)
 
-    let detailHeight = detailLabel.heightAnchor.constraint(equalToConstant: 0)
-    self.detailHeight = detailHeight
+    addSubview(thumbnailWell)
+    addSubview(textStack)
+
     NSLayoutConstraint.activate([
-      well.leadingAnchor.constraint(equalTo: leadingAnchor),
-      well.trailingAnchor.constraint(equalTo: trailingAnchor),
-      well.topAnchor.constraint(equalTo: topAnchor),
-      well.heightAnchor.constraint(equalTo: well.widthAnchor),
+      thumbnailWell.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+      thumbnailWell.centerYAnchor.constraint(equalTo: centerYAnchor),
+      thumbnailWell.widthAnchor.constraint(equalToConstant: Self.thumbnailSize),
+      thumbnailWell.heightAnchor.constraint(equalToConstant: Self.thumbnailSize),
 
-      avatar.centerXAnchor.constraint(equalTo: well.centerXAnchor),
-      avatar.centerYAnchor.constraint(equalTo: well.centerYAnchor),
-      avatar.widthAnchor.constraint(equalTo: well.widthAnchor, multiplier: Self.faceFraction),
+      avatar.centerXAnchor.constraint(equalTo: thumbnailWell.centerXAnchor),
+      avatar.centerYAnchor.constraint(equalTo: thumbnailWell.centerYAnchor),
+      avatar.widthAnchor.constraint(equalTo: thumbnailWell.widthAnchor, multiplier: Self.faceFraction),
       avatar.heightAnchor.constraint(equalTo: avatar.widthAnchor),
 
-      captionLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-      captionLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-      captionLabel.topAnchor.constraint(equalTo: well.bottomAnchor, constant: Self.captionGap),
-
-      detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-      detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-      detailLabel.topAnchor.constraint(equalTo: captionLabel.bottomAnchor, constant: Self.detailGap),
-      detailHeight,
-      detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+      textStack.leadingAnchor.constraint(equalTo: thumbnailWell.trailingAnchor, constant: 10),
+      textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
 
     addTrackingArea(
@@ -123,37 +124,64 @@ public final class AgentFaceCard: NSButton {
     )
 
     setAccessibilityRole(.button)
-    refreshLayout()
     refreshAppearance()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  private func refreshLayout() {
-    detailLabel.isHidden = (detail ?? "").isEmpty
+  private func updateTitleText() {
+    titleLabel.font = theme.fontSemibold
+    titleLabel.textColor = state == .on || isHovered ? theme.colors.text : theme.colors.text.withAlphaComponent(0.9)
+    if let sub = subtitle, !sub.isEmpty {
+      titleLabel.stringValue = "\(caption) · \(sub)"
+    } else {
+      titleLabel.stringValue = caption
+    }
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshAppearance()
   }
 
   private func refreshAppearance() {
+    guard let layer else { return }
     let chosen = state == .on
-    captionLabel.font = theme.fontSemibold
-    captionLabel.textColor = chosen || isHovered ? theme.colors.text : theme.colors.grayText
+    updateTitleText()
     detailLabel.font = theme.fontCaption
     detailLabel.textColor = theme.colors.grayText
-    detailHeight?.constant = detailLabel.isHidden
-      ? 0
-      : (theme.fontCaption.boundingRectForFont.height * Self.detailLines).rounded(.up)
 
-    well.theme = theme
-    well.isChosen = chosen
-    well.isHovered = isHovered
-    well.isPressed = isPressed
+    withEffectiveAppearance {
+      let corner = theme.cornerRadiusMedium
+      layer.cornerRadius = corner
+      thumbnailWell.layer?.cornerRadius = theme.cornerRadiusSmall
+      thumbnailWell.layer?.backgroundColor = theme.colors.controlTrack.cgColor
+      thumbnailWell.layer?.borderWidth = 1
+      thumbnailWell.layer?.borderColor = theme.colors.subtleBorder.cgColor
+
+      let accent = accentColor ?? theme.colors.accent
+      theme.paintSelection(
+        on: layer,
+        isSelected: chosen,
+        isHovered: isHovered,
+        isPressed: isPressed,
+        plate: theme.colors.sheetBackground,
+        idleBorder: theme.colors.subtleBorder,
+        accent: accent
+      )
+
+      if chosen {
+        layer.shadowColor = accent.cgColor
+        layer.shadowOpacity = 0.22
+        layer.shadowOffset = CGSize(width: 0, height: -2)
+        layer.shadowRadius = 6
+      } else {
+        layer.shadowOpacity = 0
+      }
+    }
   }
 
-  /// The card is the target: one click chooses it, on release inside its
-  /// bounds. Deliberately not routed through `NSButtonCell`'s tracking loop,
-  /// which blocks in `nextEventMatchingMask` until a mouse up arrives — a sheet
-  /// must never wait on that, and neither may a test.
   public override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     isPressed = true
@@ -183,45 +211,3 @@ public final class AgentFaceCard: NSButton {
   }
 }
 
-/// The recessed plate a family's face is judged in. The well owns the border,
-/// the hover step and the app's selection wash, because in the lineup the well
-/// is the control rather than a card around it.
-@MainActor
-private final class AgentFaceWell: NSView {
-  var theme: MosaicTheme = .standard { didSet { refresh() } }
-  var isChosen = false { didSet { refresh() } }
-  var isHovered = false { didSet { refresh() } }
-  var isPressed = false { didSet { refresh() } }
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-    layer?.masksToBounds = true
-    refresh()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-  /// The plate is an `NSColor` snapshotted into a `CGColor`, so it has to be
-  /// resolved again when the view moves into a window with another appearance.
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    refresh()
-  }
-
-  private func refresh() {
-    guard let layer else { return }
-    withEffectiveAppearance {
-      layer.cornerRadius = theme.cornerRadiusMedium
-      theme.paintSelection(
-        on: layer,
-        isSelected: isChosen,
-        isHovered: isHovered,
-        isPressed: isPressed,
-        plate: theme.colors.controlTrack,
-        idleBorder: theme.colors.subtleBorder
-      )
-    }
-  }
-}
