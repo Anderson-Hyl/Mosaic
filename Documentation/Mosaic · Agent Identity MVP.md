@@ -34,16 +34,100 @@ Assignment and removal support canvas undo/redo; cancelling discards the draft.
 
 Six face styles are available: Classic, Visor, Cyclops, Cat, Satellite and Arcade.
 Choose Blue, Teal, Orange, Green, Pink or Red from Mosaic's existing workspace
-palette, or Theme to follow the app tint. **Another face** regenerates the seed
-while preserving the selected style, color and profile ID.
+palette. The color is required — there is no Theme option — and the swatch strip
+is the same `AccentSwatchButton` the workspace inspector uses, so both surfaces
+stay in step. Profiles saved before that (with a null color) decode to Blue.
+
+### The picker is a specimen gallery (2026-09-14)
+
+The sheet reads as a small laboratory, following the reference set's card
+anatomy without borrowing its assets or its radii (8/12 become 6/10):
+
+- **A hero well.** The draft's face sits in the recessed plate (`well`) the
+  canvas uses. Beside it: the saved identities as **chips** — each a small face
+  with its name, `New identity` (`+`) last, three to a row — then the Name field,
+  the seed and the trait counts. There is no `NSPopUpButton` left in the sheet:
+  identities are chosen the same way faces are.
+- **A legible seed.** `seed:// <seed>` in the theme's mono font, next to
+  **Shuffle**. The seed is what varies the face, so showing it explains why two
+  profiles in the same family look different. Shuffle rewrites only the seed,
+  keeping the family, color and profile id. New seeds read as `word-NNN`
+  (`AgentProfile.randomSeed()`); the shape is free because the artwork only
+  hashes the string, and old UUID seeds keep working unchanged.
+- **What the seed varies.** One line under the seed names the feature counts
+  (`RobotAvatarTraits.eyeCount` and friends), so the numbers live with the model
+  that owns them.
+- **A scale proof.** `On canvas` renders the same face at 22 pt (tile title bar)
+  and 18 pt (menu row) — `AgentAvatarView.chromeSize` / `.menuMarkSize`, the same
+  constants those hosts use, so the row cannot drift from reality.
+- **Six specimen cards, 3 × 2.** Each card is one control: eyebrow (`01`), the
+  face in its own well, the family name, and a one-line silhouette note
+  (`RobotFaceStyle.blurb`). Selection is an accent edge plus a wash
+  (`MosaicSelectionChrome`), never a mutated label. `AgentFaceCard` owns this
+  anatomy at two scales — `.specimen` for the gallery, `.chip` for the identity
+  row — so one component speaks for every face that can be chosen.
+- **Color inline.** The swatches share a line with their `COLOR` heading.
+
+Working instructions are a plain disclosure row (`chevron.right` →
+`chevron.down`), left-aligned at its own width: it must not become a full-width
+bar with a centered label.
+
+`AgentFaceCard` handles its own `mouseDown`/`mouseUp` instead of letting
+`NSButtonCell` track the mouse. The cell's tracking loop blocks in
+`nextEventMatchingMask` until a mouse up arrives, which deadlocks anything that
+sends a synthetic click — a test host hung for 14 hours on exactly that before
+it was found. `MosaicButton` follows the same rule.
+
+The panel is 560 pt wide and about 850 pt tall. Its content scrolls only when the
+window cannot give it the height it wants, so a short window degrades instead of
+clipping.
+
+### The header mark
+
+The sheet header carries the draft's own robot in a 32 pt well, not a symbol:
+a profile is a face for a tile, not a photo of somebody. The same mark
+(`AgentAvatarView.mark`) is what a menu row and the tile-settings button draw, so
+a profile is never represented by an SF Symbol anywhere — `person.crop.square` is
+gone from the codebase. A tile with no profile yet draws the neutral grey
+placeholder, which means "no face yet" rather than "a profile you forgot".
+
+### Working instructions are optional (2026-09-14)
+
+Picking a face is the everyday flow, so working instructions start folded behind
+**▸ Working instructions (optional)** on Claude tiles. They remain a preset that
+is passed to Claude with `--append-system-prompt`; the fold keeps the text while
+it is collapsed, so applying a profile never silently drops what was written.
+
+A face cannot express what a tile is *for*. The profile **name** carries that,
+and it is already shown on the tile ("Builder · title"). Do not try to encode a
+role in the artwork.
 
 ### Layered artwork (2026-09-14)
 
 All profiles use the layered robot recipe. All six families combine seed-driven
 eyes, mouths, shell details and appropriate antennas/accessories. The identity
 tint supplies a shaded shell, highlight, recessed screen and bright lenses.
-Small portraits keep the same silhouette and face, omitting fine panel details
-below 24 pt. Picker, chrome, navigation and waiting share this renderer.
+Picker, chrome, navigation and waiting share this renderer.
+
+The art is drawn on a pixel grid, so a unit must be a whole number of **device**
+pixels and the grid is centered on one. Two tiers keep that true at every size:
+
+| Tier | Units | Used when | Reads as |
+| ---- | ----- | --------- | -------- |
+| Fine | 24 | the box holds ≥ 2 device px per unit | full face with panel details at ≥ 3 px per unit |
+| Coarse | 12 | anything smaller (the 20 pt waiting pill, the 22 pt chrome avatar on a 2x display, every size on a 1x display) | bold silhouette, no fine panel work |
+
+The coarse tier exists for the same reason the reference set switches to an 8x8
+grid at 32 px: below two device pixels a 24 unit recipe cannot survive. It has
+fewer pixels to differ in, so seeded faces collide slightly more often there
+(52–53 distinct of 64 seeds at 16–32 px, against 56+ on the fine tier).
+
+The scale comes from the view that draws (`AgentAvatarView.scale(of:)`), never
+from the graphics context: inside a layer-backed view the CTM stays identity
+while `layer.contentsScale` carries the backing scale. A direct
+`AgentAvatarView.draw(profile:theme:in:)` call must pass `scale` itself.
+Fractional units are what smeared the old 22 pt chrome avatar and 44 pt face
+previews — 44 pt on a 2x display is 3.67 px per unit.
 
 Existing profiles immediately use the same artwork, retaining their saved seed,
 ID, name, instructions, family and color. The earlier `avatarRecipe` field is
@@ -75,7 +159,7 @@ Claude creation still offers the picker before a conversation is started:
 2. Choose Builder, Reviewer, or New identity. Existing saved identities are
    reusable across rooms and directories.
 3. Preview the generated robot, edit the name and working instructions, or
-   choose Another face. Cancel discards the draft.
+   press Shuffle for another face. Cancel discards the draft.
 4. Add Claude saves the identity and creates an agent tile, with its name,
    robot and Claude label. Focus/launch remains on the existing terminal path.
 5. Repeat in the same directory with another identity. Both sessions use
@@ -129,13 +213,13 @@ than replacing the tool's defaults.
   and startup instructions.
 - Select a saved identity again: same face and profile ID, new conversation.
 - Restart the app and resume a tile: same profile/face, same bound conversation.
-- Rename a profile or change instructions: face stays fixed. Another face
+- Rename a profile or change instructions: face stays fixed. Shuffle
   generates a new seed with the current artwork while retaining the identity
   and instructions. Cancel makes no persistent change.
 - Duplicate a tile: same profile, fresh session.
 - Assign and remove profiles on all tile kinds, then undo/redo and reload:
   preserve the body/title, role appearance, and provider/session binding.
-- Decode old profiles without style/color fields: keep Classic and Theme.
+- Decode old profiles without style/color fields: keep Classic and Blue.
 - Decode saved profiles with or without the earlier recipe field: use current
   artwork and preserve the identity fields and seed.
 - Session discovery never strips the profile. Legacy unprofiled tiles still

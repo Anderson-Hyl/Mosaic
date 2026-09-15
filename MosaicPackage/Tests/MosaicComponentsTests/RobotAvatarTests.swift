@@ -20,7 +20,10 @@ struct RobotAvatarTests {
 
   @Test(arguments: RobotFaceStyle.allCases)
   func everyFamilyHasDistinctSeededFacesAtSmallSizes(style: RobotFaceStyle) throws {
-    for size in [16, 32] {
+    // 48 px is where the 24 unit recipe starts. Below it the art folds onto the
+    // 12 unit tier so that a unit stays a whole device pixel — the same grid the
+    // reference set uses at 32 px — which simply has fewer pixels to differ in.
+    for (size, minimum) in [(16, 48), (32, 48), (48, 56)] {
       var images = Set<Data>()
       for index in 0..<64 {
         let profile = AgentProfile(name: "Worker", avatarSeed: "worker-\(index)",
@@ -29,7 +32,7 @@ struct RobotAvatarTests {
         images.insert(try #require(rep.representation(using: .png, properties: [:])))
       }
       // Detect a return to the old two-eye-variants behavior, including at 16 pt.
-      #expect(images.count >= 56, "\(style) at \(size) pt had only \(images.count) distinct faces")
+      #expect(images.count >= minimum, "\(style) at \(size) pt had only \(images.count) distinct faces")
     }
   }
 
@@ -55,7 +58,7 @@ struct RobotAvatarTests {
   @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
   func renderContactSheet(appearance: NSAppearance.Name) throws {
     _ = NSApplication.shared
-    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 750),
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 900),
       styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: appearance)
@@ -75,13 +78,22 @@ struct RobotAvatarTests {
         let avatar = AgentAvatarView(frame: .init(x: 140 + column * 120, y: 650 - row * 120, width: 72, height: 72))
         avatar.profile = profile
         host.addSubview(avatar)
-        for (index, size) in [16, 22, 32].enumerated() {
+        for (index, size) in [16, 20, 22, 32].enumerated() {
           let small = AgentAvatarView(frame: .init(x: 136 + column * 120 + index * 30,
             y: 612 - row * 120, width: size, height: size))
           small.profile = profile
           host.addSubview(small)
         }
       }
+    }
+    // The sizes the app actually draws: waiting pill 20, tile chrome 22, glance
+    // and terminal 22, focus HUD 28, picker previews 48, picker portrait 96.
+    var stripX: CGFloat = 20
+    for size in [20, 22, 24, 28, 32, 44, 48, 96] {
+      let sample = AgentAvatarView(frame: .init(x: stripX, y: 780, width: CGFloat(size), height: CGFloat(size)))
+      sample.profile = AgentProfile(name: "Hosts", avatarSeed: "worker-0", faceStyle: .classic, color: .blue)
+      host.addSubview(sample)
+      stripX += CGFloat(size) + 12
     }
     window.layoutIfNeeded()
     host.layoutSubtreeIfNeeded()

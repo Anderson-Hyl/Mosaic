@@ -8,8 +8,11 @@ import Testing
     let raw = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello"}"#
     let old = try JSONDecoder().decode(AgentProfile.self, from: Data(raw.utf8))
     expectNoDifference(old.faceStyle, .classic)
-    #expect(old.color == nil)
+    // The color is mandatory now; a profile saved before that decodes to blue.
+    expectNoDifference(old.color, .standard)
     expectNoDifference(old.avatarCode, 0xa430d84680aabd0b)
+    let explicitNil = #"{"id":"00000000-0000-4000-8000-000000000101","name":"Builder","instructions":"Build","avatarSeed":"hello","color":null}"#
+    expectNoDifference(try JSONDecoder().decode(AgentProfile.self, from: Data(explicitNil.utf8)).color, .standard)
     for style in RobotFaceStyle.allCases {
       var profile = old
       profile.faceStyle = style

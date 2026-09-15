@@ -56,37 +56,53 @@ import Testing
     var cancelled = false
     let picker = AgentIdentityPickerViewController(theme: .standard, profiles: AgentProfile.examples,
       onSubmit: { submitted = $0 }, onCancel: { cancelled = true })
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 900),
       styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentViewController = picker
-    picker.view.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+    picker.view.frame = NSRect(x: 0, y: 0, width: 900, height: 900)
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let popup = try #require(descendants(picker.view).compactMap { $0 as? NSPopUpButton }.first)
-    let portrait = try #require(descendants(picker.view).compactMap { $0 as? AgentAvatarView }.first)
+    let portrait = picker.portraitViewForTesting
     expectNoDifference(portrait.profile, AgentProfile.examples[0])
     #expect(portrait.bounds.width > 0 && portrait.bounds.height > 0)
     try export(picker.view, named: "identity-builder")
-    popup.selectItem(at: 1)
-    popup.sendAction(popup.action, to: popup.target)
+    // Working instructions stay folded until asked for, and unfolding must not
+    // drop what the draft already carries.
+    let instructionsScroll = try #require(descendants(picker.view).compactMap { $0 as? NSScrollView }
+      .first { $0.documentView is NSTextView })
+    #expect(instructionsScroll.isHidden)
+    let toggle = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
+      .first { $0.title.contains("Working instructions") })
+    toggle.onActivate?()
+    picker.view.layoutSubtreeIfNeeded()
+    #expect(!instructionsScroll.isHidden)
+    #expect((instructionsScroll.documentView as? NSTextView)?.string == AgentProfile.examples[0].instructions)
+    try export(picker.view, named: "identity-instructions")
+    toggle.onActivate?()
+    picker.view.layoutSubtreeIfNeeded()
+    #expect(instructionsScroll.isHidden)
+    try chooseIdentity(1, in: picker)
     expectNoDifference(portrait.profile, AgentProfile.examples[1])
     picker.view.layoutSubtreeIfNeeded()
     try export(picker.view, named: "identity-reviewer")
     picker.confirmButton?.onActivate?()
     expectNoDifference(submitted, AgentProfile.examples[1])
     submitted = nil
-    popup.selectItem(at: 2)
-    popup.sendAction(popup.action, to: popup.target)
+    try chooseIdentity(AgentProfile.examples.count, in: picker)
     #expect(picker.confirmButton?.isEnabled == false)
     let fresh = try #require(portrait.profile)
     #expect(!AgentProfile.examples.contains { $0.id == fresh.id })
-    let another = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
-      .first { $0.title == "Another face" })
-    another.onActivate?()
+    let shuffle = try #require(descendants(picker.view).compactMap { $0 as? MosaicButton }
+      .first { $0.title == "Shuffle" })
+    shuffle.onActivate?()
     expectNoDifference(portrait.profile?.id, fresh.id)
     #expect(portrait.profile?.avatarSeed != fresh.avatarSeed)
+    // The seed that generated the face is legible, not hidden.
+    let seedRow = try #require(descendants(picker.view).compactMap { $0 as? NSTextField }
+      .first { $0.stringValue == portrait.profile?.avatarSeed })
+    #expect(seedRow.font?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true)
     picker.cancel()
     #expect(cancelled)
     #expect(submitted == nil)
@@ -94,6 +110,14 @@ import Testing
 
   private func descendants(_ view: NSView) -> [NSView] {
     view.subviews.flatMap { [$0] + descendants($0) }
+  }
+
+  /// Saved identities are chips, so choosing one is choosing a card.
+  private func chooseIdentity(_ index: Int, in picker: AgentIdentityPickerViewController) throws {
+    let chips = descendants(picker.view).compactMap { $0 as? AgentFaceCard }
+      .filter { $0.scale == .chip }
+    let chip = try #require(chips.first { $0.tag == index })
+    chip.sendAction(chip.action, to: chip.target)
   }
 
   @Test func legacyPickerUsesCurrentArtworkAndOnlyOutsideClicksDismiss() throws {
@@ -112,7 +136,7 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let portrait = try #require(descendants(picker.view).compactMap { $0 as? AgentAvatarView }.first)
+    let portrait = picker.portraitViewForTesting
     expectNoDifference(portrait.profile, old)
     #expect(!descendants(picker.view).compactMap { $0 as? MosaicButton }
       .contains { $0.title == "Update artwork" })
@@ -159,11 +183,19 @@ import Testing
     window.layoutIfNeeded()
     picker.view.layoutSubtreeIfNeeded()
     defer { window.orderOut(nil) }
-    let portrait = try #require(descendants(picker.view).compactMap { $0 as? AgentAvatarView }.first)
+    let portrait = picker.portraitViewForTesting
     expectNoDifference(portrait.profile, snapshot)
-    let buttons = descendants(picker.view).compactMap { $0 as? MosaicButton }
-    try #require(buttons.first { $0.title == "Satellite" }).onActivate?()
-    try #require(buttons.first { $0.title == "Teal" }).onActivate?()
+    // A face is chosen on the picture: the card is the control. Only the
+    // gallery's specimens count — the identity chips share the same component.
+    let cards = descendants(picker.view).compactMap { $0 as? AgentFaceCard }
+      .filter { $0.scale == .specimen }
+    #expect(cards.count == RobotFaceStyle.allCases.count)
+    #expect(cards.filter { $0.state == .on }.count == 1)
+    let satellite = try #require(cards.first { $0.caption == "Satellite" })
+    satellite.sendAction(satellite.action, to: satellite.target)
+    let teal = try #require(descendants(picker.view).compactMap { $0 as? AccentSwatchButton }
+      .first { $0.accent == .teal })
+    teal.sendAction(teal.action, to: teal.target)
     picker.confirmButton?.onActivate?()
     snapshot.faceStyle = .satellite
     snapshot.color = .teal

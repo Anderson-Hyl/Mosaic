@@ -276,9 +276,7 @@ public final class CanvasMinimapView: NSView {
     let visible = Self.visibleMemberIDs(nodes: snapshot.nodes, hubs: hubWorkspaces, revealed: revealedMemberIDs)
     for node in snapshot.nodes where visible.contains(node.id) {
       let mark = NSBezierPath(roundedRect: mapped(node.frame), xRadius: 1.5, yRadius: 1.5)
-      let identity = node.effectiveProfile.map { profile in
-        profile.color.map { MosaicPalette.color($0.rgba) } ?? theme.colors.accent
-      }
+      let identity = node.effectiveProfile.map { MosaicPalette.color($0.color.rgba) }
       if snapshot.selection.contains(node.id) {
         (identity ?? theme.colors.accent).withAlphaComponent(theme.alphaSelected).setFill()
         mark.fill()
@@ -348,7 +346,8 @@ public final class CanvasMinimapView: NSView {
       theme.colors.panelBackground.setFill()
       NSBezierPath(roundedRect: portrait.rect, xRadius: theme.cornerRadiusSmall,
         yRadius: theme.cornerRadiusSmall).fill()
-      AgentAvatarView.draw(profile: profile, theme: theme, in: portrait.rect.insetBy(dx: 2, dy: 2))
+      AgentAvatarView.draw(profile: profile, theme: theme,
+        in: portrait.rect.insetBy(dx: 2, dy: 2), scale: AgentAvatarView.scale(of: self))
     }
   }
 

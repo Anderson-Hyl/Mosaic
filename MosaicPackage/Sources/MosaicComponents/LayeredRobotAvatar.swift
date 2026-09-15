@@ -5,20 +5,46 @@ import MosaicCore
 /// title chrome and minimap recognizable at every size, without image assets.
 @MainActor
 enum LayeredRobotAvatar {
-  static func draw(profile: AgentProfile, theme: MosaicTheme, in bounds: NSRect) {
+  static func draw(
+    profile: AgentProfile, theme: MosaicTheme, in bounds: NSRect, scale: CGFloat = 1,
+    baseColor: NSColor? = nil
+  ) {
     guard bounds.width > 0, bounds.height > 0 else { return }
     let traits = RobotAvatarTraits(seed: profile.avatarCode)
-    let colors = Colors(base: profile.color.map { MosaicPalette.color($0.rgba) } ?? theme.colors.accent)
-    let unit = min(bounds.width, bounds.height) / 24
-    let origin = NSPoint(x: bounds.midX - 12 * unit, y: bounds.midY - 12 * unit)
-    let detailed = min(bounds.width, bounds.height) >= 24
+    let colors = Colors(base: baseColor ?? MosaicPalette.color(profile.color.rgba))
+    // Pixel art only reads when a unit is a whole number of device pixels: 44 pt
+    // on a 2x display is 3.67 px per unit, which is what smeared the face
+    // previews. Below two device pixels per unit the 24 unit recipe cannot
+    // survive at all, so tiny hosts (the 20 pt waiting pill, the 22 pt chrome
+    // avatar) fall back to a 12 unit grid — the same reason the reference art
+    // switches to an 8x8 grid at 32 px. Then snap, centre and stay on grid.
+    let scale = max(1, scale)
+    let device = min(bounds.width, bounds.height) * scale
+    let fine = (device / 24).rounded(.down) >= 2
+    let units = fine ? 24 : 12
+    let step = fine ? 1 : 2
+    let unitDevice = max(1, (device / CGFloat(units)).rounded(.down))
+    let unit = unitDevice / scale
+    let side = CGFloat(units) * unit
+    let origin = NSPoint(
+      x: ((bounds.midX - side / 2) * scale).rounded(.down) / scale,
+      y: ((bounds.midY - side / 2) * scale).rounded(.down) / scale
+    )
+    // Panel work needs at least three device pixels per unit to survive.
+    let detailed = unitDevice >= 3
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current?.shouldAntialias = false
+    /// Coordinates are authored on the 24 unit grid; a coarse tier folds them
+    /// onto the 12 unit grid, keeping every shape at least one unit wide.
     func block(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: NSColor) {
+      let cx = x / step
+      let cy = y / step
+      let cw = max(1, (w + step - 1) / step)
+      let ch = max(1, (h + step - 1) / step)
       color.setFill()
-      NSRect(x: origin.x + CGFloat(x) * unit, y: origin.y + CGFloat(y) * unit,
-        width: CGFloat(w) * unit, height: CGFloat(h) * unit).fill()
+      NSRect(x: origin.x + CGFloat(cx) * unit, y: origin.y + CGFloat(cy) * unit,
+        width: CGFloat(cw) * unit, height: CGFloat(ch) * unit).fill()
     }
     func shell(_ x: Int, _ y: Int, _ w: Int, _ h: Int) {
       block(x, y, w, h, colors.shadow)
@@ -165,7 +191,7 @@ enum LayeredRobotAvatar {
       block(9, mouthY + 1, 5, 1, colors.body)
       block(14, mouthY, 2, 1, colors.body)
     }
-    if profile.faceStyle == .cat {
+    if profile.faceStyle == .cat && detailed {
       block(1, 16, 3, 1, colors.highlight)
       block(20, 16, 3, 1, colors.highlight)
     }

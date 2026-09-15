@@ -1572,6 +1572,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     kind: CanvasNodeKind,
     currentDigit: Int?,
     usedDigits: Set<Int>,
+    profile: AgentProfile? = nil,
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
     isPresentingMaximize: Bool = false,
@@ -1581,8 +1582,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
+    // The row is the tile's face — its own mark, or the neutral placeholder
+    // when it has none yet. Never a generic glyph: every other surface
+    // identifies a profile by its robot.
     entries.append(.item(MosaicContextMenuItem(
-      id: Self.profileTileItemID, title: "Profile…", systemImage: "person.crop.square")))
+      id: Self.profileTileItemID, title: "Profile…",
+      artwork: AgentAvatarView.mark(for: profile, theme: .standard, size: 18))))
     // A self-titling tile names itself from its first line; offering a rename
     // would write a title the next keystroke overwrites.
     if !kind.isSelfTitling {
@@ -1819,6 +1824,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         kind: node.kind,
         currentDigit: node.shortcutDigit,
         usedDigits: usedByOthers,
+        profile: node.effectiveProfile,
         windowStream: windowStream,
         web: web,
         isPresentingMaximize: store.isPresentingMaximize,
@@ -2088,6 +2094,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
     let profile = MosaicButton(title: "Profile…", style: .secondary)
     profile.theme = theme
+    profile.image = AgentAvatarView.mark(
+      for: node.effectiveProfile, theme: theme, size: 18,
+      scale: AgentAvatarView.scale(of: view))
     profile.onActivate = { [weak self] in
       MosaicCardStack.dismiss()
       self?.onChooseTileProfile?(id)

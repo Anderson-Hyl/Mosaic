@@ -74,9 +74,10 @@ tccutil reset ScreenCapture com.stareraadaspace.mosaic.debug   # debug build
 
 ## Agent integration (MCP)
 
-Every tile's settings offer a reusable profile with a name and a local robot
-avatar. Claude also offers the picker before creation and uses its working
-instructions. Each agent tile still owns its conversation. See
+Every tile's settings offer a reusable profile with a name, a required color
+and a local robot avatar. Claude also offers the picker before creation and can
+carry optional working instructions, folded away by default. Each agent tile
+still owns its conversation. See
 [Agent Identity MVP](<Documentation/Mosaic · Agent Identity MVP.md>) for the
 trial flow, and [Profiles in Navigation & Attention](<Documentation/Mosaic · Profiles in Navigation & Attention.md>)
 for minimap, waiting, search and focus-switch behavior.

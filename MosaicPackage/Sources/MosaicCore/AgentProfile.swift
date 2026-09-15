@@ -8,12 +8,14 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
   public var instructions: String
   public var avatarSeed: String
   public var faceStyle: RobotFaceStyle
-  public var color: WorkspaceAccent?
+  /// Always set. Profiles saved before the color was mandatory used `nil` to
+  /// mean "follow the app tint"; those decode to `standard`.
+  public var color: WorkspaceAccent
 
   public init(
     id: UUID = UUID(), name: String, instructions: String = "",
-    avatarSeed: String = UUID().uuidString,
-    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent? = nil
+    avatarSeed: String = AgentProfile.randomSeed(),
+    faceStyle: RobotFaceStyle = .classic, color: WorkspaceAccent = .standard
   ) {
     self.id = id
     self.name = name
@@ -21,6 +23,19 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     self.avatarSeed = avatarSeed
     self.faceStyle = faceStyle
     self.color = color
+  }
+
+  /// A short, readable seed — a word and a number. The artwork only hashes the
+  /// string, so the shape is free, and a person can read it back off the
+  /// picker's `seed://` row and type it again to get the same face.
+  public static func randomSeed() -> String {
+    let words = [
+      "amber", "basalt", "cinder", "cobalt", "delta", "ember", "flint", "garnet",
+      "harbor", "indigo", "jasper", "kelp", "lantern", "nimbus", "onyx", "prism",
+      "quartz", "rivet", "sable", "tundra", "umber", "verdigris", "willow", "zircon",
+    ]
+    let word = words.randomElement() ?? "mosaic"
+    return "\(word)-\(Int.random(in: 100...999))"
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -34,7 +49,7 @@ public struct AgentProfile: Codable, Equatable, Hashable, Identifiable, Sendable
     instructions = try values.decode(String.self, forKey: .instructions)
     avatarSeed = try values.decode(String.self, forKey: .avatarSeed)
     faceStyle = try values.decodeIfPresent(RobotFaceStyle.self, forKey: .faceStyle) ?? .classic
-    color = try values.decodeIfPresent(WorkspaceAccent.self, forKey: .color)
+    color = try values.decodeIfPresent(WorkspaceAccent.self, forKey: .color) ?? .standard
   }
 
   public static let examples: [Self] = [
@@ -74,4 +89,19 @@ public enum RobotFaceStyle: String, Codable, CaseIterable, Sendable {
   case classic, visor, cyclops, cat, satellite, arcade
 
   public var title: String { rawValue.capitalized }
+
+  // TODO: localize once a String Catalog is in place.
+  /// The silhouette in one line, for the picker's specimen cards. The seed
+  /// varies the features; the family owns the shape. Kept short enough to sit
+  /// on one line in a card.
+  public var blurb: String {
+    switch self {
+    case .classic: "Side ears and two feet"
+    case .visor: "One wide lens"
+    case .cyclops: "A single large eye"
+    case .cat: "Ears and whiskers"
+    case .satellite: "Side panels"
+    case .arcade: "Console ledge"
+    }
+  }
 }
