@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// How a workspace arranges the tiles inside it.
 ///

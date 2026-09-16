@@ -2,7 +2,9 @@
 cd ${0:A:h:h} || exit 1
 path+=(/opt/homebrew/bin)
 while true; do
-  xcodegen generate && open Mosaic.xcodeproj
+  xcodegen generate --spec project.yml \
+    && xcodegen generate --spec WriteField.yml \
+    && open Mosaic.xcworkspace
   print
   print -n 'return: regenerate and reopen  ctrl-c: quit '
   read || exit 0

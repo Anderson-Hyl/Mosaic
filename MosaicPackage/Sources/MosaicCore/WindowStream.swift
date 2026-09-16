@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// What a window-stream tile remembers about its source between launches.
 ///

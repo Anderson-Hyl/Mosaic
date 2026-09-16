@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 public enum JumpPaletteActionID: String, Equatable, Sendable, CaseIterable {
   case worktree

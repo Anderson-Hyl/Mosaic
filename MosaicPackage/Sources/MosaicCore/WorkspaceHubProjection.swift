@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// Small room-scoped presentation value pushed from AppFeature through the
 /// canvas bridge. Controller-local hover, drag, and traversal cursor state are

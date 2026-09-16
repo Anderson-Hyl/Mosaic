@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 public struct LiveSessionCensus: Equatable, Sendable {
   public var agents: Int

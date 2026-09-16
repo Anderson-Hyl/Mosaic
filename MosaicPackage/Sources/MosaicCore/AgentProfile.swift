@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// A reusable working identity, independent of CLI, folder and conversation.
 /// Tiles keep a snapshot so editing the catalog never changes a live agent.

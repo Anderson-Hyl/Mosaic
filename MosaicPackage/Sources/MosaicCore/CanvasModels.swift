@@ -1,16 +1,5 @@
 import Foundation
-
-public struct CanvasNodeID: Hashable, Sendable, Codable, RawRepresentable {
-  public var rawValue: UUID
-
-  public init(rawValue: UUID) {
-    self.rawValue = rawValue
-  }
-
-  public init() {
-    self.rawValue = UUID()
-  }
-}
+import MosaicGeometry
 
 public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   case note
@@ -160,12 +149,6 @@ public struct DroppedFile: Equatable, Sendable {
   }
 }
 
-public enum NodeRenderTier: Equatable, Sendable {
-  case thumbnail
-  case preview
-  case live
-}
-
 public struct CanvasNode: Equatable, Identifiable, Sendable {
   /// The digits a camera shortcut can use — the chord is ⌘ plus one key, so
   /// ⌘0 is out and there are nine of them. Every producer of a shortcut (the
@@ -246,6 +229,8 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   }
 }
 
+extension CanvasNode: WorkspaceHarnessMember {}
+
 /// The durable workspace domain value. Its active fields deliberately do not
 /// include the retired region rectangle, layout, or wallpaper. The canvas
 /// presentation module may project this value into its legacy rectangle while
@@ -305,6 +290,8 @@ public struct CanvasWorkspace: Equatable, Identifiable, Sendable {
     return shortcutDigits.contains(digit)
   }
 }
+
+extension CanvasWorkspace: WorkspaceHarnessAnchor {}
 
 /// Compatibility presentation state for the retired rectangle canvas. This is
 /// deliberately separate from `CanvasWorkspace`: the legacy size, layout, and
@@ -390,27 +377,16 @@ public struct CanvasWorkspacePresentation: Equatable, Identifiable, Sendable {
   }
 }
 
-public enum NodeRenderTierResolver {
-  public static let previewMinimumZoom = 0.35
-  public static let previewMinimumScreenHeight = 48.0
+extension CanvasWorkspacePresentation: WorkspaceHarnessAnchor {}
+
+extension NodeRenderTierResolver {
+  // Selection must not promote a tile to live; only focus does.
   public static func tier(
     for node: CanvasNode,
     viewport: CanvasViewport,
     isSelected: Bool,
     isFocused: Bool
   ) -> NodeRenderTier {
-    // `.live` means "running the real, expensive view" — for a note that is an
-    // NSTextView, for a terminal it will be a PTY. Only the focused tile earns
-    // it; selection alone must not, or select-all would spin up one live view
-    // per visible tile.
-    if isFocused {
-      return .live
-    }
-
-    let screenHeight = node.frame.height * viewport.zoom
-    if viewport.zoom < previewMinimumZoom || screenHeight < previewMinimumScreenHeight {
-      return .thumbnail
-    }
-    return .preview
+    tier(frameHeight: node.frame.height, viewport: viewport, isFocused: isFocused)
   }
 }

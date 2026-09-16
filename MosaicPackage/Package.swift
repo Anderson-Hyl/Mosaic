@@ -5,9 +5,11 @@ import PackageDescription
 let package = Package(
   name: "Mosaic",
   platforms: [
-    .macOS(.v15)
+    .macOS(.v15),
+    .iOS(.v18),
   ],
   products: [
+    .library(name: "MosaicGeometry", targets: ["MosaicGeometry"]),
     .library(name: "MosaicCanvas", targets: ["MosaicCanvas"]),
     .library(name: "MosaicComponents", targets: ["MosaicComponents"]),
     .library(name: "MosaicControl", targets: ["MosaicControl"]),
@@ -79,7 +81,11 @@ let package = Package(
       ]
     ),
     .target(name: "MosaicControlClient", dependencies: ["MosaicCore"]),
-    .target(name: "MosaicCore"),
+    .target(name: "MosaicGeometry"),
+    .target(
+      name: "MosaicCore",
+      dependencies: ["MosaicGeometry"]
+    ),
     .target(
       name: "MosaicFeatures",
       dependencies: [
@@ -149,6 +155,7 @@ let package = Package(
       dependencies: [
         .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicCore",
+        "MosaicGeometry",
       ]
     ),
     .testTarget(

@@ -26,17 +26,4 @@ public enum WorkspaceAccent: String, Equatable, Sendable, CaseIterable, Codable 
     case .red: "Red"
     }
   }
-
-  /// Absolute color — deliberately not appearance-dependent, so a workspace
-  /// looks the same in light and dark mode, like a physical label would.
-  public var rgba: MosaicRGBA {
-    switch self {
-    case .blue: MosaicBrand.tint
-    case .teal: MosaicRGBA(hex: 0x3E9294)
-    case .orange: MosaicRGBA(hex: 0xD29752)
-    case .green: MosaicRGBA(hex: 0x7CB878)
-    case .pink: MosaicRGBA(hex: 0xC98BC4)
-    case .red: MosaicRGBA(hex: 0xD96B66)
-    }
-  }
 }

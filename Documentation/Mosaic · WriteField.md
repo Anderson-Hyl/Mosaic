@@ -59,7 +59,7 @@ WriteField links **only** portable products (geometry, circuit routing, attentio
 
 `MosaicPackage/Package.swift` is `platforms: [.macOS(.v15)]` and Canvas imports AppKit unguarded. Adding an iOS destination to the Mosaic **app** does not fix that. Portable targets must declare iOS; WriteField must not link Canvas.
 
-Today’s `Mosaic.xcodeproj/project.xcworkspace` is `location = "self:"`. It cannot host a second project. A root workspace file has to be added when WriteField moves in.
+`Mosaic.xcodeproj/project.xcworkspace` is `location = "self:"` and cannot host a second project. The product entry is the root `Mosaic.xcworkspace` (Mosaic.xcodeproj + WriteField.xcodeproj + MosaicPackage).
 
 **Do not move the tree yet.** Spikes stay in `/Users/anderson/Developer/write-field`. Move when S4 needs a stable link to the router, or when bouncing between repos is already dropping context.
 
@@ -98,7 +98,7 @@ A Mosaic session doing WriteField-prep work reads this file, then `Package.swift
 
 Do these in order. Each is a Mosaic PR that must leave `Mosaic.app` building on macOS.
 
-### M0 — Portable geometry product 【next】
+### M0 — Portable geometry product 【done】
 
 `MosaicCore` as a whole is the wrong iOS unit. `TextTile.swift` uses `canImport(AppKit)` (true on a mixed SDK and pulls AppKit). `GitTile.swift` uses `Foundation.Process` (`/usr/bin/git`). A 2026-09-16 probe compiling `MosaicCore` with the iOS Simulator SDK died on `import AppKit` in `TextTile.swift`.
 
@@ -121,9 +121,9 @@ Do not `#if` the rest of MosaicCore onto iOS. Do not add an iOS destination to t
 
 `RoomSoundtrack.swift` is already Foundation. Either it moves into `MosaicGeometry` / a `MosaicMedia` product, or WriteField copies the binding shape. Do not port the AppKit picker.
 
-### M2 — Root workspace, when WriteField’s app target exists
+### M2 — Root workspace 【done】
 
-Add a root `.xcworkspace` that lists Mosaic.xcodeproj + WriteField.xcodeproj + the local package. Open that file, not `Mosaic.xcodeproj`. Not before WriteField has an Xcode project.
+`Mosaic.xcworkspace` is the Xcode entry: Mosaic.xcodeproj + WriteField.xcodeproj + MosaicPackage. Open that file, not `Mosaic.xcodeproj`. Generate WriteField with `xcodegen generate --spec WriteField.yml`. Do not put WriteField inside Mosaic.app.
 
 ### Explicitly not Mosaic work
 

@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// Per-room focus stack for MRU bounce.
 ///

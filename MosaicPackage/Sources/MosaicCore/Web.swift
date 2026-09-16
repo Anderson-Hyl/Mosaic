@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// The page a web tile opens.
 ///

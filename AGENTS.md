@@ -1,5 +1,16 @@
 # Mosaic agent guide
 
+This checkout holds two apps. Use the matching guide:
+
+| Work | Open | Guide |
+| --- | --- | --- |
+| Mosaic.app, Sparkle, AppKit canvas, macOS-only package modules | `Mosaic` scheme | this file |
+| WriteField.app | `WriteField` scheme | `WriteField/AGENTS.md` |
+| Portable package products (`MosaicGeometry`, later shared types) | both schemes | both guides; both schemes must still build |
+
+Open `Mosaic.xcworkspace`. Do not add an iOS destination to Mosaic.app. Do not
+put WriteField inside Mosaic.app.
+
 ## Purpose
 
 Build a native macOS spatial development workspace inspired by Campus, using

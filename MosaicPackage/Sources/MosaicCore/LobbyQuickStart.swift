@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 public struct LobbyQuickStartAction: Equatable, Identifiable, Sendable {
   public var id: String

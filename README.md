@@ -14,11 +14,12 @@ Swift package. It uses a provisional macOS 15 deployment target while the final
 compatibility floor is still an open product decision.
 
 ```sh
-xcodegen generate
-open Mosaic.xcodeproj
+xcodegen generate --spec project.yml
+xcodegen generate --spec WriteField.yml
+open Mosaic.xcworkspace
 ```
 
-Run the `Mosaic` scheme. `Mosaic.xcodeproj` is generated and never committed.
+Run the `Mosaic` or `WriteField` scheme. Open the workspace, not `Mosaic.xcodeproj` alone. The Xcode projects are generated from `project.yml` and `WriteField.yml`.
 
 Package development works directly with SwiftPM:
 
@@ -52,7 +53,8 @@ The code is split along the current architecture boundaries:
   - `MosaicPersistence`: SQLiteData bootstrap and future schema migrations
   - `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
-  - `MosaicCore`: dependency-free domain types
+  - `MosaicGeometry`: portable Foundation geometry and circuit routing (iOS + macOS)
+  - `MosaicCore`: domain types; depends on MosaicGeometry
   - `MosaicMCP`: MCP protocol core and Unix-socket listener
   - `MosaicMCPShim`: the `mosaic-mcp` stdio executable agents connect through
   - `MosaicControl`: DEBUG-only UI driver — real events through the real window

@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 public struct AlignmentGuide: Equatable, Sendable {
   public enum Axis: Equatable, Sendable {

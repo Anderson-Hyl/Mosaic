@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import Foundation
+import MosaicGeometry
 
 public enum TextTileMetrics: Sendable {
   public static let fontSize: Double = 16

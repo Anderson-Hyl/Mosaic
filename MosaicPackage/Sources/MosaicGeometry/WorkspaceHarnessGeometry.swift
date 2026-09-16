@@ -464,25 +464,41 @@ public struct Visibility: Equatable, Sendable {
   public var visiblePortIDs: Set<ConnectionID> { portIDs }
 }
 
+public protocol WorkspaceHarnessMember: Equatable, Sendable {
+  var id: CanvasNodeID { get }
+  var workspaceID: UUID? { get }
+  var frame: CanvasRect { get }
+}
+
+public protocol WorkspaceHarnessAnchor: Equatable, Sendable {
+  var id: UUID { get }
+  var name: String { get }
+  var directoryPath: String? { get }
+  var summary: String { get }
+  var accent: WorkspaceAccent { get }
+  var shortcutDigit: Int? { get }
+  var anchor: CanvasPoint? { get }
+}
+
 /// Pure geometry and culling for the opt-in Workspace harness renderer.
 public enum WorkspaceHarnessGeometry {
-  public static func resolve(
-    workspaces: [CanvasWorkspacePresentation],
-    nodes: [CanvasNode],
+  public static func resolve<Workspace: WorkspaceHarnessAnchor, Node: WorkspaceHarnessMember>(
+    workspaces: [Workspace],
+    nodes: [Node],
     previousPortEdges: [ConnectionID: PortEdge] = [:],
     previousFrontEdges: [UUID: PortEdge] = [:]
   ) -> Scene {
-    resolve(
-      workspaces: workspaces.map(\.workspace),
+    resolveHarness(
+      workspaces: workspaces,
       nodes: nodes,
       previousPortEdges: previousPortEdges,
       previousFrontEdges: previousFrontEdges
     )
   }
 
-  public static func resolve(
-    workspaces: [CanvasWorkspace],
-    nodes: [CanvasNode],
+  package static func resolveHarness<Workspace: WorkspaceHarnessAnchor, Node: WorkspaceHarnessMember>(
+    workspaces: [Workspace],
+    nodes: [Node],
     previousPortEdges: [ConnectionID: PortEdge] = [:],
     previousFrontEdges: [UUID: PortEdge] = [:]
   ) -> Scene {
@@ -585,10 +601,26 @@ public enum WorkspaceHarnessGeometry {
     )
   }
 
-  public static func makeExpandedLayout(
+  public static func makeExpandedLayout<Node: WorkspaceHarnessMember>(
     workspaceID: UUID,
     anchor: CanvasPoint,
-    members: [CanvasNode],
+    members: [Node],
+    previousPortEdges: [ConnectionID: PortEdge],
+    previousFrontEdge: PortEdge?
+  ) -> ExpandedWorkspaceLayout {
+    makeExpandedLayoutHarness(
+      workspaceID: workspaceID,
+      anchor: anchor,
+      members: members,
+      previousPortEdges: previousPortEdges,
+      previousFrontEdge: previousFrontEdge
+    )
+  }
+
+  package static func makeExpandedLayoutHarness<Node: WorkspaceHarnessMember>(
+    workspaceID: UUID,
+    anchor: CanvasPoint,
+    members: [Node],
     previousPortEdges: [ConnectionID: PortEdge],
     previousFrontEdge: PortEdge?
   ) -> ExpandedWorkspaceLayout {
@@ -687,21 +719,37 @@ public enum WorkspaceHarnessGeometry {
     chooseEdge(for: rect, anchor: anchor, previous: previous)
   }
 
-  public static func nextFrontColumnFrame(
+  public static func nextFrontColumnFrame<Node: WorkspaceHarnessMember>(
     workspaceID: UUID,
     anchor: CanvasPoint,
-    members: [CanvasNode],
+    members: [Node],
     size: CanvasSize,
     gap: Double = 16
   ) -> CanvasRect {
-    let layout = makeExpandedLayout(
+    nextFrontColumnFrameHarness(
+      workspaceID: workspaceID,
+      anchor: anchor,
+      members: members,
+      size: size,
+      gap: gap
+    )
+  }
+
+  package static func nextFrontColumnFrameHarness<Node: WorkspaceHarnessMember>(
+    workspaceID: UUID,
+    anchor: CanvasPoint,
+    members: [Node],
+    size: CanvasSize,
+    gap: Double = 16
+  ) -> CanvasRect {
+    let layout = makeExpandedLayoutHarness(
       workspaceID: workspaceID,
       anchor: anchor,
       members: members,
       previousPortEdges: [:],
       previousFrontEdge: nil
     )
-    return nextFrontColumnFrame(
+    return nextFrontColumnFrameHarness(
       layout: layout,
       anchor: anchor,
       members: members,
@@ -710,10 +758,26 @@ public enum WorkspaceHarnessGeometry {
     )
   }
 
-  public static func nextFrontColumnFrame(
+  public static func nextFrontColumnFrame<Node: WorkspaceHarnessMember>(
     layout: ExpandedWorkspaceLayout,
     anchor: CanvasPoint,
-    members: [CanvasNode],
+    members: [Node],
+    size: CanvasSize,
+    gap: Double = 16
+  ) -> CanvasRect {
+    nextFrontColumnFrameHarness(
+      layout: layout,
+      anchor: anchor,
+      members: members,
+      size: size,
+      gap: gap
+    )
+  }
+
+  package static func nextFrontColumnFrameHarness<Node: WorkspaceHarnessMember>(
+    layout: ExpandedWorkspaceLayout,
+    anchor: CanvasPoint,
+    members: [Node],
     size: CanvasSize,
     gap: Double = 16
   ) -> CanvasRect {
@@ -800,9 +864,9 @@ public enum WorkspaceHarnessGeometry {
     return winners.min { frontPriority($0) < frontPriority($1) } ?? .right
   }
 
-  static func frontEdge(
+  static func frontEdge<Node: WorkspaceHarnessMember>(
     counts: [PortEdge: Int],
-    members: [CanvasNode],
+    members: [Node],
     anchor: CanvasPoint,
     previous: PortEdge?
   ) -> PortEdge {
@@ -967,7 +1031,7 @@ public enum WorkspaceHarnessGeometry {
     in scene: Scene,
     viewport: CanvasViewport,
     viewSize: CanvasSize,
-    selection: Set<CanvasNodeID> = [],
+    selection _: Set<CanvasNodeID> = [],
     focusedNodeID: CanvasNodeID? = nil,
     waitingNodeIDs: Set<CanvasNodeID> = [],
     isOverviewing: Bool = false,
@@ -992,16 +1056,9 @@ public enum WorkspaceHarnessGeometry {
     for wire in scene.wires {
       let isWaiting = waitingNodeIDs.contains(wire.nodeID)
       guard let frame = scene.nodeFrames[wire.nodeID] else { continue }
-      let node = CanvasNode(
-        id: wire.nodeID,
-        kind: .placeholder,
-        title: "",
-        frame: frame
-      )
       let tier = NodeRenderTierResolver.tier(
-        for: node,
+        frameHeight: frame.height,
         viewport: clampedViewport,
-        isSelected: selection.contains(wire.nodeID),
         isFocused: focusedNodeID == wire.nodeID
       )
       tiers[wire.nodeID] = tier
@@ -1021,12 +1078,38 @@ public enum WorkspaceHarnessGeometry {
   }
 
   /// Convenience overload used by callers that already have the source nodes.
-  public static func visible(
+  public static func visible<Node: WorkspaceHarnessMember>(
     in scene: Scene,
-    nodes: [CanvasNode],
+    nodes: [Node],
     viewport: CanvasViewport,
     viewSize: CanvasSize,
     selection: Set<CanvasNodeID> = [],
+    focusedNodeID: CanvasNodeID? = nil,
+    waitingNodeIDs: Set<CanvasNodeID> = [],
+    isOverviewing: Bool = false,
+    cullMargin: Double = 64,
+    hubWidths: [UUID: Double] = [:]
+  ) -> Visibility {
+    visibleHarness(
+      in: scene,
+      nodes: nodes,
+      viewport: viewport,
+      viewSize: viewSize,
+      selection: selection,
+      focusedNodeID: focusedNodeID,
+      waitingNodeIDs: waitingNodeIDs,
+      isOverviewing: isOverviewing,
+      cullMargin: cullMargin,
+      hubWidths: hubWidths
+    )
+  }
+
+  package static func visibleHarness<Node: WorkspaceHarnessMember>(
+    in scene: Scene,
+    nodes: [Node],
+    viewport: CanvasViewport,
+    viewSize: CanvasSize,
+    selection _: Set<CanvasNodeID> = [],
     focusedNodeID: CanvasNodeID? = nil,
     waitingNodeIDs: Set<CanvasNodeID> = [],
     isOverviewing: Bool = false,
@@ -1050,9 +1133,8 @@ public enum WorkspaceHarnessGeometry {
       guard let node = nodesByID[wire.nodeID] else { continue }
       let isWaiting = waitingNodeIDs.contains(wire.nodeID)
       let tier = NodeRenderTierResolver.tier(
-        for: node,
+        frameHeight: node.frame.height,
         viewport: clampedViewport,
-        isSelected: selection.contains(node.id),
         isFocused: focusedNodeID == node.id
       )
       tiers[node.id] = tier

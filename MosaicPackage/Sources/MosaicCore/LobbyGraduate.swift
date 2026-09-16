@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 public enum LobbyGraduate {
   public static let splitRoomItemID = "mosaic.graduate.split-room"

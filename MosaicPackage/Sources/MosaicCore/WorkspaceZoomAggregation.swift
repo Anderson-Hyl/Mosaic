@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// Transient camera presentation, deliberately unrelated to persisted isFolded.
 public struct WorkspaceZoomAggregation: Equatable, Sendable {

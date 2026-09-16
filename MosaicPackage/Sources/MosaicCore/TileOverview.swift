@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// In-flight room overview. The origin viewport is snapshotted at enter so
 /// Esc can restore the frame the user was actually looking at.

@@ -1,4 +1,5 @@
 import Foundation
+import MosaicGeometry
 
 /// The file the user just pointed at, shared across tiles in the loaded room.
 ///
