@@ -1,6 +1,6 @@
 # Mosaic · Sparkle Integration
 
-日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。D2 updater、菜单与 Tour 生命周期已接入，专项验证与 Debug/Release 编译通过；房间保存时序回归已修复，全量测试通过，见 §12。D4 归档与签名通过，公证被 Apple 团队配置错误 7000 阻塞；D5 A→B 尚未执行。
+日期：2026-09-08 · 状态：D0–D4 已完成；公证仍被 Apple 团队配置错误 7000 阻塞。D5 A→B 与六个 feed 变体已通过（未公证）。公开预览 **1.0.0 (1)** 已发布。quarantine 首次打开：`spctl` / syspolicyd 拒绝未公证 Developer ID，见 §14。
 对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
 
 结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
@@ -589,6 +589,28 @@ A→B、失败/延期/保存失败及只读 DMG 验收均未执行，未替换�
 每个变体都从同一份 pristine build-2 副本恢复；`probe` 结束时还原 A 与真实数据目录（已核对
 rooms/tiles = 6/6）。逐变体日志在 `.build/UpdateAB/logs/<variant>.log`。
 
+### 未公证 + quarantine 首次安装（2026-09-16）
+
+公开预览 `v1.0.0` 已在 `mosaic-web`：未登录即可下载 DMG，字节与
+`releases/latest.json` 的 sha256 `2d8a8305…ce57` 一致，`preview: true`，
+`notarized: false`。
+
+本机给下载件打上 Safari 风格 quarantine（`0081;…;Safari;`）后：
+
+| 检查 | 结果 |
+| --- | --- |
+| `spctl --assess --type open`（DMG、镜像内 app、拷出的 app） | **rejected**，`source=Unnotarized Developer ID`，`origin=Developer ID Application: Yongle Huang (J24ZKG6Q2X)` |
+| `codesign --verify --deep --strict` | valid |
+| `stapler validate` | 无 ticket（预期） |
+| `gktool scan` | failed：不是满足 Gatekeeper 要求的分发签名 |
+| syspolicyd | `Prompt shown (6, 0), waiting for response`（`com.stareraadaspace.mosaic`） |
+| AppleSystemPolicy | `Security policy would not allow process` |
+
+拷出的 app 会走 App Translocation。本机用 `open` 仍可能拉起进程，但策略随后拒绝——这就是文档里说的「构建这台机器上的 `spctl`/`open` 是弱证据」。真正的「仍要打开」必须在 Finder 里点，或换一台没编过 Mosaic 的 Mac。
+
+打开尝试期间真实 `~/Library/Application Support/Mosaic` 已移开；事后还原，
+`integrity_check` = ok，rooms/tiles = 6/6。
+
 仍需人工执行、尚无结果的：Remind Me Later、live session 警告下取消后再装、落盘失败、
-只读 DMG，以及「未公证 + quarantine」的首次安装。这些不能用本脚手架替代，
+只读 DMG，以及 quarantine 对话框上点 **仍要打开** 之后的 Tour / 主窗口。这些不能用本脚手架替代，
 也不能在跑通之前记为通过。
