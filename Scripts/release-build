@@ -263,17 +263,31 @@ run_check() {
   [[ -d $app ]] || die "no app at $app"
 
   print "  app"
-  xcrun stapler validate $app 2>&1 | sed 's/^/    /' || die "app staple validation failed"
-  spctl --assess --type execute -vvv $app 2>&1 | sed 's/^/    /' || die "app Gatekeeper assessment failed"
+  if (( notarize )); then
+    xcrun stapler validate $app 2>&1 | sed 's/^/    /' || die "app staple validation failed"
+    spctl --assess --type execute -vvv $app 2>&1 | sed 's/^/    /' || die "app Gatekeeper assessment failed"
+  else
+    print "    staple check skipped (--skip-notarize)"
+    codesign --verify --deep --strict --verbose=2 $app 2>&1 | sed 's/^/    /' || die "app code signature invalid"
+  fi
 
   local dmg=$dist/Mosaic-$(version)-$(build_number).dmg
   [[ -f $dmg ]] || die "missing disk image: $dmg"
   print "  disk image"
-  xcrun stapler validate $dmg 2>&1 | sed 's/^/    /' || die "DMG staple validation failed"
-  spctl --assess --type open --context context:primary-signature -vvv $dmg 2>&1 | sed 's/^/    /' || die "DMG Gatekeeper assessment failed"
+  if (( notarize )); then
+    xcrun stapler validate $dmg 2>&1 | sed 's/^/    /' || die "DMG staple validation failed"
+    spctl --assess --type open --context context:primary-signature -vvv $dmg 2>&1 | sed 's/^/    /' || die "DMG Gatekeeper assessment failed"
+  else
+    print "    staple check skipped (--skip-notarize)"
+    codesign --verify --verbose=2 $dmg 2>&1 | sed 's/^/    /' || die "DMG code signature invalid"
+  fi
 
   print
-  print "A notarized build reports \"source=Notarized Developer ID\" above."
+  if (( notarize )); then
+    print "A notarized build reports \"source=Notarized Developer ID\" above."
+  else
+    print "Built with Developer ID Application signature without Apple notarization."
+  fi
   print "Gatekeeper's real test is a machine that never built it: copy the"
   print "disk image to another Mac, or add quarantine locally with"
   print "  xattr -w com.apple.quarantine \"0083;00000000;Safari;\" $dist/Mosaic-$(version)-$(build_number).dmg"

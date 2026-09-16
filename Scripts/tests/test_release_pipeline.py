@@ -156,6 +156,7 @@ class PublicationTests(unittest.TestCase):
         manifest = {
             "version": "1.0.1", "build": "1", "file": dmg.name, "notarized": True,
             "architecture": "arm64", "sourceCommit": "d" * 40,
+            "minimumSystemVersion": "15.0",
             "tests": {"dirty": False, "commit": "d" * 40, "pipelineTestsPassed": True, "targets": tests.validate_targets(ROOT), "summary": {"result": "Passed", "passedTests": 10, "failedTests": 0}},
             "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(), "bytes": dmg.stat().st_size,
         }
@@ -182,6 +183,34 @@ class PublicationTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     publish.validate_manifest(manifest, dmg)
 
+    def test_unnotarized_release_can_be_published_with_skip_notarize(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest, dmg = self.fixture(Path(temporary))
+            manifest["notarized"] = False
+            # Should succeed without raising
+            publish.validate_manifest(manifest, dmg, skip_notarize=True)
+
+    def test_preview_release_must_skip_notarization(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest, dmg = self.fixture(Path(temporary))
+            with self.assertRaises(RuntimeError):
+                publish.validate_manifest(manifest, dmg, preview=True)
+            publish.validate_manifest(manifest, dmg, skip_notarize=True, preview=True)
+
+    def test_latest_metadata_records_notarization_and_preview(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest, dmg = self.fixture(Path(temporary))
+            url = "https://example.test/v1.0.1/Mosaic-1.0.1-1.dmg"
+            released = publish.latest_metadata(manifest, url)
+            self.assertTrue(released["notarized"])
+            self.assertFalse(released["preview"])
+            self.assertEqual(released["url"], url)
+            self.assertEqual(released["build"], "1")
+            manifest["notarized"] = False
+            preview = publish.latest_metadata(manifest, url, preview=True)
+            self.assertFalse(preview["notarized"])
+            self.assertTrue(preview["preview"])
+
     def test_download_page_updates_first_and_subsequent_releases(self):
         source = '<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>'
         first = publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.1")
@@ -189,6 +218,16 @@ class PublicationTests(unittest.TestCase):
         self.assertNotIn("v1.dmg", second)
         self.assertIn("v2.dmg", second)
         self.assertEqual(second.count('id="mosaic-download-link"'), 1)
+
+    def test_download_page_updates_multiple_coming_soon_buttons(self):
+        source = (
+            '<div class="hero"><span class="btn btn-lg btn-disabled" aria-disabled="true">Download coming soon</span></div>'
+            '<section id="download"><span class="btn btn-lg btn-xl btn-disabled" aria-disabled="true">Download coming soon</span></section>'
+        )
+        updated = publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.1")
+        self.assertNotIn("Download coming soon", updated)
+        self.assertEqual(updated.count('id="mosaic-download-link"'), 2)
+        self.assertIn('Download Mosaic 1.0.1', updated)
 
     def test_ambiguous_download_markup_stops_publication(self):
         with self.assertRaises(RuntimeError):
