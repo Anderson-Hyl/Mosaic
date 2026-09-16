@@ -1,6 +1,6 @@
 # Mosaic · Sparkle Integration
 
-日期：2026-09-08 · 状态：D0–D4 已完成；公证仍被 Apple 团队配置错误 7000 阻塞。D5 A→B 与六个 feed 变体已通过（未公证）。公开预览 **1.0.0 (1)** 已发布。quarantine 首次打开：`spctl` / syspolicyd 拒绝未公证 Developer ID，见 §14。
+日期：2026-09-08 · 状态：D0–D4 已完成；公证仍被 Apple 团队配置错误 7000 阻塞。D5 A→B 与六个 feed 变体已通过（未公证）。公开预览 **1.0.0 (1)** 已发布。官网 DMG 的 quarantine 首次打开：Apple 会警告，点仍要打开后可安装并进入主窗口，见 §14。
 对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
 
 结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
@@ -611,6 +611,7 @@ rooms/tiles = 6/6）。逐变体日志在 `.build/UpdateAB/logs/<variant>.log`�
 打开尝试期间真实 `~/Library/Application Support/Mosaic` 已移开；事后还原，
 `integrity_check` = ok，rooms/tiles = 6/6。
 
+同日官网路径已人工走完：Safari 下载官网 DMG，安装时 Apple 警告（未公证 Developer ID，不是「已损坏」），点仍要打开后安装成功并能使用。这条算过。警告会一直存在，直到团队公证（错误 7000）解开。
+
 仍需人工执行、尚无结果的：Remind Me Later、live session 警告下取消后再装、落盘失败、
-只读 DMG，以及 quarantine 对话框上点 **仍要打开** 之后的 Tour / 主窗口。这些不能用本脚手架替代，
-也不能在跑通之前记为通过。
+只读 DMG。这些不能用本脚手架替代，也不能在跑通之前记为通过。
