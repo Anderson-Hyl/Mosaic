@@ -78,6 +78,20 @@ from the phone; the draft mixed that with a Mosaic attention pager.
 Rethink the shape before any implementation. The snapshot is
 `Documentation/Mosaic · Companion.md`.
 
+**WriteField is a sibling app, not Companion and not a Mosaic target.**
+It needs iPadOS + macOS, but that must not become an iOS destination on
+`Mosaic.app`. Shared context is a future root `.xcworkspace` plus portable
+SPM products (circuit routing, geometry, attention, MusicKit binding
+model). Do not put WriteField in this app, do not import AppKit canvas
+into it, and do not keep two git worktrees as the normal way of working.
+Read `Documentation/Mosaic · WriteField.md` before changing package
+platforms, adding an app target, or sharing wire/soundtrack code. Product
+docs stay in `/Users/anderson/Developer/write-field` — do not copy them
+here. WriteField-prep work in this repo starts at **M0**: extract
+`MosaicGeometry` (circuit routing + canvas geometry), keep Mosaic.app
+macOS-only, prove that product on iOS Simulator. Do not compile
+`MosaicCore` / Canvas / Features for iOS.
+
 When working on the **marketing tour film**, Muse-grammar plates, 2D feature-form
 icons, or the guitar-drum preview, also read:
 
