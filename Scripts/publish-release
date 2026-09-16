@@ -68,12 +68,41 @@ def latest_metadata(manifest, url, preview=False):
     ]} | {"url": url, "notarized": bool(manifest.get("notarized")), "preview": bool(preview)}
 
 
-def update_download_page(source, url, version):
-    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">Download Mosaic {html.escape(version)}</a>'
+def replace_element_inner(source, element_id, inner):
+    pattern = rf'(<([a-z]+)\b[^>]*\bid="{re.escape(element_id)}"[^>]*>).*?(</\2>)'
+    output, count = re.subn(
+        pattern, lambda match, body=inner: match.group(1) + body + match.group(3),
+        source, count=1, flags=re.DOTALL)
+    return output, count
+
+
+def update_download_page(source, url, version, preview=False):
+    label = f"Download Mosaic {html.escape(version)}"
+    if preview:
+        label += " preview"
+    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">{label}</a>'
     pattern = r'<a\b[^>]*\bid="mosaic-download-link"[^>]*>.*?</a>|<span\b[^>]*aria-disabled="true"[^>]*>Download coming soon</span>'
     output, count = re.subn(pattern, lambda _: link, source, flags=re.DOTALL)
     if count == 0:
         raise RuntimeError("Website download markup changed; refusing an ambiguous replacement")
+    notes = {
+        "mosaic-download-note": (
+            "macOS 15+ · Apple silicon<br>"
+            "Preview: Developer ID signed, not notarized. First open may need "
+            "System Settings ▸ Privacy &amp; Security ▸ Open Anyway."
+            if preview else "macOS 15+<br>Local-first. No account."
+        ),
+        "mosaic-download-disclaimer": (
+            "Preview: Developer ID signed, not notarized. First open may need "
+            "System Settings ▸ Privacy &amp; Security ▸ Open Anyway. "
+            "Requires macOS 15+ on Apple silicon. No account, no sync."
+            if preview else "Requires macOS 15+. No account, no sync."
+        ),
+    }
+    for element_id, inner in notes.items():
+        output, replaced = replace_element_inner(output, element_id, inner)
+        if replaced != 1:
+            raise RuntimeError("Website download notes changed; refusing an unlabeled download page")
     return output
 
 
@@ -100,7 +129,7 @@ def validate_appcast(feed, url, build):
     return item
 
 
-def verify_live_website(manifest, url):
+def verify_live_website(manifest, url, preview=False):
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         try:
@@ -112,7 +141,12 @@ def verify_live_website(manifest, url):
             with urllib.request.urlopen(WEBSITE + suffix, timeout=15) as response:
                 page = response.read().decode()
             enclosure = feed.find("./channel/item/enclosure")
-            if latest.get("sha256") == manifest["sha256"] and latest.get("url") == url and enclosure is not None and enclosure.get("url") == url and url in page:
+            page_ok = url in page
+            meta_ok = latest.get("sha256") == manifest["sha256"] and latest.get("url") == url
+            if preview:
+                page_ok = page_ok and "preview" in page.lower() and "not notarized" in page.lower()
+                meta_ok = meta_ok and latest.get("preview") is True and latest.get("notarized") is False
+            if meta_ok and enclosure is not None and enclosure.get("url") == url and page_ok:
                 print("Live website, latest.json and Sparkle feed verified")
                 return
         except (OSError, ValueError, ET.ParseError):
@@ -159,7 +193,7 @@ def main():
             raise RuntimeError("Build number must increase; a released build cannot be replaced")
     # Validate the website edit before publishing any asset.
     index = site / "index.html"
-    updated_index = update_download_page(index.read_text(), url, version)
+    updated_index = update_download_page(index.read_text(), url, version, preview=args.preview)
     staging = publication / "appcast"
     staging.mkdir()
     shutil.copy2(dmg, staging / dmg.name)
@@ -224,7 +258,7 @@ def main():
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=site).returncode:
         run("git", "commit", "-m", f"Publish Mosaic {version} ({build})", cwd=site)
         run("git", "push", "origin", "HEAD:main", cwd=site)
-    verify_live_website(manifest, url)
+    verify_live_website(manifest, url, preview=args.preview)
     print(f"Published verified DMG and live website: {url}")
 
 

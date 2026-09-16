@@ -211,23 +211,51 @@ class PublicationTests(unittest.TestCase):
             self.assertFalse(preview["notarized"])
             self.assertTrue(preview["preview"])
 
+    def page(self, hero_button, download_button=None):
+        download_button = hero_button if download_button is None else download_button
+        return (
+            f'<div class="hero">{hero_button}'
+            '<span class="cta-note" id="mosaic-download-note">macOS 15+<br>Local-first. No account.</span></div>'
+            f'<section id="download">{download_button}'
+            '<p class="muted" id="mosaic-download-disclaimer">Requires macOS 15+. No account, no sync.</p></section>'
+        )
+
     def test_download_page_updates_first_and_subsequent_releases(self):
-        source = '<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>'
+        source = self.page('<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>')
         first = publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.1")
         second = publish.update_download_page(first, "https://example.test/v2.dmg", "1.0.2")
         self.assertNotIn("v1.dmg", second)
         self.assertIn("v2.dmg", second)
-        self.assertEqual(second.count('id="mosaic-download-link"'), 1)
+        self.assertEqual(second.count('id="mosaic-download-link"'), 2)
+        self.assertNotIn("preview", second)
+        self.assertNotIn("not notarized", second)
 
     def test_download_page_updates_multiple_coming_soon_buttons(self):
-        source = (
-            '<div class="hero"><span class="btn btn-lg btn-disabled" aria-disabled="true">Download coming soon</span></div>'
-            '<section id="download"><span class="btn btn-lg btn-xl btn-disabled" aria-disabled="true">Download coming soon</span></section>'
+        source = self.page(
+            '<span class="btn btn-lg btn-disabled" aria-disabled="true">Download coming soon</span>',
+            '<span class="btn btn-lg btn-xl btn-disabled" aria-disabled="true">Download coming soon</span>',
         )
         updated = publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.1")
         self.assertNotIn("Download coming soon", updated)
         self.assertEqual(updated.count('id="mosaic-download-link"'), 2)
         self.assertIn('Download Mosaic 1.0.1', updated)
+
+    def test_preview_download_page_is_labeled_and_a_later_release_clears_it(self):
+        source = self.page('<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>')
+        preview = publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.0", preview=True)
+        self.assertIn("Download Mosaic 1.0.0 preview", preview)
+        self.assertIn("not notarized", preview)
+        self.assertEqual(preview.lower().count("preview"), 4)
+        released = publish.update_download_page(preview, "https://example.test/v2.dmg", "1.0.1")
+        self.assertIn("Download Mosaic 1.0.1", released)
+        self.assertNotIn("preview", released)
+        self.assertNotIn("not notarized", released)
+        self.assertIn("Local-first. No account.", released)
+
+    def test_preview_without_download_notes_stops_publication(self):
+        source = '<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>'
+        with self.assertRaisesRegex(RuntimeError, "unlabeled download page"):
+            publish.update_download_page(source, "https://example.test/v1.dmg", "1.0.0", preview=True)
 
     def test_ambiguous_download_markup_stops_publication(self):
         with self.assertRaises(RuntimeError):
