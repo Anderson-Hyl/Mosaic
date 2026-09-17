@@ -1,10 +1,20 @@
 import SwiftUI
+import WriteFieldData
 
 @main
 struct WriteFieldApp: App {
+  init() {
+    prepareDependencies {
+      try! $0.bootstrapDatabase()
+    }
+  }
+
   var body: some Scene {
     WindowGroup {
-      ContentView()
+      WritingSceneView()
     }
+    #if os(macOS)
+      .defaultSize(width: 1194, height: 834)
+    #endif
   }
 }

@@ -1,8 +1,10 @@
 # WriteField agent guide
 
-WriteField is a **separate app** in this checkout: spatial long-form Markdown,
-iPadOS + macOS, App Store sandbox. One-line product: **AI is the reader, not
-the author.**
+WriteField is a **separate app** in this checkout. Opens like Pages: the
+manuscript is a page in the middle; AI, drafts, and sources sit around it.
+One-line product: **AI is the reader, not the author.**
+
+Working name: **写作现场**. **写作画布 is retired** — the form is not a canvas.
 
 Product, spike order, and floor rules live in
 `/Users/anderson/Developer/write-field` until that tree moves here. Do not copy
@@ -14,17 +16,24 @@ Mosaic room or as a second target on `Mosaic.app`.
 1. `Documentation/Mosaic · WriteField.md` (this repository)
 2. `/Users/anderson/Developer/write-field/AGENTS.md`
 3. `/Users/anderson/Developer/write-field/技术规划 v0.1 · 底座与架构.md`
+4. `/Users/anderson/Developer/write-field/技术规划 v0.1 · 数据模型.md`
 
 ## This target
 
 - Scheme: **WriteField**. Open `Mosaic.xcworkspace`, not `Mosaic.xcodeproj`.
-- Link **only** portable SPM products (`MosaicGeometry` today). Never link
+- Generate with `xcodegen generate --spec WriteField.yml`.
+- Link **WriteFieldData** and only portable Mosaic products (`MosaicGeometry`
+  today, unused until a later spike). Never link
   `MosaicCanvas`, `MosaicFeatures`, `MosaicControl`, or Sparkle.
 - SwiftUI multiplatform. Do not write `NSView` / `NSTextView` /
   `InfiniteCanvasNSView`.
-- Observation + SQLiteData when persistence starts. Do not start with TCA.
-- No ScreenCaptureKit, PTY, `Process` for git, Unix MCP sockets, or an iOS
-  destination on Mosaic.app.
+- Observation + SQLiteData `@FetchAll`. Do not start with TCA.
+- S0/S1 shell is a paper in the center, not `NavigationSplitView`, not a canvas.
+- S1: cards hang on both sides of the current paragraph and follow its Y;
+  they collapse when that paragraph leaves the paper. No world camera,
+  pan/zoom, or viewport columns. Do not connect CodeMirror in S1.
+- No ScreenCaptureKit, PTY, `Process` for git, Unix MCP sockets, system
+  Writing Tools Rewrite / Compose, or an iOS destination on Mosaic.app.
 
 Mosaic AppKit rules (10pt type, Companion, tour film, TGUIKit) do not apply
 here. WriteField floor rules (no `body.write`, no AI timer, clean Markdown)

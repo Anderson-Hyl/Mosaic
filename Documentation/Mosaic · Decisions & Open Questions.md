@@ -20,7 +20,7 @@
   `project.yml` 的 `NSAppleMusicUsageDescription` 与开发者门户 App ID 的
   MusicKit App Service（Debug / Release 两个 bundle id 都要勾）
 - 红灯关闭主窗口：窗口收到菜单栏，PTY / agent 继续跑；⌘Q 与 Sparkle 安装才真正退出，并警告还在跑的 session。Release 为 arm64-only。第一个公开 Sparkle 包的版本是 `1.0.1 (1)`。DMG 放 `mosaic-web` 的 GitHub Releases，官网和 appcast 放同一仓库的 GitHub Pages。细节见 `Documentation/Mosaic · Sparkle Integration.md`
-- **WriteField（写作画布）是独立 app**，不是 Mosaic 的 room，也不是 `Mosaic.app` 的第二个 target，也不是 Companion。平台是 iPadOS + macOS；Mosaic 仍只 macOS。共享靠将来的根 Xcode workspace + 可移植 SPM（circuit 路由、几何、attention、MusicKit 绑定），不靠给 Mosaic 加 iOS destination。日常一个 checkout、一个 workspace、两个 scheme；不要默认两个 git worktree。交接：`Documentation/Mosaic · WriteField.md`。产品文档目前在 `/Users/anderson/Developer/write-field`。
+- **WriteField（写作现场；写作画布已弃用）是独立 app**，不是 Mosaic 的 room，也不是 `Mosaic.app` 的第二个 target，也不是 Companion。打开像 Pages：中间一张纸，四周是临时内容；不是无限画布。平台是 iPadOS + macOS；Mosaic 仍只 macOS。共享靠 `Mosaic.xcworkspace` + 可移植 SPM，不靠给 Mosaic 加 iOS destination。日常一个 checkout、一个 workspace、两个 scheme；不要默认两个 git worktree。交接：`Documentation/Mosaic · WriteField.md`。产品文档目前在 `/Users/anderson/Developer/write-field`。
 
 ## 已验证（Room soundtrack, 2026-08-15）
 

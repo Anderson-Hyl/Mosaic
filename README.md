@@ -19,13 +19,14 @@ xcodegen generate --spec WriteField.yml
 open Mosaic.xcworkspace
 ```
 
-Run the `Mosaic` or `WriteField` scheme. Open the workspace, not `Mosaic.xcodeproj` alone. The Xcode projects are generated from `project.yml` and `WriteField.yml`.
+Run the `Mosaic` or `WriteField` scheme. Open the workspace, not `Mosaic.xcodeproj` alone. The Xcode projects are generated from `project.yml` and `WriteField.yml`. WriteField is a sibling iPadOS + macOS app (paper + surround, not a Mosaic room).
 
 Package development works directly with SwiftPM:
 
 ```sh
 swift build --package-path MosaicPackage
 swift test --package-path MosaicPackage
+swift test --package-path MosaicPackage --filter WriteFieldDataTests
 ```
 
 ### Release builds
@@ -48,12 +49,14 @@ script cannot make are in
 The code is split along the current architecture boundaries:
 
 - `Mosaic/`: app shell — AppKit application lifecycle and main window
+- `WriteField/`: sibling SwiftUI app shell (iPadOS + macOS)
 - `MosaicPackage/`: the Swift package with all other modules
   - `MosaicFeatures`: stable business flows and SwiftUI composition using TCA
   - `MosaicPersistence`: SQLiteData bootstrap and future schema migrations
   - `MosaicCanvas`: the AppKit canvas boundary; no renderer is selected yet
   - `MosaicComponents`: shared macOS components; no visual system is fixed yet
   - `MosaicGeometry`: portable Foundation geometry and circuit routing (iOS + macOS)
+  - `WriteFieldData`: WriteField SQLiteData schema (`topics` in S0); iOS + macOS
   - `MosaicCore`: domain types; depends on MosaicGeometry
   - `MosaicMCP`: MCP protocol core and Unix-socket listener
   - `MosaicMCPShim`: the `mosaic-mcp` stdio executable agents connect through

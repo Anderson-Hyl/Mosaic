@@ -6,7 +6,7 @@ This checkout holds two apps. Use the matching guide:
 | --- | --- | --- |
 | Mosaic.app, Sparkle, AppKit canvas, macOS-only package modules | `Mosaic` scheme | this file |
 | WriteField.app | `WriteField` scheme | `WriteField/AGENTS.md` |
-| Portable package products (`MosaicGeometry`, later shared types) | both schemes | both guides; both schemes must still build |
+| Portable package products (`MosaicGeometry`, `WriteFieldData`, later shared types) | both schemes | both guides; MosaicPackage changes must still build in both schemes |
 
 Open `Mosaic.xcworkspace`. Do not add an iOS destination to Mosaic.app. Do not
 put WriteField inside Mosaic.app.
@@ -90,18 +90,17 @@ Rethink the shape before any implementation. The snapshot is
 `Documentation/Mosaic · Companion.md`.
 
 **WriteField is a sibling app, not Companion and not a Mosaic target.**
-It needs iPadOS + macOS, but that must not become an iOS destination on
-`Mosaic.app`. Shared context is a future root `.xcworkspace` plus portable
-SPM products (circuit routing, geometry, attention, MusicKit binding
-model). Do not put WriteField in this app, do not import AppKit canvas
-into it, and do not keep two git worktrees as the normal way of working.
-Read `Documentation/Mosaic · WriteField.md` before changing package
-platforms, adding an app target, or sharing wire/soundtrack code. Product
-docs stay in `/Users/anderson/Developer/write-field` — do not copy them
-here. WriteField-prep work in this repo starts at **M0**: extract
-`MosaicGeometry` (circuit routing + canvas geometry), keep Mosaic.app
-macOS-only, prove that product on iOS Simulator. Do not compile
-`MosaicCore` / Canvas / Features for iOS.
+It opens like Pages: a paper in the middle, temporary objects around it —
+not a Mosaic room and not an infinite canvas. It needs iPadOS + macOS, but
+that must not become an iOS destination on `Mosaic.app`. Shared context is
+`Mosaic.xcworkspace` plus portable SPM products. Do not put WriteField in
+this app, do not import AppKit canvas into it, and do not keep two git
+worktrees as the normal way of working. Read
+`Documentation/Mosaic · WriteField.md` before changing package platforms,
+adding an app target, or sharing wire/soundtrack code. Product docs stay
+in `/Users/anderson/Developer/write-field` — do not copy them here. Do not
+compile `MosaicCore` / Canvas / Features for iOS. Do not add a world
+camera to WriteField.
 
 When working on the **marketing tour film**, Muse-grammar plates, 2D feature-form
 icons, or the guitar-drum preview, also read:

@@ -10,6 +10,7 @@ let package = Package(
   ],
   products: [
     .library(name: "MosaicGeometry", targets: ["MosaicGeometry"]),
+    .library(name: "WriteFieldData", targets: ["WriteFieldData"]),
     .library(name: "MosaicCanvas", targets: ["MosaicCanvas"]),
     .library(name: "MosaicComponents", targets: ["MosaicComponents"]),
     .library(name: "MosaicControl", targets: ["MosaicControl"]),
@@ -123,6 +124,12 @@ let package = Package(
         ),
       ]
     ),
+    .target(
+      name: "WriteFieldData",
+      dependencies: [
+        .product(name: "SQLiteData", package: "sqlite-data"),
+      ]
+    ),
     .testTarget(
       name: "MosaicCanvasTests",
       dependencies: [
@@ -186,6 +193,16 @@ let package = Package(
         .product(name: "CustomDump", package: "swift-custom-dump"),
         "MosaicPersistence",
         "MosaicCore",
+        .product(
+          name: "DependenciesTestSupport",
+          package: "swift-dependencies"
+        ),
+      ]
+    ),
+    .testTarget(
+      name: "WriteFieldDataTests",
+      dependencies: [
+        "WriteFieldData",
         .product(
           name: "DependenciesTestSupport",
           package: "swift-dependencies"
