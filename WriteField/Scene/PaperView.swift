@@ -14,23 +14,24 @@ struct PaperView: View {
       VStack(alignment: .leading, spacing: 14) {
         if !title.isEmpty {
           Text(title)
-            .font(.title.weight(.semibold))
+            .font(.system(.largeTitle, design: .serif).weight(.regular))
             .foregroundStyle(palette.ink)
-            .padding(.bottom, 4)
+            .padding(.bottom, 12)
         }
         ForEach(paragraphs) { paragraph in
           let isCurrent = paragraph.id == currentParagraphID
           Text(paragraph.text)
-            .font(.body)
-            .foregroundStyle(isCurrent ? palette.ink : palette.dim)
-            .lineSpacing(6)
-            .padding(.horizontal, isCurrent ? 8 : 0)
-            .padding(.vertical, 6)
+            .font(.system(.body, design: .serif))
+            .foregroundStyle(palette.ink)
+            .lineSpacing(8)
+            .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
+            .background(alignment: .leading) {
               if isCurrent {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(palette.currentParagraph)
+                RoundedRectangle(cornerRadius: 1)
+                  .fill(palette.accent.opacity(0.85))
+                  .frame(width: 2)
+                  .offset(x: -14)
               }
             }
             .contentShape(Rectangle())
@@ -44,13 +45,14 @@ struct PaperView: View {
             }
         }
       }
-      .padding(28)
+      .padding(.horizontal, 44)
+      .padding(.vertical, 48)
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .scrollBounceBehavior(.basedOnSize)
     .background(palette.paper)
-    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .shadow(color: palette.ink.opacity(0.10), radius: 20, y: 10)
+    .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+    .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
     .onGeometryChange(for: CGRect.self) { proxy in
       proxy.frame(in: .named("writingScene"))
     } action: { frame in

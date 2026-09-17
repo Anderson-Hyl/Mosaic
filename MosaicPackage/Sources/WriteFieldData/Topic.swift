@@ -57,19 +57,17 @@ extension Topic {
     var topic = try ensureOpen(db: db)
     @Dependency(\.uuid) var uuid
     @Dependency(\.date.now) var now
-    if topic.body.isEmpty {
-      try Topic.find(topic.id).update {
-        $0.title = S1Demo.title
-        $0.body = S1Demo.body
-        $0.updatedAt = now
-      }
-      .execute(db)
-      topic.title = S1Demo.title
-      topic.body = S1Demo.body
-      topic.updatedAt = now
+    try Topic.find(topic.id).update {
+      $0.title = S1Demo.title
+      $0.body = S1Demo.body
+      $0.updatedAt = now
     }
-    let cardCount = try Card.where { $0.topicID.eq(topic.id) }.fetchCount(db)
-    if cardCount == 0 {
+    .execute(db)
+    topic.title = S1Demo.title
+    topic.body = S1Demo.body
+    topic.updatedAt = now
+    let existing = try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
+    if existing.isEmpty {
       try Card.insert {
         Card(
           id: uuid(),
@@ -93,6 +91,27 @@ extension Topic {
         )
       }
       .execute(db)
+    } else {
+      for card in existing {
+        switch card.kind {
+        case .clip:
+          try Card.find(card.id).update {
+            $0.title = S1Demo.clipTitle
+            $0.body = S1Demo.clipBody
+            $0.updatedAt = now
+          }
+          .execute(db)
+        case .question:
+          try Card.find(card.id).update {
+            $0.title = S1Demo.questionTitle
+            $0.body = S1Demo.questionBody
+            $0.updatedAt = now
+          }
+          .execute(db)
+        default:
+          break
+        }
+      }
     }
     return topic
   }

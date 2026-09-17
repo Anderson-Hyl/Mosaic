@@ -63,6 +63,9 @@ struct WritingSceneView: View {
         }
       }
     }
+    #if os(macOS)
+      .background(Color(nsColor: .windowBackgroundColor))
+    #endif
     .task {
       await Topic.ensureS1Scene()
     }
@@ -105,9 +108,9 @@ struct WritingSceneView: View {
         wire: palette.wire
       )
       EdgePort(palette: palette)
-        .offset(x: paperBounds.minX - 7, y: paragraphFrame.midY - 7)
+        .offset(x: paperBounds.minX - 3, y: paragraphFrame.midY - 3)
       EdgePort(palette: palette)
-        .offset(x: paperBounds.maxX - 7, y: paragraphFrame.midY - 7)
+        .offset(x: paperBounds.maxX - 3, y: paragraphFrame.midY - 3)
       if let clip = cards.first(where: { $0.kind == .clip }) {
         SurroundCardView(
           card: clip,

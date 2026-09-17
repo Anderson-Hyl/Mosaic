@@ -8,42 +8,45 @@ struct ScenePalette {
   var dim: Color
   var wire: Color
   var currentParagraph: Color
-  var clipCard: Color
-  var questionCard: Color
+  var cardFill: Color
+  var cardStroke: Color
+  var accent: Color
+  var markSource: Color
+  var markOpen: Color
+  var markAssist: Color
+  var markTension: Color
 
   init(_ scheme: ColorScheme) {
+    paper = Color.white
+    ink = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+    dim = Color(red: 72 / 255, green: 72 / 255, blue: 74 / 255)
+    wire = Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255).opacity(0.7)
+    currentParagraph = Color(red: 255 / 255, green: 249 / 255, blue: 196 / 255)
+    cardFill = Color.white
+    cardStroke = Color.black.opacity(0.08)
+    accent = Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255)
+    markSource = Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255)
+    markOpen = Color(red: 196 / 255, green: 123 / 255, blue: 23 / 255)
+    markAssist = Color(red: 91 / 255, green: 124 / 255, blue: 138 / 255)
+    markTension = Color(red: 196 / 255, green: 71 / 255, blue: 74 / 255)
     switch scheme {
     case .dark:
-      field = Color(red: 22 / 255, green: 21 / 255, blue: 19 / 255)
-      paper = Color(red: 28 / 255, green: 27 / 255, blue: 24 / 255)
-      ink = Color(red: 244 / 255, green: 241 / 255, blue: 234 / 255)
-      dim = Color(red: 122 / 255, green: 116 / 255, blue: 104 / 255)
-      wire = Color(red: 200 / 255, green: 194 / 255, blue: 182 / 255)
-      currentParagraph = Color(red: 110 / 255, green: 160 / 255, blue: 240 / 255)
-        .opacity(0.18)
-      clipCard = Color(red: 36 / 255, green: 51 / 255, blue: 40 / 255)
-      questionCard = Color(red: 51 / 255, green: 36 / 255, blue: 48 / 255)
+      field = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
     default:
-      field = Color(red: 239 / 255, green: 235 / 255, blue: 227 / 255)
-      paper = Color(red: 247 / 255, green: 244 / 255, blue: 238 / 255)
-      ink = Color(red: 26 / 255, green: 26 / 255, blue: 26 / 255)
-      dim = Color(red: 138 / 255, green: 132 / 255, blue: 120 / 255)
-      wire = Color(red: 58 / 255, green: 58 / 255, blue: 58 / 255)
-      currentParagraph = Color(red: 44 / 255, green: 107 / 255, blue: 237 / 255)
-        .opacity(0.10)
-      clipCard = Color(red: 216 / 255, green: 237 / 255, blue: 212 / 255)
-      questionCard = Color(red: 243 / 255, green: 214 / 255, blue: 234 / 255)
+      field = Color(red: 232 / 255, green: 232 / 255, blue: 237 / 255)
     }
   }
 
-  func cardFill(for kind: CardKind) -> Color {
+  func kindMark(for kind: CardKind) -> Color {
     switch kind {
     case .clip:
-      clipCard
+      markSource
     case .question:
-      questionCard
+      markOpen
+    case .annotation:
+      markTension
     default:
-      paper
+      markAssist
     }
   }
 }

@@ -4,11 +4,11 @@ import WriteFieldData
 struct WritingSceneLayout: Equatable {
   var sceneSize: CGSize
 
-  var paperWidth: CGFloat { sceneSize.width * 0.40 }
-  var paperVerticalInset: CGFloat { max(16, sceneSize.height * 0.045) }
-  var cardWidth: CGFloat { max(132, sceneSize.width * 0.18) }
-  var cardMinHeight: CGFloat { 88 }
-  var cardGutter: CGFloat { sceneSize.width * 0.024 }
+  var paperWidth: CGFloat { min(640, sceneSize.width * 0.52) }
+  var paperVerticalInset: CGFloat { max(24, sceneSize.height * 0.06) }
+  var cardWidth: CGFloat { min(220, max(168, sceneSize.width * 0.17)) }
+  var cardMinHeight: CGFloat { 72 }
+  var cardGutter: CGFloat { max(16, sceneSize.width * 0.03) }
 
   var leftCardX: CGFloat { cardGutter }
   var rightCardX: CGFloat { sceneSize.width - cardGutter - cardWidth }

@@ -9,29 +9,35 @@ struct SurroundCardView: View {
 
   var body: some View {
     Button(action: onTap) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(kindLabel)
-          .font(.system(size: 10, weight: .semibold, design: .monospaced))
-          .tracking(0.8)
-          .textCase(.uppercase)
-          .opacity(0.7)
-        Text(card.title)
-          .font(.body.weight(.semibold))
-        if !card.body.isEmpty {
-          Text(card.body)
-            .font(.subheadline)
-            .opacity(0.75)
+      HStack(alignment: .top, spacing: 8) {
+        RoundedRectangle(cornerRadius: 1)
+          .fill(palette.kindMark(for: card.kind))
+          .frame(width: 2)
+          .padding(.vertical, 1)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(kindLabel)
+            .font(.caption2)
+            .foregroundStyle(palette.kindMark(for: card.kind).opacity(0.9))
+          Text(card.title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(palette.ink)
+          if !card.body.isEmpty {
+            Text(card.body)
+              .font(.caption)
+              .foregroundStyle(palette.dim)
+          }
         }
       }
-      .foregroundStyle(palette.ink)
-      .padding(14)
-      .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-      .background(palette.cardFill(for: card.kind), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .padding(.leading, 8)
+      .padding(.trailing, 12)
+      .padding(.vertical, 10)
+      .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+      .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       .overlay {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .stroke(palette.ink.opacity(isSelected ? 0.45 : 0), lineWidth: 2)
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+          .stroke(isSelected ? palette.accent.opacity(0.7) : palette.cardStroke, lineWidth: 1)
       }
-      .shadow(color: palette.ink.opacity(0.12), radius: 12, y: 8)
+      .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(.isButton)
@@ -40,11 +46,11 @@ struct SurroundCardView: View {
   private var kindLabel: String {
     switch card.kind {
     case .clip:
-      "周围 · 资料"
+      "资料"
     case .question:
-      "周围 · 问题"
+      "问题"
     default:
-      "周围"
+      "笔记"
     }
   }
 }

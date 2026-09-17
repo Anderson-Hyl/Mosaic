@@ -32,7 +32,7 @@ struct SurroundWires: View {
       control1: CGPoint(x: from.x + dx * 0.45, y: from.y),
       control2: CGPoint(x: to.x - dx * 0.18, y: to.y)
     )
-    context.stroke(path, with: .color(wire), lineWidth: 1.75)
+    context.stroke(path, with: .color(wire), lineWidth: 1)
   }
 }
 
@@ -41,11 +41,8 @@ struct EdgePort: View {
 
   var body: some View {
     Circle()
-      .fill(palette.paper)
-      .frame(width: 14, height: 14)
-      .overlay {
-        Circle().stroke(palette.ink, lineWidth: 2)
-      }
+      .fill(palette.accent.opacity(0.85))
+      .frame(width: 6, height: 6)
       .allowsHitTesting(false)
   }
 }

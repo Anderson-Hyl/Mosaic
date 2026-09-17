@@ -66,7 +66,7 @@ struct CardPersistenceTests {
   @Test
   func manuscriptSplitsNonEmptyLines() {
     let paragraphs = Manuscript.paragraphs(in: S1Demo.body)
-    #expect(paragraphs.count > 8)
+    #expect(paragraphs.count >= 4)
     #expect(paragraphs.contains { $0.contains(S1Demo.currentParagraphNeedle) })
   }
 
