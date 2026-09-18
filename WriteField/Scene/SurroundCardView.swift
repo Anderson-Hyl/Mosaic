@@ -31,7 +31,8 @@ struct SurroundCardView: View {
       .padding(.leading, 8)
       .padding(.trailing, 12)
       .padding(.vertical, 10)
-      .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+      .frame(minHeight: 72, alignment: .topLeading)
+      .fixedSize(horizontal: false, vertical: true)
       .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       .overlay {
         RoundedRectangle(cornerRadius: 6, style: .continuous)

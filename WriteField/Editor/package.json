@@ -1,0 +1,19 @@
+{
+  "name": "writefield-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/editor.mjs --bundle --format=iife --minify --outfile=dist/editor.js --target=safari17 --banner:js='/* CodeMirror 6 — Marijn Haverbeke and others — MIT. See WriteField/Editor/LICENSE */'"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.10.0",
+    "@codemirror/lang-markdown": "^6.5.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.38.0",
+    "@lezer/highlight": "^1.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

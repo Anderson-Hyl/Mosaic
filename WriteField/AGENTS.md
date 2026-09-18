@@ -31,7 +31,11 @@ Mosaic room or as a second target on `Mosaic.app`.
 - S0/S1 shell is a paper in the center, not `NavigationSplitView`, not a canvas.
 - S1: cards hang on both sides of the current paragraph and follow its Y;
   they collapse when that paragraph leaves the paper. No world camera,
-  pan/zoom, or viewport columns. Do not connect CodeMirror in S1.
+  pan/zoom, or viewport columns.
+- S2: the paper is bundled CodeMirror 6 in `WKWebView` (`writefield://`
+  scheme, not `file://`). Composition / marked text does not write
+  `topics.body`. Selection and caret-paragraph Y are runtime-only, for
+  S4. Do not add Jev, LLM, pull-from-edge, KaTeX, or a second kernel.
 - No ScreenCaptureKit, PTY, `Process` for git, Unix MCP sockets, system
   Writing Tools Rewrite / Compose, or an iOS destination on Mosaic.app.
 

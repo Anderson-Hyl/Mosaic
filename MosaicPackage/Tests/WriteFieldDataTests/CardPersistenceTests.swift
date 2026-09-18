@@ -64,6 +64,23 @@ struct CardPersistenceTests {
   }
 
   @Test
+  func ensureS1SceneDoesNotOverwriteTypedBody() throws {
+    @Dependency(\.defaultDatabase) var database
+    let topic = try database.write { db in
+      try Topic.ensureS1Scene(db: db)
+    }
+    try database.write { db in
+      try Topic.updateBody(id: topic.id, body: "手写的一段。", db: db)
+      _ = try Topic.ensureS1Scene(db: db)
+    }
+    let loaded = try database.read { db in
+      try Topic.find(topic.id).fetchOne(db)
+    }
+    #expect(loaded?.body == "手写的一段。")
+    #expect(loaded?.title == S1Demo.title)
+  }
+
+  @Test
   func manuscriptSplitsNonEmptyLines() {
     let paragraphs = Manuscript.paragraphs(in: S1Demo.body)
     #expect(paragraphs.count >= 4)

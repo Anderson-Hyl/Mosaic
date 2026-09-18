@@ -53,19 +53,32 @@ extension Topic {
     }
   }
 
+  public static func updateBody(id: UUID, body: String, db: Database) throws {
+    @Dependency(\.date.now) var now
+    try Topic.find(id).update {
+      $0.body = body
+      $0.updatedAt = now
+    }
+    .execute(db)
+  }
+
   public static func ensureS1Scene(db: Database) throws -> Topic {
     var topic = try ensureOpen(db: db)
     @Dependency(\.uuid) var uuid
     @Dependency(\.date.now) var now
-    try Topic.find(topic.id).update {
-      $0.title = S1Demo.title
-      $0.body = S1Demo.body
-      $0.updatedAt = now
+    let seedTitle = topic.title.isEmpty
+    let seedBody = topic.body.isEmpty
+    if seedTitle || seedBody {
+      try Topic.find(topic.id).update {
+        if seedTitle { $0.title = S1Demo.title }
+        if seedBody { $0.body = S1Demo.body }
+        $0.updatedAt = now
+      }
+      .execute(db)
+      if seedTitle { topic.title = S1Demo.title }
+      if seedBody { topic.body = S1Demo.body }
+      topic.updatedAt = now
     }
-    .execute(db)
-    topic.title = S1Demo.title
-    topic.body = S1Demo.body
-    topic.updatedAt = now
     let existing = try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
     if existing.isEmpty {
       try Card.insert {

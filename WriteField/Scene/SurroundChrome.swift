@@ -20,6 +20,7 @@ struct SurroundWires: View {
         to: CGPoint(x: rightCard.minX, y: rightCard.midY)
       )
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
   }
 

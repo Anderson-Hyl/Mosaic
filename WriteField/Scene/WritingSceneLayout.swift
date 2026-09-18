@@ -14,11 +14,11 @@ struct WritingSceneLayout: Equatable {
   var rightCardX: CGFloat { sceneSize.width - cardGutter - cardWidth }
 
   func leftCardY(paragraphMidY: CGFloat) -> CGFloat {
-    clampedCardY(paragraphMidY - cardMinHeight * 0.5 - 48)
+    paragraphMidY - cardMinHeight * 0.5 - 48
   }
 
   func rightCardY(paragraphMidY: CGFloat) -> CGFloat {
-    clampedCardY(paragraphMidY - cardMinHeight * 0.5 + 20)
+    paragraphMidY - cardMinHeight * 0.5 + 20
   }
 
   func cardsVisible(paragraph: CGRect, paper: CGRect) -> Bool {
@@ -29,13 +29,4 @@ struct WritingSceneLayout: Equatable {
       paperMaxY: paper.maxY
     )
   }
-
-  private func clampedCardY(_ y: CGFloat) -> CGFloat {
-    min(max(y, 12), max(12, sceneSize.height - cardMinHeight - 12))
-  }
-}
-
-struct PaperParagraph: Identifiable, Equatable, Hashable {
-  var id: Int
-  var text: String
 }

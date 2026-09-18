@@ -3,20 +3,19 @@ import WriteFieldData
 
 struct WritingSceneView: View {
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.scenePhase) private var scenePhase
   @FetchAll(Topic.order(by: \.createdAt)) private var topics
   @FetchAll(Card.order(by: \.createdAt)) private var cards
-  @State private var currentParagraphID: PaperParagraph.ID?
+  @State private var paperSession = PaperSession()
   @State private var selectedCardID: Card.ID?
-  @State private var paragraphFrames: [Int: CGRect] = [:]
   @State private var paperBounds: CGRect = .zero
+  @State private var editorFrame: CGRect = .zero
 
   var body: some View {
     let palette = ScenePalette(colorScheme)
     GeometryReader { geometry in
       let layout = WritingSceneLayout(sceneSize: geometry.size)
-      let paragraphs = paperParagraphs
-      let currentID = resolvedCurrentParagraphID(in: paragraphs)
-      let paragraphFrame = currentID.flatMap { paragraphFrames[$0] }
+      let paragraphFrame = paperSession.caretParagraph.frame(in: editorFrame)
       let surroundVisible =
         paragraphFrame.map { layout.cardsVisible(paragraph: $0, paper: paperBounds) } ?? false
       ZStack {
@@ -26,15 +25,13 @@ struct WritingSceneView: View {
           Spacer(minLength: 0)
           if let topic = topics.first {
             PaperView(
+              topicID: topic.id,
               title: topic.title,
-              paragraphs: paragraphs,
-              currentParagraphID: currentID,
+              initialBody: topic.body,
+              session: paperSession,
               palette: palette,
-              onParagraphTap: { paragraphTapped($0) },
               onPaperBounds: { paperBounds = $0 },
-              onParagraphFrame: { id, frame in
-                paragraphFrames[id] = frame
-              }
+              onEditorFrame: { editorFrame = $0 }
             )
             .frame(width: layout.paperWidth)
             .padding(.vertical, layout.paperVerticalInset)
@@ -52,43 +49,27 @@ struct WritingSceneView: View {
           )
         }
       }
-      .onAppear {
-        if currentParagraphID == nil {
-          currentParagraphID = defaultParagraphID(in: paragraphs)
-        }
-      }
-      .onChange(of: paragraphs) { _, newParagraphs in
-        if currentParagraphID == nil || !newParagraphs.contains(where: { $0.id == currentParagraphID }) {
-          currentParagraphID = defaultParagraphID(in: newParagraphs)
-        }
-      }
     }
     #if os(macOS)
       .background(Color(nsColor: .windowBackgroundColor))
     #endif
     .task {
       await Topic.ensureS1Scene()
+      attachSession()
+    }
+    .onChange(of: topics.first?.id) { _, _ in
+      attachSession()
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase != .active {
+        paperSession.flush()
+      }
     }
   }
 
-  private var paperParagraphs: [PaperParagraph] {
-    guard let body = topics.first?.body else { return [] }
-    return Manuscript.paragraphs(in: body).enumerated().map { index, text in
-      PaperParagraph(id: index, text: text)
-    }
-  }
-
-  private func resolvedCurrentParagraphID(in paragraphs: [PaperParagraph]) -> PaperParagraph.ID? {
-    if let currentParagraphID, paragraphs.contains(where: { $0.id == currentParagraphID }) {
-      return currentParagraphID
-    }
-    return defaultParagraphID(in: paragraphs)
-  }
-
-  private func defaultParagraphID(in paragraphs: [PaperParagraph]) -> PaperParagraph.ID? {
-    paragraphs.first { $0.text.contains(S1Demo.currentParagraphNeedle) }?.id
-      ?? paragraphs.dropFirst(2).first?.id
-      ?? paragraphs.first?.id
+  private func attachSession() {
+    guard let topic = topics.first else { return }
+    paperSession.attach(topicID: topic.id, persistedBody: topic.body)
   }
 
   @ViewBuilder
@@ -119,6 +100,7 @@ struct WritingSceneView: View {
           onTap: { cardTapped(clip.id) }
         )
         .frame(width: layout.cardWidth, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
         .offset(x: leftCard.minX, y: leftCard.minY)
       }
       if let question = cards.first(where: { $0.kind == .question }) {
@@ -129,6 +111,7 @@ struct WritingSceneView: View {
           onTap: { cardTapped(question.id) }
         )
         .frame(width: layout.cardWidth, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
         .offset(x: rightCard.minX, y: rightCard.minY)
       }
     }
@@ -150,10 +133,6 @@ struct WritingSceneView: View {
       width: layout.cardWidth,
       height: layout.cardMinHeight
     )
-  }
-
-  private func paragraphTapped(_ id: PaperParagraph.ID) {
-    currentParagraphID = id
   }
 
   private func cardTapped(_ id: Card.ID) {

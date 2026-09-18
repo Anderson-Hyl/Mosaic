@@ -34,6 +34,16 @@ targets:
           - "**/*.entitlements"
           - "AGENTS.md"
           - "Info.plist"
+          - "Editor/src/**"
+          - "Editor/dist/**"
+          - "Editor/node_modules/**"
+          - "Editor/package.json"
+          - "Editor/package-lock.json"
+          - "Editor/.gitignore"
+      - path: WriteField/Editor/dist
+        buildPhase: resources
+      - path: WriteField/Editor/LICENSE
+        buildPhase: resources
     info:
       path: WriteField/Info.plist
       properties:

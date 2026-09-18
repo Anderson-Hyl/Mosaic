@@ -1,4 +1,5 @@
 .DS_Store
+WriteField/Editor/node_modules/
 .agent/
 .grok/
 __pycache__/
