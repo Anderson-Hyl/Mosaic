@@ -1,3 +1,4 @@
+import Dependencies
 import Foundation
 import SQLiteData
 
@@ -70,5 +71,22 @@ public nonisolated struct Card: Hashable, Identifiable, Sendable {
 
   public var state: CardState {
     CardState(rawValue: stateRaw) ?? .draft
+  }
+}
+
+extension Card {
+  public static func updatePlacement(
+    id: UUID,
+    x: Double,
+    y: Double,
+    db: Database
+  ) throws {
+    @Dependency(\.date.now) var now
+    try Card.find(id).update {
+      $0.x = #bind(x)
+      $0.y = #bind(y)
+      $0.updatedAt = now
+    }
+    .execute(db)
   }
 }

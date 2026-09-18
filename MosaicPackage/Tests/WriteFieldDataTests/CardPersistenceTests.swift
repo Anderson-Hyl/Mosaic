@@ -64,6 +64,50 @@ struct CardPersistenceTests {
   }
 
   @Test
+  func updatePlacementRoundTripsRelativeOffset() throws {
+    @Dependency(\.defaultDatabase) var database
+    let topic = try database.write { db in
+      try Topic.ensureS1Scene(db: db)
+    }
+    let clip = try database.read { db in
+      try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
+    }
+    .first { $0.kind == .clip }
+    let id = try #require(clip?.id)
+    try database.write { db in
+      try Card.updatePlacement(id: id, x: 12, y: -36, db: db)
+    }
+    let loaded = try database.read { db in
+      try Card.find(id).fetchOne(db)
+    }
+    #expect(loaded?.x == 12)
+    #expect(loaded?.y == -36)
+  }
+
+  @Test
+  func ensureS1SceneDoesNotWipePlacement() throws {
+    @Dependency(\.defaultDatabase) var database
+    let topic = try database.write { db in
+      try Topic.ensureS1Scene(db: db)
+    }
+    let clip = try database.read { db in
+      try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
+    }
+    .first { $0.kind == .clip }
+    let id = try #require(clip?.id)
+    try database.write { db in
+      try Card.updatePlacement(id: id, x: 8, y: 24, db: db)
+      _ = try Topic.ensureS1Scene(db: db)
+    }
+    let loaded = try database.read { db in
+      try Card.find(id).fetchOne(db)
+    }
+    #expect(loaded?.x == 8)
+    #expect(loaded?.y == 24)
+    #expect(loaded?.title == S1Demo.clipTitle)
+  }
+
+  @Test
   func ensureS1SceneDoesNotOverwriteTypedBody() throws {
     @Dependency(\.defaultDatabase) var database
     let topic = try database.write { db in

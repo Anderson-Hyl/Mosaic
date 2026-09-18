@@ -6,6 +6,7 @@ struct PaperView: View {
   var initialBody: String
   var session: PaperSession
   var palette: ScenePalette
+  var paperScrollEnabled: Bool
   var onPaperBounds: (CGRect) -> Void
   var onEditorFrame: (CGRect) -> Void
 
@@ -22,7 +23,8 @@ struct PaperView: View {
       PaperEditorView(
         topicID: topicID,
         initialBody: initialBody,
-        session: session
+        session: session,
+        paperScrollEnabled: paperScrollEnabled
       )
       .padding(.top, title.isEmpty ? 48 : 0)
       .onGeometryChange(for: CGRect.self) { proxy in

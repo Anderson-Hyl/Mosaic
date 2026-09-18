@@ -28,14 +28,3 @@ public enum Manuscript {
       .filter { !$0.isEmpty }
   }
 }
-
-public enum SurroundPlacement {
-  public static func paragraphIsOnPaper(
-    paragraphMinY: Double,
-    paragraphMaxY: Double,
-    paperMinY: Double,
-    paperMaxY: Double
-  ) -> Bool {
-    paragraphMinY < paperMaxY && paragraphMaxY > paperMinY
-  }
-}

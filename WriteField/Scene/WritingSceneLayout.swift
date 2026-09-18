@@ -12,6 +12,7 @@ struct WritingSceneLayout: Equatable {
 
   var leftCardX: CGFloat { cardGutter }
   var rightCardX: CGFloat { sceneSize.width - cardGutter - cardWidth }
+  var maxCardHeight: CGFloat { max(cardMinHeight, sceneSize.height - paperVerticalInset * 2) }
 
   func leftCardY(paragraphMidY: CGFloat) -> CGFloat {
     paragraphMidY - cardMinHeight * 0.5 - 48
@@ -19,6 +20,86 @@ struct WritingSceneLayout: Equatable {
 
   func rightCardY(paragraphMidY: CGFloat) -> CGFloat {
     paragraphMidY - cardMinHeight * 0.5 + 20
+  }
+
+  func homeOrigin(side: SurroundSide, paragraphMidY: CGFloat) -> CGPoint {
+    switch side {
+    case .left:
+      CGPoint(x: leftCardX, y: leftCardY(paragraphMidY: paragraphMidY))
+    case .right:
+      CGPoint(x: rightCardX, y: rightCardY(paragraphMidY: paragraphMidY))
+    }
+  }
+
+  func cardFrame(
+    side: SurroundSide,
+    paragraphMidY: CGFloat,
+    storedX: Double?,
+    storedY: Double?,
+    translation: CGSize,
+    paper: CGRect,
+    clampVertically: Bool
+  ) -> CGRect {
+    let home = homeOrigin(side: side, paragraphMidY: paragraphMidY)
+    let x = SurroundPlacement.originX(
+      homeX: Double(home.x),
+      storedX: storedX,
+      translationX: Double(translation.width)
+    )
+    let y = SurroundPlacement.originY(
+      homeY: Double(home.y),
+      storedY: storedY,
+      translationY: Double(translation.height)
+    )
+    let clampedX = SurroundPlacement.clampX(
+      x: x,
+      width: Double(cardWidth),
+      side: side,
+      sceneWidth: Double(sceneSize.width),
+      paperMinX: Double(paper.minX),
+      paperMaxX: Double(paper.maxX),
+      gutter: Double(cardGutter)
+    )
+    let displayY =
+      clampVertically
+      ? SurroundPlacement.clampY(
+        y: y,
+        height: Double(cardMinHeight),
+        sceneHeight: Double(sceneSize.height)
+      )
+      : y
+    return CGRect(
+      x: CGFloat(clampedX),
+      y: CGFloat(displayY),
+      width: cardWidth,
+      height: cardMinHeight
+    )
+  }
+
+  func storedOffset(
+    side: SurroundSide,
+    paragraphMidY: CGFloat,
+    storedX: Double?,
+    storedY: Double?,
+    translation: CGSize,
+    paper: CGRect
+  ) -> (x: Double, y: Double) {
+    let home = homeOrigin(side: side, paragraphMidY: paragraphMidY)
+    let frame = cardFrame(
+      side: side,
+      paragraphMidY: paragraphMidY,
+      storedX: storedX,
+      storedY: storedY,
+      translation: translation,
+      paper: paper,
+      clampVertically: true
+    )
+    return SurroundPlacement.storedOffset(
+      originX: Double(frame.minX),
+      originY: Double(frame.minY),
+      homeX: Double(home.x),
+      homeY: Double(home.y)
+    )
   }
 
   func cardsVisible(paragraph: CGRect, paper: CGRect) -> Bool {

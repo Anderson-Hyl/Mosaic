@@ -1,15 +1,19 @@
+import IssueReporting
 import SwiftUI
 import WriteFieldData
 
 struct WritingSceneView: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Dependency(\.defaultDatabase) private var database
   @FetchAll(Topic.order(by: \.createdAt)) private var topics
   @FetchAll(Card.order(by: \.createdAt)) private var cards
   @State private var paperSession = PaperSession()
   @State private var selectedCardID: Card.ID?
   @State private var paperBounds: CGRect = .zero
   @State private var editorFrame: CGRect = .zero
+  @State private var movingCardID: Card.ID?
+  @State private var movingTranslation: CGSize = .zero
 
   var body: some View {
     let palette = ScenePalette(colorScheme)
@@ -30,6 +34,7 @@ struct WritingSceneView: View {
               initialBody: topic.body,
               session: paperSession,
               palette: palette,
+              paperScrollEnabled: movingCardID == nil,
               onPaperBounds: { paperBounds = $0 },
               onEditorFrame: { editorFrame = $0 }
             )
@@ -47,6 +52,10 @@ struct WritingSceneView: View {
             palette: palette,
             paragraphFrame: paragraphFrame
           )
+          .onDisappear {
+            movingCardID = nil
+            movingTranslation = .zero
+          }
         }
       }
     }
@@ -78,8 +87,18 @@ struct WritingSceneView: View {
     palette: ScenePalette,
     paragraphFrame: CGRect
   ) -> some View {
-    let leftCard = leftCardFrame(layout: layout, paragraphMidY: paragraphFrame.midY)
-    let rightCard = rightCardFrame(layout: layout, paragraphMidY: paragraphFrame.midY)
+    let leftCard = placedFrame(
+      card: cards.first(where: { $0.kind == .clip }),
+      side: .left,
+      layout: layout,
+      paragraphMidY: paragraphFrame.midY
+    )
+    let rightCard = placedFrame(
+      card: cards.first(where: { $0.kind == .question }),
+      side: .right,
+      layout: layout,
+      paragraphMidY: paragraphFrame.midY
+    )
     ZStack(alignment: .topLeading) {
       SurroundWires(
         paper: paperBounds,
@@ -93,46 +112,104 @@ struct WritingSceneView: View {
       EdgePort(palette: palette)
         .offset(x: paperBounds.maxX - 3, y: paragraphFrame.midY - 3)
       if let clip = cards.first(where: { $0.kind == .clip }) {
-        SurroundCardView(
-          card: clip,
+        surroundCard(
+          clip,
+          side: .left,
+          frame: leftCard,
+          layout: layout,
           palette: palette,
-          isSelected: selectedCardID == clip.id,
-          onTap: { cardTapped(clip.id) }
+          paragraphMidY: paragraphFrame.midY
         )
-        .frame(width: layout.cardWidth, alignment: .topLeading)
-        .fixedSize(horizontal: false, vertical: true)
-        .offset(x: leftCard.minX, y: leftCard.minY)
       }
       if let question = cards.first(where: { $0.kind == .question }) {
-        SurroundCardView(
-          card: question,
+        surroundCard(
+          question,
+          side: .right,
+          frame: rightCard,
+          layout: layout,
           palette: palette,
-          isSelected: selectedCardID == question.id,
-          onTap: { cardTapped(question.id) }
+          paragraphMidY: paragraphFrame.midY
         )
-        .frame(width: layout.cardWidth, alignment: .topLeading)
-        .fixedSize(horizontal: false, vertical: true)
-        .offset(x: rightCard.minX, y: rightCard.minY)
       }
     }
   }
 
-  private func leftCardFrame(layout: WritingSceneLayout, paragraphMidY: CGFloat) -> CGRect {
-    CGRect(
-      x: layout.leftCardX,
-      y: layout.leftCardY(paragraphMidY: paragraphMidY),
-      width: layout.cardWidth,
-      height: layout.cardMinHeight
+  private func surroundCard(
+    _ card: Card,
+    side: SurroundSide,
+    frame: CGRect,
+    layout: WritingSceneLayout,
+    palette: ScenePalette,
+    paragraphMidY: CGFloat
+  ) -> some View {
+    SurroundCardView(
+      card: card,
+      palette: palette,
+      isSelected: selectedCardID == card.id,
+      maxHeight: layout.maxCardHeight,
+      onTap: { cardTapped(card.id) },
+      onMoveChanged: { translation in
+        moveChanged(card.id, translation: translation)
+      },
+      onMoveEnded: { translation in
+        moveEnded(
+          card,
+          side: side,
+          layout: layout,
+          paragraphMidY: paragraphMidY,
+          translation: translation
+        )
+      }
+    )
+    .frame(width: layout.cardWidth, alignment: .topLeading)
+    .offset(x: frame.minX, y: frame.minY)
+  }
+
+  private func placedFrame(
+    card: Card?,
+    side: SurroundSide,
+    layout: WritingSceneLayout,
+    paragraphMidY: CGFloat
+  ) -> CGRect {
+    let translation = card.flatMap { $0.id == movingCardID ? movingTranslation : nil } ?? .zero
+    return layout.cardFrame(
+      side: side,
+      paragraphMidY: paragraphMidY,
+      storedX: card?.x,
+      storedY: card?.y,
+      translation: translation,
+      paper: paperBounds,
+      clampVertically: card?.id == movingCardID
     )
   }
 
-  private func rightCardFrame(layout: WritingSceneLayout, paragraphMidY: CGFloat) -> CGRect {
-    CGRect(
-      x: layout.rightCardX,
-      y: layout.rightCardY(paragraphMidY: paragraphMidY),
-      width: layout.cardWidth,
-      height: layout.cardMinHeight
+  private func moveChanged(_ id: Card.ID, translation: CGSize) {
+    movingCardID = id
+    movingTranslation = translation
+  }
+
+  private func moveEnded(
+    _ card: Card,
+    side: SurroundSide,
+    layout: WritingSceneLayout,
+    paragraphMidY: CGFloat,
+    translation: CGSize
+  ) {
+    let stored = layout.storedOffset(
+      side: side,
+      paragraphMidY: paragraphMidY,
+      storedX: card.x,
+      storedY: card.y,
+      translation: translation,
+      paper: paperBounds
     )
+    withErrorReporting {
+      try database.write { db in
+        try Card.updatePlacement(id: card.id, x: stored.x, y: stored.y, db: db)
+      }
+    }
+    movingCardID = nil
+    movingTranslation = .zero
   }
 
   private func cardTapped(_ id: Card.ID) {

@@ -36,6 +36,11 @@ Mosaic room or as a second target on `Mosaic.app`.
   scheme, not `file://`). Composition / marked text does not write
   `topics.body`. Selection and caret-paragraph Y are runtime-only, for
   S4. Do not add Jev, LLM, pull-from-edge, KaTeX, or a second kernel.
+- S3: drag an expanded card without scrolling the paper; drag on the
+  paper without the cards eating pan. Persist the author's offset in
+  `cards.x` / `cards.y` relative to the paragraph, not world coordinates.
+  A card taller than the scene scrolls its own content. Do not turn the
+  paper into a LiveNode, and do not add a second camera.
 - No ScreenCaptureKit, PTY, `Process` for git, Unix MCP sockets, system
   Writing Tools Rewrite / Compose, or an iOS destination on Mosaic.app.
 

@@ -5,43 +5,90 @@ struct SurroundCardView: View {
   var card: Card
   var palette: ScenePalette
   var isSelected: Bool
+  var maxHeight: CGFloat
   var onTap: () -> Void
+  var onMoveChanged: (CGSize) -> Void
+  var onMoveEnded: (CGSize) -> Void
 
   var body: some View {
-    Button(action: onTap) {
-      HStack(alignment: .top, spacing: 8) {
-        RoundedRectangle(cornerRadius: 1)
-          .fill(palette.kindMark(for: card.kind))
-          .frame(width: 2)
-          .padding(.vertical, 1)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(kindLabel)
-            .font(.caption2)
-            .foregroundStyle(palette.kindMark(for: card.kind).opacity(0.9))
-          Text(card.title)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(palette.ink)
-          if !card.body.isEmpty {
-            Text(card.body)
-              .font(.caption)
-              .foregroundStyle(palette.dim)
-          }
-        }
-      }
-      .padding(.leading, 8)
-      .padding(.trailing, 12)
-      .padding(.vertical, 10)
-      .frame(minHeight: 72, alignment: .topLeading)
-      .fixedSize(horizontal: false, vertical: true)
-      .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-          .stroke(isSelected ? palette.accent.opacity(0.7) : palette.cardStroke, lineWidth: 1)
-      }
-      .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+    ViewThatFits(in: .vertical) {
+      compactCard
+      overflowingCard
     }
-    .buttonStyle(.plain)
+    .frame(maxHeight: maxHeight, alignment: .top)
+    .onTapGesture(perform: onTap)
     .accessibilityAddTraits(.isButton)
+  }
+
+  private var compactCard: some View {
+    cardStack
+      .modifier(
+        SurroundCardSurface(palette: palette, isSelected: isSelected, sizesToContent: true)
+      )
+      .contentShape(Rectangle())
+      .gesture(moveGesture)
+  }
+
+  private var overflowingCard: some View {
+    HStack(alignment: .top, spacing: 8) {
+      kindBar
+      VStack(alignment: .leading, spacing: 4) {
+        chrome
+          .contentShape(Rectangle())
+          .highPriorityGesture(moveGesture)
+        ScrollView {
+          bodyText
+        }
+        .scrollBounceBehavior(.basedOnSize)
+      }
+    }
+    .modifier(
+      SurroundCardSurface(palette: palette, isSelected: isSelected, sizesToContent: false)
+    )
+    .frame(maxHeight: maxHeight, alignment: .top)
+  }
+
+  private var cardStack: some View {
+    HStack(alignment: .top, spacing: 8) {
+      kindBar
+      VStack(alignment: .leading, spacing: 4) {
+        chrome
+        bodyText
+      }
+    }
+  }
+
+  private var chrome: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(kindLabel)
+        .font(.caption2)
+        .foregroundStyle(palette.kindMark(for: card.kind).opacity(0.9))
+      Text(card.title)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(palette.ink)
+    }
+  }
+
+  @ViewBuilder
+  private var bodyText: some View {
+    if !card.body.isEmpty {
+      Text(card.body)
+        .font(.caption)
+        .foregroundStyle(palette.dim)
+    }
+  }
+
+  private var kindBar: some View {
+    RoundedRectangle(cornerRadius: 1)
+      .fill(palette.kindMark(for: card.kind))
+      .frame(width: 2)
+      .padding(.vertical, 1)
+  }
+
+  private var moveGesture: some Gesture {
+    DragGesture(minimumDistance: 8)
+      .onChanged { onMoveChanged($0.translation) }
+      .onEnded { onMoveEnded($0.translation) }
   }
 
   private var kindLabel: String {
@@ -53,5 +100,35 @@ struct SurroundCardView: View {
     default:
       "笔记"
     }
+  }
+}
+
+private struct SurroundCardSurface: ViewModifier {
+  var palette: ScenePalette
+  var isSelected: Bool
+  var sizesToContent: Bool
+
+  func body(content: Content) -> some View {
+    Group {
+      if sizesToContent {
+        padded(content).fixedSize(horizontal: false, vertical: true)
+      } else {
+        padded(content)
+      }
+    }
+    .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .stroke(isSelected ? palette.accent.opacity(0.7) : palette.cardStroke, lineWidth: 1)
+    }
+    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+  }
+
+  private func padded(_ content: Content) -> some View {
+    content
+      .padding(.leading, 8)
+      .padding(.trailing, 12)
+      .padding(.vertical, 10)
+      .frame(minHeight: 72, alignment: .topLeading)
   }
 }

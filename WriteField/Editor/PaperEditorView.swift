@@ -6,12 +6,14 @@ struct PaperEditorView: View {
   var topicID: UUID
   var initialBody: String
   var session: PaperSession
+  var paperScrollEnabled: Bool
 
   var body: some View {
     PaperEditorRepresentable(
       topicID: topicID,
       initialBody: initialBody,
-      session: session
+      session: session,
+      paperScrollEnabled: paperScrollEnabled
     )
   }
 }
@@ -21,6 +23,7 @@ struct PaperEditorView: View {
     var topicID: UUID
     var initialBody: String
     var session: PaperSession
+    var paperScrollEnabled: Bool
 
     func makeCoordinator() -> PaperEditorCoordinator {
       PaperEditorCoordinator(session: session)
@@ -31,7 +34,12 @@ struct PaperEditorView: View {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
-      context.coordinator.update(topicID: topicID, initialBody: initialBody, session: session)
+      context.coordinator.update(
+        topicID: topicID,
+        initialBody: initialBody,
+        session: session,
+        paperScrollEnabled: paperScrollEnabled
+      )
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: PaperEditorCoordinator) {
@@ -43,6 +51,7 @@ struct PaperEditorView: View {
     var topicID: UUID
     var initialBody: String
     var session: PaperSession
+    var paperScrollEnabled: Bool
 
     func makeCoordinator() -> PaperEditorCoordinator {
       PaperEditorCoordinator(session: session)
@@ -53,7 +62,12 @@ struct PaperEditorView: View {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-      context.coordinator.update(topicID: topicID, initialBody: initialBody, session: session)
+      context.coordinator.update(
+        topicID: topicID,
+        initialBody: initialBody,
+        session: session,
+        paperScrollEnabled: paperScrollEnabled
+      )
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: PaperEditorCoordinator) {
@@ -70,6 +84,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   private var loadedTopicID: UUID?
   private var isReady = false
   private var processRelaunchCount = 0
+  private var paperScrollEnabled = true
   private weak var webView: WKWebView?
 
   init(session: PaperSession) {
@@ -104,14 +119,21 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
       webView.allowsMagnification = false
     #endif
     self.webView = webView
+    applyPaperScrollEnabled(paperScrollEnabled)
     webView.load(URLRequest(url: EditorSchemeHandler.indexURL))
     return webView
   }
 
-  func update(topicID: UUID, initialBody: String, session: PaperSession) {
+  func update(
+    topicID: UUID,
+    initialBody: String,
+    session: PaperSession,
+    paperScrollEnabled: Bool
+  ) {
     self.session = session
     self.topicID = topicID
     self.initialBody = initialBody
+    applyPaperScrollEnabled(paperScrollEnabled)
     if loadedTopicID != topicID, isReady {
       applyDocument()
     }
@@ -164,6 +186,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     processRelaunchCount = 0
+    applyPaperScrollEnabled(paperScrollEnabled)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -172,6 +195,13 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     isReady = false
     loadedTopicID = nil
     webView.load(URLRequest(url: EditorSchemeHandler.indexURL))
+  }
+
+  private func applyPaperScrollEnabled(_ enabled: Bool) {
+    paperScrollEnabled = enabled
+    #if os(iOS)
+      webView?.scrollView.isScrollEnabled = enabled
+    #endif
   }
 
   private func applyDocument() {
