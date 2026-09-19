@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Clear Actions v6</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#14181e;color:#e1e6ed}*{box-sizing:border-box}body{max-width:1440px;margin:auto;padding:32px 40px 60px}header{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:24px}h1{font-size:25px;font-weight:580;margin:8px 0}small,.muted{color:#a2abb8}video{display:block;width:100%;aspect-ratio:16/9;border-radius:16px;background:#f2f5fa}nav,.selector,footer{display:flex;flex-wrap:wrap;gap:10px}nav{margin:20px 0 28px}button{font:inherit;background:#29303a;color:inherit;border:1px solid #38404d;border-radius:20px;padding:9px 15px;cursor:pointer}button:hover,button:focus-visible{border-color:#4492f2}button[aria-pressed=true]{background:#235a9e;border-color:#4492f2}a{color:#9fcbff;text-decoration:none}p{line-height:1.8;max-width:940px}footer{gap:24px;margin:28px 0}@media(max-width:750px){body{padding:20px 16px}header{display:block}.selector{margin-top:18px}}
+</style>
+<header><div><small>MOSAIC / CLEAR ACTIONS V6</small><h1>看见触发，也看见它如何发生。</h1></div><div class="selector"><button data-v="next" aria-pressed="true">新版后段 · 21.4s</button><button data-v="full" aria-pressed="false">完整 · 47s</button><button data-v="old" aria-pressed="false">v5 后段对照</button></div></header>
+<video id="film" controls playsinline preload="metadata" poster="04-overview-trigger.png" src="clear-actions-v6.mp4"></video>
+<nav id="chapters" aria-label="操作定位"></nav>
+<p>在正在看的界面上按下快捷键，然后跟随同一个对象完成总览、进入工作区、展开与返回。删去独立快捷键闪卡和重复往返。</p>
+<p class="muted">功能操作之间保留连续镜头，触发与结果都可读。后段增加 2.6 秒；前半段保持不变。1080p60，内容为影片示意。</p>
+<footer><a href="clear-actions-v6.mp4">新版后段 ↗</a><a href="mosaic-tour-v6.mp4">完整视频 ↗</a><a href="storyboard.jpg">分镜 ↗</a><a href="README.md">修订说明 ↗</a></footer>
+<script>
+const film=document.querySelector('#film'),nav=document.querySelector('#chapters');
+function select(v){film.pause();film.src=v==='next'?'clear-actions-v6.mp4':v==='full'?'mosaic-tour-v6.mp4':'../keep-return-v5/keep-return-v5.mp4';film.load();document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));nav.replaceChildren();const beats=v==='old'?[[0,'上一版从头']]:[[0,'从头'],...[[0,'折叠操作'],[6,'总览：触发到结果'],[9.2,'进入与展开'],[14.65,'⌥Tab：触发到结果']].map(([t,s])=>[t+(v==='full'?25.6:0),s])];beats.forEach(([t,s])=>{const b=document.createElement('button');b.textContent=`${t.toFixed(1)}s · ${s}`;b.onclick=()=>{film.currentTime=t;film.play().catch(()=>{});};nav.append(b);});}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>select(b.dataset.v));select('next');
+</script>
+</html>

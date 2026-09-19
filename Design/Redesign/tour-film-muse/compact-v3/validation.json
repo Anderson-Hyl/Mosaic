@@ -1,0 +1,67 @@
+{
+  "mosaic-tour-compact-v3.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "28.200000",
+          "nb_frames": "1692"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "28.200000",
+          "nb_frames": "1216"
+        }
+      ],
+      "format": {
+        "duration": "28.200000",
+        "size": "3667733"
+      }
+    },
+    "full_decode": "passed"
+  },
+  "shots-02-03-compact-v3.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "18.800000",
+          "nb_frames": "1128"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "18.800000",
+          "nb_frames": "811"
+        }
+      ],
+      "format": {
+        "duration": "18.800000",
+        "size": "2354204"
+      }
+    },
+    "full_decode": "passed"
+  },
+  "visual_review": [
+    "12 opening transformation frames",
+    "12 camera/reply frames",
+    "full-size question and diff",
+    "before/after composition"
+  ],
+  "bell_in_full_preview": 14.1066666667
+}

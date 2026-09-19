@@ -1,0 +1,34 @@
+{
+  "date": "2026-09-12",
+  "provider": "Dreamina",
+  "model": "Dreamina Seedance 2.0 Mini",
+  "mode": "First and last frames",
+  "duration_seconds": 5,
+  "aspect_ratio": "16:9",
+  "resolution": "720P",
+  "inputs": [
+    "start.png",
+    "end.png",
+    "prompt.txt"
+  ],
+  "quoted_credits": 0,
+  "regular_price_shown": 60,
+  "balance_before": 96,
+  "balance_after": 96,
+  "status": "failed",
+  "error": "Couldn't generate due to unusual activity in your account. Try again later.",
+  "output": null,
+  "page": "https://dreamina.capcut.com/ai-tool/generate?enter_from=ai_feature&from_page=explore&ai_feature_name=video",
+  "other_models_checked": [
+    {
+      "model": "Dreamina Seedance 2.0",
+      "quoted_credits": 85,
+      "result": "Generation click opened subscription dialog; not generated, no deduction."
+    },
+    {
+      "model": "Dreamina Seedance 1.5 Pro",
+      "quoted_credits": 100,
+      "result": "Not submitted: cost exceeded 96-credit balance."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Compact v3</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#14181e;color:#e1e6ed}*{box-sizing:border-box}body{max-width:1440px;margin:auto;padding:32px 40px 60px}header{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:24px}h1{font-size:25px;font-weight:580;margin:8px 0}small,.muted{color:#a2abb8}video{display:block;width:100%;aspect-ratio:16/9;border-radius:16px;background:#f2f5fa}nav,.selector,footer{display:flex;flex-wrap:wrap;gap:10px}nav{margin:20px 0 28px}button{font:inherit;background:#29303a;color:inherit;border:1px solid #38404d;border-radius:20px;padding:9px 15px;cursor:pointer}button:hover,button:focus-visible{border-color:#4492f2}button[aria-pressed=true]{background:#235a9e;border-color:#4492f2}a{color:#9fcbff;text-decoration:none}p{line-height:1.8;max-width:920px}footer{gap:24px;margin:28px 0}img{width:100%;border-radius:16px}@media(max-width:750px){body{padding:20px 16px}header{display:block}.selector{margin-top:18px}}
+</style>
+<header><div><small>MOSAIC / COMPACT V3</small><h1>更清晰的面板，更紧凑的一次决定。</h1></div><div class="selector"><button data-v="full" aria-pressed="true">新版 · 28.2s</button><button data-v="next" aria-pressed="false">只看后段 · 18.8s</button><button data-v="old" aria-pressed="false">上一版 · 54.9s</button></div></header>
+<video id="film" controls playsinline preload="metadata" poster="05-beside.png" src="mosaic-tour-compact-v3.mp4"></video>
+<nav id="chapters" aria-label="章节定位"></nav>
+<p>Agent 和 Diff 并排承担主要叙事，测试结果收进辅助面板。问题和代码同时可读，决定就在原处完成。</p>
+<p class="muted">1920 × 1080 / 60 fps · 面板为影片示意。完整版本较上一版缩短约 49%，画面与音乐均未直接倍速。</p>
+<footer><a href="mosaic-tour-compact-v3.mp4">新版完整视频 ↗</a><a href="shots-02-03-compact-v3.mp4">后续两镜 ↗</a><a href="storyboard.jpg">分镜 ↗</a><a href="README.md">修订与节拍 ↗</a></footer>
+<img src="before-after.jpg" alt="左侧上一版三块等大面板；右侧新版两块主要面板与紧凑测试终端" loading="lazy">
+<script>
+const film=document.querySelector('#film'),chapters=document.querySelector('#chapters');
+function select(v){film.pause();film.src=v==='full'?'mosaic-tour-compact-v3.mp4':v==='next'?'shots-02-03-compact-v3.mp4':'../shots-02-03-context/mosaic-tour-context-v2.mp4';film.poster=v==='old'?'../shots-02-03-context/02-belong.png':'05-beside.png';film.load();document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));chapters.replaceChildren();
+const beats=v==='old'?[[0,'上一版从头'],[17.3333,'后续两镜']]:v==='full'?[[0,'从头'],[3.1,'展开'],[9.4,'归拢'],[14.1067,'等待'],[19.1,'并排检查'],[22,'原位回复']]:[[0,'归拢'],[4.7067,'等待'],[9.7,'并排检查'],[12.6,'原位回复']];
+beats.forEach(([t,title])=>{const b=document.createElement('button');b.textContent=`${t.toFixed(1)}s · ${title}`;b.onclick=()=>{film.currentTime=t;film.play().catch(()=>{});};chapters.append(b);});}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>select(b.dataset.v));select('full');
+</script>
+</html>

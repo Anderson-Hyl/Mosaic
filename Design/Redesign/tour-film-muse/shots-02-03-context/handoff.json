@@ -1,0 +1,34 @@
+{
+  "duration": 37.6,
+  "cut": 18.8,
+  "absolute_start": 17.333333333333332,
+  "waiting_at": 4.706666666666667,
+  "focus_clears_waiting_at": 10.8,
+  "camera_end": [
+    960.0,
+    620,
+    1.0
+  ],
+  "tiles": {
+    "agent": [
+      385,
+      620,
+      510,
+      366
+    ],
+    "diff": [
+      1535,
+      620,
+      510,
+      366
+    ],
+    "terminal": [
+      960,
+      620,
+      510,
+      366
+    ]
+  },
+  "next_subject": "Same Release workspace, exclusive retry cutoff; agent still running.",
+  "content": "Illustrative film art, not a product recording."
+}

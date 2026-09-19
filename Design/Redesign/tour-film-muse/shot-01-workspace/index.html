@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Opening study 02</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#14181e;color:#e1e6ed}*{box-sizing:border-box}body{margin:0 auto;max-width:1440px;padding:32px 40px 60px}header{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:24px}h1{font-size:23px;font-weight:570;margin:0}small,.muted{color:#a2abb8}small{font-size:14px}video{width:100%;aspect-ratio:16/9;display:block;background:#f2f5fa;border-radius:16px}nav{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0 28px}button,a{font:inherit}button{background:#29303a;color:#e1e6ed;border:1px solid #38404d;border-radius:20px;padding:9px 15px;cursor:pointer}button:hover,button:focus-visible{border-color:#4492f2}button[aria-pressed=true]{background:#235a9e;border-color:#4492f2}a{color:#9fcbff;text-decoration:none}p{font-size:16px;line-height:1.75;max-width:880px}footer{margin-top:28px;font-size:14px;display:flex;gap:24px;flex-wrap:wrap}.selector{display:flex;gap:8px}@media(max-width:700px){body{padding:20px 16px}header{display:block}.selector{margin-top:18px}h1{font-size:20px}}
+</style>
+<header><div><small>MOSAIC / OPENING STUDY 02</small><h1 style="margin-top:9px">让图标成为工作画布。</h1></div><div class="selector"><button id="new" aria-pressed="true">新第一镜</button><button id="old" aria-pressed="false">原版对照</button></div></header>
+<video id="film" controls playsinline preload="metadata" poster="04-work.png" src="shot-01-workspace.mp4"></video>
+<nav aria-label="关键节拍"><button data-t="0">↺ 从头播放</button><button data-t="2.8">02.8 · 产品定义</button><button data-t="6.0">06.0 · 连续展开</button><button data-t="10.2">10.2 · 看见工作</button><button data-t="14.5">14.5 · 下一镜的入口</button></nav>
+<p>先说清 <strong>A canvas for coding agents.</strong>，再让图标里的三块矩形成为 Agent、Terminal 和 Diff。同一件工作的意图、变化和测试结果，在同一张画布上看见。</p>
+<p class="muted">17.33 秒 · 1920 × 1080 · 60 fps · 配乐来自已有预览。面板内容为影片示意。<a href="../shots-02-03-context/index.html">第二、三镜已续作，查看完整预览 ↗</a></p>
+<footer><a href="shot-01-workspace.mp4">打开视频 ↗</a><a href="storyboard.jpg">四格分镜 ↗</a><a href="handoff.png">下一镜衔接帧 ↗</a><a href="README.md">设计判断与节拍 ↗</a></footer>
+<script>
+const film=document.querySelector('#film');
+for(const button of document.querySelectorAll('[data-t]'))button.onclick=()=>{film.currentTime=Number(button.dataset.t);film.play().catch(()=>{});};
+function select(which){const old=which==='old';film.pause();film.src=old?'../guitar-drum/shot-01.mp4':'shot-01-workspace.mp4';film.poster=old?'../guitar-drum/01a-icon.png':'04-work.png';document.querySelector('#old').setAttribute('aria-pressed',String(old));document.querySelector('#new').setAttribute('aria-pressed',String(!old));film.load();}
+document.querySelector('#old').onclick=()=>select('old');document.querySelector('#new').onclick=()=>select('new');
+</script>
+</html>

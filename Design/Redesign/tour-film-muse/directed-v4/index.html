@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Directed v4</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#14181e;color:#e1e6ed}*{box-sizing:border-box}body{max-width:1440px;margin:auto;padding:32px 40px 60px}header{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:24px}h1{font-size:25px;font-weight:580;margin:8px 0}small,.muted{color:#a2abb8}video{display:block;width:100%;aspect-ratio:16/9;border-radius:16px;background:#f2f5fa}nav,.selector,footer{display:flex;flex-wrap:wrap;gap:10px}nav{margin:20px 0 28px}button{font:inherit;background:#29303a;color:inherit;border:1px solid #38404d;border-radius:20px;padding:9px 15px;cursor:pointer}button:hover,button:focus-visible{border-color:#4492f2}button[aria-pressed=true]{background:#235a9e;border-color:#4492f2}a{color:#9fcbff;text-decoration:none}p{line-height:1.8;max-width:940px}footer{gap:24px;margin:28px 0}img{width:100%;border-radius:16px}@media(max-width:750px){body{padding:20px 16px}header{display:block}.selector{margin-top:18px}}
+</style>
+<header><div><small>MOSAIC / DIRECTED V4</small><h1>让功能的效果，成为切镜的理由。</h1></div><div class="selector"><button data-v="new" aria-pressed="true">新版镜头</button><button data-v="old" aria-pressed="false">上一版 · 同时长</button></div></header>
+<video id="film" controls playsinline preload="metadata" poster="05-waiting-insert.png" src="mosaic-tour-directed-v4.mp4"></video>
+<nav id="chapters" aria-label="镜头定位"></nav>
+<p>测试结果近景 → Hub 拉远揭示归属 → 等待提示特写 → 会话近景 → 问题与依据占满画面 → 回复特写 → 回到工作全貌。</p>
+<p class="muted">两版均为 28.2 秒，配乐相同。新版从 5.7 秒开始改变镜头；面板为影片示意，插入特写是剪辑表达。</p>
+<footer><a href="mosaic-tour-directed-v4.mp4">完整视频 ↗</a><a href="directed-scenes-v4.mp4">只看重做镜头 ↗</a><a href="storyboard.jpg">十格分镜 ↗</a><a href="shot-comparison.jpg">同一时刻构图对比 ↗</a><a href="README.md">镜头设计 ↗</a></footer>
+<script>
+const film=document.querySelector('#film');
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{const t=film.currentTime,playing=!film.paused;film.pause();film.src=b.dataset.v==='new'?'mosaic-tour-directed-v4.mp4':'../compact-v3/mosaic-tour-compact-v3.mp4';film.addEventListener('loadedmetadata',()=>{film.currentTime=Math.min(t,film.duration);if(playing)film.play().catch(()=>{});},{once:true});film.load();document.querySelectorAll('[data-v]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+[[0,'从头'],[5.7,'结果近景'],[9.4,'揭示归属'],[14.1067,'等待特写'],[16.2,'进入会话'],[18.1,'依据与问题'],[21.8,'回复特写'],[24.8,'拉回全貌']].forEach(([t,s])=>{const b=document.createElement('button');b.textContent=`${t.toFixed(1)}s · ${s}`;b.onclick=()=>{film.currentTime=t;film.play().catch(()=>{});};document.querySelector('#chapters').append(b);});
+</script>
+</html>

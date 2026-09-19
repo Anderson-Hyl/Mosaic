@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic · Follow the task</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#14181e;color:#e1e6ed}*{box-sizing:border-box}body{margin:0 auto;max-width:1440px;padding:32px 40px 60px}header{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:24px}h1{font-size:25px;font-weight:580;margin:8px 0}small,.muted{color:#a2abb8}small{font-size:14px}video{width:100%;aspect-ratio:16/9;display:block;background:#f2f5fa;border-radius:16px}nav,.selector{display:flex;gap:10px;flex-wrap:wrap}nav{margin:20px 0 28px}button,a{font:inherit}button{background:#29303a;color:#e1e6ed;border:1px solid #38404d;border-radius:20px;padding:9px 15px;cursor:pointer}button:hover,button:focus-visible{border-color:#4492f2}button[aria-pressed=true]{background:#235a9e;border-color:#4492f2}a{color:#9fcbff;text-decoration:none}p{font-size:16px;line-height:1.75;max-width:940px}footer{margin-top:28px;font-size:14px;display:flex;gap:24px;flex-wrap:wrap}@media(max-width:750px){body{padding:20px 16px}header{display:block}.selector{margin-top:18px}h1{font-size:21px}}
+</style>
+<header><div><small>MOSAIC / TOUR STUDY 03</small><h1>跟着同一件工作，走完一次决定。</h1></div><div class="selector"><button data-version="full" aria-pressed="true">完整预览</button><button data-version="next" aria-pressed="false">只看新镜头</button><button data-version="old" aria-pressed="false">原片对照</button></div></header>
+<video id="film" controls playsinline preload="metadata" poster="02-belong.png" src="mosaic-tour-context-v2.mp4"></video>
+<nav id="chapters" aria-label="镜头章节"></nav>
+<p>把 Agent、测试和 Diff 放到同一个 Release。Agent 提出边界问题时，等待标记把你带回会话；检查代码，再决定如何继续。镜头始终沿着同一张画布移动。</p>
+<p class="muted" id="info">完整预览 54.93 秒 · 新镜头从 17.33 秒开始 · 1920 × 1080 / 60 fps。面板为影片示意。</p>
+<footer><a href="shots-02-03-context.mp4">新镜头视频 ↗</a><a href="mosaic-tour-context-v2.mp4">完整预览 ↗</a><a href="storyboard.jpg">八格分镜 ↗</a><a href="README.md">设计与节拍 ↗</a></footer>
+<script>
+const film=document.querySelector('#film'),chapters=document.querySelector('#chapters');
+const beats=[[0,'归到一起'],[4.706667,'谁在等待'],[10.8,'读到问题'],[21.6,'检查改动'],[29.9,'回复决定'],[34,'上下文仍在']];
+function select(version){
+ film.pause();film.src=version==='full'?'mosaic-tour-context-v2.mp4':version==='next'?'shots-02-03-context.mp4':'../guitar-drum/guitar-drum.mp4';
+ film.poster=version==='old'?'../guitar-drum/01a-icon.png':'02-belong.png';film.load();
+ document.querySelectorAll('[data-version]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.version===version)));
+ chapters.replaceChildren();const entries=version==='old'?[[0,'原片从头'],[17.34,'原片鼓点段']]:[[0,'从头播放'],...beats.map(([t,n])=>[t+(version==='full'?17+1/3:0),n])];
+ entries.forEach(([t,name])=>{const b=document.createElement('button');b.textContent=`${t.toFixed(1)}s · ${name}`;b.onclick=()=>{film.currentTime=t;film.play().catch(()=>{});};chapters.append(b);});
+ document.querySelector('#info').textContent=version==='old'?'09-09 原片 · 54.94 秒 · 36 fps。':version==='next'?'新镜头 37.6 秒 · 1920 × 1080 / 60 fps。面板为影片示意。':'完整预览 54.93 秒 · 新镜头从 17.33 秒开始 · 1920 × 1080 / 60 fps。面板为影片示意。';
+}
+document.querySelectorAll('[data-version]').forEach(b=>b.onclick=()=>select(b.dataset.version));select('full');
+</script>
+</html>

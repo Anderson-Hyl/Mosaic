@@ -1,0 +1,13 @@
+{
+  "shots-02-03-context.mp4": {
+    "decode_exit": 0,
+    "decode_errors": ""
+  },
+  "mosaic-tour-context-v2.mp4": {
+    "decode_exit": 0,
+    "decode_errors": ""
+  },
+  "opening_handoff": "Pixel-identical at t=0 and t=1/60 to opening end",
+  "camera_handoff_at_18_8": "Same center (385, 620), scale 1.45; C2 continuous",
+  "viewed": "Eight storyboard frames, three camera-move contact sequences, full-size reply frame"
+}

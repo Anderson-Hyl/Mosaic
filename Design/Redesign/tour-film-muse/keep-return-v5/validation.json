@@ -1,0 +1,68 @@
+{
+  "keep-return-v5.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "18.800000",
+          "nb_frames": "1128"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "18.800000",
+          "nb_frames": "811"
+        }
+      ],
+      "format": {
+        "duration": "18.800000",
+        "size": "2651472"
+      }
+    },
+    "decode": "passed"
+  },
+  "mosaic-tour-v5.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "44.400000",
+          "nb_frames": "2664"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "44.400000",
+          "nb_frames": "1914"
+        }
+      ],
+      "format": {
+        "duration": "44.400000",
+        "size": "6554228"
+      }
+    },
+    "decode": "passed"
+  },
+  "source_handoff": "Pixel-identical to v4 at 25.6s",
+  "retained_note": "Document the 24-hour cutoff.",
+  "retained_decision": "Keep the cutoff exclusive.",
+  "visual_review": [
+    "10 storyboard frames",
+    "24 fold/unfold/cut/close transition frames",
+    "revised Fold/Unfold action targets"
+  ]
+}

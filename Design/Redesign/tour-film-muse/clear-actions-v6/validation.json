@@ -1,0 +1,85 @@
+{
+  "clear-actions-v6.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "21.400000",
+          "nb_frames": "1284"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "21.400000",
+          "nb_frames": "923"
+        }
+      ],
+      "format": {
+        "duration": "21.400000",
+        "size": "5159070"
+      }
+    },
+    "decode": "passed"
+  },
+  "mosaic-tour-v6.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "47.000000",
+          "nb_frames": "2820"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "47.000000",
+          "nb_frames": "2026"
+        }
+      ],
+      "format": {
+        "duration": "47.000000",
+        "size": "9245930"
+      }
+    },
+    "decode": "passed"
+  },
+  "prefix_handoff": "Pixel-identical source at v4 25.6s",
+  "action_boundary_mean_pixel_change": {
+    "9.6": [
+      0.029518229166666667,
+      0.02904658564814815,
+      0.028469328703703705
+    ],
+    "15.45": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "19.4": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "visual_review": [
+    "24 operation continuity frames",
+    "11 storyboard frames",
+    "fixed heading clearance",
+    "note-to-glance same-object transition"
+  ],
+  "retained_note": "Document the 24-hour cutoff."
+}

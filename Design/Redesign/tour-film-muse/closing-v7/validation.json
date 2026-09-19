@@ -1,0 +1,51 @@
+{
+  "source_frames": {
+    "0.8": [
+      3.73425,
+      3.21385,
+      3.06674
+    ],
+    "0.95": [
+      1.16538,
+      0.68676,
+      1.1974
+    ],
+    "1.9": [
+      0.1627,
+      0.16883,
+      0.13265
+    ],
+    "2.15": [
+      0.09682,
+      0.06955,
+      0.07248
+    ],
+    "2.65": [
+      0.00045,
+      0.0,
+      0.0
+    ],
+    "handoff_exact": true,
+    "end_card_stable": true
+  },
+  "exports": {
+    "mosaic-tour-v7.mp4": {
+      "frames": 2982,
+      "duration": "49.700000",
+      "audio_duration": "49.700000",
+      "resolution": "1920x1080",
+      "fps": 60,
+      "decode": "passed"
+    },
+    "closing-v7.mp4": {
+      "frames": 462,
+      "duration": "7.700000",
+      "audio_duration": "7.700000",
+      "resolution": "1920x1080",
+      "fps": 60,
+      "decode": "passed"
+    }
+  },
+  "html_javascript": "syntax passed",
+  "git_diff_check": "passed"
+}

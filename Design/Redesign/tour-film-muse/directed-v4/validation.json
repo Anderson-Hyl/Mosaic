@@ -1,0 +1,75 @@
+{
+  "mosaic-tour-directed-v4.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "28.200000",
+          "nb_frames": "1692"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "28.200000",
+          "nb_frames": "1216"
+        }
+      ],
+      "format": {
+        "duration": "28.200000",
+        "size": "4162366"
+      }
+    },
+    "full_decode": "passed"
+  },
+  "directed-scenes-v4.mp4": {
+    "metadata": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "r_frame_rate": "60/1",
+          "duration": "22.500000",
+          "nb_frames": "1350"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "r_frame_rate": "0/0",
+          "duration": "22.500000",
+          "nb_frames": "970"
+        }
+      ],
+      "format": {
+        "duration": "22.500000",
+        "size": "3089110"
+      }
+    },
+    "full_decode": "passed"
+  },
+  "audio_matches_v3": "SHA256=af34ea2479b9716861d1d9b68f4a8f3db504282ee84b6b3ac5b9f0f4ad622e35",
+  "visual_review": [
+    "10 storyboard frames",
+    "24 cut/camera transition frames",
+    "9 revised title-clearance frames",
+    "3 same-time v3/v4 composition comparisons"
+  ],
+  "deliberate_cuts": [
+    5.7,
+    9.4,
+    14.1066666667,
+    16.2,
+    18.1,
+    21.8
+  ]
+}

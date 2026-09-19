@@ -1,5 +1,40 @@
 # Handoff · Tour film 2D forms + guitar-drum preview
 
+> **片尾完成 · Closing v7：** 用户认可 v6，继续完成最终收尾。
+> [`closing-v7`](../Design/Redesign/tour-film-muse/closing-v7/README.md) 保留前 45 秒画面，
+> 从原笔记连续拉远，三块工作面板收回开场 mark，落在 `Mosaic / A canvas for coding agents.`。
+> 完整 49.7 秒，片尾预览 7.7 秒（含上下文）；最终品牌画面完整停留约 2 秒。
+> 现有音乐复用一小节并淡出；鼓点进入与 BEL 时间保留。最新整片是 `mosaic-tour-v7.mp4`。
+
+> **操作清晰度 · Clear Actions v6：** 用户指出 v5 中间镜头过短，直接切换无法理解功能。
+> [`clear-actions-v6`](../Design/Redesign/tour-film-muse/clear-actions-v6/README.md) 让 Overview、进入/展开与 ⌥Tab
+> 在同一画布上连续完成：先可见触发，再看到移动，再停留结果；删除半秒快捷键闪卡及第二次 MRU 往返。
+> 后段 21.4 秒，完整 47.0 秒；v4 前 25.6 秒继续保留。
+
+> **后续情节 · Keep / Return v5：** 用户认可 v4 后，将镜头经验用到后续段落。
+> [`keep-return-v5`](../Design/Redesign/tour-film-muse/keep-return-v5/README.md) 新增 18.8 秒：折叠 Release →
+> 写笔记 → 总览找回 workspace → 显式展开 → 看见 Agent 进展 → ⌥Tab 返回笔记与会话。
+> 在 v4 的 25.6 秒接入，完整 44.4 秒；品牌片尾移到新段末尾。已按当前 grouped Overview / MRU 源码校对语义。
+
+> **镜头修订 · Directed v4：** 用户认可 v3 美术方向，但指出景别变化不足。
+> [`directed-v4`](../Design/Redesign/tour-film-muse/directed-v4/README.md) 保留 28.2 秒与相同配乐，
+> 改为结果近景、Hub 特写拉远、waiting 插入特写、会话近景、问题/依据双面板、回复极近景和全貌收束。
+> 有意直切与尺度反差用于表达功能效果；v3 保留作同时间点对照。
+
+> **最新修订 · Compact v3：** 根据「tile 不够美观、场景停留太长」的反馈，新增
+> [`compact-v3`](../Design/Redesign/tour-film-muse/compact-v3/README.md)：Agent / Diff 两块主面板，
+> 测试终端收为辅助面板；问题与代码并排检查。完整 28.2 秒，后段 18.8 秒 / 60 fps。
+> 压缩阅读停顿并去掉横穿画布再返回的镜头；旧 v2 作为对照保留。
+
+> **2026-09-12 · 第一镜新提案：** 用户反馈产品定义不清、转场不连续，新增
+> [`shot-01-workspace`](../Design/Redesign/tour-film-muse/shot-01-workspace/README.md)。
+> 17⅓ 秒独立预览：`A canvas for coding agents.` → mark 三块矩形连续展开为
+> Agent / Terminal / Diff。包含渲染源码、对照播放器和下一镜的几何交接。
+> **后续两镜已续作：** [`shots-02-03-context`](../Design/Redesign/tour-film-muse/shots-02-03-context/README.md)
+> 沿同一 retry-window 任务，连接 Release → 显式 waiting → 检查 Diff → 回答边界问题。
+> 新镜头 37.6 秒；接上第一镜的完整预览 54.93 秒 / 60 fps。AI 视频尝试暂缓。
+> 以下是 09-09 旧 cut 的交接；新提案未覆盖旧成片或 Palmier。
+
 > **Session 2026-09-09.** 营销片从「模仿 Muse 的 3D 糖豆开场」拆开：先定功能形，
 > 再用一首歌当时间骨架。2D 图标成套；开场（吉他）+ 两段鼓点有可看的预览：
 > 片名、打字机、图标扩大成画布、Belong、Wait、Keep、Beside、MRU、收束。本文是设计/成片交接，
