@@ -59,9 +59,7 @@ struct WritingSceneView: View {
         }
       }
     }
-    #if os(macOS)
-      .background(Color(nsColor: .windowBackgroundColor))
-    #endif
+    .background(palette.field)
     .task {
       await Topic.ensureS1Scene()
       attachSession()

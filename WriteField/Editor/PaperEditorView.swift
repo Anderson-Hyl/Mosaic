@@ -7,13 +7,15 @@ struct PaperEditorView: View {
   var initialBody: String
   var session: PaperSession
   var paperScrollEnabled: Bool
+  var theme: WriteFieldTheme
 
   var body: some View {
     PaperEditorRepresentable(
       topicID: topicID,
       initialBody: initialBody,
       session: session,
-      paperScrollEnabled: paperScrollEnabled
+      paperScrollEnabled: paperScrollEnabled,
+      theme: theme
     )
   }
 }
@@ -24,13 +26,14 @@ struct PaperEditorView: View {
     var initialBody: String
     var session: PaperSession
     var paperScrollEnabled: Bool
+    var theme: WriteFieldTheme
 
     func makeCoordinator() -> PaperEditorCoordinator {
       PaperEditorCoordinator(session: session)
     }
 
     func makeNSView(context: Context) -> WKWebView {
-      context.coordinator.makeWebView()
+      context.coordinator.makeWebView(theme: theme)
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
@@ -38,7 +41,8 @@ struct PaperEditorView: View {
         topicID: topicID,
         initialBody: initialBody,
         session: session,
-        paperScrollEnabled: paperScrollEnabled
+        paperScrollEnabled: paperScrollEnabled,
+        theme: theme
       )
     }
 
@@ -52,13 +56,14 @@ struct PaperEditorView: View {
     var initialBody: String
     var session: PaperSession
     var paperScrollEnabled: Bool
+    var theme: WriteFieldTheme
 
     func makeCoordinator() -> PaperEditorCoordinator {
       PaperEditorCoordinator(session: session)
     }
 
     func makeUIView(context: Context) -> WKWebView {
-      context.coordinator.makeWebView()
+      context.coordinator.makeWebView(theme: theme)
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
@@ -66,7 +71,8 @@ struct PaperEditorView: View {
         topicID: topicID,
         initialBody: initialBody,
         session: session,
-        paperScrollEnabled: paperScrollEnabled
+        paperScrollEnabled: paperScrollEnabled,
+        theme: theme
       )
     }
 
@@ -85,13 +91,16 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   private var isReady = false
   private var processRelaunchCount = 0
   private var paperScrollEnabled = true
+  private var theme = WriteFieldTheme.lightDefault
+  private var appliedTheme: WriteFieldTheme?
   private weak var webView: WKWebView?
 
   init(session: PaperSession) {
     self.session = session
   }
 
-  func makeWebView() -> WKWebView {
+  func makeWebView(theme: WriteFieldTheme) -> WKWebView {
+    self.theme = theme
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -101,7 +110,6 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     let webView = WKWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = self
     webView.allowsBackForwardNavigationGestures = false
-    webView.underPageBackgroundColor = .white
     webView.setContentHuggingPriority(.defaultLow, for: .vertical)
     webView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     #if DEBUG
@@ -109,8 +117,6 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     #endif
     #if os(iOS)
       webView.isOpaque = true
-      webView.backgroundColor = .white
-      webView.scrollView.backgroundColor = .white
       webView.scrollView.keyboardDismissMode = .interactive
       webView.scrollView.minimumZoomScale = 1
       webView.scrollView.maximumZoomScale = 1
@@ -119,6 +125,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
       webView.allowsMagnification = false
     #endif
     self.webView = webView
+    applyNativePaperChrome(theme)
     applyPaperScrollEnabled(paperScrollEnabled)
     webView.load(URLRequest(url: EditorSchemeHandler.indexURL))
     return webView
@@ -128,14 +135,20 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     topicID: UUID,
     initialBody: String,
     session: PaperSession,
-    paperScrollEnabled: Bool
+    paperScrollEnabled: Bool,
+    theme: WriteFieldTheme
   ) {
     self.session = session
     self.topicID = topicID
     self.initialBody = initialBody
+    self.theme = theme
+    applyNativePaperChrome(theme)
     applyPaperScrollEnabled(paperScrollEnabled)
-    if loadedTopicID != topicID, isReady {
-      applyDocument()
+    if isReady {
+      applyThemeIfNeeded()
+      if loadedTopicID != topicID {
+        applyDocument()
+      }
     }
   }
 
@@ -162,6 +175,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     switch parsed.type {
     case "ready":
       isReady = true
+      applyThemeIfNeeded(force: true)
       applyDocument()
     case "composition":
       session.handleComposition(parsed.composing ?? false)
@@ -202,6 +216,33 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     #if os(iOS)
       webView?.scrollView.isScrollEnabled = enabled
     #endif
+  }
+
+  private func applyNativePaperChrome(_ theme: WriteFieldTheme) {
+    guard let webView else { return }
+    #if os(macOS)
+      webView.underPageBackgroundColor = theme.surfaces.paper.nsColor
+    #else
+      let paper = theme.surfaces.paper.uiColor
+      webView.underPageBackgroundColor = paper
+      webView.backgroundColor = paper
+      webView.scrollView.backgroundColor = paper
+    #endif
+  }
+
+  private func applyThemeIfNeeded(force: Bool = false) {
+    guard isReady, let webView else { return }
+    if !force, appliedTheme == theme { return }
+    appliedTheme = theme
+    let tokens = theme.paperEditorTokens.bridgeObject
+    Task {
+      _ = try? await webView.callAsyncJavaScript(
+        "window.writeField.setTheme(tokens); return true;",
+        arguments: ["tokens": tokens],
+        in: nil,
+        contentWorld: .page
+      )
+    }
   }
 
   private func applyDocument() {

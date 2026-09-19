@@ -24,7 +24,8 @@ struct PaperView: View {
         topicID: topicID,
         initialBody: initialBody,
         session: session,
-        paperScrollEnabled: paperScrollEnabled
+        paperScrollEnabled: paperScrollEnabled,
+        theme: palette.theme
       )
       .padding(.top, title.isEmpty ? 48 : 0)
       .onGeometryChange(for: CGRect.self) { proxy in
@@ -36,7 +37,7 @@ struct PaperView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(palette.paper)
     .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-    .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+    .shadow(color: palette.paperShadow, radius: 8, y: 2)
     .onGeometryChange(for: CGRect.self) { proxy in
       proxy.frame(in: .named("writingScene"))
     } action: { frame in

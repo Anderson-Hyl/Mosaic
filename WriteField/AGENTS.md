@@ -7,16 +7,16 @@ One-line product: **AI is the reader, not the author.**
 Working name: **写作现场**. **写作画布 is retired** — the form is not a canvas.
 
 Product, spike order, and floor rules live in
-`/Users/anderson/Developer/write-field` until that tree moves here. Do not copy
-those planning files into Mosaic. Do not implement the writing editor as a
+`/Users/anderson/Developer/Swift/write-field` until that tree moves here. Do not
+copy those planning files into Mosaic. Do not implement the writing editor as a
 Mosaic room or as a second target on `Mosaic.app`.
 
 ## Before making changes
 
 1. `Documentation/Mosaic · WriteField.md` (this repository)
-2. `/Users/anderson/Developer/write-field/AGENTS.md`
-3. `/Users/anderson/Developer/write-field/技术规划 v0.1 · 底座与架构.md`
-4. `/Users/anderson/Developer/write-field/技术规划 v0.1 · 数据模型.md`
+2. `/Users/anderson/Developer/Swift/write-field/AGENTS.md`
+3. `/Users/anderson/Developer/Swift/write-field/技术规划 v0.1 · 底座与架构.md`
+4. `/Users/anderson/Developer/Swift/write-field/技术规划 v0.1 · 数据模型.md`
 
 ## This target
 
@@ -29,6 +29,10 @@ Mosaic room or as a second target on `Mosaic.app`.
   `InfiniteCanvasNSView`.
 - Observation + SQLiteData `@FetchAll`. Do not start with TCA.
 - S0/S1 shell is a paper in the center, not `NavigationSplitView`, not a canvas.
+- Colors: `WriteFieldTheme` (surfaces follow `ColorScheme`; four
+  `AnnotationRole` marks). Paper and cards are writing-suitable surfaces, not
+  forever pure white. Role overrides via `RoleColorOverrides` later — do not
+  invent a fifth kind color per AI verb.
 - S1: cards hang on both sides of the current paragraph and follow its Y;
   they collapse when that paragraph leaves the paper. No world camera,
   pan/zoom, or viewport columns.

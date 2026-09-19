@@ -22,9 +22,7 @@ struct SurroundCardView: View {
 
   private var compactCard: some View {
     cardStack
-      .modifier(
-        SurroundCardSurface(palette: palette, isSelected: isSelected, sizesToContent: true)
-      )
+      .modifier(cardSurface(sizesToContent: true))
       .contentShape(Rectangle())
       .gesture(moveGesture)
   }
@@ -42,10 +40,17 @@ struct SurroundCardView: View {
         .scrollBounceBehavior(.basedOnSize)
       }
     }
-    .modifier(
-      SurroundCardSurface(palette: palette, isSelected: isSelected, sizesToContent: false)
-    )
+    .modifier(cardSurface(sizesToContent: false))
     .frame(maxHeight: maxHeight, alignment: .top)
+  }
+
+  private func cardSurface(sizesToContent: Bool) -> SurroundCardSurface {
+    SurroundCardSurface(
+      palette: palette,
+      isSelected: isSelected,
+      selectionGlow: palette.kindMark(for: card.kind),
+      sizesToContent: sizesToContent
+    )
   }
 
   private var cardStack: some View {
@@ -106,6 +111,7 @@ struct SurroundCardView: View {
 private struct SurroundCardSurface: ViewModifier {
   var palette: ScenePalette
   var isSelected: Bool
+  var selectionGlow: Color
   var sizesToContent: Bool
 
   func body(content: Content) -> some View {
@@ -121,7 +127,11 @@ private struct SurroundCardSurface: ViewModifier {
       RoundedRectangle(cornerRadius: 6, style: .continuous)
         .stroke(isSelected ? palette.accent.opacity(0.7) : palette.cardStroke, lineWidth: 1)
     }
-    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+    .shadow(
+      color: isSelected ? selectionGlow.opacity(0.15) : palette.cardShadow,
+      radius: isSelected ? 6 : 3,
+      y: 1
+    )
   }
 
   private func padded(_ content: Content) -> some View {

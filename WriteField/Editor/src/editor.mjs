@@ -1,19 +1,67 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
 import { markdown } from "@codemirror/lang-markdown"
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language"
-import { EditorState, Transaction } from "@codemirror/state"
+import { Compartment, EditorState, Transaction } from "@codemirror/state"
 import { EditorView, keymap } from "@codemirror/view"
 import { tags } from "@lezer/highlight"
 
 const contextChars = 32
 
-const paperHighlight = HighlightStyle.define([
-  { tag: tags.heading, fontWeight: "600" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.strong, fontWeight: "600" },
-  { tag: tags.processingInstruction, color: "#8e8e93" },
-  { tag: tags.monospace, fontFamily: "ui-monospace, Menlo, monospace", fontSize: "0.92em" },
-])
+const themeConf = new Compartment()
+const highlightConf = new Compartment()
+
+const defaultTokens = {
+  paper: "#fffefa",
+  ink: "#1c1c1e",
+  dim: "#8e8e93",
+  caret: "#1c1c1e",
+  dark: false,
+}
+
+function applyDocumentChrome(tokens) {
+  const root = document.documentElement
+  root.style.setProperty("--paper", tokens.paper)
+  root.style.setProperty("--ink", tokens.ink)
+  root.style.setProperty("--dim", tokens.dim)
+  root.dataset.theme = tokens.dark ? "dark" : "light"
+  document.body.style.background = tokens.paper
+  document.body.style.color = tokens.ink
+}
+
+function paperHighlight(tokens) {
+  return HighlightStyle.define([
+    { tag: tags.heading, fontWeight: "600" },
+    { tag: tags.emphasis, fontStyle: "italic" },
+    { tag: tags.strong, fontWeight: "600" },
+    { tag: tags.processingInstruction, color: tokens.dim },
+    { tag: tags.monospace, fontFamily: "ui-monospace, Menlo, monospace", fontSize: "0.92em" },
+  ])
+}
+
+function paperTheme(tokens) {
+  return EditorView.theme(
+    {
+      "&": {
+        backgroundColor: tokens.paper,
+        color: tokens.ink,
+        height: "100%",
+        fontSize: "17px",
+      },
+      "&.cm-focused": { outline: "none" },
+      ".cm-scroller": {
+        overflow: "auto",
+        fontFamily: 'ui-serif, "New York", "Songti SC", "Noto Serif SC", serif',
+        lineHeight: "1.7",
+      },
+      ".cm-content": {
+        padding: "8px 0 64px",
+        caretColor: tokens.caret || tokens.ink,
+      },
+      ".cm-line": { padding: "0" },
+    },
+    { dark: !!tokens.dark }
+  )
+}
 
 function post(payload) {
   const handler = window.webkit?.messageHandlers?.paper
@@ -154,6 +202,8 @@ function endComposition(view) {
   })
 }
 
+applyDocumentChrome(defaultTokens)
+
 const view = new EditorView({
   parent: document.getElementById("paper"),
   state: EditorState.create({
@@ -162,7 +212,7 @@ const view = new EditorView({
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       markdown(),
-      syntaxHighlighting(paperHighlight),
+      highlightConf.of(syntaxHighlighting(paperHighlight(defaultTokens))),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({
         lang: "zh-Hans",
@@ -170,28 +220,7 @@ const view = new EditorView({
         autocapitalize: "off",
         autocorrect: "off",
       }),
-      EditorView.theme(
-        {
-          "&": {
-            backgroundColor: "#ffffff",
-            color: "#1c1c1e",
-            height: "100%",
-            fontSize: "17px",
-          },
-          "&.cm-focused": { outline: "none" },
-          ".cm-scroller": {
-            overflow: "auto",
-            fontFamily: 'ui-serif, "New York", "Songti SC", "Noto Serif SC", serif',
-            lineHeight: "1.7",
-          },
-          ".cm-content": {
-            padding: "8px 0 64px",
-            caretColor: "#1c1c1e",
-          },
-          ".cm-line": { padding: "0" },
-        },
-        { dark: false }
-      ),
+      themeConf.of(paperTheme(defaultTokens)),
       EditorView.domEventHandlers({
         compositionstart() {
           setHostComposing(true)
@@ -231,6 +260,16 @@ const view = new EditorView({
 view.scrollDOM.addEventListener("scroll", () => scheduleLayout(view), { passive: true })
 
 window.writeField = {
+  setTheme(tokens) {
+    const next = { ...defaultTokens, ...(tokens || {}) }
+    applyDocumentChrome(next)
+    view.dispatch({
+      effects: [
+        themeConf.reconfigure(paperTheme(next)),
+        highlightConf.reconfigure(syntaxHighlighting(paperHighlight(next))),
+      ],
+    })
+  },
   setDocument(body, needle) {
     attachedNeedle = needle || ""
     applyingHostDocument = true

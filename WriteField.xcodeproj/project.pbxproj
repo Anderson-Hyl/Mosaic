@@ -3,12 +3,15 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 54;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
+		06AA25A37C1AB93A2D9B42CF /* AnnotationRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = 616CAC4E6D736B04AF214ABB /* AnnotationRole.swift */; };
+		08EC2AC6B5396501A6E26B1A /* WriteFieldTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B32192610F278968DDFEAF /* WriteFieldTheme.swift */; };
 		1BC64DD6E0B1DFC29BCCCC04 /* SurroundChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475A573719495F4EB3EACDD0 /* SurroundChrome.swift */; };
 		35011A4566FBA5AF4D4646E7 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = ABCA7E0284AE91F0C2FA45AD /* LICENSE */; };
+		527106EE7EEE8347FB2AEEF4 /* ThemeColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BACA38FF673C61D56733A3F0 /* ThemeColor.swift */; };
 		552253E07975709DE1DEF500 /* WritingSceneLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87146E77C0FF41B4FE53533C /* WritingSceneLayout.swift */; };
 		6A5C9941AE175E6DD1003171 /* editor.js in Resources */ = {isa = PBXBuildFile; fileRef = C96322B7F4E1EA88ABCB8737 /* editor.js */; };
 		6E84CC08659198FB428DB486 /* SurroundCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1AA162E70C364EBBBC5000C /* SurroundCardView.swift */; };
@@ -31,9 +34,12 @@
 		5C1B4B312E1C8F7642271266 /* WriteFieldApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteFieldApp.swift; sourceTree = "<group>"; };
 		605F74342880EFF4BB6BDFCF /* ScenePalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenePalette.swift; sourceTree = "<group>"; };
 		60C27A43F3580C4751DEC548 /* PaperEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperEditorView.swift; sourceTree = "<group>"; };
+		616CAC4E6D736B04AF214ABB /* AnnotationRole.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationRole.swift; sourceTree = "<group>"; };
+		62B32192610F278968DDFEAF /* WriteFieldTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteFieldTheme.swift; sourceTree = "<group>"; };
 		87146E77C0FF41B4FE53533C /* WritingSceneLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingSceneLayout.swift; sourceTree = "<group>"; };
 		9FA487BAAFDE9FE5552049CE /* PaperView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperView.swift; sourceTree = "<group>"; };
 		ABCA7E0284AE91F0C2FA45AD /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
+		BACA38FF673C61D56733A3F0 /* ThemeColor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeColor.swift; sourceTree = "<group>"; };
 		C1AA162E70C364EBBBC5000C /* SurroundCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurroundCardView.swift; sourceTree = "<group>"; };
 		C96322B7F4E1EA88ABCB8737 /* editor.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = editor.js; sourceTree = "<group>"; };
 		E02DA0BE8481D026A41890A3 /* WriteField.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WriteField.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -70,6 +76,16 @@
 				A7A0D4AE6AA3A5995A97AEA5 /* WriteField */,
 				014D5E3B91CF3F82A3732555 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		23E228B9E1E6A0D87D49F426 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				616CAC4E6D736B04AF214ABB /* AnnotationRole.swift */,
+				BACA38FF673C61D56733A3F0 /* ThemeColor.swift */,
+				62B32192610F278968DDFEAF /* WriteFieldTheme.swift */,
+			);
+			path = Theme;
 			sourceTree = "<group>";
 		};
 		34182163855A887BA11247DD /* Packages */ = {
@@ -118,6 +134,7 @@
 			children = (
 				3953069A367460852F211CF7 /* Editor */,
 				3B4FB3876DB565596C0D987A /* Scene */,
+				23E228B9E1E6A0D87D49F426 /* Theme */,
 				1F24302E870EAD906782FAD2 /* Assets.xcassets */,
 				5C1B4B312E1C8F7642271266 /* WriteFieldApp.swift */,
 			);
@@ -164,7 +181,6 @@
 				};
 			};
 			buildConfigurationList = 1B4C93EC91178D593D3BEFA6 /* Build configuration list for PBXProject "WriteField" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -176,7 +192,8 @@
 			packageReferences = (
 				A6972B576DB0D8144916CF06 /* XCLocalSwiftPackageReference "MosaicPackage" */,
 			);
-			preferredProjectObjectVersion = 54;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 014D5E3B91CF3F82A3732555 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -204,13 +221,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				06AA25A37C1AB93A2D9B42CF /* AnnotationRole.swift in Sources */,
 				994C8ACF94F1BAED2235EFAD /* PaperEditorView.swift in Sources */,
 				D673479D63928B0BB9635EC6 /* PaperSession.swift in Sources */,
 				8BCCF7CB8EB9D177627FB443 /* PaperView.swift in Sources */,
 				F414D1D5D8348E5E256F08F4 /* ScenePalette.swift in Sources */,
 				6E84CC08659198FB428DB486 /* SurroundCardView.swift in Sources */,
 				1BC64DD6E0B1DFC29BCCCC04 /* SurroundChrome.swift in Sources */,
+				527106EE7EEE8347FB2AEEF4 /* ThemeColor.swift in Sources */,
 				B377EA90E20987152BC5CCF6 /* WriteFieldApp.swift in Sources */,
+				08EC2AC6B5396501A6E26B1A /* WriteFieldTheme.swift in Sources */,
 				552253E07975709DE1DEF500 /* WritingSceneLayout.swift in Sources */,
 				BC2862E2267B4A289254BF85 /* WritingSceneView.swift in Sources */,
 			);

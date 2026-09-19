@@ -1,52 +1,43 @@
 import SwiftUI
 import WriteFieldData
 
+/// SwiftUI projection of `WriteFieldTheme` for scene views.
 struct ScenePalette {
-  var field: Color
-  var paper: Color
-  var ink: Color
-  var dim: Color
-  var wire: Color
-  var currentParagraph: Color
-  var cardFill: Color
-  var cardStroke: Color
-  var accent: Color
-  var markSource: Color
-  var markOpen: Color
-  var markAssist: Color
-  var markTension: Color
+  var theme: WriteFieldTheme
 
-  init(_ scheme: ColorScheme) {
-    paper = Color.white
-    ink = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
-    dim = Color(red: 72 / 255, green: 72 / 255, blue: 74 / 255)
-    wire = Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255).opacity(0.7)
-    currentParagraph = Color(red: 255 / 255, green: 249 / 255, blue: 196 / 255)
-    cardFill = Color.white
-    cardStroke = Color.black.opacity(0.08)
-    accent = Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255)
-    markSource = Color(red: 0 / 255, green: 122 / 255, blue: 255 / 255)
-    markOpen = Color(red: 196 / 255, green: 123 / 255, blue: 23 / 255)
-    markAssist = Color(red: 91 / 255, green: 124 / 255, blue: 138 / 255)
-    markTension = Color(red: 196 / 255, green: 71 / 255, blue: 74 / 255)
-    switch scheme {
-    case .dark:
-      field = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
-    default:
-      field = Color(red: 232 / 255, green: 232 / 255, blue: 237 / 255)
-    }
+  var field: Color { theme.surfaces.field.color }
+  var paper: Color { theme.surfaces.paper.color }
+  var ink: Color { theme.surfaces.ink.color }
+  var dim: Color { theme.surfaces.dim.color }
+  var wire: Color { theme.surfaces.wire.color }
+  var currentParagraph: Color { theme.surfaces.currentParagraph.color }
+  var cardFill: Color { theme.surfaces.card.color }
+  var cardStroke: Color { theme.surfaces.cardStroke.color }
+  var accent: Color { theme.accent.color }
+  var paperShadow: Color { theme.surfaces.paperShadow.color }
+  var cardShadow: Color { theme.surfaces.cardShadow.color }
+
+  var markSource: Color { theme.roles.source.color }
+  var markOpen: Color { theme.roles.open.color }
+  var markAssist: Color { theme.roles.assist.color }
+  var markTension: Color { theme.roles.tension.color }
+
+  init(
+    _ scheme: ColorScheme,
+    roleOverrides: RoleColorOverrides = .empty
+  ) {
+    theme = .resolved(colorScheme: scheme, roleOverrides: roleOverrides)
+  }
+
+  init(theme: WriteFieldTheme) {
+    self.theme = theme
   }
 
   func kindMark(for kind: CardKind) -> Color {
-    switch kind {
-    case .clip:
-      markSource
-    case .question:
-      markOpen
-    case .annotation:
-      markTension
-    default:
-      markAssist
-    }
+    theme.mark(for: kind).color
+  }
+
+  func roleMark(for role: AnnotationRole) -> Color {
+    theme.mark(for: role).color
   }
 }
