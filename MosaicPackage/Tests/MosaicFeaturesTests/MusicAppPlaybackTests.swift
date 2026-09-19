@@ -5,6 +5,14 @@ import Testing
 @MainActor
 struct MusicAppPlaybackTests {
   @Test
+  func pauseAndProgressStayQuietUntilAQueueIsAssigned() {
+    let player = MusicAppPlayback()
+    player.pause()
+    #expect(player.isActuallyPlaying == false)
+    #expect(player.progress == .empty)
+  }
+
+  @Test
   func catalogIdsAskTheCatalogFirst() {
     #expect(MusicKitPlayableLookup.sourceOrder(id: "210618952") == [.catalog, .library])
     #expect(MusicKitPlayableLookup.sourceOrder(id: "pl.u-abc") == [.catalog, .library])

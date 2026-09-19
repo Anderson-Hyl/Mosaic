@@ -33,6 +33,9 @@ public final class CanvasMinimapView: NSView {
     setAccessibilityRole(.image)
     setAccessibilityLabel("Canvas Overview")
     setAccessibilityHelp("Click a place on the map to move the camera there.")
+    addTrackingArea(NSTrackingArea(rect: .zero,
+      options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+      owner: self, userInfo: nil))
   }
 
   @available(*, unavailable)
@@ -85,7 +88,7 @@ public final class CanvasMinimapView: NSView {
     let point = convert(event.locationInWindow, from: nil)
     if !isScrubbing, hypot(point.x - start.x, point.y - start.y) <= dragSlop { return }
     isScrubbing = true
-    if let world = navigationTarget(at: point) { onScrubToWorld?(world) }
+    if let world = navigationTarget(at: point, snapToProfiles: false) { onScrubToWorld?(world) }
   }
 
   public override func mouseUp(with event: NSEvent) {
@@ -96,7 +99,7 @@ public final class CanvasMinimapView: NSView {
     guard !snapshot.isOverviewing else { return }
     let point = convert(event.locationInWindow, from: nil)
     if isScrubbing {
-      if let world = navigationTarget(at: point) { onScrubToWorld?(world) }
+      if let world = navigationTarget(at: point, snapToProfiles: false) { onScrubToWorld?(world) }
       onScrubEnded?()
       return
     }
@@ -137,7 +140,7 @@ public final class CanvasMinimapView: NSView {
     )
   }
 
-  func navigationTarget(at point: CGPoint) -> CanvasPoint? {
+  func navigationTarget(at point: CGPoint, snapToProfiles: Bool = true) -> CanvasPoint? {
     let world = Self.worldBounds(snapshot: snapshot, hubs: hubWorkspaces)
     guard !world.isEmpty else { return nil }
     let content = bounds.insetBy(dx: 8, dy: 8)
@@ -153,8 +156,65 @@ public final class CanvasMinimapView: NSView {
       }
     }
     if let hub { return hub }
+    if snapToProfiles, let node = profileNode(at: point) { return node.frame.center }
     return Self.worldPoint(at: point, bounds: bounds, world: world)
   }
+
+  /// Small marks keep their color; only legible, separated marks get a face.
+  /// Selection takes priority and the cap bounds drawing work in dense rooms.
+  static func profilePortraits(nodes: [CanvasNode], selected: Set<CanvasNodeID>,
+    visible: Set<CanvasNodeID>, world: CanvasRect, content: CGRect,
+    hubRects: [CGRect]) -> [(node: CanvasNode, rect: CGRect)] {
+    guard !world.isEmpty else { return [] }
+    let scale = min(content.width / world.width, content.height / world.height)
+    guard scale.isFinite, scale > 0 else { return [] }
+    let candidates = nodes.filter { $0.effectiveProfile != nil && visible.contains($0.id) }
+      .sorted {
+        if selected.contains($0.id) != selected.contains($1.id) { return selected.contains($0.id) }
+        return $0.id.rawValue.uuidString < $1.id.rawValue.uuidString
+      }
+    var result: [(node: CanvasNode, rect: CGRect)] = []
+    var occupied = hubRects.map { $0.insetBy(dx: -2, dy: -2) }
+    for node in candidates {
+      guard node.frame.width * scale >= 24, node.frame.height * scale >= 24 else { continue }
+      let center = CGPoint(x: content.midX + (node.frame.center.x - world.center.x) * scale,
+        y: content.midY + (node.frame.center.y - world.center.y) * scale)
+      let rect = CGRect(x: (center.x - 10).rounded(), y: (center.y - 10).rounded(), width: 20, height: 20)
+      guard content.contains(rect), !occupied.contains(where: { $0.intersects(rect) }) else { continue }
+      result.append((node, rect))
+      occupied.append(rect.insetBy(dx: -2, dy: -2))
+      if result.count == 12 { break }
+    }
+    return result
+  }
+
+  func profileNode(at point: CGPoint) -> CanvasNode? {
+    let world = Self.worldBounds(snapshot: snapshot, hubs: hubWorkspaces)
+    let content = bounds.insetBy(dx: 8, dy: 8)
+    guard content.contains(point), !world.isEmpty else { return nil }
+    let scale = min(content.width / world.width, content.height / world.height)
+    guard scale.isFinite, scale > 0 else { return nil }
+    // Hubs retain priority where their marker covers a member.
+    if hubWorkspaces.contains(where: {
+      guard let anchor = $0.anchor,
+        let rect = Self.hubRect(anchor: anchor, world: world, content: content) else { return false }
+      return rect.contains(point)
+    }) { return nil }
+    let visible = Self.visibleMemberIDs(nodes: snapshot.nodes, hubs: hubWorkspaces, revealed: revealedMemberIDs)
+    return snapshot.nodes.reversed().first { node in
+      guard node.effectiveProfile != nil, visible.contains(node.id) else { return false }
+      let rect = CGRect(x: content.midX + (node.frame.minX - world.center.x) * scale,
+        y: content.midY + (node.frame.minY - world.center.y) * scale,
+        width: max(2, node.frame.width * scale), height: max(2, node.frame.height * scale))
+      return rect.insetBy(dx: -2, dy: -2).contains(point)
+    }
+  }
+
+  public override func mouseMoved(with event: NSEvent) {
+    toolTip = profileNode(at: convert(event.locationInWindow, from: nil))?.profileTitle
+  }
+
+  public override func mouseExited(with event: NSEvent) { toolTip = nil }
 
   static func hubRect(anchor: CanvasPoint, world: CanvasRect, content: CGRect) -> CGRect? {
     guard !world.isEmpty, content.width >= 18, content.height >= 18,
@@ -216,11 +276,18 @@ public final class CanvasMinimapView: NSView {
     let visible = Self.visibleMemberIDs(nodes: snapshot.nodes, hubs: hubWorkspaces, revealed: revealedMemberIDs)
     for node in snapshot.nodes where visible.contains(node.id) {
       let mark = NSBezierPath(roundedRect: mapped(node.frame), xRadius: 1.5, yRadius: 1.5)
+      let identity = node.effectiveProfile.map { MosaicPalette.color($0.color.rgba) }
       if snapshot.selection.contains(node.id) {
-        theme.colors.accent.withAlphaComponent(theme.alphaSelected).setFill()
+        (identity ?? theme.colors.accent).withAlphaComponent(theme.alphaSelected).setFill()
         mark.fill()
         theme.colors.accent.setStroke()
         mark.lineWidth = MosaicSelectionChrome.selectedBorderWidth
+        mark.stroke()
+      } else if let identity {
+        identity.withAlphaComponent(theme.alphaPressed).setFill()
+        mark.fill()
+        identity.setStroke()
+        mark.lineWidth = 1
         mark.stroke()
       } else {
         theme.colors.grayText.withAlphaComponent(0.55).setFill()
@@ -268,6 +335,19 @@ public final class CanvasMinimapView: NSView {
       theme.colors.text.withAlphaComponent(0.65).setStroke()
       path.lineWidth = 1
       path.stroke()
+    }
+    let hubRects = hubWorkspaces.compactMap { workspace -> CGRect? in
+      guard let anchor = workspace.anchor else { return nil }
+      return Self.hubRect(anchor: anchor, world: world, content: content)
+    }
+    for portrait in Self.profilePortraits(nodes: snapshot.nodes, selected: snapshot.selection,
+      visible: visible, world: world, content: content, hubRects: hubRects) {
+      guard let profile = portrait.node.effectiveProfile else { continue }
+      theme.colors.panelBackground.setFill()
+      NSBezierPath(roundedRect: portrait.rect, xRadius: theme.cornerRadiusSmall,
+        yRadius: theme.cornerRadiusSmall).fill()
+      AgentAvatarView.draw(profile: profile, theme: theme,
+        in: portrait.rect.insetBy(dx: 2, dy: 2), scale: AgentAvatarView.scale(of: self))
     }
   }
 

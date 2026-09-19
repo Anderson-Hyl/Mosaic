@@ -166,6 +166,8 @@ public final class CanvasWorkspaceNSView: NSView {
   private var transportProgress = SoundtrackPlaybackProgress.empty
   private var attentionCount = 0
   private var attentionTitles: [String] = []
+  private var attentionNextProfile: AgentProfile?
+  private var attentionNextTitle: String?
   private var attentionToSoundtrack: NSLayoutConstraint?
   private lazy var attentionAtTrailing = attentionPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
   private var pathFocus: RoomPathFocus?
@@ -656,9 +658,12 @@ public final class CanvasWorkspaceNSView: NSView {
     )
   }
 
-  public func applyAttention(count: Int, titles: [String]) {
+  public func applyAttention(count: Int, titles: [String], nextProfile: AgentProfile? = nil,
+    nextTitle: String? = nil) {
     attentionCount = count
     attentionTitles = titles
+    attentionNextProfile = nextProfile
+    attentionNextTitle = nextTitle
     renderAttentionPill()
   }
 
@@ -684,7 +689,8 @@ public final class CanvasWorkspaceNSView: NSView {
       attentionToSoundtrack?.constant = 0
       return
     }
-    attentionPill.apply(count: attentionCount, titles: attentionTitles, theme: theme)
+    attentionPill.apply(count: attentionCount, titles: attentionTitles, theme: theme,
+      nextProfile: attentionNextProfile, nextTitle: attentionNextTitle)
     attentionToSoundtrack?.constant = attentionCount > 0 ? -8 : 0
   }
 

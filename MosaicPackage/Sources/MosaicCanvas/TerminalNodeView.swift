@@ -32,6 +32,8 @@ final class TerminalNodeView: NSView {
   private let sessions: TerminalSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let avatarView = AgentAvatarView(frame: .zero)
+  private var titleLeadingConstraint: NSLayoutConstraint?
   private let emptyState = TileEmptyState()
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -99,6 +101,8 @@ final class TerminalNodeView: NSView {
     titleLabel.maximumNumberOfLines = 1
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     addSubview(titleLabel)
+    avatarView.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(avatarView)
 
     emptyState.translatesAutoresizingMaskIntoConstraints = false
     emptyState.onAction = { [weak self] in self?.startFreshSession() }
@@ -138,16 +142,19 @@ final class TerminalNodeView: NSView {
       equalTo: attentionTag.trailingAnchor,
       constant: 6
     )
+    titleLeadingConstraint = titleLabel.leadingAnchor.constraint(
+      equalTo: attentionDot.trailingAnchor, constant: 7)
     NSLayoutConstraint.activate([
       attentionDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       attentionDot.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
       attentionDot.widthAnchor.constraint(equalToConstant: TileAttentionDot.side),
       attentionDot.heightAnchor.constraint(equalToConstant: TileAttentionDot.side),
 
-      titleLabel.leadingAnchor.constraint(
-        equalTo: attentionDot.trailingAnchor,
-        constant: 7
-      ),
+      titleLeadingConstraint!,
+      avatarView.leadingAnchor.constraint(equalTo: attentionDot.trailingAnchor, constant: 7),
+      avatarView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      avatarView.widthAnchor.constraint(equalToConstant: 22),
+      avatarView.heightAnchor.constraint(equalToConstant: 22),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
       titleToBadgeConstraint!,
@@ -223,7 +230,13 @@ final class TerminalNodeView: NSView {
     appliedNode = node
     launchSubject = node.agentTool?.command
 
-    titleLabel.stringValue = node.title
+    let profile = node.effectiveProfile
+    avatarView.profile = profile
+    avatarView.theme = theme
+    avatarView.isHidden = profile == nil
+    titleLeadingConstraint?.constant = profile == nil ? 7 : 35
+    titleLabel.stringValue = profile.map { "\($0.name) · \(node.agentTool?.title ?? node.title)" } ?? node.title
+    titleLabel.toolTip = profile.map { "\($0.name)\n\($0.instructions)" }
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
@@ -327,7 +340,7 @@ final class TerminalNodeView: NSView {
         if Task.isCancelled { return }
         guard let self else { return }
         if let hosted = self.sessions.hostedAgent(for: node.id, excluding: bound) {
-          self.onSessionBound?(hosted.contentValue)
+          self.onSessionBound?(hosted.preservingProfile(from: node.agentConfiguration).contentValue)
           return
         }
         try? await Task.sleep(for: .milliseconds(250))

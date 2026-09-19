@@ -1,0 +1,880 @@
+#!/usr/bin/env python3
+"""Local Sparkle A -> B acceptance harness that never needs Apple notarization.
+
+Builds two Developer ID-signed Release apps from this checkout (build N and
+build N+1), serves a loopback appcast whose payload is the second one, launches
+the first, and reports what the standard Sparkle install actually did.
+
+The menu click and the decision to install stay manual on purpose: the D5
+acceptance matrix is about Mosaic's behavior around a real install, and
+automating the click would test a driver instead. Everything before and after
+the click is scripted and recorded.
+
+Notarization is irrelevant here. Gatekeeper only inspects a quarantined first
+launch, and nothing in this harness is quarantined.
+
+Data isolation: Sparkle installs with its own helper and relaunches through
+LaunchServices, which does NOT inherit the environment of the process that
+started the update (measured 2026-09-16: the updated app opened
+~/Library/Application Support/Mosaic even though the host ran under
+CFFIXED_USER_HOME). So `start` moves the real Release data folder to
+.build/UpdateAB/real-home-backup and lets the test run against the real path,
+which is also what a real user upgrade does. `verify` and `cleanup` always
+restore the backup.
+
+Commands
+  prepare          build A and B, stage the feed and the failure variants
+  use <variant>    point A's feed URL at one variant and re-sign A
+  serve            serve the staged feed on 127.0.0.1 (foreground job)
+  start            move the real data aside, then launch A
+  snapshot         record the pre-update database state
+  verify           assert the install result, then restore the real folder
+  cleanup          restore the real folder and report leftovers
+  status           print what has been staged so far
+"""
+
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORK = ROOT / ".build/UpdateAB"
+STATE_PATH = WORK / "state.json"
+ARCHIVES = WORK / "Archives"
+VARIANTS = WORK / "variants"
+REAL_BACKUP = WORK / "real-home-backup"
+TEST_HOME = WORK / "test-home"
+PRISTINE = WORK / "A-pristine/Mosaic.app"
+REAL_SUPPORT = Path.home() / "Library/Application Support/Mosaic"
+SPARKLE_TOOLS = ROOT / ".build/SparkleTools/2.9.6/bin"
+SPARKLE_PLIST = ROOT / "Configuration/Sparkle.Release.plist"
+EXPORT_OPTIONS = ROOT / "Scripts/ExportOptions.plist"
+SOURCE_PACKAGE_CANDIDATES = [
+  ROOT / ".build/DerivedDataRelease/SourcePackages",
+  ROOT / ".build/DerivedData/SourcePackages",
+]
+
+TEAM = "J24ZKG6Q2X"
+BUNDLE_ID = "com.stareraadaspace.mosaic"
+DEFAULT_PORT = 8765
+DEFAULTS_DOMAIN = "com.stareraadaspace.mosaic.updateab"
+PROBE_DEFAULTS_DOMAIN = DEFAULTS_DOMAIN + ".probe"
+
+VARIANT_ORDER = ["good", "badsignature", "lowbuild", "nofeed", "nodownload", "nonotes"]
+
+# What each variant must make the updater do. `install` is read from A's own
+# CFBundleVersion after the run: the probe runs background checks, so an update
+# that passes verification is installed with no click. `appcast`/`payload` are
+# the feed requests; None means "must not be requested at all".
+EXPECTED_RESULTS = {
+  "good":         {"install": True,  "appcast": 200, "payload": 200},
+  "badsignature": {"install": False, "appcast": 200, "payload": 200},
+  "lowbuild":     {"install": False, "appcast": 200, "payload": None},
+  "nofeed":       {"install": False, "appcast": 404, "payload": None},
+  "nodownload":   {"install": False, "appcast": 200, "payload": 404},
+  "nonotes":      {"install": True,  "appcast": 200, "payload": 200},
+}
+
+REQUESTS = []
+SERVE_LOG = None
+
+
+# ---------------------------------------------------------------- small helpers
+
+def die(message):
+  sys.exit(f"[update-ab] {message}")
+
+
+def note(message):
+  print(f"[update-ab] {message}", flush=True)
+
+
+def run(*args, cwd=ROOT, env=None, capture=False):
+  command = [str(arg) for arg in args]
+  print("  $ " + " ".join(command), flush=True)
+  if capture:
+    return subprocess.run(command, cwd=cwd, env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True).stdout
+  subprocess.run(command, cwd=cwd, env=env, check=True)
+  return ""
+
+
+def digest(path):
+  value = hashlib.sha256()
+  with path.open("rb") as source:
+    for block in iter(lambda: source.read(1024 * 1024), b""):
+      value.update(block)
+  return value.hexdigest()
+
+
+def state():
+  if STATE_PATH.exists():
+    return json.loads(STATE_PATH.read_text())
+  return {}
+
+
+def save_state(**values):
+  current = state()
+  current.update(values)
+  WORK.mkdir(parents=True, exist_ok=True)
+  STATE_PATH.write_text(json.dumps(current, indent=2) + "\n")
+
+
+def signing_identity():
+  output = subprocess.check_output(
+    ["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+  for line in output.splitlines():
+    if "Developer ID Application" in line and f"({TEAM})" in line:
+      match = re.search(r'"(.*)"', line)
+      if match:
+        return match.group(1)
+  die(f"no Developer ID Application certificate for team {TEAM} in the login keychain")
+
+
+def app_info(app):
+  with (app / "Contents/Info.plist").open("rb") as source:
+    return plistlib.load(source)
+
+
+def write_app_info(app, updates):
+  path = app / "Contents/Info.plist"
+  info = plistlib.loads(path.read_bytes())
+  info.update(updates)
+  path.write_bytes(plistlib.dumps(info, sort_keys=False))
+
+
+def resign(app):
+  identity = signing_identity()
+  run("codesign", "--force", "--sign", identity, "--options", "runtime", "--timestamp", app)
+  run("codesign", "--verify", "--deep", "--strict", app)
+
+
+def project_versions():
+  text = (ROOT / "project.yml").read_text()
+  marketing = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', text).group(1)
+  build = int(re.search(r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', text).group(1))
+  return marketing, build
+
+
+def pointed_app(name):
+  return WORK / name / "Mosaic.app"
+
+
+def sparkle_tools():
+  if not (SPARKLE_TOOLS / "generate_appcast").exists():
+    die(f"missing Sparkle tools at {SPARKLE_TOOLS}; run Scripts/publish-release once or unpack Sparkle-2.9.6.tar.xz")
+  return SPARKLE_TOOLS
+
+
+def public_key_matches_keychain():
+  with SPARKLE_PLIST.open("rb") as source:
+    expected = plistlib.load(source)["SUPublicEDKey"]
+  actual = run(sparkle_tools() / "generate_keys", "-p", capture=True).strip()
+  if actual != expected:
+    die("the keychain EdDSA key does not match Configuration/Sparkle.Release.plist")
+  return expected
+
+
+def real_release_folder_moved():
+  return state().get("realHomeMoved") is True
+
+
+def release_bundle_running():
+  """Any running process whose bundle declares the Release bundle id."""
+  output = subprocess.run(["pgrep", "-fl", "Mosaic.app/Contents/MacOS/Mosaic"],
+                          text=True, capture_output=True).stdout
+  for line in output.splitlines():
+    pid = line.split()[0]
+    try:
+      path = subprocess.check_output(
+        ["ps", "-o", "command=", "-p", pid], text=True).strip()
+    except subprocess.CalledProcessError:
+      continue
+    executable = Path(path)
+    for parent in executable.parents:
+      if parent.suffix == ".app":
+        try:
+          info = app_info(parent)
+        except OSError:
+          break
+        if info.get("CFBundleIdentifier") == BUNDLE_ID:
+          return f"{pid} {parent}"
+        break
+  return None
+
+
+# ------------------------------------------------------------------- prepare
+
+def stage_source_packages():
+  for candidate in SOURCE_PACKAGE_CANDIDATES:
+    if (candidate / "workspace-state.json").exists():
+      return candidate
+  return None
+
+
+def build_environment():
+  """Keep compiler caches inside the workspace so a sandboxed shell can build."""
+  cache = WORK / "caches"
+  (cache / "clang").mkdir(parents=True, exist_ok=True)
+  (cache / "swift").mkdir(parents=True, exist_ok=True)
+  return {
+    **os.environ,
+    "CLANG_MODULE_CACHE_PATH": str(cache / "clang"),
+    "SWIFT_MODULE_CACHE_PATH": str(cache / "swift"),
+  }
+
+
+def build_app(name, build_number, marketing, force):
+  export = WORK / name
+  app = export / "Mosaic.app"
+  if app.is_dir() and not force:
+    info = app_info(app)
+    if str(info.get("CFBundleVersion")) == str(build_number):
+      note(f"{name}: reusing {app} (build {build_number})")
+      return app
+
+  archive = ARCHIVES / f"{name}.xcarchive"
+  shutil.rmtree(archive, ignore_errors=True)
+  shutil.rmtree(export, ignore_errors=True)
+  ARCHIVES.mkdir(parents=True, exist_ok=True)
+
+  command = [
+    "xcodebuild", "archive",
+    "-project", ROOT / "Mosaic.xcodeproj",
+    "-scheme", "Mosaic",
+    "-configuration", "Release",
+    "-archivePath", archive,
+    "-derivedDataPath", WORK / "DerivedData",
+    "-skipPackageUpdates",
+    "-skipMacroValidation",
+    "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES",
+    f"CURRENT_PROJECT_VERSION={build_number}",
+    f"MARKETING_VERSION={marketing}",
+  ]
+  cloned = stage_source_packages()
+  if cloned:
+    command += ["-clonedSourcePackagesDirPath", cloned]
+  note(f"{name}: archiving build {build_number} ({marketing})")
+  environment = build_environment()
+  run(*command, env=environment)
+  run("xcodebuild", "-exportArchive",
+      "-archivePath", archive,
+      "-exportPath", export,
+      "-exportOptionsPlist", EXPORT_OPTIONS, env=environment)
+  if not app.is_dir():
+    die(f"export did not produce {app}")
+  return app
+
+
+def write_notes(staging, archive_name, version, build):
+  notes = staging / Path(archive_name).with_suffix(".md").name
+  notes.write_text(
+    f"# Mosaic {version} ({build}) — local update acceptance\n\n"
+    "This build exists only for the local Sparkle A to B run.\n")
+  return notes
+
+
+def stage_feed(app_a, app_b, port):
+  info_a, info_b = app_info(app_a), app_info(app_b)
+  build_a, build_b = str(info_a["CFBundleVersion"]), str(info_b["CFBundleVersion"])
+  version = info_b["CFBundleShortVersionString"]
+  if int(build_b) <= int(build_a):
+    die(f"B ({build_b}) must have a higher build than A ({build_a})")
+
+  shutil.rmtree(VARIANTS, ignore_errors=True)
+  staging = VARIANTS / "good"
+  staging.mkdir(parents=True)
+  archive_name = f"Mosaic-{version}-{build_b}.zip"
+  run("ditto", "-c", "-k", "--keepParent", app_b, staging / archive_name)
+  notes = write_notes(staging, archive_name, version, build_b)
+
+  prefix = f"http://127.0.0.1:{port}/v/good/"
+  run(sparkle_tools() / "generate_appcast",
+      "--download-url-prefix", prefix,
+      "--release-notes-url-prefix", prefix,
+      "--maximum-deltas", "0", "--maximum-versions", "0",
+      "-o", staging / "appcast.xml", staging)
+  good = (staging / "appcast.xml").read_text()
+  appcast = good.replace(prefix, f"http://127.0.0.1:{port}/v/VARIANT/")
+
+  # Variants only ever change the feed, never the payload, so each one isolates
+  # a single rejection path.
+  def write_variant(name, transform=lambda text: text, drop_notes=False):
+    target = VARIANTS / name
+    target.mkdir(parents=True)
+    text = transform(appcast.replace("/v/VARIANT/", f"/v/{name}/"))
+    for item in staging.iterdir():
+      if item.name == "appcast.xml":
+        (target / item.name).write_text(text)
+      elif item.name == notes.name and drop_notes:
+        continue
+      else:
+        shutil.copy2(item, target / item.name)
+
+  write_variant("badsignature", lambda text: re.sub(
+    r'edSignature="[^"]*"', 'edSignature="AAAA' + "A" * 60 + '"', text, count=1))
+  write_variant("lowbuild", lambda text: re.sub(
+    r"(<sparkle:version>)[^<]*(</sparkle:version>)", rf"\g<1>{build_a}\g<2>", text, count=1))
+  # A feed URL that 404s: the directory is never staged.
+  (VARIANTS / "nofeed").mkdir()
+  # A feed that parses but points at a payload that is not there.
+  write_variant("nodownload", lambda text: re.sub(
+    r'(<enclosure[^>]*url=")[^"]*(")', r"\g<1>" + prefix + "missing.zip" + r"\g<2>", text, count=1))
+  # The archive is real; its release notes are not there.
+  write_variant("nonotes", drop_notes=True)
+
+  save_state(
+    port=port, version=version, buildA=int(build_a), buildB=int(build_b),
+    archiveName=archive_name, variants=VARIANT_ORDER,
+    goodSha256=digest(staging / archive_name),
+    edSignature=re.search(r'edSignature="([^"]+)"', good).group(1),
+    releaseNotesLink=re.search(r"releaseNotesLink>([^<]+)<", good).group(1),
+  )
+  return {"version": version, "buildA": build_a, "buildB": build_b,
+          "archive": archive_name, "prefix": prefix}
+
+
+def use_variant(variant, autocheck=False, autoinstall=False, port=None, defaults_domain=None):
+  if variant not in VARIANT_ORDER:
+    die(f"unknown variant {variant}; expected one of {', '.join(VARIANT_ORDER)}")
+  app = pointed_app("A")
+  if not app.is_dir():
+    die("run prepare first")
+  port = port or state().get("port", DEFAULT_PORT)
+  url = f"http://127.0.0.1:{port}/v/{variant}/appcast.xml"
+  write_app_info(app, {
+    "SUFeedURL": url,
+    "SUEnableAutomaticChecks": bool(autocheck),
+    # A background check has no UI, so it only reaches the download and the
+    # signature check when automatic updates are allowed. The probe needs that;
+    # the shipping Release plist keeps both false.
+    "SUAllowsAutomaticUpdates": bool(autoinstall),
+    "SUAutomaticallyUpdate": bool(autoinstall),
+    "SUDefaultsDomain": defaults_domain or DEFAULTS_DOMAIN,
+    "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+  })
+  resign(app)
+  save_state(activeVariant=variant, activeFeedURL=url, autocheck=bool(autocheck))
+  note(f"A now points at {variant}: {url}" + (" (checks at launch)" if autocheck else ""))
+  return app
+
+
+def command_prepare(args):
+  if not (ROOT / "Mosaic.xcodeproj/project.pbxproj").exists():
+    die("run xcodegen generate first")
+  identity = signing_identity()
+  note(f"signing identity: {identity}")
+  public_key_matches_keychain()
+  marketing, project_build = project_versions()
+  build_a = args.build_a or project_build
+  build_b = args.build_b or (build_a + 1)
+
+  run("xcodegen", "generate")
+  app_a = build_app("A", build_a, marketing, args.force)
+  app_b = build_app("B", build_b, marketing, args.force)
+  for app, expected in ((app_a, build_a), (app_b, build_b)):
+    actual = str(app_info(app).get("CFBundleVersion"))
+    if actual != str(expected):
+      die(f"{app} has CFBundleVersion {actual}, expected {expected}")
+  note(f"A = {marketing} ({build_a})   B = {marketing} ({build_b})")
+
+  use_variant("good")
+  save_pristine(app_a)
+  staged = stage_feed(app_a, app_b, args.port)
+  note("staged variants: " + ", ".join(VARIANT_ORDER))
+  print()
+  print("Next:")
+  print(f"  1. Scripts/check-update-install serve            # background job")
+  print(f"  2. Scripts/check-update-install start            # create a room, then ⌘Q")
+  print(f"  3. Scripts/check-update-install snapshot")
+  print(f"  4. Scripts/check-update-install start --for-install   # Check for Updates… → Install and Relaunch")
+  print(f"  5. Scripts/check-update-install verify")
+  print()
+  note(f"feed payload {staged['archive']} sha256 {state()['goodSha256']}")
+
+
+# --------------------------------------------------------------------- serve
+
+class FeedHandler(http.server.BaseHTTPRequestHandler):
+  def do_GET(self):
+    relative = self.path.split("?", 1)[0].lstrip("/")
+    if relative.startswith("v/"):
+      relative = relative[2:]
+    target = (VARIANTS / relative).resolve()
+    if not str(target).startswith(str(VARIANTS.resolve())) or not target.is_file():
+      self.respond(404, f"not found: {self.path}\n".encode())
+      return
+    body = target.read_bytes()
+    content_type = "application/rss+xml" if target.suffix == ".xml" else "application/octet-stream"
+    self.respond(200, body, content_type)
+
+  def respond(self, status, body, content_type="text/plain"):
+    if content_type == "application/rss+xml":
+      # The staged appcast bakes the configured port into its enclosure and
+      # release-notes URLs. Probe serves on its own port, so the URLs inside the
+      # feed have to follow the listener or the payload would be fetched from a
+      # server this probe cannot observe.
+      baked = f"http://127.0.0.1:{state().get('port', DEFAULT_PORT)}/".encode()
+      live = f"http://127.0.0.1:{self.server.server_port}/".encode()
+      if baked != live:
+        body = body.replace(baked, live)
+    REQUESTS.append({"status": status, "path": self.path})
+    self.send_response(status)
+    self.send_header("Content-Type", content_type)
+    self.send_header("Content-Length", str(len(body)))
+    self.end_headers()
+    self.wfile.write(body)
+    print(f"  {status} {self.path} ({len(body)} bytes)", flush=True)
+    if SERVE_LOG is not None:
+      with SERVE_LOG.open("a") as log:
+        log.write(f"{status} {self.path}\n")
+
+  def log_message(self, *_):
+    pass
+
+
+def command_serve(args):
+  global SERVE_LOG
+  if not VARIANTS.is_dir():
+    die("run prepare first")
+  port = args.port or state().get("port", DEFAULT_PORT)
+  WORK.mkdir(parents=True, exist_ok=True)
+  SERVE_LOG = WORK / "serve.log"
+  SERVE_LOG.write_text("")
+  server = http.server.ThreadingHTTPServer(("127.0.0.1", port), FeedHandler)
+  note(f"serving {VARIANTS} on http://127.0.0.1:{port}/v/<variant>/ (Ctrl-C to stop)")
+  note(f"requests also appended to {SERVE_LOG}")
+  try:
+    server.serve_forever()
+  except KeyboardInterrupt:
+    pass
+  finally:
+    server.server_close()
+
+
+# --------------------------------------------------------------------- start
+
+def move_real_data_aside(keep=False):
+  if real_release_folder_moved():
+    note("real Release data is already moved aside for this run")
+    return
+  if not REAL_SUPPORT.exists():
+    note("no real Release data folder to move aside")
+    return
+  if keep:
+    note("WARNING: --keep-real-data; the test app will write to the real Release database")
+    return
+  REAL_BACKUP.parent.mkdir(parents=True, exist_ok=True)
+  if REAL_BACKUP.exists():
+    die(f"{REAL_BACKUP} already exists; run cleanup first")
+  shutil.move(str(REAL_SUPPORT), str(REAL_BACKUP))
+  save_state(realHomeMoved=True, realHomeBackup=str(REAL_BACKUP))
+  note(f"moved {REAL_SUPPORT} → {REAL_BACKUP}")
+  note("the test now runs against the real path; verify/cleanup restores the backup")
+
+
+def launch_environment():
+  return {
+    **os.environ,
+    "MOSAIC_SKIP_WHATS_NEW": "1",
+    "MOSAIC_SKIP_INSTALL_LOCATION_PROMPT": "1",
+  }
+
+
+def quit_app(app, timeout=20):
+  executable = str(app / "Contents/MacOS/Mosaic")
+  subprocess.run(["pkill", "-TERM", "-f", executable], capture_output=True)
+  deadline = time.monotonic() + timeout
+  while time.monotonic() < deadline:
+    if not subprocess.run(["pgrep", "-f", executable], capture_output=True).stdout.strip():
+      return True
+    time.sleep(0.5)
+  subprocess.run(["pkill", "-KILL", "-f", executable], capture_output=True)
+  return False
+
+
+def command_start(args):
+  app = pointed_app("A")
+  if not app.is_dir():
+    die("run prepare first")
+  if not state().get("activeFeedURL"):
+    die("run prepare or use <variant> first")
+
+  running = release_bundle_running()
+  if running:
+    die(f"a Release Mosaic is already running ({running}); quit it first")
+
+  move_real_data_aside(keep=args.keep_real_data)
+  note(f"launching {app}")
+  note(f"data folder: {REAL_SUPPORT}")
+  subprocess.Popen([str(app / "Contents/MacOS/Mosaic")], env=launch_environment(), cwd=str(WORK))
+  if args.for_install:
+    print()
+    print("In Mosaic:")
+    print("  Mosaic ▸ Check for Updates…   → the standard Sparkle window")
+    print("  Install and Relaunch          → the app quits, installs B, and reopens")
+    print("  If a live-session warning appears, that is the case under test:")
+    print("  cancel it once (the update must not install), then check again and install.")
+    print()
+    note("then run: Scripts/check-update-install verify")
+
+
+# --------------------------------------------------------------------- probe
+
+def request_kind(path):
+  if path.endswith("appcast.xml"):
+    return "appcast"
+  if path.endswith(".zip") or path.endswith(".dmg"):
+    return "payload"
+  if path.endswith(".md"):
+    return "notes"
+  return "other"
+
+
+def observed_requests():
+  seen = {}
+  for request in REQUESTS:
+    seen[request_kind(request["path"])] = request["status"]
+  return seen
+
+
+def free_port():
+  import socket
+  with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    return probe.getsockname()[1]
+
+
+def clear_defaults(domain):
+  """Drop Sparkle's remembered schedule so the next launch checks at once."""
+  subprocess.run(["defaults", "delete", domain], capture_output=True)
+  Path.home().joinpath("Library/Preferences", f"{domain}.plist").unlink(missing_ok=True)
+
+
+def clear_sparkle_cache():
+  """Sparkle reuses a previously downloaded update from PersistentDownloads
+  unless it is gone, which would hide re-download and signature failures."""
+  cache = Path.home() / "Library/Caches" / BUNDLE_ID / "org.sparkle-project.Sparkle"
+  shutil.rmtree(cache, ignore_errors=True)
+
+
+def app_build(app):
+  try:
+    return int(app_info(app)["CFBundleVersion"])
+  except (OSError, KeyError, ValueError):
+    return None
+
+
+def save_pristine(app):
+  """Keep a build-N copy so every variant starts from the same app."""
+  shutil.rmtree(PRISTINE.parent, ignore_errors=True)
+  PRISTINE.parent.mkdir(parents=True, exist_ok=True)
+  run("ditto", app, PRISTINE)
+
+
+def restore_pristine(app):
+  shutil.rmtree(app, ignore_errors=True)
+  run("ditto", PRISTINE, app)
+
+
+def command_probe(args):
+  variants = VARIANT_ORDER if args.variant == "all" else [args.variant]
+  app = pointed_app("A")
+  if not app.is_dir():
+    die("run prepare first")
+  running = release_bundle_running()
+  if running:
+    die(f"a Release Mosaic is already running ({running}); quit it first")
+
+  saved = state()
+  configured_port = saved.get("port", DEFAULT_PORT)
+  previous_variant = saved.get("activeVariant", "good")
+  target_build = int(saved["buildB"])
+  # Probe binds its own port so a `serve` job the reader already has running
+  # cannot collide with it.
+  port = free_port()
+  logs = WORK / "logs"
+  logs.mkdir(parents=True, exist_ok=True)
+
+  results = []
+  server = None
+  try:
+    if not PRISTINE.is_dir() or app_build(PRISTINE) != int(saved["buildA"]):
+      die("the pristine build-N copy is missing or stale; run prepare again")
+    move_real_data_aside(keep=args.keep_real_data)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), FeedHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    note(f"serving {VARIANTS} on 127.0.0.1:{port} for the duration of the probe")
+    for variant in variants:
+      restore_pristine(app)
+      # Sparkle only auto-checks once per SUScheduledCheckInterval (24h by
+      # default), so a domain that already holds SULastCheckTime would silently
+      # skip the check. A fresh domain makes the launch check immediate, and a
+      # cold download cache forces a real fetch through the signature check.
+      clear_defaults(PROBE_DEFAULTS_DOMAIN)
+      clear_sparkle_cache()
+      use_variant(variant, autocheck=True, autoinstall=True, port=port,
+                  defaults_domain=PROBE_DEFAULTS_DOMAIN)
+      REQUESTS.clear()
+      log_path = logs / f"{variant}.log"
+      with log_path.open("w") as log:
+        subprocess.Popen([str(app / "Contents/MacOS/Mosaic")], env=launch_environment(),
+                         cwd=str(WORK), stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + args.timeout
+        while time.monotonic() < deadline and "appcast" not in observed_requests():
+          time.sleep(0.5)
+        deadline = time.monotonic() + args.settle
+        while time.monotonic() < deadline and app_build(app) != target_build:
+          time.sleep(0.5)
+      quit_app(app)
+      time.sleep(1)
+      quit_app(app)
+      installed = app_build(app) == target_build
+      observed = observed_requests()
+      expected = EXPECTED_RESULTS[variant]
+      ok = (installed == expected["install"]
+            and observed.get("appcast") == expected["appcast"]
+            and observed.get("payload") == expected["payload"])
+      results.append({"variant": variant, "expected": expected, "observed": observed,
+                      "installed": installed, "ok": ok, "log": log_path})
+      note(f"{variant}: {'ok' if ok else 'MISMATCH'}")
+  finally:
+    # Everything that can leave the reader's data or plist changed is undone
+    # here, including a failure before the first variant ran.
+    if server is not None:
+      server.shutdown()
+      server.server_close()
+    quit_app(app)
+    if pointed_app("A").is_dir() and PRISTINE.is_dir():
+      restore_pristine(app)
+      use_variant(previous_variant, autocheck=False, port=configured_port)
+    if real_release_folder_moved():
+      command_cleanup(args)
+
+  print()
+  print(f"{'variant':<13} {'appcast':>16} {'payload':>16} {'installed':>18}  result")
+  for result in results:
+    cells = []
+    for key in ("appcast", "payload"):
+      want = result["expected"].get(key)
+      got = result["observed"].get(key)
+      cells.append(f"{'—' if got is None else got} / {'—' if want is None else want}")
+    want_install = "yes" if result["expected"]["install"] else "no"
+    got_install = "yes" if result["installed"] else "no"
+    print(f"{result['variant']:<13} {cells[0]:>16} {cells[1]:>16} "
+          f"{got_install + ' / ' + want_install:>18}  {'PASS' if result['ok'] else 'FAIL'}")
+  print("(observed / expected; — means the request must not happen)")
+
+  failed = [result["variant"] for result in results if not result["ok"]]
+  if failed:
+    print()
+    print("[update-ab] probe FAILED for: " + ", ".join(failed))
+    for result in results:
+      if not result["ok"]:
+        print(f"  {result['variant']} log: {result['log']}")
+    sys.exit(1)
+  print()
+  print("[update-ab] probe PASS: every variant reached the expected outcome")
+  print("  This runs background checks with automatic updates enabled in the test")
+  print("  copy only, so a verified update installs with no click. It does not")
+  print("  exercise the standard update window; use `start` + the menu for that,")
+  print("  and the shipping Release plist still forbids silent installs.")
+
+
+# ------------------------------------------------------------------ snapshot
+
+SQLITE_TABLES = ("rooms", "workspaces", "tiles", "appSettings")
+
+
+def support_folder(home):
+  return home / "Library/Application Support/Mosaic"
+
+
+def database_facts(home):
+  database = support_folder(home) / "Mosaic.sqlite"
+  if not database.exists():
+    return None
+  facts = {
+    "path": str(database),
+    "bytes": database.stat().st_size,
+    "mtime": database.stat().st_mtime,
+    "sha256": digest(database),
+  }
+  if shutil.which("sqlite3"):
+    def query(sql):
+      result = subprocess.run(["sqlite3", str(database), sql], text=True,
+                              capture_output=True)
+      return result.stdout.strip() if result.returncode == 0 else f"error: {result.stderr.strip()}"
+    facts["integrity"] = query("PRAGMA integrity_check;")
+    for table in SQLITE_TABLES:
+      facts[f"count:{table}"] = query(f"SELECT count(*) FROM {table};")
+    facts["schema_revision"] = query(
+      "SELECT count(*) FROM sqlite_master WHERE type='table';")
+  return facts
+
+
+def command_snapshot(args):
+  info_a = app_info(pointed_app("A"))
+  facts = database_facts(Path.home())
+  if facts is None:
+    die(f"no database under {support_folder(Path.home())}; launch with start, create a room, then quit")
+  save_state(preUpdate={"build": int(info_a["CFBundleVersion"]), "database": facts})
+  note(f"pre-update: build {info_a['CFBundleVersion']}")
+  for key, value in facts.items():
+    print(f"  {key}: {value}")
+  print()
+  note("now run: Scripts/check-update-install start --for-install")
+
+
+# -------------------------------------------------------------------- verify
+
+def command_verify(args):
+  app = pointed_app("A")
+  if not app.is_dir():
+    die("run prepare first")
+  saved = state()
+  info = app_info(app)
+  expected_build = saved.get("buildB")
+  failures = []
+
+  print("install result")
+  print(f"  {app} CFBundleVersion = {info.get('CFBundleVersion')} (expected {expected_build})")
+  if str(info.get("CFBundleVersion")) != str(expected_build):
+    failures.append("the app bundle was not replaced by B")
+  running = subprocess.run(["pgrep", "-fl", str(app / "Contents/MacOS/Mosaic")],
+                           text=True, capture_output=True).stdout.strip()
+  print(f"  relaunched process: {running or '(none)'}")
+
+  print()
+  print("data the updated app is using")
+  after = database_facts(Path.home())
+  if after is None:
+    failures.append("the database is gone after the update")
+    print("  MISSING")
+  else:
+    for key, value in after.items():
+      print(f"  {key}: {value}")
+    before = (saved.get("preUpdate") or {}).get("database") or {}
+    for table in SQLITE_TABLES:
+      key = f"count:{table}"
+      if key in before and before.get(key) != after.get(key):
+        failures.append(f"{key} changed across the update: {before.get(key)} → {after.get(key)}")
+    if after.get("integrity") != "ok":
+      failures.append("the database did not pass integrity_check after the update")
+    if before.get("schema_revision") and after.get("schema_revision") != before.get("schema_revision"):
+      failures.append("the schema revision changed across the update")
+
+  print()
+  print("updater log")
+  print("  see the serve job output for the feed and payload requests")
+
+  moved = real_release_folder_moved()
+  if moved:
+    command_cleanup(args)
+
+  print()
+  if failures:
+    print("[update-ab] FAILED")
+    for failure in failures:
+      print(f"  - {failure}")
+    sys.exit(1)
+  print("[update-ab] PASS: A was replaced by B and the seeded data survived the update")
+
+
+# ------------------------------------------------------------------- cleanup
+
+def command_cleanup(args):
+  saved = state()
+  if not saved.get("realHomeMoved"):
+    note("real Release data folder was not moved; nothing to restore")
+    return
+  if not REAL_BACKUP.exists():
+    die(f"backup missing at {REAL_BACKUP}; nothing to restore")
+  if REAL_SUPPORT.exists():
+    # Keep the test result as evidence instead of deleting it.
+    TEST_HOME.mkdir(parents=True, exist_ok=True)
+    displaced = TEST_HOME / f"Mosaic-{time.strftime('%Y%m%d-%H%M%S')}"
+    shutil.move(str(REAL_SUPPORT), str(displaced))
+    note(f"test data kept at {displaced}")
+  REAL_SUPPORT.parent.mkdir(parents=True, exist_ok=True)
+  shutil.move(str(REAL_BACKUP), str(REAL_SUPPORT))
+  save_state(realHomeMoved=False)
+  note(f"restored {REAL_SUPPORT}")
+
+
+def command_status(args):
+  saved = state()
+  if not saved:
+    die("nothing staged yet; run prepare")
+  print(json.dumps(saved, indent=2))
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__,
+                                   formatter_class=argparse.RawDescriptionHelpFormatter)
+  commands = parser.add_subparsers(dest="command", required=True)
+
+  prepare = commands.add_parser("prepare", help="build A and B, stage feed and variants")
+  prepare.add_argument("--port", type=int, default=DEFAULT_PORT)
+  prepare.add_argument("--build-a", type=int)
+  prepare.add_argument("--build-b", type=int)
+  prepare.add_argument("--force", action="store_true", help="rebuild even if A/B are already exported")
+  prepare.set_defaults(handler=command_prepare)
+
+  use = commands.add_parser("use", help="point A at one staged variant")
+  use.add_argument("variant", choices=VARIANT_ORDER)
+  use.add_argument("--autocheck", action="store_true",
+                   help="let Sparkle check at launch instead of waiting for the menu")
+  use.set_defaults(handler=lambda args: use_variant(args.variant, autocheck=args.autocheck))
+
+  probe = commands.add_parser("probe", help="run variants unattended and assert the feed requests")
+  probe.add_argument("variant", choices=VARIANT_ORDER + ["all"])
+  probe.add_argument("--timeout", type=float, default=40,
+                     help="seconds to wait for the automatic check to reach the feed")
+  probe.add_argument("--settle", type=float, default=4,
+                     help="seconds to wait after the appcast before reading the log")
+  probe.add_argument("--keep-real-data", action="store_true",
+                     help="skip the move; the test app then writes to the real Release database")
+  probe.set_defaults(handler=command_probe)
+
+  serve = commands.add_parser("serve", help="serve the staged feed on loopback")
+  serve.add_argument("--port", type=int)
+  serve.set_defaults(handler=command_serve)
+
+  start = commands.add_parser("start", help="move the real data aside, then launch A")
+  start.add_argument("--for-install", action="store_true",
+                     help="print the install runbook after launching")
+  start.add_argument("--keep-real-data", action="store_true",
+                     help="skip the move; the test app then writes to the real Release database")
+  start.set_defaults(handler=command_start)
+
+  commands.add_parser("snapshot", help="record the pre-update database state").set_defaults(
+    handler=command_snapshot)
+
+  verify = commands.add_parser("verify", help="assert the install result")
+  verify.set_defaults(handler=command_verify)
+
+  cleanup = commands.add_parser("cleanup", help="restore the real Release data folder")
+  cleanup.set_defaults(handler=command_cleanup)
+
+  commands.add_parser("status", help="print staged state").set_defaults(handler=command_status)
+
+  args = parser.parse_args()
+  try:
+    args.handler(args)
+  except (RuntimeError, subprocess.CalledProcessError) as error:
+    die(str(error))
+
+
+if __name__ == "__main__":
+  main()

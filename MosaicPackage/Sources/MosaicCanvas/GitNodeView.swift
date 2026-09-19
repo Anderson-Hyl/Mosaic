@@ -52,6 +52,7 @@ final class GitNodeView: NSView {
   private var listFingerprint = ""
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let shortcutBadge = NSTextField(labelWithString: "")
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -241,7 +242,7 @@ final class GitNodeView: NSView {
     previewPlaceholder.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
@@ -390,6 +391,7 @@ final class GitNodeView: NSView {
     configuration = GitTileConfiguration.parse(content: node.content)
 
     titleLabel.stringValue = node.title.isEmpty ? "Git" : node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     TileChrome.applyShortcut(
       shortcutBadge,
       digit: node.shortcutDigit,

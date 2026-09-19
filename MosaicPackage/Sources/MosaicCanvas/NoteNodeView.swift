@@ -31,6 +31,7 @@ final class NoteNodeView: NSView {
   private var paintedSelected: Bool?
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let bodyLabel = NSTextField(wrappingLabelWithString: "")
   private var scrollView: NSScrollView?
   private var textView: NoteTextView?
@@ -107,7 +108,7 @@ final class NoteNodeView: NSView {
     let bodyBottom = bodyLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding)
     bodyFillConstraint = bodyBottom
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: copyButton.leadingAnchor,
@@ -199,6 +200,7 @@ final class NoteNodeView: NSView {
     storedBody = node.content
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     titleLabel.isHidden = false
     // Too small at `.thumbnail` for the buttons to mean anything.
     copyButton.isHidden = tier == .thumbnail

@@ -98,6 +98,7 @@ public nonisolated struct AppSettings: Hashable, Identifiable, Sendable {
   public var soundtrackRaw: String?
   public var isSidebarPinned: Bool
   public var lastOpenedRoomID: UUID?
+  public var agentProfilesRaw: String?
   public var updatedAt: Date
 
   public init(
@@ -105,12 +106,14 @@ public nonisolated struct AppSettings: Hashable, Identifiable, Sendable {
     soundtrackRaw: String? = nil,
     isSidebarPinned: Bool = false,
     lastOpenedRoomID: UUID? = nil,
+    agentProfilesRaw: String? = nil,
     updatedAt: Date
   ) {
     self.id = id
     self.soundtrackRaw = soundtrackRaw
     self.isSidebarPinned = isSidebarPinned
     self.lastOpenedRoomID = lastOpenedRoomID
+    self.agentProfilesRaw = agentProfilesRaw
     self.updatedAt = updatedAt
   }
 
@@ -274,6 +277,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var shortcutDigit: Int?
   /// Sticky tiles only, `StickyColor` raw value; nil elsewhere.
   public var stickyColorRaw: String?
+  public var profileRaw: String?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -291,6 +295,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     zIndex: Int = 0,
     shortcutDigit: Int? = nil,
     stickyColorRaw: String? = nil,
+    profileRaw: String? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -307,6 +312,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     self.zIndex = zIndex
     self.shortcutDigit = shortcutDigit
     self.stickyColorRaw = stickyColorRaw
+    self.profileRaw = profileRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -342,7 +348,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       content: content,
       workspaceID: workspaceID,
       shortcutDigit: shortcutDigit,
-      stickyColor: stickyColor
+      stickyColor: stickyColor,
+      profile: profileRaw.flatMap { try? JSONDecoder().decode(AgentProfile.self, from: Data($0.utf8)) }
     )
   }
 
@@ -367,6 +374,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       zIndex: zIndex,
       shortcutDigit: node.shortcutDigit,
       stickyColorRaw: node.stickyColor?.rawValue,
+      profileRaw: node.profile.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) },
       createdAt: createdAt,
       updatedAt: updatedAt
     )

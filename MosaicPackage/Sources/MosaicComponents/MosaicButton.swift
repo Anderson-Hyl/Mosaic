@@ -45,6 +45,17 @@ public final class MosaicButton: NSControl {
     }
   }
 
+  /// Artwork instead of a symbol, for a button that is *about* a thing with a
+  /// face — a tile's profile. Wins over `systemImage`.
+  public var image: NSImage? {
+    didSet {
+      guard image !== oldValue else { return }
+      applySymbol()
+      applyContentLayout()
+      invalidateIntrinsicContentSize()
+    }
+  }
+
   public var onActivate: (() -> Void)?
 
   public override var isEnabled: Bool {
@@ -64,7 +75,7 @@ public final class MosaicButton: NSControl {
   /// 28pt `+`); demanding the full text padding there leaves the icon no room
   /// and AutoLayout crushes it invisible.
   private var horizontalPadding: CGFloat {
-    title.isEmpty && systemImage != nil ? 6 : 12
+    title.isEmpty && (systemImage != nil || image != nil) ? 6 : 12
   }
 
   public init(
@@ -152,7 +163,11 @@ public final class MosaicButton: NSControl {
   }
 
   private func applySymbol() {
-    if let systemImage {
+    if let image {
+      iconView.image = image
+      iconView.symbolConfiguration = nil
+      iconView.isHidden = false
+    } else if let systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: title)
       iconView.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
       iconView.isHidden = false

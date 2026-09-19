@@ -1,6 +1,6 @@
 # Mosaic · Sparkle Integration
 
-日期：2026-09-08 · 状态：D0 已完成；D1 依赖与签名路径已验证，Release plist 已改为显式生成。D2 updater、菜单与 Tour 生命周期已接入，专项验证与 Debug/Release 编译通过；房间保存时序回归已修复，全量测试通过，见 §12。D4 归档与签名通过，公证被 Apple 团队配置错误 7000 阻塞；D5 A→B 尚未执行。
+日期：2026-09-08 · 状态：D0–D4 已完成；公证仍被 Apple 团队配置错误 7000 阻塞。D5 A→B 与六个 feed 变体已通过（未公证）。公开预览 **1.0.0 (1)** 已发布。官网 DMG 的 quarantine 首次打开：Apple 会警告，点仍要打开后可安装并进入主窗口，见 §14。
 对照：`Documentation/Mosaic · 官网与 Tour 素材更新及 Sparkle 分发设计.md` §7，`Documentation/Mosaic · Release & Notarization.md`。
 
 结论：**用 Sparkle 2.9.6 的标准 AppKit UI，经 SPM 二进制 XCFramework 接到 app target。** Mosaic 不沙盒、已有 Developer ID / 公证 / DMG，这条路是匹配的。不要上 2.10 beta，不要为更新开沙盒或 XPC，不要重做安装器 UI。
@@ -499,3 +499,119 @@ A→B、失败/延期/保存失败及只读 DMG 验收均未执行，未替换�
 
 解除团队阻塞后，从准备发布的固定 main 提交重新运行 `Scripts/release`，取得公证 app/DMG
 及干净测试收据，再完成 D5。未经验收不执行 `--publish`；公开 Release、appcast、主页均未修改。
+
+## 14. D5 本地 A→B 验收脚手架（2026-09-16）
+
+公证仍是团队级 7000：2026-09-16 复查 `notarytool history`，三次提交（08-21 `cdb9cb01`、
+08-24 `deb40d42`、09-08 `977f15f5`）全部 Rejected，凭据、上传与读取历史都正常，问题只在
+团队配置。公证与更新行为正交，所以 D5 不等 Apple。
+
+`Scripts/check-update-install` 用两个**未公证**的 Developer ID 构建在本地跑完整的
+下载 → EdDSA 验签 → 安装 → 重启。
+
+| 命令 | 作用 |
+| --- | --- |
+| `prepare` | archive + `-exportArchive` 出 A（build 2）与 B（build 3）；只给 A 改 `SUFeedURL` → 环回 feed、加 `NSAllowsLocalNetworking`、用同一张 Developer ID 重签；`generate_appcast` 生成 feed 与各变体 |
+| `use <variant>` | 只改 A 的 feed URL 并重签，用于逐个跑失败用例 |
+| `serve` | 在 127.0.0.1 上伺服 `variants/`，逐条打印请求，作为「Sparkle 请求了哪个 URL」的证据 |
+| `start` / `start --for-install` | 把真实数据目录移到备份，再启动 A；`--for-install` 额外打印更新 runbook |
+| `snapshot` / `verify` | 记录更新前的数据库事实；安装后断言 build、数据存活与完整性，然后还原备份 |
+| `cleanup` | 还原真实数据目录 |
+
+变体每次都只换 feed、负载字节不变：`good`、`badsignature`（EdDSA 篡改）、`lowbuild`
+（`sparkle:version` 不递增）、`nofeed`（feed 404）、`nodownload`（enclosure 404）、
+`nonotes`（release notes 404）。
+
+隔离与安全：
+
+- Release 的数据目录由编译期 `#if DEBUG` 决定（`MosaicSupport.folderName`），没有运行时口子。
+- **`CFFIXED_USER_HOME` 不能用来隔离这条链路。** 它确实能让 `NSHomeDirectory()` 与
+  `FileManager` 重定向（已实测），但 Sparkle 的安装助手经 LaunchServices 重启 app，重启后的
+  进程不继承调用方的环境。2026-09-16 的首轮实跑就是反例：宿主 A 在 `CFFIXED_USER_HOME`
+  下运行，更新后的 B 仍然打开 `~/Library/Application Support/Mosaic`（`lsof -p <pid>` 实证）。
+- 因此 `start` 改为把真实的 `~/Library/Application Support/Mosaic` 移到
+  `.build/UpdateAB/real-home-backup`，测试直接跑真实路径——这同时更贴近真实用户升级
+  （更新前后同一个 home）。`verify`/`cleanup` 必定还原；测试数据留在
+  `.build/UpdateAB/test-home/` 作为证据，不删除用户数据。
+- `verify` 对表行数、`integrity_check` 和 schema 版本做前后对比，行数变化即判失败。首轮那个
+  「隔离数据存活」的 PASS 正是因为旧断言只比字节而漏掉了这一点；新断言立刻复现了
+  `rooms 1 → 6`、`workspaces 0 → 6`、`tiles 1 → 6` 的错位。
+- 安装落在 `.build/UpdateAB/A/Mosaic.app`（Sparkle 替换的是「正在运行的 bundle」），不碰
+  `/Applications`。`/Applications/Mosaic.app` 是 Debug 构建，不受影响。
+
+已验证（2026-09-16）：
+
+- A/B 均为 Developer ID Application + hardened runtime + arm64；`Sparkle.framework`、
+  `Autoupdate`、`Updater.app` 为同一团队 Developer ID；`codesign --verify --deep --strict` 通过。
+- appcast 的 `sparkle:version` = 3、`sparkle:minimumSystemVersion` 15.0、
+  `sparkle:hardwareRequirements` arm64；enclosure 与 release notes 都指向环回地址。
+- 用 CryptoKit 独立验签（公钥取自 `Configuration/Sparkle.Release.plist`）：`good` 的 EdDSA
+  对 payload 字节 VALID，篡改后的签名 INVALID，说明签名确实绑定文件字节。
+- 环回下载得到的 payload SHA-256 与暂存文件一致（`6edebc4f…769b`）。
+- **A→B 正常路径已通过（未公证）**，两轮：
+  - 首轮（14:02）证明机制可用，但隔离方案无效，见上。
+  - 次轮（14:15，走备份流程）：`start` 移开真实数据目录 → 在真实路径种下 1 个房间 / 1 个 tile →
+    `snapshot` → 菜单 Check for Updates… → Install and Relaunch → A 的 bundle 变成 build 3 并由
+    Sparkle 重启；更新后 `integrity_check` = ok，行数前后一致（rooms 1、tiles 1、
+    appSettings 1），测试数据保留在
+    `.build/UpdateAB/test-home/Mosaic-20260916-141527/`，真实目录随后还原。
+  - 事后核查：`~/Library/Application Support/Mosaic` mtime 与内容完好，
+    `Mosaic.sqlite` 主文件仍是 09-14 的字节，真实数据 rooms/tiles = 6/6。
+
+### 失败变体矩阵（2026-09-16，无人值守）
+
+`Scripts/check-update-install probe all` 自动跑完六个变体，不需要点菜单。
+
+关键点是 Sparkle 的自动检查属于**后台**检查：没有 UI，因此当
+`SUAllowsAutomaticUpdates` / `SUAutomaticallyUpdate` 为假时，它连负载都不下载。测试副本把这两项
+设为真，让后台检查一直走到下载与验签，「A 的 `CFBundleVersion` 是否变成 B」就成为可脚本断言的
+信号。**发布用的 Release plist 保持两者为假**，官网与二进制都不允许静默安装。
+
+两处必须清掉的残留，否则矩阵会自欺：
+
+- `SUScheduledCheckInterval` 默认 24 小时，Sparkle 会用 `SULastCheckTime` 跳过启动检查。probe 每次
+  用一个全新的 `SUDefaultsDomain`，否则后台检查根本不发生（第一次实测就是零请求）。
+- `~/Library/Caches/com.stareraadaspace.mosaic/org.sparkle-project.Sparkle/PersistentDownloads`
+  会复用已经下载并验签过的更新，会掩盖重新下载与验签失败。每个变体前清掉。
+
+变体 feed 里的 URL 带着生成时的端口，而 probe 监听随机端口；handler 把 feed 内的 URL 改写到实际
+监听端口，否则负载会被读者自己跑着的 `serve`（8765）取走，probe 什么也看不到。
+
+| 变体 | appcast | payload | 安装 | 判定 |
+| --- | --- | --- | --- | --- |
+| `good` | 200 | 200 | 是 | PASS |
+| `badsignature` | 200 | 200 | **否** | PASS：下载到带错签名的包，验签在解压前拒绝 |
+| `lowbuild` | 200 | 未请求 | 否 | PASS：build 不递增时连包都不下载 |
+| `nofeed` | 404 | 未请求 | 否 | PASS |
+| `nodownload` | 200 | 404 | 否 | PASS：feed 与资产不一致时不产生半个安装 |
+| `nonotes` | 200 | 200 | 是 | PASS |
+
+每个变体都从同一份 pristine build-2 副本恢复；`probe` 结束时还原 A 与真实数据目录（已核对
+rooms/tiles = 6/6）。逐变体日志在 `.build/UpdateAB/logs/<variant>.log`。
+
+### 未公证 + quarantine 首次安装（2026-09-16）
+
+公开预览 `v1.0.0` 已在 `mosaic-web`：未登录即可下载 DMG，字节与
+`releases/latest.json` 的 sha256 `2d8a8305…ce57` 一致，`preview: true`，
+`notarized: false`。
+
+本机给下载件打上 Safari 风格 quarantine（`0081;…;Safari;`）后：
+
+| 检查 | 结果 |
+| --- | --- |
+| `spctl --assess --type open`（DMG、镜像内 app、拷出的 app） | **rejected**，`source=Unnotarized Developer ID`，`origin=Developer ID Application: Yongle Huang (J24ZKG6Q2X)` |
+| `codesign --verify --deep --strict` | valid |
+| `stapler validate` | 无 ticket（预期） |
+| `gktool scan` | failed：不是满足 Gatekeeper 要求的分发签名 |
+| syspolicyd | `Prompt shown (6, 0), waiting for response`（`com.stareraadaspace.mosaic`） |
+| AppleSystemPolicy | `Security policy would not allow process` |
+
+拷出的 app 会走 App Translocation。本机用 `open` 仍可能拉起进程，但策略随后拒绝——这就是文档里说的「构建这台机器上的 `spctl`/`open` 是弱证据」。真正的「仍要打开」必须在 Finder 里点，或换一台没编过 Mosaic 的 Mac。
+
+打开尝试期间真实 `~/Library/Application Support/Mosaic` 已移开；事后还原，
+`integrity_check` = ok，rooms/tiles = 6/6。
+
+同日官网路径已人工走完：Safari 下载官网 DMG，安装时 Apple 警告（未公证 Developer ID，不是「已损坏」），点仍要打开后安装成功并能使用。这条算过。警告会一直存在，直到团队公证（错误 7000）解开。
+
+仍需人工执行、尚无结果的：Remind Me Later、live session 警告下取消后再装、落盘失败、
+只读 DMG。这些不能用本脚手架替代，也不能在跑通之前记为通过。

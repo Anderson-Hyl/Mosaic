@@ -31,6 +31,7 @@ final class FilesNodeView: NSView {
   private var rootItem: FileSystemItem?
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let shortcutBadge = NSTextField(labelWithString: "")
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -182,7 +183,7 @@ final class FilesNodeView: NSView {
     addSubview(previewPlaceholder)
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
       titleLabel.trailingAnchor.constraint(
         lessThanOrEqualTo: refreshButton.leadingAnchor,
@@ -330,6 +331,7 @@ final class FilesNodeView: NSView {
     configuration = FilesTileConfiguration.parse(content: node.content)
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     let chromeHidden = tier == .thumbnail
     TileChrome.applyShortcut(
       shortcutBadge,

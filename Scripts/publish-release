@@ -34,15 +34,17 @@ def digest(path):
     return value.hexdigest()
 
 
-def validate_manifest(manifest, dmg):
+def validate_manifest(manifest, dmg, skip_notarize=False, preview=False):
     if not re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"]):
         raise RuntimeError("Use a numeric stable marketing version")
     if not re.fullmatch(r"[1-9]\d*", str(manifest["build"])):
         raise RuntimeError("Build number must be a positive integer")
     if manifest["file"] != f"Mosaic-{manifest['version']}-{manifest['build']}.dmg":
         raise RuntimeError("DMG filename must include version and build")
-    if not manifest.get("notarized") or manifest.get("architecture") != "arm64":
-        raise RuntimeError("Only notarized arm64 releases can be published")
+    if not (manifest.get("notarized") or skip_notarize) or manifest.get("architecture") != "arm64":
+        raise RuntimeError("Only arm64 releases (notarized, or --skip-notarize) can be published")
+    if preview and not skip_notarize:
+        raise RuntimeError("A preview release is by definition not notarized; pass --skip-notarize too")
     tests = manifest["tests"]
     if tests.get("pipelineTestsPassed") is not True:
         raise RuntimeError("Release pipeline regression tests did not pass")
@@ -58,12 +60,49 @@ def validate_manifest(manifest, dmg):
         raise RuntimeError("DMG changed after validation")
 
 
-def update_download_page(source, url, version):
-    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">Download Mosaic {html.escape(version)}</a>'
+def latest_metadata(manifest, url, preview=False):
+    """What the website reads. `notarized` must stay explicit: a preview ships
+    without a ticket, and the download page has to be able to say so."""
+    return {key: manifest[key] for key in [
+        "version", "build", "minimumSystemVersion", "architecture", "sha256", "bytes", "sourceCommit",
+    ]} | {"url": url, "notarized": bool(manifest.get("notarized")), "preview": bool(preview)}
+
+
+def replace_element_inner(source, element_id, inner):
+    pattern = rf'(<([a-z]+)\b[^>]*\bid="{re.escape(element_id)}"[^>]*>).*?(</\2>)'
+    output, count = re.subn(
+        pattern, lambda match, body=inner: match.group(1) + body + match.group(3),
+        source, count=1, flags=re.DOTALL)
+    return output, count
+
+
+def update_download_page(source, url, version, preview=False):
+    label = f"Download Mosaic {html.escape(version)}"
+    if preview:
+        label += " preview"
+    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">{label}</a>'
     pattern = r'<a\b[^>]*\bid="mosaic-download-link"[^>]*>.*?</a>|<span\b[^>]*aria-disabled="true"[^>]*>Download coming soon</span>'
     output, count = re.subn(pattern, lambda _: link, source, flags=re.DOTALL)
-    if count != 1:
+    if count == 0:
         raise RuntimeError("Website download markup changed; refusing an ambiguous replacement")
+    notes = {
+        "mosaic-download-note": (
+            "macOS 15+ · Apple silicon<br>"
+            "Preview: Developer ID signed, not notarized. First open may need "
+            "System Settings ▸ Privacy &amp; Security ▸ Open Anyway."
+            if preview else "macOS 15+<br>Local-first. No account."
+        ),
+        "mosaic-download-disclaimer": (
+            "Preview: Developer ID signed, not notarized. First open may need "
+            "System Settings ▸ Privacy &amp; Security ▸ Open Anyway. "
+            "Requires macOS 15+ on Apple silicon. No account, no sync."
+            if preview else "Requires macOS 15+. No account, no sync."
+        ),
+    }
+    for element_id, inner in notes.items():
+        output, replaced = replace_element_inner(output, element_id, inner)
+        if replaced != 1:
+            raise RuntimeError("Website download notes changed; refusing an unlabeled download page")
     return output
 
 
@@ -90,7 +129,7 @@ def validate_appcast(feed, url, build):
     return item
 
 
-def verify_live_website(manifest, url):
+def verify_live_website(manifest, url, preview=False):
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         try:
@@ -102,7 +141,12 @@ def verify_live_website(manifest, url):
             with urllib.request.urlopen(WEBSITE + suffix, timeout=15) as response:
                 page = response.read().decode()
             enclosure = feed.find("./channel/item/enclosure")
-            if latest.get("sha256") == manifest["sha256"] and latest.get("url") == url and enclosure is not None and enclosure.get("url") == url and url in page:
+            page_ok = url in page
+            meta_ok = latest.get("sha256") == manifest["sha256"] and latest.get("url") == url
+            if preview:
+                page_ok = page_ok and "preview" in page.lower() and "not notarized" in page.lower()
+                meta_ok = meta_ok and latest.get("preview") is True and latest.get("notarized") is False
+            if meta_ok and enclosure is not None and enclosure.get("url") == url and page_ok:
                 print("Live website, latest.json and Sparkle feed verified")
                 return
         except (OSError, ValueError, ET.ParseError):
@@ -116,18 +160,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("distribution", type=Path)
     parser.add_argument("--notes", type=Path, required=True)
+    parser.add_argument("--skip-notarize", action="store_true", help="Publish with Developer ID signature without Apple notarization")
+    parser.add_argument("--preview", action="store_true", help="Publish as a labelled GitHub prerelease; requires --skip-notarize")
     args = parser.parse_args()
     dist = args.distribution.resolve()
     manifest = json.loads((dist / "release.json").read_text())
     dmg = dist / manifest["file"]
-    validate_manifest(manifest, dmg)
+    validate_manifest(manifest, dmg, skip_notarize=args.skip_notarize, preview=args.preview)
     run(ROOT / "Scripts/verify-release-app", dist / "Mosaic.app", "--commit", manifest["sourceCommit"])
     with (dist / "Mosaic.app/Contents/Info.plist").open("rb") as source:
         info = plistlib.load(source)
     if info["CFBundleVersion"] != str(manifest["build"]) or info["CFBundleShortVersionString"] != manifest["version"]:
         raise RuntimeError("Manifest version differs from the verified app")
-    run("xcrun", "stapler", "validate", dmg)
-    run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "-vvv", dmg)
+    if not args.skip_notarize:
+        run("xcrun", "stapler", "validate", dmg)
+        run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "-vvv", dmg)
+    else:
+        run("codesign", "--verify", "--verbose=2", dmg)
     notes = args.notes.read_text()
     if not notes.strip():
         raise RuntimeError("Release notes are empty")
@@ -144,7 +193,7 @@ def main():
             raise RuntimeError("Build number must increase; a released build cannot be replaced")
     # Validate the website edit before publishing any asset.
     index = site / "index.html"
-    updated_index = update_download_page(index.read_text(), url, version)
+    updated_index = update_download_page(index.read_text(), url, version, preview=args.preview)
     staging = publication / "appcast"
     staging.mkdir()
     shutil.copy2(dmg, staging / dmg.name)
@@ -173,9 +222,23 @@ def main():
     ], stderr=subprocess.DEVNULL, text=True)) if release_exists(tag) else None
     if releases is None:
         public_notes = publication / "release-notes.md"
-        public_notes.write_text(notes + f"\n\nSource commit: `{manifest['sourceCommit']}`\n\nSHA-256: `{manifest['sha256']}`\n")
-        run("gh", "release", "create", tag, dmg, "--repo", REPOSITORY,
-            "--title", f"Mosaic {version} ({build})", "--notes-file", public_notes)
+        gatekeeper_notice = ""
+        if args.skip_notarize:
+            gatekeeper_notice = (
+                "\n\n### macOS Gatekeeper Notice\n"
+                "This build is signed with a valid **Developer ID Application** certificate, but Apple notarization was skipped while waiting for Apple Developer Support configuration.\n\n"
+                "If macOS warns that the app *cannot be opened because Apple cannot check it for malicious software*:\n"
+                "1. Go to **System Settings ▸ Privacy & Security**, scroll down, and click **Open Anyway**; or\n"
+                "2. In Terminal, run: `xattr -cr /Applications/Mosaic.app`\n"
+            )
+        public_notes.write_text(notes + gatekeeper_notice + f"\n\nSource commit: `{manifest['sourceCommit']}`\n\nSHA-256: `{manifest['sha256']}`\n")
+        title = f"Mosaic {version} ({build})"
+        create = ["gh", "release", "create", tag, dmg, "--repo", REPOSITORY,
+                  "--title", f"{title} — preview, not notarized" if args.preview else title,
+                  "--notes-file", public_notes]
+        if args.preview:
+            create.append("--prerelease")
+        run(*create)
     else:
         if releases.get("draft") or not any(asset["name"] == dmg.name for asset in releases["assets"]):
             raise RuntimeError("Existing release is a draft or lacks this asset; inspect it without overwriting")
@@ -188,15 +251,14 @@ def main():
     shutil.copy2(staging / "appcast.xml", updates / "appcast.xml")
     shutil.copy2(staging / notes_name, updates / notes_name)
     latest_file.parent.mkdir(exist_ok=True)
-    latest_file.write_text(json.dumps({key: manifest[key] for key in [
-        "version", "build", "minimumSystemVersion", "architecture", "sha256", "bytes", "sourceCommit",
-    ]} | {"url": url}, indent=2) + "\n")
+    latest_file.write_text(json.dumps(
+        latest_metadata(manifest, url, preview=args.preview), indent=2) + "\n")
     index.write_text(updated_index)
     run("git", "add", "--", "index.html", "releases/latest.json", "updates/appcast.xml", f"updates/{notes_name}", cwd=site)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=site).returncode:
         run("git", "commit", "-m", f"Publish Mosaic {version} ({build})", cwd=site)
         run("git", "push", "origin", "HEAD:main", cwd=site)
-    verify_live_website(manifest, url)
+    verify_live_website(manifest, url, preview=args.preview)
     print(f"Published verified DMG and live website: {url}")
 
 

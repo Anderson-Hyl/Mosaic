@@ -505,11 +505,13 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   }
 
   public func pause() {
-    // Invalidating the generation drops any in-flight load/play work while
-    // leaving the assigned queue intact for a true in-place resume.
     playGeneration &+= 1
-    ApplicationMusicPlayer.shared.pause()
     didFailLastPlay = false
+    guard activeQueueMode != .none else {
+      onPlayerStateChange?()
+      return
+    }
+    ApplicationMusicPlayer.shared.pause()
     SoundtrackDebugLog.notice(
       "musickit pause status=\(ApplicationMusicPlayer.shared.state.playbackStatus)"
     )
@@ -625,11 +627,13 @@ public final class MusicAppPlayback: RoomMusicPlaying {
   }
 
   public var isActuallyPlaying: Bool {
+    guard activeQueueMode != .none else { return false }
     let state = ApplicationMusicPlayer.shared.state
     return state.playbackStatus == .playing && state.playbackRate > 0
   }
 
   public var progress: SoundtrackPlaybackProgress {
+    guard activeQueueMode != .none else { return .empty }
     let player = ApplicationMusicPlayer.shared
     let queue = player.queue
     let entries = Array(queue.entries)

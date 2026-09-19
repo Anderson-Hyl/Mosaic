@@ -59,6 +59,10 @@ def source_checkout(args):
     command = [sys.executable, str(checkout / "Scripts/release"), "--checkout", commit]
     if args.publish:
         command += ["--publish", "--notes", str(args.notes.resolve())]
+    if getattr(args, "skip_notarize", False):
+        command += ["--skip-notarize"]
+    if getattr(args, "preview", False):
+        command += ["--preview"]
     if args.archive_input:
         command += ["--archive-input", str(args.archive_input.resolve())]
     if args.profile:
@@ -87,7 +91,8 @@ def build_checkout(args):
         require_clean()
         if receipt["dirty"]:
             raise RuntimeError("Test receipt is from a dirty checkout")
-    stage_options = ["--skip-notarize"] if args.validate else []
+    skip_notarize = getattr(args, "skip_notarize", False)
+    stage_options = ["--skip-notarize"] if (args.validate or skip_notarize) else []
     if args.profile:
         stage_options += ["--profile", args.profile]
 
@@ -116,7 +121,8 @@ def build_checkout(args):
     # D2 must be implemented before a public release can use this pipeline.
     if info.get("SUFeedURL") != "https://anderson-hyl.github.io/mosaic-web/updates/appcast.xml":
         raise RuntimeError("Release updater feed is not configured; complete Sparkle D2 before shipping")
-    stage("notarize")
+    if not skip_notarize:
+        stage("notarize")
     stage("dmg")
     stage("check")
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
@@ -125,17 +131,24 @@ def build_checkout(args):
         "sourceCommit": commit, "version": version, "build": build,
         "minimumSystemVersion": info["LSMinimumSystemVersion"], "architecture": "arm64",
         "file": dmg.name, "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(),
-        "bytes": dmg.stat().st_size, "tests": receipt, "notarized": True,
+        "bytes": dmg.stat().st_size, "tests": receipt, "notarized": not skip_notarize,
     }
     (app.parent / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if args.publish:
-        run(ROOT / "Scripts/publish-release", app.parent, "--notes", args.notes.resolve())
+        publish_command = [sys.executable, str(ROOT / "Scripts/publish-release"), str(app.parent), "--notes", str(args.notes.resolve())]
+        if skip_notarize:
+            publish_command += ["--skip-notarize"]
+        if getattr(args, "preview", False):
+            publish_command += ["--preview"]
+        run(*publish_command)
     print(f"Verified release artifacts: {app.parent}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate", action="store_true", help="Test/build this working tree only; never package or publish")
+    parser.add_argument("--skip-notarize", action="store_true", help="Build and publish with Developer ID signature without Apple notarization")
+    parser.add_argument("--preview", action="store_true", help="Publish the unnotarized build as a labelled GitHub prerelease (requires --skip-notarize)")
     parser.add_argument("--publish", action="store_true", help="Publish verified DMG, Sparkle feed, and website download link")
     parser.add_argument("--notes", type=Path, help="Release notes Markdown (required with --publish)")
     parser.add_argument("--archive-input", type=Path, help="Use a downloaded Cloud .xcarchive with the same main SHA")
@@ -147,6 +160,10 @@ def main():
         parser.error("--validate cannot publish or consume a release/archive checkout")
     if args.publish and (not args.notes or not args.notes.is_file()):
         parser.error("--publish requires an existing --notes Markdown file")
+    if args.preview and not args.skip_notarize:
+        parser.error("--preview requires --skip-notarize; a notarized build is not a preview")
+    if args.preview and not args.publish:
+        parser.error("--preview only labels a publication; add --publish")
     if args.archive_input and not args.archive_input.is_dir():
         parser.error("--archive-input must be an extracted .xcarchive directory")
     if args.plan:

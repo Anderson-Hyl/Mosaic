@@ -22,6 +22,10 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
   /// Round color chip drawn in the icon column — for rows that *are* a color,
   /// like a workspace's title-strip picker. Wins over `systemImage`.
   public var swatch: MosaicRGBA?
+  /// Artwork drawn in the icon column — for a row that *is* a thing with a
+  /// face, like a tile's profile. Sits between `swatch` and `systemImage`, so a
+  /// profile row never falls back to a generic glyph.
+  public var artwork: NSImage?
   public var isEnabled: Bool
   public var accessory: Accessory
   /// Shown with a trailing checkmark, for menus that pick one of several.
@@ -38,6 +42,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     title: String,
     systemImage: String? = nil,
     swatch: MosaicRGBA? = nil,
+    artwork: NSImage? = nil,
     isEnabled: Bool = true,
     accessory: Accessory = .none,
     isChecked: Bool = false,
@@ -49,6 +54,7 @@ public struct MosaicContextMenuItem: Equatable, Identifiable, Sendable {
     self.title = title
     self.systemImage = systemImage
     self.swatch = swatch
+    self.artwork = artwork
     self.isEnabled = isEnabled
     // A row that opens a submenu shows a chevron unless told otherwise.
     self.accessory = submenu.isEmpty ? accessory : (accessory == .none ? .chevron : accessory)
@@ -1190,6 +1196,10 @@ private final class MosaicContextMenuRowView: NSView {
           alpha: swatch.alpha
         ).cgColor
       swatchView.layer?.cornerRadius = MenuMetrics.swatchSize / 2
+    } else if let artwork = item.artwork {
+      // A row that is a thing with a face shows the face, not a stand-in glyph.
+      iconView.image = artwork
+      iconView.symbolConfiguration = nil
     } else if let systemImage = item.systemImage {
       iconView.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: item.title)
       iconView.symbolConfiguration = .init(

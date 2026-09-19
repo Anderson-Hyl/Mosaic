@@ -259,6 +259,7 @@ public enum RoomStore {
           tile.zIndex = index
           tile.shortcutDigit = node.shortcutDigit
           tile.stickyColor = node.stickyColor
+          tile.profileRaw = try node.profile.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)
         } else {
@@ -856,6 +857,7 @@ public enum RoomStore {
     public var title: String
     public var kind: CanvasNodeKind
     public var shortcutDigit: Int?
+    public var profile: AgentProfile?
 
     public init(
       id: UUID,
@@ -863,7 +865,8 @@ public enum RoomStore {
       roomName: String,
       title: String,
       kind: CanvasNodeKind,
-      shortcutDigit: Int? = nil
+      shortcutDigit: Int? = nil,
+      profile: AgentProfile? = nil
     ) {
       self.id = id
       self.roomID = roomID
@@ -871,6 +874,7 @@ public enum RoomStore {
       self.title = title
       self.kind = kind
       self.shortcutDigit = shortcutDigit
+      self.profile = profile
     }
   }
 
@@ -889,7 +893,8 @@ public enum RoomStore {
           roomName: roomName,
           title: tile.title,
           kind: tile.kind,
-          shortcutDigit: tile.shortcutDigit
+          shortcutDigit: tile.shortcutDigit,
+          profile: tile.canvasNode.effectiveProfile
         )
       }
     }

@@ -471,33 +471,21 @@ final class InspectorViewController: NSViewController {
       let button = InspectorAccentButton(frame: .zero)
       button.identifier = .init(accent.rawValue)
       button.workspaceID = workspace.value.id
+      button.accent = accent
       button.state = accent == workspace.value.accent ? .on : .off
       button.target = self
       button.action = #selector(changeAccent(_:))
-      button.isBordered = false
-      button.title = ""
-      button.imagePosition = .imageOnly
       button.setAccessibilityLabel(accent.title)
       button.setAccessibilityValue(button.state == .on ? "Selected" : "Not selected")
       button.toolTip = accent.title
-      let rgba = accent.rgba
-      let selected = accent == workspace.value.accent
-      button.image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
-        NSColor(srgbRed: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha).setFill()
-        NSBezierPath(ovalIn: rect.insetBy(dx: 6, dy: 6)).fill()
-        if selected {
-          NSColor.labelColor.setStroke()
-          let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
-          ring.lineWidth = 2
-          ring.stroke()
-        }
-        return true
-      }
       accentButtons.append(button)
     }
-    let strip = NSView(frame: NSRect(x: 0, y: 0, width: accentButtons.count * 40, height: 32))
+    let strip = NSView(frame: NSRect(x: 0, y: 0,
+      width: CGFloat(accentButtons.count) * AccentSwatchButton.pitch,
+      height: AccentSwatchButton.side))
     for (index, button) in accentButtons.enumerated() {
-      button.frame = NSRect(x: index * 40, y: 0, width: 32, height: 32)
+      button.frame = NSRect(x: CGFloat(index) * AccentSwatchButton.pitch, y: 0,
+        width: AccentSwatchButton.side, height: AccentSwatchButton.side)
       strip.addSubview(button)
     }
     accentPicker.documentView = strip
@@ -648,7 +636,7 @@ final class InspectorViewController: NSViewController {
 }
 
 @MainActor
-final class InspectorAccentButton: NSButton {
+final class InspectorAccentButton: AccentSwatchButton {
   var workspaceID: UUID?
 }
 

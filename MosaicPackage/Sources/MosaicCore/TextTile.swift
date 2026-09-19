@@ -11,14 +11,15 @@ public enum TextTileMetrics: Sendable {
   public static let lineHeightMultiple: Double = 1.5
   public static let averageCharacterWidth: Double = 9
   public static let minimumSize = CanvasSize(width: 64, height: 32)
+  public static let profileHeaderHeight: Double = 28
   public static var defaultSize: CanvasSize {
     CanvasSize(width: 180, height: fittedSize(for: "", width: 180).height)
   }
 
-  public static func fittedSize(for content: String, width: Double) -> CanvasSize {
-    let width = max(minimumSize.width, width)
+  public static func fittedSize(for content: String, width: Double, hasProfile: Bool = false) -> CanvasSize {
+    let width = max(hasProfile ? CanvasNode.minimumSize.width : minimumSize.width, width)
     let height = max(minimumSize.height, measuredHeight(content, at: width))
-    return CanvasSize(width: width, height: height.rounded())
+    return CanvasSize(width: width, height: height.rounded() + (hasProfile ? profileHeaderHeight : 0))
   }
 
   static func measuredHeight(_ content: String, at width: Double) -> Double {

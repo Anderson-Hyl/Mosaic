@@ -24,6 +24,7 @@ Original Claude Design export (2026-08-17).
 | `Hub 圆内身份（离线版）.html` | 2026-09-07 讨论稿二：格子与数字都不是身份，圆空掉、名称留在圆外。被名称入圆覆盖 |
 | `Hub 名称入圆（离线版）.html` | 2026-09-07 讨论稿三（采纳，契约 R4）：名称进圆心，最多两行，圆外不重复。稿内 60pt 文本框放不下默认名，最终数值与断行规则见 D4 |
 | `Hub D4 圆内名称（离线版）.html` | 2026-09-07 D4 检查页：按弦长取框、按词断行的 1:1 圆。稿面省略号示例与 AppKit 词宽差一个字母，页内对照 |
+| `agent-identity-picker.html` | 2026-09-15 profile picker 提案：同一颗种子下六个家族并排、身份做成 header pills、seed 与 shuffle 合成一条控件、name/color/主按钮收进 commit bar。已落地见 [`Documentation/Mosaic · Agent Identity MVP.md`](../../Documentation/Mosaic%20%C2%B7%20Agent%20Identity%20MVP.md) |
 
 Implementation status and the remaining steps:
 

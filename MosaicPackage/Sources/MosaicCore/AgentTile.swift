@@ -12,11 +12,14 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   /// Grok keys transcripts by this folder, which can differ from the tile's
   /// room/workspace path when the session was started after `cd` or relocated.
   public var workingDirectory: String?
+  public var profile: AgentProfile?
 
-  public init(tool: AgentTool, sessionID: UUID? = nil, workingDirectory: String? = nil) {
+  public init(tool: AgentTool, sessionID: UUID? = nil, workingDirectory: String? = nil,
+    profile: AgentProfile? = nil) {
     self.tool = tool
     self.sessionID = sessionID
     self.workingDirectory = AgentSessionLocator.trimmedPath(workingDirectory)
+    self.profile = profile
   }
 
   public static func parse(content: String) -> AgentTileConfiguration? {
@@ -31,12 +34,13 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     return AgentTileConfiguration(
       tool: configuration.tool,
       sessionID: configuration.sessionID,
-      workingDirectory: configuration.workingDirectory
+      workingDirectory: configuration.workingDirectory,
+      profile: configuration.profile
     )
   }
 
   public var contentValue: String {
-    guard sessionID != nil || workingDirectory != nil else { return tool.rawValue }
+    guard sessionID != nil || workingDirectory != nil || profile != nil else { return tool.rawValue }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let data = try? encoder.encode(self) else { return tool.rawValue }
@@ -44,13 +48,20 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   }
 
   public func forgettingSession() -> AgentTileConfiguration {
-    AgentTileConfiguration(tool: tool)
+    AgentTileConfiguration(tool: tool, profile: profile)
+  }
+
+  public func preservingProfile(from existing: AgentTileConfiguration?) -> Self {
+    var result = self
+    result.profile = existing?.profile ?? profile
+    return result
   }
 
   enum CodingKeys: String, CodingKey {
     case tool
     case sessionID
     case workingDirectory
+    case profile
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -58,6 +69,7 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     try container.encode(tool, forKey: .tool)
     try container.encodeIfPresent(sessionID, forKey: .sessionID)
     try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
+    try container.encodeIfPresent(profile, forKey: .profile)
   }
 }
 
@@ -509,7 +521,7 @@ public enum AgentLaunch {
     ) {
       sessionID = implicitID
       content = node.content
-    } else if let adopted = Self.adoptableSessionID(
+    } else if configuration.profile == nil, let adopted = Self.adoptableSessionID(
       for: configuration.tool,
       workingDirectory: configuration.workingDirectory ?? workingDirectory,
       excluding: boundSessionIDs.union([implicitID]),
@@ -540,14 +552,18 @@ public enum AgentLaunch {
         sessionID: sessionID,
         workingDirectory: directory
       )
+    var command = configuration.tool.startupCommand(
+      sessionID: sessionID, resuming: resuming, workingDirectory: directory
+    )
+    if configuration.tool == .claude, let profile = configuration.profile,
+      let quoted = terminalQuoted(profile.launchInstructions)
+    {
+      command += " --append-system-prompt \(quoted)"
+    }
     return AgentLaunchPlan(
       tool: configuration.tool,
       sessionID: sessionID,
-      command: configuration.tool.startupCommand(
-        sessionID: sessionID,
-        resuming: resuming,
-        workingDirectory: directory
-      ),
+      command: command,
       content: content,
       isResuming: resuming
     )
@@ -557,6 +573,31 @@ public enum AgentLaunch {
     let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     return "'" + trimmed.replacingOccurrences(of: "'", with: "'\\''") + "'"
+  }
+
+  /// Bash/zsh ANSI-C quoting escapes user control bytes. Bounded continuation
+  /// lines avoid the PTY's canonical input limit and reconstruct one argument.
+  static func terminalQuoted(_ string: String) -> String? {
+    guard !string.contains("\0") else { return nil }
+    var chunks: [String] = []
+    var chunk = ""
+    for scalar in string.unicodeScalars {
+      let escaped: String
+      switch scalar.value {
+      case 39: escaped = "\\'"
+      case 92: escaped = "\\\\"
+      case 0...31, 127:
+        escaped = String(format: "\\x%02x", scalar.value)
+      default: escaped = String(scalar)
+      }
+      if chunk.utf8.count + escaped.utf8.count > 400 {
+        chunks.append("$'" + chunk + "'")
+        chunk = ""
+      }
+      chunk += escaped
+    }
+    chunks.append("$'" + chunk + "'")
+    return chunks.joined(separator: "\\\n")
   }
 
   private static func adoptableSessionID(

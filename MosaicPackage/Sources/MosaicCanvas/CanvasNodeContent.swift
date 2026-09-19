@@ -123,6 +123,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return view
     case .text:
       let view = TextNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestSettings = { [weak self] in self?.onNodeSettingsRequested?(node.id) }
       view.onContentChange = { [weak self] id, content in
         self?.onNoteContentChange?(id, content)
       }
@@ -324,6 +325,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
     // running in it, not a kind of view of its own.
     case .placeholder:
       let view = PlaceholderNodeView(frame: .zero)
+      view.onRequestSettings = { [weak self] in self?.onNodeSettingsRequested?(node.id) }
       updateContentView(view, node: node, tier: tier)
       return view
     }
@@ -477,6 +479,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
 
 @MainActor
 final class PlaceholderNodeView: NSView {
+  var onRequestSettings: (() -> Void)?
+  private let profileChrome = TileProfileChrome()
+  private let settingsButton = TileTitleBarButton(systemImage: "gearshape", accessibilityLabel: "Tile Settings")
   private let titleLabel = NSTextField(labelWithString: "")
   private let kindLabel = NSTextField(labelWithString: "")
   private let tierLabel = NSTextField(labelWithString: "")
@@ -497,6 +502,9 @@ final class PlaceholderNodeView: NSView {
     )
 
     tierLabel.font = MosaicTheme.standard.fontCaption
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
+    settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
+    addSubview(settingsButton)
 
     for label in [titleLabel, kindLabel, tierLabel] {
       label.translatesAutoresizingMaskIntoConstraints = false
@@ -504,8 +512,10 @@ final class PlaceholderNodeView: NSView {
     }
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: 12),
+      titleLabel.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -6),
+      settingsButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+      settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       kindLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
@@ -525,6 +535,9 @@ final class PlaceholderNodeView: NSView {
 
   func apply(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme, isSelected: Bool = false) {
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme)
+    settingsButton.isHidden = tier == .thumbnail
+    settingsButton.apply(tint: theme.colors.grayText)
     titleLabel.textColor = theme.colors.text
     kindLabel.stringValue = node.kind.rawValue.capitalized
     kindLabel.textColor = theme.colors.grayText

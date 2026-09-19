@@ -12,6 +12,9 @@ public final class AttentionPillView: NSView {
   private let dot = TileAttentionDot()
   private let label = NSTextField(labelWithString: "")
   private let keyCap = NSTextField(labelWithString: "⌥`")
+  private let avatar = AgentAvatarView(frame: .zero)
+  private let name = NSTextField(labelWithString: "")
+  private let identity = NSStackView()
   private var theme = MosaicTheme.standard
   private var isHovered = false
   private var isPressed = false
@@ -31,30 +34,40 @@ public final class AttentionPillView: NSView {
     keyCap.font = MosaicTheme.standard.fontMonoCaption
     keyCap.translatesAutoresizingMaskIntoConstraints = false
 
-    addSubview(dot)
-    addSubview(label)
-    addSubview(keyCap)
+    avatar.translatesAutoresizingMaskIntoConstraints = false
+    name.lineBreakMode = .byTruncatingTail
+    name.maximumNumberOfLines = 1
+    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    identity.orientation = .horizontal
+    identity.alignment = .centerY
+    identity.spacing = 6
+    identity.addArrangedSubview(avatar)
+    identity.addArrangedSubview(name)
+    identity.isHidden = true
+    let row = NSStackView(views: [dot, identity, label, keyCap])
+    row.orientation = .horizontal
+    row.alignment = .centerY
+    row.spacing = 8
+    row.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(row)
 
     collapsedWidth = widthAnchor.constraint(equalToConstant: 0)
     collapsedWidth?.priority = .required
 
-    let leading = dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
-    let trailing = keyCap.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
+    let leading = row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
+    let trailing = row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
     leading.priority = .defaultHigh
     trailing.priority = .defaultHigh
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: MosaicTheme.standard.controlHeight),
       leading,
-      dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+      row.centerYAnchor.constraint(equalTo: centerYAnchor),
       dot.widthAnchor.constraint(equalToConstant: TileAttentionDot.side),
       dot.heightAnchor.constraint(equalToConstant: TileAttentionDot.side),
-
-      label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
-      label.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-      keyCap.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
+      avatar.widthAnchor.constraint(equalToConstant: 20),
+      avatar.heightAnchor.constraint(equalToConstant: 20),
+      name.widthAnchor.constraint(lessThanOrEqualToConstant: 88),
       trailing,
-      keyCap.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
 
     addTrackingArea(
@@ -78,14 +91,23 @@ public final class AttentionPillView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  public func apply(count: Int, titles: [String], theme: MosaicTheme) {
+  public func apply(count: Int, titles: [String], theme: MosaicTheme,
+    nextProfile: AgentProfile? = nil, nextTitle: String? = nil) {
     let previous = lastCount
     self.theme = theme
     self.count = count
     lastCount = count
     label.stringValue = TileAttentionCopy.pillLabel(count: count)
-    setAccessibilityLabel(TileAttentionCopy.pillLabel(count: count))
-    toolTip = titles.isEmpty ? nil : TileAttentionCopy.tooltip(titles: titles)
+    avatar.profile = nextProfile
+    avatar.theme = theme
+    name.stringValue = nextProfile?.name ?? ""
+    identity.isHidden = nextProfile == nil || count == 0
+    let next = nextTitle.map { "Next: \($0)" }
+    let summary = TileAttentionCopy.pillLabel(count: count)
+    setAccessibilityLabel([summary, next].compactMap { $0 }.joined(separator: ". "))
+    let hints = ([next] + (titles.isEmpty ? [] : [TileAttentionCopy.tooltip(titles: titles)]))
+      .compactMap { $0 }
+    toolTip = hints.isEmpty ? nil : hints.joined(separator: "\n")
     dot.apply(status: count > 0 ? .waiting : .quiet, theme: theme)
     let visible = count > 0
     let wasHidden = isHidden
@@ -123,6 +145,9 @@ public final class AttentionPillView: NSView {
   }
 
   private func refresh() {
+    avatar.theme = theme
+    name.font = theme.fontCaption
+    name.textColor = theme.colors.text
     withEffectiveAppearance {
       let plate: NSColor
       if isPressed {
@@ -201,4 +226,10 @@ public final class AttentionPillView: NSView {
   }
 
   public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  public override func accessibilityPerformPress() -> Bool {
+    guard count > 0 else { return false }
+    onJump?()
+    return true
+  }
 }

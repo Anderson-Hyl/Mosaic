@@ -306,6 +306,32 @@ struct MosaicSheetTests {
     #expect(host.hitTest(outsideParent) === host)
   }
 
+  @Test func forwardedPanelClicksDoNotDismissAnOffsetSheet() throws {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
+    let host = try #require(sheet.view as? MosaicSheetHostView)
+    var dismissed = 0
+    sheet.setDismissAction(.init(title: "Done") { dismissed += 1 })
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_100, height: 800),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.orderOut(nil) }
+    host.frame = NSRect(x: 80, y: 50, width: 900, height: 620)
+    window.contentView?.addSubview(host)
+    window.layoutIfNeeded()
+    host.layoutSubtreeIfNeeded()
+    let panel = sheet.panelFrameForTesting
+    for point in [NSPoint(x: panel.midX, y: panel.midY),
+      NSPoint(x: panel.minX + 8, y: panel.minY + 8), NSPoint(x: 8, y: 8)] {
+      let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+        location: host.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      // Simulate an unhandled event arriving from a passive descendant.
+      host.mouseDown(with: event)
+      #expect(dismissed == (panel.contains(point) ? 0 : 1))
+    }
+  }
+
   @Test func sheetChromeHidesCloseAndShowsAFooterNote() {
     _ = NSApplication.shared
     let sheet = MosaicSheetViewController(title: "Sheet", width: 360)
@@ -315,6 +341,38 @@ struct MosaicSheetTests {
     sheet.view.layoutSubtreeIfNeeded()
     #expect(sheet.isCloseControlVisibleForTesting == false)
     #expect(sheet.footerNoteForTesting == "Double-click an item to add it instantly")
+  }
+
+  @Test func theFooterAccessorySharesTheCommitBarWithTheButtons() throws {
+    _ = NSApplication.shared
+    let sheet = MosaicSheetViewController(title: "Sheet", width: 560)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = sheet
+    sheet.view.frame = NSRect(x: 0, y: 0, width: 900, height: 620)
+    defer { window.orderOut(nil) }
+
+    let accessory = NSTextField(labelWithString: "Identity name")
+    sheet.setFooterAccessory(accessory)
+    // The note and the accessory both want the footer's leading edge.
+    sheet.setFooterNote("Replaced by the commit row")
+    sheet.setActions(
+      cancel: .init(title: "Cancel") {},
+      confirm: .init(title: "Add Claude", style: .primary) {})
+    window.layoutIfNeeded()
+    sheet.view.layoutSubtreeIfNeeded()
+
+    #expect(sheet.footerAccessoryForTesting === accessory)
+    #expect(sheet.footerNoteIsHiddenForTesting)
+    let cancel = try #require(sheet.cancelButton)
+    let accessoryFrame = accessory.convert(accessory.bounds, to: sheet.view)
+    let cancelFrame = cancel.convert(cancel.bounds, to: sheet.view)
+    #expect(!accessoryFrame.isEmpty)
+    // One row: the commit fields keep their own width and stop before the
+    // buttons rather than pushing them off the plate.
+    #expect(abs(accessoryFrame.midY - cancelFrame.midY) < 1)
+    #expect(accessoryFrame.maxX <= cancelFrame.minX)
   }
 
   @Test func floatingChromeUsesTheLargeShadowAndHairline() {

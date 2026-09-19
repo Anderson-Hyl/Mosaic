@@ -360,6 +360,7 @@ private final class JumpPaletteRowView: NSView {
   private let item: JumpPaletteItem
   private var theme: MosaicTheme
   private let icon = NSImageView(frame: .zero)
+  private let avatar = AgentAvatarView(frame: .zero)
   private let title = NSTextField(labelWithString: "")
   private let meta = NSTextField(labelWithString: "")
   private let shortcut = NSTextField(labelWithString: "")
@@ -382,6 +383,8 @@ private final class JumpPaletteRowView: NSView {
     dot.translatesAutoresizingMaskIntoConstraints = false
 
     addSubview(icon)
+    avatar.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(avatar)
     addSubview(title)
     addSubview(dot)
     addSubview(meta)
@@ -393,6 +396,10 @@ private final class JumpPaletteRowView: NSView {
       icon.centerYAnchor.constraint(equalTo: centerYAnchor),
       icon.widthAnchor.constraint(equalToConstant: 16),
       icon.heightAnchor.constraint(equalToConstant: 16),
+      avatar.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
+      avatar.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+      avatar.widthAnchor.constraint(equalToConstant: 22),
+      avatar.heightAnchor.constraint(equalToConstant: 22),
 
       title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
       title.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -438,6 +445,10 @@ private final class JumpPaletteRowView: NSView {
     meta.font = theme.fontCaption
     shortcut.font = theme.fontMonoCaption
     title.stringValue = item.title
+    avatar.profile = item.profile
+    avatar.theme = theme
+    avatar.isHidden = item.profile == nil
+    icon.isHidden = item.profile != nil
     meta.stringValue = item.subtitle ?? ""
     meta.isHidden = item.subtitle == nil
     refreshShortcut()

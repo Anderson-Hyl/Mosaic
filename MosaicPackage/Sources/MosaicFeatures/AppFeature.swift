@@ -434,6 +434,8 @@ public struct AppFeature {
     public var webAddressSheet: WebAddressTarget?
     /// Non-nil while the ⌘N / File ▸ New sheet is up.
     public var newItemSheet: NewItemSheetTarget?
+    public var agentIdentityPlacement: CanvasPoint?
+    public var tileProfileTarget: CanvasNodeID?
     /// Non-nil while the Worktree… sheet is up.
     public var worktreeSheet: WorktreeSheetTarget?
     /// Worktree create failure shown on the still-open tile sheet.
@@ -586,6 +588,8 @@ public struct AppFeature {
         || windowPicker != nil
         || webAddressSheet != nil
         || newItemSheet != nil
+        || agentIdentityPlacement != nil
+        || tileProfileTarget != nil
         || worktreeSheet != nil
         || roomSettings != nil
         || roomClose != nil
@@ -788,6 +792,10 @@ public struct AppFeature {
     /// File ▸ New / ⌘N: the same create list as the right-click menu.
     case newItemTapped(at: CanvasPoint)
     case newItemSheetCancelled
+    case agentIdentityRequested(at: CanvasPoint)
+    case agentIdentityCancelled
+    case tileProfileRequested(CanvasNodeID)
+    case tileProfileSubmitted(AgentProfile?)
     /// Opens the new-workspace sheet. A non-nil frame comes from a ⌘-drag
     /// marquee and pins where the region will sit.
     case createWorkspaceTapped(roomID: UUID, frame: CanvasRect?)
@@ -995,6 +1003,7 @@ public struct AppFeature {
       .gitBindContainerSubmitted,
       .workspaceRenameSubmitted,
       .tileRenameSubmitted,
+      .tileProfileSubmitted,
       .workspaceDeleteConfirmed,
       .tilesGraduated,
       .windowPickerSubmitted,
@@ -1701,6 +1710,39 @@ public struct AppFeature {
       case .newItemSheetCancelled:
         state.newItemSheet = nil
         return .none
+
+      case let .agentIdentityRequested(at):
+        guard state.roomID != nil, !state.isModalSheetPresented else { return .none }
+        state.agentIdentityPlacement = at
+        return .none
+
+      case .agentIdentityCancelled:
+        state.agentIdentityPlacement = nil
+        state.tileProfileTarget = nil
+        return .none
+
+      case let .tileProfileRequested(id):
+        guard state.roomID != nil, !state.isModalSheetPresented,
+          state.canvas.nodes[id: id] != nil else { return .none }
+        state.tileProfileTarget = id
+        return .none
+
+      case let .tileProfileSubmitted(profile):
+        guard let id = state.tileProfileTarget, var node = state.canvas.nodes[id: id] else { return .none }
+        state.tileProfileTarget = nil
+        // Move legacy Agent snapshots out of provider configuration. Keep its
+        // binding intact; changing a profile never restarts a live process.
+        if node.kind == .agent, var configuration = node.agentConfiguration {
+          configuration.profile = nil
+          node.content = configuration.contentValue
+        }
+        node.profile = profile
+        if node.kind == .text {
+          node.frame.size = TextTileMetrics.fittedSize(for: node.content, width: node.frame.width,
+            hasProfile: profile != nil)
+        }
+        state.canvas.nodes[id: id] = node
+        return persistCanvasEffect(state: state)
 
       case let .createWorkspaceTapped(roomID, frame):
         // Opens the sheet; nothing is created until it is submitted.
@@ -2647,7 +2689,7 @@ public struct AppFeature {
           if node.kind == .text {
             node.frame.size = TextTileMetrics.fittedSize(
               for: node.content,
-              width: node.frame.width
+              width: node.frame.width, hasProfile: node.effectiveProfile != nil
             )
           }
         }

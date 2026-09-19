@@ -33,6 +33,7 @@ final class WebNodeView: NSView {
   private let sessions: WebSessionStore
 
   private let titleLabel = NSTextField(labelWithString: "")
+  private let profileChrome = TileProfileChrome()
   private let shortcutBadge = NSTextField(labelWithString: "")
   private let reloadButton = TileTitleBarButton(
     systemImage: "arrow.clockwise",
@@ -198,7 +199,7 @@ final class WebNodeView: NSView {
     addressBarHeightConstraint = addressHeight
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+      profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: padding),
       titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: padding),
 
       shortcutBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
@@ -288,6 +289,7 @@ final class WebNodeView: NSView {
     homepage = WebAddress(content: node.content)
 
     titleLabel.stringValue = node.title
+    profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
 
     let isThumbnail = tier == .thumbnail

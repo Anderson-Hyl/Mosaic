@@ -899,7 +899,8 @@ public final class InfiniteCanvasNSView: NSView {
     snapshot.nodes[index].content = content
     let node = snapshot.nodes[index]
     guard node.kind == .text else { return }
-    let fitted = TextTileMetrics.fittedSize(for: content, width: node.frame.width)
+    let fitted = TextTileMetrics.fittedSize(for: content, width: node.frame.width,
+      hasProfile: node.effectiveProfile != nil)
     guard snapshot.nodes[index].frame.size != fitted else { return }
     snapshot.nodes[index].frame.size = fitted
     rebuildSpatialIndex()
@@ -1651,7 +1652,8 @@ public final class InfiniteCanvasNSView: NSView {
       // of a staged 500pt tour frame (or any other width) stretches the tile
       // and the wrap/height the user just typed is lost.
       let node = snapshot.nodes[index]
-      let fitted = TextTileMetrics.fittedSize(for: node.content, width: node.frame.width)
+      let fitted = TextTileMetrics.fittedSize(for: node.content, width: node.frame.width,
+        hasProfile: node.effectiveProfile != nil)
       snapshot.nodes[index].frame.size = fitted
       callbacks.nodesMoved([
         CanvasNodeFrameUpdate(id: id, frame: snapshot.nodes[index].frame)

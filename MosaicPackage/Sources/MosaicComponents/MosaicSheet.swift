@@ -73,6 +73,13 @@ open class MosaicSheetViewController: NSViewController {
   private let sheetTitle: String
   private let sheetSubtitle: String?
   private let sheetSymbol: String?
+  /// Non-media header symbols default to 15 pt; a sheet whose glyph carries
+  /// more meaning than usual can ask for a larger one.
+  private let sheetSymbolPointSize: CGFloat
+  /// Artwork badge size for `setHeaderArtwork`. nil keeps the default: 32 for a
+  /// media badge (album art), otherwise the symbol box. Album art fills its
+  /// square; a smaller mark in a plate wants the larger badge.
+  private let sheetArtworkSize: CGFloat?
   private let panelWidth: CGFloat
   private let allowsMaximize: Bool
 
@@ -91,6 +98,7 @@ open class MosaicSheetViewController: NSViewController {
   private let closeButton = MosaicButton(title: "", systemImage: "xmark", style: .plain)
   private let headerTrailingStack = NSStackView()
   private var headerAccessory: NSView?
+  private var footerAccessory: NSView?
   private let footerBar = NSView(frame: .zero)
   private let footerNoteLabel = NSTextField(labelWithString: "")
   private let footerStack = NSStackView()
@@ -110,6 +118,7 @@ open class MosaicSheetViewController: NSViewController {
   private var iconHeightConstraint: NSLayoutConstraint?
   private var headerShowsArtwork = false
   private var footerNoteLeadingConstraint: NSLayoutConstraint?
+  private var footerAccessoryLeadingConstraint: NSLayoutConstraint?
   private var footerStackTrailingConstraint: NSLayoutConstraint?
   private var footerStackLeadingMinConstraint: NSLayoutConstraint?
   private var footerTopConstraint: NSLayoutConstraint?
@@ -143,6 +152,8 @@ open class MosaicSheetViewController: NSViewController {
     title: String,
     subtitle: String? = nil,
     systemImage: String? = nil,
+    symbolPointSize: CGFloat = 15,
+    artworkSize: CGFloat? = nil,
     width: CGFloat = 480,
     allowsMaximize: Bool = false,
     theme: MosaicTheme = .standard
@@ -150,6 +161,8 @@ open class MosaicSheetViewController: NSViewController {
     self.sheetTitle = title
     self.sheetSubtitle = subtitle
     self.sheetSymbol = systemImage
+    self.sheetSymbolPointSize = symbolPointSize
+    self.sheetArtworkSize = artworkSize
     self.panelWidth = width
     self.allowsMaximize = allowsMaximize
     self.theme = theme
@@ -480,9 +493,45 @@ open class MosaicSheetViewController: NSViewController {
   public var headerSubtitle: String { subtitleLabel.isHidden ? "" : subtitleLabel.stringValue }
 
   public func setFooterNote(_ text: String?) {
-    let note = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    footerNoteLabel.stringValue = note
-    footerNoteLabel.isHidden = note.isEmpty
+    footerNoteLabel.stringValue = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    applyFooterNoteVisibility()
+  }
+
+  /// A control row that shares the commit bar with the footer's buttons: a
+  /// sheet's name and color fields belong on the same plate as Cancel and the
+  /// primary action rather than floating in the content. It takes the leading
+  /// edge the footer note uses, so the two are mutually exclusive.
+  public func setFooterAccessory(_ view: NSView?) {
+    footerAccessory?.removeFromSuperview()
+    footerAccessory = view
+    footerAccessoryLeadingConstraint = nil
+    guard isViewLoaded, let view else { return }
+    view.translatesAutoresizingMaskIntoConstraints = false
+    footerBar.addSubview(view)
+    let leading = view.leadingAnchor.constraint(
+      equalTo: footerBar.leadingAnchor,
+      constant: footerInset
+    )
+    footerAccessoryLeadingConstraint = leading
+    // A commit row is a control tall; a taller one may overhang its bar rather
+    // than break the sheet's layout.
+    let top = view.topAnchor.constraint(
+      greaterThanOrEqualTo: footerBar.topAnchor,
+      constant: 8
+    )
+    top.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      leading,
+      view.centerYAnchor.constraint(equalTo: footerBar.centerYAnchor),
+      view.trailingAnchor.constraint(lessThanOrEqualTo: footerStack.leadingAnchor, constant: -12),
+      top,
+    ])
+    applyFooterNoteVisibility()
+  }
+
+  private func applyFooterNoteVisibility() {
+    let note = footerNoteLabel.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    footerNoteLabel.isHidden = note.isEmpty || footerAccessory != nil
   }
 
   /// Sits in the title row, trailing, hugging its content. Use it for a compact
@@ -617,6 +666,7 @@ open class MosaicSheetViewController: NSViewController {
     titleLeadingToPanel?.constant = contentInset
     titleTrailingToPanel?.constant = -contentInset
     footerNoteLeadingConstraint?.constant = footerInset
+    footerAccessoryLeadingConstraint?.constant = footerInset
     footerStackTrailingConstraint?.constant = -footerInset
     footerStackLeadingMinConstraint?.constant = footerInset
     footerLeadingEqual?.constant = footerInset
@@ -655,7 +705,10 @@ open class MosaicSheetViewController: NSViewController {
     headerControlsToText?.isActive = false
     headerControlsToTitle?.isActive = !media
     headerControlsToText?.isActive = media
-    let size: CGFloat = media ? 32 : 20
+    let badge = headerShowsArtwork
+      ? (sheetArtworkSize ?? (media ? 32 : 20))
+      : (media ? 32 : max(20, sheetSymbolPointSize + 4))
+    let size: CGFloat = badge
     iconWidthConstraint?.constant = size
     iconHeightConstraint?.constant = size
     headerBadge.wantsLayer = true
@@ -693,7 +746,7 @@ open class MosaicSheetViewController: NSViewController {
       headerBadge.isHidden = false
       iconView.isHidden = false
       iconView.image = NSImage(systemSymbolName: sheetSymbol, accessibilityDescription: nil)
-      iconView.symbolConfiguration = .init(pointSize: 15, weight: .regular)
+      iconView.symbolConfiguration = .init(pointSize: sheetSymbolPointSize, weight: .regular)
     } else {
       iconView.image = nil
       headerBadge.isHidden = true
@@ -743,6 +796,8 @@ extension MosaicSheetViewController {
     headerBadge.layer?.backgroundColor != nil && !headerShowsArtwork
   }
   var footerNoteForTesting: String { footerNoteLabel.stringValue }
+  var footerNoteIsHiddenForTesting: Bool { footerNoteLabel.isHidden }
+  var footerAccessoryForTesting: NSView? { footerAccessory }
   var footerFrameForTesting: NSRect { footerBar.frame }
   public var headerIconTintForTesting: NSColor? { iconView.contentTintColor }
 }
@@ -767,6 +822,11 @@ public final class MosaicSheetHostView: NSView {
   }
 
   public override func mouseDown(with event: NSEvent) {
+    // Passive views (labels, portraits and empty space) can forward an unhandled
+    // mouseDown here through the responder chain. Only the backdrop dismisses.
+    let point = convert(event.locationInWindow, from: nil)
+    guard bounds.contains(point) else { return }
+    if let panel, panel.bounds.contains(panel.convert(point, from: self)) { return }
     onBackdropClick?()
   }
 
