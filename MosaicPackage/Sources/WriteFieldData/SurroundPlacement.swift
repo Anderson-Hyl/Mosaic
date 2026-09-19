@@ -65,6 +65,24 @@ public enum SurroundPlacement {
     return min(max(y, 0), maxY)
   }
 
+  /// Keep `portY` on the card’s vertical side, inset past the rounded corner
+  /// so the wire join sits on the visible edge (not in the corner void).
+  public static func clampYKeepingPortOnSide(
+    y: Double,
+    height: Double,
+    portY: Double,
+    cornerInset: Double,
+    sceneHeight: Double
+  ) -> Double {
+    let inset = min(max(cornerInset, 0), height / 2)
+    let minY = portY - height + inset
+    let maxY = portY - inset
+    let lo = min(minY, maxY)
+    let hi = max(minY, maxY)
+    let kept = min(max(y, lo), hi)
+    return clampY(y: kept, height: height, sceneHeight: sceneHeight)
+  }
+
   public static func storedOffset(
     originX: Double,
     originY: Double,

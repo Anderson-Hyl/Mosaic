@@ -37,7 +37,7 @@ Borrow by default. Do not re-invent these because the writing app is new.
 
 | Share | Mosaic source | WriteField use |
 | --- | --- | --- |
-| Circuit wire look and routing | `WorkspaceWireRouter`, `WorkspaceCircleGeometry`, `WorkspaceHarnessGeometry`; D3 | **Hand feel can be borrowed; stroke is not locked** (sketches are short curves). Do not force orthogonal to look like Mosaic. **Fork:** WriteField edges are persisted, typed, and hit-testable. Mosaic wires stay membership-derived and non-hit-testable. S0–S3 do not call this code; S4 may copy the router rather than link the package. |
+| Circuit wire look and routing | `WorkspaceWireRouter` morphology (neck, Z, ρ=14); D3 | **Stroke locked to circuit** (S4). Margin wires use WriteField’s stable `CircuitWireDrawing` (same orthognal + rounded corners), not live `WorkspaceWireRouter` hub routing — the hub router flips family while a card slides past a fixed side port. **Fork:** WriteField edges are persisted, typed, and hit-testable. Mosaic wires stay membership-derived and non-hit-testable. |
 | Drag-from-handle | Hub / ＋ handle, cancel zone, undo | Paper side edge (finger-sized, always present on iPad) → screen point → an `edges` row. Not a 6px gutter hub, not a world-canvas drop. |
 | Attention vocabulary | runtime-only status, pill, MRU | Unresolved questions / nearby cards. Still do not persist “a request is in flight”. |
 | MusicKit soundtrack | App property, in-process `ApplicationMusicPlayer`, persist the binding not the player | **Same scope as Mosaic: one song for the whole app.** Changing articles does not change the song. Restoring a writing scene does not restore the soundtrack. SwiftUI picker, not the AppKit sheet. Binding types can be shared; picker UI cannot. Not in S0–S7. |

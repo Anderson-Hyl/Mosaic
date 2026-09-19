@@ -14,12 +14,13 @@ struct WritingSceneLayout: Equatable {
   var rightCardX: CGFloat { sceneSize.width - cardGutter - cardWidth }
   var maxCardHeight: CGFloat { max(cardMinHeight, sceneSize.height - paperVerticalInset * 2) }
 
+  /// Keep card midY near the side port so circuit joins the near edge, not a corner.
   func leftCardY(paragraphMidY: CGFloat) -> CGFloat {
-    paragraphMidY - cardMinHeight * 0.5 - 48
+    paragraphMidY - cardMinHeight * 0.5
   }
 
   func rightCardY(paragraphMidY: CGFloat) -> CGFloat {
-    paragraphMidY - cardMinHeight * 0.5 + 20
+    paragraphMidY - cardMinHeight * 0.5
   }
 
   func homeOrigin(side: SurroundSide, paragraphMidY: CGFloat) -> CGPoint {
@@ -51,23 +52,23 @@ struct WritingSceneLayout: Equatable {
       storedY: storedY,
       translationY: Double(translation.height)
     )
+    // Keep the card off the paper; the rest of the margin is free so a drag
+    // can lengthen the wire (Mosaic: tile frame is unconstrained except peers).
+    let paperGap = 8.0
     let clampedX = SurroundPlacement.clampX(
       x: x,
       width: Double(cardWidth),
       side: side,
       sceneWidth: Double(sceneSize.width),
-      paperMinX: Double(paper.minX),
-      paperMaxX: Double(paper.maxX),
+      paperMinX: Double(paper.minX) - paperGap,
+      paperMaxX: Double(paper.maxX) + paperGap,
       gutter: Double(cardGutter)
     )
-    let displayY =
-      clampVertically
-      ? SurroundPlacement.clampY(
-        y: y,
-        height: Double(cardMinHeight),
-        sceneHeight: Double(sceneSize.height)
-      )
-      : y
+    let displayY = SurroundPlacement.clampY(
+      y: y,
+      height: Double(cardMinHeight),
+      sceneHeight: Double(sceneSize.height)
+    )
     return CGRect(
       x: CGFloat(clampedX),
       y: CGFloat(displayY),

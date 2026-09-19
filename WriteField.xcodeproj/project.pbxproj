@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		067679711FDFC7A5C75BE0EB /* CircuitWireDrawing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DA3FED48620BE1041D8CB2 /* CircuitWireDrawing.swift */; };
 		06AA25A37C1AB93A2D9B42CF /* AnnotationRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = 616CAC4E6D736B04AF214ABB /* AnnotationRole.swift */; };
 		08EC2AC6B5396501A6E26B1A /* WriteFieldTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B32192610F278968DDFEAF /* WriteFieldTheme.swift */; };
 		1BC64DD6E0B1DFC29BCCCC04 /* SurroundChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475A573719495F4EB3EACDD0 /* SurroundChrome.swift */; };
@@ -36,6 +37,7 @@
 		60C27A43F3580C4751DEC548 /* PaperEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperEditorView.swift; sourceTree = "<group>"; };
 		616CAC4E6D736B04AF214ABB /* AnnotationRole.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnotationRole.swift; sourceTree = "<group>"; };
 		62B32192610F278968DDFEAF /* WriteFieldTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriteFieldTheme.swift; sourceTree = "<group>"; };
+		69DA3FED48620BE1041D8CB2 /* CircuitWireDrawing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircuitWireDrawing.swift; sourceTree = "<group>"; };
 		87146E77C0FF41B4FE53533C /* WritingSceneLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingSceneLayout.swift; sourceTree = "<group>"; };
 		9FA487BAAFDE9FE5552049CE /* PaperView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperView.swift; sourceTree = "<group>"; };
 		ABCA7E0284AE91F0C2FA45AD /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 		3B4FB3876DB565596C0D987A /* Scene */ = {
 			isa = PBXGroup;
 			children = (
+				69DA3FED48620BE1041D8CB2 /* CircuitWireDrawing.swift */,
 				9FA487BAAFDE9FE5552049CE /* PaperView.swift */,
 				605F74342880EFF4BB6BDFCF /* ScenePalette.swift */,
 				C1AA162E70C364EBBBC5000C /* SurroundCardView.swift */,
@@ -222,6 +225,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				06AA25A37C1AB93A2D9B42CF /* AnnotationRole.swift in Sources */,
+				067679711FDFC7A5C75BE0EB /* CircuitWireDrawing.swift in Sources */,
 				994C8ACF94F1BAED2235EFAD /* PaperEditorView.swift in Sources */,
 				D673479D63928B0BB9635EC6 /* PaperSession.swift in Sources */,
 				8BCCF7CB8EB9D177627FB443 /* PaperView.swift in Sources */,

@@ -92,6 +92,36 @@ func makeWriteFieldMigrator() -> DatabaseMigrator {
     )
     .execute(db)
   }
+  migrator.registerMigration("Create edges v3") { db in
+    try #sql(
+      """
+      CREATE TABLE "edges" (
+        "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+        "topicID" TEXT NOT NULL REFERENCES "topics"("id") ON DELETE CASCADE,
+        "typeRaw" TEXT NOT NULL,
+        "sourceKind" TEXT NOT NULL,
+        "sourceID" TEXT NOT NULL,
+        "targetKind" TEXT NOT NULL,
+        "targetID" TEXT NOT NULL,
+        "note" TEXT NOT NULL DEFAULT '',
+        "createdAt" TEXT NOT NULL
+      ) STRICT
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      CREATE INDEX "edges_by_target" ON "edges"("topicID", "targetKind", "targetID")
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      CREATE INDEX "edges_by_source" ON "edges"("topicID", "sourceKind", "sourceID")
+      """
+    )
+    .execute(db)
+  }
   return migrator
 }
 

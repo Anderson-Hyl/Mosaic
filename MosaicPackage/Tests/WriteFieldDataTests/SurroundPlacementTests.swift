@@ -79,6 +79,31 @@ struct SurroundPlacementTests {
   }
 
   @Test
+  func clampYKeepsParagraphPortOnCardSide() {
+    let portY = 537.8
+    let height = 72.0
+    let inset = 8.0
+    let draggedUp = SurroundPlacement.clampYKeepingPortOnSide(
+      y: 360.3,
+      height: height,
+      portY: portY,
+      cornerInset: inset,
+      sceneHeight: 900
+    )
+    #expect(draggedUp == portY - height + inset)
+    #expect(draggedUp + inset <= portY)
+    #expect(portY <= draggedUp + height - inset)
+    let centered = SurroundPlacement.clampYKeepingPortOnSide(
+      y: portY - height / 2,
+      height: height,
+      portY: portY,
+      cornerInset: inset,
+      sceneHeight: 900
+    )
+    #expect(centered == portY - height / 2)
+  }
+
+  @Test
   func storedOffsetIsRelativeToHomeNotWorld() {
     let stored = SurroundPlacement.storedOffset(
       originX: 92,

@@ -1,49 +1,76 @@
 import SwiftUI
+import WriteFieldData
+
+struct CircuitWireSpec: Equatable {
+  var port: CGPoint
+  var cardFrame: CGRect
+  var color: Color
+}
 
 struct SurroundWires: View {
-  var paper: CGRect
-  var paragraph: CGRect
-  var leftCard: CGRect
-  var rightCard: CGRect
-  var wire: Color
+  var wires: [CircuitWireSpec]
+  var preview: CircuitWireSpec?
 
   var body: some View {
     Canvas { context, _ in
-      stroke(
-        context: context,
-        from: CGPoint(x: paper.minX, y: paragraph.midY),
-        to: CGPoint(x: leftCard.maxX, y: leftCard.midY)
-      )
-      stroke(
-        context: context,
-        from: CGPoint(x: paper.maxX, y: paragraph.midY),
-        to: CGPoint(x: rightCard.minX, y: rightCard.midY)
-      )
+      for wire in wires {
+        CircuitWireDrawing.stroke(
+          port: wire.port,
+          card: wire.cardFrame,
+          in: context,
+          color: wire.color
+        )
+      }
+      if let preview {
+        CircuitWireDrawing.stroke(
+          port: preview.port,
+          card: preview.cardFrame,
+          in: context,
+          color: preview.color,
+          lineWidth: 1.75
+        )
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
-  }
-
-  private func stroke(context: GraphicsContext, from: CGPoint, to: CGPoint) {
-    var path = Path()
-    path.move(to: from)
-    let dx = to.x - from.x
-    path.addCurve(
-      to: to,
-      control1: CGPoint(x: from.x + dx * 0.45, y: from.y),
-      control2: CGPoint(x: to.x - dx * 0.18, y: to.y)
-    )
-    context.stroke(path, with: .color(wire), lineWidth: 1)
   }
 }
 
 struct EdgePort: View {
   var palette: ScenePalette
+  var linked: Bool = false
 
   var body: some View {
     Circle()
-      .fill(palette.accent.opacity(0.85))
-      .frame(width: 6, height: 6)
+      .fill(linked ? palette.accent : palette.accent.opacity(0.85))
+      .frame(width: linked ? 8 : 6, height: linked ? 8 : 6)
       .allowsHitTesting(false)
+  }
+}
+
+/// Visible port + finger-sized hit target outside the manuscript gutter.
+struct SidePullHandle: View {
+  var side: SurroundSide
+  var palette: ScenePalette
+  var linked: Bool
+  var onChanged: (CGPoint) -> Void
+  var onEnded: (CGPoint) -> Void
+
+  private let hitSize: CGFloat = 44
+
+  var body: some View {
+    ZStack {
+      Color.clear
+        .frame(width: hitSize, height: hitSize)
+        .contentShape(Rectangle())
+      EdgePort(palette: palette, linked: linked)
+    }
+    .gesture(
+      DragGesture(minimumDistance: 4, coordinateSpace: .named("writingScene"))
+        .onChanged { onChanged($0.location) }
+        .onEnded { onEnded($0.location) }
+    )
+    .accessibilityLabel(side == .left ? "从左侧拉线" : "从右侧拉线")
+    .accessibilityAddTraits(.isButton)
   }
 }

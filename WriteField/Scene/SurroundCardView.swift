@@ -7,8 +7,8 @@ struct SurroundCardView: View {
   var isSelected: Bool
   var maxHeight: CGFloat
   var onTap: () -> Void
-  var onMoveChanged: (CGSize) -> Void
-  var onMoveEnded: (CGSize) -> Void
+  var onMoveChanged: (CGPoint) -> Void
+  var onMoveEnded: (CGPoint) -> Void
 
   var body: some View {
     ViewThatFits(in: .vertical) {
@@ -90,10 +90,13 @@ struct SurroundCardView: View {
       .padding(.vertical, 1)
   }
 
+  /// Window-space pointer. Named scene space was not resolving from the card
+  /// (logs showed origin ≈ (41, 6) — local to the 220×72 card).
+  /// Mosaic: `delta = pointer − dragStart` in a space the moving tile does not own.
   private var moveGesture: some Gesture {
-    DragGesture(minimumDistance: 8)
-      .onChanged { onMoveChanged($0.translation) }
-      .onEnded { onMoveEnded($0.translation) }
+    DragGesture(minimumDistance: 8, coordinateSpace: .global)
+      .onChanged { onMoveChanged($0.location) }
+      .onEnded { onMoveEnded($0.location) }
   }
 
   private var kindLabel: String {
