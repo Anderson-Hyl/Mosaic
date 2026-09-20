@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import WebKit
 import WriteFieldData
@@ -5,6 +6,7 @@ import WriteFieldData
 struct PaperEditorView: View {
   var topicID: UUID
   var initialBody: String
+  var restoreNeedle: String
   var session: PaperSession
   var paperScrollEnabled: Bool
   var theme: WriteFieldTheme
@@ -13,6 +15,7 @@ struct PaperEditorView: View {
     PaperEditorRepresentable(
       topicID: topicID,
       initialBody: initialBody,
+      restoreNeedle: restoreNeedle,
       session: session,
       paperScrollEnabled: paperScrollEnabled,
       theme: theme
@@ -24,6 +27,7 @@ struct PaperEditorView: View {
   private struct PaperEditorRepresentable: NSViewRepresentable {
     var topicID: UUID
     var initialBody: String
+    var restoreNeedle: String
     var session: PaperSession
     var paperScrollEnabled: Bool
     var theme: WriteFieldTheme
@@ -40,6 +44,7 @@ struct PaperEditorView: View {
       context.coordinator.update(
         topicID: topicID,
         initialBody: initialBody,
+        restoreNeedle: restoreNeedle,
         session: session,
         paperScrollEnabled: paperScrollEnabled,
         theme: theme
@@ -54,6 +59,7 @@ struct PaperEditorView: View {
   private struct PaperEditorRepresentable: UIViewRepresentable {
     var topicID: UUID
     var initialBody: String
+    var restoreNeedle: String
     var session: PaperSession
     var paperScrollEnabled: Bool
     var theme: WriteFieldTheme
@@ -70,6 +76,7 @@ struct PaperEditorView: View {
       context.coordinator.update(
         topicID: topicID,
         initialBody: initialBody,
+        restoreNeedle: restoreNeedle,
         session: session,
         paperScrollEnabled: paperScrollEnabled,
         theme: theme
@@ -87,12 +94,14 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   var session: PaperSession
   private var topicID: UUID?
   private var initialBody = ""
+  private var restoreNeedle = ""
   private var loadedTopicID: UUID?
   private var isReady = false
   private var processRelaunchCount = 0
   private var paperScrollEnabled = true
   private var theme = WriteFieldTheme.lightDefault
   private var appliedTheme: WriteFieldTheme?
+  private var hostRevision = 0
   private weak var webView: WKWebView?
 
   init(session: PaperSession) {
@@ -104,7 +113,8 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-    configuration.setURLSchemeHandler(EditorSchemeHandler(), forURLScheme: EditorSchemeHandler.scheme)
+    configuration.setURLSchemeHandler(
+      EditorSchemeHandler(), forURLScheme: EditorSchemeHandler.scheme)
     configuration.userContentController.add(self, name: EditorSchemeHandler.messageName)
 
     let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -134,6 +144,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   func update(
     topicID: UUID,
     initialBody: String,
+    restoreNeedle: String,
     session: PaperSession,
     paperScrollEnabled: Bool,
     theme: WriteFieldTheme
@@ -141,6 +152,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     self.session = session
     self.topicID = topicID
     self.initialBody = initialBody
+    self.restoreNeedle = restoreNeedle
     self.theme = theme
     applyNativePaperChrome(theme)
     applyPaperScrollEnabled(paperScrollEnabled)
@@ -170,7 +182,14 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
       JSONSerialization.isValidJSONObject(message.body),
       let data = try? JSONSerialization.data(withJSONObject: message.body),
       let parsed = try? JSONDecoder().decode(PaperBridgeMessage.self, from: data)
-    else { return }
+    else {
+      editorBridgeLogger.error("bridge.decode_failed")
+      return
+    }
+
+    editorBridgeLogger.debug(
+      "bridge.receive type=\(parsed.type, privacy: .public) revision=\(parsed.revision ?? -1) bodyLength=\(parsed.body?.utf16.count ?? 0)"
+    )
 
     switch parsed.type {
     case "ready":
@@ -180,11 +199,18 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     case "composition":
       session.handleComposition(parsed.composing ?? false)
     case "doc":
-      session.handleDoc(body: parsed.body ?? "", composing: parsed.composing ?? false)
+      guard let revision = parsed.revision else { return }
+      session.handleDoc(
+        body: parsed.body ?? "",
+        revision: revision,
+        composing: parsed.composing ?? false
+      )
     case "layout":
+      guard let revision = parsed.revision else { return }
       session.handleLayout(
         selection: parsed.selection?.paperSelection ?? PaperSelection(),
-        caretParagraph: parsed.caretParagraph?.caretParagraph ?? CaretParagraph()
+        caretParagraph: parsed.caretParagraph?.caretParagraph ?? CaretParagraph(),
+        revision: revision
       )
     default:
       break
@@ -206,6 +232,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard processRelaunchCount < 2 else { return }
     processRelaunchCount += 1
+    editorBridgeLogger.error("editor.process_terminated relaunch=\(self.processRelaunchCount)")
     isReady = false
     loadedTopicID = nil
     webView.load(URLRequest(url: EditorSchemeHandler.indexURL))
@@ -235,6 +262,7 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     if !force, appliedTheme == theme { return }
     appliedTheme = theme
     let tokens = theme.paperEditorTokens.bridgeObject
+    editorBridgeLogger.debug("bridge.send command=setTheme")
     Task {
       _ = try? await webView.callAsyncJavaScript(
         "window.writeField.setTheme(tokens); return true;",
@@ -248,13 +276,18 @@ final class PaperEditorCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
   private func applyDocument() {
     guard let webView, let topicID else { return }
     loadedTopicID = topicID
-    session.attach(topicID: topicID, persistedBody: initialBody)
+    hostRevision += 1
+    session.attach(topicID: topicID, persistedBody: initialBody, revision: hostRevision)
     let body = initialBody
-    let needle = S1Demo.currentParagraphNeedle
+    let needle = restoreNeedle
+    let revision = hostRevision
+    editorBridgeLogger.debug(
+      "bridge.send command=setDocument revision=\(revision) bodyLength=\(body.utf16.count)"
+    )
     Task {
       _ = try? await webView.callAsyncJavaScript(
-        "window.writeField.setDocument(body, needle); return true;",
-        arguments: ["body": body, "needle": needle],
+        "window.writeField.setDocument(body, needle, revision); return true;",
+        arguments: ["body": body, "needle": needle, "revision": revision],
         in: nil,
         contentWorld: .page
       )
@@ -266,9 +299,15 @@ private struct PaperBridgeMessage: Decodable {
   var type: String
   var body: String?
   var composing: Bool?
+  var revision: Int?
   var selection: SelectionPayload?
   var caretParagraph: ParagraphPayload?
 }
+
+private let editorBridgeLogger = Logger(
+  subsystem: "com.stareraadaspace.writefield",
+  category: "PaperEditorBridge"
+)
 
 private struct SelectionPayload: Decodable {
   var from: Int

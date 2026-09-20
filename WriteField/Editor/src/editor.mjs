@@ -93,6 +93,7 @@ let lastPostedComposing = null
 let attachedNeedle = ""
 let docTimer = 0
 let layoutFrame = 0
+let documentRevision = 0
 
 function isComposing(view) {
   return hostComposing || view.composing
@@ -107,6 +108,7 @@ function reportDoc(view) {
   post({
     type: "doc",
     body: view.state.doc.toString(),
+    revision: documentRevision,
     composing: false,
   })
 }
@@ -171,6 +173,7 @@ function reportLayout(view) {
       empty: sel.empty,
     },
     caretParagraph,
+    revision: documentRevision,
   })
 }
 
@@ -242,6 +245,7 @@ const view = new EditorView({
         },
       }),
       EditorView.updateListener.of((update) => {
+        if (update.docChanged && !applyingHostDocument) documentRevision += 1
         if (applyingHostDocument || isComposing(update.view)) return
         if (update.docChanged) scheduleDoc(update.view)
         if (
@@ -270,9 +274,10 @@ window.writeField = {
       ],
     })
   },
-  setDocument(body, needle) {
+  setDocument(body, needle, revision) {
     attachedNeedle = needle || ""
     applyingHostDocument = true
+    documentRevision = Number.isInteger(revision) ? revision : documentRevision + 1
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: body ?? "" },
       annotations: Transaction.addToHistory.of(false),

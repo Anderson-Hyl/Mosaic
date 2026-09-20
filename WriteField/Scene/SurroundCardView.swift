@@ -28,9 +28,9 @@ struct SurroundCardView: View {
   }
 
   private var overflowingCard: some View {
-    HStack(alignment: .top, spacing: 8) {
+    HStack(alignment: .top, spacing: WriteFieldControlTokens.Spacing.related) {
       kindBar
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: WriteFieldControlTokens.Spacing.compact) {
         chrome
           .contentShape(Rectangle())
           .highPriorityGesture(moveGesture)
@@ -48,15 +48,14 @@ struct SurroundCardView: View {
     SurroundCardSurface(
       palette: palette,
       isSelected: isSelected,
-      selectionGlow: palette.kindMark(for: card.kind),
       sizesToContent: sizesToContent
     )
   }
 
   private var cardStack: some View {
-    HStack(alignment: .top, spacing: 8) {
+    HStack(alignment: .top, spacing: WriteFieldControlTokens.Spacing.related) {
       kindBar
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: WriteFieldControlTokens.Spacing.compact) {
         chrome
         bodyText
       }
@@ -64,7 +63,7 @@ struct SurroundCardView: View {
   }
 
   private var chrome: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    VStack(alignment: .leading, spacing: WriteFieldControlTokens.Spacing.compact) {
       Text(kindLabel)
         .font(.caption2)
         .foregroundStyle(palette.kindMark(for: card.kind).opacity(0.9))
@@ -114,7 +113,6 @@ struct SurroundCardView: View {
 private struct SurroundCardSurface: ViewModifier {
   var palette: ScenePalette
   var isSelected: Bool
-  var selectionGlow: Color
   var sizesToContent: Bool
 
   func body(content: Content) -> some View {
@@ -125,22 +123,25 @@ private struct SurroundCardSurface: ViewModifier {
         padded(content)
       }
     }
-    .background(palette.cardFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    .background(
+      palette.cardFill,
+      in: RoundedRectangle(cornerRadius: WriteFieldControlTokens.Radius.card, style: .continuous)
+    )
     .overlay {
-      RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .stroke(isSelected ? palette.accent.opacity(0.7) : palette.cardStroke, lineWidth: 1)
+      RoundedRectangle(cornerRadius: WriteFieldControlTokens.Radius.card, style: .continuous)
+        .stroke(isSelected ? palette.accent.opacity(0.38) : palette.cardStroke, lineWidth: 1)
     }
     .shadow(
-      color: isSelected ? selectionGlow.opacity(0.15) : palette.cardShadow,
-      radius: isSelected ? 6 : 3,
+      color: palette.cardShadow,
+      radius: 3,
       y: 1
     )
   }
 
   private func padded(_ content: Content) -> some View {
     content
-      .padding(.leading, 8)
-      .padding(.trailing, 12)
+      .padding(.leading, WriteFieldControlTokens.Spacing.related)
+      .padding(.trailing, WriteFieldControlTokens.Spacing.group)
       .padding(.vertical, 10)
       .frame(minHeight: 72, alignment: .topLeading)
   }

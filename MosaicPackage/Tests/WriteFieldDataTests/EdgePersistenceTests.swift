@@ -1,6 +1,7 @@
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import SQLiteData
 import Testing
 import WriteFieldData
 
@@ -12,6 +13,22 @@ import WriteFieldData
   }
 )
 struct EdgePersistenceTests {
+  private func insertCard(kind: CardKind, db: Database) throws -> (Topic, Card) {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let topic = Topic(id: UUID(-1), createdAt: now, updatedAt: now)
+    let card = Card(
+      id: UUID(-2),
+      topicID: topic.id,
+      kindRaw: kind.rawValue,
+      stateRaw: CardState.ready.rawValue,
+      createdAt: now,
+      updatedAt: now
+    )
+    try Topic.insert { topic }.execute(db)
+    try Card.insert { card }.execute(db)
+    return (topic, card)
+  }
+
   @Test
   func paragraphSourceIDIsStable() {
     let topic = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
@@ -24,14 +41,9 @@ struct EdgePersistenceTests {
   @Test
   func linkParagraphInsertsTypedEdge() throws {
     @Dependency(\.defaultDatabase) var database
-    let topic = try database.write { db in
-      try Topic.ensureS1Scene(db: db)
+    let (topic, card) = try database.write { db in
+      try insertCard(kind: .question, db: db)
     }
-    let question = try database.read { db in
-      try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
-    }
-    .first { $0.kind == .question }
-    let card = try #require(question)
     let edge = try database.write { db in
       try Edge.linkParagraph(topicID: topic.id, paragraphIndex: 2, toCard: card, db: db)
     }
@@ -45,14 +57,9 @@ struct EdgePersistenceTests {
   @Test
   func linkParagraphIsIdempotent() throws {
     @Dependency(\.defaultDatabase) var database
-    let topic = try database.write { db in
-      try Topic.ensureS1Scene(db: db)
+    let (topic, card) = try database.write { db in
+      try insertCard(kind: .clip, db: db)
     }
-    let clip = try database.read { db in
-      try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
-    }
-    .first { $0.kind == .clip }
-    let card = try #require(clip)
     let first = try database.write { db in
       try Edge.linkParagraph(topicID: topic.id, paragraphIndex: 1, toCard: card, db: db)
     }
@@ -70,14 +77,9 @@ struct EdgePersistenceTests {
   @Test
   func linksCardReportsTarget() throws {
     @Dependency(\.defaultDatabase) var database
-    let topic = try database.write { db in
-      try Topic.ensureS1Scene(db: db)
+    let (topic, card) = try database.write { db in
+      try insertCard(kind: .clip, db: db)
     }
-    let clip = try database.read { db in
-      try Card.where { $0.topicID.eq(topic.id) }.fetchAll(db)
-    }
-    .first { $0.kind == .clip }
-    let card = try #require(clip)
     #expect(
       try database.read { db in
         try !Edge.linksCard(card.id, in: topic.id, db: db)

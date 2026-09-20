@@ -56,7 +56,7 @@ struct SidePullHandle: View {
   var onChanged: (CGPoint) -> Void
   var onEnded: (CGPoint) -> Void
 
-  private let hitSize: CGFloat = 44
+  private let hitSize = WriteFieldControlTokens.hitArea
 
   var body: some View {
     ZStack {

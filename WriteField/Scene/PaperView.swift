@@ -4,6 +4,7 @@ struct PaperView: View {
   var topicID: UUID
   var title: String
   var initialBody: String
+  var restoreNeedle: String
   var session: PaperSession
   var palette: ScenePalette
   var paperScrollEnabled: Bool
@@ -23,6 +24,7 @@ struct PaperView: View {
       PaperEditorView(
         topicID: topicID,
         initialBody: initialBody,
+        restoreNeedle: restoreNeedle,
         session: session,
         paperScrollEnabled: paperScrollEnabled,
         theme: palette.theme
@@ -36,7 +38,9 @@ struct PaperView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(palette.paper)
-    .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+    .clipShape(
+      RoundedRectangle(cornerRadius: WriteFieldControlTokens.Radius.nested, style: .continuous)
+    )
     .shadow(color: palette.paperShadow, radius: 8, y: 2)
     .onGeometryChange(for: CGRect.self) { proxy in
       proxy.frame(in: .named("writingScene"))

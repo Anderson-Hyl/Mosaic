@@ -36,6 +36,7 @@ struct CaretParagraph: Equatable, Sendable {
 @Observable
 final class PaperSession {
   var composing = false
+  var revision = 0
   var selection = PaperSelection()
   var caretParagraph = CaretParagraph()
 
@@ -45,13 +46,16 @@ final class PaperSession {
   @ObservationIgnored private var persistTask: Task<Void, Never>?
   @ObservationIgnored private var pendingBody: String?
 
-  func attach(topicID: UUID, persistedBody: String) {
+  func attach(topicID: UUID, persistedBody: String, revision: Int? = nil) {
     if self.topicID != topicID {
       persistTask?.cancel()
       persistTask = nil
       pendingBody = nil
       self.topicID = topicID
       lastPersisted = persistedBody
+      self.revision = revision ?? 0
+    } else if let revision, revision > self.revision {
+      self.revision = revision
     }
   }
 
@@ -66,7 +70,9 @@ final class PaperSession {
     }
   }
 
-  func handleDoc(body: String, composing: Bool) {
+  func handleDoc(body: String, revision: Int, composing: Bool) {
+    guard revision >= self.revision else { return }
+    self.revision = revision
     if composing {
       handleComposition(true)
       return
@@ -78,8 +84,14 @@ final class PaperSession {
     schedulePersist()
   }
 
-  func handleLayout(selection: PaperSelection, caretParagraph: CaretParagraph) {
+  func handleLayout(
+    selection: PaperSelection,
+    caretParagraph: CaretParagraph,
+    revision: Int
+  ) {
     if composing { return }
+    guard revision >= self.revision else { return }
+    self.revision = revision
     if self.selection == selection, self.caretParagraph == caretParagraph { return }
     self.selection = selection
     self.caretParagraph = caretParagraph
