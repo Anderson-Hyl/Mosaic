@@ -89,10 +89,11 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **36** normal semantic tools (24 structure/presentation
+  /// Canonical count: **40** normal semantic tools (24 structure/presentation
   /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
-  /// address + 2 soundtrack + 1 tile attention). DEBUG-only demo hooks, when
-  /// compiled in, are extra and must not be counted as part of that contract.
+  /// address + 2 soundtrack + 1 tile attention + 4 task loop). DEBUG-only demo
+  /// hooks, when compiled in, are extra and must not be counted as part of
+  /// that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
       // Read
@@ -100,6 +101,10 @@ public final class MosaicAgentServer {
       readCanvasTool(),
       // Rooms
       createRoomTool(),
+      loopBeginTool(),
+      loopPlanTool(),
+      loopChangeTool(),
+      loopCheckTool(),
       openRoomTool(),
       updateRoomTool(),
       deleteRoomTool(),
@@ -355,7 +360,8 @@ public final class MosaicAgentServer {
       description: """
         Create a room — a whole canvas of its own — with one workspace on it. \
         Unless open is false the canvas switches to the new room, so the user \
-        sees it; the previous room's edits are flushed first.
+        sees it; the previous room's edits are flushed first. If Task loop is \
+        on, do not create a room to start a task; call mosaic_loop_begin.
         """,
       inputSchema: objectSchema(
         properties: [
@@ -411,6 +417,184 @@ public final class MosaicAgentServer {
         "room_id": .string(id.uuidString),
         "workspace_id": .string(workspaceID.uuidString),
         "opened": .bool(opens),
+      ])
+    }
+  }
+
+  private func loopBeginTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_loop_begin",
+      description: """
+        Start the task loop with the user's own words, or return the goal \
+        already open on that tile. Call this before creating rooms or other \
+        tiles when Task loop is on. If it is off, this fails; work normally \
+        and do not create a room just to begin.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "goal": stringProperty("The user's request, in their words."),
+          "source_tile_id": stringProperty(
+            "Agent or terminal tile id. Required only when more than one tile has Task loop on."
+          ),
+        ],
+        required: ["goal"]
+      )
+    ) { @MainActor [store] arguments in
+      let goal = try requireNonEmpty(arguments["goal"], field: "goal")
+      let source = try loopSource(in: store, explicit: arguments["source_tile_id"]?.stringValue)
+      let open = store.state.canvas.loopTasks.first {
+        $0.sourceTileID == source.rawValue && !$0.abandoned
+      }
+      switch LoopGate.begin(
+        armed: store.state.canvas.loopArmed.contains(source.rawValue),
+        openTask: open,
+        goal: goal
+      ) {
+      case .off:
+        throw MCPToolFailure(
+          "Task loop is off. The user turns it on from the agent or terminal tile. Do not create a room to start the task."
+        )
+      case .alreadyOpen:
+        guard let task = open else {
+          throw MCPToolFailure("The open goal could not be found.")
+        }
+        if store.state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] == nil {
+          store.send(.canvas(.loopRevealPrepared(task)))
+        }
+        return loopPayload(task, continued: true)
+      case .start:
+        guard let roomID = store.state.roomID else {
+          throw MCPToolFailure("No room is open.")
+        }
+        store.send(.canvas(.loopBegin(
+          source,
+          goal: goal,
+          directory: loopDirectory(in: store, source: source),
+          roomID: roomID
+        )))
+        guard let task = store.state.canvas.loopTasks.first(where: {
+          $0.sourceTileID == source.rawValue && !$0.abandoned
+        }) else {
+          throw MCPToolFailure("The goal was not created.")
+        }
+        return loopPayload(task, continued: false)
+      }
+    }
+  }
+
+  private func loopPlanTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_loop_plan",
+      description: """
+        Write the plan into the open goal. This updates the Doc tile. It does \
+        not create a room or start the next step.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
+          "understanding": stringProperty("What the request is asking for."),
+          "acceptance": stringProperty("What would show the step is done."),
+          "step": stringProperty("The single current step, as a behavior."),
+        ],
+        required: ["task_id"]
+      )
+    ) { @MainActor [store] arguments in
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      guard store.state.canvas.loopTasks.contains(where: { $0.id == taskID }) else {
+        throw MCPToolFailure("No goal with that id.")
+      }
+      store.send(.canvas(.loopPlan(
+        taskID,
+        understanding: arguments["understanding"]?.stringValue ?? "",
+        acceptance: arguments["acceptance"]?.stringValue ?? "",
+        stepTitle: arguments["step"]?.stringValue ?? ""
+      )))
+      return .object(["task_id": .string(taskID.uuidString), "updated": .bool(true)])
+    }
+  }
+
+  private func loopChangeTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_loop_change",
+      description: """
+        Record the current code change for the open goal. Mosaic captures the \
+        diff and shows a Change tile. Call this when you have actually edited \
+        code, not when you are only proposing a plan.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
+          "summary": stringProperty("What this change is for, in one sentence."),
+        ],
+        required: ["task_id", "summary"]
+      )
+    ) { @MainActor [store] arguments in
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      let summary = try requireNonEmpty(arguments["summary"], field: "summary")
+      guard let task = store.state.canvas.loopTasks.first(where: { $0.id == taskID }) else {
+        throw MCPToolFailure("No goal with that id.")
+      }
+      let closed = !store.state.canvas.loopArmed.contains(task.sourceTileID)
+      let capture = await Task.detached(priority: .utility) {
+        try? LoopGit.capture(directory: task.directory)
+      }.value
+      let snapshot = capture?.snapshot ?? LoopSnapshot.make(head: "", status: "", diff: "")
+      var groups = capture?.groups ?? []
+      if groups.isEmpty {
+        groups = [
+          LoopDiffGroup(title: "这一步", intent: summary, files: []),
+        ]
+      } else if !summary.isEmpty {
+        groups[0].intent = summary
+      }
+      store.send(.canvas(.loopShowChange(
+        taskID, groups: groups, snapshot: snapshot, whileClosed: closed
+      )))
+      return .object([
+        "task_id": .string(taskID.uuidString),
+        "recorded_while_closed": .bool(closed),
+        "snapshot": .string(snapshot.label),
+      ])
+    }
+  }
+
+  private func loopCheckTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_loop_check",
+      description: """
+        Record a check for the open goal and show a Verification tile. The \
+        verdict belongs to the snapshot already recorded, not to later edits.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
+          "command": stringProperty("The command that was run."),
+          "exit_code": stringProperty("Exit code, as a number. Omit if it did not run."),
+          "evidence": stringProperty("What the run showed."),
+          "verdict": stringProperty("已采集, 通过, or 未执行."),
+        ],
+        required: ["task_id", "command", "verdict"]
+      )
+    ) { @MainActor [store] arguments in
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      let command = try requireNonEmpty(arguments["command"], field: "command")
+      let verdict = try requireNonEmpty(arguments["verdict"], field: "verdict")
+      guard let task = store.state.canvas.loopTasks.first(where: { $0.id == taskID }) else {
+        throw MCPToolFailure("No goal with that id.")
+      }
+      let closed = !store.state.canvas.loopArmed.contains(task.sourceTileID)
+      let exit = arguments["exit_code"]?.numberValue.map { Int($0) }
+      store.send(.canvas(.loopShowCheck(
+        taskID,
+        command: command,
+        exitCode: exit,
+        evidence: arguments["evidence"]?.stringValue ?? "",
+        verdict: verdict,
+        whileClosed: closed
+      )))
+      return .object([
+        "task_id": .string(taskID.uuidString),
+        "recorded_while_closed": .bool(closed),
       ])
     }
   }
@@ -1123,7 +1307,7 @@ public final class MosaicAgentServer {
         properties: [
           "kind": enumProperty(
             "What the tile is.",
-            values: CanvasNodeKind.allCases.map(\.rawValue)
+            values: CanvasNodeKind.agentCreatable.map(\.rawValue)
           ),
           "title": stringProperty("Title shown in the tile's title bar; defaults per kind."),
           "content": stringProperty("Plain-text body. Notes, stickies, and text tiles only."),
@@ -2503,6 +2687,64 @@ private func enumProperty(_ description: String, values: [String]) -> JSONValue 
 }
 
 // MARK: - Argument parsing
+
+private func loopSource(in store: StoreOf<AppFeature>, explicit: String?) throws -> CanvasNodeID {
+  let present = store.state.canvas.loopArmed.filter { id in
+    store.state.canvas.nodes[id: CanvasNodeID(rawValue: id)] != nil
+  }
+  if let explicit {
+    let id = try parseUUID(.string(explicit), field: "source_tile_id")
+    guard present.contains(id) else {
+      throw MCPToolFailure(
+        "Task loop is off on that tile. Turn it on from the tile, then call mosaic_loop_begin."
+      )
+    }
+    return CanvasNodeID(rawValue: id)
+  }
+  if present.isEmpty {
+    throw MCPToolFailure(
+      "Task loop is off. The user turns it on from the agent or terminal tile. Do not create a room to start the task."
+    )
+  }
+  if present.count > 1 {
+    let list = present.map(\.uuidString).sorted().joined(separator: ", ")
+    throw MCPToolFailure("More than one tile has Task loop on. Pass source_tile_id. \(list)")
+  }
+  return CanvasNodeID(rawValue: present.first!)
+}
+
+private func loopDirectory(in store: StoreOf<AppFeature>, source: CanvasNodeID) -> String {
+  let node = store.state.canvas.nodes[id: source]
+  if let directory = node?.agentConfiguration?.workingDirectory?
+    .trimmingCharacters(in: .whitespacesAndNewlines),
+    !directory.isEmpty
+  {
+    return directory
+  }
+  if let node {
+    if let resolved = TileDirectory.resolvedLaunch(
+      node: node,
+      workspaces: store.state.canvas.workspaceDomains,
+      room: store.state.roomDirectory
+    ) {
+      return resolved
+    }
+  }
+  return store.state.roomDirectory
+    ?? FileManager.default.homeDirectoryForCurrentUser.path
+}
+
+private func loopPayload(_ task: LoopTask, continued: Bool) -> JSONValue {
+  .object([
+    "task_id": .string(task.id.uuidString),
+    "doc_tile_id": .string(task.docTileID.uuidString),
+    "continued": .bool(continued),
+    "goal": .string(task.revision?.goal ?? ""),
+    "next": .string(
+      "Write the plan with mosaic_loop_plan. When code changes, call mosaic_loop_change. When a check has run, call mosaic_loop_check. Do not open another goal and do not create a room for this task."
+    ),
+  ])
+}
 
 private func parseUUID(_ value: JSONValue?, field: String) throws -> UUID {
   guard let raw = value?.stringValue, let id = UUID(uuidString: raw) else {

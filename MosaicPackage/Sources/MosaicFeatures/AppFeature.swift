@@ -920,6 +920,30 @@ public struct AppFeature {
     case persistContent
   }
 
+  static func storeLoopArms(_ ids: Set<UUID>) {
+    @Dependency(\.context) var context
+    guard context == .live else { return }
+    LoopArmStore.save(ids)
+  }
+
+  static func storedLoopArms() -> Set<UUID> {
+    @Dependency(\.context) var context
+    guard context == .live else { return [] }
+    return LoopArmStore.load()
+  }
+
+  static func storedLoopTasks(roomID: UUID) -> [LoopTask] {
+    @Dependency(\.context) var context
+    guard context == .live else { return [] }
+    return LoopTaskArchive.load(roomID: roomID)
+  }
+
+  static func storeLoopTasks(_ tasks: [LoopTask], roomID: UUID) {
+    @Dependency(\.context) var context
+    guard context == .live else { return }
+    LoopTaskArchive.replace(roomID: roomID, tasks: tasks)
+  }
+
   /// What a tile's text column is allowed to hold, by kind.
   ///
   /// A note's body is free text. An agent tile's is not a body at all — it
@@ -994,6 +1018,9 @@ public struct AppFeature {
       .canvas(.regionWallpaperChanged),
       .canvas(.setTileShortcut),
       .canvas(.stickyColorChanged),
+      .canvas(.loopSproutPrepared),
+      .canvas(.loopRevealPrepared),
+      .canvas(.loopCollapseToggled),
       .setWorkspaceMembership,
       .setWorkspaceShortcut,
       .workspaceHubMoveCommitted,
@@ -1585,7 +1612,9 @@ public struct AppFeature {
           selection: [],
           focusedNodeID: nil,
           backgroundStyle: snapshot.backgroundStyle,
-          viewSize: state.canvas.viewSize
+          viewSize: state.canvas.viewSize,
+          loopTasks: Self.storedLoopTasks(roomID: snapshot.roomID),
+          loopArmed: Self.storedLoopArms()
         )
         state.expandedWorkspaceID = nil
         state.revealedWorkspaceMemberIDs.removeAll()
@@ -2953,7 +2982,9 @@ public struct AppFeature {
           selection: [],
           focusedNodeID: nil,
           backgroundStyle: snapshot.backgroundStyle,
-          viewSize: state.canvas.viewSize
+          viewSize: state.canvas.viewSize,
+          loopTasks: Self.storedLoopTasks(roomID: snapshot.roomID),
+          loopArmed: Self.storedLoopArms()
         )
         state.phase = .ready
         return .none
@@ -3047,6 +3078,23 @@ public struct AppFeature {
       // High-frequency camera frames: live viewport only, no database write.
       case .canvas(.viewportMoved):
         return .none
+
+      case .canvas(.loopArmToggled):
+        Self.storeLoopArms(state.canvas.loopArmed)
+        return persistCanvasEffect(state: state)
+
+      case .canvas(.loopSproutPrepared), .canvas(.loopRevealPrepared),
+        .canvas(.loopRevisionSelected), .canvas(.loopRetrySubmitted),
+        .canvas(.loopAttemptSelected), .canvas(.loopAbandonSubmitted),
+        .canvas(.loopRestoreSubmitted), .canvas(.loopBegin),
+        .canvas(.loopPlan), .canvas(.loopShowChange), .canvas(.loopShowCheck):
+        if let roomID = state.roomID {
+          Self.storeLoopTasks(state.canvas.loopTasks, roomID: roomID)
+        }
+        return persistCanvasEffect(state: state)
+
+      case .canvas(.loopCollapseToggled):
+        return persistCanvasEffect(state: state)
 
       case .canvas:
         return .none

@@ -48,6 +48,15 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onWebEndEditing: ((CanvasNodeID) -> Void)?
   /// Something was put on the pasteboard from a tile (copy buttons).
   public var onCopiedToPasteboard: (() -> Void)?
+  public var loopTasks: [UUID: LoopTask] = [:]
+  public var onLoopRevisionSelected: ((UUID, Int) -> Void)?
+  public var onLoopCollapseToggled: ((UUID) -> Void)?
+  public var onLoopAttemptSelected: ((UUID, Int) -> Void)?
+  public var onLoopRetry: ((UUID, String) -> Void)?
+  public var onLoopAbandon: ((UUID, String) -> Void)?
+  public var onLoopRestore: ((UUID) -> Void)?
+  public var loopArmed: Set<UUID> = []
+  public var onLoopArmToggled: ((CanvasNodeID) -> Void)?
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -250,6 +259,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       terminal.onRequestSettings = { [weak self] in
         self?.onNodeSettingsRequested?(node.id)
       }
+      terminal.onLoopArmToggled = { [weak self] in
+        self?.onLoopArmToggled?(node.id)
+      }
+      terminal.loopArmed = loopArmed.contains(node.id.rawValue)
       return terminal
     case .code:
       let view = CodeNodeView(node: node, tier: tier, theme: theme)
@@ -321,6 +334,36 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onWebEndEditing?(node.id)
       }
       return web
+    case .loopDoc, .loopCode, .loopVerification:
+      let view = LoopNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      view.onSelectRevision = { [weak self] taskID, index in
+        self?.onLoopRevisionSelected?(taskID, index)
+      }
+      view.onToggleCollapsed = { [weak self] taskID in
+        self?.onLoopCollapseToggled?(taskID)
+      }
+      view.onSelectAttempt = { [weak self] taskID, index in
+        self?.onLoopAttemptSelected?(taskID, index)
+      }
+      view.onRetry = { [weak self] taskID, prompt in
+        self?.onLoopRetry?(taskID, prompt)
+      }
+      view.onAbandon = { [weak self] taskID, prompt in
+        self?.onLoopAbandon?(taskID, prompt)
+      }
+      view.onRestore = { [weak self] taskID in
+        self?.onLoopRestore?(taskID)
+      }
+      return view
     // `.agent` is a terminal above: an agent tile is a shell with an agent
     // running in it, not a kind of view of its own.
     case .placeholder:
@@ -414,6 +457,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return
     }
     if let terminal = view as? TerminalNodeView {
+      terminal.loopArmed = loopArmed.contains(node.id.rawValue)
       terminal.apply(
         node: node,
         tier: tier,
@@ -458,6 +502,18 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         node: node,
         tier: tier,
         theme: theme,
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let loop = view as? LoopNodeView {
+      let taskID = LoopTileBinding.parse(content: node.content)?.taskID
+      loop.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        task: taskID.flatMap { loopTasks[$0] },
         isSelected: selection.contains(node.id),
         isMaximized: node.id == maximizedNodeID
       )

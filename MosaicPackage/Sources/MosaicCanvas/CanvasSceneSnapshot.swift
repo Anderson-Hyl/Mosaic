@@ -16,6 +16,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   public var maximizedRegionID: UUID?
   public var backgroundStyle: CanvasBackgroundStyle
   public var isOverviewing: Bool
+  public var loopTasks: [LoopTask]
+  public var loopArmed: Set<UUID>
 
   public init(
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -26,7 +28,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     maximizedNodeID: CanvasNodeID? = nil,
     maximizedRegionID: UUID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid,
-    isOverviewing: Bool = false
+    isOverviewing: Bool = false,
+    loopTasks: [LoopTask] = [],
+    loopArmed: Set<UUID> = []
   ) {
     self.workspaces = workspaces
     self.nodes = nodes
@@ -37,6 +41,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
     self.isOverviewing = isOverviewing
+    self.loopTasks = loopTasks
+    self.loopArmed = loopArmed
   }
 
   /// Feature-facing initializer. Durable workspace values and compatibility
@@ -52,7 +58,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     maximizedNodeID: CanvasNodeID? = nil,
     maximizedRegionID: UUID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid,
-    isOverviewing: Bool = false
+    isOverviewing: Bool = false,
+    loopTasks: [LoopTask] = [],
+    loopArmed: Set<UUID> = []
   ) {
     self.workspaces = workspaceDomains.map { workspace in
       let presentation = workspacePresentations.first { $0.id == workspace.id }
@@ -69,6 +77,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
     self.isOverviewing = isOverviewing
+    self.loopTasks = loopTasks
+    self.loopArmed = loopArmed
   }
 
   public func node(id: CanvasNodeID) -> CanvasNode? {
@@ -223,6 +233,13 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceRadialArrangementRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceArrangementMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in }
   public var workspaceIdentityEditRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var loopRevisionSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
+  public var loopCollapseToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var loopAttemptSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
+  public var loopRetry: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
+  public var loopAbandon: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
+  public var loopRestore: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var loopArmToggled: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

@@ -23,6 +23,11 @@ public struct WindowStreamMenuState: Equatable, Sendable {
 }
 
 /// What the tile settings menu needs to know about a web tile.
+public enum LoopMenuOffer: Equatable, Sendable {
+  case sprout
+  case reveal
+}
+
 public struct WebMenuState: Equatable, Sendable {
   public var hasPage: Bool
   public var canGoBack: Bool
@@ -250,6 +255,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     didSet { workspaceView?.onDismissSidebarOverlay = onDismissSidebarOverlay }
   }
 
+  /// The loaded room, so a goal branch can be filed with that room's records.
+  public var roomID: UUID?
+
   /// Shown on the room pill; pushed down from the app feature.
   public var roomName: String? {
     didSet {
@@ -436,6 +444,27 @@ public final class CanvasWorkspaceViewController: NSViewController {
     // above, which also includes any fill-layout projection.
     workspace.canvasView.callbacks.pathFocused = { [weak self] id, path in
       self?.onPathFocused?(id, path)
+    }
+    workspace.canvasView.callbacks.loopRevisionSelected = { [weak self] taskID, index in
+      self?.store.send(.loopRevisionSelected(taskID, index))
+    }
+    workspace.canvasView.callbacks.loopCollapseToggled = { [weak self] taskID in
+      self?.store.send(.loopCollapseToggled(taskID))
+    }
+    workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
+      self?.store.send(.loopAttemptSelected(taskID, index))
+    }
+    workspace.canvasView.callbacks.loopRetry = { [weak self] taskID, prompt in
+      self?.store.send(.loopRetrySubmitted(taskID, prompt))
+    }
+    workspace.canvasView.callbacks.loopAbandon = { [weak self] taskID, prompt in
+      self?.store.send(.loopAbandonSubmitted(taskID, prompt))
+    }
+    workspace.canvasView.callbacks.loopRestore = { [weak self] taskID in
+      self?.store.send(.loopRestoreSubmitted(taskID))
+    }
+    workspace.canvasView.callbacks.loopArmToggled = { [weak self] id in
+      self?.store.send(.loopArmToggled(id))
     }
     workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in
       self?.onGitFollowContainer?(id)
@@ -1577,10 +1606,27 @@ public final class CanvasWorkspaceViewController: NSViewController {
     isPresentingMaximize: Bool = false,
     destinations: [(id: UUID, name: String)] = [],
     workspaceMembership: UUID? = nil,
-    workspaceDestinations: [(id: UUID, name: String)] = []
+    workspaceDestinations: [(id: UUID, name: String)] = [],
+    loopOffer: LoopMenuOffer? = nil,
+    loopArmed: Bool = false
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
+    if kind == .agent || kind == .terminal {
+      entries.append(.item(MosaicContextMenuItem(
+        id: Self.loopArmItemID,
+        title: "Task loop",
+        systemImage: "arrow.triangle.branch",
+        isChecked: loopArmed
+      )))
+      if let loopOffer {
+        entries.append(.item(MosaicContextMenuItem(
+          id: loopOffer == .sprout ? Self.loopSproutItemID : Self.loopRevealItemID,
+          title: loopOffer == .sprout ? "Grow goal" : "Show goal",
+          systemImage: "arrow.triangle.branch"
+        )))
+      }
+    }
     // A menu row speaks its neighbours' glyph language. The face itself is the
     // content where a profile *is* the subject — the tile's title chrome, the
     // picker's lineup and its header mark — not in a list of commands.
@@ -1779,6 +1825,31 @@ public final class CanvasWorkspaceViewController: NSViewController {
     return entries
   }
 
+  private func loopOffer(for node: CanvasNode) -> LoopMenuOffer? {
+    guard node.kind == .agent || node.kind == .terminal else { return nil }
+    guard let task = store.loopTasks.first(where: { $0.sourceTileID == node.id.rawValue }) else {
+      return .sprout
+    }
+    let doc = CanvasNodeID(rawValue: task.docTileID)
+    return store.nodes[id: doc] == nil ? .reveal : nil
+  }
+
+  private func loopDirectory(for node: CanvasNode) -> String {
+    if node.kind == .agent,
+      let directory = node.agentConfiguration?.workingDirectory?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !directory.isEmpty
+    {
+      return directory
+    }
+    return TileDirectory.resolvedLaunch(
+      node: node,
+      workspaces: store.workspaceDomains,
+      room: filesSessions.defaultDirectory
+    ) ?? filesSessions.defaultDirectory
+      ?? FileManager.default.homeDirectoryForCurrentUser.path
+  }
+
   /// The gear on a tile's title bar. Anchored at the click that pressed it —
   /// `NSApp.currentEvent` at callback time is that mouse-up.
   private func presentTileSettingsMenu(forNode id: CanvasNodeID) {
@@ -1827,7 +1898,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
         isPresentingMaximize: store.isPresentingMaximize,
         destinations: moveDestinations,
         workspaceMembership: node.workspaceID,
-        workspaceDestinations: workspaceMenuDestinations
+        workspaceDestinations: workspaceMenuDestinations,
+        loopOffer: loopOffer(for: node),
+        loopArmed: store.loopArmed.contains(node.id.rawValue)
       ),
       showsSearch: false,
       theme: theme,
@@ -1873,6 +1946,18 @@ public final class CanvasWorkspaceViewController: NSViewController {
         case Self.lockMosaicItemID:
           let visual = self.store.nodes[id: id]?.kind.lockVisual ?? .digitalRain
           self.onLockMosaic?(visual)
+          return
+        case Self.loopArmItemID:
+          self.store.send(.loopArmToggled(id))
+          return
+        case Self.loopSproutItemID:
+          guard let node = self.store.nodes[id: id], let roomID = self.roomID else { return }
+          self.store.send(.loopSproutRequested(id, directory: self.loopDirectory(for: node), roomID: roomID))
+          return
+        case Self.loopRevealItemID:
+          guard let task = self.store.loopTasks.first(where: { $0.sourceTileID == id.rawValue })
+          else { return }
+          self.store.send(.loopRevealPrepared(task))
           return
         case Self.cloneRightItemID:
           self.store.send(.cloneTile(id, edge: .right))
@@ -2295,6 +2380,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let moveToRoomPrefix = "mosaic.move-room."
   static let splitToNewRoomItemID = LobbyGraduate.splitRoomItemID
   static let encloseWorkspaceItemID = LobbyGraduate.encloseWorkspaceItemID
+  static let loopSproutItemID = "mosaic.loop.sprout"
+  static let loopRevealItemID = "mosaic.loop.reveal"
+  static let loopArmItemID = "mosaic.loop.arm"
 
   static func graduateMenuEntries(
     destinations: [(id: UUID, name: String)],

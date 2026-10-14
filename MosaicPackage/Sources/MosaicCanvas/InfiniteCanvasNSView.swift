@@ -16,6 +16,7 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private let workspaceHarness = WorkspaceHarnessController()
+  private let loopBranchLayer = LoopBranchLayer()
   private var zoomAggregation = WorkspaceZoomAggregation()
   private var zoomAggregatedWorkspaceIDs: Set<UUID> = []
   private var pendingCircleClick: (id: UUID, point: CGPoint, cancelled: Bool, dragging: Bool)?
@@ -306,6 +307,9 @@ public final class InfiniteCanvasNSView: NSView {
     }
     workspaceHarness.install(in: self)
     workspaceHarness.isEnabled = true
+    loopBranchLayer.zPosition = -0.45
+    loopBranchLayer.frame = bounds
+    layer?.addSublayer(loopBranchLayer)
 
     maximizeHeader.isHidden = true
     addSubview(maximizeHeader)
@@ -474,6 +478,27 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onNodeSettingsRequested = { [weak self] id in
       self?.callbacks.nodeSettingsRequested(id)
     }
+    factory.onLoopRevisionSelected = { [weak self] taskID, index in
+      self?.callbacks.loopRevisionSelected(taskID, index)
+    }
+    factory.onLoopCollapseToggled = { [weak self] taskID in
+      self?.callbacks.loopCollapseToggled(taskID)
+    }
+    factory.onLoopAttemptSelected = { [weak self] taskID, index in
+      self?.callbacks.loopAttemptSelected(taskID, index)
+    }
+    factory.onLoopRetry = { [weak self] taskID, prompt in
+      self?.callbacks.loopRetry(taskID, prompt)
+    }
+    factory.onLoopAbandon = { [weak self] taskID, prompt in
+      self?.callbacks.loopAbandon(taskID, prompt)
+    }
+    factory.onLoopRestore = { [weak self] taskID in
+      self?.callbacks.loopRestore(taskID)
+    }
+    factory.onLoopArmToggled = { [weak self] id in
+      self?.callbacks.loopArmToggled(id)
+    }
     factory.onNodeChooseWindowRequested = { [weak self] id in
       self?.callbacks.nodeChooseWindowRequested(id)
     }
@@ -500,6 +525,30 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  private func projectLoopBranches() {
+    let world = LoopTree.wires(tasks: snapshot.loopTasks, nodes: snapshot.nodes)
+    let viewWires = world.map { wire in
+      LoopWire(
+        from: CanvasPoint(
+          x: transform.viewPoint(for: wire.from).x,
+          y: transform.viewPoint(for: wire.from).y
+        ),
+        to: CanvasPoint(
+          x: transform.viewPoint(for: wire.to).x,
+          y: transform.viewPoint(for: wire.to).y
+        ),
+        label: wire.label
+      )
+    }
+    loopBranchLayer.frame = bounds
+    loopBranchLayer.setWires(
+      viewWires,
+      color: theme.colors.accent.withAlphaComponent(0.85).cgColor,
+      labelColor: theme.colors.text.cgColor,
+      scale: window?.backingScaleFactor ?? 2
+    )
+  }
+
   private func syncWorkspaceHarnessProjection() {
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     workspaceHarness.circleAggregatedWorkspaceIDs = zoomAggregatedWorkspaceIDs
@@ -510,6 +559,7 @@ public final class InfiniteCanvasNSView: NSView {
       workspaces: snapshot.workspaces.map(\.workspace),
       nodes: snapshot.nodes
     )
+    projectLoopBranches()
     workspaceHarness.project(
       viewport: transform.viewport,
       viewSize: transform.viewSize,
@@ -670,6 +720,9 @@ public final class InfiniteCanvasNSView: NSView {
         node.workspaceID.map { zoomAggregatedWorkspaceIDs.contains($0) } == true ? node.id : nil
       })
     }
+    suppressedNodeIDs.formUnion(
+      LoopTree.hiddenNodeIDs(tasks: snapshot.loopTasks, nodes: snapshot.nodes)
+    )
   }
 
   /// Shared presentation gate used by host materialization and every node hit
@@ -990,7 +1043,11 @@ public final class InfiniteCanvasNSView: NSView {
     self.snapshot.maximizedRegionID = snapshot.maximizedRegionID
     self.snapshot.backgroundStyle = snapshot.backgroundStyle
     let overviewChanged = snapshot.isOverviewing != self.snapshot.isOverviewing
+    let tasksChanged = snapshot.loopTasks != self.snapshot.loopTasks
+    let armsChanged = snapshot.loopArmed != self.snapshot.loopArmed
     self.snapshot.isOverviewing = snapshot.isOverviewing
+    self.snapshot.loopTasks = snapshot.loopTasks
+    self.snapshot.loopArmed = snapshot.loopArmed
 
     if nodesChanged {
       rebuildSpatialIndex()
@@ -1036,7 +1093,7 @@ public final class InfiniteCanvasNSView: NSView {
     // Do not sync on every idle apply. Typing already wrote the body locally;
     // rebuilding every host restyles every editor.
     if nodesChanged || selectionChanged || focusChanged || regionsChanged || maximizedChanged
-      || overviewChanged || forceViewport || viewportChanged
+      || overviewChanged || tasksChanged || armsChanged || forceViewport || viewportChanged
     {
       syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()
@@ -2415,6 +2472,8 @@ public final class InfiniteCanvasNSView: NSView {
     if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
       factory.selection = snapshot.selection
       factory.maximizedNodeID = snapshot.maximizedNodeID
+      factory.loopTasks = Dictionary(uniqueKeysWithValues: snapshot.loopTasks.map { ($0.id, $0) })
+      factory.loopArmed = snapshot.loopArmed
     }
 
     let presentation = maximizePresentation()

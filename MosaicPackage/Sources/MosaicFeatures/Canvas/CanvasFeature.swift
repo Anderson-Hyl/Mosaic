@@ -39,6 +39,12 @@ public struct CanvasFeature {
     /// Room overview: tiles draw as glance cards and the camera may sit
     /// below the 0.36 thumbnail floor. Runtime-only, like maximize.
     public var isOverviewing: Bool
+    /// Development-loop records. Outside the canvas undo memento: restoring
+    /// a tile puts its binding back, and the record stays whatever it is now.
+    public var loopTasks: [LoopTask]
+    /// Agent and terminal tiles whose next request enters the task loop.
+    public var loopArmed: Set<UUID>
+    var loopSproutInFlight: Set<UUID>
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -52,7 +58,9 @@ public struct CanvasFeature {
       maximizedRegionID: UUID? = nil,
       backgroundStyle: CanvasBackgroundStyle = .grid,
       viewSize: CanvasSize = .zero,
-      isOverviewing: Bool = false
+      isOverviewing: Bool = false,
+      loopTasks: [LoopTask] = [],
+      loopArmed: Set<UUID> = []
     ) {
       self.nodes = nodes
       let presentations = workspacePresentations ?? workspaces
@@ -75,6 +83,9 @@ public struct CanvasFeature {
       self.backgroundStyle = backgroundStyle
       self.viewSize = viewSize
       self.isOverviewing = isOverviewing
+      self.loopTasks = loopTasks
+      self.loopArmed = loopArmed
+      self.loopSproutInFlight = []
     }
 
     public var sceneSnapshot: CanvasSceneSnapshot {
@@ -88,7 +99,9 @@ public struct CanvasFeature {
         maximizedNodeID: maximizedNodeID,
         maximizedRegionID: maximizedRegionID,
         backgroundStyle: backgroundStyle,
-        isOverviewing: isOverviewing
+        isOverviewing: isOverviewing,
+        loopTasks: loopTasks,
+        loopArmed: loopArmed
       )
     }
 
@@ -186,6 +199,26 @@ public struct CanvasFeature {
     case moveToOpenSpace(OpenSpaceTarget)
     /// A swatch on a sticky tile was clicked.
     case stickyColorChanged(CanvasNodeID, StickyColor)
+    /// Grow a goal branch from an agent or terminal. The directory is the one
+    /// captured now; a later `cd` in that shell does not move it.
+    case loopSproutRequested(CanvasNodeID, directory: String, roomID: UUID)
+    case loopSproutPrepared(LoopTask)
+    /// Put a task's tiles back after they were closed. The record is unchanged.
+    case loopRevealPrepared(LoopTask)
+    case loopRevisionSelected(UUID, Int)
+    case loopCollapseToggled(UUID)
+    case loopRetrySubmitted(UUID, String)
+    case loopAttemptSelected(UUID, Int)
+    case loopAbandonSubmitted(UUID, String)
+    case loopRestoreSubmitted(UUID)
+    /// Arms or disarms task loop on an agent or terminal. Does not create or delete a goal.
+    case loopArmToggled(CanvasNodeID)
+    case loopBegin(CanvasNodeID, goal: String, directory: String, roomID: UUID)
+    case loopPlan(UUID, understanding: String, acceptance: String, stepTitle: String)
+    case loopShowChange(UUID, groups: [LoopDiffGroup], snapshot: LoopSnapshot, whileClosed: Bool)
+    case loopShowCheck(
+      UUID, command: String, exitCode: Int?, evidence: String, verdict: String, whileClosed: Bool
+    )
   }
 
   @Dependency(\.uuid) var uuid
@@ -950,7 +983,309 @@ public struct CanvasFeature {
       case let .focusTile(id, fit):
         state.focusTile(id, fit: fit)
         return .none
+
+      case let .loopSproutRequested(sourceID, directory, roomID):
+        guard state.nodes[id: sourceID] != nil,
+          !state.loopSproutInFlight.contains(sourceID.rawValue),
+          !state.loopTasks.contains(where: { $0.sourceTileID == sourceID.rawValue })
+        else { return .none }
+        state.loopSproutInFlight.insert(sourceID.rawValue)
+        return .run { [uuid] send in
+          let task: LoopTask
+          if let capture = try? LoopGit.capture(directory: directory) {
+            let taskID = uuid()
+            task = LoopTask(
+              id: taskID,
+              roomID: roomID,
+              sourceTileID: sourceID.rawValue,
+              directory: directory,
+              revisions: LoopCopy.revisions(
+                directory: directory, fromLastCommit: capture.fromLastCommit
+              ),
+              snapshot: capture.snapshot,
+              groups: capture.groups,
+              checks: LoopCopy.checks(
+                snapshot: capture.snapshot, fromLastCommit: capture.fromLastCommit
+              ),
+              docTileID: uuid(),
+              codeTileID: uuid(),
+              verificationTileID: uuid()
+            )
+          } else {
+            let snapshot = LoopSnapshot.make(head: "", status: "", diff: "")
+            task = LoopTask(
+              id: uuid(),
+              roomID: roomID,
+              sourceTileID: sourceID.rawValue,
+              directory: directory,
+              revisions: LoopCopy.revisions(directory: directory, fromLastCommit: false),
+              snapshot: snapshot,
+              groups: [],
+              checks: [
+                LoopCheck(
+                  name: "采集",
+                  command: "git diff HEAD",
+                  exitCode: nil,
+                  evidence: "这个目录读不到 git。",
+                  verdict: "未采集"
+                ),
+                LoopCheck(
+                  name: "行为验证",
+                  command: "尚未指定",
+                  exitCode: nil,
+                  evidence: "这一步还没有跑行为检查。",
+                  verdict: "未执行"
+                ),
+              ],
+              docTileID: uuid(),
+              codeTileID: uuid(),
+              verificationTileID: uuid()
+            )
+          }
+          await send(.loopSproutPrepared(task))
+        }
+
+      case let .loopSproutPrepared(task):
+        state.loopSproutInFlight.remove(task.sourceTileID)
+        guard !state.loopTasks.contains(where: { $0.sourceTileID == task.sourceTileID }),
+          let source = state.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]
+        else { return .none }
+        state.loopTasks.append(task)
+        let placed = Self.loopFrames(around: source.frame)
+        Self.appendLoopTiles(task, frames: placed, state: &state)
+        state.selection = [CanvasNodeID(rawValue: task.docTileID)]
+        state.focusedNodeID = CanvasNodeID(rawValue: task.docTileID)
+        return .none
+
+      case let .loopRevealPrepared(task):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == task.id }),
+          let source = state.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]
+        else { return .none }
+        var next = task
+        if state.nodes[id: CanvasNodeID(rawValue: next.docTileID)] == nil {
+          next.docTileID = uuid()
+        }
+        if state.nodes[id: CanvasNodeID(rawValue: next.codeTileID)] == nil {
+          next.codeTileID = uuid()
+        }
+        if state.nodes[id: CanvasNodeID(rawValue: next.verificationTileID)] == nil {
+          next.verificationTileID = uuid()
+        }
+        state.loopTasks[index] = next
+        Self.appendShownTiles(next, around: source.frame, state: &state)
+        state.selection = [CanvasNodeID(rawValue: next.docTileID)]
+        state.focusedNodeID = CanvasNodeID(rawValue: next.docTileID)
+        return .none
+
+      case let .loopRevisionSelected(taskID, index):
+        guard let current = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        state.loopTasks[current] = state.loopTasks[current].selectingRevision(index)
+        return .none
+
+      case let .loopCollapseToggled(taskID):
+        guard let nodeID = state.nodes.first(where: {
+          $0.kind == .loopDoc && LoopTileBinding.parse(content: $0.content)?.taskID == taskID
+        })?.id, var binding = LoopTileBinding.parse(content: state.nodes[id: nodeID]?.content ?? "")
+        else { return .none }
+        binding.collapsed.toggle()
+        state.nodes[id: nodeID]?.content = binding.contentValue
+        return .none
+
+      case let .loopRetrySubmitted(taskID, prompt):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        let next = state.loopTasks[index].aimingRetry(prompt: prompt, id: uuid())
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopAttemptSelected(taskID, index):
+        guard let current = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        state.loopTasks[current] = state.loopTasks[current].selectingAttempt(index)
+        return .none
+
+      case let .loopAbandonSubmitted(taskID, prompt):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        let next = state.loopTasks[index].abandoning(prompt: prompt)
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopRestoreSubmitted(taskID):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        let next = state.loopTasks[index].restoring()
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopArmToggled(id):
+        if state.loopArmed.contains(id.rawValue) {
+          state.loopArmed.remove(id.rawValue)
+          return .none
+        }
+        state.loopArmed.insert(id.rawValue)
+        if let task = state.loopTasks.first(where: {
+          $0.sourceTileID == id.rawValue && !$0.abandoned
+        }), let source = state.nodes[id: id] {
+          Self.appendShownTiles(task, around: source.frame, state: &state)
+        }
+        return .none
+
+      case let .loopBegin(sourceID, goal, directory, roomID):
+        guard state.loopArmed.contains(sourceID.rawValue),
+          let source = state.nodes[id: sourceID],
+          case .start(let text) = LoopGate.begin(
+            armed: true,
+            openTask: state.loopTasks.first {
+              $0.sourceTileID == sourceID.rawValue && !$0.abandoned
+            },
+            goal: goal
+          )
+        else { return .none }
+        let task = LoopTask(
+          id: uuid(),
+          roomID: roomID,
+          sourceTileID: sourceID.rawValue,
+          directory: directory,
+          revisions: [
+            LoopRevision(
+              goal: text,
+              understanding: "尚未写下理解。",
+              acceptance: "尚未写下验收。",
+              stepTitle: "尚未分步"
+            ),
+          ],
+          snapshot: LoopSnapshot.make(head: "", status: "", diff: ""),
+          groups: [],
+          checks: [],
+          docTileID: uuid(),
+          codeTileID: uuid(),
+          verificationTileID: uuid()
+        )
+        state.loopTasks.append(task)
+        Self.appendShownTiles(task, around: source.frame, state: &state)
+        state.selection = [CanvasNodeID(rawValue: task.docTileID)]
+        state.focusedNodeID = CanvasNodeID(rawValue: task.docTileID)
+        return .none
+
+      case let .loopPlan(taskID, understanding, acceptance, stepTitle):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        state.loopTasks[index] = state.loopTasks[index].writingPlan(
+          understanding: understanding, acceptance: acceptance, stepTitle: stepTitle
+        )
+        return .none
+
+      case let .loopShowChange(taskID, groups, snapshot, whileClosed):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          let source = state.nodes[id: CanvasNodeID(rawValue: state.loopTasks[index].sourceTileID)]
+        else { return .none }
+        let next = state.loopTasks[index].recordingChange(
+          groups: groups, snapshot: snapshot, whileClosed: whileClosed
+        )
+        state.loopTasks[index] = next
+        Self.appendShownTiles(next, around: source.frame, state: &state)
+        return .none
+
+      case let .loopShowCheck(taskID, command, exitCode, evidence, verdict, whileClosed):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          let source = state.nodes[id: CanvasNodeID(rawValue: state.loopTasks[index].sourceTileID)]
+        else { return .none }
+        let next = state.loopTasks[index].recordingCheck(
+          command: command,
+          exitCode: exitCode,
+          evidence: evidence,
+          verdict: verdict,
+          whileClosed: whileClosed
+        )
+        state.loopTasks[index] = next
+        Self.appendShownTiles(next, around: source.frame, state: &state)
+        return .none
       }
+    }
+  }
+}
+
+extension CanvasFeature {
+  static func loopFrames(around source: CanvasRect) -> (
+    doc: CanvasRect, code: CanvasRect, verification: CanvasRect
+  ) {
+    let gap = 36.0
+    let docSize = defaultSize(for: .loopDoc)
+    let codeSize = defaultSize(for: .loopCode)
+    let verificationSize = defaultSize(for: .loopVerification)
+    let doc = CanvasRect(
+      x: source.maxX + gap,
+      y: source.minY,
+      width: docSize.width,
+      height: docSize.height
+    )
+    let code = CanvasRect(
+      x: doc.maxX + gap,
+      y: doc.minY,
+      width: codeSize.width,
+      height: codeSize.height
+    )
+    let verification = CanvasRect(
+      x: code.minX,
+      y: code.maxY + 28,
+      width: verificationSize.width,
+      height: verificationSize.height
+    )
+    return (doc, code, verification)
+  }
+
+  static func appendShownTiles(
+    _ task: LoopTask, around source: CanvasRect, state: inout State
+  ) {
+    appendMissingLoopTiles(task, frames: loopFrames(around: source), state: &state)
+  }
+
+  static func appendLoopTiles(
+    _ task: LoopTask,
+    frames: (doc: CanvasRect, code: CanvasRect, verification: CanvasRect),
+    state: inout State
+  ) {
+    appendMissingLoopTiles(task, frames: frames, state: &state)
+  }
+
+  static func appendMissingLoopTiles(
+    _ task: LoopTask,
+    frames: (doc: CanvasRect, code: CanvasRect, verification: CanvasRect),
+    state: inout State
+  ) {
+    var tiles: [(UUID, CanvasNodeKind, CanvasRect, LoopTileBinding.Role)] = [
+      (task.docTileID, .loopDoc, frames.doc, .doc),
+    ]
+    if task.showsChange {
+      tiles.append((task.codeTileID, .loopCode, frames.code, .code))
+    }
+    if task.showsVerification {
+      tiles.append((task.verificationTileID, .loopVerification, frames.verification, .verification))
+    }
+    for tile in tiles {
+      let id = CanvasNodeID(rawValue: tile.0)
+      guard state.nodes[id: id] == nil else { continue }
+      state.nodes.append(
+        CanvasNode(
+          id: id,
+          kind: tile.1,
+          title: defaultTitle(for: tile.1),
+          frame: tile.2,
+          content: LoopTileBinding(taskID: task.id, role: tile.3).contentValue,
+          workspaceID: nil
+        )
+      )
     }
   }
 }
@@ -1058,6 +1393,9 @@ func defaultTitle(for kind: CanvasNodeKind) -> String {
   case .drops: "Rain"
   case .noise: "White Noise"
   case .windowStream: "Window"
+  case .loopDoc: "Goal"
+  case .loopCode: "Change"
+  case .loopVerification: "Verification"
   case .placeholder: "Tile"
   }
 }
@@ -1096,6 +1434,12 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     // Wider than the other kinds: it shows somebody else's window, and most
     // windows are landscape. A 16:10-ish tile letterboxes the least.
     CanvasSize(width: 360, height: 250)
+  case .loopDoc:
+    CanvasSize(width: 300, height: 300)
+  case .loopCode:
+    CanvasSize(width: 440, height: 380)
+  case .loopVerification:
+    CanvasSize(width: 360, height: 320)
   case .placeholder:
     CanvasSize(width: 220, height: 140)
   }

@@ -459,10 +459,10 @@ struct AgentToolTests {
     let schema = try harness.tool("mosaic_create_tile").inputSchema
     let kindEnum = try #require(schema["properties"]?["kind"]?["enum"]?.arrayValue)
     #expect(
-      Set(kindEnum.compactMap(\.stringValue)) == Set(CanvasNodeKind.allCases.map(\.rawValue))
+      Set(kindEnum.compactMap(\.stringValue)) == Set(CanvasNodeKind.agentCreatable.map(\.rawValue))
     )
 
-    for kind in CanvasNodeKind.allCases {
+    for kind in CanvasNodeKind.agentCreatable {
       let payload = try await harness.call("mosaic_create_tile", ["kind": .string(kind.rawValue)])
       let id = try #require(payload["tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)))
       let node = try #require(harness.store.canvas.nodes[id: CanvasNodeID(rawValue: id)])

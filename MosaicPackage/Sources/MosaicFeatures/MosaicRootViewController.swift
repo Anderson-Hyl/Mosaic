@@ -148,6 +148,7 @@ public final class MosaicRootViewController: NSViewController {
       {
         self.store.send(.workspaceCameraRequestConsumed(revision: request.revision))
       }
+      self.canvasController?.roomID = self.store.roomID
       self.canvasController?.roomName = self.store.roomName
       self.canvasController?.isLobby = self.store.isLobby
       self.canvasController?.roomTint = self.store.outline.first { $0.id == self.store.roomID }?.tint?

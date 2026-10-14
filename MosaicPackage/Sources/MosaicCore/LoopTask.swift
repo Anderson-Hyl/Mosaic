@@ -1,0 +1,927 @@
+import CryptoKit
+import Foundation
+
+public struct LoopTileBinding: Equatable, Sendable, Codable {
+  public enum Role: String, Equatable, Sendable, Codable {
+    case doc
+    case code
+    case verification
+  }
+
+  public var taskID: UUID
+  public var role: Role
+  /// Doc tiles only. Folding hides the step's Code and Verification tiles.
+  /// It lives on the tile, so canvas undo can put the branch back.
+  public var collapsed: Bool
+
+  public init(taskID: UUID, role: Role, collapsed: Bool = false) {
+    self.taskID = taskID
+    self.role = role
+    self.collapsed = collapsed
+  }
+
+  public static func parse(content: String) -> LoopTileBinding? {
+    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let data = trimmed.data(using: .utf8),
+      let binding = try? JSONDecoder().decode(LoopTileBinding.self, from: data)
+    else { return nil }
+    return binding
+  }
+
+  public var contentValue: String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(self) else { return "" }
+    return String(decoding: data, as: UTF8.self)
+  }
+}
+
+public struct LoopSnapshot: Equatable, Sendable, Codable {
+  public var head: String
+  public var fingerprint: String
+  public var dirty: Bool
+  public var label: String
+
+  public init(head: String, fingerprint: String, dirty: Bool, label: String) {
+    self.head = head
+    self.fingerprint = fingerprint
+    self.dirty = dirty
+    self.label = label
+  }
+
+  public static func make(head: String, status: String, diff: String) -> LoopSnapshot {
+    let dirty = !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let fingerprint = LoopSnapshot.fingerprint(head: head, status: status, diff: diff)
+    let short = head.isEmpty ? "无提交" : String(head.prefix(7))
+    let label = dirty ? "\(short) · 有未提交改动" : short
+    return LoopSnapshot(head: head, fingerprint: fingerprint, dirty: dirty, label: label)
+  }
+
+  public static func fingerprint(head: String, status: String, diff: String) -> String {
+    let digest = SHA256.hash(data: Data("\(head)\n\(status)\n\(diff)".utf8))
+    return digest.map { String(format: "%02x", $0) }.joined().prefix(12).description
+  }
+}
+
+public struct LoopRevision: Equatable, Sendable, Codable {
+  public var goal: String
+  public var understanding: String
+  public var acceptance: String
+  public var stepTitle: String
+
+  public init(goal: String, understanding: String, acceptance: String, stepTitle: String) {
+    self.goal = goal
+    self.understanding = understanding
+    self.acceptance = acceptance
+    self.stepTitle = stepTitle
+  }
+}
+
+public struct LoopDiffFile: Equatable, Sendable, Codable {
+  public var path: String
+  public var patch: String
+  public var noise: Bool
+
+  public init(path: String, patch: String, noise: Bool) {
+    self.path = path
+    self.patch = patch
+    self.noise = noise
+  }
+}
+
+public struct LoopDiffGroup: Equatable, Sendable, Codable {
+  public var title: String
+  public var intent: String
+  public var files: [LoopDiffFile]
+
+  public init(title: String, intent: String, files: [LoopDiffFile]) {
+    self.title = title
+    self.intent = intent
+    self.files = files
+  }
+}
+
+public struct LoopCheck: Equatable, Sendable, Codable {
+  public var name: String
+  public var command: String
+  public var exitCode: Int?
+  public var evidence: String
+  public var verdict: String
+
+  public init(
+    name: String, command: String, exitCode: Int?, evidence: String, verdict: String
+  ) {
+    self.name = name
+    self.command = command
+    self.exitCode = exitCode
+    self.evidence = evidence
+    self.verdict = verdict
+  }
+}
+
+public enum LoopAttemptOutcome: String, Equatable, Sendable, Codable {
+  case recorded
+  case rejected
+  case waiting
+}
+
+public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
+  public var id: UUID
+  public var prompt: String
+  public var snapshot: LoopSnapshot
+  public var groups: [LoopDiffGroup]
+  public var checks: [LoopCheck]
+  public var outcome: LoopAttemptOutcome
+
+  public init(
+    id: UUID,
+    prompt: String = "",
+    snapshot: LoopSnapshot,
+    groups: [LoopDiffGroup],
+    checks: [LoopCheck],
+    outcome: LoopAttemptOutcome
+  ) {
+    self.id = id
+    self.prompt = prompt
+    self.snapshot = snapshot
+    self.groups = groups
+    self.checks = checks
+    self.outcome = outcome
+  }
+}
+
+public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
+  public var id: UUID
+  public var roomID: UUID
+  public var sourceTileID: UUID
+  public var directory: String
+  public var revisions: [LoopRevision]
+  public var selectedRevision: Int
+  public var attempts: [LoopAttempt]
+  public var selectedAttempt: Int
+  public var abandoned: Bool
+  public var abandonPrompt: String
+  /// Change and Verification stay absent until the agent actually records them.
+  public var showsChange: Bool
+  public var showsVerification: Bool
+  /// A record arrived after the switch was turned off. The goal stays open.
+  public var recordedWhileClosed: Bool
+  public var docTileID: UUID
+  public var codeTileID: UUID
+  public var verificationTileID: UUID
+
+  public init(
+    id: UUID,
+    roomID: UUID,
+    sourceTileID: UUID,
+    directory: String,
+    revisions: [LoopRevision],
+    selectedRevision: Int = 0,
+    snapshot: LoopSnapshot,
+    groups: [LoopDiffGroup],
+    checks: [LoopCheck],
+    docTileID: UUID,
+    codeTileID: UUID,
+    verificationTileID: UUID
+  ) {
+    self.id = id
+    self.roomID = roomID
+    self.sourceTileID = sourceTileID
+    self.directory = directory
+    self.revisions = revisions
+    self.selectedRevision = selectedRevision
+    self.attempts = [
+      LoopAttempt(
+        id: id, snapshot: snapshot, groups: groups, checks: checks, outcome: .recorded
+      ),
+    ]
+    self.selectedAttempt = 0
+    self.abandoned = false
+    self.abandonPrompt = ""
+    self.showsChange = false
+    self.showsVerification = false
+    self.recordedWhileClosed = false
+    self.docTileID = docTileID
+    self.codeTileID = codeTileID
+    self.verificationTileID = verificationTileID
+  }
+
+  public var revision: LoopRevision? {
+    guard revisions.indices.contains(selectedRevision) else { return revisions.first }
+    return revisions[selectedRevision]
+  }
+
+  public var attempt: LoopAttempt {
+    if attempts.indices.contains(selectedAttempt) { return attempts[selectedAttempt] }
+    return attempts[0]
+  }
+
+  public var snapshot: LoopSnapshot { attempt.snapshot }
+  public var groups: [LoopDiffGroup] { attempt.groups }
+  public var checks: [LoopCheck] { attempt.checks }
+
+  public func selectingRevision(_ index: Int) -> LoopTask {
+    guard revisions.indices.contains(index) else { return self }
+    var copy = self
+    copy.selectedRevision = index
+    return copy
+  }
+
+  public func selectingAttempt(_ index: Int) -> LoopTask {
+    guard attempts.indices.contains(index) else { return self }
+    var copy = self
+    copy.selectedAttempt = index
+    return copy
+  }
+
+  /// The latest try was wrong. Keep its diff, and aim this same step at a new
+  /// try that has not edited anything yet. A second note before any edit
+  /// replaces the waiting prompt instead of stacking empty tries.
+  public func aimingRetry(prompt: String, id: UUID) -> LoopTask {
+    guard !abandoned, !attempts.isEmpty else { return self }
+    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return self }
+    var copy = self
+    let latest = copy.attempts.count - 1
+    if copy.attempts[latest].outcome == .waiting {
+      copy.attempts[latest].prompt = trimmed
+      copy.selectedAttempt = latest
+      return copy
+    }
+    copy.attempts[latest].outcome = .rejected
+    let base = copy.attempts[latest].snapshot
+    copy.attempts.append(
+      LoopAttempt(
+        id: id,
+        prompt: trimmed,
+        snapshot: base,
+        groups: [],
+        checks: LoopCopy.waitingChecks(),
+        outcome: .waiting
+      )
+    )
+    copy.selectedAttempt = copy.attempts.count - 1
+    return copy
+  }
+
+  public func abandoning(prompt: String) -> LoopTask {
+    guard !abandoned else { return self }
+    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return self }
+    var copy = self
+    copy.abandoned = true
+    copy.abandonPrompt = trimmed
+    return copy
+  }
+
+  public func restoring() -> LoopTask {
+    guard abandoned else { return self }
+    var copy = self
+    copy.abandoned = false
+    return copy
+  }
+
+  public func writingPlan(understanding: String, acceptance: String, stepTitle: String) -> LoopTask {
+    guard revisions.indices.contains(selectedRevision) else { return self }
+    var copy = self
+    var revision = copy.revisions[copy.selectedRevision]
+    let understanding = understanding.trimmingCharacters(in: .whitespacesAndNewlines)
+    let acceptance = acceptance.trimmingCharacters(in: .whitespacesAndNewlines)
+    let stepTitle = stepTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !understanding.isEmpty { revision.understanding = understanding }
+    if !acceptance.isEmpty { revision.acceptance = acceptance }
+    if !stepTitle.isEmpty { revision.stepTitle = stepTitle }
+    copy.revisions[copy.selectedRevision] = revision
+    return copy
+  }
+
+  public func recordingChange(
+    groups: [LoopDiffGroup], snapshot: LoopSnapshot, whileClosed: Bool
+  ) -> LoopTask {
+    guard !attempts.isEmpty else { return self }
+    var copy = self
+    let index = copy.attempts.count - 1
+    copy.attempts[index].groups = groups
+    copy.attempts[index].snapshot = snapshot
+    if copy.attempts[index].outcome == .waiting {
+      copy.attempts[index].outcome = .recorded
+    }
+    copy.showsChange = true
+    if whileClosed { copy.recordedWhileClosed = true }
+    return copy
+  }
+
+  public func recordingCheck(
+    command: String, exitCode: Int?, evidence: String, verdict: String, whileClosed: Bool
+  ) -> LoopTask {
+    guard !attempts.isEmpty else { return self }
+    var copy = self
+    let index = copy.attempts.count - 1
+    let check = LoopCheck(
+      name: "采集",
+      command: command,
+      exitCode: exitCode,
+      evidence: evidence,
+      verdict: verdict
+    )
+    let behavior = copy.attempts[index].checks.first { $0.name == "行为验证" }
+      ?? LoopCheck(
+        name: "行为验证",
+        command: "尚未指定",
+        exitCode: nil,
+        evidence: "这一步还没有跑行为检查。",
+        verdict: "未执行"
+      )
+    copy.attempts[index].checks = [check, behavior]
+    copy.showsVerification = true
+    if whileClosed { copy.recordedWhileClosed = true }
+    return copy
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, roomID, sourceTileID, directory, revisions, selectedRevision
+    case attempts, selectedAttempt, abandoned, abandonPrompt
+    case showsChange, showsVerification, recordedWhileClosed
+    case snapshot, groups, checks
+    case docTileID, codeTileID, verificationTileID
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(UUID.self, forKey: .id)
+    roomID = try container.decode(UUID.self, forKey: .roomID)
+    sourceTileID = try container.decode(UUID.self, forKey: .sourceTileID)
+    directory = try container.decode(String.self, forKey: .directory)
+    revisions = try container.decode([LoopRevision].self, forKey: .revisions)
+    selectedRevision = try container.decode(Int.self, forKey: .selectedRevision)
+    docTileID = try container.decode(UUID.self, forKey: .docTileID)
+    codeTileID = try container.decode(UUID.self, forKey: .codeTileID)
+    verificationTileID = try container.decode(UUID.self, forKey: .verificationTileID)
+    if let stored = try container.decodeIfPresent([LoopAttempt].self, forKey: .attempts),
+      !stored.isEmpty
+    {
+      attempts = stored
+      let index = try container.decodeIfPresent(Int.self, forKey: .selectedAttempt) ?? 0
+      selectedAttempt = stored.indices.contains(index) ? index : 0
+    } else {
+      let snapshot = try container.decode(LoopSnapshot.self, forKey: .snapshot)
+      let groups = try container.decode([LoopDiffGroup].self, forKey: .groups)
+      let checks = try container.decode([LoopCheck].self, forKey: .checks)
+      attempts = [
+        LoopAttempt(
+          id: id, snapshot: snapshot, groups: groups, checks: checks, outcome: .recorded
+        ),
+      ]
+      selectedAttempt = 0
+    }
+    abandoned = try container.decodeIfPresent(Bool.self, forKey: .abandoned) ?? false
+    abandonPrompt = try container.decodeIfPresent(String.self, forKey: .abandonPrompt) ?? ""
+    showsChange = try container.decodeIfPresent(Bool.self, forKey: .showsChange)
+      ?? attempts.contains { !$0.groups.isEmpty }
+    showsVerification = try container.decodeIfPresent(Bool.self, forKey: .showsVerification)
+      ?? attempts.contains { !$0.checks.isEmpty }
+    recordedWhileClosed = try container.decodeIfPresent(Bool.self, forKey: .recordedWhileClosed) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(roomID, forKey: .roomID)
+    try container.encode(sourceTileID, forKey: .sourceTileID)
+    try container.encode(directory, forKey: .directory)
+    try container.encode(revisions, forKey: .revisions)
+    try container.encode(selectedRevision, forKey: .selectedRevision)
+    try container.encode(attempts, forKey: .attempts)
+    try container.encode(selectedAttempt, forKey: .selectedAttempt)
+    try container.encode(abandoned, forKey: .abandoned)
+    try container.encode(abandonPrompt, forKey: .abandonPrompt)
+    try container.encode(showsChange, forKey: .showsChange)
+    try container.encode(showsVerification, forKey: .showsVerification)
+    try container.encode(recordedWhileClosed, forKey: .recordedWhileClosed)
+    try container.encode(docTileID, forKey: .docTileID)
+    try container.encode(codeTileID, forKey: .codeTileID)
+    try container.encode(verificationTileID, forKey: .verificationTileID)
+  }
+}
+
+public struct LoopCurrency: Equatable, Sendable {
+  public var matches: Bool
+  public var historical: String
+  public var currentLine: String
+
+  public init(matches: Bool, historical: String, currentLine: String) {
+    self.matches = matches
+    self.currentLine = currentLine
+    self.historical = historical
+  }
+
+  /// The recorded verdict stays attached to its snapshot. A moved tree
+  /// changes only the current-tree line.
+  public static func judge(
+    recorded: LoopSnapshot, live: LoopSnapshot?, verdict: String
+  ) -> LoopCurrency {
+    let historical = "\(verdict) · \(recorded.label)"
+    guard let live else {
+      return LoopCurrency(
+        matches: false,
+        historical: historical,
+        currentLine: "读不到当前树。上面的结论仍只属于 \(recorded.label)。"
+      )
+    }
+    if live.fingerprint == recorded.fingerprint {
+      return LoopCurrency(
+        matches: true,
+        historical: historical,
+        currentLine: "与这份快照一致。"
+      )
+    }
+    return LoopCurrency(
+      matches: false,
+      historical: historical,
+      currentLine: "已不同。上面的结论只属于 \(recorded.label)，不是当前代码的结果。"
+    )
+  }
+}
+
+public struct LoopBlock: Equatable, Sendable {
+  public enum Tone: Equatable, Sendable {
+    case title
+    case body
+    case path
+    case addition
+    case deletion
+    case meta
+    case historical
+    case current
+  }
+
+  public var tone: Tone
+  public var text: String
+
+  public init(_ tone: Tone, _ text: String) {
+    self.tone = tone
+    self.text = text
+  }
+}
+
+public enum LoopPresentation {
+  public static func doc(_ task: LoopTask) -> [LoopBlock] {
+    guard let revision = task.revision else { return [] }
+    var blocks = [
+      LoopBlock(.title, "目录"),
+      LoopBlock(.path, task.directory),
+      LoopBlock(.meta, "绑定在长出这张 Doc 时。终端里之后的 cd 不会改它。"),
+      LoopBlock(.title, "目标"),
+      LoopBlock(.body, revision.goal),
+      LoopBlock(.title, "理解"),
+      LoopBlock(.body, revision.understanding),
+      LoopBlock(.title, "验收"),
+      LoopBlock(.body, revision.acceptance),
+      LoopBlock(.title, "这一步"),
+      LoopBlock(.body, revision.stepTitle),
+      LoopBlock(.meta, "计划 \(task.selectedRevision + 1) / \(task.revisions.count)"),
+    ]
+    if task.recordedWhileClosed {
+      blocks.append(LoopBlock(.meta, "有一次记入发生在循环关闭之后。"))
+    }
+    if task.abandoned {
+      blocks.insert(LoopBlock(.body, "代码没有退回。"), at: 0)
+      blocks.insert(LoopBlock(.body, task.abandonPrompt), at: 0)
+      blocks.insert(LoopBlock(.title, "方案已放弃"), at: 0)
+    } else if let waiting = task.attempts.last, waiting.outcome == .waiting {
+      blocks.append(LoopBlock(.title, "当前目标仍是这一步"))
+      blocks.append(LoopBlock(.body, waiting.prompt))
+    }
+    return blocks
+  }
+
+  public static func code(_ task: LoopTask) -> [LoopBlock] {
+    var blocks: [LoopBlock] = []
+    if task.abandoned {
+      blocks.append(LoopBlock(.title, "方案已放弃"))
+      blocks.append(LoopBlock(.body, "代码没有退回。"))
+    }
+    if task.attempts.count > 1 {
+      blocks.append(
+        LoopBlock(.meta, "尝试 \(task.selectedAttempt + 1) / \(task.attempts.count)")
+      )
+    }
+    let attempt = task.attempt
+    if attempt.outcome == .rejected {
+      blocks.append(LoopBlock(.meta, "这次尝试已被拒绝。"))
+    }
+    if attempt.outcome == .waiting {
+      blocks.append(LoopBlock(.title, "待重做"))
+      blocks.append(LoopBlock(.body, attempt.prompt))
+      blocks.append(LoopBlock(.body, "还没有按这条意见改代码。上一份差异在前一次尝试里。"))
+      return blocks
+    }
+    blocks.append(
+      LoopBlock(.meta, "快照 \(attempt.snapshot.label)。工作区再改，这里仍是这一版。")
+    )
+    if attempt.groups.isEmpty {
+      blocks.append(LoopBlock(.body, "这一版没有可显示的差异。"))
+      return blocks
+    }
+    for group in attempt.groups {
+      blocks.append(LoopBlock(.title, group.title))
+      blocks.append(LoopBlock(.body, group.intent))
+      for file in group.files {
+        blocks.append(LoopBlock(.path, file.path))
+        for line in file.patch.split(separator: "\n", omittingEmptySubsequences: false) {
+          let text = String(line)
+          if text.hasPrefix("+") {
+            blocks.append(LoopBlock(.addition, text))
+          } else if text.hasPrefix("-") {
+            blocks.append(LoopBlock(.deletion, text))
+          } else {
+            blocks.append(LoopBlock(.meta, text))
+          }
+        }
+      }
+    }
+    return blocks
+  }
+
+  public static func verification(_ task: LoopTask, live: LoopSnapshot?) -> [LoopBlock] {
+    let capture = task.checks.first { $0.name == "采集" }
+    let behavior = task.checks.first { $0.name == "行为验证" }
+    let currency = LoopCurrency.judge(
+      recorded: task.snapshot,
+      live: live,
+      verdict: capture?.verdict ?? "未采集"
+    )
+    var blocks = [
+      LoopBlock(.title, "验收条件"),
+      LoopBlock(.body, task.revision?.acceptance ?? ""),
+      LoopBlock(.title, "实际检查"),
+    ]
+    for check in task.checks {
+      blocks.append(LoopBlock(.body, "\(check.name)：\(check.command)"))
+      let exit = check.exitCode.map { "退出码 \($0)" } ?? "没有退出码"
+      blocks.append(LoopBlock(.meta, "\(exit)。\(check.evidence)"))
+    }
+    blocks.append(LoopBlock(.title, "结论"))
+    blocks.append(LoopBlock(.historical, currency.historical))
+    if let behavior {
+      blocks.append(LoopBlock(.meta, "\(behavior.name)：\(behavior.verdict)。\(behavior.evidence)"))
+    }
+    blocks.append(LoopBlock(.title, "当前树"))
+    blocks.append(LoopBlock(.current, currency.currentLine))
+    return blocks
+  }
+}
+
+public enum LoopDiffGrouping {
+  public static let noiseExtensions: Set<String> = [
+    "png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3", "lock", "pbxproj",
+  ]
+
+  public static func isNoise(_ path: String) -> Bool {
+    let ext = (path as NSString).pathExtension.lowercased()
+    if noiseExtensions.contains(ext) { return true }
+    return path.contains(".xcassets/") || path.contains("node_modules/")
+  }
+
+  public static func groupKey(_ path: String) -> String {
+    let parts = path.split(separator: "/").map(String.init)
+    if parts.count >= 3, parts[0] == "MosaicPackage", parts[1] == "Sources" {
+      return parts[2]
+    }
+    if parts.count >= 3, parts[0] == "MosaicPackage", parts[1] == "Tests" {
+      return "\(parts[2]) 测试"
+    }
+    return parts.first ?? path
+  }
+
+  public static func groups(from diff: String, untracked: [LoopDiffFile] = []) -> [LoopDiffGroup] {
+    var files = parse(diff) + untracked
+    files = files.map { file in
+      var copy = file
+      copy.noise = isNoise(file.path)
+      copy.patch = capped(file.patch, lines: 48)
+      return copy
+    }
+    let noise = files.filter(\.noise)
+    let reading = files.filter { !$0.noise }
+    var grouped: [String: [LoopDiffFile]] = [:]
+    var order: [String] = []
+    for file in reading {
+      let key = groupKey(file.path)
+      if grouped[key] == nil { order.append(key) }
+      grouped[key, default: []].append(file)
+    }
+    var result = order.map { key in
+      let members = grouped[key] ?? []
+      return LoopDiffGroup(title: key, intent: intent(for: members), files: members)
+    }
+    if !noise.isEmpty {
+      result.append(
+        LoopDiffGroup(
+          title: "生成文件和媒体",
+          intent: "\(noise.count) 个文件收在这里，不参与阅读。",
+          files: noise
+        )
+      )
+    }
+    return result
+  }
+
+  public static func parse(_ diff: String) -> [LoopDiffFile] {
+    guard !diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+    var files: [LoopDiffFile] = []
+    var path = ""
+    var lines: [String] = []
+    func flush() {
+      guard !path.isEmpty else { return }
+      files.append(LoopDiffFile(path: path, patch: lines.joined(separator: "\n"), noise: false))
+    }
+    for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+      let text = String(line)
+      if text.hasPrefix("diff --git ") {
+        flush()
+        path = pathFromGitHeader(text)
+        lines = []
+      } else if !path.isEmpty {
+        lines.append(text)
+      }
+    }
+    flush()
+    return files
+  }
+
+  static func pathFromGitHeader(_ line: String) -> String {
+    let rest = String(line.dropFirst("diff --git ".count))
+    guard let token = gitPathTokens(rest).last else { return "" }
+    let path = stripGitSidePrefix(unquoteGitPath(token))
+    return path
+  }
+
+  static func gitPathTokens(_ text: String) -> [String] {
+    var tokens: [String] = []
+    var current = ""
+    var quoted = false
+    var escaped = false
+    for character in text {
+      if escaped {
+        current.append(character)
+        escaped = false
+        continue
+      }
+      if character == "\\" && quoted {
+        escaped = true
+        current.append(character)
+        continue
+      }
+      if character == "\"" {
+        quoted.toggle()
+        current.append(character)
+        continue
+      }
+      if character == " " && !quoted {
+        if !current.isEmpty {
+          tokens.append(current)
+          current = ""
+        }
+        continue
+      }
+      current.append(character)
+    }
+    if !current.isEmpty { tokens.append(current) }
+    return tokens
+  }
+
+  static func unquoteGitPath(_ token: String) -> String {
+    guard token.count >= 2, token.hasPrefix("\""), token.hasSuffix("\"") else { return token }
+    let inner = token.dropFirst().dropLast()
+    var text = ""
+    var bytes: [UInt8] = []
+    func flushBytes() {
+      guard !bytes.isEmpty else { return }
+      text += String(decoding: bytes, as: UTF8.self)
+      bytes.removeAll()
+    }
+    var index = inner.startIndex
+    while index < inner.endIndex {
+      if inner[index] == "\\" {
+        let digitStart = inner.index(after: index)
+        var digits = ""
+        var cursor = digitStart
+        while cursor < inner.endIndex, digits.count < 3, ("0"..."7").contains(inner[cursor]) {
+          digits.append(inner[cursor])
+          cursor = inner.index(after: cursor)
+        }
+        if let value = UInt8(digits, radix: 8), !digits.isEmpty {
+          bytes.append(value)
+          index = cursor
+          continue
+        }
+      }
+      flushBytes()
+      text.append(inner[index])
+      index = inner.index(after: index)
+    }
+    flushBytes()
+    return text
+  }
+
+  static func stripGitSidePrefix(_ path: String) -> String {
+    if path.hasPrefix("b/") || path.hasPrefix("a/") { return String(path.dropFirst(2)) }
+    return path
+  }
+
+  static func intent(for files: [LoopDiffFile]) -> String {
+    let names = files.map { ($0.path as NSString).lastPathComponent }
+    guard let first = names.first else { return "没有文件" }
+    if names.count == 1 { return "改动在 \(first)。" }
+    return "改动在 \(first) 等 \(names.count) 个文件。"
+  }
+
+  static func capped(_ patch: String, lines limit: Int) -> String {
+    let rows = patch.split(separator: "\n", omittingEmptySubsequences: false)
+    guard rows.count > limit else { return patch }
+    return rows.prefix(limit).joined(separator: "\n") + "\n…"
+  }
+}
+
+public struct LoopWire: Equatable, Sendable {
+  public var from: CanvasPoint
+  public var to: CanvasPoint
+  public var label: String?
+
+  public init(from: CanvasPoint, to: CanvasPoint, label: String? = nil) {
+    self.from = from
+    self.to = to
+    self.label = label
+  }
+}
+
+public enum LoopTree {
+  public static func collapsedDocIDs(in nodes: [CanvasNode]) -> Set<UUID> {
+    Set(nodes.compactMap { node in
+      guard node.kind == .loopDoc, let binding = LoopTileBinding.parse(content: node.content),
+        binding.collapsed
+      else { return nil }
+      return binding.taskID
+    })
+  }
+
+  public static func hiddenNodeIDs(tasks: [LoopTask], nodes: [CanvasNode]) -> Set<CanvasNodeID> {
+    let folded = collapsedDocIDs(in: nodes)
+    var hidden: [CanvasNodeID] = []
+    for task in tasks where folded.contains(task.id) {
+      hidden.append(CanvasNodeID(rawValue: task.codeTileID))
+      hidden.append(CanvasNodeID(rawValue: task.verificationTileID))
+    }
+    return Set(hidden)
+  }
+
+  public static func wires(tasks: [LoopTask], nodes: [CanvasNode]) -> [LoopWire] {
+    let byID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id.rawValue, $0) })
+    let hidden = hiddenNodeIDs(tasks: tasks, nodes: nodes)
+    var wires: [LoopWire] = []
+    for task in tasks {
+      guard let source = byID[task.sourceTileID], let doc = byID[task.docTileID] else { continue }
+      wires.append(LoopWire(from: port(.trailing, source.frame), to: port(.leading, doc.frame)))
+      guard !hidden.contains(CanvasNodeID(rawValue: task.codeTileID)),
+        !hidden.contains(CanvasNodeID(rawValue: task.verificationTileID)),
+        let code = byID[task.codeTileID],
+        let verification = byID[task.verificationTileID]
+      else { continue }
+      let step = task.revision?.stepTitle ?? "这一步"
+      wires.append(
+        LoopWire(
+          from: port(.trailing, doc.frame),
+          to: port(.leading, code.frame),
+          label: step
+        )
+      )
+      wires.append(
+        LoopWire(from: port(.trailing, doc.frame), to: port(.leading, verification.frame))
+      )
+    }
+    return wires
+  }
+
+  public enum Edge { case leading, trailing }
+
+  public static func port(_ edge: Edge, _ frame: CanvasRect) -> CanvasPoint {
+    switch edge {
+    case .leading:
+      CanvasPoint(x: frame.minX, y: frame.midY)
+    case .trailing:
+      CanvasPoint(x: frame.maxX, y: frame.midY)
+    }
+  }
+}
+
+public enum LoopCopy {
+  public static func revisions(directory: String, fromLastCommit: Bool) -> [LoopRevision] {
+    let reading = fromLastCommit
+      ? "工作区是干净的，Code 上放的是最近一次提交，用来看版式。"
+      : "Code 上是长出这一步时采集的工作区差异，包含暂存修改。"
+    return [
+      LoopRevision(
+        goal: "把这次检出里的改动读清楚。",
+        understanding: "先看这一步改了什么、结论属于哪一次快照。\(reading)",
+        acceptance: "能指出改动落在哪些文件，并且验证结论没有被后来的修改改写。",
+        stepTitle: "读这一步的差异"
+      ),
+      LoopRevision(
+        goal: "只确认这一步的阅读是否成立，不继续往下做。",
+        understanding: "目录固定为 \(directory)。\(reading)",
+        acceptance: "Doc、Code、Verification 都指向同一次快照，当前树另行显示。",
+        stepTitle: "读这一步的差异"
+      ),
+    ]
+  }
+
+  public static func checks(snapshot: LoopSnapshot, fromLastCommit: Bool) -> [LoopCheck] {
+    let evidence = fromLastCommit
+      ? "工作区没有未提交差异，阅读用的是最近一次提交。"
+      : "差异在长出分支时从 git diff HEAD 和未跟踪文本采集。"
+    return [
+      LoopCheck(
+        name: "采集",
+        command: "git diff HEAD",
+        exitCode: 0,
+        evidence: evidence,
+        verdict: "已采集"
+      ),
+      LoopCheck(
+        name: "行为验证",
+        command: "尚未指定",
+        exitCode: nil,
+        evidence: "这一步还没有跑行为检查。",
+        verdict: "未执行"
+      ),
+    ]
+  }
+
+  public static func waitingChecks() -> [LoopCheck] {
+    [
+      LoopCheck(
+        name: "采集",
+        command: "git diff HEAD",
+        exitCode: nil,
+        evidence: "还没有按这条意见改代码。",
+        verdict: "待重做"
+      ),
+      LoopCheck(
+        name: "行为验证",
+        command: "尚未指定",
+        exitCode: nil,
+        evidence: "这一步还没有跑行为检查。",
+        verdict: "未执行"
+      ),
+    ]
+  }
+}
+
+public enum LoopBegin: Equatable, Sendable {
+  case off
+  case alreadyOpen(UUID)
+  case start(String)
+}
+
+public enum LoopGate {
+  /// The switch decides the next request. It does not invent a goal from history.
+  public static func begin(armed: Bool, openTask: LoopTask?, goal: String) -> LoopBegin {
+    guard armed else { return .off }
+    if let openTask, !openTask.abandoned { return .alreadyOpen(openTask.id) }
+    let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return .off }
+    return .start(trimmed)
+  }
+}
+
+public enum LoopArmStore {
+  public static func load() -> Set<UUID> {
+    guard let data = try? Data(contentsOf: fileURL()),
+      let raw = try? JSONDecoder().decode([String].self, from: data)
+    else { return [] }
+    return Set(raw.compactMap(UUID.init(uuidString:)))
+  }
+
+  public static func save(_ ids: Set<UUID>) {
+    let raw = ids.map(\.uuidString).sorted()
+    guard let data = try? JSONEncoder().encode(raw) else { return }
+    try? data.write(to: fileURL(), options: .atomic)
+  }
+
+  static func fileURL() -> URL {
+    (try? MosaicSupport.directory())?
+      .appendingPathComponent("loop-arms.json")
+      ?? URL(fileURLWithPath: "/tmp/loop-arms.json")
+  }
+}
+
+public extension CanvasNodeKind {
+  var isLoop: Bool {
+    self == .loopDoc || self == .loopCode || self == .loopVerification
+  }
+
+  static var agentCreatable: [CanvasNodeKind] {
+    allCases.filter { !$0.isLoop }
+  }
+}

@@ -14,6 +14,8 @@ final class TerminalNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
+  var onLoopArmToggled: (() -> Void)?
+  var loopArmed = false
   /// An agent tile remembered a session id Mosaic did not choose (Codex).
   var onSessionBound: ((String) -> Void)?
   /// Session ids already stored on other agent tiles, so Codex adoption
@@ -35,6 +37,9 @@ final class TerminalNodeView: NSView {
   private let avatarView = AgentAvatarView(frame: .zero)
   private var titleLeadingConstraint: NSLayoutConstraint?
   private let emptyState = TileEmptyState()
+  private let loopButton = TileTitleBarButton(
+    systemImage: "arrow.triangle.branch", accessibilityLabel: "Task loop"
+  )
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
     accessibilityLabel: "Tile Settings"
@@ -115,6 +120,9 @@ final class TerminalNodeView: NSView {
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     attentionDot.translatesAutoresizingMaskIntoConstraints = false
     attentionTag.translatesAutoresizingMaskIntoConstraints = false
+    loopButton.translatesAutoresizingMaskIntoConstraints = false
+    loopButton.toolTip = "Task loop"
+    addSubview(loopButton)
     addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
@@ -122,6 +130,7 @@ final class TerminalNodeView: NSView {
     addSubview(attentionDot)
     addSubview(attentionTag)
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
+    loopButton.onActivate = { [weak self] in self?.onLoopArmToggled?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
@@ -162,7 +171,7 @@ final class TerminalNodeView: NSView {
 
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
-        lessThanOrEqualTo: settingsButton.leadingAnchor,
+        lessThanOrEqualTo: loopButton.leadingAnchor,
         constant: -8
       ),
 
@@ -179,6 +188,8 @@ final class TerminalNodeView: NSView {
 
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      loopButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
+      loopButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
 
     observeAttention(for: node.id)
@@ -238,6 +249,9 @@ final class TerminalNodeView: NSView {
     titleLabel.stringValue = profile.map { "\($0.name) · \(node.agentTool?.title ?? node.title)" } ?? node.title
     titleLabel.toolTip = profile.map { "\($0.name)\n\($0.instructions)" }
     settingsButton.isHidden = tier == .thumbnail
+    loopButton.isHidden = tier == .thumbnail
+    loopButton.apply(tint: loopArmed ? theme.colors.accent : theme.colors.grayText)
+    loopButton.setAccessibilityLabel(loopArmed ? "Task loop on" : "Task loop")
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
@@ -423,7 +437,8 @@ final class TerminalNodeView: NSView {
   /// everything to the shell, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+    if settingsButton.frame.contains(local) || loopButton.frame.contains(local)
+      || maximizeButton.frame.contains(local)
       || closeButton.frame.contains(local)
     {
       return super.hitTest(point)

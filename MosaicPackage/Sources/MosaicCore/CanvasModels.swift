@@ -44,6 +44,13 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
   /// owns the window, only a picture of it. See
   /// `Documentation/Mosaic · Window Stream Investigation.md`.
   case windowStream
+  /// A development goal hanging off an agent or terminal. The body is a
+  /// binding to a loop task; the reading comes from that record.
+  case loopDoc
+  /// One step's captured diff. The patch stays the snapshot it was recorded on.
+  case loopCode
+  /// One step's checks. A historical verdict stays tied to its snapshot.
+  case loopVerification
   case placeholder
 
   /// Kinds whose title is derived from their body's first line. They are never
@@ -102,6 +109,9 @@ public enum CanvasNodeKind: String, Equatable, Sendable, Codable, CaseIterable {
     case .rain: "cloud.heavyrain"
     case .drops: "cloud.rain"
     case .noise: "waveform"
+    case .loopDoc: "doc.text"
+    case .loopCode: "chevron.left.forwardslash.chevron.right"
+    case .loopVerification: "checkmark.seal"
     case .placeholder: "rectangle.dashed"
     }
   }
