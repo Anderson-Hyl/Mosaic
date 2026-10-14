@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Retry policy reference</title>
+<style>body{font:18px/1.65 system-ui;background:#f6f8fc;color:#172234;max-width:660px;margin:40px auto;padding:24px}h1{font-size:32px}code{background:#e7ecf4;padding:3px 8px}li{margin:12px 0}a{color:#196dcc}section{margin-bottom:60px}</style>
+<p>MOSAIC / TOUR SAMPLE</p><h1>Retry policy</h1><p>A small reference page opened inside a real Web Tile.</p>
+<section><h2>The rule</h2><p>Allow a retry while elapsed time is below <strong>24 hours</strong>. At exactly 24 hours, the retry window has closed.</p><code>0 ≤ elapsed_hours &lt; 24</code></section>
+<section><h2>Acceptance checks</h2><ul><li>23 hours → allowed</li><li>24 hours → rejected</li><li>25 hours → rejected</li><li>Negative time → rejected</li></ul></section>
+<section><h2>Release checklist</h2><p>Read the source, run the four tests, inspect the Git diff, then leave a short handoff note next to the work.</p><a href="details.html">Open the implementation notes →</a></section>

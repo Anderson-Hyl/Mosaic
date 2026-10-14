@@ -1,0 +1,86 @@
+{
+  "duration": 64,
+  "bpm": 120,
+  "cues": [
+    {
+      "t": 0,
+      "type": "hit"
+    },
+    {
+      "t": 2.2,
+      "type": "wipe"
+    },
+    {
+      "t": 8,
+      "type": "connect"
+    },
+    {
+      "t": 10,
+      "type": "connect"
+    },
+    {
+      "t": 14,
+      "type": "wipe"
+    },
+    {
+      "t": 16,
+      "type": "cut"
+    },
+    {
+      "t": 20,
+      "type": "cut"
+    },
+    {
+      "t": 21.25,
+      "type": "confirm"
+    },
+    {
+      "t": 24,
+      "type": "cut"
+    },
+    {
+      "t": 28,
+      "type": "fold"
+    },
+    {
+      "t": 31,
+      "type": "unfold"
+    },
+    {
+      "t": 40,
+      "type": "cut"
+    },
+    {
+      "t": 43.3,
+      "type": "bell"
+    },
+    {
+      "t": 46,
+      "type": "click"
+    },
+    {
+      "t": 49.2,
+      "type": "confirm"
+    },
+    {
+      "t": 35.15,
+      "type": "confirm"
+    },
+    {
+      "t": 52,
+      "type": "cut"
+    },
+    {
+      "t": 54,
+      "type": "click"
+    },
+    {
+      "t": 58,
+      "type": "click"
+    },
+    {
+      "t": 60.6,
+      "type": "resolve"
+    }
+  ]
+}

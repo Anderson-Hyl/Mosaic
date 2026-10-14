@@ -1,0 +1,100 @@
+[
+  {
+    "id": "context",
+    "file": "media/context.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/01-workspace-notes.mp4",
+    "sourceIn": 23.0,
+    "sourceOut": 31.0,
+    "duration": 8.0,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "radial",
+    "file": "media/radial.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/05-radial-inspector.mp4",
+    "sourceIn": 0.8,
+    "sourceOut": 4.8,
+    "duration": 4.0,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "code",
+    "file": "media/code.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/08-navigation.mp4",
+    "sourceIn": 0,
+    "sourceOut": 4,
+    "duration": 4,
+    "crop": [
+      480,
+      350,
+      2060,
+      1294
+    ],
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "tests",
+    "file": "media/tests.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/02-terminal-tests.mp4",
+    "sourceIn": 7,
+    "sourceOut": 11,
+    "duration": 4,
+    "crop": [
+      850,
+      500,
+      1350,
+      848
+    ],
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "fold",
+    "file": "media/fold.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/06-fold-running.mp4",
+    "sourceIn": 0,
+    "sourceOut": 15.4,
+    "duration": 15.4,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "waiting",
+    "file": "media/waiting.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/07-waiting.mp4",
+    "sourceIn": 0,
+    "sourceOut": 11.1,
+    "duration": 11.1,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "navigate",
+    "file": "media/navigate.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/08-navigation.mp4",
+    "sourceIn": 10.3,
+    "sourceOut": 17.4,
+    "duration": 7.1,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  },
+  {
+    "id": "close",
+    "file": "media/close.mp4",
+    "source": "/Users/anderson/Desktop/Mosaic-Walkthrough-Edited/chapters/09-web-image.mp4",
+    "sourceIn": 18.8,
+    "sourceOut": 22.8,
+    "duration": 4.0,
+    "crop": null,
+    "speed": 1,
+    "preparedResolution": "native source crop"
+  }
+]

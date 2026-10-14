@@ -1,0 +1,15 @@
+{
+  "name": "mosaic-playful-cutout-v5",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preview": "node server.mjs 4185",
+    "render": "node render.mjs",
+    "qa": "node qa.mjs",
+    "score": "node score.mjs",
+    "finish": "node finish.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}

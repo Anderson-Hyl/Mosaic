@@ -23,3 +23,21 @@ MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__/
 Design/Icons/blender/png/
 # Blender's own backup of the last saved .blend
 *.blend1
+
+# HyperFrames brag scratch at the repo root.
+/brag-output/
+/brag-output-site/
+
+# Motion-tour drafts before the playful cutout.
+/Design/Marketing/motion-tour-v1/
+/Design/Marketing/motion-tour-v2/
+/Design/Marketing/motion-tour-v3/
+/Design/Marketing/motion-tour-v4/
+
+# Playful cutout: installed Playwright (a symlink) and rendered output.
+/Design/Marketing/motion-tour-v5/motion-studio/node_modules
+/Design/Marketing/motion-tour-v5/motion-studio/out/
+
+# Walkthrough capture day. The driver only copies web-demo/.
+/Design/FunctionalTour/2026-09-28/*
+!/Design/FunctionalTour/2026-09-28/web-demo/
