@@ -235,11 +235,16 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceIdentityEditRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopRevisionSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
   public var loopCollapseToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var loopPinToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopAttemptSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
-  public var loopRetry: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
+  public var loopRetry: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
   public var loopAbandon: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
+  public var loopAdvance: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
+  public var loopLimitedAccept: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
+  public var loopReuseRecord: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
+  public var loopObserve: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
   public var loopRestore: @MainActor @Sendable (UUID) -> Void = { _ in }
-  public var loopArmToggled: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
+  public var loopArmToggled: @MainActor @Sendable (CanvasNodeID, Bool) -> Void = { _, _ in }
 
   public init(
     viewportSettled: @escaping @MainActor @Sendable (CanvasViewport) -> Void = { _ in },

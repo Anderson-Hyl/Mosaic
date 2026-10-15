@@ -104,20 +104,20 @@ struct AgentSessionTests {
       == "claude --session-id 00000000-0000-0000-0000-000000000001")
     #expect(AgentTool.claude.startupCommand(sessionID: id, resuming: true)
       == "claude --resume 00000000-0000-0000-0000-000000000001")
-    #expect(AgentTool.grok.startupCommand(sessionID: id, resuming: false) == "grok")
+    #expect(AgentTool.grok.startupCommand(sessionID: id, resuming: false) == "grok --no-leader")
     #expect(
       AgentTool.grok.startupCommand(
         sessionID: id,
         resuming: false,
         workingDirectory: "/tmp/proj"
-      ) == "grok --cwd '/tmp/proj'"
+      ) == "grok --no-leader --cwd '/tmp/proj'"
     )
     #expect(
       AgentTool.grok.startupCommand(
         sessionID: id,
         resuming: true,
         workingDirectory: "/tmp/proj"
-      ) == "grok --cwd '/tmp/proj' --resume 00000000-0000-0000-0000-000000000001"
+      ) == "grok --no-leader --cwd '/tmp/proj' --resume 00000000-0000-0000-0000-000000000001"
     )
     #expect(AgentTool.codex.startupCommand(sessionID: id, resuming: false) == "codex")
     #expect(AgentTool.codex.startupCommand(sessionID: id, resuming: true)
@@ -143,7 +143,7 @@ struct AgentSessionTests {
       locator: locator
     )
     #expect(plan?.isResuming == false)
-    #expect(plan?.command == "grok --cwd '/tmp/mosaic-proj'")
+    #expect(plan?.command == "grok --no-leader --cwd '/tmp/mosaic-proj'")
   }
 
   @Test
@@ -310,7 +310,7 @@ struct AgentSessionTests {
       #expect(boundPlan.isResuming)
       #expect(
         boundPlan.command
-          == "grok --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
+          == "grok --no-leader --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
       )
 
       let recovered = CanvasNode(
@@ -325,7 +325,7 @@ struct AgentSessionTests {
       #expect(recoveredPlan.isResuming)
       #expect(
         recoveredPlan.command
-          == "grok --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
+          == "grok --no-leader --cwd '\(sessionCwd)' --resume \(stored.uuidString.lowercased())"
       )
       #expect(
         AgentTileConfiguration.parse(content: recoveredPlan.content)?.workingDirectory
@@ -351,7 +351,7 @@ struct AgentSessionTests {
       )
       #expect(plan.isResuming)
       #expect(plan.sessionID == stored)
-      #expect(plan.command == "grok --cwd '\(cwd)' --resume \(stored.uuidString.lowercased())")
+      #expect(plan.command == "grok --no-leader --cwd '\(cwd)' --resume \(stored.uuidString.lowercased())")
     }
   }
 
@@ -374,7 +374,7 @@ struct AgentSessionTests {
         AgentLaunch.plan(node: node, workingDirectory: cwd, locator: locator)
       )
       #expect(plan.isResuming)
-      #expect(plan.command == "grok --cwd '\(cwd)' --resume \(id.rawValue.uuidString.lowercased())")
+      #expect(plan.command == "grok --no-leader --cwd '\(cwd)' --resume \(id.rawValue.uuidString.lowercased())")
       #expect(plan.content == "grok")
     }
   }

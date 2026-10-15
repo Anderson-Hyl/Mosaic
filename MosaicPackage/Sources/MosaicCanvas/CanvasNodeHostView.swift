@@ -90,6 +90,8 @@ final class CanvasNodeHostView: NSView {
     contentView == nil && tier != .thumbnail && !isOverviewing
   }
 
+  private var appliedSupplementaryState: CanvasNodeSupplementaryState?
+
   func update(
     node: CanvasNode,
     tier: NodeRenderTier,
@@ -100,11 +102,13 @@ final class CanvasNodeHostView: NSView {
     attention: TileAttentionStore? = nil,
     deferContent: Bool = false
   ) {
+    let supplementaryState = contentFactory.supplementaryState(for: node)
     // Skip until the host has been updated in a window — first responder
     // restore only works after addSubview.
     if contentView != nil,
       appliedInWindow,
       appliedNode == node,
+      appliedSupplementaryState == supplementaryState,
       self.tier == tier,
       appliedIsSelected == isSelected,
       self.zoom == zoom,
@@ -114,6 +118,7 @@ final class CanvasNodeHostView: NSView {
       return
     }
     appliedNode = node
+    appliedSupplementaryState = supplementaryState
     appliedIsSelected = isSelected
     appliedInWindow = window != nil
     nodeID = node.id

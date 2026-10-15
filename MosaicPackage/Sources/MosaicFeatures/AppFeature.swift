@@ -1021,6 +1021,7 @@ public struct AppFeature {
       .canvas(.loopSproutPrepared),
       .canvas(.loopRevealPrepared),
       .canvas(.loopCollapseToggled),
+      .canvas(.loopPinToggled),
       .setWorkspaceMembership,
       .setWorkspaceShortcut,
       .workspaceHubMoveCommitted,
@@ -1616,6 +1617,11 @@ public struct AppFeature {
           loopTasks: Self.storedLoopTasks(roomID: snapshot.roomID),
           loopArmed: Self.storedLoopArms()
         )
+        for task in state.canvas.loopTasks where task.isOpen || state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] != nil {
+          let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
+            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]!.frame
+          CanvasFeature.appendShownTiles(task, around: source, state: &state.canvas)
+        }
         state.expandedWorkspaceID = nil
         state.revealedWorkspaceMemberIDs.removeAll()
         state.workspaceCameraRequest = nil
@@ -2986,6 +2992,11 @@ public struct AppFeature {
           loopTasks: Self.storedLoopTasks(roomID: snapshot.roomID),
           loopArmed: Self.storedLoopArms()
         )
+        for task in state.canvas.loopTasks where task.isOpen || state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] != nil {
+          let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
+            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]!.frame
+          CanvasFeature.appendShownTiles(task, around: source, state: &state.canvas)
+        }
         state.phase = .ready
         return .none
 
@@ -3081,19 +3092,21 @@ public struct AppFeature {
 
       case .canvas(.loopArmToggled):
         Self.storeLoopArms(state.canvas.loopArmed)
+        if let roomID = state.roomID { Self.storeLoopTasks(state.canvas.loopTasks, roomID: roomID) }
         return persistCanvasEffect(state: state)
 
-      case .canvas(.loopSproutPrepared), .canvas(.loopRevealPrepared),
+      case .canvas(.loopTaskUpdated), .canvas(.loopSproutPrepared), .canvas(.loopRevealPrepared),
         .canvas(.loopRevisionSelected), .canvas(.loopRetrySubmitted),
         .canvas(.loopAttemptSelected), .canvas(.loopAbandonSubmitted),
-        .canvas(.loopRestoreSubmitted), .canvas(.loopBegin),
+        .canvas(.loopRestoreSubmitted), .canvas(.loopObservationRecorded),
+        .canvas(.loopLimitedAccept), .canvas(.loopRecordReused), .canvas(.loopBegin),
         .canvas(.loopPlan), .canvas(.loopShowChange), .canvas(.loopShowCheck):
         if let roomID = state.roomID {
           Self.storeLoopTasks(state.canvas.loopTasks, roomID: roomID)
         }
         return persistCanvasEffect(state: state)
 
-      case .canvas(.loopCollapseToggled):
+      case .canvas(.loopCollapseToggled), .canvas(.loopPinToggled):
         return persistCanvasEffect(state: state)
 
       case .canvas:

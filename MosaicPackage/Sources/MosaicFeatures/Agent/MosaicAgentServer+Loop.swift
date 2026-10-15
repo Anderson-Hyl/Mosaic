@@ -1,0 +1,570 @@
+import ComposableArchitecture
+import Foundation
+import MosaicCore
+import MosaicMCP
+import MosaicPersistence
+
+struct LoopCommandEvidence {
+  var taskID: UUID
+  var runID: UUID?
+  var command: String
+  var exitCode: Int?
+  var output: String
+  var snapshot: LoopSnapshot?
+}
+
+struct LoopToolDispatch {
+  var taskID: UUID
+  var runID: UUID?
+  var promptID: String?
+  var tool: String
+}
+
+extension MosaicAgentServer {
+  func loopTask(_ id: UUID) -> LoopTask? {
+    if let task = store.state.canvas.loopTasks.first(where: { $0.id == id }) { return task }
+    @Dependency(\.context) var context
+    return context == .live ? try? LoopTaskArchive.loadAll().first { $0.id == id } : nil
+  }
+
+  func saveLoop(_ task: LoopTask) throws {
+    @Dependency(\.context) var context
+    if context == .live {
+      var all = try LoopTaskArchive.loadAll()
+      all.removeAll { $0.id == task.id }
+      all.append(task)
+      // Do not grant execution when saving the task failed.
+      try LoopTaskArchive.saveAll(all)
+    }
+    if store.state.roomID == task.roomID { store.send(.canvas(.loopTaskUpdated(task))) }
+  }
+
+  func activeLoop(session: String) -> LoopTask? {
+    if let id = loopSessions[session], let task = loopTask(id), task.isOpen { return task }
+    if let task = store.state.canvas.loopTasks.last(where: { $0.sourceSessionID == session && $0.isOpen }) { return task }
+    @Dependency(\.context) var context
+    return context == .live ? try? LoopTaskArchive.loadAll().last { $0.sourceSessionID == session && $0.isOpen } : nil
+  }
+
+  func checkedLoop(_ arguments: JSONValue, phase: LoopPhase) throws -> LoopTask {
+    let id = try parseUUID(arguments["task_id"], field: "task_id")
+    guard let task = loopTask(id), task.phase == phase, task.isOpen,
+      store.state.canvas.loopArmed.contains(task.sourceTileID),
+      (try? checkedLoopOrigin(arguments)) == task.sourceTileID,
+      loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID),
+      let run = arguments["run_id"]?.stringValue, run == task.runID?.uuidString
+    else { throw MCPToolFailure("The task phase or run_id changed. Read the latest Task loop hook context; do not overwrite an older run.") }
+    return task
+  }
+
+  func loopInstructions(_ task: LoopTask) -> String {
+    let identity = "task_id=\(task.id.uuidString), run_id=\(task.runID?.uuidString ?? "")"
+    if task.phase == .planning {
+      return """
+        Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
+        First verify that this checkout is the actual project requested; a fixture is not the product. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
+        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press 开始这一步 in the Doc tile. Do not start implementation in this turn.
+        Latest feedback: \(task.feedback)
+        """
+    }
+    if task.phase == .implementing {
+      let checkInstructions = managedAgents?.owns(task.sourceTileID) == true
+        ? "Use mosaic_loop_run_check with task_id, run_id, a new UUID check_id, the exact command and its purpose. Mosaic asks the user to approve the command, runs it and records its actual evidence. Reuse the same check_id if retrying the same request. Do not also record that check through mosaic_loop_check."
+        : "Run the relevant checks. If the adapter supplies a Mosaic evidence_id, record the check through mosaic_loop_check with that evidence_id and what it proves."
+      return """
+        Mosaic Task loop: \(identity). Work in \(task.directory). Implement ONLY the first step: \(task.adoptedPlan?.stepTitle ?? "").
+        Acceptance: \(task.adoptedPlan?.acceptance ?? ""). Feedback: \(task.feedback).
+        After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict 结果未知 and explain the missing evidence; never infer a pass from tool completion alone. If a check cannot run, record verdict 未执行 and the reason. Do not claim unrun checks passed. Then stop for the user to inspect; do not proceed to another step, commit, or create rooms to demonstrate the feature.
+        """
+    }
+    if let step = LoopStepProjection.current(task) {
+      let limit = step.limitation.map { "限制：\($0)。" } ?? ""
+      return """
+        Mosaic Task loop \(identity). \(step.headline). \(limit)尝试 \(step.attemptNumber)，计划 v\(step.planVersion)，代码版本 \(step.codeVersion)。
+        Stop this turn. Do not modify files and do not start the next step. A passed check is not acceptance.
+        """
+    }
+    return "Mosaic Task loop \(identity): \(task.phase.title). Stop this turn. The user will start implementation from the Doc tile; do not modify files."
+  }
+
+  func loopStatusTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_status", description: "Read the Task loop connection, enabled intent, current phase and permitted next action for this bound agent session. This never starts or resumes execution.",
+      inputSchema: objectSchema(properties: [:], required: [])) { @MainActor [weak self] arguments in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      let source = try self.checkedLoopOrigin(arguments)
+      var result: [String: JSONValue] = [
+        "connected": .bool(self.loopConnections.isReady(tileID: source)),
+        "enabled": .bool(self.store.state.canvas.loopArmed.contains(source)),
+        "protocol_version": .number(Double(LoopConnectionState.protocolVersion))
+      ]
+      if let session = self.loopConnections.bindings[source]?.sessionID,
+        let task = self.activeLoop(session: session) { result["task"] = self.loopResult(task) }
+      return .object(result)
+    }
+  }
+
+  func loopBeginTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_begin", description: "Return the goal created from the user's actual Task loop request. Compatibility alias; use mosaic_loop_status to read context. Only the session adapter can bind a new user request.",
+      inputSchema: objectSchema(properties: ["goal": stringProperty("Original user request."), "source_tile_id": stringProperty("Source tile UUID.")], required: ["goal"])) { @MainActor [weak self] arguments in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      let source = try self.checkedLoopOrigin(arguments)
+      guard let task = self.store.state.canvas.loopTasks.last(where: { $0.sourceTileID == source && $0.isOpen }) else {
+        throw MCPToolFailure("No hooked request has started. Wait for the tile to show a ready connection, enable Task loop, then submit the request normally.")
+      }
+      return self.loopResult(task)
+    }
+  }
+
+  func loopResult(_ task: LoopTask) -> JSONValue {
+    var fields: [String: JSONValue] = [
+      "task_id": .string(task.id.uuidString), "run_id": .string(task.runID?.uuidString ?? ""),
+      "phase": .string(task.phase.rawValue), "next": .string(loopInstructions(task)),
+    ]
+    if let step = LoopStepProjection.current(task) {
+      fields["judgment"] = .string(step.judgment)
+      fields["headline"] = .string(step.headline)
+      fields["attempt"] = .number(Double(step.attemptNumber))
+      fields["plan_version"] = .number(Double(step.planVersion))
+      fields["code_version"] = .string(step.codeVersion)
+      if let limitation = step.limitation { fields["limitation"] = .string(limitation) }
+    }
+    return .object(fields)
+  }
+
+  func loopPlanTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_plan", description: "Publish the complete plan for the current planning turn. The Doc updates; implementation remains blocked until the user starts it.",
+      inputSchema: objectSchema(properties: ["task_id": stringProperty("From hook context."), "run_id": stringProperty("From hook context."),
+        "understanding": stringProperty("Goal, scope, assumptions and exclusions."), "acceptance": stringProperty("Observable acceptance conditions and intended checks."),
+        "steps": .object(["type": "array", "items": ["type": "string"], "minItems": 1]),
+        "observation_gap": stringProperty("Human observation still required after automatic checks pass. Omit when this step has no such gap.")],
+        required: ["task_id", "run_id", "understanding", "acceptance", "steps"])) { @MainActor [weak self] arguments in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      let task = try self.checkedLoop(arguments, phase: .planning)
+      let understanding = try requireNonEmpty(arguments["understanding"], field: "understanding")
+      let acceptance = try requireNonEmpty(arguments["acceptance"], field: "acceptance")
+      let steps = arguments["steps"]?.arrayValue?.compactMap(\.stringValue).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
+      guard !steps.isEmpty else { throw MCPToolFailure("At least one concrete step is required.") }
+      let updated = task.writingPlan(
+        understanding: understanding, acceptance: acceptance, stepTitle: steps[0], steps: steps,
+        observationGap: arguments["observation_gap"]?.stringValue
+      )
+      try self.saveLoop(updated)
+      return self.loopResult(updated)
+    }
+  }
+
+  func loopChangeTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_change", description: "Capture this step's real diff against its starting tree. Include intent and code-review findings in summary.",
+      inputSchema: objectSchema(properties: ["task_id": stringProperty("From hook context."), "run_id": stringProperty("From hook context."),
+        "summary": stringProperty("Behavior changed, review findings, unresolved concerns.")], required: ["task_id", "run_id", "summary"])) { @MainActor [weak self] arguments in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      let task = try self.checkedLoop(arguments, phase: .implementing)
+      let summary = try requireNonEmpty(arguments["summary"], field: "summary")
+      let capture = try await Task.detached { try LoopGit.capture(directory: task.directory, baselineTree: task.baselineTree) }.value
+      var current = try self.checkedLoop(arguments, phase: .implementing)
+      var groups = capture.groups
+      if groups.isEmpty { groups = [LoopDiffGroup(title: "本步记录", intent: summary, files: [])] }
+      else { groups[0].intent = summary }
+      current = current.recordingChange(groups: groups, snapshot: capture.snapshot,
+        whileClosed: !self.store.state.canvas.loopArmed.contains(task.sourceTileID))
+      try self.saveLoop(current)
+      return self.loopResult(current)
+    }
+  }
+
+  func loopCheckTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_check", description: "Record a check using evidence_id from a real shell tool result. Without verifiable evidence, only 未执行 or 结果未知 can be recorded; never a pass. Exit codes come from the tool event.",
+      inputSchema: objectSchema(properties: ["task_id": stringProperty("From hook context."), "run_id": stringProperty("From hook context."),
+        "evidence_id": stringProperty("From the shell result hook."), "command": stringProperty("Command, or intended check if not run."),
+        "evidence": stringProperty("Behavior this check proves, or why execution/evidence is unavailable."), "verdict": stringProperty("Use 未执行 if not run, or 结果未知 if no verifiable evidence_id exists.")], required: ["task_id", "run_id", "command", "evidence"])) { @MainActor [weak self] arguments in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      var task = try self.checkedLoop(arguments, phase: .implementing)
+      let explanation = try requireNonEmpty(arguments["evidence"], field: "evidence")
+      let command = try requireNonEmpty(arguments["command"], field: "command")
+      if let id = arguments["evidence_id"]?.stringValue {
+        guard let evidence = self.loopEvidence[id], evidence.taskID == task.id, evidence.runID == task.runID,
+          evidence.command == command, let snapshot = evidence.snapshot,
+          snapshot.fingerprint == task.attempts.last?.snapshot.fingerprint, task.showsChange else {
+          throw MCPToolFailure("Evidence does not match this captured code. Record the change, run the check on that tree, then record its evidence_id.")
+        }
+        task = task.recordingCheck(command: command, exitCode: evidence.exitCode,
+          evidence: explanation + "\n" + evidence.output,
+          verdict: evidence.exitCode == nil ? "结果未知" : evidence.exitCode == 0 ? "通过" : "失败", whileClosed: !self.store.state.canvas.loopArmed.contains(task.sourceTileID))
+      } else {
+        guard let verdict = arguments["verdict"]?.stringValue, ["未执行", "结果未知"].contains(verdict) else { throw MCPToolFailure("A passed check needs actual tool evidence.") }
+        task = task.recordingCheck(command: command, exitCode: nil, evidence: explanation, verdict: verdict, whileClosed: false)
+      }
+      try self.saveLoop(task)
+      return self.loopResult(task)
+    }
+  }
+
+  public func advanceLoop(_ id: UUID, decision: LoopDecisionContext? = nil) async throws {
+    guard var task = loopTask(id) else { throw MCPToolFailure("找不到目标。") }
+    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("计划或尝试已更新，请阅读当前版本后再确认。") }
+    guard loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID) else { throw MCPToolFailure("原会话尚未接入或连接已失效。") }
+    if task.phase == .awaitingReview {
+      task.phase = .completed
+      try saveLoop(task)
+      return
+    }
+    guard task.phase == .planReady, store.state.canvas.loopArmed.contains(task.sourceTileID) else {
+      throw MCPToolFailure("请开启 Task loop，并等待完整计划。")
+    }
+    try await startLoopAttempt(task, feedback: task.feedback)
+  }
+
+  public func retryLoop(_ id: UUID, prompt: String, decision: LoopDecisionContext? = nil) async throws {
+    guard let task = loopTask(id), task.phase == .awaitingReview,
+      !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("请先写下这一步需要修正的地方。") }
+    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("尝试已更新，请阅读当前版本后再重做。") }
+    guard store.state.canvas.loopArmed.contains(task.sourceTileID) else { throw MCPToolFailure("请先打开 Task loop。") }
+    try await startLoopAttempt(task, feedback: prompt)
+  }
+
+  private func startLoopAttempt(_ original: LoopTask, feedback: String) async throws {
+    guard let session = original.sourceSessionID, !loopBusySessions.contains(session),
+      loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
+      (managedAgents?.owns(original.sourceTileID) == true || terminalRuntime.isRunning(CanvasNodeID(rawValue: original.sourceTileID))) else {
+      throw MCPToolFailure("请等待原 Agent 结束当前回复，并保持该会话打开。")
+    }
+    let baseline = try await Task.detached { try LoopGit.checkpoint(directory: original.directory) }.value
+    guard let latest = loopTask(original.id), latest.runID == original.runID,
+      store.state.canvas.loopArmed.contains(original.sourceTileID),
+      loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
+      !loopBusySessions.contains(session),
+      latest.phase == .planReady || latest.phase == .awaitingReview else { throw MCPToolFailure("计划状态已改变，请重新开始。") }
+    var task = original
+    task.baselineTree = baseline
+    task.runID = UUID()
+    task.phase = .implementing
+    task.failure = nil
+    task.feedback = feedback
+    task.showsChange = false
+    task.showsVerification = false
+    let startingSnapshot = LoopGit.liveSnapshot(directory: task.directory) ?? task.snapshot
+    if task.attempts.count == 1, task.attempts[0].groups.isEmpty, task.attempts[0].checks.isEmpty {
+      task.attempts.removeAll()
+    }
+    task.attempts.append(LoopAttempt(
+      id: task.runID!, prompt: feedback, snapshot: startingSnapshot, groups: [], checks: [], outcome: .waiting,
+      planRevision: task.activeRevision
+    ))
+    task.selectedAttempt = task.attempts.count - 1
+    loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
+    let text = "Mosaic：用户已开始这一步。\n" + loopInstructions(task)
+    loopPendingStarts[task.id] = text
+    try saveLoop(task)
+    do {
+      if managedAgents?.owns(task.sourceTileID) == true { try managedAgents?.enqueue(task.sourceTileID, text: text) }
+      else { _ = try terminalRuntime.sendLoopInput(CanvasNodeID(rawValue: task.sourceTileID), session, text, true) }
+    }
+    catch {
+      loopPendingStarts[task.id] = nil
+      task.pause("无法发送到原会话：\(error.localizedDescription)")
+      try saveLoop(task)
+      throw error
+    }
+  }
+
+  func loopEventTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_event", description: "Internal Grok lifecycle adapter. Do not call this from the model.",
+      inputSchema: objectSchema(properties: ["event": .object(["type": "object"]), "source_tile_id": stringProperty("Runtime source.")], required: ["event"])) { @MainActor [weak self] args in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      return try await self.receiveLoopEvent(args)
+    }
+  }
+
+  /// The origin is supplied by the adapter, not by a model-visible field.
+  func checkedLoopOrigin(_ args: JSONValue, requireBridge: Bool = true) throws -> UUID {
+    guard args["protocol_version"]?.numberValue == Double(LoopConnectionState.protocolVersion),
+      let tile = args["source_tile_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+      let launch = args["launch_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+      let instance = args["instance_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+      loopConnections.matches(tileID: tile, launchID: launch, instanceID: instance) else {
+      throw MCPToolFailure("This adapter is not bound to the current Mosaic tile launch.")
+    }
+    if requireBridge {
+      guard let bridge = args["bridge_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+        loopConnections.bindings[tile]?.bridgeID == bridge else {
+        throw MCPToolFailure("The MCP connection was replaced. Reconnect the source session.")
+      }
+    }
+    return tile
+  }
+
+  func loopTransportTool() -> MCPTool {
+    MCPTool(name: "mosaic_loop_transport", description: "Internal adapter handshake, not a model tool.",
+      inputSchema: objectSchema(properties: [:], required: [])) { @MainActor [weak self] args in
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
+      let tile = try self.checkedLoopOrigin(args, requireBridge: false)
+      let bridge = try parseUUID(args["bridge_id"], field: "bridge_id")
+      switch args["state"]?.stringValue {
+      case "listed": self.loopConnections.bridgeConnected(tileID: tile, bridgeID: bridge, listed: true)
+      case "heartbeat":
+        guard self.loopConnections.bindings[tile]?.bridgeID == bridge else { throw MCPToolFailure("Stale bridge.") }
+        self.loopConnections.bridgeConnected(tileID: tile, bridgeID: bridge, listed: false)
+      case "closed": self.loopConnections.bridgeClosed(tileID: tile, bridgeID: bridge)
+      default: throw MCPToolFailure("Unknown bridge state.")
+      }
+      self.checkLoopConnections()
+      return ["connected": .bool(self.loopConnections.isReady(tileID: tile))]
+    }
+  }
+
+  public func toggleLoop(_ source: CanvasNodeID) throws {
+    try setLoopEnabled(source, enabled: !store.state.canvas.loopArmed.contains(source.rawValue))
+  }
+
+  public func setLoopEnabled(_ source: CanvasNodeID, enabled: Bool) throws {
+    guard let node = store.state.canvas.nodes[id: source], node.kind == .terminal || node.kind == .agent else {
+      throw MCPToolFailure("来源 Tile 已经不存在，Loop 开关未生效。")
+    }
+    let wasOn = store.state.canvas.loopArmed.contains(source.rawValue)
+    guard !enabled || loopConnections.isReady(tileID: source.rawValue) else {
+      throw MCPToolFailure("Loop 尚未接入，当前仍是普通会话。等待插件注册完成后，在新建的 Grok tile 中连接。")
+    }
+    if enabled, ManagedAgentConfiguration.parse(node.content) != nil,
+      ManagedAgentSessionStore.shared.entries[source.rawValue]?.loopAvailable != true {
+      throw MCPToolFailure("这个会话尚未确认 Loop 阶段控制，开关未生效。")
+    }
+    // A delayed view or repeated click must never reverse an already applied
+    // enable request. Success acknowledges the authoritative reducer state.
+    guard enabled != wasOn else { return }
+    store.send(.canvas(.loopArmToggled(source)))
+    guard store.state.canvas.loopArmed.contains(source.rawValue) == enabled else {
+      throw MCPToolFailure("Loop 状态未能更新，请重试。")
+    }
+    guard wasOn else { return }
+    cancelLoopChecks(source: source.rawValue)
+    for task in store.state.canvas.loopTasks where task.sourceTileID == source.rawValue && task.isOpen {
+      loopPendingStarts[task.id] = nil
+      if task.phase == .stopping {
+        loopStopRequests[task.id] = Date()
+        // Ctrl+C requests cancellation from this Grok TUI; it does not kill
+        // the terminal. Only its matching completion hook confirms a stop.
+        do {
+          guard let session = task.sourceSessionID else { throw MCPToolFailure("Missing session.") }
+          if managedAgents?.owns(source.rawValue) == true { managedAgents?.stop(source.rawValue) }
+          else { _ = try terminalRuntime.sendLoopInput(source, session, "\u{03}", false) }
+        }
+        catch {
+          var unknown = task
+          unknown.phase = .executionUnknown
+          unknown.failure = "停止请求未送达。请在原终端中断；已有记录保留。"
+          try saveLoop(unknown)
+        }
+      }
+    }
+  }
+
+  func checkLoopConnections(now: Date = Date()) {
+    _ = loopConnections.expire(now: now)
+    managedAgents?.refreshConnections()
+    var tasks = store.state.canvas.loopTasks
+    @Dependency(\.context) var context
+    if context == .live, let archived = try? LoopTaskArchive.loadAll() {
+      let loaded = Set(tasks.map(\.id))
+      tasks += archived.filter { !loaded.contains($0.id) }
+    }
+    for var task in tasks where [.planning, .implementing, .stopping].contains(task.phase) {
+      let stopTimedOut = task.phase == .stopping && loopStopRequests[task.id].map { now.timeIntervalSince($0) >= 10 } == true
+      guard stopTimedOut || !loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID, now: now) else { continue }
+      cancelLoopChecks(source: task.sourceTileID)
+      task.phase = .executionUnknown
+      task.failure = stopTimedOut ? "尚未收到停止回执，执行状态未知。请在原终端确认；不会自动继续。" : "会话连接已失效，执行状态未知。请在原终端中断；重新连接不会自动继续。"
+      loopPendingStarts[task.id] = nil
+      try? saveLoop(task)
+    }
+  }
+
+  func receiveLoopEvent(_ args: JSONValue) async throws -> JSONValue {
+    let sourceID = try checkedLoopOrigin(args, requireBridge: false)
+    return try await receiveAgentEvent(sourceID: sourceID, event: GrokLoopAdapter.decode(args["event"] ?? [:]))
+  }
+
+  func receiveAgentEvent(sourceID: UUID, event: LoopAgentEvent) async throws -> JSONValue {
+    let session = event.sessionID.lowercased()
+    guard !session.isEmpty, !event.isSubagent else { return [:] }
+    let kind = event.kind
+    let promptID = event.requestID
+    if kind == .sessionStarted {
+      if !loopConnections.sessionStarted(tileID: sourceID, sessionID: session, directory: event.directory) {
+        checkLoopConnections()
+        return ["decision": "deny", "reason": "这个终端的会话已改变，请在新 Tile 中重新接入 Loop。"]
+      }
+      return [:]
+    }
+    guard loopConnections.bindings[sourceID]?.sessionID == session else {
+      return ["decision": kind == .userRequest ? "block" : "deny", "reason": "Mosaic 未确认这个会话的启动。请在新 Tile 中重新接入。"]
+    }
+    if kind == .sessionEnded {
+      loopConnections.sessionEnded(tileID: sourceID, sessionID: session)
+    }
+    var task = activeLoop(session: session)
+    let armed = store.state.canvas.loopArmed.contains(sourceID)
+    if kind == .userRequest {
+      let key = session + ":" + promptID
+      let text = event.text
+      guard !promptID.isEmpty else { return ["decision": "block", "reason": "请求缺少回合身份，未启动 Loop。"] }
+      if loopSeenPrompts.contains(key) {
+        return task?.promptID == promptID ? [:] : ["decision": "block", "reason": "这是已经处理过的旧请求，请明确重新提交。"]
+      }
+      if let task, [.stopping, .executionUnknown].contains(task.phase) {
+        return ["decision": "block", "reason": "原回合尚未确认停止。此输入未发送，请先在终端中断并核对状态。"]
+      }
+      if text.hasPrefix("Mosaic：用户已开始这一步。"),
+        !(armed && task?.phase == .implementing && task.map { loopPendingStarts[$0.id] == text } == true) {
+        return ["decision": "block", "reason": "这条开始指令已经失效，请重新查看计划后开始。"]
+      }
+      guard armed else {
+        loopOrdinaryPrompts[session] = promptID
+        loopBusySessions.insert(session)
+        return [:]
+      }
+      guard loopConnections.isReady(tileID: sourceID, sessionID: session) else {
+        return ["decision": "block", "reason": "Loop 尚未接入：需要当前会话的 hooks 和 MCP 工具均就绪。此输入未发送。"]
+      }
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return ["decision": "block", "reason": "Mosaic 没有收到完整请求文本，请重新提交。"]
+      }
+      guard !loopBusySessions.contains(session) else {
+        return ["decision": "block", "reason": "原回合仍在执行。请先中断，等待停止回执后再发送。"]
+      }
+      if var current = task, current.phase == .implementing, loopPendingStarts[current.id] == text {
+        loopPendingStarts[current.id] = nil
+        current.promptID = promptID
+        try saveLoop(current)
+        task = current
+      } else if var current = task {
+        loopPendingStarts[current.id] = nil
+        current.beginPlanning(session: session, prompt: promptID, text: text)
+        try saveLoop(current)
+        task = current
+      } else {
+        let source = store.state.canvas.nodes[id: CanvasNodeID(rawValue: sourceID)]
+        let roomID = source != nil ? store.state.roomID : try await RoomStore.tiles(ids: [sourceID]).first?.roomID
+        guard let roomID, store.state.canvas.loopArmed.contains(sourceID),
+          loopConnections.isReady(tileID: sourceID, sessionID: session) else {
+          return ["decision": "block", "reason": "来源 Tile 或连接已经改变。"]
+        }
+        let directory = loopConnections.bindings[sourceID]?.directory ?? ""
+        guard !directory.isEmpty else { return ["decision": "block", "reason": "尚未确认项目目录。"] }
+        var created = LoopTask(id: UUID(), roomID: roomID, sourceTileID: sourceID, directory: directory,
+          revisions: [LoopRevision(goal: text, understanding: "尚未写下理解。", acceptance: "尚未写下验收。", stepTitle: "尚未分步")],
+          snapshot: .make(head: "", status: "", diff: ""), groups: [], checks: [],
+          docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID())
+        created.beginPlanning(session: session, prompt: promptID, text: text)
+        try saveLoop(created)
+        task = created
+      }
+      if let task { loopSessions[session] = task.id }
+      loopOrdinaryPrompts[session] = nil
+      loopSeenPrompts.insert(key)
+      loopBusySessions.insert(session)
+      // Grok ignores context from an allowing UserPromptSubmit response.
+      // The first tool gate (or Stop) delivers the planning instructions.
+      return [:]
+    }
+    // Enabling Loop mid-turn only affects the next submitted request. After
+    // disabling and acknowledging a controlled turn, ordinary turns are free
+    // of its retired tool policy.
+    if let ordinaryPrompt = loopOrdinaryPrompts[session] {
+      if [.turnFinished, .turnCancelled, .turnFailed, .sessionEnded].contains(kind),
+        promptID.isEmpty || promptID == ordinaryPrompt {
+        loopOrdinaryPrompts[session] = nil
+        loopBusySessions.remove(session)
+      }
+      return [:]
+    }
+    guard var current = task, current.sourceTileID == sourceID else { return [:] }
+    if !promptID.isEmpty && current.promptID != promptID {
+      return kind == .beforeOperation ? ["decision": "deny", "reason": "旧回合的执行许可已失效。"] : [:]
+    }
+    let tool = event.operationName
+    let toolID = event.operationID
+    let dispatchKey = session + ":" + toolID
+    if kind == .beforeOperation {
+      if event.operation == .status { return [:] }
+      guard armed, loopConnections.isReady(tileID: sourceID, sessionID: session),
+        loopBusySessions.contains(session), current.phase == .planning || current.phase == .implementing else {
+        return ["decision": "deny", "reason": "Mosaic 已撤回本轮执行许可。停止当前回合，等待用户核对；不得重试或改用其他工具。"]
+      }
+      let allowed = event.operation == .read || (current.phase == .planning
+        ? event.operation == .plan : [.record, .edit, .command].contains(event.operation))
+      guard allowed else { return ["decision": "deny", "reason": .string(loopInstructions(current))] }
+      guard !toolID.isEmpty else { return ["decision": "deny", "reason": "工具缺少执行身份，不能归属到当前回合。"] }
+      if let old = loopDispatches[dispatchKey] {
+        guard old.runID == current.runID else { return ["decision": "deny", "reason": "旧回合的工具不能重新派发。"] }
+        return ["decision": "deny", "reason": "这个工具调用已经派发，不重复执行。"]
+      }
+      if event.operation == .command {
+        let directory = current.directory
+        let before = await Task.detached { LoopGit.liveSnapshot(directory: directory) }.value
+        guard let latest = loopTask(current.id), latest.phase == .implementing, latest.runID == current.runID,
+          store.state.canvas.loopArmed.contains(sourceID), loopConnections.isReady(tileID: sourceID, sessionID: session) else {
+          return ["decision": "deny", "reason": "检查基线期间执行许可已撤回。"]
+        }
+        loopBeforeCommands[dispatchKey] = before
+      }
+      loopDispatches[dispatchKey] = LoopToolDispatch(taskID: current.id, runID: current.runID, promptID: current.promptID, tool: tool)
+      return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": .string(loopInstructions(current))]]
+    }
+    if kind == .operationFinished || kind == .operationFailed {
+      guard let dispatched = loopDispatches[dispatchKey], dispatched.taskID == current.id,
+        dispatched.runID == current.runID, dispatched.tool == tool else { return [:] }
+      guard event.operation == .command, kind == .operationFinished else { return [:] }
+      let directory = current.directory
+      let snapshot = await Task.detached { LoopGit.liveSnapshot(directory: directory) }.value
+      guard let latest = loopTask(current.id), latest.runID == dispatched.runID else { return [:] }
+      loopEvidence[toolID] = LoopCommandEvidence(taskID: current.id, runID: dispatched.runID,
+        command: event.command, exitCode: event.exitCode,
+        output: String(event.output.prefix(8000)), snapshot: loopBeforeCommands.removeValue(forKey: dispatchKey) == snapshot ? snapshot : nil)
+      return ["hookSpecificOutput": ["hookEventName": "PostToolUse", "additionalContext": .string("Mosaic check evidence_id=\(toolID). Only a completed command on an unchanged tree qualifies. If Loop stopped, stop now; this result cannot resume execution.")]]
+    }
+    if kind == .turnFinished, ["channel_closed", "shutdown"].contains(event.finishReason) { return [:] }
+    guard [.turnFinished, .turnCancelled, .turnFailed, .sessionEnded].contains(kind) else { return [:] }
+    // A shutdown without a prompt ID still belongs to this binding. A late
+    // turn-end carrying a different prompt ID was rejected above.
+    if [.stopping, .executionUnknown].contains(current.phase) || !armed {
+      current.pause("原回合已停止。已有改动与证据保留；重新开启不会自动继续。")
+      try saveLoop(current)
+      loopBusySessions.remove(session)
+      loopPendingStarts[current.id] = nil
+      loopStopRequests[current.id] = nil
+      captureInterruptedChange(current)
+      return ["continue": false, "stopReason": "Loop 已停止。"]
+    }
+    if kind == .turnFinished {
+      if current.phase == .planning || (current.phase == .implementing && (!current.showsChange || !current.showsVerification)) {
+        if event.retryingStop {
+          current.pause("本轮没有发布完整结果。请在原会话补充意见后重试。")
+          try saveLoop(current)
+          loopBusySessions.remove(session)
+          return ["continue": false, "stopReason": "Task loop 等待完整产出。"]
+        }
+        return ["decision": "block", "reason": .string(loopInstructions(current))]
+      }
+      if current.phase == .implementing { current.phase = .awaitingReview; try saveLoop(current) }
+    } else if current.phase == .planning || current.phase == .implementing {
+      current.pause(kind == .turnFailed ? "Agent 本轮失败，已有内容保留。" : "会话已中断，已有内容保留。")
+      try saveLoop(current)
+      captureInterruptedChange(current)
+    }
+    loopBusySessions.remove(session)
+    return [:]
+  }
+
+  private func captureInterruptedChange(_ task: LoopTask) {
+    guard let baseline = task.baselineTree, task.attempts.last?.id == task.runID else { return }
+    Task { @MainActor [weak self] in
+      guard let capture = try? await Task.detached(operation: {
+        try LoopGit.capture(directory: task.directory, baselineTree: baseline)
+      }).value, let self, let current = self.loopTask(task.id),
+        current.runID == task.runID, current.phase == .paused,
+        !capture.groups.isEmpty || current.showsChange else { return }
+      let updated = current.recordingChange(groups: capture.groups, snapshot: capture.snapshot, whileClosed: true)
+      try? self.saveLoop(updated)
+    }
+  }
+}

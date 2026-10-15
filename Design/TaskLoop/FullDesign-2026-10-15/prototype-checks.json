@@ -1,0 +1,69 @@
+{
+  "checks" : [
+    {
+      "name" : "All frame variants render",
+      "pass" : true
+    },
+    {
+      "name" : "Armed without request has no Doc",
+      "pass" : true
+    },
+    {
+      "name" : "Idle off stays idle",
+      "pass" : true
+    },
+    {
+      "name" : "Preparation does not enable Loop",
+      "pass" : true
+    },
+    {
+      "name" : "Continue carries step 2",
+      "pass" : true
+    },
+    {
+      "name" : "Unknown has no passed logs",
+      "pass" : true
+    },
+    {
+      "name" : "Unknown has no green coverage",
+      "pass" : true
+    },
+    {
+      "name" : "Refusal remains unexecuted",
+      "pass" : true
+    },
+    {
+      "name" : "Manual save starts disabled",
+      "pass" : true
+    },
+    {
+      "name" : "Manual save needs observation and actual-operation confirmation",
+      "pass" : true
+    },
+    {
+      "name" : "Manual record keeps source and step",
+      "pass" : true
+    },
+    {
+      "name" : "Ended with gaps has no success coverage",
+      "pass" : true
+    },
+    {
+      "name" : "Accept repair does not become step 1",
+      "pass" : true
+    },
+    {
+      "name" : "Adoption preserves plan v2",
+      "pass" : true
+    },
+    {
+      "name" : "Pause keeps Loop enabled",
+      "pass" : true
+    },
+    {
+      "name" : "Source close has its own semantics",
+      "pass" : true
+    }
+  ],
+  "rendered" : 82
+}

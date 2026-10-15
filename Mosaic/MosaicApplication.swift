@@ -1,5 +1,6 @@
 import AppKit
 import Dependencies
+import MosaicCore
 import MosaicFeatures
 import MosaicPersistence
 
@@ -7,6 +8,21 @@ import MosaicPersistence
 @MainActor
 enum MosaicApplication {
   static func main() {
+    if LoopIntegration.runCommandLineIfNeeded() { return }
+    if let executable = Bundle.main.executableURL?.path {
+      Task {
+        do {
+          try await Task.detached {
+            try LoopIntegration.install(executable: executable)
+            try LoopIntegration.registerPlugin()
+          }.value
+          LoopConnectionState.shared.failure = nil
+        } catch {
+          LoopConnectionState.shared.failure = "Task loop 插件注册失败。请确认 grok 可运行，再重新打开 Mosaic。"
+          NSLog("Task loop integration unavailable: %@", error.localizedDescription)
+        }
+      }
+    }
     prepareDependencies {
       try! $0.bootstrapDatabase()
     }

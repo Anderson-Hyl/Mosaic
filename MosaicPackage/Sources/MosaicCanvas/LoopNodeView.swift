@@ -9,9 +9,14 @@ final class LoopNodeView: NSView {
   var onRequestSettings: (() -> Void)?
   var onSelectRevision: ((UUID, Int) -> Void)?
   var onToggleCollapsed: ((UUID) -> Void)?
+  var onTogglePinned: ((UUID) -> Void)?
   var onSelectAttempt: ((UUID, Int) -> Void)?
-  var onRetry: ((UUID, String) -> Void)?
+  var onRetry: ((LoopDecisionContext, String) -> Void)?
   var onAbandon: ((UUID, String) -> Void)?
+  var onAdvance: ((LoopDecisionContext) -> Void)?
+  var onLimitedAccept: ((LoopDecisionContext) -> Void)?
+  var onReuseRecord: ((LoopDecisionContext) -> Void)?
+  var onObserve: ((LoopDecisionContext, String) -> Void)?
   var onRestore: ((UUID) -> Void)?
   var liveSnapshot: ((String) -> LoopSnapshot?)?
 
@@ -39,8 +44,12 @@ final class LoopNodeView: NSView {
   private let revisions = NSSegmentedControl()
   private let attemptsControl = NSSegmentedControl()
   private let foldButton = NSButton(title: "Fold", target: nil, action: nil)
+  private let pinButton = NSButton(title: "钉住", target: nil, action: nil)
   private let promptField = NSTextField()
   private let actionButton = NSButton(title: "重做这一步", target: nil, action: nil)
+  private let decisionButton = NSButton(title: "带限制接受", target: nil, action: nil)
+  private var decisionButtonWidth: NSLayoutConstraint?
+  private var decisionGap: NSLayoutConstraint?
   private let body = NSTextView()
   private let scroll = NSScrollView()
   private var promptBarHeight: NSLayoutConstraint?
@@ -86,6 +95,13 @@ final class LoopNodeView: NSView {
     foldButton.setAccessibilityLabel("Fold")
     foldButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(foldButton)
+    pinButton.target = self
+    pinButton.action = #selector(pinChanged)
+    pinButton.bezelStyle = .rounded
+    pinButton.font = theme.fontCaption
+    pinButton.setAccessibilityLabel("钉住")
+    pinButton.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(pinButton)
     promptField.placeholderString = "这一步哪里不对"
     promptField.font = theme.fontCaption
     promptField.translatesAutoresizingMaskIntoConstraints = false
@@ -96,6 +112,13 @@ final class LoopNodeView: NSView {
     actionButton.font = theme.fontCaption
     actionButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(actionButton)
+    decisionButton.target = self
+    decisionButton.action = #selector(decisionSubmitted)
+    decisionButton.bezelStyle = .rounded
+    decisionButton.font = theme.fontCaption
+    decisionButton.translatesAutoresizingMaskIntoConstraints = false
+    decisionButton.isHidden = true
+    addSubview(decisionButton)
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -127,20 +150,29 @@ final class LoopNodeView: NSView {
       attemptsControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
       foldButton.leadingAnchor.constraint(equalTo: revisions.trailingAnchor, constant: 8),
       foldButton.centerYAnchor.constraint(equalTo: revisions.centerYAnchor),
+      pinButton.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 8),
+      pinButton.centerYAnchor.constraint(equalTo: foldButton.centerYAnchor),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       scroll.topAnchor.constraint(equalTo: revisions.bottomAnchor, constant: 8),
       promptField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       promptField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
       promptField.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
-      actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       actionButton.centerYAnchor.constraint(equalTo: promptField.centerYAnchor),
       actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88),
+      decisionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
+      decisionButton.centerYAnchor.constraint(equalTo: promptField.centerYAnchor),
       scroll.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8),
     ])
     let promptHeight = promptField.heightAnchor.constraint(equalToConstant: 24)
     promptBarHeight = promptHeight
     promptHeight.isActive = true
+    let gap = actionButton.trailingAnchor.constraint(equalTo: decisionButton.leadingAnchor)
+    decisionGap = gap
+    gap.isActive = true
+    let decisionWidth = decisionButton.widthAnchor.constraint(equalToConstant: 0)
+    decisionButtonWidth = decisionWidth
+    decisionWidth.isActive = true
     apply(node: node, tier: tier, theme: theme, task: nil, isSelected: false, isMaximized: false)
   }
 
@@ -174,12 +206,22 @@ final class LoopNodeView: NSView {
     scroll.isHidden = !showsBody
     let showsPlan = showsBody && role == .doc && (task?.revisions.count ?? 0) > 1
     revisions.isHidden = !showsPlan
-    foldButton.isHidden = !showsPlan
-    if let task, showsPlan {
-      revisions.selectedSegment = task.selectedRevision
+    foldButton.isHidden = !showsBody || role != .doc
+    pinButton.isHidden = !showsBody || role != .doc
+    if role == .doc {
       foldButton.title = (binding?.collapsed == true) ? "Unfold" : "Fold"
       foldButton.setAccessibilityLabel(foldButton.title)
+      pinButton.title = (binding?.pinned == true) ? "已钉住" : "钉住"
+      pinButton.setAccessibilityLabel(pinButton.title)
     }
+    if let task, showsPlan {
+      revisions.segmentCount = task.revisions.count
+      for index in task.revisions.indices { revisions.setLabel("v\(index + 1)", forSegment: index) }
+      revisions.selectedSegment = task.selectedRevision
+    }
+    let projection = task.flatMap { LoopStepProjection.current($0) }
+    let reading = task.flatMap { LoopStepProjection.reading($0) }
+    let observing = showsBody && role == .verification && reading?.decision != nil
     let showAttempts = showsBody && role != .doc && (task?.attempts.count ?? 0) > 1
     attemptsControl.isHidden = !showAttempts
     if let task, showAttempts {
@@ -189,11 +231,43 @@ final class LoopNodeView: NSView {
       }
       attemptsControl.selectedSegment = task.selectedAttempt
     }
-    let showPrompt = showsBody && (role == .doc || role == .code)
+    let showPrompt = showsBody && (role == .doc || role == .code || observing)
+    let rechecking = reading?.judgment == LoopStepProjection.recheck
+    let deciding = showsBody && (role == .code || role == .verification) && (reading?.decision != nil || rechecking)
     promptField.isHidden = !showPrompt
     actionButton.isHidden = !showPrompt
     promptBarHeight?.constant = showPrompt ? 24 : 0
-    if role == .doc {
+    decisionButton.isHidden = !deciding
+    decisionButtonWidth?.constant = deciding ? 112 : 0
+    decisionGap?.constant = deciding ? -8 : 0
+    if deciding {
+      decisionButton.title = rechecking ? "沿用记录" : "带限制接受"
+      decisionButton.setAccessibilityLabel(decisionButton.title)
+    }
+    if role == .doc, let task, task.phase != .legacy {
+      promptField.isHidden = true
+      if task.phase == .paused, projection?.judgment == LoopStepProjection.recheck {
+        actionButton.title = "沿用记录"
+      } else if task.phase == .paused {
+        actionButton.title = "保持暂停"
+      } else if let projection, case .limitedAccept = projection.decision {
+        actionButton.title = "带限制接受"
+      } else {
+        actionButton.title = task.phase == .awaitingReview ? "结束本轮" : "开始这一步"
+      }
+      actionButton.isEnabled = (task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
+        || (task.phase != .paused
+          && (task.phase == .planReady || task.phase == .awaitingReview)
+          && task.selectedRevision == task.activeRevision)
+      actionButton.isHidden = !showsBody || task.phase == .completed
+      actionButton.setAccessibilityLabel(actionButton.title)
+    } else if observing {
+      promptField.placeholderString = "记下这一次观察"
+      actionButton.title = "记录人工观察"
+      actionButton.setAccessibilityLabel("记录人工观察")
+      promptField.isEnabled = true
+      actionButton.isEnabled = true
+    } else if role == .doc {
       promptField.placeholderString = "方案哪里不对"
       actionButton.title = task?.abandoned == true ? "恢复方案" : "放弃方案"
       actionButton.setAccessibilityLabel(actionButton.title)
@@ -203,7 +277,7 @@ final class LoopNodeView: NSView {
       actionButton.title = "重做这一步"
       actionButton.setAccessibilityLabel("重做这一步")
       promptField.isEnabled = task?.abandoned != true
-      actionButton.isEnabled = task?.abandoned != true
+      actionButton.isEnabled = task?.phase == .awaitingReview && task?.selectedAttempt == (task?.attempts.count ?? 0) - 1
     }
     maximizeButton.systemImage = isMaximized
       ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
@@ -226,11 +300,12 @@ final class LoopNodeView: NSView {
       return
     }
     let blocks: [LoopBlock]
+    let display = LoopDisplay(pinned: binding?.pinned == true, folded: binding?.collapsed == true)
     switch role {
-    case .doc: blocks = LoopPresentation.doc(task)
-    case .code: blocks = LoopPresentation.code(task)
+    case .doc: blocks = LoopPresentation.doc(task, display: display)
+    case .code: blocks = LoopPresentation.code(task, display: display)
     case .verification:
-      blocks = LoopPresentation.verification(task, live: nil)
+      blocks = LoopPresentation.verification(task, live: nil, display: display)
     }
     body.textStorage?.setAttributedString(attributed(blocks))
   }
@@ -276,22 +351,18 @@ final class LoopNodeView: NSView {
 
   private func scheduleLiveRead() {
     refreshTask?.cancel()
-    guard role == .verification, let directory = task?.directory else { return }
-    let recorded = task?.snapshot
-    let verdict = task?.checks.first { $0.name == "采集" }?.verdict ?? "未采集"
+    guard let task, task.showsVerification, role == .verification || role == .code else { return }
+    let directory = task.directory
+    let readingCode = role == .code
+    let display = LoopDisplay(pinned: binding?.pinned == true, folded: binding?.collapsed == true)
     refreshTask = Task { [weak self] in
       let live = await Task.detached(priority: .utility) {
         LoopGit.liveSnapshot(directory: directory)
       }.value
-      guard !Task.isCancelled, let self, let recorded, let task = self.task else { return }
-      let currency = LoopCurrency.judge(recorded: recorded, live: live, verdict: verdict)
-      var blocks = LoopPresentation.verification(task, live: live)
-      if let index = blocks.lastIndex(where: { $0.tone == .current }) {
-        blocks[index] = LoopBlock(.current, currency.currentLine)
-      }
-      if let index = blocks.lastIndex(where: { $0.tone == .historical }) {
-        blocks[index] = LoopBlock(.historical, currency.historical)
-      }
+      guard !Task.isCancelled, let self, let task = self.task else { return }
+      let blocks = readingCode
+        ? LoopPresentation.code(task, live: live, display: display)
+        : LoopPresentation.verification(task, live: live, display: display)
       self.body.textStorage?.setAttributedString(self.attributed(blocks))
     }
   }
@@ -311,16 +382,40 @@ final class LoopNodeView: NSView {
     onToggleCollapsed?(task.id)
   }
 
+  @objc private func pinChanged() {
+    guard let task, role == .doc else { return }
+    onTogglePinned?(task.id)
+  }
+
+  @objc private func decisionSubmitted() {
+    guard let task, let step = LoopStepProjection.reading(task) else { return }
+    if step.judgment == LoopStepProjection.recheck {
+      onReuseRecord?(LoopDecisionContext(task))
+    } else if case .limitedAccept = step.decision {
+      onLimitedAccept?(LoopDecisionContext(task))
+    }
+  }
+
   @objc private func promptSubmitted() {
     guard let task else { return }
-    if role == .doc {
+    if role == .doc, task.phase != .legacy {
+      if let step = LoopStepProjection.current(task), step.judgment == LoopStepProjection.recheck {
+        onReuseRecord?(LoopDecisionContext(task))
+      } else if let step = LoopStepProjection.current(task), case .limitedAccept = step.decision {
+        onLimitedAccept?(LoopDecisionContext(task))
+      } else {
+        onAdvance?(LoopDecisionContext(task))
+      }
+    } else if role == .verification {
+      onObserve?(LoopDecisionContext(task), promptField.stringValue)
+    } else if role == .doc {
       if task.abandoned {
         onRestore?(task.id)
       } else {
         onAbandon?(task.id, promptField.stringValue)
       }
     } else if role == .code {
-      onRetry?(task.id, promptField.stringValue)
+      onRetry?(LoopDecisionContext(task), promptField.stringValue)
     }
     if role != .doc || task.abandoned == false {
       promptField.stringValue = ""

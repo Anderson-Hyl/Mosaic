@@ -411,6 +411,93 @@ func focusTileWithFitCentersAndZoomsToTheTile() async {
 
 @MainActor
 @Test
+func pinningAStepDoesNotChangeItsRecord() async throws {
+  let taskID = UUID()
+  let doc = CanvasNode(
+    id: CanvasNodeID(),
+    kind: .loopDoc,
+    title: "Goal",
+    frame: .zero,
+    content: LoopTileBinding(taskID: taskID, role: .doc).contentValue
+  )
+  var task = LoopTask(
+    id: taskID, roomID: UUID(), sourceTileID: UUID(), directory: "/tmp",
+    revisions: [LoopRevision(goal: "目标", understanding: "理解", acceptance: "验收", stepTitle: "一步")],
+    snapshot: LoopSnapshot.make(head: "abc", status: "", diff: ""),
+    groups: [], checks: [], docTileID: doc.id.rawValue, codeTileID: UUID(), verificationTileID: UUID()
+  )
+  task.phase = .awaitingReview
+  let store = TestStore(initialState: CanvasFeature.State(nodes: [doc], loopTasks: [task])) {
+    CanvasFeature()
+  }
+  await store.send(.loopPinToggled(taskID)) {
+    $0.nodes[id: doc.id]?.content = LoopTileBinding(taskID: taskID, role: .doc, pinned: true).contentValue
+  }
+  #expect(store.state.loopTasks == [task])
+  await store.send(.loopPinToggled(taskID)) {
+    $0.nodes[id: doc.id]?.content = LoopTileBinding(taskID: taskID, role: .doc).contentValue
+  }
+  #expect(store.state.loopTasks == [task])
+}
+
+@MainActor
+@Test
+func limitedAcceptRecordsTheReportAndDoesNotOpenAnotherStep() async throws {
+  let snapshot = LoopSnapshot.make(head: "abc1234", status: " M Canvas.swift", diff: "workspaceCount == 0")
+  var task = LoopTask(
+    id: UUID(),
+    roomID: UUID(),
+    sourceTileID: UUID(),
+    directory: "/tmp/empty-room",
+    revisions: [
+      LoopRevision(
+        goal: "为空房间增加清楚的开始引导。",
+        understanding: "普通空房间需要自己的显示条件。",
+        acceptance: "空房间显示引导，创建后隐藏。",
+        stepTitle: "接入画布空态",
+        steps: ["接入画布空态", "核对创建与隐藏", "完成整体回归"],
+        observationGap: "创建后隐藏引导仍待观察"
+      ),
+    ],
+    snapshot: snapshot,
+    groups: [LoopDiffGroup(title: "空态", intent: "接入画布刷新。", files: [])],
+    checks: [
+      LoopCheck(
+        name: "空态条件测试", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "通过",
+        snapshot: snapshot
+      ),
+    ],
+    docTileID: UUID(),
+    codeTileID: UUID(),
+    verificationTileID: UUID()
+  )
+  task.phase = .awaitingReview
+  task.showsChange = true
+  task.showsVerification = true
+  let store = TestStore(initialState: CanvasFeature.State(loopTasks: [task])) {
+    CanvasFeature()
+  }
+  await store.send(.loopLimitedAccept(task.id, planRevision: 4))
+  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "创建后引导还在。")) {
+    $0.loopTasks[0].attempts[0].observation = "创建后引导还在。"
+  }
+  let acceptance = LoopStepAcceptance(
+    attemptID: task.attempts[0].id,
+    planRevision: task.activeRevision,
+    codeFingerprint: snapshot.fingerprint,
+    limitation: "创建后隐藏引导仍待观察"
+  )
+  await store.send(.loopLimitedAccept(task.id, planRevision: task.activeRevision)) {
+    $0.loopTasks[0].acceptance = acceptance
+  }
+  await store.send(.loopLimitedAccept(task.id, planRevision: task.activeRevision))
+  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "再记一次"))
+  #expect(store.state.loopTasks[0].phase == .awaitingReview)
+  #expect(store.state.loopTasks[0].attempts.count == 1)
+}
+
+@MainActor
+@Test
 func focusTileWithoutFitLeavesTheZoomAlone() async {
   let node = CanvasNode(
     kind: .note,

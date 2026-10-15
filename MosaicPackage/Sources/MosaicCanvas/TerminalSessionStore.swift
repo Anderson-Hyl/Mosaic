@@ -101,6 +101,7 @@ public final class TerminalSessionStore {
   public enum RuntimeError: Error, Equatable, Sendable {
     case notStarted
     case notRunning
+    case agentSessionChanged
     case inputTooLarge(byteCount: Int, limit: Int)
     case invalidReadBound(requested: Int, hardMax: Int)
   }
@@ -211,10 +212,16 @@ public final class TerminalSessionStore {
     sessionDirectories[id] = directory
     sessionStartedAt[id] = Date()
     hostedBindings.removeValue(forKey: id)
+    var environment = Terminal.getEnvironmentVariables(termName: "xterm-256color")
+    environment.append("MOSAIC_LOOP_TILE_ID=\(id.rawValue.uuidString)")
+    environment.append("MOSAIC_LOOP_VARIANT=\(MosaicSupport.folderName)")
+    let launchID = LoopConnectionState.shared.register(tileID: id.rawValue)
+    environment.append("MOSAIC_LOOP_INSTANCE_ID=\(LoopConnectionState.shared.instanceID.uuidString)")
+    environment.append("MOSAIC_LOOP_LAUNCH_ID=\(launchID.uuidString)")
     view.startProcess(
       executable: configuration.executable,
       args: configuration.arguments,
-      environment: nil,
+      environment: environment,
       execName: nil,
       currentDirectory: directory
     )
@@ -288,6 +295,21 @@ public final class TerminalSessionStore {
     let payload = submit ? text + "\r" : text
     view.send(txt: payload)
     return SendResult(byteCount: payload.utf8.count, submitted: submit)
+  }
+
+  /// Transitional Grok TUI transport. Never send a Loop instruction into a
+  /// shell that has regained the foreground after its agent exited.
+  public func sendGrokLoopInput(
+    for id: CanvasNodeID, sessionID: String, text: String, submit: Bool
+  ) throws -> SendResult {
+    guard let view = sessions[id], view.process.running,
+      ProcessAttention.foreground(fd: view.process.childfd, shellPid: view.process.shellPid) == .awayFromShell,
+      let agent = hostedAgent(for: id), agent.tool == .grok,
+      agent.sessionID?.uuidString.lowercased() == sessionID.lowercased()
+    else { throw RuntimeError.agentSessionChanged }
+    // Bracketed paste preserves a multi-line instruction as one submitted prompt.
+    let payload = submit ? "\u{1b}[200~" + text + "\u{1b}[201~" : text
+    return try sendInput(for: id, text: payload, submit: submit)
   }
 
   /// Reads the visible active screen (not full scrollback), taking a UTF-8-safe
@@ -386,6 +408,7 @@ public final class TerminalSessionStore {
 
   /// Ends a session for good. Called when its tile is deleted.
   public func closeSession(for id: CanvasNodeID) {
+    LoopConnectionState.shared.remove(tileID: id.rawValue)
     guard let view = sessions.removeValue(forKey: id) else { return }
     sessionDirectories.removeValue(forKey: id)
     sessionStartedAt.removeValue(forKey: id)
@@ -416,6 +439,7 @@ public final class TerminalSessionStore {
       self?.attention.userInput(for: id)
     }
     view.onProcessTerminated = { [weak self] code in
+      LoopConnectionState.shared.remove(tileID: id.rawValue)
       self?.attention.processExited(for: id, exitCode: code)
     }
     view.onOutput = { [weak self] in

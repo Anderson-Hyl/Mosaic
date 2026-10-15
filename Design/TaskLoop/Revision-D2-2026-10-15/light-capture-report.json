@@ -1,0 +1,156 @@
+[
+  {
+    "file" : "Previews/light-01-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 1,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 当前步骤",
+    "variant" : "当前步骤"
+  },
+  {
+    "file" : "Previews/light-02-R02.png",
+    "id" : "R02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 2,
+    "tiles" : 4,
+    "title" : "走线对比 · 用同一组内容判断 / 外侧细干（推荐）",
+    "variant" : "外侧细干（推荐）"
+  },
+  {
+    "file" : "Previews/light-03-R03.png",
+    "id" : "R03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 3,
+    "tiles" : 4,
+    "title" : "问题与在途工作 · 不展开整棵树 / 关键节点",
+    "variant" : "关键节点"
+  },
+  {
+    "file" : "Previews/light-04-R04.png",
+    "id" : "R04",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 4,
+    "tiles" : 5,
+    "title" : "多个目标与来源生命周期 / 同一来源两个目标",
+    "variant" : "同一来源两个目标"
+  },
+  {
+    "file" : "Previews/light-05-R05.png",
+    "id" : "R05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 5,
+    "tiles" : 4,
+    "title" : "自由摆放仍成立，不靠理想队形 / 交错与反向摆放",
+    "variant" : "交错与反向摆放"
+  },
+  {
+    "file" : "Previews/light-06-R06.png",
+    "id" : "R06",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 6,
+    "tiles" : 0,
+    "title" : "入口候选 · 从开关到工作方式",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/light-07-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 7,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / 方式菜单",
+    "variant" : "方式菜单"
+  },
+  {
+    "file" : "Previews/light-08-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 8,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 待准备",
+    "variant" : "待准备"
+  },
+  {
+    "file" : "Previews/light-09-R09.png",
+    "id" : "R09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 9,
+    "tiles" : 1,
+    "title" : "现有终端 · 同一含义，不伪造控制 / 现有会话需要准备",
+    "variant" : "现有会话需要准备"
+  },
+  {
+    "file" : "Previews/light-10-R10.png",
+    "id" : "R10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 10,
+    "tiles" : 1,
+    "title" : "暂停目标与切换普通对话 / 正在切换",
+    "variant" : "正在切换"
+  },
+  {
+    "file" : "Previews/light-11-R11.png",
+    "id" : "R11",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 11,
+    "tiles" : 1,
+    "title" : "重连 · 保留上下文，重新核对许可 / 待重新接入",
+    "variant" : "待重新接入"
+  }
+]

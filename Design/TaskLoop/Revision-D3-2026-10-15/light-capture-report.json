@@ -1,0 +1,147 @@
+[
+  {
+    "anchors" : [
+      {
+        "displayNumber" : "2",
+        "endY" : 343,
+        "rowCenterY" : 343,
+        "startY" : 343,
+        "stepId" : "canvas-empty-state",
+        "title" : "步骤 2 接入画布空态"
+      }
+    ],
+    "file" : "Previews/light-01-S01.png",
+    "id" : "S01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 1,
+    "tiles" : 3,
+    "title" : "步骤行出线 + 组合产出 / 合并产出（推荐）",
+    "variant" : "合并产出（推荐）"
+  },
+  {
+    "anchors" : [
+
+    ],
+    "file" : "Previews/light-02-S02.png",
+    "id" : "S02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 2,
+    "tiles" : 1,
+    "title" : "宽时左右，窄时上下 / 左右分栏",
+    "variant" : "左右分栏"
+  },
+  {
+    "anchors" : [
+      {
+        "displayNumber" : "2",
+        "endY" : 343,
+        "rowCenterY" : 343,
+        "startY" : 343,
+        "stepId" : "canvas-empty-state",
+        "title" : "步骤 2 接入画布空态"
+      }
+    ],
+    "file" : "Previews/light-03-S03.png",
+    "id" : "S03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 3,
+    "tiles" : 3,
+    "title" : "合并外壳，保留证据边界 / 新尝试尚未验证",
+    "variant" : "新尝试尚未验证"
+  },
+  {
+    "anchors" : [
+      {
+        "displayNumber" : "2",
+        "endY" : 308,
+        "rowCenterY" : 343,
+        "startY" : 343,
+        "stepId" : "canvas-empty-state",
+        "title" : "步骤 2 接入画布空态"
+      }
+    ],
+    "file" : "Previews/light-04-S04.png",
+    "id" : "S04",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 4,
+    "tiles" : 3,
+    "title" : "计划重排，归属不换绑 / v1 原计划",
+    "variant" : "v1 原计划"
+  },
+  {
+    "anchors" : [
+      {
+        "displayNumber" : "2",
+        "endY" : 122,
+        "rowCenterY" : 331.046875,
+        "startY" : 331.046875,
+        "stepId" : "canvas-empty-state",
+        "title" : "步骤 2 接入画布空态"
+      },
+      {
+        "displayNumber" : "7",
+        "endY" : 446,
+        "rowCenterY" : 403.046875,
+        "startY" : 403.046875,
+        "stepId" : "final-regression",
+        "title" : "步骤 7 完成整体回归"
+      }
+    ],
+    "file" : "Previews/light-05-S05.png",
+    "id" : "S05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 5,
+    "tiles" : 4,
+    "title" : "长计划与折叠 / 保留展开步骤",
+    "variant" : "保留展开步骤"
+  },
+  {
+    "anchors" : [
+      {
+        "displayNumber" : "2",
+        "endY" : 130,
+        "rowCenterY" : 343,
+        "startY" : 343,
+        "stepId" : "canvas-empty-state",
+        "title" : "步骤 2 接入画布空态"
+      }
+    ],
+    "file" : "Previews/light-06-S06.png",
+    "id" : "S06",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 6,
+    "tiles" : 3,
+    "title" : "自由拖动，仍由原步骤出线 / 左侧摆放",
+    "variant" : "左侧摆放"
+  }
+]

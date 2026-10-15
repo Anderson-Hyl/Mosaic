@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1420 1060" role="img" aria-labelledby="title desc"><title id="title">Mosaic Task Loop 完整交互流程 D1</title><desc id="desc">正常任务推进、随时关闭和恢复、早期问题的影响与补修。点击节点可打开对应设计画面。</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 1l6 3-6 3" fill="none" stroke="#818b99" stroke-width="1.2"/></marker></defs><style>text{font-family:-apple-system,BlinkMacSystemFont,sans-serif;fill:#f2f5fa}a{text-decoration:none}.label{font-size:11px;fill:#818b99}.subtitle{font-size:12px;fill:#a2abb8}.node-title{font-size:13px;font-weight:500}.line{fill:none;stroke:#818b99;stroke-width:1.2;marker-end:url(#arrow)}.dashed{stroke-dasharray:5 4}.node{fill:#1e242b;stroke:#38404d;stroke-width:1}a:hover .node{stroke:#4492f2}.lane{font-size:16px;font-weight:600}</style><rect width="1420" height="1060" fill="#15191f"/><text x="28" y="32" class="label">MOSAIC / TASK LOOP · 完整目标设计 · D1 待定稿 · 2026.10.15</text><text x="28" y="68" style="font-size:22px;font-weight:600">执行需要明确许可，变化需要可核对的恢复。</text>
+<text class="lane" x="28" y="114">正常任务</text>
+<a href="index.html#F02" aria-label="准备并确认会话"><rect class="node" x="28" y="136" width="232" height="84" rx="10"/><text class="node-title" x="44" y="164">准备并确认会话</text><text class="subtitle" x="44" y="187">没有 Doc / 不运行开发任务</text><text class="label" x="44" y="206">F02 ↗</text></a>
+<a href="index.html#F04" aria-label="开启，等待真实需求"><rect class="node" x="310" y="136" width="232" height="84" rx="10"/><text class="node-title" x="326" y="164">开启，等待真实需求</text><text class="subtitle" x="326" y="187">普通输入，无需描述工序</text><text class="label" x="326" y="206">F04 ↗</text></a>
+<a href="index.html#F05" aria-label="只读理解与规划"><rect class="node" x="592" y="136" width="232" height="84" rx="10"/><text class="node-title" x="608" y="164">只读理解与规划</text><text class="subtitle" x="608" y="187">草稿不能实施</text><text class="label" x="608" y="206">F05 ↗</text></a>
+<a href="index.html#F06" aria-label="完整计划发布，停下"><rect class="node" x="874" y="136" width="232" height="84" rx="10"/><text class="node-title" x="890" y="164">完整计划发布，停下</text><text class="subtitle" x="890" y="187">查看目标、验收与范围</text><text class="label" x="890" y="206">F06 ↗</text></a>
+<a href="index.html#F07" aria-label="本次获准的实施"><rect class="node" x="1156" y="136" width="232" height="84" rx="10"/><text class="node-title" x="1172" y="164">本次获准的实施</text><text class="subtitle" x="1172" y="187">默认只做一步与约定检查</text><text class="label" x="1172" y="206">F07 ↗</text></a>
+<path class="line " d="M260 178 H310"/>
+<path class="line " d="M542 178 H592"/>
+<path class="line " d="M824 178 H874"/>
+<path class="line " d="M1106 178 H1156"/>
+<path class="line " d="M1272 220 V264 H144 V302"/>
+<a href="index.html#F08" aria-label="记录实际差异"><rect class="node" x="28" y="302" width="232" height="84" rx="10"/><text class="node-title" x="44" y="330">记录实际差异</text><text class="subtitle" x="44" y="353">新尝试留在原 Tile 内</text><text class="label" x="44" y="372">F08 ↗</text></a>
+<a href="index.html#F10" aria-label="运行已约定的检查"><rect class="node" x="310" y="302" width="232" height="84" rx="10"/><text class="node-title" x="326" y="330">运行已约定的检查</text><text class="subtitle" x="326" y="353">新增命令 / 权限单独确认</text><text class="label" x="326" y="372">F10 ↗</text></a>
+<a href="index.html#F12" aria-label="查看并决定本步结果"><rect class="node" x="592" y="302" width="232" height="84" rx="10"/><text class="node-title" x="608" y="330">查看并决定本步结果</text><text class="subtitle" x="608" y="353">也可以仅接受，稍后继续</text><text class="label" x="608" y="372">F12 ↗</text></a>
+<a href="index.html#F26" aria-label="目标级整合验收"><rect class="node" x="874" y="302" width="232" height="84" rx="10"/><text class="node-title" x="890" y="330">目标级整合验收</text><text class="subtitle" x="890" y="353">当前整合代码覆盖必需验收</text><text class="label" x="890" y="372">F26 ↗</text></a>
+<a href="index.html#F26" aria-label="接受目标结果"><rect class="node" x="1156" y="302" width="232" height="84" rx="10"/><text class="node-title" x="1172" y="330">接受目标结果</text><text class="subtitle" x="1172" y="353">有缺口只能带限制结束</text><text class="label" x="1172" y="372">F26 ↗</text></a>
+<path class="line " d="M260 344 H310"/>
+<path class="line " d="M542 344 H592"/>
+<path class="line " d="M824 344 H874"/>
+<path class="line " d="M1106 344 H1156"/>
+<text x="830" y="330" class="label">最后步</text>
+<path class="line dashed" d="M708 386 V434 H1272 V220"/>
+<text x="900" y="424" class="label">接受本步并开始下一步 · 新的明确许可</text>
+<text class="lane" x="28" y="500">随时关闭、暂停与恢复</text>
+<a href="index.html#F18" aria-label="关闭 Loop / 暂停目标"><rect class="node" x="28" y="526" width="232" height="84" rx="10"/><text class="node-title" x="44" y="554">关闭 Loop / 暂停目标</text><text class="subtitle" x="44" y="577">关闭模式与暂停目标分开</text><text class="label" x="44" y="596">F18 ↗</text></a>
+<a href="index.html#F18" aria-label="撤回新动作与排队许可"><rect class="node" x="310" y="526" width="232" height="84" rx="10"/><text class="node-title" x="326" y="554">撤回新动作与排队许可</text><text class="subtitle" x="326" y="577">不重放旧队列，不回滚文件</text><text class="label" x="326" y="596">F18 ↗</text></a>
+<a href="index.html#F18" aria-label="当前调用正在停止"><rect class="node" x="592" y="526" width="232" height="84" rx="10"/><text class="node-title" x="608" y="554">当前调用正在停止</text><text class="subtitle" x="608" y="577">已有调用可能继续产生结果</text><text class="label" x="608" y="596">F18 ↗</text></a>
+<a href="index.html#F19" aria-label="可靠回执后才暂停"><rect class="node" x="874" y="526" width="232" height="84" rx="10"/><text class="node-title" x="890" y="554">可靠回执后才暂停</text><text class="subtitle" x="890" y="577">已有改动与恢复位置保留</text><text class="label" x="890" y="596">F19 ↗</text></a>
+<a href="index.html#F21" aria-label="核对当前代码后恢复"><rect class="node" x="1156" y="526" width="232" height="84" rx="10"/><text class="node-title" x="1172" y="554">核对当前代码后恢复</text><text class="subtitle" x="1172" y="577">新会话 / 新基线 / 新许可</text><text class="label" x="1172" y="596">F21 ↗</text></a>
+<path class="line " d="M260 568 H310"/>
+<path class="line " d="M542 568 H592"/>
+<path class="line " d="M824 568 H874"/>
+<path class="line " d="M1106 568 H1156"/>
+<a href="index.html#F20" aria-label="连接失效：执行未知"><rect class="node" x="592" y="676" width="232" height="84" rx="10"/><text class="node-title" x="608" y="704">连接失效：执行未知</text><text class="subtitle" x="608" y="727">检查原会话，不自动认定停止</text><text class="label" x="608" y="746">F20 ↗</text></a>
+<path class="line dashed" d="M708 610 V676"/>
+<text x="724" y="648" class="label">失联或无可靠回执</text>
+<path class="line dashed" d="M824 718 H1272 V610"/>
+<a href="index.html#F16" aria-label="晚到结果归原记录"><rect class="node" x="28" y="676" width="232" height="84" rx="10"/><text class="node-title" x="44" y="704">晚到结果归原记录</text><text class="subtitle" x="44" y="727">不改当前计划，不恢复许可</text><text class="label" x="44" y="746">F16 ↗</text></a>
+<path class="line dashed" d="M426 610 V718 H260"/>
+<text x="1040" y="708" class="label">重新接入仍需核对</text>
+<text class="lane" x="28" y="824">旧步骤出现问题：例如第 2 步出错，第 5 步已在执行</text>
+<a href="index.html#F17" aria-label="保存原问题与版本引用"><rect class="node" x="28" y="850" width="232" height="84" rx="10"/><text class="node-title" x="44" y="878">保存原问题与版本引用</text><text class="subtitle" x="44" y="901">历史通过 / 接受事实保留</text><text class="label" x="44" y="920">F17 ↗</text></a>
+<a href="index.html#F23" aria-label="停止受影响工作"><rect class="node" x="310" y="850" width="232" height="84" rx="10"/><text class="node-title" x="326" y="878">停止受影响工作</text><text class="subtitle" x="326" y="901">独立步骤需有明确依据</text><text class="label" x="326" y="920">F23 ↗</text></a>
+<a href="index.html#F24" aria-label="影响分析与处理建议"><rect class="node" x="592" y="850" width="232" height="84" rx="10"/><text class="node-title" x="608" y="878">影响分析与处理建议</text><text class="subtitle" x="608" y="901">不确定就写待确认</text><text class="label" x="608" y="920">F24 ↗</text></a>
+<a href="index.html#F25" aria-label="在当前代码补修"><rect class="node" x="874" y="850" width="232" height="84" rx="10"/><text class="node-title" x="890" y="878">在当前代码补修</text><text class="subtitle" x="890" y="901">原 Tile 追加尝试，不 reset</text><text class="label" x="890" y="920">F25 ↗</text></a>
+<a href="index.html#F25" aria-label="聚合复验并明确恢复"><rect class="node" x="1156" y="850" width="232" height="84" rx="10"/><text class="node-title" x="1172" y="878">聚合复验并明确恢复</text><text class="subtitle" x="1172" y="901">可仅接受，或继续第 5 步</text><text class="label" x="1172" y="920">F25 ↗</text></a>
+<path class="line " d="M260 892 H310"/>
+<path class="line " d="M542 892 H592"/>
+<path class="line " d="M824 892 H874"/>
+<path class="line " d="M1106 892 H1156"/>
+<path d="M28 980H1388" stroke="#38404d"/><text x="28" y="1010" class="subtitle">查看历史、切换 Room、缩放、折叠和拖动只改变展示。开关重开、连接恢复与应用重启不会自动续跑。</text><text x="28" y="1034" class="label">节点可点击进入设计原型。多步、完整问题传播与恢复是待定目标方案；现有应用尚未全部实现。</text></svg>

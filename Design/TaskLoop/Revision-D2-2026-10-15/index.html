@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mosaic · Task Loop D2 · 任务树与工作方式</title>
+  <link rel="stylesheet" href="../FullDesign-2026-10-15/design.css">
+  <link rel="stylesheet" href="revision.css">
+  <script defer src="revision.js"></script>
+</head>
+<body>
+  <header class="review-header">
+    <a class="review-brand" href="#R01">Mosaic <span>Task Loop</span></a>
+    <span class="draft-label">D2 · 局部修订</span>
+    <nav aria-label="设计文档"><a href="Interaction-Revision.md">修订说明 ↗</a><a href="Design-Book.pdf">图册 PDF ↗</a><a href="../FullDesign-2026-10-15/index.html">D1 完整设计 ↗</a></nav>
+    <button id="theme-toggle" class="review-button">浅色外观</button>
+  </header>
+  <div class="review-layout">
+    <aside class="frame-nav" aria-label="设计画面目录">
+      <div class="nav-intro"><strong>任务树与工作方式</strong><p>减少展开量，明确每次输入。</p></div>
+      <div id="frame-nav"></div>
+      <a class="nav-footer" href="README.md">范围与阅读方式 ↗</a>
+    </aside>
+    <main>
+      <section class="frame-heading"><div><p id="frame-eyebrow"></p><h1 id="frame-title"></h1><p id="frame-purpose"></p></div><div class="pager"><button id="prev" class="review-button" aria-label="上一张设计图">←</button><span id="page-index"></span><button id="next" class="review-button" aria-label="下一张设计图">→</button></div></section>
+      <div class="frame-options"><div id="frame-variants" role="group" aria-label="当前画面状态"></div><span id="scope-label">离线设计 · 不控制真实会话</span></div>
+      <div id="stage-viewport"><div id="stage-scale"><div id="stage" tabindex="-1"></div></div></div>
+      <section class="design-notes"><div><h2>设计判断</h2><div id="frame-notes"></div></div><div><h2>动作与边界</h2><div id="frame-actions"></div></div></section>
+      <section class="coverage"><div><h2>保留 D1 的阅读与推进设计</h2><p>计划、Markdown、diff、验证、许可、补修与最终验收沿用 D1；本轮集中修订空间总览、统一接入与工作方式。</p></div><div id="coverage-links"></div></section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -93,8 +93,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private var presentationOptionsBeforeMaximize: NSApplication.PresentationOptions?
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
+  public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
+  public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
+  public var onLoopArmToggle: ((CanvasNodeID, Bool) -> Void)?
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
   public var onChooseAgentIdentity: ((CanvasPoint) -> Void)?
+  public var onCreateManagedAgent: ((CanvasPoint) -> Void)?
   public var onFilesDropped: (([DroppedFile], CanvasPoint, Bool) -> Void)?
   /// A glance card was clicked in room overview.
   public var onOverviewPick: ((CanvasNodeID) -> Void)?
@@ -451,20 +455,33 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.loopCollapseToggled = { [weak self] taskID in
       self?.store.send(.loopCollapseToggled(taskID))
     }
+    workspace.canvasView.callbacks.loopPinToggled = { [weak self] taskID in
+      self?.store.send(.loopPinToggled(taskID))
+    }
     workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
       self?.store.send(.loopAttemptSelected(taskID, index))
     }
     workspace.canvasView.callbacks.loopRetry = { [weak self] taskID, prompt in
-      self?.store.send(.loopRetrySubmitted(taskID, prompt))
+      self?.onLoopRetry?(taskID, prompt)
     }
     workspace.canvasView.callbacks.loopAbandon = { [weak self] taskID, prompt in
       self?.store.send(.loopAbandonSubmitted(taskID, prompt))
     }
+    workspace.canvasView.callbacks.loopAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
+    workspace.canvasView.callbacks.loopLimitedAccept = { [weak self] decision in
+      self?.store.send(.loopLimitedAccept(decision.taskID, planRevision: decision.planRevision))
+    }
+    workspace.canvasView.callbacks.loopReuseRecord = { [weak self] decision in
+      self?.store.send(.loopRecordReused(decision.taskID, planRevision: decision.planRevision))
+    }
+    workspace.canvasView.callbacks.loopObserve = { [weak self] decision, text in
+      self?.store.send(.loopObservationRecorded(decision.taskID, planRevision: decision.planRevision, text))
+    }
     workspace.canvasView.callbacks.loopRestore = { [weak self] taskID in
       self?.store.send(.loopRestoreSubmitted(taskID))
     }
-    workspace.canvasView.callbacks.loopArmToggled = { [weak self] id in
-      self?.store.send(.loopArmToggled(id))
+    workspace.canvasView.callbacks.loopArmToggled = { [weak self] id, enabled in
+      self?.onLoopArmToggle?(id, enabled)
     }
     workspace.canvasView.callbacks.gitFollowContainer = { [weak self] id in
       self?.onGitFollowContainer?(id)
@@ -950,6 +967,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func deleteSelection() {
     let doomed = store.selection
     guard confirmEndingLiveShells(in: doomed) else { return }
+    for id in doomed { ManagedAgentSessionStore.shared.close?(id.rawValue) }
     terminalSessions.closeSessions(for: doomed)
     windowStreams.closeSessions(for: doomed)
     webSessions.closeSessions(for: doomed)
@@ -966,6 +984,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// else is selected.
   private func closeNode(_ id: CanvasNodeID) {
     guard confirmEndingLiveShells(in: [id]) else { return }
+    ManagedAgentSessionStore.shared.close?(id.rawValue)
     terminalSessions.closeSession(for: id)
     windowStreams.close(id)
     webSessions.close(id)
@@ -1173,6 +1192,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
 
   /// Shared by the right-click menu and the ⌘N sheet.
   public func handleCreateMenuSelection(_ id: String, at worldPoint: CanvasPoint) {
+    if id == "managed-agent" { onCreateManagedAgent?(worldPoint); return }
     if id == Self.splitToNewRoomItemID {
       let tileIDs = Array(store.selection)
       guard !tileIDs.isEmpty else { return }
@@ -1309,6 +1329,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
       .separator,
     ]
     entries.append(contentsOf: AgentTool.promoted.map { .item(agentItem($0)) })
+    entries.append(.item(MosaicContextMenuItem(id: "managed-agent", title: "Managed Agent…", systemImage: "text.bubble")))
     entries.append(
       .item(
         MosaicContextMenuItem(
@@ -1435,7 +1456,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
             title: "Terminal",
             systemImage: "terminal"
           ),
-        ] + AgentTool.allCases.map(agentItem)
+        ] + AgentTool.allCases.map(agentItem) + [MosaicContextMenuItem(id: "managed-agent", title: "Managed Agent…", systemImage: "text.bubble")]
       ),
       NewItemSheetSection(
         title: "Project",
@@ -1615,7 +1636,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if kind == .agent || kind == .terminal {
       entries.append(.item(MosaicContextMenuItem(
         id: Self.loopArmItemID,
-        title: "Task loop",
+        title: "Task loop（Grok）",
         systemImage: "arrow.triangle.branch",
         isChecked: loopArmed
       )))
@@ -1828,7 +1849,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func loopOffer(for node: CanvasNode) -> LoopMenuOffer? {
     guard node.kind == .agent || node.kind == .terminal else { return nil }
     guard let task = store.loopTasks.first(where: { $0.sourceTileID == node.id.rawValue }) else {
-      return .sprout
+      return nil
     }
     let doc = CanvasNodeID(rawValue: task.docTileID)
     return store.nodes[id: doc] == nil ? .reveal : nil
@@ -1948,7 +1969,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.onLockMosaic?(visual)
           return
         case Self.loopArmItemID:
-          self.store.send(.loopArmToggled(id))
+          self.onLoopArmToggle?(id, !self.store.loopArmed.contains(id.rawValue))
           return
         case Self.loopSproutItemID:
           guard let node = self.store.nodes[id: id], let roomID = self.roomID else { return }

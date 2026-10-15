@@ -1,0 +1,109 @@
+{
+  "checks" : [
+    {
+      "name" : "All 39 scenario states render",
+      "pass" : true
+    },
+    {
+      "name" : "Default shows Source Doc and current two outputs",
+      "pass" : true
+    },
+    {
+      "name" : "History expansion adds only existing pair",
+      "pass" : true
+    },
+    {
+      "name" : "Folding hides outputs without replacing Doc",
+      "pass" : true
+    },
+    {
+      "name" : "Unpin preserves the open historical pair",
+      "pass" : true
+    },
+    {
+      "name" : "Future step 4 preserves its identity",
+      "pass" : true
+    },
+    {
+      "name" : "Future step 5 preserves its identity",
+      "pass" : true
+    },
+    {
+      "name" : "Future step only opens read view",
+      "pass" : true
+    },
+    {
+      "name" : "Routing candidate preserves objects",
+      "pass" : true
+    },
+    {
+      "name" : "Circuit has no arrow or selectable path",
+      "pass" : true
+    },
+    {
+      "name" : "Paths are finite",
+      "pass" : true
+    },
+    {
+      "name" : "Choosing Task Loop creates no Doc",
+      "pass" : true
+    },
+    {
+      "name" : "First request creates Doc only",
+      "pass" : true
+    },
+    {
+      "name" : "Incomplete plan cannot start implementation",
+      "pass" : true
+    },
+    {
+      "name" : "Discussion preserves current step",
+      "pass" : true
+    },
+    {
+      "name" : "Preparation has no Doc",
+      "pass" : true
+    },
+    {
+      "name" : "Preparation lands in selected mode without extra activation",
+      "pass" : true
+    },
+    {
+      "name" : "Explicit draft preparation proceeds to planning",
+      "pass" : true
+    },
+    {
+      "name" : "Capability gap has no ready indication or fallback send",
+      "pass" : true
+    },
+    {
+      "name" : "Native TUI keeps its input surface",
+      "pass" : true
+    },
+    {
+      "name" : "Switching keeps draft blocked",
+      "pass" : true
+    },
+    {
+      "name" : "Confirmed stop permits ordinary input",
+      "pass" : true
+    },
+    {
+      "name" : "Unknown remains blocked",
+      "pass" : true
+    },
+    {
+      "name" : "Pausing retains Task Loop and discussion",
+      "pass" : true
+    },
+    {
+      "name" : "Reconnect leaves task paused",
+      "pass" : true
+    },
+    {
+      "name" : "Source close preserves Doc and outputs",
+      "pass" : true
+    }
+  ],
+  "rendered" : 39
+}

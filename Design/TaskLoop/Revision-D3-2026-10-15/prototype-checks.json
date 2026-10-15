@@ -1,0 +1,67 @@
+{
+  "scope" : "逻辑补丁之前的 14 个场景。补丁后的 20 个场景文案核对写在 README。",
+  "anchorsChecked" : 12,
+  "checks" : [
+    {
+      "name" : "All 14 scene states render",
+      "pass" : true
+    },
+    {
+      "name" : "Every output starts at its own visible row center",
+      "pass" : true
+    },
+    {
+      "name" : "Default has one composite output",
+      "pass" : true
+    },
+    {
+      "name" : "No future blank outputs",
+      "pass" : true
+    },
+    {
+      "name" : "Pinned and current reports use distinct row identities",
+      "pass" : true
+    },
+    {
+      "name" : "Selecting historical output does not move execution",
+      "pass" : true
+    },
+    {
+      "name" : "Narrow view stacks without reducing body type",
+      "pass" : true
+    },
+    {
+      "name" : "New attempt does not borrow old green success",
+      "pass" : true
+    },
+    {
+      "name" : "Investigation has no empty change column",
+      "pass" : true
+    },
+    {
+      "name" : "Plan insertion preserves step identity and changes row port",
+      "pass" : true
+    },
+    {
+      "name" : "Original record version remains explicit",
+      "pass" : true
+    },
+    {
+      "name" : "Long plan retains visible port for each open report",
+      "pass" : true
+    },
+    {
+      "name" : "Folding hides reports and their step wires",
+      "pass" : true
+    },
+    {
+      "name" : "Reverse placement still belongs to original row",
+      "pass" : true
+    },
+    {
+      "name" : "Circuit remains finite and non-interactive",
+      "pass" : true
+    }
+  ],
+  "rendered" : 14
+}

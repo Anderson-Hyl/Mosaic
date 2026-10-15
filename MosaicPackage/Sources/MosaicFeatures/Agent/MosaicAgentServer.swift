@@ -19,13 +19,27 @@ import MosaicPersistence
 /// runtime state.
 @MainActor
 public final class MosaicAgentServer {
-  private let store: StoreOf<AppFeature>
-  private let terminalRuntime: TerminalRuntimeClient
+  let store: StoreOf<AppFeature>
+  let terminalRuntime: TerminalRuntimeClient
   private let windowRuntime: WindowRuntimeClient
   private let noiseSessions: NoiseSessionStore
   private let catalog: MusicCatalogClient
   private let attention: TileAttentionStore
   private var server: MCPSocketServer?
+  var loopSessions: [String: UUID] = [:]
+  var loopBusySessions: Set<String> = []
+  var loopPendingStarts: [UUID: String] = [:]
+  var loopOrdinaryPrompts: [String: String] = [:]
+  var loopStopRequests: [UUID: Date] = [:]
+  var loopEvidence: [String: LoopCommandEvidence] = [:]
+  var loopBeforeCommands: [String: LoopSnapshot] = [:]
+  let loopConnections: LoopConnectionState
+  var loopDispatches: [String: LoopToolDispatch] = [:]
+  var loopSeenPrompts: Set<String> = []
+  private var loopMonitor: Task<Void, Never>?
+  var managedAgents: ManagedAgentCoordinator?
+  var loopHostedChecks: [UUID: LoopHostedCheck] = [:]
+
 
   /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
   /// through the real canvas path (async, stepped over multiple main-loop
@@ -47,7 +61,8 @@ public final class MosaicAgentServer {
     windowRuntime: WindowRuntimeClient = .unavailable,
     noiseSessions: NoiseSessionStore = NoiseSessionStore(),
     catalog: MusicCatalogClient = .unavailable,
-    attention: TileAttentionStore = TileAttentionStore()
+    attention: TileAttentionStore = TileAttentionStore(),
+    loopConnections: LoopConnectionState = .shared
   ) {
     self.store = store
     self.terminalRuntime = terminalRuntime
@@ -55,6 +70,7 @@ public final class MosaicAgentServer {
     self.noiseSessions = noiseSessions
     self.catalog = catalog
     self.attention = attention
+    self.loopConnections = loopConnections
   }
 
   public func start(socketPath: String = MCPEndpoint.socketPath()) {
@@ -74,12 +90,23 @@ public final class MosaicAgentServer {
       )
       try server.start()
       self.server = server
+      loopMonitor = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(2))
+          guard !Task.isCancelled, let self else { return }
+          self.checkLoopConnections()
+        }
+      }
     } catch {
       reportIssue("MCP server failed to start on \(socketPath): \(error)")
     }
   }
 
   public func stop() {
+    for check in loopHostedChecks.values { check.process.cancel() }
+    managedAgents?.closeAll()
+    loopMonitor?.cancel()
+    loopMonitor = nil
     server?.stop()
     server = nil
   }
@@ -89,10 +116,10 @@ public final class MosaicAgentServer {
   /// Internal rather than private so tests can drive a tool the way an agent
   /// would — the payload shape *is* the contract with the agent.
   ///
-  /// Canonical count: **40** normal semantic tools (24 structure/presentation
+  /// Canonical count: **42** normal semantic tools (24 structure/presentation
   /// + 1 lock + 3 terminal runtime + 4 window runtime + 1 web
-  /// address + 2 soundtrack + 1 tile attention + 4 task loop). DEBUG-only demo
-  /// hooks, when compiled in, are extra and must not be counted as part of
+  /// address + 2 soundtrack + 1 tile attention + 6 task loop). Internal Loop
+  /// lifecycle/transport tools and DEBUG-only demos are extra, outside
   /// that contract.
   func makeTools() -> [MCPTool] {
     var tools: [MCPTool] = [
@@ -101,10 +128,14 @@ public final class MosaicAgentServer {
       readCanvasTool(),
       // Rooms
       createRoomTool(),
+      loopEventTool(),
+      loopTransportTool(),
+      loopStatusTool(),
       loopBeginTool(),
       loopPlanTool(),
       loopChangeTool(),
       loopCheckTool(),
+      loopRunCheckTool(),
       openRoomTool(),
       updateRoomTool(),
       deleteRoomTool(),
@@ -417,184 +448,6 @@ public final class MosaicAgentServer {
         "room_id": .string(id.uuidString),
         "workspace_id": .string(workspaceID.uuidString),
         "opened": .bool(opens),
-      ])
-    }
-  }
-
-  private func loopBeginTool() -> MCPTool {
-    MCPTool(
-      name: "mosaic_loop_begin",
-      description: """
-        Start the task loop with the user's own words, or return the goal \
-        already open on that tile. Call this before creating rooms or other \
-        tiles when Task loop is on. If it is off, this fails; work normally \
-        and do not create a room just to begin.
-        """,
-      inputSchema: objectSchema(
-        properties: [
-          "goal": stringProperty("The user's request, in their words."),
-          "source_tile_id": stringProperty(
-            "Agent or terminal tile id. Required only when more than one tile has Task loop on."
-          ),
-        ],
-        required: ["goal"]
-      )
-    ) { @MainActor [store] arguments in
-      let goal = try requireNonEmpty(arguments["goal"], field: "goal")
-      let source = try loopSource(in: store, explicit: arguments["source_tile_id"]?.stringValue)
-      let open = store.state.canvas.loopTasks.first {
-        $0.sourceTileID == source.rawValue && !$0.abandoned
-      }
-      switch LoopGate.begin(
-        armed: store.state.canvas.loopArmed.contains(source.rawValue),
-        openTask: open,
-        goal: goal
-      ) {
-      case .off:
-        throw MCPToolFailure(
-          "Task loop is off. The user turns it on from the agent or terminal tile. Do not create a room to start the task."
-        )
-      case .alreadyOpen:
-        guard let task = open else {
-          throw MCPToolFailure("The open goal could not be found.")
-        }
-        if store.state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] == nil {
-          store.send(.canvas(.loopRevealPrepared(task)))
-        }
-        return loopPayload(task, continued: true)
-      case .start:
-        guard let roomID = store.state.roomID else {
-          throw MCPToolFailure("No room is open.")
-        }
-        store.send(.canvas(.loopBegin(
-          source,
-          goal: goal,
-          directory: loopDirectory(in: store, source: source),
-          roomID: roomID
-        )))
-        guard let task = store.state.canvas.loopTasks.first(where: {
-          $0.sourceTileID == source.rawValue && !$0.abandoned
-        }) else {
-          throw MCPToolFailure("The goal was not created.")
-        }
-        return loopPayload(task, continued: false)
-      }
-    }
-  }
-
-  private func loopPlanTool() -> MCPTool {
-    MCPTool(
-      name: "mosaic_loop_plan",
-      description: """
-        Write the plan into the open goal. This updates the Doc tile. It does \
-        not create a room or start the next step.
-        """,
-      inputSchema: objectSchema(
-        properties: [
-          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
-          "understanding": stringProperty("What the request is asking for."),
-          "acceptance": stringProperty("What would show the step is done."),
-          "step": stringProperty("The single current step, as a behavior."),
-        ],
-        required: ["task_id"]
-      )
-    ) { @MainActor [store] arguments in
-      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
-      guard store.state.canvas.loopTasks.contains(where: { $0.id == taskID }) else {
-        throw MCPToolFailure("No goal with that id.")
-      }
-      store.send(.canvas(.loopPlan(
-        taskID,
-        understanding: arguments["understanding"]?.stringValue ?? "",
-        acceptance: arguments["acceptance"]?.stringValue ?? "",
-        stepTitle: arguments["step"]?.stringValue ?? ""
-      )))
-      return .object(["task_id": .string(taskID.uuidString), "updated": .bool(true)])
-    }
-  }
-
-  private func loopChangeTool() -> MCPTool {
-    MCPTool(
-      name: "mosaic_loop_change",
-      description: """
-        Record the current code change for the open goal. Mosaic captures the \
-        diff and shows a Change tile. Call this when you have actually edited \
-        code, not when you are only proposing a plan.
-        """,
-      inputSchema: objectSchema(
-        properties: [
-          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
-          "summary": stringProperty("What this change is for, in one sentence."),
-        ],
-        required: ["task_id", "summary"]
-      )
-    ) { @MainActor [store] arguments in
-      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
-      let summary = try requireNonEmpty(arguments["summary"], field: "summary")
-      guard let task = store.state.canvas.loopTasks.first(where: { $0.id == taskID }) else {
-        throw MCPToolFailure("No goal with that id.")
-      }
-      let closed = !store.state.canvas.loopArmed.contains(task.sourceTileID)
-      let capture = await Task.detached(priority: .utility) {
-        try? LoopGit.capture(directory: task.directory)
-      }.value
-      let snapshot = capture?.snapshot ?? LoopSnapshot.make(head: "", status: "", diff: "")
-      var groups = capture?.groups ?? []
-      if groups.isEmpty {
-        groups = [
-          LoopDiffGroup(title: "这一步", intent: summary, files: []),
-        ]
-      } else if !summary.isEmpty {
-        groups[0].intent = summary
-      }
-      store.send(.canvas(.loopShowChange(
-        taskID, groups: groups, snapshot: snapshot, whileClosed: closed
-      )))
-      return .object([
-        "task_id": .string(taskID.uuidString),
-        "recorded_while_closed": .bool(closed),
-        "snapshot": .string(snapshot.label),
-      ])
-    }
-  }
-
-  private func loopCheckTool() -> MCPTool {
-    MCPTool(
-      name: "mosaic_loop_check",
-      description: """
-        Record a check for the open goal and show a Verification tile. The \
-        verdict belongs to the snapshot already recorded, not to later edits.
-        """,
-      inputSchema: objectSchema(
-        properties: [
-          "task_id": stringProperty("Goal id returned by mosaic_loop_begin."),
-          "command": stringProperty("The command that was run."),
-          "exit_code": stringProperty("Exit code, as a number. Omit if it did not run."),
-          "evidence": stringProperty("What the run showed."),
-          "verdict": stringProperty("已采集, 通过, or 未执行."),
-        ],
-        required: ["task_id", "command", "verdict"]
-      )
-    ) { @MainActor [store] arguments in
-      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
-      let command = try requireNonEmpty(arguments["command"], field: "command")
-      let verdict = try requireNonEmpty(arguments["verdict"], field: "verdict")
-      guard let task = store.state.canvas.loopTasks.first(where: { $0.id == taskID }) else {
-        throw MCPToolFailure("No goal with that id.")
-      }
-      let closed = !store.state.canvas.loopArmed.contains(task.sourceTileID)
-      let exit = arguments["exit_code"]?.numberValue.map { Int($0) }
-      store.send(.canvas(.loopShowCheck(
-        taskID,
-        command: command,
-        exitCode: exit,
-        evidence: arguments["evidence"]?.stringValue ?? "",
-        verdict: verdict,
-        whileClosed: closed
-      )))
-      return .object([
-        "task_id": .string(taskID.uuidString),
-        "recorded_while_closed": .bool(closed),
       ])
     }
   }
@@ -2483,6 +2336,8 @@ private func terminalRuntimeFailure(_ error: TerminalSessionStore.RuntimeError) 
     )
   case .notRunning:
     return MCPToolFailure("The terminal session is not running.")
+  case .agentSessionChanged:
+    return MCPToolFailure("The original agent no longer owns the terminal foreground. Reconnect the session before continuing.")
   case let .inputTooLarge(byteCount, limit):
     return MCPToolFailure(
       "Input is \(byteCount) bytes; the limit is \(limit) bytes."
@@ -2641,7 +2496,7 @@ private func frameJSON(_ frame: CanvasRect) -> JSONValue {
   ]
 }
 
-private func objectSchema(properties: [String: JSONValue], required: [String]) -> JSONValue {
+func objectSchema(properties: [String: JSONValue], required: [String]) -> JSONValue {
   .object([
     "type": "object",
     "properties": .object(properties),
@@ -2650,7 +2505,7 @@ private func objectSchema(properties: [String: JSONValue], required: [String]) -
   ])
 }
 
-private func stringProperty(_ description: String) -> JSONValue {
+func stringProperty(_ description: String) -> JSONValue {
   ["type": "string", "description": .string(description)]
 }
 
@@ -2688,7 +2543,7 @@ private func enumProperty(_ description: String, values: [String]) -> JSONValue 
 
 // MARK: - Argument parsing
 
-private func loopSource(in store: StoreOf<AppFeature>, explicit: String?) throws -> CanvasNodeID {
+func loopSource(in store: StoreOf<AppFeature>, explicit: String?) throws -> CanvasNodeID {
   let present = store.state.canvas.loopArmed.filter { id in
     store.state.canvas.nodes[id: CanvasNodeID(rawValue: id)] != nil
   }
@@ -2713,7 +2568,7 @@ private func loopSource(in store: StoreOf<AppFeature>, explicit: String?) throws
   return CanvasNodeID(rawValue: present.first!)
 }
 
-private func loopDirectory(in store: StoreOf<AppFeature>, source: CanvasNodeID) -> String {
+func loopDirectory(in store: StoreOf<AppFeature>, source: CanvasNodeID) -> String {
   let node = store.state.canvas.nodes[id: source]
   if let directory = node?.agentConfiguration?.workingDirectory?
     .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -2734,7 +2589,7 @@ private func loopDirectory(in store: StoreOf<AppFeature>, source: CanvasNodeID) 
     ?? FileManager.default.homeDirectoryForCurrentUser.path
 }
 
-private func loopPayload(_ task: LoopTask, continued: Bool) -> JSONValue {
+func loopPayload(_ task: LoopTask, continued: Bool) -> JSONValue {
   .object([
     "task_id": .string(task.id.uuidString),
     "doc_tile_id": .string(task.docTileID.uuidString),
@@ -2746,14 +2601,14 @@ private func loopPayload(_ task: LoopTask, continued: Bool) -> JSONValue {
   ])
 }
 
-private func parseUUID(_ value: JSONValue?, field: String) throws -> UUID {
+func parseUUID(_ value: JSONValue?, field: String) throws -> UUID {
   guard let raw = value?.stringValue, let id = UUID(uuidString: raw) else {
     throw MCPToolFailure("Missing or invalid \(field); expected a UUID string.")
   }
   return id
 }
 
-private func requireNonEmpty(_ value: JSONValue?, field: String) throws -> String {
+func requireNonEmpty(_ value: JSONValue?, field: String) throws -> String {
   guard let string = value?.stringValue, !string.isEmpty else {
     throw MCPToolFailure("Missing required argument: \(field)")
   }

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import MosaicComponents
 import MosaicCore
 import SwiftTerm
@@ -14,8 +15,8 @@ final class TerminalNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
-  var onLoopArmToggled: (() -> Void)?
-  var loopArmed = false
+  var onLoopArmToggled: ((Bool) -> Void)?
+  var loopArmed = false { didSet { applyLoopControl() } }
   /// An agent tile remembered a session id Mosaic did not choose (Codex).
   var onSessionBound: ((String) -> Void)?
   /// Session ids already stored on other agent tiles, so Codex adoption
@@ -37,9 +38,8 @@ final class TerminalNodeView: NSView {
   private let avatarView = AgentAvatarView(frame: .zero)
   private var titleLeadingConstraint: NSLayoutConstraint?
   private let emptyState = TileEmptyState()
-  private let loopButton = TileTitleBarButton(
-    systemImage: "arrow.triangle.branch", accessibilityLabel: "Task loop"
-  )
+  private let loopButton = NSSwitch()
+  private let loopLabel = NSTextField(labelWithString: "Loop")
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
     accessibilityLabel: "Tile Settings"
@@ -122,6 +122,11 @@ final class TerminalNodeView: NSView {
     attentionTag.translatesAutoresizingMaskIntoConstraints = false
     loopButton.translatesAutoresizingMaskIntoConstraints = false
     loopButton.toolTip = "Task loop"
+    loopButton.controlSize = .small
+    loopButton.target = self
+    loopButton.action = #selector(toggleLoop)
+    loopLabel.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(loopLabel)
     addSubview(loopButton)
     addSubview(settingsButton)
     addSubview(maximizeButton)
@@ -130,7 +135,7 @@ final class TerminalNodeView: NSView {
     addSubview(attentionDot)
     addSubview(attentionTag)
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
-    loopButton.onActivate = { [weak self] in self?.onLoopArmToggled?() }
+    observeLoopConnection()
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
 
@@ -171,7 +176,7 @@ final class TerminalNodeView: NSView {
 
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
       shortcutBadge.trailingAnchor.constraint(
-        lessThanOrEqualTo: loopButton.leadingAnchor,
+        lessThanOrEqualTo: loopLabel.leadingAnchor,
         constant: -8
       ),
 
@@ -190,6 +195,8 @@ final class TerminalNodeView: NSView {
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
       loopButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
       loopButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      loopLabel.trailingAnchor.constraint(equalTo: loopButton.leadingAnchor, constant: -4),
+      loopLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
 
     observeAttention(for: node.id)
@@ -249,9 +256,7 @@ final class TerminalNodeView: NSView {
     titleLabel.stringValue = profile.map { "\($0.name) · \(node.agentTool?.title ?? node.title)" } ?? node.title
     titleLabel.toolTip = profile.map { "\($0.name)\n\($0.instructions)" }
     settingsButton.isHidden = tier == .thumbnail
-    loopButton.isHidden = tier == .thumbnail
-    loopButton.apply(tint: loopArmed ? theme.colors.accent : theme.colors.grayText)
-    loopButton.setAccessibilityLabel(loopArmed ? "Task loop on" : "Task loop")
+    applyLoopControl()
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
@@ -313,6 +318,51 @@ final class TerminalNodeView: NSView {
 
     applyColorsIfNeeded()
     restoreFirstResponderIfNeeded()
+  }
+
+  @objc private func toggleLoop() {
+    onLoopArmToggled?(loopButton.state == .on)
+    // The reducer acknowledgement, not NSSwitch's optimistic animation,
+    // owns the displayed value. A rejected request cannot leave it on.
+    applyLoopControl()
+  }
+
+  private func applyLoopControl() {
+    let supported = appliedNode?.kind == .terminal || appliedNode?.kind == .agent
+    loopButton.isHidden = tier == .thumbnail || !supported
+    loopLabel.isHidden = loopButton.isHidden
+    loopButton.setAccessibilityLabel("Task loop")
+    loopLabel.font = theme.fontCaption
+    loopLabel.textColor = theme.colors.grayText
+    let connection = LoopConnectionState.shared
+    let connected = connection.isReady(tileID: nodeID.rawValue)
+    loopButton.state = loopArmed ? .on : .off
+    loopButton.isEnabled = connected || loopArmed
+    loopLabel.stringValue = connected ? "Loop" : loopArmed ? "Loop · 连接中断" : "Loop · 未接入"
+    let hint: String
+    if loopArmed && !connected {
+      hint = "Loop 已开启，但接入已中断，不能开始新的受控回合。请确认原回合已停止后重新接入。"
+    } else if connected {
+      hint = "当前会话已接通。打开后，下一条请求先规划，再由你开始实施。"
+    } else if appliedNode?.kind == .agent, appliedNode?.agentTool != .grok {
+      hint = "此 Agent 尚未接入 Task Loop，当前仍是普通会话。本次试验版本可使用新建的 Grok 会话。"
+    } else {
+      hint = connection.failure ?? "当前仍是普通会话。等待插件注册完成后，新建 Grok tile，连接成功后才能开启。"
+    }
+    loopButton.toolTip = hint
+    loopLabel.toolTip = hint
+  }
+
+  private func observeLoopConnection() {
+    withObservationTracking {
+      _ = LoopConnectionState.shared.bindings
+      _ = LoopConnectionState.shared.failure
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.applyLoopControl()
+        self?.observeLoopConnection()
+      }
+    }
   }
 
   private func observeAttention(for id: CanvasNodeID) {

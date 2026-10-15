@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mosaic · Task Loop 阅读设计</title>
+<link rel="stylesheet" href="review.css">
+<script defer src="vendor/marked.umd.js"></script>
+<script defer src="inventory.js"></script>
+<script defer src="review.js"></script>
+<body>
+  <header class="masthead">
+    <a href="#top" class="brand">Mosaic <span>/ Task Loop</span></a>
+    <nav aria-label="页面导航"><a href="#theme">Markdown 主题</a><a href="#findings">阅读问题</a><a href="#inventory">现状截图 <span id="count"></span></a></nav>
+    <button id="appearance" aria-label="切换深浅外观">切换浅色</button>
+  </header>
+  <main id="top">
+    <section class="intro">
+      <p class="eyebrow">阅读设计 · 2026.10.15 · 讨论稿</p>
+      <h1>让目标、改动和证据各自读得清楚。</h1>
+      <p>先保存现状，再讨论下一版。下方截图由 <strong>swift-snapshot-testing</strong> 渲染真实组件；主题预览是独立的 HTML 设计实验，尚未接入 Mosaic。</p>
+      <p class="muted">固定样例 · 未调用模型或启动终端 · 未读取实际会话 · 未操作正在使用的 Mosaic</p>
+    </section>
+
+    <section id="theme">
+      <div class="section-heading"><div><p class="eyebrow">01 / 主题预览</p><h2>Markdown 是正文的基础能力。</h2></div><a href="Snapshots/sample.md">查看原始 Markdown ↗</a></div>
+      <p>左右使用同一份 Markdown 样例。左侧是当前 Doc 的真实截图；右侧展示建议排版。右侧状态栏、版本和操作区由产品单独管理，正文中的勾选框只是文档内容。</p>
+      <div class="toolbar" aria-label="设计预览选项">
+        <fieldset><legend>阅读密度</legend><button data-density="reading" aria-pressed="true">阅读</button><button data-density="compact" aria-pressed="false">紧凑</button></fieldset>
+        <fieldset><legend>视口</legend><button data-width="560" aria-pressed="true">Tile · 560</button><button data-width="920" aria-pressed="false">阅读 · 920</button></fieldset>
+        <label>状态 <select id="preview-state"><option value="ready">计划就绪</option><option value="paused">Loop 关闭 · 正在停止</option><option value="history">旧版 · 当前采用 v2</option></select></label>
+        <label><input type="checkbox" id="source-mode"> 查看 Markdown 源文</label>
+      </div>
+      <div class="comparison" id="comparison">
+        <aside class="baseline">
+          <div class="caption"><strong>当前实现</strong><span>560 × 460 pt / 2× PNG</span></div>
+          <a id="baseline-link" href="Snapshots/doc-markdown-dark.png" target="_blank" rel="noopener"><img id="baseline-image" src="Snapshots/doc-markdown-dark.png" alt="现有 Goal Tile 把 Markdown 标记显示为普通文本"></a>
+          <p class="muted">完整截图可点击放大。组件字号仍是原来的 11 / 12 / 13 pt；图像像素尺寸是逻辑尺寸的两倍。此处没有重新排版截图。</p>
+        </aside>
+        <div class="proposal-column">
+          <div class="caption"><strong>建议排版 · 可切换预览</strong><span id="metrics">13 pt / 22 pt 行距 / 阅读</span></div>
+          <article class="proposed-tile reading" id="proposed-tile">
+            <header class="tile-header"><span>Goal</span><span class="muted">Mosaic · 空房间引导</span><span class="version">计划 v1</span></header>
+            <div class="state" id="state-banner"><strong id="state-title">计划就绪 · 等待你开始</strong><span id="state-detail">本轮只实施第 1 步，完成后停下。</span></div>
+            <div class="document-scroll" tabindex="0" aria-label="可滚动的目标正文">
+              <div class="reading-width">
+                <h2 class="goal">让新建房间的下一步更明确</h2>
+                <p class="goal-source">来源：开发请求 · 目录 <code>/Projects/Mosaic</code></p>
+                <div class="markdown" id="markdown"></div>
+                <pre id="source" hidden></pre>
+              </div>
+            </div>
+            <footer class="tile-footer"><span id="action-reason">未开始实施 · 这是设计预览</span><button disabled id="primary-action">开始第 1 步</button></footer>
+          </article>
+          <p class="muted">默认两侧均为 560×460 的逻辑尺寸；选择“阅读 · 920”可展开到 920×760。主题不改写原文，正文可独立滚动。代码块保持空格，宽表格可横向滚动。预览按钮不发出真实执行许可。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="findings">
+      <div class="section-heading"><div><p class="eyebrow">02 / 从截图到设计</p><h2>先建立阅读顺序，再增加装饰。</h2></div><a href="../../../Documentation/Mosaic-Task-Loop-Reading-Design.md">完整交互与实现建议 ↗</a></div>
+      <div class="findings">
+        <article><span class="number">01</span><h3>把当前决定放在第一屏</h3><p>先看目标、主状态和下一动作。目录与来源收成一行可展开信息，长计划滚动时状态仍可见。</p><a href="Snapshots/doc-long-dark.png">对照：长计划 ↗</a></article>
+        <article><span class="number">02</span><h3>Markdown 需要完整的块结构</h3><p>标题、段落、嵌套列表、引用、代码块和表格各有规则；正文常规字重，段落留白。仅识别粗体和反引号仍不够。</p><a href="Snapshots/doc-markdown-dark.png">对照：Markdown 原文 ↗</a></article>
+        <article><span class="number">03</span><h3>历史与当前明确分开</h3><p>“查看 v1 · 当前 v2”固定可见。旧内容可读可引用，新结果到达也不抢走阅读位置。失效批准必须说明原因。</p><a href="Snapshots/doc-history-dark.png">对照：旧计划 ↗</a></article>
+        <article><span class="number">04</span><h3>差异与日志保留自己的语法</h3><p>意图可以用 Markdown。diff 和命令输出使用专门的等宽视图，保留空白、文件路径与退出状态，不能被 Markdown 误解析。</p><a href="Snapshots/code-current-dark.png">对照：Code ↗</a></article>
+        <article><span class="number">05</span><h3>通过、失败、未知和过期可区分</h3><p>先展示证据覆盖范围，再展开命令和日志。历史检查通过与当前代码已变化可以同时成立，颜色只作辅助。</p><a href="Snapshots/verification-stale-dark.png">对照：当前树变化 ↗</a></article>
+        <article><span class="number">06</span><h3>树负责导航，放大后负责细读</h3><p>远看只保留目标、阶段与进度。近看展示有层级的摘要；进入阅读模式后限制正文行长，diff 则使用更宽的空间。</p><a href="Snapshots/tree-review-dark.png">对照：产出树 ↗</a></article>
+      </div>
+    </section>
+
+    <section id="inventory">
+      <div class="section-heading"><div><p class="eyebrow">03 / 现状基线</p><h2>42 张真实组件截图</h2></div><a href="Snapshots/manifest.json">尺寸与场景清单 ↗</a></div>
+      <p>覆盖 Doc、Code、Verification、受控 Agent、终端 Loop 开关与画布树。数据来自测试 fixture；不代表真实模型已完成这些任务，也不是多步流程的验收。</p>
+      <div class="toolbar">
+        <label>类型 <select id="role-filter"><option value="all">全部</option><option value="doc">Doc</option><option value="code">Code</option><option value="verification">Verification</option><option value="agent">Agent</option><option value="terminal">Terminal</option><option value="tree">画布树</option></select></label>
+        <label>外观 <select id="appearance-filter"><option value="all">全部</option><option value="dark">深色</option><option value="light">浅色</option></select></label>
+        <span class="muted" id="filtered-count"></span>
+      </div>
+      <div class="gallery" id="gallery"></div>
+    </section>
+    <footer class="page-footer">本页可离线打开。原生截图采用 SnapshotTesting 1.19.4；HTML 预览采用 Marked 15.0.12。<a href="README.md">生成方式与边界</a> · <a href="vendor/marked-LICENSE.md">Marked MIT License</a></footer>
+  </main>
+</body>
+</html>

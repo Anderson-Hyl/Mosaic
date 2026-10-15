@@ -1,0 +1,870 @@
+[
+  {
+    "file" : "Previews/01-F01.png",
+    "id" : "F01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 1,
+    "tiles" : 11,
+    "title" : "任务树总览",
+    "variant" : "正常执行"
+  },
+  {
+    "file" : "Previews/02-F02.png",
+    "id" : "F02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 2,
+    "tiles" : 0,
+    "title" : "统一准备会话",
+    "variant" : "选择与准备"
+  },
+  {
+    "file" : "Previews/03-F03.png",
+    "id" : "F03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 3,
+    "tiles" : 0,
+    "title" : "准备失败与能力缺口",
+    "variant" : "需要登录"
+  },
+  {
+    "file" : "Previews/04-F04.png",
+    "id" : "F04",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 4,
+    "tiles" : 1,
+    "title" : "Loop 已开启，尚无目标",
+    "variant" : "已开启等待"
+  },
+  {
+    "file" : "Previews/05-F05.png",
+    "id" : "F05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 5,
+    "tiles" : 2,
+    "title" : "理解目标与只读规划",
+    "variant" : "正在规划"
+  },
+  {
+    "file" : "Previews/06-F06.png",
+    "id" : "F06",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 6,
+    "tiles" : 1,
+    "title" : "完整计划与首步批准",
+    "variant" : "默认单步"
+  },
+  {
+    "file" : "Previews/07-F07.png",
+    "id" : "F07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 7,
+    "tiles" : 2,
+    "title" : "实施中的画布",
+    "variant" : "尚未记录改动"
+  },
+  {
+    "file" : "Previews/08-F08.png",
+    "id" : "F08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 8,
+    "tiles" : 1,
+    "title" : "改动阅读与选区反馈",
+    "variant" : "当前尝试"
+  },
+  {
+    "file" : "Previews/09-F09.png",
+    "id" : "F09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 9,
+    "tiles" : 1,
+    "title" : "额外命令与权限确认",
+    "variant" : "新检查命令"
+  },
+  {
+    "file" : "Previews/10-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 10,
+    "tiles" : 1,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "检查中"
+  },
+  {
+    "file" : "Previews/11-F11.png",
+    "id" : "F11",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 11,
+    "tiles" : 1,
+    "title" : "必需检查失败",
+    "variant" : "修复额度已用完"
+  },
+  {
+    "file" : "Previews/12-F12.png",
+    "id" : "F12",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 12,
+    "tiles" : 1,
+    "title" : "接受本步并明确下一步",
+    "variant" : "可以继续"
+  },
+  {
+    "file" : "Previews/13-F13.png",
+    "id" : "F13",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 13,
+    "tiles" : 2,
+    "title" : "仅接受，稍后继续",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/14-F14.png",
+    "id" : "F14",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 14,
+    "tiles" : 0,
+    "title" : "有边界的连续执行",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/15-F15.png",
+    "id" : "F15",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 15,
+    "tiles" : 1,
+    "title" : "计划修订与影响比较",
+    "variant" : "修改范围"
+  },
+  {
+    "file" : "Previews/16-F16.png",
+    "id" : "F16",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 16,
+    "tiles" : 1,
+    "title" : "历史阅读与新结果到达",
+    "variant" : "旧计划"
+  },
+  {
+    "file" : "Previews/17-F17.png",
+    "id" : "F17",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 17,
+    "tiles" : 1,
+    "title" : "有上下文的反馈与新目标",
+    "variant" : "引用后报告问题"
+  },
+  {
+    "file" : "Previews/18-F18.png",
+    "id" : "F18",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 18,
+    "tiles" : 2,
+    "title" : "关闭 Loop，等待停止",
+    "variant" : "正在实施时关闭"
+  },
+  {
+    "file" : "Previews/19-F19.png",
+    "id" : "F19",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 19,
+    "tiles" : 1,
+    "title" : "暂停已确认与晚到结果",
+    "variant" : "停止已确认"
+  },
+  {
+    "file" : "Previews/20-F20.png",
+    "id" : "F20",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 20,
+    "tiles" : 1,
+    "title" : "执行未知与失联",
+    "variant" : "连接失效"
+  },
+  {
+    "file" : "Previews/21-F21.png",
+    "id" : "F21",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 21,
+    "tiles" : 1,
+    "title" : "恢复前核对当前代码",
+    "variant" : "代码没有变化"
+  },
+  {
+    "file" : "Previews/22-F22.png",
+    "id" : "F22",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 22,
+    "tiles" : 1,
+    "title" : "历史通过与当前适用性",
+    "variant" : "正常后续步骤改变代码"
+  },
+  {
+    "file" : "Previews/23-F23.png",
+    "id" : "F23",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 23,
+    "tiles" : 11,
+    "title" : "步骤二有问题，步骤五在执行",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/24-F24.png",
+    "id" : "F24",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 24,
+    "tiles" : 1,
+    "title" : "影响分析与补修建议",
+    "variant" : "确认需要修复"
+  },
+  {
+    "file" : "Previews/25-F25.png",
+    "id" : "F25",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 25,
+    "tiles" : 1,
+    "title" : "补修结果与恢复第五步",
+    "variant" : "修复待接受"
+  },
+  {
+    "file" : "Previews/26-F26.png",
+    "id" : "F26",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 26,
+    "tiles" : 1,
+    "title" : "目标级验收与完成",
+    "variant" : "最终验收待接受"
+  },
+  {
+    "file" : "Previews/27-F27.png",
+    "id" : "F27",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 27,
+    "tiles" : 0,
+    "title" : "带未完成项结束",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/28-F28.png",
+    "id" : "F28",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 28,
+    "tiles" : 2,
+    "title" : "来源会话、关闭与重新绑定",
+    "variant" : "受控对话入口"
+  },
+  {
+    "file" : "Previews/29-F29.png",
+    "id" : "F29",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 29,
+    "tiles" : 1,
+    "title" : "同一检出的执行占用",
+    "variant" : "等待另一个目标"
+  },
+  {
+    "file" : "Previews/30-F30.png",
+    "id" : "F30",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 30,
+    "tiles" : 1,
+    "title" : "关闭展示、暂停与删除记录",
+    "variant" : "关闭 Tile 菜单"
+  },
+  {
+    "file" : "Previews/31-F31.png",
+    "id" : "F31",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 31,
+    "tiles" : 2,
+    "title" : "缩略、预览与阅读层级",
+    "variant" : "三档对照"
+  },
+  {
+    "file" : "Previews/32-F32.png",
+    "id" : "F32",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 32,
+    "tiles" : 1,
+    "title" : "Markdown 与阅读主题",
+    "variant" : "阅读密度"
+  },
+  {
+    "file" : "Previews/33-F02.png",
+    "id" : "F02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 33,
+    "tiles" : 0,
+    "title" : "统一准备会话",
+    "variant" : "准备完成"
+  },
+  {
+    "file" : "Previews/34-F03.png",
+    "id" : "F03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 34,
+    "tiles" : 0,
+    "title" : "准备失败与能力缺口",
+    "variant" : "能力不足"
+  },
+  {
+    "file" : "Previews/35-F05.png",
+    "id" : "F05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 35,
+    "tiles" : 2,
+    "title" : "理解目标与只读规划",
+    "variant" : "需要澄清"
+  },
+  {
+    "file" : "Previews/36-F07.png",
+    "id" : "F07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 36,
+    "tiles" : 4,
+    "title" : "实施中的画布",
+    "variant" : "已经记录改动"
+  },
+  {
+    "file" : "Previews/37-F09.png",
+    "id" : "F09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 37,
+    "tiles" : 1,
+    "title" : "额外命令与权限确认",
+    "variant" : "请求已过期"
+  },
+  {
+    "file" : "Previews/38-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 38,
+    "tiles" : 1,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "本版通过"
+  },
+  {
+    "file" : "Previews/39-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 39,
+    "tiles" : 1,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "人工检查待完成"
+  },
+  {
+    "file" : "Previews/40-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 40,
+    "tiles" : 0,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "人工核对记录"
+  },
+  {
+    "file" : "Previews/41-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 41,
+    "tiles" : 1,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "结果未知"
+  },
+  {
+    "file" : "Previews/42-F10.png",
+    "id" : "F10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 42,
+    "tiles" : 1,
+    "title" : "验证、覆盖与原始证据",
+    "variant" : "新增检查已拒绝"
+  },
+  {
+    "file" : "Previews/43-F15.png",
+    "id" : "F15",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 43,
+    "tiles" : 1,
+    "title" : "计划修订与影响比较",
+    "variant" : "替代方案讨论"
+  },
+  {
+    "file" : "Previews/44-F16.png",
+    "id" : "F16",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 44,
+    "tiles" : 1,
+    "title" : "历史阅读与新结果到达",
+    "variant" : "旧尝试与晚到结果"
+  },
+  {
+    "file" : "Previews/45-F18.png",
+    "id" : "F18",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 45,
+    "tiles" : 2,
+    "title" : "关闭 Loop，等待停止",
+    "variant" : "暂停目标（Loop 保留）"
+  },
+  {
+    "file" : "Previews/46-F19.png",
+    "id" : "F19",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 46,
+    "tiles" : 1,
+    "title" : "暂停已确认与晚到结果",
+    "variant" : "暂停目标已确认"
+  },
+  {
+    "file" : "Previews/47-F19.png",
+    "id" : "F19",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 47,
+    "tiles" : 1,
+    "title" : "暂停已确认与晚到结果",
+    "variant" : "检查晚到"
+  },
+  {
+    "file" : "Previews/48-F20.png",
+    "id" : "F20",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 48,
+    "tiles" : 1,
+    "title" : "执行未知与失联",
+    "variant" : "应用重启后"
+  },
+  {
+    "file" : "Previews/49-F21.png",
+    "id" : "F21",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 49,
+    "tiles" : 1,
+    "title" : "恢复前核对当前代码",
+    "variant" : "存在外部修改"
+  },
+  {
+    "file" : "Previews/50-F21.png",
+    "id" : "F21",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 50,
+    "tiles" : 1,
+    "title" : "恢复前核对当前代码",
+    "variant" : "目录或分支改变"
+  },
+  {
+    "file" : "Previews/51-F22.png",
+    "id" : "F22",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 51,
+    "tiles" : 1,
+    "title" : "历史通过与当前适用性",
+    "variant" : "外部修改干扰检查"
+  },
+  {
+    "file" : "Previews/52-F24.png",
+    "id" : "F24",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 52,
+    "tiles" : 1,
+    "title" : "影响分析与补修建议",
+    "variant" : "当前未能复现"
+  },
+  {
+    "file" : "Previews/53-F24.png",
+    "id" : "F24",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 53,
+    "tiles" : 1,
+    "title" : "影响分析与补修建议",
+    "variant" : "影响尚未明确"
+  },
+  {
+    "file" : "Previews/54-F25.png",
+    "id" : "F25",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 54,
+    "tiles" : 1,
+    "title" : "补修结果与恢复第五步",
+    "variant" : "修复已接受，保持暂停"
+  },
+  {
+    "file" : "Previews/55-F26.png",
+    "id" : "F26",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 55,
+    "tiles" : 1,
+    "title" : "目标级验收与完成",
+    "variant" : "目标已完成"
+  },
+  {
+    "file" : "Previews/56-F26.png",
+    "id" : "F26",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 56,
+    "tiles" : 1,
+    "title" : "目标级验收与完成",
+    "variant" : "带缺口已结束"
+  },
+  {
+    "file" : "Previews/57-F28.png",
+    "id" : "F28",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 57,
+    "tiles" : 2,
+    "title" : "来源会话、关闭与重新绑定",
+    "variant" : "Grok 终端入口"
+  },
+  {
+    "file" : "Previews/58-F28.png",
+    "id" : "F28",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 58,
+    "tiles" : 0,
+    "title" : "来源会话、关闭与重新绑定",
+    "variant" : "关闭来源会话"
+  },
+  {
+    "file" : "Previews/59-F28.png",
+    "id" : "F28",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 59,
+    "tiles" : 1,
+    "title" : "来源会话、关闭与重新绑定",
+    "variant" : "来源已关闭"
+  },
+  {
+    "file" : "Previews/60-F30.png",
+    "id" : "F30",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 60,
+    "tiles" : 0,
+    "title" : "关闭展示、暂停与删除记录",
+    "variant" : "删除整棵树"
+  },
+  {
+    "file" : "Previews/61-F31.png",
+    "id" : "F31",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 61,
+    "tiles" : 2,
+    "title" : "缩略、预览与阅读层级",
+    "variant" : "收起分支"
+  },
+  {
+    "file" : "Previews/62-F32.png",
+    "id" : "F32",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 62,
+    "tiles" : 1,
+    "title" : "Markdown 与阅读主题",
+    "variant" : "窄 Tile 与溢出"
+  }
+]

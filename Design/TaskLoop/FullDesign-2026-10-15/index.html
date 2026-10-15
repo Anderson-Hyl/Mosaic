@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mosaic · Task Loop 完整设计 D1</title>
+  <link rel="stylesheet" href="design.css">
+  <script defer src="design.js"></script>
+</head>
+<body>
+  <header class="review-header">
+    <a class="review-brand" href="#F01">Mosaic <span>Task Loop</span></a>
+    <span class="draft-label">D1 · 待定稿</span>
+    <nav aria-label="设计文档"><a href="Flow-Map.svg">流程总图 ↗</a><a href="Interaction-Spec.md">交互规格 ↗</a><a href="Design-Book.pdf">完整图册 PDF ↗</a><a href="../2026-10-15/index.html">现状截图 ↗</a></nav>
+    <button id="theme-toggle" class="review-button">浅色外观</button>
+  </header>
+  <div class="review-layout">
+    <aside class="frame-nav" aria-label="设计画面目录">
+      <div class="nav-intro"><strong>完整交互设计</strong><p>从第一条需求，到变化后的恢复。</p></div>
+      <div id="frame-nav"></div>
+      <a class="nav-footer" href="README.md">设计范围与阅读方式 ↗</a>
+    </aside>
+    <main>
+      <section class="frame-heading"><div><p id="frame-eyebrow"></p><h1 id="frame-title"></h1><p id="frame-purpose"></p></div><div class="pager"><button id="prev" class="review-button" aria-label="上一张设计图">←</button><span id="page-index"></span><button id="next" class="review-button" aria-label="下一张设计图">→</button></div></section>
+      <div class="frame-options"><div id="frame-variants" role="group" aria-label="当前画面状态变体"></div><span id="scope-label"></span></div>
+      <div id="stage-viewport"><div id="stage-scale"><div id="stage" tabindex="-1"></div></div></div>
+      <section class="design-notes"><div><h2>这个画面要解决什么</h2><div id="frame-notes"></div></div><div><h2>动作与状态变化</h2><div id="frame-actions"></div></div></section>
+      <section class="coverage" id="coverage"><div><h2>设计覆盖</h2><p>所有画面使用同一组目标、步骤与版本；状态来自明确事件。多步、问题传播与完整恢复是本轮目标设计，尚未全部实现。</p></div><div id="coverage-links"></div></section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

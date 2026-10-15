@@ -98,8 +98,10 @@ extension AgentTool {
 
   private func grokLaunch(workingDirectory: String?) -> String {
     guard let workingDirectory, let quoted = AgentLaunch.shellQuoted(workingDirectory)
-    else { return "grok" }
-    return "grok --cwd \(quoted)"
+    else { return "grok --no-leader" }
+    // A shared leader may have been launched outside this tile and cannot
+    // supply its per-launch identity to the hook/MCP child processes.
+    return "grok --no-leader --cwd \(quoted)"
   }
 }
 

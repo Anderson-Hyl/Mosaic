@@ -207,11 +207,16 @@ public struct CanvasFeature {
     case loopRevealPrepared(LoopTask)
     case loopRevisionSelected(UUID, Int)
     case loopCollapseToggled(UUID)
+    case loopPinToggled(UUID)
     case loopRetrySubmitted(UUID, String)
     case loopAttemptSelected(UUID, Int)
     case loopAbandonSubmitted(UUID, String)
     case loopRestoreSubmitted(UUID)
+    case loopObservationRecorded(UUID, planRevision: Int, String)
+    case loopLimitedAccept(UUID, planRevision: Int)
+    case loopRecordReused(UUID, planRevision: Int)
     /// Arms or disarms task loop on an agent or terminal. Does not create or delete a goal.
+    case loopTaskUpdated(LoopTask)
     case loopArmToggled(CanvasNodeID)
     case loopBegin(CanvasNodeID, goal: String, directory: String, roomID: UUID)
     case loopPlan(UUID, understanding: String, acceptance: String, stepTitle: String)
@@ -490,7 +495,9 @@ public struct CanvasFeature {
   static func newTile(id: CanvasNodeID, kind: CanvasNodeKind, frame: CanvasRect,
     agent: AgentTool? = nil, content: String = "", workspaceID: UUID? = nil) -> CanvasNode {
     let title: String
-    if kind == .agent, let profile = AgentTileConfiguration.parse(content: content)?.profile {
+    if kind == .agent, let managed = ManagedAgentConfiguration.parse(content) {
+      title = managed.adapterID.capitalized
+    } else if kind == .agent, let profile = AgentTileConfiguration.parse(content: content)?.profile {
       title = profile.name
     } else if agent == nil, !content.isEmpty, kind == .note || kind == .sticky || kind == .text {
       title = noteTitle(for: content, kind: kind)
@@ -1093,6 +1100,15 @@ public struct CanvasFeature {
         state.nodes[id: nodeID]?.content = binding.contentValue
         return .none
 
+      case let .loopPinToggled(taskID):
+        guard let nodeID = state.nodes.first(where: {
+          $0.kind == .loopDoc && LoopTileBinding.parse(content: $0.content)?.taskID == taskID
+        })?.id, var binding = LoopTileBinding.parse(content: state.nodes[id: nodeID]?.content ?? "")
+        else { return .none }
+        binding.pinned.toggle()
+        state.nodes[id: nodeID]?.content = binding.contentValue
+        return .none
+
       case let .loopRetrySubmitted(taskID, prompt):
         guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
           return .none
@@ -1118,6 +1134,33 @@ public struct CanvasFeature {
         state.loopTasks[index] = next
         return .none
 
+      case let .loopObservationRecorded(taskID, planRevision, text):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          state.loopTasks[index].activeRevision == planRevision
+        else { return .none }
+        let next = state.loopTasks[index].recordingObservation(text)
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopLimitedAccept(taskID, planRevision):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          state.loopTasks[index].activeRevision == planRevision
+        else { return .none }
+        let next = state.loopTasks[index].acceptingLimited()
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopRecordReused(taskID, planRevision):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          state.loopTasks[index].activeRevision == planRevision
+        else { return .none }
+        let next = state.loopTasks[index].reusingRecord()
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
       case let .loopRestoreSubmitted(taskID):
         guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
           return .none
@@ -1127,14 +1170,34 @@ public struct CanvasFeature {
         state.loopTasks[index] = next
         return .none
 
+      case let .loopTaskUpdated(task):
+        if let index = state.loopTasks.firstIndex(where: { $0.id == task.id }) {
+          state.loopTasks[index] = task
+        } else { state.loopTasks.append(task) }
+        let source = state.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
+          ?? state.nodes[id: CanvasNodeID(rawValue: task.docTileID)]?.frame ?? .zero
+        Self.appendShownTiles(task, around: source, state: &state)
+        return .none
+
       case let .loopArmToggled(id):
+        guard let node = state.nodes[id: id], node.kind == .terminal || node.kind == .agent else { return .none }
         if state.loopArmed.contains(id.rawValue) {
           state.loopArmed.remove(id.rawValue)
+          for index in state.loopTasks.indices where state.loopTasks[index].sourceTileID == id.rawValue && state.loopTasks[index].isOpen {
+            switch state.loopTasks[index].phase {
+            case .planning, .implementing:
+              state.loopTasks[index].phase = .stopping
+              state.loopTasks[index].failure = "Loop 已关闭，等待原回合停止；已发生的改动会保留。"
+            case .planReady, .awaitingReview:
+              state.loopTasks[index].pause("Loop 已关闭。重新开启后请先核对当前计划和代码。")
+            default: break
+            }
+          }
           return .none
         }
         state.loopArmed.insert(id.rawValue)
         if let task = state.loopTasks.first(where: {
-          $0.sourceTileID == id.rawValue && !$0.abandoned
+          $0.sourceTileID == id.rawValue && $0.isOpen
         }), let source = state.nodes[id: id] {
           Self.appendShownTiles(task, around: source.frame, state: &state)
         }
@@ -1146,12 +1209,12 @@ public struct CanvasFeature {
           case .start(let text) = LoopGate.begin(
             armed: true,
             openTask: state.loopTasks.first {
-              $0.sourceTileID == sourceID.rawValue && !$0.abandoned
+              $0.sourceTileID == sourceID.rawValue && $0.isOpen
             },
             goal: goal
           )
         else { return .none }
-        let task = LoopTask(
+        var task = LoopTask(
           id: uuid(),
           roomID: roomID,
           sourceTileID: sourceID.rawValue,
@@ -1171,6 +1234,7 @@ public struct CanvasFeature {
           codeTileID: uuid(),
           verificationTileID: uuid()
         )
+        task.phase = .planning
         state.loopTasks.append(task)
         Self.appendShownTiles(task, around: source.frame, state: &state)
         state.selection = [CanvasNodeID(rawValue: task.docTileID)]
@@ -1267,10 +1331,11 @@ extension CanvasFeature {
     var tiles: [(UUID, CanvasNodeKind, CanvasRect, LoopTileBinding.Role)] = [
       (task.docTileID, .loopDoc, frames.doc, .doc),
     ]
-    if task.showsChange {
+    let collapsed = state.nodes[id: CanvasNodeID(rawValue: task.docTileID)].flatMap { LoopTileBinding.parse(content: $0.content) }?.collapsed == true
+    if task.showsChange && !collapsed {
       tiles.append((task.codeTileID, .loopCode, frames.code, .code))
     }
-    if task.showsVerification {
+    if task.showsVerification && !task.showsChange && !collapsed {
       tiles.append((task.verificationTileID, .loopVerification, frames.verification, .verification))
     }
     for tile in tiles {

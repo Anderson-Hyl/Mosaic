@@ -21,6 +21,9 @@ public struct TerminalRuntimeClient {
   public var close: @MainActor (_ id: CanvasNodeID) -> Void
   public var isRunning: @MainActor (_ id: CanvasNodeID) -> Bool
   public var hasSession: @MainActor (_ id: CanvasNodeID) -> Bool
+  public var sendLoopInput: @MainActor (_ id: CanvasNodeID, _ sessionID: String, _ text: String, _ submit: Bool) throws -> TerminalSessionStore.SendResult = { _, _, _, _ in
+    throw TerminalSessionStore.RuntimeError.agentSessionChanged
+  }
 
   public init(
     start: @escaping @MainActor (
@@ -44,7 +47,7 @@ public struct TerminalRuntimeClient {
 
   /// Live wiring used by the running app: one shared `TerminalSessionStore`.
   public static func live(_ store: TerminalSessionStore) -> TerminalRuntimeClient {
-    TerminalRuntimeClient(
+    var client = TerminalRuntimeClient(
       start: { id, directory, startupCommand in
         store.startOrReuse(
           for: id,
@@ -68,6 +71,10 @@ public struct TerminalRuntimeClient {
         store.hasSession(for: id)
       }
     )
+    client.sendLoopInput = { id, session, text, submit in
+      try store.sendGrokLoopInput(for: id, sessionID: session, text: text, submit: submit)
+    }
+    return client
   }
 
   /// Default for tests/previews: every operation fails closed.

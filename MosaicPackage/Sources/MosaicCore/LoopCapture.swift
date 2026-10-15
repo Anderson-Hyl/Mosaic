@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 public struct LoopCapture: Equatable, Sendable {
   public var snapshot: LoopSnapshot
@@ -17,82 +18,74 @@ public enum LoopCaptureError: Error, Equatable {
 }
 
 public enum LoopGit {
-  public static func capture(directory: String) throws -> LoopCapture {
-    let head = try output(["rev-parse", "HEAD"], directory: directory, allowed: [0])
-    let status = try output(
-      ["status", "--porcelain"], directory: directory, allowed: [0]
-    )
-    let diff = try output(["diff", "--no-ext-diff", "HEAD"], directory: directory, allowed: [0])
-    let untracked = untrackedFiles(directory: directory, status: status)
-    let snapshot = LoopSnapshot.make(head: head, status: status, diff: diff + untracked.patch)
-    if diff.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, untracked.files.isEmpty {
-      let shown = (try? output(
-        ["show", "-1", "--format=", "--patch", "--", "*.swift", "*.md"],
-        directory: directory,
-        allowed: [0]
-      )) ?? ""
-      let capped = LoopDiffGrouping.capped(shown, lines: 220)
-      return LoopCapture(
-        snapshot: snapshot,
-        groups: LoopDiffGrouping.groups(from: capped),
-        fromLastCommit: true
-      )
+  /// An isolated index records the actual tree, including existing dirty files.
+  /// The user's index and checkout are never changed.
+  public static func checkpoint(directory: String) throws -> String {
+    let directory = try output(["rev-parse", "--show-toplevel"], directory: directory, allowed: [0])
+    let index = FileManager.default.temporaryDirectory.appendingPathComponent("mosaic-loop-index-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: index) }
+    let environment = ["GIT_INDEX_FILE": index.path]
+    let head = try output(["rev-parse", "--verify", "HEAD"], directory: directory, allowed: [0, 128])
+    _ = try output(head.isEmpty ? ["read-tree", "--empty"] : ["read-tree", head], directory: directory, allowed: [0], environment: environment)
+    _ = try output(["add", "-A", "--", "."], directory: directory, allowed: [0], environment: environment)
+    return try output(["write-tree"], directory: directory, allowed: [0], environment: environment)
+  }
+
+  public static func capture(directory: String, baselineTree: String? = nil) throws -> LoopCapture {
+    let snapshot = try currentSnapshot(directory: directory)
+    let tree = try checkpoint(directory: directory)
+    let baseline = try baselineTree ?? (snapshot.head.isEmpty
+      ? output(["hash-object", "-t", "tree", "--stdin"], directory: directory, allowed: [0]) : snapshot.head)
+    let patch = try output(["diff", "--no-ext-diff", "--no-textconv", "--binary", baseline, tree],
+      directory: directory, allowed: [0])
+    guard try currentSnapshot(directory: directory) == snapshot else {
+      throw LoopCaptureError.git("采集期间代码仍在变化，请等待写入完成后重试。")
     }
-    return LoopCapture(
-      snapshot: snapshot,
-      groups: LoopDiffGrouping.groups(from: diff, untracked: untracked.files),
-      fromLastCommit: false
-    )
+    return LoopCapture(snapshot: snapshot, groups: LoopDiffGrouping.groups(from: patch), fromLastCommit: false)
   }
 
   public static func liveSnapshot(directory: String) -> LoopSnapshot? {
-    guard let head = try? output(["rev-parse", "HEAD"], directory: directory, allowed: [0]),
-      let status = try? output(["status", "--porcelain"], directory: directory, allowed: [0]),
-      let diff = try? output(["diff", "--no-ext-diff", "HEAD"], directory: directory, allowed: [0])
-    else { return nil }
-    let untracked = untrackedFiles(directory: directory, status: status)
-    return LoopSnapshot.make(head: head, status: status, diff: diff + untracked.patch)
+    try? currentSnapshot(directory: directory)
   }
 
-  static func untrackedFiles(directory: String, status: String) -> (patch: String, files: [LoopDiffFile]) {
-    let paths = status.split(separator: "\n").compactMap { line -> String? in
-      guard line.hasPrefix("?? ") else { return nil }
-      return String(line.dropFirst(3))
-    }.sorted()
-    var patch = ""
-    var files: [LoopDiffFile] = []
-    for path in paths.prefix(8) {
+  private static func currentSnapshot(directory: String) throws -> LoopSnapshot {
+    let directory = try output(["rev-parse", "--show-toplevel"], directory: directory, allowed: [0])
+    let head = try output(["rev-parse", "--verify", "HEAD"], directory: directory, allowed: [0, 128])
+    let status = try output(["status", "--porcelain", "--untracked-files=all"], directory: directory, allowed: [0])
+    let paths = try output(["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      directory: directory, allowed: [0]).split(separator: "\0").map(String.init)
+    var hash = SHA256()
+    hash.update(data: Data(head.utf8))
+    for path in Set(paths).sorted() {
+      hash.update(data: Data(("\0" + path + "\0").utf8))
       let url = URL(fileURLWithPath: directory).appendingPathComponent(path)
-      guard let text = textExcerpt(url: url) else { continue }
-      let body = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(40)
-        .map { "+\($0)" }
-        .joined(separator: "\n")
-      let section = """
-        diff --git a/\(path) b/\(path)
-        new file mode 100644
-        --- /dev/null
-        +++ b/\(path)
-        \(body)
-        """
-      patch += "\n" + section
-      files.append(LoopDiffFile(path: path, patch: body, noise: LoopDiffGrouping.isNoise(path)))
+      guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+        hash.update(data: Data("deleted".utf8)); continue
+      }
+      hash.update(data: Data(String(describing: attributes[.posixPermissions]).utf8))
+      if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+        hash.update(data: Data(try FileManager.default.destinationOfSymbolicLink(atPath: url.path).utf8))
+      } else if attributes[.type] as? FileAttributeType == .typeRegular {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        while let data = try file.read(upToCount: 256 * 1024), !data.isEmpty { hash.update(data: data) }
+      } else {
+        throw LoopCaptureError.git("本轮暂不支持子模块或特殊文件的验证指纹：\(path)")
+      }
     }
-    return (patch, files)
-  }
-
-  static func textExcerpt(url: URL) -> String? {
-    guard let data = try? Data(contentsOf: url), data.count < 200_000, !data.contains(0) else {
-      return nil
-    }
-    return String(data: data, encoding: .utf8)
+    let fingerprint = hash.finalize().map { String(format: "%02x", $0) }.joined()
+    let dirty = !status.isEmpty
+    return LoopSnapshot(head: head, fingerprint: fingerprint, dirty: dirty,
+      label: String(head.prefix(7)) + (dirty ? " · 有未提交改动" : ""))
   }
 
   static func output(
-    _ arguments: [String], directory: String, allowed: Set<Int32>
+    _ arguments: [String], directory: String, allowed: Set<Int32>, environment: [String: String] = [:]
   ) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
     process.arguments = ["-C", directory] + arguments
+    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
@@ -175,14 +168,14 @@ public enum LoopTaskArchive {
     try MosaicSupport.directory().appendingPathComponent("loop-tasks.json")
   }
 
-  static func loadAll() throws -> [LoopTask] {
+  public static func loadAll() throws -> [LoopTask] {
     let url = try fileURL()
     guard FileManager.default.fileExists(atPath: url.path) else { return [] }
     let data = try Data(contentsOf: url)
     return try JSONDecoder().decode([LoopTask].self, from: data)
   }
 
-  static func saveAll(_ tasks: [LoopTask]) throws {
+  public static func saveAll(_ tasks: [LoopTask]) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     try encoder.encode(tasks).write(to: try fileURL(), options: .atomic)

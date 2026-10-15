@@ -1,0 +1,548 @@
+[
+  {
+    "file" : "Previews/01-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 1,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 当前步骤",
+    "variant" : "当前步骤"
+  },
+  {
+    "file" : "Previews/02-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 2,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 聚焦验证",
+    "variant" : "聚焦验证"
+  },
+  {
+    "file" : "Previews/03-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 3,
+    "tiles" : 6,
+    "title" : "推荐总览 · 当前步骤优先 / 展开历史",
+    "variant" : "展开历史"
+  },
+  {
+    "file" : "Previews/04-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 4,
+    "tiles" : 6,
+    "title" : "推荐总览 · 当前步骤优先 / 钉住历史",
+    "variant" : "钉住历史"
+  },
+  {
+    "file" : "Previews/05-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 5,
+    "tiles" : 2,
+    "title" : "推荐总览 · 当前步骤优先 / 收起产出",
+    "variant" : "收起产出"
+  },
+  {
+    "file" : "Previews/06-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 6,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 查看未开始步骤",
+    "variant" : "查看未开始步骤"
+  },
+  {
+    "file" : "Previews/07-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 7,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 查看步骤4",
+    "variant" : "查看步骤4"
+  },
+  {
+    "file" : "Previews/08-R01.png",
+    "id" : "R01",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 8,
+    "tiles" : 4,
+    "title" : "推荐总览 · 当前步骤优先 / 查看步骤5",
+    "variant" : "查看步骤5"
+  },
+  {
+    "file" : "Previews/09-R02.png",
+    "id" : "R02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 9,
+    "tiles" : 4,
+    "title" : "走线对比 · 用同一组内容判断 / 外侧细干（推荐）",
+    "variant" : "外侧细干（推荐）"
+  },
+  {
+    "file" : "Previews/10-R02.png",
+    "id" : "R02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 10,
+    "tiles" : 4,
+    "title" : "走线对比 · 用同一组内容判断 / 独立直连",
+    "variant" : "独立直连"
+  },
+  {
+    "file" : "Previews/11-R02.png",
+    "id" : "R02",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 11,
+    "tiles" : 4,
+    "title" : "走线对比 · 用同一组内容判断 / 单叶聚焦",
+    "variant" : "单叶聚焦"
+  },
+  {
+    "file" : "Previews/12-R03.png",
+    "id" : "R03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 12,
+    "tiles" : 4,
+    "title" : "问题与在途工作 · 不展开整棵树 / 关键节点",
+    "variant" : "关键节点"
+  },
+  {
+    "file" : "Previews/13-R03.png",
+    "id" : "R03",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 13,
+    "tiles" : 4,
+    "title" : "问题与在途工作 · 不展开整棵树 / 影响范围",
+    "variant" : "影响范围"
+  },
+  {
+    "file" : "Previews/14-R04.png",
+    "id" : "R04",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 14,
+    "tiles" : 5,
+    "title" : "多个目标与来源生命周期 / 同一来源两个目标",
+    "variant" : "同一来源两个目标"
+  },
+  {
+    "file" : "Previews/15-R04.png",
+    "id" : "R04",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 15,
+    "tiles" : 3,
+    "title" : "多个目标与来源生命周期 / 来源已关闭",
+    "variant" : "来源已关闭"
+  },
+  {
+    "file" : "Previews/16-R05.png",
+    "id" : "R05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 16,
+    "tiles" : 4,
+    "title" : "自由摆放仍成立，不靠理想队形 / 交错与反向摆放",
+    "variant" : "交错与反向摆放"
+  },
+  {
+    "file" : "Previews/17-R05.png",
+    "id" : "R05",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 17,
+    "tiles" : 4,
+    "title" : "自由摆放仍成立，不靠理想队形 / 与 Workspace 同屏",
+    "variant" : "与 Workspace 同屏"
+  },
+  {
+    "file" : "Previews/18-R06.png",
+    "id" : "R06",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 18,
+    "tiles" : 0,
+    "title" : "入口候选 · 从开关到工作方式",
+    "variant" : ""
+  },
+  {
+    "file" : "Previews/19-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 19,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / 方式菜单",
+    "variant" : "方式菜单"
+  },
+  {
+    "file" : "Previews/20-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 20,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / 普通对话",
+    "variant" : "普通对话"
+  },
+  {
+    "file" : "Previews/21-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 21,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / Task Loop 待命",
+    "variant" : "Task Loop 待命"
+  },
+  {
+    "file" : "Previews/22-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 22,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / Task Loop 菜单",
+    "variant" : "Task Loop 菜单"
+  },
+  {
+    "file" : "Previews/23-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 23,
+    "tiles" : 2,
+    "title" : "选择一次方式，随后自然输入 / 规划中",
+    "variant" : "规划中"
+  },
+  {
+    "file" : "Previews/24-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 24,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / 目标内讨论",
+    "variant" : "目标内讨论"
+  },
+  {
+    "file" : "Previews/25-R07.png",
+    "id" : "R07",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 25,
+    "tiles" : 1,
+    "title" : "选择一次方式，随后自然输入 / 目标菜单",
+    "variant" : "目标菜单"
+  },
+  {
+    "file" : "Previews/26-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 26,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 待准备",
+    "variant" : "待准备"
+  },
+  {
+    "file" : "Previews/27-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 27,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 带草稿准备",
+    "variant" : "带草稿准备"
+  },
+  {
+    "file" : "Previews/28-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 28,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 准备中",
+    "variant" : "准备中"
+  },
+  {
+    "file" : "Previews/29-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 29,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 需要登录",
+    "variant" : "需要登录"
+  },
+  {
+    "file" : "Previews/30-R08.png",
+    "id" : "R08",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 30,
+    "tiles" : 1,
+    "title" : "统一准备入口 · 从选择到真实就绪 / 能力确认完成",
+    "variant" : "能力确认完成"
+  },
+  {
+    "file" : "Previews/31-R09.png",
+    "id" : "R09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 31,
+    "tiles" : 1,
+    "title" : "现有终端 · 同一含义，不伪造控制 / 现有会话需要准备",
+    "variant" : "现有会话需要准备"
+  },
+  {
+    "file" : "Previews/32-R09.png",
+    "id" : "R09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 32,
+    "tiles" : 1,
+    "title" : "现有终端 · 同一含义，不伪造控制 / 已绑定的原生终端",
+    "variant" : "已绑定的原生终端"
+  },
+  {
+    "file" : "Previews/33-R09.png",
+    "id" : "R09",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 33,
+    "tiles" : 1,
+    "title" : "现有终端 · 同一含义，不伪造控制 / 能力不足",
+    "variant" : "能力不足"
+  },
+  {
+    "file" : "Previews/34-R10.png",
+    "id" : "R10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 34,
+    "tiles" : 1,
+    "title" : "暂停目标与切换普通对话 / 正在切换",
+    "variant" : "正在切换"
+  },
+  {
+    "file" : "Previews/35-R10.png",
+    "id" : "R10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 35,
+    "tiles" : 1,
+    "title" : "暂停目标与切换普通对话 / 停止未知",
+    "variant" : "停止未知"
+  },
+  {
+    "file" : "Previews/36-R10.png",
+    "id" : "R10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 36,
+    "tiles" : 1,
+    "title" : "暂停目标与切换普通对话 / 已切换普通",
+    "variant" : "已切换普通"
+  },
+  {
+    "file" : "Previews/37-R10.png",
+    "id" : "R10",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 37,
+    "tiles" : 1,
+    "title" : "暂停目标与切换普通对话 / 仅暂停目标",
+    "variant" : "仅暂停目标"
+  },
+  {
+    "file" : "Previews/38-R11.png",
+    "id" : "R11",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 38,
+    "tiles" : 1,
+    "title" : "重连 · 保留上下文，重新核对许可 / 待重新接入",
+    "variant" : "待重新接入"
+  },
+  {
+    "file" : "Previews/39-R11.png",
+    "id" : "R11",
+    "outside" : [
+
+    ],
+    "overlaps" : [
+
+    ],
+    "page" : 39,
+    "tiles" : 1,
+    "title" : "重连 · 保留上下文，重新核对许可 / 重新接入完成",
+    "variant" : "重新接入完成"
+  }
+]

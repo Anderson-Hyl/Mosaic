@@ -1,3 +1,5 @@
+import Foundation
+
 /// One operation an agent can call. Tools are small, semantic, and
 /// data-oriented (see AGENTS.md): a tool carries intent — "create a note" —
 /// never UI events.
@@ -25,8 +27,9 @@ public struct MCPTool: Sendable {
 
 /// A tool failure the agent should see and react to (`isError: true` in the
 /// call result), as opposed to a protocol-level JSON-RPC error.
-public struct MCPToolFailure: Error, Sendable {
+public struct MCPToolFailure: Error, LocalizedError, Sendable {
   public var message: String
+  public var errorDescription: String? { message }
 
   public init(_ message: String) {
     self.message = message

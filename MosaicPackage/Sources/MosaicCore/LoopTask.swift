@@ -13,11 +13,35 @@ public struct LoopTileBinding: Equatable, Sendable, Codable {
   /// Doc tiles only. Folding hides the step's Code and Verification tiles.
   /// It lives on the tile, so canvas undo can put the branch back.
   public var collapsed: Bool
+  public var pinned: Bool
 
-  public init(taskID: UUID, role: Role, collapsed: Bool = false) {
+  public init(taskID: UUID, role: Role, collapsed: Bool = false, pinned: Bool = false) {
     self.taskID = taskID
     self.role = role
     self.collapsed = collapsed
+    self.pinned = pinned
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case taskID, role, collapsed, pinned
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      taskID: try container.decode(UUID.self, forKey: .taskID),
+      role: try container.decode(Role.self, forKey: .role),
+      collapsed: try container.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false,
+      pinned: try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(taskID, forKey: .taskID)
+    try container.encode(role, forKey: .role)
+    try container.encode(collapsed, forKey: .collapsed)
+    try container.encode(pinned, forKey: .pinned)
   }
 
   public static func parse(content: String) -> LoopTileBinding? {
@@ -68,12 +92,54 @@ public struct LoopRevision: Equatable, Sendable, Codable {
   public var understanding: String
   public var acceptance: String
   public var stepTitle: String
+  public var steps: [String]?
+  public var observationGap: String?
+  public var planSteps: [LoopPlanStep]?
+  public var removedSteps: [LoopPlanStep]?
 
-  public init(goal: String, understanding: String, acceptance: String, stepTitle: String) {
+  public init(
+    goal: String, understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
+    observationGap: String? = nil, planSteps: [LoopPlanStep]? = nil, removedSteps: [LoopPlanStep]? = nil
+  ) {
     self.goal = goal
     self.understanding = understanding
     self.acceptance = acceptance
     self.stepTitle = stepTitle
+    self.steps = steps
+    let gap = observationGap?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.observationGap = gap?.isEmpty == false ? gap : nil
+    self.planSteps = planSteps
+    self.removedSteps = removedSteps
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case goal, understanding, acceptance, stepTitle, steps, observationGap, planSteps, removedSteps
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      goal: try container.decode(String.self, forKey: .goal),
+      understanding: try container.decode(String.self, forKey: .understanding),
+      acceptance: try container.decode(String.self, forKey: .acceptance),
+      stepTitle: try container.decode(String.self, forKey: .stepTitle),
+      steps: try container.decodeIfPresent([String].self, forKey: .steps),
+      observationGap: try container.decodeIfPresent(String.self, forKey: .observationGap),
+      planSteps: try container.decodeIfPresent([LoopPlanStep].self, forKey: .planSteps),
+      removedSteps: try container.decodeIfPresent([LoopPlanStep].self, forKey: .removedSteps)
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(goal, forKey: .goal)
+    try container.encode(understanding, forKey: .understanding)
+    try container.encode(acceptance, forKey: .acceptance)
+    try container.encode(stepTitle, forKey: .stepTitle)
+    try container.encodeIfPresent(steps, forKey: .steps)
+    try container.encodeIfPresent(observationGap, forKey: .observationGap)
+    try container.encodeIfPresent(planSteps, forKey: .planSteps)
+    try container.encodeIfPresent(removedSteps, forKey: .removedSteps)
   }
 }
 
@@ -107,15 +173,17 @@ public struct LoopCheck: Equatable, Sendable, Codable {
   public var exitCode: Int?
   public var evidence: String
   public var verdict: String
+  public var snapshot: LoopSnapshot?
 
   public init(
-    name: String, command: String, exitCode: Int?, evidence: String, verdict: String
+    name: String, command: String, exitCode: Int?, evidence: String, verdict: String, snapshot: LoopSnapshot? = nil
   ) {
     self.name = name
     self.command = command
     self.exitCode = exitCode
     self.evidence = evidence
     self.verdict = verdict
+    self.snapshot = snapshot
   }
 }
 
@@ -132,6 +200,8 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
   public var groups: [LoopDiffGroup]
   public var checks: [LoopCheck]
   public var outcome: LoopAttemptOutcome
+  public var observation: String?
+  public var planRevision: Int
 
   public init(
     id: UUID,
@@ -139,7 +209,9 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
     snapshot: LoopSnapshot,
     groups: [LoopDiffGroup],
     checks: [LoopCheck],
-    outcome: LoopAttemptOutcome
+    outcome: LoopAttemptOutcome,
+    observation: String? = nil,
+    planRevision: Int = 0
   ) {
     self.id = id
     self.prompt = prompt
@@ -147,11 +219,51 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
     self.groups = groups
     self.checks = checks
     self.outcome = outcome
+    self.observation = observation
+    self.planRevision = planRevision
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, prompt, snapshot, groups, checks, outcome, observation, planRevision
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      id: try container.decode(UUID.self, forKey: .id),
+      prompt: try container.decodeIfPresent(String.self, forKey: .prompt) ?? "",
+      snapshot: try container.decode(LoopSnapshot.self, forKey: .snapshot),
+      groups: try container.decode([LoopDiffGroup].self, forKey: .groups),
+      checks: try container.decode([LoopCheck].self, forKey: .checks),
+      outcome: try container.decode(LoopAttemptOutcome.self, forKey: .outcome),
+      observation: try container.decodeIfPresent(String.self, forKey: .observation),
+      planRevision: try container.decodeIfPresent(Int.self, forKey: .planRevision) ?? 0
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(prompt, forKey: .prompt)
+    try container.encode(snapshot, forKey: .snapshot)
+    try container.encode(groups, forKey: .groups)
+    try container.encode(checks, forKey: .checks)
+    try container.encode(outcome, forKey: .outcome)
+    try container.encodeIfPresent(observation, forKey: .observation)
+    try container.encode(planRevision, forKey: .planRevision)
   }
 }
 
 public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   public var id: UUID
+  public var phase: LoopPhase = .legacy
+  public var activeRevision: Int = 0
+  public var sourceSessionID: String?
+  public var promptID: String?
+  public var feedback: String = ""
+  public var failure: String?
+  public var baselineTree: String?
+  public var runID: UUID?
   public var roomID: UUID
   public var sourceTileID: UUID
   public var directory: String
@@ -169,6 +281,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   public var docTileID: UUID
   public var codeTileID: UUID
   public var verificationTileID: UUID
+  public var acceptance: LoopStepAcceptance?
+  public var recordReuse: LoopRecordReuse?
 
   public init(
     id: UUID,
@@ -204,6 +318,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     self.docTileID = docTileID
     self.codeTileID = codeTileID
     self.verificationTileID = verificationTileID
+    self.acceptance = nil
+    self.recordReuse = nil
   }
 
   public var revision: LoopRevision? {
@@ -281,18 +397,70 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     return copy
   }
 
-  public func writingPlan(understanding: String, acceptance: String, stepTitle: String) -> LoopTask {
-    guard revisions.indices.contains(selectedRevision) else { return self }
+  public func writingPlan(
+    understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
+    observationGap: String? = nil
+  ) -> LoopTask {
     var copy = self
-    var revision = copy.revisions[copy.selectedRevision]
-    let understanding = understanding.trimmingCharacters(in: .whitespacesAndNewlines)
-    let acceptance = acceptance.trimmingCharacters(in: .whitespacesAndNewlines)
-    let stepTitle = stepTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !understanding.isEmpty { revision.understanding = understanding }
-    if !acceptance.isEmpty { revision.acceptance = acceptance }
-    if !stepTitle.isEmpty { revision.stepTitle = stepTitle }
-    copy.revisions[copy.selectedRevision] = revision
+    let names = (steps ?? [stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    let adopted = adoptedSteps(named: names.isEmpty ? [stepTitle] : names)
+    let hasReport = showsChange || showsVerification
+    let live = adopted.current.first { $0.id == id } ?? adopted.removed.first { $0.id == id }
+    let title = hasReport ? (live?.name ?? stepTitle) : (names.first ?? stepTitle)
+    let revision = LoopRevision(
+      goal: revisions.first?.goal ?? "",
+      understanding: understanding.trimmingCharacters(in: .whitespacesAndNewlines),
+      acceptance: acceptance.trimmingCharacters(in: .whitespacesAndNewlines),
+      stepTitle: title.trimmingCharacters(in: .whitespacesAndNewlines), steps: names,
+      observationGap: observationGap,
+      planSteps: adopted.current,
+      removedSteps: adopted.removed.isEmpty ? nil : adopted.removed
+    )
+    // The first entry is only the user's request; once published, plans append.
+    if phase == .planning && revisions.count == 1 && revisions[0].understanding == "尚未写下理解。" {
+      copy.revisions[0] = revision
+    } else {
+      copy.revisions.append(revision)
+    }
+    copy.activeRevision = copy.revisions.count - 1
+    copy.selectedRevision = copy.activeRevision
+    if showsChange || showsVerification {
+      copy.phase = .paused
+      copy.failure = "计划已采用，保持暂停。尚未用完的实施许可已撤销。当前步骤仍是「\(copy.revision?.stepTitle ?? title)」。"
+    } else {
+      copy.phase = .planReady
+      copy.failure = nil
+    }
     return copy
+  }
+
+  private func adoptedSteps(named names: [String]) -> (current: [LoopPlanStep], removed: [LoopPlanStep]) {
+    let previous = adoptedPlan?.planSteps ?? synthesizedPlanSteps(from: adoptedPlan)
+    var used: Set<UUID> = []
+    var current: [LoopPlanStep] = []
+    for name in names {
+      if let existing = previous.first(where: { $0.name == name && !used.contains($0.id) }) {
+        used.insert(existing.id)
+        current.append(LoopPlanStep(id: existing.id, name: name, relation: .carried))
+      } else if previous.isEmpty, current.isEmpty {
+        current.append(LoopPlanStep(id: id, name: name, relation: .carried))
+      } else {
+        current.append(LoopPlanStep(id: UUID(), name: name, relation: previous.isEmpty ? .carried : .inserted))
+      }
+    }
+    let removed = previous.enumerated().compactMap { index, step -> LoopPlanStep? in
+      guard !used.contains(step.id) else { return nil }
+      return LoopPlanStep(id: step.id, name: step.name, relation: .removed, formerNumber: index + 1)
+    }
+    return (current, removed)
+  }
+
+  private func synthesizedPlanSteps(from revision: LoopRevision?) -> [LoopPlanStep] {
+    guard let revision, revision.understanding != "尚未写下理解。" else { return [] }
+    let names = (revision.steps ?? [revision.stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    return names.enumerated().map { index, name in
+      LoopPlanStep(id: index == 0 ? id : UUID(), name: name, relation: .carried)
+    }
   }
 
   public func recordingChange(
@@ -301,6 +469,16 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     guard !attempts.isEmpty else { return self }
     var copy = self
     let index = copy.attempts.count - 1
+    if copy.attempts[index].snapshot.fingerprint != snapshot.fingerprint,
+      !copy.attempts[index].checks.isEmpty {
+      // A new captured tree is a new report; keep the old report intact.
+      copy.attempts.append(LoopAttempt(id: UUID(), prompt: copy.feedback, snapshot: snapshot,
+        groups: groups, checks: [], outcome: .recorded, planRevision: copy.activeRevision))
+      copy.selectedAttempt = copy.attempts.count - 1
+      copy.showsChange = true
+      copy.recordedWhileClosed = copy.recordedWhileClosed || whileClosed
+      return copy
+    }
     copy.attempts[index].groups = groups
     copy.attempts[index].snapshot = snapshot
     if copy.attempts[index].outcome == .waiting {
@@ -318,36 +496,78 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     var copy = self
     let index = copy.attempts.count - 1
     let check = LoopCheck(
-      name: "采集",
+      name: "行为验证",
       command: command,
       exitCode: exitCode,
       evidence: evidence,
-      verdict: verdict
+      verdict: verdict, snapshot: copy.attempts[index].snapshot
     )
-    let behavior = copy.attempts[index].checks.first { $0.name == "行为验证" }
-      ?? LoopCheck(
-        name: "行为验证",
-        command: "尚未指定",
-        exitCode: nil,
-        evidence: "这一步还没有跑行为检查。",
-        verdict: "未执行"
-      )
-    copy.attempts[index].checks = [check, behavior]
+    copy.attempts[index].checks.append(check)
     copy.showsVerification = true
     if whileClosed { copy.recordedWhileClosed = true }
     return copy
   }
 
+  /// Saves one observation on the current attempt. Does not accept the report or open another step.
+  public func recordingObservation(_ text: String) -> LoopTask {
+    guard let step = LoopStepProjection.current(self), case .limitedAccept = step.decision else { return self }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !attempts.isEmpty else { return self }
+    var copy = self
+    copy.attempts[copy.attempts.count - 1].observation = trimmed
+    return copy
+  }
+
+  /// Accepts the current step report with its named limit and leaves the phase where it is.
+  public func acceptingLimited() -> LoopTask {
+    guard let step = LoopStepProjection.current(self),
+      case let .limitedAccept(limitation) = step.decision,
+      let latest = attempts.indices.last
+    else { return self }
+    var copy = self
+    let attempt = copy.attempts[latest]
+    copy.acceptance = LoopStepAcceptance(
+      attemptID: attempt.id,
+      planRevision: copy.activeRevision,
+      codeFingerprint: attempt.snapshot.fingerprint,
+      limitation: limitation
+    )
+    return copy
+  }
+
+  public func reusingRecord() -> LoopTask {
+    guard let step = LoopStepProjection.current(self), step.judgment == LoopStepProjection.recheck,
+      let latest = attempts.indices.last
+    else { return self }
+    var copy = self
+    let attempt = copy.attempts[latest]
+    copy.recordReuse = LoopRecordReuse(
+      attemptID: attempt.id,
+      recordPlanRevision: attempt.planRevision,
+      adoptedPlanRevision: copy.activeRevision
+    )
+    return copy
+  }
+
   private enum CodingKeys: String, CodingKey {
+    case phase, activeRevision, sourceSessionID, promptID, feedback, failure, baselineTree, runID
     case id, roomID, sourceTileID, directory, revisions, selectedRevision
     case attempts, selectedAttempt, abandoned, abandonPrompt
     case showsChange, showsVerification, recordedWhileClosed
     case snapshot, groups, checks
-    case docTileID, codeTileID, verificationTileID
+    case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    phase = try container.decodeIfPresent(LoopPhase.self, forKey: .phase) ?? .legacy
+    activeRevision = try container.decodeIfPresent(Int.self, forKey: .activeRevision) ?? 0
+    sourceSessionID = try container.decodeIfPresent(String.self, forKey: .sourceSessionID)
+    promptID = try container.decodeIfPresent(String.self, forKey: .promptID)
+    feedback = try container.decodeIfPresent(String.self, forKey: .feedback) ?? ""
+    failure = try container.decodeIfPresent(String.self, forKey: .failure)
+    baselineTree = try container.decodeIfPresent(String.self, forKey: .baselineTree)
+    runID = try container.decodeIfPresent(UUID.self, forKey: .runID)
     id = try container.decode(UUID.self, forKey: .id)
     roomID = try container.decode(UUID.self, forKey: .roomID)
     sourceTileID = try container.decode(UUID.self, forKey: .sourceTileID)
@@ -381,10 +601,20 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     showsVerification = try container.decodeIfPresent(Bool.self, forKey: .showsVerification)
       ?? attempts.contains { !$0.checks.isEmpty }
     recordedWhileClosed = try container.decodeIfPresent(Bool.self, forKey: .recordedWhileClosed) ?? false
+    acceptance = try container.decodeIfPresent(LoopStepAcceptance.self, forKey: .acceptance)
+    recordReuse = try container.decodeIfPresent(LoopRecordReuse.self, forKey: .recordReuse)
   }
 
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(phase, forKey: .phase)
+    try container.encode(activeRevision, forKey: .activeRevision)
+    try container.encodeIfPresent(sourceSessionID, forKey: .sourceSessionID)
+    try container.encodeIfPresent(promptID, forKey: .promptID)
+    try container.encode(feedback, forKey: .feedback)
+    try container.encodeIfPresent(failure, forKey: .failure)
+    try container.encodeIfPresent(baselineTree, forKey: .baselineTree)
+    try container.encodeIfPresent(runID, forKey: .runID)
     try container.encode(id, forKey: .id)
     try container.encode(roomID, forKey: .roomID)
     try container.encode(sourceTileID, forKey: .sourceTileID)
@@ -401,6 +631,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     try container.encode(docTileID, forKey: .docTileID)
     try container.encode(codeTileID, forKey: .codeTileID)
     try container.encode(verificationTileID, forKey: .verificationTileID)
+    try container.encodeIfPresent(acceptance, forKey: .acceptance)
+    try container.encodeIfPresent(recordReuse, forKey: .recordReuse)
   }
 }
 
@@ -465,9 +697,22 @@ public struct LoopBlock: Equatable, Sendable {
 }
 
 public enum LoopPresentation {
-  public static func doc(_ task: LoopTask) -> [LoopBlock] {
+  public static func doc(_ task: LoopTask, display: LoopDisplay = .plain) -> [LoopBlock] {
     guard let revision = task.revision else { return [] }
     var blocks = [
+      LoopBlock(.title, task.phase.title),
+      LoopBlock(.body, task.failure ?? task.phase.detail),
+    ]
+    blocks.append(contentsOf: sharedJudgment(task, positioned: true, display: display))
+    if display.folded {
+      blocks.append(LoopBlock(.meta, "产出已收起 · 记录仍在完整计划中"))
+    }
+    if task.attempts.count > 1, task.selectedAttempt < task.attempts.count - 1 {
+      blocks.append(LoopBlock(
+        .meta, "正在查看尝试 \(task.selectedAttempt + 1)。当前尝试是 \(task.attempts.count)。"
+      ))
+    }
+    blocks.append(contentsOf: [
       LoopBlock(.title, "目录"),
       LoopBlock(.path, task.directory),
       LoopBlock(.meta, "绑定在长出这张 Doc 时。终端里之后的 cd 不会改它。"),
@@ -477,10 +722,10 @@ public enum LoopPresentation {
       LoopBlock(.body, revision.understanding),
       LoopBlock(.title, "验收"),
       LoopBlock(.body, revision.acceptance),
-      LoopBlock(.title, "这一步"),
-      LoopBlock(.body, revision.stepTitle),
+      LoopBlock(.title, "计划步骤"),
+      LoopBlock(.body, Self.planBody(revision)),
       LoopBlock(.meta, "计划 \(task.selectedRevision + 1) / \(task.revisions.count)"),
-    ]
+    ])
     if task.recordedWhileClosed {
       blocks.append(LoopBlock(.meta, "有一次记入发生在循环关闭之后。"))
     }
@@ -495,8 +740,8 @@ public enum LoopPresentation {
     return blocks
   }
 
-  public static func code(_ task: LoopTask) -> [LoopBlock] {
-    var blocks: [LoopBlock] = []
+  public static func code(_ task: LoopTask, live: LoopSnapshot? = nil, display: LoopDisplay = .plain) -> [LoopBlock] {
+    var blocks: [LoopBlock] = sharedJudgment(task, positioned: false, display: display)
     if task.abandoned {
       blocks.append(LoopBlock(.title, "方案已放弃"))
       blocks.append(LoopBlock(.body, "代码没有退回。"))
@@ -521,6 +766,7 @@ public enum LoopPresentation {
     )
     if attempt.groups.isEmpty {
       blocks.append(LoopBlock(.body, "这一版没有可显示的差异。"))
+      blocks.append(contentsOf: reportTail(task, live: live))
       return blocks
     }
     for group in attempt.groups {
@@ -540,17 +786,25 @@ public enum LoopPresentation {
         }
       }
     }
+    blocks.append(contentsOf: reportTail(task, live: live))
     return blocks
   }
 
-  public static func verification(_ task: LoopTask, live: LoopSnapshot?) -> [LoopBlock] {
-    let capture = task.checks.first { $0.name == "采集" }
-    let behavior = task.checks.first { $0.name == "行为验证" }
-    let currency = LoopCurrency.judge(
-      recorded: task.snapshot,
-      live: live,
-      verdict: capture?.verdict ?? "未采集"
-    )
+  public static func verification(_ task: LoopTask, live: LoopSnapshot?, display: LoopDisplay = .plain) -> [LoopBlock] {
+    var blocks = sharedJudgment(task, positioned: false, display: display)
+    blocks.append(contentsOf: reportedChange(task))
+    blocks.append(contentsOf: verificationDetail(task, live: live))
+    return blocks
+  }
+
+  static func reportTail(_ task: LoopTask, live: LoopSnapshot?) -> [LoopBlock] {
+    task.showsVerification ? verificationDetail(task, live: live) : reportedChecks(task)
+  }
+
+  static func verificationDetail(_ task: LoopTask, live: LoopSnapshot?) -> [LoopBlock] {
+    let verdict = task.checks.isEmpty ? "未验证" :
+      (task.checks.allSatisfy { $0.exitCode == 0 && $0.verdict == "通过" } ? "已记录检查通过" : "有失败或未完成的检查")
+    let currency = LoopCurrency.judge(recorded: task.snapshot, live: live, verdict: verdict)
     var blocks = [
       LoopBlock(.title, "验收条件"),
       LoopBlock(.body, task.revision?.acceptance ?? ""),
@@ -563,12 +817,70 @@ public enum LoopPresentation {
     }
     blocks.append(LoopBlock(.title, "结论"))
     blocks.append(LoopBlock(.historical, currency.historical))
-    if let behavior {
-      blocks.append(LoopBlock(.meta, "\(behavior.name)：\(behavior.verdict)。\(behavior.evidence)"))
-    }
     blocks.append(LoopBlock(.title, "当前树"))
     blocks.append(LoopBlock(.current, currency.currentLine))
+    if LoopStepProjection.current(task)?.judgment == LoopStepProjection.accepted {
+      blocks.append(LoopBlock(.meta, "结果已由用户接受。"))
+    }
     return blocks
+  }
+
+  static func sharedJudgment(_ task: LoopTask, positioned: Bool, display: LoopDisplay = .plain) -> [LoopBlock] {
+    let raw = positioned ? LoopStepProjection.current(task) : LoopStepProjection.reading(task)
+    guard let step = raw?.marked(display) else { return [] }
+    var blocks = [LoopBlock(.title, positioned ? step.headline : step.visibleJudgment)]
+    blocks.append(LoopBlock(
+      .meta, "尝试 \(step.attemptNumber) · 计划 v\(step.planVersion) · \(step.codeVersion)"
+    ))
+    if step.isHistory {
+      blocks.append(LoopBlock(
+        .meta, "正在查看尝试 \(step.attemptNumber)。当前尝试是 \(step.liveAttemptNumber)。此页不改变当前尝试。"
+      ))
+    }
+    if step.judgment == LoopStepProjection.recheck {
+      blocks.append(LoopBlock(.body, "沿用记录只是核对，不恢复写代码的许可。"))
+    }
+    if !step.isHistory, let reuse = task.recordReuse, reuse.adoptedPlanRevision == task.activeRevision,
+      reuse.attemptID == task.attempts.last?.id, task.phase == .paused {
+      blocks.append(LoopBlock(.body, "记录已沿用。写代码的许可没有恢复。"))
+    }
+    if let limitation = step.limitation {
+      blocks.append(LoopBlock(.body, "限制：\(limitation)"))
+    }
+    if let observation = step.observation, !observation.isEmpty {
+      blocks.append(LoopBlock(.meta, "观察：\(observation)"))
+    }
+    return blocks
+  }
+
+  static func planBody(_ revision: LoopRevision) -> String {
+    guard let steps = revision.planSteps, !steps.isEmpty else {
+      return (revision.steps ?? [revision.stepTitle]).enumerated()
+        .map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+    }
+    var lines = steps.enumerated().map { index, step in
+      step.relation == .inserted ? "\(index + 1). \(step.name) · 未开始 · 本版新增" : "\(index + 1). \(step.name)"
+    }
+    if let removed = revision.removedSteps, !removed.isEmpty {
+      lines.append("已移出当前计划")
+      for step in removed {
+        let number = step.formerNumber.map { "原 \($0)" } ?? "原"
+        lines.append("\(number). \(step.name)")
+      }
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  static func reportedChecks(_ task: LoopTask) -> [LoopBlock] {
+    guard LoopStepProjection.reading(task) != nil, !task.attempt.checks.isEmpty else { return [] }
+    return [LoopBlock(.title, "检查")] + task.attempt.checks.map { LoopBlock(.body, "\($0.name) · \($0.verdict)") }
+  }
+
+  static func reportedChange(_ task: LoopTask) -> [LoopBlock] {
+    guard LoopStepProjection.reading(task) != nil else { return [] }
+    let intent = task.attempt.groups.first?.intent.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !intent.isEmpty else { return [] }
+    return [LoopBlock(.body, "改动：\(intent)")]
   }
 }
 
@@ -599,7 +911,6 @@ public enum LoopDiffGrouping {
     files = files.map { file in
       var copy = file
       copy.noise = isNoise(file.path)
-      copy.patch = capped(file.patch, lines: 48)
       return copy
     }
     let noise = files.filter(\.noise)
@@ -769,9 +1080,13 @@ public enum LoopTree {
   public static func hiddenNodeIDs(tasks: [LoopTask], nodes: [CanvasNode]) -> Set<CanvasNodeID> {
     let folded = collapsedDocIDs(in: nodes)
     var hidden: [CanvasNodeID] = []
-    for task in tasks where folded.contains(task.id) {
-      hidden.append(CanvasNodeID(rawValue: task.codeTileID))
-      hidden.append(CanvasNodeID(rawValue: task.verificationTileID))
+    for task in tasks {
+      if folded.contains(task.id) {
+        hidden.append(CanvasNodeID(rawValue: task.codeTileID))
+        hidden.append(CanvasNodeID(rawValue: task.verificationTileID))
+      } else if task.showsChange && task.showsVerification {
+        hidden.append(CanvasNodeID(rawValue: task.verificationTileID))
+      }
     }
     return Set(hidden)
   }
@@ -781,24 +1096,15 @@ public enum LoopTree {
     let hidden = hiddenNodeIDs(tasks: tasks, nodes: nodes)
     var wires: [LoopWire] = []
     for task in tasks {
-      guard let source = byID[task.sourceTileID], let doc = byID[task.docTileID] else { continue }
-      wires.append(LoopWire(from: port(.trailing, source.frame), to: port(.leading, doc.frame)))
-      guard !hidden.contains(CanvasNodeID(rawValue: task.codeTileID)),
-        !hidden.contains(CanvasNodeID(rawValue: task.verificationTileID)),
-        let code = byID[task.codeTileID],
-        let verification = byID[task.verificationTileID]
-      else { continue }
-      let step = task.revision?.stepTitle ?? "这一步"
-      wires.append(
-        LoopWire(
-          from: port(.trailing, doc.frame),
-          to: port(.leading, code.frame),
-          label: step
-        )
-      )
-      wires.append(
-        LoopWire(from: port(.trailing, doc.frame), to: port(.leading, verification.frame))
-      )
+      guard let doc = byID[task.docTileID] else { continue }
+      if let source = byID[task.sourceTileID] {
+        wires.append(LoopWire(from: port(.trailing, source.frame), to: port(.leading, doc.frame)))
+      }
+      for childID in [task.codeTileID, task.verificationTileID] {
+        guard !hidden.contains(CanvasNodeID(rawValue: childID)), let child = byID[childID] else { continue }
+        wires.append(LoopWire(from: port(.trailing, doc.frame), to: port(.leading, child.frame),
+          label: childID == task.codeTileID ? task.revision?.stepTitle : nil))
+      }
     }
     return wires
   }
@@ -888,7 +1194,7 @@ public enum LoopGate {
   /// The switch decides the next request. It does not invent a goal from history.
   public static func begin(armed: Bool, openTask: LoopTask?, goal: String) -> LoopBegin {
     guard armed else { return .off }
-    if let openTask, !openTask.abandoned { return .alreadyOpen(openTask.id) }
+    if let openTask, openTask.isOpen { return .alreadyOpen(openTask.id) }
     let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return .off }
     return .start(trimmed)

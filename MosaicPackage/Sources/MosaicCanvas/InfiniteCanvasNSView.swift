@@ -484,6 +484,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopCollapseToggled = { [weak self] taskID in
       self?.callbacks.loopCollapseToggled(taskID)
     }
+    factory.onLoopPinToggled = { [weak self] taskID in
+      self?.callbacks.loopPinToggled(taskID)
+    }
     factory.onLoopAttemptSelected = { [weak self] taskID, index in
       self?.callbacks.loopAttemptSelected(taskID, index)
     }
@@ -493,11 +496,15 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopAbandon = { [weak self] taskID, prompt in
       self?.callbacks.loopAbandon(taskID, prompt)
     }
+    factory.onLoopAdvance = { [weak self] taskID in self?.callbacks.loopAdvance(taskID) }
+    factory.onLoopLimitedAccept = { [weak self] taskID in self?.callbacks.loopLimitedAccept(taskID) }
+    factory.onLoopReuseRecord = { [weak self] taskID in self?.callbacks.loopReuseRecord(taskID) }
+    factory.onLoopObserve = { [weak self] taskID, text in self?.callbacks.loopObserve(taskID, text) }
     factory.onLoopRestore = { [weak self] taskID in
       self?.callbacks.loopRestore(taskID)
     }
-    factory.onLoopArmToggled = { [weak self] id in
-      self?.callbacks.loopArmToggled(id)
+    factory.onLoopArmToggled = { [weak self] id, enabled in
+      self?.callbacks.loopArmToggled(id, enabled)
     }
     factory.onNodeChooseWindowRequested = { [weak self] id in
       self?.callbacks.nodeChooseWindowRequested(id)

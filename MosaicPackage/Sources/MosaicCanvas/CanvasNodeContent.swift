@@ -6,6 +6,23 @@ import MosaicCore
 public protocol CanvasNodeContentFactory: AnyObject {
   func makeContentView(for node: CanvasNode, tier: NodeRenderTier) -> NSView
   func updateContentView(_ view: NSView, node: CanvasNode, tier: NodeRenderTier)
+  func supplementaryState(for node: CanvasNode) -> CanvasNodeSupplementaryState
+}
+
+/// Content stored outside CanvasNode must participate in the host's update
+/// cache too. Otherwise an unchanged tile can keep displaying an old task.
+public struct CanvasNodeSupplementaryState: Equatable {
+  public var loopArmed = false
+  public var loopTask: LoopTask?
+
+  public init(loopArmed: Bool = false, loopTask: LoopTask? = nil) {
+    self.loopArmed = loopArmed
+    self.loopTask = loopTask
+  }
+}
+
+public extension CanvasNodeContentFactory {
+  func supplementaryState(for node: CanvasNode) -> CanvasNodeSupplementaryState { .init() }
 }
 
 @MainActor
@@ -51,12 +68,24 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var loopTasks: [UUID: LoopTask] = [:]
   public var onLoopRevisionSelected: ((UUID, Int) -> Void)?
   public var onLoopCollapseToggled: ((UUID) -> Void)?
+  public var onLoopPinToggled: ((UUID) -> Void)?
   public var onLoopAttemptSelected: ((UUID, Int) -> Void)?
-  public var onLoopRetry: ((UUID, String) -> Void)?
+  public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopAbandon: ((UUID, String) -> Void)?
+  public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
+  public var onLoopLimitedAccept: ((LoopDecisionContext) -> Void)?
+  public var onLoopReuseRecord: ((LoopDecisionContext) -> Void)?
+  public var onLoopObserve: ((LoopDecisionContext, String) -> Void)?
   public var onLoopRestore: ((UUID) -> Void)?
   public var loopArmed: Set<UUID> = []
-  public var onLoopArmToggled: ((CanvasNodeID) -> Void)?
+  public var onLoopArmToggled: ((CanvasNodeID, Bool) -> Void)?
+
+  public func supplementaryState(for node: CanvasNode) -> CanvasNodeSupplementaryState {
+    .init(
+      loopArmed: loopArmed.contains(node.id.rawValue),
+      loopTask: LoopTileBinding.parse(content: node.content).flatMap { loopTasks[$0.taskID] }
+    )
+  }
   /// Terminal sessions outlive the views that show them, so the store is passed
   /// in from above the canvas rather than created here.
   public let terminalSessions: TerminalSessionStore
@@ -235,6 +264,13 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       return view
     case .terminal, .agent:
+      if ManagedAgentConfiguration.parse(node.content) != nil {
+        let managed = ManagedAgentNodeView(node: node, armed: loopArmed.contains(node.id.rawValue))
+        managed.onClose = { [weak self] in self?.onNodeCloseRequested?(node.id) }
+        managed.onMaximize = { [weak self] in self?.onNodeMaximizeToggleRequested?(node.id) }
+        managed.onLoopChanged = { [weak self] enabled in self?.onLoopArmToggled?(node.id, enabled) }
+        return managed
+      }
       let terminal = TerminalNodeView(
         node: node,
         tier: tier,
@@ -259,8 +295,8 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       terminal.onRequestSettings = { [weak self] in
         self?.onNodeSettingsRequested?(node.id)
       }
-      terminal.onLoopArmToggled = { [weak self] in
-        self?.onLoopArmToggled?(node.id)
+      terminal.onLoopArmToggled = { [weak self] enabled in
+        self?.onLoopArmToggled?(node.id, enabled)
       }
       terminal.loopArmed = loopArmed.contains(node.id.rawValue)
       return terminal
@@ -351,6 +387,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onToggleCollapsed = { [weak self] taskID in
         self?.onLoopCollapseToggled?(taskID)
       }
+      view.onTogglePinned = { [weak self] taskID in
+        self?.onLoopPinToggled?(taskID)
+      }
       view.onSelectAttempt = { [weak self] taskID, index in
         self?.onLoopAttemptSelected?(taskID, index)
       }
@@ -360,6 +399,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onAbandon = { [weak self] taskID, prompt in
         self?.onLoopAbandon?(taskID, prompt)
       }
+      view.onAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
+      view.onLimitedAccept = { [weak self] taskID in self?.onLoopLimitedAccept?(taskID) }
+      view.onReuseRecord = { [weak self] taskID in self?.onLoopReuseRecord?(taskID) }
+      view.onObserve = { [weak self] taskID, text in self?.onLoopObserve?(taskID, text) }
       view.onRestore = { [weak self] taskID in
         self?.onLoopRestore?(taskID)
       }
@@ -375,6 +418,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   }
 
   public func updateContentView(_ view: NSView, node: CanvasNode, tier: NodeRenderTier) {
+    if let managed = view as? ManagedAgentNodeView {
+      managed.apply(node: node, armed: loopArmed.contains(node.id.rawValue))
+      return
+    }
     if let note = view as? NoteNodeView {
       note.apply(
         node: node,

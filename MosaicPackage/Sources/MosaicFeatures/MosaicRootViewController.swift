@@ -5,6 +5,7 @@ import IdentifiedCollections
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import MosaicMCP
 import MosaicPersistence
 
 @MainActor
@@ -260,6 +261,7 @@ public final class MosaicRootViewController: NSViewController {
         }
       #endif
       agentServer.start()
+      agentServer.managedAgents = ManagedAgentCoordinator(server: agentServer)
       self.agentServer = agentServer
     }
   }
@@ -928,6 +930,51 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
+  private func presentManagedAgent(at point: CanvasPoint) {
+    guard let window = view.window else { return }
+    let alert = NSAlert()
+    alert.messageText = "新建受控 Agent 会话"
+    alert.informativeText = "Mosaic 会准备适配器、检查连接，并在此 Tile 中显示对话。现有终端会话继续保留。"
+    alert.addButton(withTitle: "创建")
+    alert.addButton(withTitle: "取消")
+    let providers = ["claude", "codex", "grok", "agy", "custom"]
+    let picker = NSPopUpButton(frame: NSRect(x: 0, y: 150, width: 440, height: 26))
+    picker.addItems(withTitles: ["Claude", "Codex", "Grok ACP（接入检查）", "agy（接入检查）", "自定义 ACP"])
+    let directory = NSTextField(string: store.roomDirectory ?? store.activeWorkspaceDirectory ?? NSHomeDirectory())
+    directory.frame = NSRect(x: 0, y: 112, width: 440, height: 26)
+    directory.placeholderString = "项目目录的绝对路径"
+    let command = NSTextField(string: "")
+    command.frame = NSRect(x: 0, y: 74, width: 440, height: 26)
+    command.placeholderString = "自定义 ACP 程序的绝对路径（仅自定义时填写）"
+    let arguments = NSTextField(string: "[]")
+    arguments.frame = NSRect(x: 0, y: 36, width: 440, height: 26)
+    arguments.placeholderString = "自定义启动参数，JSON 数组"
+    let note = NSTextField(labelWithString: "认证需要时由 Agent 自己的登录流程完成。")
+    note.frame = NSRect(x: 0, y: 0, width: 440, height: 26)
+    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 180))
+    for control in [picker, directory, command, arguments, note] { accessory.addSubview(control) }
+    alert.accessoryView = accessory
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn, let self else { return }
+      let adapter = providers[picker.indexOfSelectedItem]
+      let path = directory.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      var isDirectory: ObjCBool = false
+      guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        self.showStatusToast("请选择存在的项目目录。", theme: .standard); return
+      }
+      let args = try? JSONDecoder().decode([String].self, from: Data(arguments.stringValue.utf8))
+      if adapter == "custom", args == nil || !FileManager.default.isExecutableFile(atPath: command.stringValue) {
+        self.showStatusToast("请填写可执行程序路径和有效的参数数组。", theme: .standard); return
+      }
+      let configuration = ManagedAgentConfiguration(adapterID: adapter, directory: path,
+        executable: adapter == "custom" ? command.stringValue : nil, arguments: adapter == "custom" ? args : nil)
+      self.store.send(.canvas(.createTile(kind: .agent, at: point, content: configuration.contentValue)))
+      if let id = self.store.canvas.focusedNodeID {
+        ManagedAgentSessionStore.shared.prepare?(id.rawValue, configuration)
+      }
+    }
+  }
+
   private func showCanvas(theme: MosaicTheme) {
     launchingView?.removeFromSuperview()
     launchingView = nil
@@ -956,6 +1003,7 @@ public final class MosaicRootViewController: NSViewController {
     }
     sidebar.onWillDeleteTile = { [weak self] id in
       guard let self else { return }
+      self.agentServer?.managedAgents?.close(id.rawValue)
       self.terminalSessions.closeSession(for: id)
       self.windowStreams.close(id)
       self.webSessions.close(id)
@@ -975,6 +1023,26 @@ public final class MosaicRootViewController: NSViewController {
       noiseSessions: noiseSessions
     )
     canvas.loadViewIfNeeded()
+    canvas.onCreateManagedAgent = { [weak self] point in self?.presentManagedAgent(at: point) }
+    canvas.onLoopAdvance = { [weak self] taskID in
+      Task { @MainActor in
+        do { try await self?.agentServer?.advanceLoop(taskID.taskID, decision: taskID) }
+        catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
+      }
+    }
+    canvas.onLoopArmToggle = { [weak self] source, enabled in
+      do {
+        guard let server = self?.agentServer else { throw MCPToolFailure("Task Loop 服务尚未启动，开关未生效。") }
+        try server.setLoopEnabled(source, enabled: enabled)
+      }
+      catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
+    }
+    canvas.onLoopRetry = { [weak self] taskID, prompt in
+      Task { @MainActor in
+        do { try await self?.agentServer?.retryLoop(taskID.taskID, prompt: prompt, decision: taskID) }
+        catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
+      }
+    }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
@@ -3160,6 +3228,7 @@ public final class MosaicRootViewController: NSViewController {
       ids.formUnion(store.canvas.nodes.map(\.id))
     }
     terminalSessions.closeSessions(for: ids)
+    for id in ids { agentServer?.managedAgents?.close(id.rawValue) }
     windowStreams.closeSessions(for: ids)
     webSessions.closeSessions(for: ids)
     filesSessions.closeSessions(for: ids)

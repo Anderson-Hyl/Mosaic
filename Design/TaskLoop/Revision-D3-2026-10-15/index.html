@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mosaic · Task Loop D3 · 步骤行与组合产出</title>
+  <link rel="stylesheet" href="../FullDesign-2026-10-15/design.css">
+  <link rel="stylesheet" href="../Revision-D2-2026-10-15/revision.css">
+  <link rel="stylesheet" href="revision.css">
+  <script defer src="revision.js"></script>
+</head>
+<body>
+  <header class="review-header">
+    <a class="review-brand" href="#S01">Mosaic <span>Task Loop</span></a>
+    <span class="draft-label">D3 · 局部修订</span>
+    <nav aria-label="设计文档"><a href="Design-Notes.md">设计判断 ↗</a><a href="Design-Book.pdf">图册 PDF ↗</a><a href="../FullDesign-2026-10-15/index.html">D1 阅读设计 ↗</a></nav>
+    <button id="theme-toggle" class="review-button">浅色外观</button>
+  </header>
+  <div class="review-layout">
+    <aside class="frame-nav" aria-label="设计画面目录">
+      <div class="nav-intro"><strong>步骤行与组合产出</strong><p>一根线对应一步，一张卡核对产出。</p></div>
+      <div id="frame-nav"></div>
+      <a class="nav-footer" href="README.md">范围与阅读方式 ↗</a>
+    </aside>
+    <main>
+      <section class="frame-heading"><div><p id="frame-eyebrow"></p><h1 id="frame-title"></h1><p id="frame-purpose"></p></div><div class="pager"><button id="prev" class="review-button" aria-label="上一张设计图">←</button><span id="page-index"></span><button id="next" class="review-button" aria-label="下一张设计图">→</button></div></section>
+      <div class="frame-options"><div id="frame-variants" role="group" aria-label="当前画面状态"></div><span id="scope-label">离线设计 · 不控制真实会话</span></div>
+      <div id="stage-viewport"><div id="stage-scale"><div id="stage" tabindex="-1"></div></div></div>
+      <section class="design-notes"><div><h2>设计判断</h2><div id="frame-notes"></div></div><div><h2>动作与边界</h2><div id="frame-actions"></div></div></section>
+      <section class="coverage"><div><h2>树形不变，补上状态、决定与移出后的端口</h2><p>D2 的统一准备、工作方式与停止边界沿用。这一轮让步骤行同时留下记录和展示标记，并把同一份决定放到目标与阅读页。</p></div><div id="coverage-links"></div></section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
