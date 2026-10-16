@@ -114,6 +114,7 @@ public struct LoopStepProjection: Equatable, Sendable {
   }
 
   public static let observationOpen = "人工观察未完成"
+  public static let observationPending = "观察未完成"
   public static let checksPassed = "检查已通过"
   public static let unverifiedChange = "当前改动尚未验证"
   public static let accepted = "已接受"
@@ -174,7 +175,8 @@ public struct LoopStepProjection: Equatable, Sendable {
     let gap = task.activeStepID == gapOwner ? gapSource.observationGap : nil
     let failed = attempt.checks.contains { $0.verdict == "失败" || ($0.exitCode != nil && $0.exitCode != 0) }
     let passed = attempt.checks.contains { $0.exitCode == 0 && $0.verdict == "通过" }
-    let hasChange = !attempt.groups.isEmpty
+    let hasChange = task.showsChange || attempt.groups.contains { !$0.files.isEmpty }
+    let investigation = task.readsAsInvestigation(attempt)
     let acceptance = task.acceptance
     let acceptanceMatches = acceptance?.attemptID == attempt.id
       && acceptance?.codeFingerprint == attempt.snapshot.fingerprint
@@ -197,6 +199,11 @@ public struct LoopStepProjection: Equatable, Sendable {
     } else if acceptanceMatches, let acceptance {
       judgment = Self.accepted
       limitation = acceptance.limitation.isEmpty ? nil : acceptance.limitation
+      decision = nil
+    } else if (task.phase == .awaitingReview || task.phase == .paused), attempt.outcome == .recorded,
+      task.observationStillOpen(attempt) {
+      judgment = Self.observationPending
+      limitation = nil
       decision = nil
     } else if (task.phase == .awaitingReview || task.phase == .paused), attempt.outcome == .recorded, passed, !failed {
       if let gap {
@@ -230,7 +237,7 @@ public struct LoopStepProjection: Equatable, Sendable {
       attemptNumber: attemptNumber,
       attemptID: attempt.id,
       planVersion: planVersion,
-      codeVersion: attempt.snapshot.label,
+      codeVersion: investigation ? "调查记录" : attempt.snapshot.label,
       limitation: limitation,
       observation: attempt.observation,
       decision: decision,
@@ -250,7 +257,13 @@ public struct LoopStepProjection: Equatable, Sendable {
     let attempt = task.attempts[task.selectedAttempt]
     let place = place(task, revision: revision)
     let liveAttemptNumber = task.attempts.count
-    let judgment = "历史记录 · 不作为尝试 \(liveAttemptNumber) 的通过"
+    let acceptedEarlier = task.acceptance?.attemptID == attempt.id
+      && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
+    let judgment = acceptedEarlier
+      ? "已接受 · 不作为尝试 \(liveAttemptNumber) 的通过"
+      : "历史记录 · 不作为尝试 \(liveAttemptNumber) 的通过"
+    let limitation = acceptedEarlier && task.acceptance?.limitation.isEmpty == false
+      ? task.acceptance?.limitation : nil
     let headline = place.removed
       ? "原 \(place.index) · \(judgment)"
       : "第 \(place.index) / \(place.count) 步 · \(judgment)"
@@ -265,7 +278,7 @@ public struct LoopStepProjection: Equatable, Sendable {
       attemptID: attempt.id,
       planVersion: task.activeRevision + 1,
       codeVersion: attempt.snapshot.label,
-      limitation: nil,
+      limitation: limitation,
       observation: attempt.observation,
       decision: nil,
       isHistory: true,

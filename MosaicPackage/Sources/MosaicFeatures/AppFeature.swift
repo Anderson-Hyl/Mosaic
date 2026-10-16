@@ -3097,7 +3097,7 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case .canvas(.loopTaskUpdated), .canvas(.loopSproutPrepared), .canvas(.loopRevealPrepared),
-        .canvas(.loopRevisionSelected), .canvas(.loopRetrySubmitted),
+        .canvas(.loopRevisionSelected), .canvas(.loopRevisionHeld), .canvas(.loopRetrySubmitted),
         .canvas(.loopAttemptSelected), .canvas(.loopAbandonSubmitted),
         .canvas(.loopRestoreSubmitted), .canvas(.loopObservationRecorded),
         .canvas(.loopLimitedAccept), .canvas(.loopAccepted), .canvas(.loopRecordReused),

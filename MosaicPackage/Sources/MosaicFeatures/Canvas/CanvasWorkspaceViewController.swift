@@ -452,6 +452,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.loopRevisionSelected = { [weak self] taskID, index in
       self?.store.send(.loopRevisionSelected(taskID, index))
     }
+    workspace.canvasView.callbacks.loopRevisionHeld = { [weak self] taskID, index in
+      self?.store.send(.loopRevisionHeld(taskID, index))
+    }
     workspace.canvasView.callbacks.loopCollapseToggled = { [weak self] taskID in
       self?.store.send(.loopCollapseToggled(taskID))
     }

@@ -16,12 +16,17 @@ private final class LoopStepListView: NSView {
   override var isFlipped: Bool { true }
 }
 
+private final class LoopColumnHost: NSView {
+  override var isFlipped: Bool { true }
+}
+
 @MainActor
 final class LoopNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
   var onSelectRevision: ((UUID, Int) -> Void)?
+  var onHoldRevision: ((UUID, Int) -> Void)?
   var onToggleCollapsed: ((UUID) -> Void)?
   var onTogglePinned: ((UUID) -> Void)?
   var onSelectReading: ((UUID, UUID) -> Void)?
@@ -60,6 +65,7 @@ final class LoopNodeView: NSView {
   )
   private let revisions = NSSegmentedControl()
   private let attemptsControl = NSSegmentedControl()
+  private let focusControl = NSSegmentedControl()
   private let foldButton = NSButton(title: "Fold", target: nil, action: nil)
   private let pinButton = NSButton(title: "钉住", target: nil, action: nil)
   private let promptField = NSTextField()
@@ -69,7 +75,21 @@ final class LoopNodeView: NSView {
   private var decisionGap: NSLayoutConstraint?
   private let body = NSTextView()
   private let scroll = NSScrollView()
+  private let columnHost = LoopColumnHost()
+  private let headerScroll = NSScrollView()
+  private let headerBody = NSTextView()
+  private let changeScroll = NSScrollView()
+  private let changeBody = NSTextView()
+  private let verifyScroll = NSScrollView()
+  private let verifyBody = NSTextView()
+  private let columnDivider = NSView()
   private let stepsHost = LoopStepListView()
+  private var zoneBlocks: [LoopBlock] = []
+  private var readingFocus: LoopReadingFocus = .overview
+  private var readingFrame: ReadingFrame = .stack
+  private var keepDocOffset = false
+  private var focusLeadingToAttempts: NSLayoutConstraint?
+  private var focusLeadingToEdge: NSLayoutConstraint?
   private var stepLabels: [NSTextField] = []
   private var stepMarks: [LoopStepLayout.Mark] = []
   private var stepsHeight: NSLayoutConstraint?
@@ -100,6 +120,7 @@ final class LoopNodeView: NSView {
     revisions.segmentCount = 2
     revisions.setLabel("v1", forSegment: 0)
     revisions.setLabel("v2", forSegment: 1)
+    revisions.setAccessibilityLabel("计划版本")
     revisions.trackingMode = .selectOne
     revisions.target = self
     revisions.action = #selector(revisionChanged)
@@ -112,6 +133,19 @@ final class LoopNodeView: NSView {
     attemptsControl.action = #selector(attemptChanged)
     attemptsControl.translatesAutoresizingMaskIntoConstraints = false
     addSubview(attemptsControl)
+    focusControl.segmentCount = 3
+    focusControl.setLabel("总览", forSegment: 0)
+    focusControl.setLabel("改动", forSegment: 1)
+    focusControl.setLabel("验证", forSegment: 2)
+    focusControl.trackingMode = .selectOne
+    focusControl.selectedSegment = 0
+    focusControl.target = self
+    focusControl.action = #selector(focusChanged)
+    focusControl.setAccessibilityLabel("阅读")
+    focusControl.font = theme.fontCaption
+    focusControl.translatesAutoresizingMaskIntoConstraints = false
+    focusControl.isHidden = true
+    addSubview(focusControl)
     foldButton.target = self
     foldButton.action = #selector(foldChanged)
     foldButton.bezelStyle = .rounded
@@ -143,18 +177,23 @@ final class LoopNodeView: NSView {
     decisionButton.translatesAutoresizingMaskIntoConstraints = false
     decisionButton.isHidden = true
     addSubview(decisionButton)
-    scroll.drawsBackground = false
-    scroll.hasVerticalScroller = true
+    configureReading(body, in: scroll)
     scroll.translatesAutoresizingMaskIntoConstraints = false
-    body.isEditable = false
-    body.isSelectable = true
-    body.drawsBackground = false
-    body.textContainerInset = NSSize(width: 2, height: 4)
-    body.isVerticallyResizable = true
-    body.isHorizontallyResizable = false
-    body.textContainer?.widthTracksTextView = true
-    scroll.documentView = body
     addSubview(scroll)
+    columnHost.translatesAutoresizingMaskIntoConstraints = false
+    columnHost.isHidden = true
+    addSubview(columnHost)
+    configureReading(headerBody, in: headerScroll)
+    configureReading(changeBody, in: changeScroll)
+    configureReading(verifyBody, in: verifyScroll)
+    headerBody.setAccessibilityLabel("步骤判断")
+    changeScroll.setAccessibilityLabel("改动")
+    verifyScroll.setAccessibilityLabel("验证")
+    columnDivider.wantsLayer = true
+    columnHost.addSubview(headerScroll)
+    columnHost.addSubview(changeScroll)
+    columnHost.addSubview(verifyScroll)
+    columnHost.addSubview(columnDivider)
     let bar = TileChrome.titleBarHeight(theme: theme)
     NSLayoutConstraint.activate([
       profileChrome.titleLeadingConstraint(title: titleLabel, in: self, padding: TileChrome.padding),
@@ -173,6 +212,8 @@ final class LoopNodeView: NSView {
       revisions.heightAnchor.constraint(equalToConstant: LoopDocChrome.stripHeight),
       attemptsControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       attemptsControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
+      focusControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
+      focusControl.heightAnchor.constraint(equalToConstant: LoopDocChrome.stripHeight),
       foldButton.leadingAnchor.constraint(equalTo: revisions.trailingAnchor, constant: 8),
       foldButton.centerYAnchor.constraint(equalTo: revisions.centerYAnchor),
       pinButton.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 8),
@@ -182,6 +223,10 @@ final class LoopNodeView: NSView {
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       scroll.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: LoopDocChrome.stripGap),
+      columnHost.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+      columnHost.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+      columnHost.topAnchor.constraint(equalTo: scroll.topAnchor),
+      columnHost.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
       promptField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       promptField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
       promptField.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
@@ -194,6 +239,14 @@ final class LoopNodeView: NSView {
     let promptHeight = promptField.heightAnchor.constraint(equalToConstant: 24)
     promptBarHeight = promptHeight
     promptHeight.isActive = true
+    let focusAfterAttempts = focusControl.leadingAnchor.constraint(
+      equalTo: attemptsControl.trailingAnchor, constant: 8)
+    let focusAtLeading = focusControl.leadingAnchor.constraint(
+      equalTo: leadingAnchor, constant: TileChrome.padding)
+    focusAfterAttempts.isActive = false
+    focusAtLeading.isActive = true
+    focusLeadingToAttempts = focusAfterAttempts
+    focusLeadingToEdge = focusAtLeading
     let stepsTop = stepsHost.topAnchor.constraint(equalTo: revisions.bottomAnchor)
     stepsGap = stepsTop
     stepsTop.isActive = true
@@ -222,6 +275,13 @@ final class LoopNodeView: NSView {
     isSelected: Bool,
     isMaximized: Bool
   ) {
+    let sameTile = node.id == nodeID
+    let prior = sameTile ? self.task : nil
+    let priorPinned = sameTile && role == .doc && docPinnedToBottom()
+    if !sameTile {
+      readingFocus = .overview
+      keepDocOffset = false
+    }
     nodeID = node.id
     self.tier = tier
     self.theme = theme
@@ -235,6 +295,7 @@ final class LoopNodeView: NSView {
     layer?.backgroundColor = theme.colors.background.cgColor
     layer?.borderWidth = isSelected ? 1 : 0
     layer?.borderColor = theme.colors.accent.cgColor
+    columnDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
     let showsBody = tier != .thumbnail
     scroll.isHidden = !showsBody
     let showsPlan = showsBody && role == .doc && (task?.revisions.count ?? 0) > 1
@@ -249,7 +310,10 @@ final class LoopNodeView: NSView {
     }
     if let task, showsPlan {
       revisions.segmentCount = task.revisions.count
-      for index in task.revisions.indices { revisions.setLabel("v\(index + 1)", forSegment: index) }
+      for index in task.revisions.indices {
+        let current = index == task.activeRevision ? " · 当前" : ""
+        revisions.setLabel("v\(index + 1)\(current)", forSegment: index)
+      }
       revisions.selectedSegment = task.selectedRevision
     }
     let projection = task.flatMap { LoopStepProjection.current($0) }
@@ -303,6 +367,13 @@ final class LoopNodeView: NSView {
         || (task.phase != .paused
           && (task.phase == .planReady || task.phase == .awaitingReview)
           && task.selectedRevision == task.activeRevision)
+      if task.phase == .planning {
+        actionButton.title = "还不能开始"
+        actionButton.isEnabled = false
+      } else if task.selectedRevision != task.activeRevision {
+        actionButton.title = "不能批准这一页"
+        actionButton.isEnabled = false
+      }
       actionButton.isHidden = !showsBody || task.phase == .completed
       actionButton.setAccessibilityLabel(actionButton.title)
     } else if observing {
@@ -333,9 +404,26 @@ final class LoopNodeView: NSView {
       promptBarHeight?.constant = 0
     }
     profileChrome.apply(node: node, title: titleLabel, theme: theme)
+    if let task, let prior, !priorPinned, role == .doc, prior.id == task.id,
+      prior.selectedRevision == prior.activeRevision,
+      task.activeRevision != prior.activeRevision,
+      task.selectedRevision == task.activeRevision {
+      keepDocOffset = true
+      onHoldRevision?(task.id, prior.activeRevision)
+      if onHoldRevision != nil { return }
+      keepDocOffset = false
+    }
     paint()
     syncSteps()
     scheduleLiveRead()
+  }
+
+  private func docPinnedToBottom() -> Bool {
+    guard let document = scroll.documentView else { return true }
+    let visible = scroll.contentView.documentVisibleRect
+    let height = document.frame.height
+    if height <= visible.height + 8 { return true }
+    return visible.maxY >= height - 8
   }
 
   private func currentDisplay() -> LoopDisplay {
@@ -423,6 +511,14 @@ final class LoopNodeView: NSView {
       let y = label.tag == stepMarks.count ? rowHeight * CGFloat(stepMarks.count) : rowHeight * CGFloat(index)
       label.frame = CGRect(x: 0, y: y, width: width, height: height)
     }
+    let frame = currentFrame()
+    if frame != readingFrame {
+      applyReadingLayout(frame)
+    } else if frame == .stack {
+      fit(body, in: scroll)
+    } else {
+      layoutColumns()
+    }
   }
 
   private func roleFor(_ kind: CanvasNodeKind) -> LoopTileBinding.Role {
@@ -443,6 +539,11 @@ final class LoopNodeView: NSView {
 
   private func paint() {
     guard let task = presentedTask() else {
+      zoneBlocks = []
+      readingFrame = .stack
+      columnHost.isHidden = true
+      focusControl.isHidden = true
+      scroll.isHidden = tier == .thumbnail
       body.string = "这份产出的记录不在了。"
       return
     }
@@ -458,7 +559,175 @@ final class LoopNodeView: NSView {
     case .verification:
       blocks = LoopPresentation.verification(task, live: nil, display: display)
     }
-    body.textStorage?.setAttributedString(attributed(blocks))
+    present(blocks)
+  }
+
+  private var readingWidth: CGFloat {
+    let width = scroll.bounds.width
+    if width > 1 { return width }
+    return max(0, bounds.width - TileChrome.padding * 2)
+  }
+
+  private enum ReadingFrame: Equatable {
+    case stack
+    case columns
+    case focus(LoopReadingFocus)
+  }
+
+  private func currentFrame() -> ReadingFrame {
+    let zones = LoopZoneLayout.split(zoneBlocks)
+    guard role == .code, tier != .thumbnail, zones.hasPair else { return .stack }
+    switch readingFocus {
+    case .overview:
+      return zones.usesColumns(width: readingWidth) ? .columns : .stack
+    case .change:
+      return .focus(.change)
+    case .verification:
+      return .focus(.verification)
+    }
+  }
+
+  private func present(_ blocks: [LoopBlock]) {
+    zoneBlocks = blocks
+    applyReadingLayout(currentFrame())
+    needsLayout = true
+  }
+
+  private func applyReadingLayout(_ frame: ReadingFrame) {
+    readingFrame = frame
+    let showsBody = tier != .thumbnail
+    let zones = LoopZoneLayout.split(zoneBlocks)
+    syncReadingFocus(zones)
+    switch frame {
+    case .stack:
+      columnHost.isHidden = true
+      scroll.isHidden = !showsBody
+      let origin = scroll.contentView.bounds.origin
+      let keep = keepDocOffset
+      keepDocOffset = false
+      body.textStorage?.setAttributedString(attributed(zoneBlocks))
+      if keep {
+        scroll.contentView.scroll(to: origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
+      }
+    case .columns:
+      scroll.isHidden = true
+      columnHost.isHidden = !showsBody
+      headerScroll.isHidden = false
+      changeScroll.isHidden = false
+      verifyScroll.isHidden = false
+      columnDivider.isHidden = false
+      headerBody.textStorage?.setAttributedString(attributed(zones.header))
+      changeBody.textStorage?.setAttributedString(attributed(zones.change))
+      verifyBody.textStorage?.setAttributedString(attributed(zones.verification))
+      layoutColumns()
+    case .focus(let focus):
+      scroll.isHidden = true
+      columnHost.isHidden = !showsBody
+      headerScroll.isHidden = false
+      columnDivider.isHidden = true
+      changeScroll.isHidden = focus != .change
+      verifyScroll.isHidden = focus != .verification
+      headerBody.textStorage?.setAttributedString(attributed(zones.header))
+      if focus == .verification {
+        verifyBody.textStorage?.setAttributedString(attributed(zones.verification))
+      } else {
+        changeBody.textStorage?.setAttributedString(attributed(zones.change))
+      }
+      layoutColumns()
+    }
+  }
+
+  private func syncReadingFocus(_ zones: LoopZoneLayout) {
+    let show = tier != .thumbnail && role == .code && zones.hasPair
+    focusControl.isHidden = !show
+    if show {
+      switch readingFocus {
+      case .overview: focusControl.selectedSegment = 0
+      case .change: focusControl.selectedSegment = 1
+      case .verification: focusControl.selectedSegment = 2
+      }
+    }
+    let besideAttempts = show && !attemptsControl.isHidden
+    focusLeadingToAttempts?.isActive = false
+    focusLeadingToEdge?.isActive = false
+    if besideAttempts {
+      focusLeadingToAttempts?.isActive = true
+    } else {
+      focusLeadingToEdge?.isActive = true
+    }
+  }
+
+  private func layoutColumns() {
+    let bounds = columnHost.bounds
+    guard bounds.width > 1, bounds.height > 1 else { return }
+    let headerLimit = floor(bounds.height * 0.4)
+    let measured = textHeight(headerBody, width: bounds.width)
+    let headerHeight = min(max(measured, 1), max(headerLimit, 1))
+    headerScroll.frame = NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+    fit(headerBody, in: headerScroll)
+    let top = headerHeight
+    let height = bounds.height - top
+    guard height > 1 else { return }
+    switch readingFrame {
+    case .stack:
+      return
+    case .columns:
+      changeScroll.isHidden = false
+      verifyScroll.isHidden = false
+      columnDivider.isHidden = false
+      let divider: CGFloat = 1
+      let changeWidth = floor((bounds.width - divider) * 0.58)
+      changeScroll.frame = NSRect(x: 0, y: top, width: changeWidth, height: height)
+      columnDivider.frame = NSRect(x: changeWidth, y: top, width: divider, height: height)
+      let verifyX = changeWidth + divider
+      verifyScroll.frame = NSRect(x: verifyX, y: top, width: bounds.width - verifyX, height: height)
+      fit(changeBody, in: changeScroll)
+      fit(verifyBody, in: verifyScroll)
+    case .focus(let focus):
+      columnDivider.isHidden = true
+      changeScroll.isHidden = focus != .change
+      verifyScroll.isHidden = focus != .verification
+      let zone = NSRect(x: 0, y: top, width: bounds.width, height: height)
+      if focus == .verification {
+        verifyScroll.frame = zone
+        fit(verifyBody, in: verifyScroll)
+      } else {
+        changeScroll.frame = zone
+        fit(changeBody, in: changeScroll)
+      }
+    }
+  }
+
+  private func configureReading(_ text: NSTextView, in scroll: NSScrollView) {
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.borderType = .noBorder
+    text.isEditable = false
+    text.isSelectable = true
+    text.drawsBackground = false
+    text.textContainerInset = NSSize(width: 2, height: 4)
+    text.isVerticallyResizable = true
+    text.isHorizontallyResizable = false
+    text.textContainer?.widthTracksTextView = true
+    scroll.documentView = text
+  }
+
+  private func textHeight(_ text: NSTextView, width: CGFloat) -> CGFloat {
+    guard let container = text.textContainer, let manager = text.layoutManager else { return 0 }
+    let inset = text.textContainerInset
+    container.containerSize = NSSize(
+      width: max(1, width - inset.width * 2), height: .greatestFiniteMagnitude
+    )
+    manager.ensureLayout(for: container)
+    return ceil(manager.usedRect(for: container).height + inset.height * 2)
+  }
+
+  private func fit(_ text: NSTextView, in scroll: NSScrollView) {
+    let width = max(scroll.contentSize.width, scroll.bounds.width)
+    let height = max(scroll.contentSize.height, textHeight(text, width: width))
+    text.frame = NSRect(x: 0, y: 0, width: width, height: height)
   }
 
   private func attributed(_ blocks: [LoopBlock]) -> NSAttributedString {
@@ -515,7 +784,7 @@ final class LoopNodeView: NSView {
       let blocks = readingCode
         ? LoopPresentation.code(task, live: live, display: display)
         : LoopPresentation.verification(task, live: live, display: display)
-      self.body.textStorage?.setAttributedString(self.attributed(blocks))
+      self.present(blocks)
     }
   }
 
@@ -527,6 +796,19 @@ final class LoopNodeView: NSView {
   @objc private func attemptChanged() {
     guard let task else { return }
     onSelectAttempt?(task.id, attemptsControl.selectedSegment)
+  }
+
+  @objc private func focusChanged() {
+    let focus: LoopReadingFocus
+    switch focusControl.selectedSegment {
+    case 1: focus = .change
+    case 2: focus = .verification
+    default: focus = .overview
+    }
+    guard focus != readingFocus else { return }
+    readingFocus = focus
+    guard !zoneBlocks.isEmpty else { return }
+    present(zoneBlocks)
   }
 
   @objc private func foldChanged() {

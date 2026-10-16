@@ -67,6 +67,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onCopiedToPasteboard: (() -> Void)?
   public var loopTasks: [UUID: LoopTask] = [:]
   public var onLoopRevisionSelected: ((UUID, Int) -> Void)?
+  public var onLoopRevisionHeld: ((UUID, Int) -> Void)?
   public var onLoopCollapseToggled: ((UUID) -> Void)?
   public var onLoopPinToggled: ((UUID) -> Void)?
   public var onLoopReadingSelected: ((UUID, UUID) -> Void)?
@@ -386,6 +387,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onSelectRevision = { [weak self] taskID, index in
         self?.onLoopRevisionSelected?(taskID, index)
+      }
+      view.onHoldRevision = { [weak self] taskID, index in
+        self?.onLoopRevisionHeld?(taskID, index)
       }
       view.onToggleCollapsed = { [weak self] taskID in
         self?.onLoopCollapseToggled?(taskID)

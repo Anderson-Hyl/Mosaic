@@ -84,21 +84,23 @@ extension MosaicAgentServer {
       let evidence = purpose + "\n" + execution.output + (reason.map { "\nMosaic：" + $0 } ?? "")
       var verdict = exitCode.map { $0 == 0 ? "通过" : "失败" } ?? "结果未知"
       var recorded = false
-      if var latest = self.loopTask(task.id), latest.runID == task.runID,
-        latest.attempts.last?.id == task.runID {
-        let matches = stable && latest.attempts.last?.snapshot == before
+      if let latest = self.loopTask(task.id), let runID = task.runID,
+        let owner = latest.attempts.first(where: { $0.id == runID })
+          ?? latest.keptSteps.flatMap(\.attempts).first(where: { $0.id == runID }) {
+        let matches = stable && owner.snapshot == before
         let withdrawn = !self.store.state.canvas.loopArmed.contains(task.sourceTileID)
           || latest.phase != .implementing || !self.loopConnections.isReady(tileID: task.sourceTileID)
-        latest = latest.recordingCheck(command: command, exitCode: matches ? exitCode : nil,
-          evidence: evidence, verdict: matches ? verdict : "结果未知", whileClosed: withdrawn)
-        // Never bind an unknown/changing checkout to a newer Code capture.
-        if !matches {
-          latest.attempts[latest.attempts.count - 1].checks[latest.attempts.last!.checks.count - 1].snapshot = nil
-          exitCode = nil; verdict = "结果未知"
-          reason = reason ?? "Code 记录已变化，检查只属于原代码版本。"
+        let updated = latest.recordingCheck(command: command, exitCode: matches ? exitCode : nil,
+          evidence: evidence, verdict: matches ? verdict : "结果未知", whileClosed: withdrawn,
+          attemptID: runID, attachSnapshot: matches)
+        if updated != latest {
+          if !matches {
+            exitCode = nil; verdict = "结果未知"
+            reason = reason ?? "Code 记录已变化，检查只属于原代码版本。"
+          }
+          try self.saveLoop(updated)
+          recorded = true
         }
-        try self.saveLoop(latest)
-        recorded = true
       }
       return ["check_id": .string(id.uuidString), "recorded": .bool(recorded),
         "command": .string(command), "verdict": .string(verdict),

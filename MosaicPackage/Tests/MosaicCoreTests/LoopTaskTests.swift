@@ -21,6 +21,119 @@ struct LoopTaskTests {
     #expect(currency.historical.hasPrefix("已采集"))
   }
 
+  @Test func newPlanStaysUnseenUntilTheReaderLeavesTheOldOne() throws {
+    let task = emptyRoomReview()
+    let followed = task.writingPlan(
+      understanding: "第二版理解。", acceptance: "仍要隐藏。", stepTitle: "接入画布空态",
+      steps: ["接入画布空态", "核对创建与隐藏", "完成整体回归"]
+    )
+    #expect(followed.selectedRevision == followed.activeRevision)
+    #expect(followed.newerPlanUnseen == false)
+    #expect(!LoopPresentation.doc(followed).contains { $0.text == "新版本可看。" })
+    let reading = followed.selectingRevision(0)
+    #expect(reading.newerPlanUnseen == false)
+    #expect(reading.activeRevision == followed.activeRevision)
+    let arrived = reading.writingPlan(
+      understanding: "第三版理解。", acceptance: "仍要隐藏。", stepTitle: "接入画布空态",
+      steps: ["接入画布空态", "核对创建与隐藏"]
+    )
+    #expect(arrived.selectedRevision == 0)
+    #expect(arrived.activeRevision == 2)
+    #expect(arrived.newerPlanUnseen)
+    #expect(arrived.phase == .paused)
+    #expect(arrived.attempts == reading.attempts)
+    #expect(arrived.acceptance == reading.acceptance)
+    #expect(arrived.pointerStepID == reading.pointerStepID)
+    let doc = LoopPresentation.doc(arrived).map(\.text)
+    #expect(doc.contains("新版本可看。"))
+    #expect(doc.contains("正在查看计划 v1。当前采用计划 v3。这一页不能批准，决定仍绑定当前采用的计划。"))
+    #expect(doc.contains("普通空房间需要自己的显示条件。"))
+    #expect(!doc.contains("第三版理解。"))
+    let back = arrived.selectingRevision(2)
+    #expect(back.newerPlanUnseen == false)
+    #expect(back.selectedRevision == 2)
+    #expect(!LoopPresentation.doc(back).contains { $0.text == "新版本可看。" })
+    #expect(LoopPresentation.doc(back).contains { $0.text == "第三版理解。" })
+    let data = try JSONEncoder().encode(arrived)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object.removeValue(forKey: "newerPlanUnseen")
+    let legacy = try JSONSerialization.data(withJSONObject: object)
+    #expect(try JSONDecoder().decode(LoopTask.self, from: legacy).newerPlanUnseen == false)
+    let stayed = followed.stayingOnRevision(0)
+    #expect(stayed.selectedRevision == 0)
+    #expect(stayed.activeRevision == followed.activeRevision)
+    #expect(stayed.newerPlanUnseen)
+    #expect(stayed.phase == followed.phase)
+    #expect(LoopPresentation.doc(stayed).contains { $0.text == "新版本可看。" })
+    #expect(followed.stayingOnRevision(followed.activeRevision) == followed)
+  }
+
+  @Test func planningKeepsTheRequestAndCannotStart() throws {
+    var draft = emptyRoomReview()
+    draft.phase = .planning
+    draft.showsChange = false
+    draft.showsVerification = false
+    draft.revisions = [
+      LoopRevision(
+        goal: "为空房间增加清楚的开始引导。", understanding: "尚未写下理解。",
+        acceptance: "尚未写下验收。", stepTitle: "尚未分步", steps: ["尚未分步"]
+      ),
+    ]
+    let draftDoc = LoopPresentation.doc(draft).map(\.text)
+    #expect(draftDoc.contains("正在规划"))
+    #expect(draftDoc.contains("这是草稿，还不能开始。"))
+    #expect(draftDoc.contains("为空房间增加清楚的开始引导。"))
+    #expect(!draftDoc.contains("尚未写下理解。"))
+    #expect(!draftDoc.contains("尚未写下验收。"))
+    #expect(!draftDoc.contains("尚未分步"))
+    #expect(LoopStepProjection.current(draft) == nil)
+    let published = draft.writingPlan(
+      understanding: "普通空房间需要自己的显示条件。", acceptance: "空房间显示引导，创建后隐藏。",
+      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏", "完成整体回归"]
+    )
+    #expect(published.phase == .planReady)
+    #expect(!LoopPresentation.doc(published).contains { $0.text == "这是草稿，还不能开始。" })
+    #expect(LoopPresentation.doc(published).contains { $0.text == "普通空房间需要自己的显示条件。" })
+
+    var replanning = emptyRoomReview()
+    replanning.beginPlanning(session: "session", prompt: "prompt", text: "再看一眼空房间。")
+    #expect(replanning.phase == .planning)
+    #expect(replanning.revisions == emptyRoomReview().revisions)
+    #expect(replanning.feedback == "再看一眼空房间。")
+    let kept = LoopPresentation.doc(replanning).map(\.text)
+    #expect(kept.contains("正在规划。下面仍是上一份完整计划，还不能开始。"))
+    #expect(kept.contains("普通空房间需要自己的显示条件。"))
+    #expect(kept.contains { $0.contains("接入画布空态") })
+  }
+
+  @Test func oldPlanStaysReadableAndCannotBeApproved() throws {
+    var task = emptyRoomReview()
+    task.revisions.append(LoopRevision(
+      goal: "第二版目标。", understanding: "改了范围。", acceptance: "仍要隐藏。",
+      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏", "完成整体回归"]
+    ))
+    task.activeRevision = 1
+    let viewing = task.selectingRevision(0)
+    #expect(viewing.activeRevision == 1)
+    #expect(viewing.selectedRevision == 0)
+    #expect(viewing.phase == task.phase)
+    #expect(viewing.acceptance == nil)
+    #expect(viewing.pointerStepID == task.pointerStepID)
+    #expect(viewing.attempts == task.attempts)
+    let line = "正在查看计划 v1。当前采用计划 v2。这一页不能批准，决定仍绑定当前采用的计划。"
+    let doc = LoopPresentation.doc(viewing).map(\.text)
+    #expect(doc.contains(line))
+    #expect(doc.contains("为空房间增加清楚的开始引导。"))
+    #expect(!doc.contains("第二版目标。"))
+    #expect(doc.contains("计划 1 / 2"))
+    #expect(!doc.contains { $0.contains("带限制接受") })
+    #expect(LoopStepProjection.current(viewing) == nil)
+    let back = viewing.selectingRevision(1)
+    #expect(back.activeRevision == 1)
+    #expect(!LoopPresentation.doc(back).contains { $0.text == line })
+    #expect(LoopPresentation.doc(back).contains { $0.text == "第二版目标。" })
+  }
+
   @Test func revisionSwitchDoesNotTouchTheSnapshot() {
     let snapshot = LoopSnapshot.make(head: "abc", status: "", diff: "")
     let task = LoopTask(
@@ -206,6 +319,86 @@ struct LoopTaskTests {
     #expect(secondCard.contains("核对创建与隐藏"))
     #expect(secondCard.contains { $0.contains("Hide") })
     #expect(!secondCard.contains { $0.contains("RoomEmptyGuidance") })
+  }
+
+  @Test func investigationKeepsTheEvidenceAndLeavesTheEarlierStepAccepted() throws {
+    let accepted = emptyRoomReview().acceptingLimited()
+    var opened = accepted.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID())
+    let noted = opened.recordingInvestigation(
+      intent: "实际创建 Note，观察引导是否消失，再核对房间恢复为空时的行为。",
+      notes: [
+        LoopObservationNote(name: "创建 Note 后，普通空房间引导消失。", verdict: "已观察"),
+        LoopObservationNote(name: "删除最后一个 Tile 后是否恢复", verdict: "仍待观察"),
+        LoopObservationNote(name: "   ", verdict: "已观察"),
+        LoopObservationNote(name: "不该写入", verdict: "通过"),
+      ]
+    )
+    #expect(noted.showsChange == false)
+    #expect(noted.showsVerification)
+    #expect(noted.phase == .planReady)
+    #expect(noted.keptSteps == opened.keptSteps)
+    #expect(noted.attempts.last?.checks.map(\.verdict) == ["已观察", "仍待观察"])
+    #expect(noted.keptSteps[0].attempts.last?.checks.map(\.command) == ["swift test --filter RoomEmptyGuidance"])
+    #expect(opened.recordingChange(
+      groups: [LoopDiffGroup(title: "隐藏", intent: "创建后隐藏引导。", files: [])],
+      snapshot: opened.attempt.snapshot, whileClosed: false
+    ).recordingInvestigation(intent: "不该覆盖改动", notes: [
+      LoopObservationNote(name: "创建 Note 后，普通空房间引导消失。", verdict: "已观察"),
+    ]) .showsChange)
+    var reviewing = noted
+    reviewing.phase = .awaitingReview
+    let step = try #require(LoopStepProjection.current(reviewing))
+    #expect(step.name == "核对创建与隐藏")
+    #expect(step.judgment == LoopStepProjection.observationPending)
+    #expect(step.headline == "第 2 / 3 步 · 观察未完成")
+    #expect(step.decision == nil)
+    #expect(step.limitation == nil)
+    #expect(step.codeVersion == "调查记录")
+    #expect(reviewing.accepting() == reviewing)
+    #expect(reviewing.acceptingLimited() == reviewing)
+    let rows = LoopStepProjection.rows(reviewing)
+    #expect(rows[0].status == LoopStepProjection.accepted)
+    #expect(rows[0].hasOutput)
+    #expect(rows[0].isPointer == false)
+    #expect(rows[1].status == LoopStepProjection.observationPending)
+    #expect(rows[1].isPointer)
+    #expect(rows[1].hasOutput)
+    #expect(rows[2].status == LoopStepProjection.notStarted)
+    #expect(rows[2].hasOutput == false)
+    let card = LoopPresentation.verification(reviewing, live: nil).map(\.text)
+    let code = LoopPresentation.code(reviewing).map(\.text)
+    let evidence = "本次调查没有文件改动。只展示已有证据，不留空的改动栏。"
+    for surface in [card, code] {
+      #expect(surface.filter { $0 == LoopStepProjection.observationPending }.count == 1)
+      #expect(surface.contains("调查证据"))
+      #expect(surface.contains("实际创建 Note，观察引导是否消失，再核对房间恢复为空时的行为。"))
+      #expect(surface.contains("创建 Note 后，普通空房间引导消失。：已观察"))
+      #expect(surface.contains("删除最后一个 Tile 后是否恢复：仍待观察"))
+      #expect(surface.contains(evidence))
+      #expect(surface.contains("尝试 1 · 计划 v1 · 调查记录"))
+      #expect(!surface.contains { $0 == "改动" || $0.hasPrefix("改动：") })
+      #expect(!surface.contains("结论"))
+      #expect(!surface.contains("当前树"))
+      #expect(!surface.contains { $0.contains("RoomEmptyGuidance") })
+      #expect(!surface.contains { $0.hasPrefix("缺口：") })
+    }
+    let zones = LoopZoneLayout.split(LoopPresentation.code(reviewing))
+    #expect(!zones.hasPair)
+    #expect(!zones.usesColumns(width: 800))
+    #expect(LoopPresentation.doc(reviewing).contains { $0.text == step.headline })
+    #expect(LoopPresentation.doc(reviewing).map(\.text).contains("1. 接入画布空态 · 已接受"))
+    #expect(LoopPresentation.doc(reviewing).map(\.text).contains("2. 核对创建与隐藏 · 观察未完成"))
+    let source = CanvasNode(id: .init(rawValue: reviewing.sourceTileID), kind: .agent, title: "Grok", frame: .init(x: 0, y: 0, width: 200, height: 160))
+    let doc = CanvasNode(id: .init(rawValue: reviewing.docTileID), kind: .loopDoc, title: "Goal", frame: .init(x: 240, y: 0, width: 280, height: 360))
+    let earlier = CanvasNode(id: .init(rawValue: accepted.codeTileID), kind: .loopCode, title: "接入画布空态", frame: .init(x: 560, y: 0, width: 320, height: 360))
+    let evidenceTile = CanvasNode(id: .init(rawValue: reviewing.verificationTileID), kind: .loopVerification, title: "核对创建与隐藏", frame: .init(x: 560, y: 400, width: 360, height: 320))
+    let nodes = [source, doc, earlier, evidenceTile]
+    #expect(!LoopTree.hiddenNodeIDs(tasks: [reviewing], nodes: nodes).contains(evidenceTile.id))
+    let wires = LoopTree.wires(tasks: [reviewing], nodes: nodes, rowsOrigin: 64)
+    let liveWire = try #require(wires.first { $0.stepID == reviewing.activeStepID })
+    #expect(liveWire.to == LoopTree.port(.leading, evidenceTile.frame))
+    #expect(liveWire.label == "核对创建与隐藏")
+    #expect(wires.first { $0.stepID == accepted.id }?.to == LoopTree.port(.leading, earlier.frame))
   }
 
   @Test func laterStepDoesNotReuseTheEarlierObservationGap() throws {
@@ -441,9 +634,38 @@ struct LoopTaskTests {
     }
     #expect(!LoopPresentation.code(task).contains { $0.text == step.headline })
     #expect(LoopPresentation.code(task).filter { $0.text == step.judgment }.count == 1)
-    #expect(LoopPresentation.code(task).contains { $0.text == "空态条件测试：swift test --filter RoomEmptyGuidance" })
-    #expect(LoopPresentation.code(task).contains { $0.text == "结论" })
+    let code = LoopPresentation.code(task).map(\.text)
+    let change = try #require(code.firstIndex(of: "改动"))
+    let verify = try #require(code.firstIndex(of: "验证"))
+    let judgment = try #require(code.firstIndex(of: step.judgment))
+    #expect(judgment < change)
+    #expect(change < verify)
+    #expect(code[change..<verify].contains("接入画布刷新。"))
+    #expect(code[verify...].contains("空态条件测试：swift test --filter RoomEmptyGuidance"))
+    #expect(code[verify...].contains("结论"))
+    #expect(code[verify...].contains("缺口：创建后隐藏引导仍待观察"))
     #expect(LoopPresentation.verification(task, live: nil).contains { $0.text == "改动：接入画布刷新。" })
+    #expect(LoopPresentation.verification(task, live: nil).contains { $0.text == "缺口：创建后隐藏引导仍待观察" })
+    let zones = LoopZoneLayout.split(LoopPresentation.code(task))
+    #expect(zones.header.contains { $0.text == step.judgment })
+    #expect(!zones.header.contains { $0.text == "结论" })
+    #expect(zones.change.contains { $0.text == "接入画布刷新。" })
+    #expect(!zones.change.contains { $0.text == "结论" })
+    #expect(zones.verification.contains { $0.text == "结论" })
+    #expect(zones.verification.contains { $0.text == "缺口：创建后隐藏引导仍待观察" })
+    #expect(!zones.verification.contains { $0.text == step.judgment })
+    #expect(zones.blocks(focus: .overview) == LoopPresentation.code(task))
+    #expect(zones.blocks(focus: .change) == zones.header + zones.change)
+    #expect(zones.blocks(focus: .verification) == zones.header + zones.verification)
+    #expect(zones.blocks(focus: .change).filter { $0.text == step.judgment }.count == 1)
+    #expect(zones.blocks(focus: .verification).filter { $0.text == step.judgment }.count == 1)
+    #expect(!zones.blocks(focus: .change).contains { $0.text == "结论" })
+    #expect(zones.blocks(focus: .verification).contains { $0.text == "结论" })
+    #expect(!zones.usesColumns(width: LoopZoneLayout.sideBySideMinimum - 1))
+    #expect(zones.usesColumns(width: LoopZoneLayout.sideBySideMinimum))
+    #expect(zones.usesColumns(width: 800, focus: .overview))
+    #expect(!zones.usesColumns(width: 800, focus: .change))
+    #expect(!zones.usesColumns(width: 800, focus: .verification))
   }
 
   @Test func observationStaysShortOfAcceptance() throws {
@@ -458,6 +680,53 @@ struct LoopTaskTests {
     #expect(step.decision == .limitedAccept(limitation: "创建后隐藏引导仍待观察"))
     #expect(LoopPresentation.verification(noted, live: nil).contains { $0.text == "观察：创建后引导还在。" })
     #expect(task.recordingObservation("   ") == task)
+  }
+
+  @Test func limitedAcceptNamesTheStepReportAndStaysHere() throws {
+    let task = emptyRoomReview()
+    let step = try #require(LoopStepProjection.current(task))
+    let limited = "带限制接受尝试 1、计划 v1、\(step.codeVersion) 的步骤报告。接受后停在这一步，不开始下一步。"
+    for surface in [
+      LoopPresentation.doc(task), LoopPresentation.code(task), LoopPresentation.verification(task, live: nil),
+    ] {
+      #expect(surface.filter { $0.text == limited }.count == 1)
+      #expect(surface.contains { $0.text == "限制：创建后隐藏引导仍待观察" })
+    }
+    let zones = LoopZoneLayout.split(LoopPresentation.code(task))
+    #expect(zones.header.filter { $0.text == limited }.count == 1)
+    #expect(!zones.change.contains { $0.text == limited })
+    #expect(!zones.verification.contains { $0.text == limited })
+    #expect(zones.blocks(focus: .change).filter { $0.text == limited }.count == 1)
+    #expect(zones.blocks(focus: .verification).filter { $0.text == limited }.count == 1)
+    let noted = task.recordingObservation("创建后引导还在。")
+    #expect(noted.acceptance == nil)
+    #expect(noted.phase == task.phase)
+    #expect(LoopPresentation.code(noted).filter { $0.text == limited }.count == 1)
+    let accepted = task.acceptingLimited()
+    #expect(accepted.phase == .awaitingReview)
+    #expect(accepted.activeStepID == task.activeStepID)
+    #expect(accepted.keptSteps.isEmpty)
+    #expect(accepted.canOpenNextStep)
+    #expect(LoopStepProjection.current(accepted)?.judgment == LoopStepProjection.accepted)
+    #expect(LoopStepProjection.current(accepted)?.decision == nil)
+    #expect(!LoopPresentation.doc(accepted).contains { $0.text == limited })
+    #expect(!LoopPresentation.code(accepted).contains { $0.text == limited })
+    #expect(LoopPresentation.code(accepted).contains { $0.text == "限制：创建后隐藏引导仍待观察" })
+    #expect(accepted.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID()) != accepted)
+
+    var passed = emptyRoomReview()
+    passed.revisions[0].observationGap = nil
+    let open = try #require(LoopStepProjection.current(passed))
+    let full = "接受尝试 1、计划 v1、\(open.codeVersion) 的步骤报告。接受后停在这一步，不开始下一步。"
+    #expect(open.decision == .accept)
+    #expect(LoopPresentation.doc(passed).filter { $0.text == full }.count == 1)
+    #expect(LoopPresentation.code(passed).filter { $0.text == full }.count == 1)
+    let taken = passed.accepting()
+    #expect(taken.phase == .awaitingReview)
+    #expect(taken.activeStepID == passed.activeStepID)
+    #expect(taken.canOpenNextStep)
+    #expect(LoopStepProjection.current(taken)?.judgment == LoopStepProjection.accepted)
+    #expect(!LoopPresentation.doc(taken).contains { $0.text == full })
   }
 
   @Test func limitedAcceptStopsOnThisReport() throws {
@@ -565,7 +834,179 @@ struct LoopTaskTests {
     #expect(code.contains { $0.text == "正在查看尝试 1。当前尝试是 2。此页不改变当前尝试。" })
     #expect(code.contains { $0.text == "空态条件测试：swift test --filter RoomEmptyGuidance" })
     #expect(!code.contains { $0.text == LoopStepProjection.unverifiedChange })
+    #expect(!code.contains { $0.text.hasPrefix("缺口：") })
+    let liveCard = LoopPresentation.code(started).map(\.text)
+    let liveChange = try #require(liveCard.firstIndex(of: "改动"))
+    let liveVerify = try #require(liveCard.firstIndex(of: "验证"))
+    #expect(liveChange < liveVerify)
+    #expect(liveCard[liveChange..<liveVerify].contains("补上工作区数量为 0 的条件。"))
+    #expect(liveCard[liveVerify...].contains("这一次还没有检查结果。"))
+    #expect(!liveCard.contains("空态条件测试：swift test --filter RoomEmptyGuidance"))
+    #expect(liveCard.filter { $0 == LoopStepProjection.unverifiedChange }.count == 1)
+    let liveZones = LoopZoneLayout.split(LoopPresentation.code(started))
+    #expect(liveZones.blocks(focus: .overview).map(\.text) == liveCard)
+    #expect(liveZones.blocks(focus: .change).contains { $0.text == "补上工作区数量为 0 的条件。" })
+    #expect(!liveZones.blocks(focus: .change).contains { $0.text == "这一次还没有检查结果。" })
+    #expect(!liveZones.blocks(focus: .change).contains { $0.text.contains("RoomEmptyGuidance") })
+    #expect(liveZones.blocks(focus: .verification).contains { $0.text == "这一次还没有检查结果。" })
+    #expect(!liveZones.blocks(focus: .verification).contains { $0.text.contains("RoomEmptyGuidance") })
+    #expect(liveZones.blocks(focus: .change).filter { $0.text == LoopStepProjection.unverifiedChange }.count == 1)
+    #expect(liveZones.blocks(focus: .verification).filter { $0.text == LoopStepProjection.unverifiedChange }.count == 1)
+    #expect(liveZones.usesColumns(width: 800))
+    #expect(!liveZones.usesColumns(width: 800, focus: .change))
+    #expect(!liveZones.usesColumns(width: 800, focus: .verification))
+    let waiting = LoopZoneLayout.split(LoopPresentation.code(retried))
+    #expect(!waiting.hasPair)
+    #expect(waiting.blocks(focus: .change) == LoopPresentation.code(retried))
     #expect(browsing.acceptingLimited() == browsing)
+  }
+
+  @Test func earlierCheckStaysHistoryAndDoesNotCoverTheNewCode() throws {
+    let task = emptyRoomReview()
+    let retried = task.aimingRetry(prompt: "补上工作区数量。", id: UUID())
+    let nextSnapshot = LoopSnapshot.make(head: "def5678", status: " M Canvas.swift", diff: "workspaceCount == 0")
+    var started = retried
+    started.phase = .awaitingReview
+    started.attempts[started.attempts.count - 1].outcome = .recorded
+    started.attempts[started.attempts.count - 1].groups = [
+      LoopDiffGroup(title: "空态", intent: "补上工作区数量为 0 的条件。", files: []),
+    ]
+    started.attempts[started.attempts.count - 1].checks = []
+    started.attempts[started.attempts.count - 1].snapshot = nextSnapshot
+    started.showsChange = true
+    let oldLabel = started.attempts[0].snapshot.label
+    let prior = "尝试 1 对 \(oldLabel)：空态条件测试 6 / 6，人工观察未完成。那份记录不作为 \(nextSnapshot.label) 的通过证据。"
+    let live = LoopPresentation.code(started)
+    let zones = LoopZoneLayout.split(live)
+    #expect(LoopStepProjection.current(started)?.judgment == LoopStepProjection.unverifiedChange)
+    #expect(zones.verification.contains { $0.text == "这一次还没有检查结果。" })
+    #expect(zones.verification.contains { $0.text == prior })
+    #expect(!zones.change.contains { $0.text == prior })
+    #expect(!zones.verification.contains { $0.text.contains("RoomEmptyGuidance") })
+    #expect(LoopPresentation.verification(started, live: nil).contains { $0.text == prior })
+    #expect(!LoopPresentation.doc(started).contains { $0.text == prior })
+    let history = LoopPresentation.code(started.selectingAttempt(0))
+    #expect(history.contains { $0.text == "空态条件测试：swift test --filter RoomEmptyGuidance" })
+    #expect(!history.contains { $0.text == prior })
+    #expect(history.contains { $0.text == "历史记录 · 不作为尝试 2 的通过" })
+
+    var same = retried
+    same.phase = .awaitingReview
+    same.attempts[same.attempts.count - 1].outcome = .recorded
+    same.attempts[same.attempts.count - 1].groups = started.attempts[1].groups
+    same.attempts[same.attempts.count - 1].checks = []
+    same.showsChange = true
+    let sameCard = LoopPresentation.code(same).map(\.text)
+    #expect(same.attempts[0].snapshot.fingerprint == same.attempts[1].snapshot.fingerprint)
+    #expect(sameCard.contains("这一次还没有检查结果。"))
+    #expect(!sameCard.contains { $0.contains("通过证据") })
+
+    var failed = started
+    failed.attempts[0].checks[0].verdict = "失败"
+    failed.attempts[0].checks[0].exitCode = 1
+    let failedLine = "尝试 1 对 \(oldLabel)：空态条件测试 · 失败。那份记录不作为 \(nextSnapshot.label) 的通过证据。"
+    let failedCard = LoopPresentation.code(failed).map(\.text)
+    #expect(failedCard.contains(failedLine))
+    #expect(!failedCard.contains { $0.contains(LoopStepProjection.observationOpen) })
+    #expect(LoopStepProjection.current(failed)?.judgment == LoopStepProjection.unverifiedChange)
+  }
+
+  @Test func earlierFailureAcceptanceAndInterruptionStayReadable() throws {
+    var failed = emptyRoomReview()
+    failed.attempts[0].checks[0].verdict = "失败"
+    failed.attempts[0].checks[0].exitCode = 1
+    failed.attempts[0].checks[0].evidence = "引导仍在"
+    let failedRetry = failed.aimingRetry(prompt: "隐藏条件不对。", id: UUID())
+    var failedNext = failedRetry
+    failedNext.phase = .awaitingReview
+    failedNext.attempts[failedNext.attempts.count - 1].outcome = .recorded
+    failedNext.attempts[failedNext.attempts.count - 1].checks = []
+    failedNext.attempts[failedNext.attempts.count - 1].groups = [
+      LoopDiffGroup(title: "空态", intent: "补上工作区数量为 0 的条件。", files: []),
+    ]
+    failedNext.attempts[failedNext.attempts.count - 1].snapshot = LoopSnapshot.make(
+      head: "def5678", status: " M Canvas.swift", diff: "workspaceCount == 0"
+    )
+    failedNext.showsChange = true
+    let failedHistory = LoopPresentation.code(failedNext.selectingAttempt(0)).map(\.text)
+    #expect(failedHistory.contains("这次尝试已被拒绝。"))
+    #expect(failedHistory.contains("空态条件测试：swift test --filter RoomEmptyGuidance"))
+    #expect(failedHistory.contains { $0.contains("引导仍在") })
+    #expect(failedHistory.contains("接入画布刷新。"))
+    #expect(failedHistory.contains("历史记录 · 不作为尝试 2 的通过"))
+    #expect(LoopStepProjection.current(failedNext)?.judgment == LoopStepProjection.unverifiedChange)
+    #expect(!LoopPresentation.code(failedNext).map(\.text).contains { $0.contains("引导仍在") })
+    #expect(failedNext.selectingAttempt(0).phase == failedNext.phase)
+    #expect(failedNext.selectingAttempt(0).accepting() == failedNext.selectingAttempt(0))
+
+    let accepted = emptyRoomReview().acceptingLimited()
+    let acceptedRetry = accepted.aimingRetry(prompt: "再补一处。", id: UUID())
+    var acceptedNext = acceptedRetry
+    acceptedNext.phase = .awaitingReview
+    acceptedNext.attempts[acceptedNext.attempts.count - 1].outcome = .recorded
+    acceptedNext.attempts[acceptedNext.attempts.count - 1].checks = []
+    acceptedNext.attempts[acceptedNext.attempts.count - 1].groups = failedNext.attempts[1].groups
+    acceptedNext.attempts[acceptedNext.attempts.count - 1].snapshot = failedNext.attempts[1].snapshot
+    acceptedNext.showsChange = true
+    let acceptedHistory = LoopPresentation.code(acceptedNext.selectingAttempt(0)).map(\.text)
+    #expect(acceptedHistory.contains("已接受 · 不作为尝试 2 的通过"))
+    #expect(acceptedHistory.contains("结果已由用户接受。"))
+    #expect(acceptedHistory.contains("限制：创建后隐藏引导仍待观察"))
+    #expect(acceptedHistory.contains("空态条件测试：swift test --filter RoomEmptyGuidance"))
+    #expect(acceptedHistory.contains("接入画布刷新。"))
+    #expect(!acceptedHistory.contains("这次尝试已被拒绝。"))
+    #expect(!acceptedHistory.contains { $0.hasPrefix("缺口：") })
+    let browsing = acceptedNext.selectingAttempt(0)
+    #expect(LoopPresentation.doc(browsing).contains { $0.text == "第 1 / 3 步 · 当前改动尚未验证" })
+    #expect(LoopPresentation.doc(browsing).contains { $0.text == "正在查看尝试 1。当前尝试是 2。" })
+    #expect(browsing.accepting() == browsing)
+    #expect(browsing.acceptance == acceptedNext.acceptance)
+    #expect(LoopStepProjection.current(browsing)?.attemptNumber == 2)
+
+    var interrupted = emptyRoomReview()
+    interrupted.attempts[0].checks = [
+      LoopCheck(
+        name: "空态条件测试", command: "swift test --filter RoomEmptyGuidance", exitCode: nil,
+        evidence: "检查被取消，没有可靠的退出状态。", verdict: "结果未知", snapshot: interrupted.snapshot
+      ),
+    ]
+    let interruptedCard = LoopPresentation.code(interrupted).map(\.text)
+    let interruptedVerification = LoopPresentation.verification(interrupted, live: nil).map(\.text)
+    for surface in [interruptedCard, interruptedVerification] {
+      #expect(surface.contains { $0.contains("检查被取消，没有可靠的退出状态。") })
+      #expect(surface.contains { $0.contains("结果未知") })
+      #expect(surface.contains("空态条件测试：swift test --filter RoomEmptyGuidance"))
+      #expect(!surface.contains("这一次还没有检查结果。"))
+      #expect(!surface.contains { $0.contains("已记录检查通过") })
+      #expect(!surface.contains { $0.contains("有失败或未完成的检查") })
+    }
+    let interruptedStep = try #require(LoopStepProjection.current(interrupted))
+    #expect(interruptedStep.judgment == LoopStepProjection.unverifiedChange)
+    #expect(interruptedStep.decision == nil)
+    #expect(interrupted.accepting() == interrupted)
+    var pending = emptyRoomReview()
+    pending.attempts[0].checks = [
+      LoopCheck(
+        name: "行为验证", command: "尚未指定", exitCode: nil,
+        evidence: "这一步还没有跑行为检查。", verdict: "未执行"
+      ),
+    ]
+    let pendingCard = LoopPresentation.code(pending).map(\.text)
+    #expect(pendingCard.contains("这一次还没有检查结果。"))
+    #expect(!pendingCard.contains { $0.contains("尚未指定") })
+    #expect(!pendingCard.contains { $0.contains("结果未知") })
+    let kept = interrupted.aimingRetry(prompt: "再查一次。", id: UUID())
+    var resumed = kept
+    resumed.phase = .awaitingReview
+    resumed.attempts[resumed.attempts.count - 1].outcome = .recorded
+    resumed.attempts[resumed.attempts.count - 1].checks = []
+    resumed.attempts[resumed.attempts.count - 1].groups = failedNext.attempts[1].groups
+    resumed.showsChange = true
+    let resumedHistory = LoopPresentation.code(resumed.selectingAttempt(0)).map(\.text)
+    #expect(resumedHistory.contains { $0.contains("检查被取消，没有可靠的退出状态。") })
+    #expect(resumed.attempts[0].checks.map(\.verdict) == ["结果未知"])
+    #expect(LoopStepProjection.current(resumed)?.judgment == LoopStepProjection.unverifiedChange)
+    #expect(!LoopPresentation.code(resumed).map(\.text).contains { $0.contains("检查被取消") })
   }
 
   @Test func pinAndFoldOnlyChangeHowAnAcceptedStepIsShown() throws {
@@ -778,6 +1219,119 @@ struct LoopTaskTests {
     task.attempts[0].checks[0].exitCode = 1
     task.revisions[0].observationGap = "创建后隐藏引导仍待观察"
     #expect(LoopStepProjection.current(task) == nil)
+  }
+
+  @Test func lateCheckStaysOnTheOriginalAttempt() throws {
+    var paused = emptyRoomReview()
+    paused.pause("Loop 已关闭，当前回合已停止。已有改动保留。")
+    paused.recordedWhileClosed = true
+    let generic = "有一次记入发生在循环关闭之后。"
+    #expect(LoopPresentation.doc(paused).contains { $0.text == generic })
+    let command = "swift test --filter RoomEmptyGuidance"
+    let closedLine = "检查 \(command) 在关闭后返回；归属尝试 1，目标仍暂停。"
+    #expect(paused.recordingCheck(
+      command: "missing", exitCode: 0, evidence: "", verdict: "通过", whileClosed: false, attemptID: UUID()
+    ) == paused)
+    let returned = paused.recordingCheck(
+      command: command, exitCode: 0, evidence: "6 / 6", verdict: "通过", whileClosed: true
+    )
+    #expect(returned.phase == .paused)
+    #expect(returned.recordedWhileClosed)
+    #expect(returned.selectedAttempt == paused.selectedAttempt)
+    #expect(returned.attempts[0].checks.last?.arrival == .closed)
+    #expect(LoopStepProjection.current(returned)?.decision == nil)
+    #expect(returned.accepting() == returned)
+    let closedDoc = LoopPresentation.doc(returned).map(\.text)
+    let closedCode = LoopPresentation.code(returned).map(\.text)
+    #expect(closedDoc.contains(closedLine))
+    #expect(closedCode.contains(closedLine))
+    #expect(!closedDoc.contains(generic))
+    #expect(!closedCode.contains(generic))
+
+    let review = emptyRoomReview()
+    let retried = review.aimingRetry(prompt: "补上工作区数量。", id: UUID())
+    let base = try #require(retried.attempts.last).snapshot
+    var started = retried.recordingChange(
+      groups: [LoopDiffGroup(title: "空态", intent: "补上工作区数量为 0 的条件。", files: [])],
+      snapshot: base, whileClosed: false
+    )
+    started.phase = .awaitingReview
+    started.attempts[started.attempts.count - 1].checks = []
+    started.showsVerification = false
+    let lateCommand = "swift test --filter LateRoomEmpty"
+    let later = started.recordingCheck(
+      command: lateCommand, exitCode: 0, evidence: "ok", verdict: "通过", whileClosed: false,
+      attemptID: started.attempts[0].id
+    )
+    #expect(later.phase == .awaitingReview)
+    #expect(later.selectedAttempt == started.attempts.count - 1)
+    #expect(later.showsVerification == false)
+    #expect(later.attempts[1].checks.isEmpty)
+    #expect(!later.attempts[1].checks.contains { $0.command == lateCommand })
+    #expect(later.attempts[0].checks.contains { $0.command == lateCommand && $0.arrival == .later && $0.verdict == "通过" })
+    #expect(LoopStepProjection.current(later)?.judgment == LoopStepProjection.unverifiedChange)
+    let laterLine = "检查 \(lateCommand) 晚到；归属尝试 1。不切换当前尝试。"
+    let laterDoc = LoopPresentation.doc(later).map(\.text)
+    #expect(laterDoc.contains(laterLine))
+    #expect(!laterDoc.contains { $0.contains("在关闭后返回") })
+    let liveCard = LoopPresentation.code(later).map(\.text)
+    #expect(!liveCard.contains { $0.contains("晚到") })
+    #expect(!liveCard.contains { $0.contains(lateCommand) })
+    #expect(!liveCard.contains(LoopStepProjection.checksPassed))
+    let earlierCard = LoopPresentation.code(later.selectingAttempt(0)).map(\.text)
+    #expect(earlierCard.contains { $0.contains(lateCommand) })
+    #expect(earlierCard.contains(laterLine))
+
+    let accepted = emptyRoomReview().acceptingLimited()
+    let opened = accepted.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID())
+    let keptID = try #require(opened.keptSteps.first?.attempts.first).id
+    let kept = opened.recordingCheck(
+      command: command, exitCode: 0, evidence: "late", verdict: "通过", whileClosed: false, attemptID: keptID
+    )
+    #expect(kept.phase == .planReady)
+    #expect(kept.activeStepID == opened.activeStepID)
+    #expect(kept.selectedAttempt == opened.selectedAttempt)
+    #expect(kept.acceptance == nil)
+    #expect(kept.showsChange == false)
+    #expect(kept.showsVerification == false)
+    #expect(kept.attempts.last?.checks.isEmpty == true)
+    #expect(kept.keptSteps.count == 1)
+    #expect(kept.keptSteps[0].showsVerification)
+    #expect(kept.keptSteps[0].acceptance == opened.keptSteps[0].acceptance)
+    #expect(kept.keptSteps[0].attempts[0].checks.contains { $0.command == command && $0.arrival == .later })
+    let rows = LoopStepProjection.rows(kept)
+    #expect(rows[0].status == LoopStepProjection.accepted)
+    #expect(rows[1].status == LoopStepProjection.notStarted)
+    #expect(rows[1].isPointer)
+    let keptLine = "检查 \(command) 晚到；归属「接入画布空态」的尝试 1。不切换当前尝试。"
+    #expect(LoopPresentation.doc(kept).contains { $0.text == keptLine })
+    let liveNext = LoopPresentation.code(kept).map(\.text)
+    #expect(!liveNext.contains(LoopStepProjection.checksPassed))
+    #expect(!liveNext.contains { $0.contains("晚到") })
+    let keptCard = LoopPresentation.code(kept.showing(kept.keptSteps[0])).map(\.text)
+    #expect(keptCard.contains { $0.contains(command) })
+    #expect(keptCard.contains { $0.contains("晚到") && $0.contains("不切换当前尝试") })
+
+    var closedAfter = opened
+    closedAfter.pause("已关闭")
+    let closedKept = closedAfter.recordingCheck(
+      command: command, exitCode: 0, evidence: "late", verdict: "通过", whileClosed: true, attemptID: keptID
+    )
+    let closedKeptLine = "检查 \(command) 在关闭后返回；归属「接入画布空态」的尝试 1，目标仍暂停。不切换当前尝试。"
+    #expect(closedKept.phase == .paused)
+    #expect(closedKept.showsVerification == false)
+    #expect(closedKept.activeStepID == opened.activeStepID)
+    #expect(closedKept.recordedWhileClosed)
+    #expect(LoopPresentation.doc(closedKept).contains { $0.text == closedKeptLine })
+    #expect(!LoopPresentation.doc(closedKept).contains { $0.text == generic })
+
+    let bare = #"{"name":"行为验证","command":"swift test","evidence":"ok","verdict":"通过"}"#
+    let decoded = try JSONDecoder().decode(LoopCheck.self, from: Data(bare.utf8))
+    #expect(decoded.arrival == .recorded)
+    #expect(decoded.exitCode == nil)
+    #expect(decoded.snapshot == nil)
+    let again = try JSONDecoder().decode(LoopCheck.self, from: JSONEncoder().encode(decoded))
+    #expect(again == decoded)
   }
 
   @Test func olderRecordsDecodeWithoutTheJudgmentFields() throws {

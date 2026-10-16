@@ -127,6 +127,250 @@ struct LoopPresentationTests {
     #expect(decisions.allSatisfy { $0.taskID == task.id && $0.planRevision == task.activeRevision })
   }
 
+  @Test func outputZonesStackUntilTheCardIsWideEnough() throws {
+    let task = reviewTask()
+    let narrow = try presentedCode(task, width: 440)
+    defer { narrow.window.close() }
+    let stacked = visibleText(in: narrow.view)
+    #expect(stacked.count == 1)
+    let text = try #require(stacked.first)
+    let change = try #require(text.range(of: "改动"))
+    let verify = try #require(text.range(of: "验证"))
+    #expect(text.contains("人工观察未完成"))
+    #expect(change.lowerBound < verify.lowerBound)
+    #expect(labeledScroll("改动", in: narrow.view)?.isHiddenOrHasHiddenAncestor == true)
+
+    let wideWidth = LoopZoneLayout.sideBySideMinimum + TileChrome.padding * 2 + 8
+    let wide = try presentedCode(task, width: wideWidth)
+    defer { wide.window.close() }
+    let columns = visibleText(in: wide.view)
+    #expect(columns.count == 3)
+    #expect(columns.joined().components(separatedBy: "人工观察未完成").count == 2)
+    let header = try #require(labeledText("步骤判断", in: wide.view))
+    let changeScroll = try #require(labeledScroll("改动", in: wide.view))
+    let verifyScroll = try #require(labeledScroll("验证", in: wide.view))
+    #expect(header.string.contains("人工观察未完成"))
+    #expect(!header.string.contains("结论"))
+    let changeText = try #require((changeScroll.documentView as? NSTextView)?.string)
+    let verifyText = try #require((verifyScroll.documentView as? NSTextView)?.string)
+    #expect(changeText.contains("接入画布刷新。"))
+    #expect(!changeText.contains("结论"))
+    #expect(verifyText.contains("结论"))
+    #expect(verifyText.contains("缺口：创建后隐藏引导仍待观察"))
+    #expect(!verifyText.contains("人工观察未完成"))
+    #expect(changeScroll.frame.minX < verifyScroll.frame.minX)
+    #expect(changeScroll.frame.width > verifyScroll.frame.width)
+    #expect(abs(changeScroll.frame.minY - verifyScroll.frame.minY) < 1)
+    let headerScroll = try #require(header.enclosingScrollView)
+    #expect(headerScroll.frame.maxY <= changeScroll.frame.minY + 1)
+  }
+
+  @Test func readingFocusKeepsTheSameCard() throws {
+    let task = reviewTask()
+    let wideWidth = LoopZoneLayout.sideBySideMinimum + TileChrome.padding * 2 + 8
+    let wide = try presentedCode(task, width: wideWidth)
+    defer { wide.window.close() }
+    var selectedAttempts: [Int] = []
+    wide.view.onSelectAttempt = { _, index in selectedAttempts.append(index) }
+    let focus = try #require(segmentedControl("阅读", in: wide.view))
+    #expect(focus.label(forSegment: 0) == "总览")
+    #expect(focus.label(forSegment: 1) == "改动")
+    #expect(focus.label(forSegment: 2) == "验证")
+    #expect(visibleText(in: wide.view).count == 3)
+
+    focus.selectedSegment = 1
+    _ = focus.sendAction(focus.action, to: focus.target)
+    wide.view.layoutSubtreeIfNeeded()
+    let changeVisible = visibleText(in: wide.view).joined()
+    #expect(visibleText(in: wide.view).count == 2)
+    #expect(changeVisible.components(separatedBy: "人工观察未完成").count == 2)
+    #expect(changeVisible.contains("接入画布刷新。"))
+    #expect(!changeVisible.contains("结论"))
+    let changeScroll = try #require(labeledScroll("改动", in: wide.view))
+    let headerScroll = try #require(labeledText("步骤判断", in: wide.view)?.enclosingScrollView)
+    #expect(changeScroll.isHidden == false)
+    #expect(labeledScroll("验证", in: wide.view)?.isHidden == true)
+    #expect(abs(changeScroll.frame.width - headerScroll.frame.width) < 1)
+    #expect(abs(changeScroll.frame.minX - headerScroll.frame.minX) < 1)
+    #expect(selectedAttempts.isEmpty)
+    #expect(task.phase == .awaitingReview)
+    #expect(task.selectedAttempt == 0)
+
+    wide.view.apply(node: wide.node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    wide.view.layoutSubtreeIfNeeded()
+    #expect(focus.selectedSegment == 1)
+    #expect(!visibleText(in: wide.view).joined().contains("结论"))
+
+    focus.selectedSegment = 2
+    _ = focus.sendAction(focus.action, to: focus.target)
+    wide.view.layoutSubtreeIfNeeded()
+    let verifyVisible = visibleText(in: wide.view).joined()
+    #expect(visibleText(in: wide.view).count == 2)
+    #expect(verifyVisible.contains("人工观察未完成"))
+    #expect(verifyVisible.contains("结论"))
+    #expect(verifyVisible.contains("缺口：创建后隐藏引导仍待观察"))
+    #expect(!verifyVisible.contains("接入画布刷新。"))
+    let verifyScroll = try #require(labeledScroll("验证", in: wide.view))
+    #expect(verifyScroll.isHidden == false)
+    #expect(labeledScroll("改动", in: wide.view)?.isHidden == true)
+    #expect(abs(verifyScroll.frame.width - headerScroll.frame.width) < 1)
+    #expect(selectedAttempts.isEmpty)
+    #expect(task.selectedAttempt == 0)
+
+    focus.selectedSegment = 0
+    _ = focus.sendAction(focus.action, to: focus.target)
+    wide.view.layoutSubtreeIfNeeded()
+    #expect(visibleText(in: wide.view).count == 3)
+    let overviewChange = try #require(labeledScroll("改动", in: wide.view))
+    let overviewVerify = try #require(labeledScroll("验证", in: wide.view))
+    #expect(overviewChange.isHidden == false)
+    #expect(overviewVerify.isHidden == false)
+    #expect(overviewChange.frame.minX < overviewVerify.frame.minX)
+    #expect(overviewChange.frame.width > overviewVerify.frame.width)
+
+    focus.selectedSegment = 1
+    _ = focus.sendAction(focus.action, to: focus.target)
+    var other = wide.node
+    other.id = CanvasNodeID()
+    wide.view.apply(node: other, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    wide.view.layoutSubtreeIfNeeded()
+    #expect(focus.selectedSegment == 0)
+    #expect(visibleText(in: wide.view).count == 3)
+    #expect(selectedAttempts.isEmpty)
+
+    let narrow = try presentedCode(task, width: 440)
+    defer { narrow.window.close() }
+    let narrowFocus = try #require(segmentedControl("阅读", in: narrow.view))
+    #expect(visibleText(in: narrow.view).count == 1)
+    narrowFocus.selectedSegment = 1
+    _ = narrowFocus.sendAction(narrowFocus.action, to: narrowFocus.target)
+    narrow.view.layoutSubtreeIfNeeded()
+    #expect(visibleText(in: narrow.view).count == 2)
+    let narrowChange = try #require(labeledScroll("改动", in: narrow.view))
+    let narrowHeader = try #require(labeledText("步骤判断", in: narrow.view)?.enclosingScrollView)
+    #expect(narrowChange.isHidden == false)
+    #expect(labeledScroll("验证", in: narrow.view)?.isHidden == true)
+    #expect(abs(narrowChange.frame.width - narrowHeader.frame.width) < 1)
+    #expect(visibleText(in: narrow.view).joined().contains("接入画布刷新。"))
+    #expect(!visibleText(in: narrow.view).joined().contains("结论"))
+  }
+
+  @Test func scrolledPlanKeepsItsPlaceWhenANewPlanArrives() throws {
+    let long = String(repeating: "计划正文需要超出窗口。\n", count: 40)
+    var task = reviewTask()
+    task.phase = .planReady
+    task.revisions[0].understanding = long
+    let frame = NSRect(x: 0, y: 0, width: 420, height: 220)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 420, height: 220),
+      content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
+    let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+    view.frame = frame
+    window.contentView = view
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    let scroll = try #require(bodyScroll(in: view))
+    let document = try #require(scroll.documentView)
+    #expect(document.frame.height > scroll.contentView.bounds.height + 8)
+    let place = document.frame.height * 0.35
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: place))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    var held: Int?
+    view.onHoldRevision = { _, index in held = index }
+    var followed = task
+    followed.revisions.append(LoopRevision(
+      goal: task.revisions[0].goal, understanding: "第二版才写到这里。", acceptance: "仍要隐藏。",
+      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏"]
+    ))
+    followed.activeRevision = 1
+    followed.selectedRevision = 1
+    view.apply(node: node, tier: .preview, theme: .standard, task: followed, isSelected: false, isMaximized: false)
+    #expect(held == 0)
+    let stayed = followed.stayingOnRevision(0)
+    view.apply(node: node, tier: .preview, theme: .standard, task: stayed, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    #expect(abs(scroll.contentView.bounds.origin.y - place) < 24)
+    #expect(visibleText(in: view).joined().contains("新版本可看。"))
+    #expect(!visibleText(in: view).joined().contains("第二版才写到这里。"))
+
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    let currentScroll = try #require(bodyScroll(in: view))
+    let currentDocument = try #require(currentScroll.documentView)
+    let bottom = max(0, currentDocument.frame.height - currentScroll.contentView.bounds.height)
+    currentScroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+    currentScroll.reflectScrolledClipView(currentScroll.contentView)
+    held = nil
+    view.apply(node: node, tier: .preview, theme: .standard, task: followed, isSelected: false, isMaximized: false)
+    #expect(held == nil)
+    view.layoutSubtreeIfNeeded()
+    #expect(visibleText(in: view).joined().contains("第二版才写到这里。"))
+  }
+
+  @Test func planningDoesNotOfferStart() throws {
+    var task = reviewTask()
+    task.phase = .planning
+    task.revisions = [
+      LoopRevision(
+        goal: "为空房间增加清楚的开始引导。", understanding: "尚未写下理解。",
+        acceptance: "尚未写下验收。", stepTitle: "尚未分步", steps: ["尚未分步"]
+      ),
+    ]
+    let frame = NSRect(x: 0, y: 0, width: 560, height: 420)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 560, height: 420),
+      content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
+    let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+    view.frame = frame
+    window.contentView = view
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    let blocked = try #require(visibleButtons(view).first { $0.title == "还不能开始" })
+    #expect(blocked.isEnabled == false)
+    #expect(visibleButtons(view).contains { $0.title == "开始这一步" } == false)
+    let text = visibleText(in: view).joined()
+    #expect(text.contains("正在规划"))
+    #expect(text.contains("这是草稿，还不能开始。"))
+    #expect(text.contains("为空房间增加清楚的开始引导。"))
+    #expect(!text.contains("尚未写下理解。"))
+  }
+
+  @Test func oldPlanCannotApproveThePageOnScreen() throws {
+    var task = reviewTask()
+    task.phase = .planReady
+    task.revisions.append(LoopRevision(
+      goal: "第二版目标。", understanding: "改了范围。", acceptance: "仍要隐藏。",
+      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏"]
+    ))
+    task.activeRevision = 1
+    let frame = NSRect(x: 0, y: 0, width: 560, height: 480)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 560, height: 480),
+      content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
+    let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+    view.frame = frame
+    window.contentView = view
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    let blocked = try #require(visibleButtons(view).first { $0.title == "不能批准这一页" })
+    #expect(blocked.isEnabled == false)
+    #expect(visibleButtons(view).contains { $0.title == "开始这一步" } == false)
+    let versions = try #require(segmentedControl("计划版本", in: view))
+    #expect(versions.label(forSegment: 0) == "v1")
+    #expect(versions.label(forSegment: 1) == "v2 · 当前")
+    #expect(versions.selectedSegment == 0)
+    let text = visibleText(in: view).joined()
+    #expect(text.contains("正在查看计划 v1。当前采用计划 v2。这一页不能批准，决定仍绑定当前采用的计划。"))
+    #expect(text.contains("为空房间增加清楚的开始引导。"))
+    #expect(!text.contains("第二版目标。"))
+  }
+
   @Test func acceptedStepOffersTheNextStep() {
     let task = reviewTask().acceptingLimited()
     let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 560, height: 480),
@@ -202,6 +446,75 @@ private func reviewTask() -> LoopTask {
   task.showsChange = true
   task.showsVerification = true
   return task
+}
+
+@MainActor
+private func presentedCode(_ task: LoopTask, width: CGFloat) throws -> (window: NSWindow, view: LoopNodeView, node: CanvasNode) {
+  let frame = NSRect(x: 0, y: 0, width: width, height: 520)
+  let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  let node = CanvasNode(kind: .loopCode, title: "Change", frame: .init(x: 0, y: 0, width: width, height: 520),
+    content: LoopTileBinding(taskID: task.id, role: .code).contentValue)
+  let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+  view.frame = frame
+  window.contentView = view
+  view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+  view.layoutSubtreeIfNeeded()
+  return (window, view, node)
+}
+
+@MainActor
+private func bodyScroll(in view: NSView) -> NSScrollView? {
+  if let scroll = view as? NSScrollView, !scroll.isHidden { return scroll }
+  for child in view.subviews {
+    if let found = bodyScroll(in: child) { return found }
+  }
+  return nil
+}
+
+@MainActor
+private func segmentedControl(_ label: String, in view: NSView) -> NSSegmentedControl? {
+  if let control = view as? NSSegmentedControl, control.accessibilityLabel() == label {
+    return control
+  }
+  for child in view.subviews {
+    if let found = segmentedControl(label, in: child) { return found }
+  }
+  return nil
+}
+
+@MainActor
+private func visibleText(in view: NSView) -> [String] {
+  var found: [String] = []
+  if let text = view as? NSTextView, !text.isHiddenOrHasHiddenAncestor {
+    found.append(text.string)
+  }
+  for child in view.subviews {
+    found.append(contentsOf: visibleText(in: child))
+  }
+  return found
+}
+
+@MainActor
+private func labeledText(_ label: String, in view: NSView) -> NSTextView? {
+  if let text = view as? NSTextView, text.accessibilityLabel() == label, !text.isHiddenOrHasHiddenAncestor {
+    return text
+  }
+  for child in view.subviews {
+    if let found = labeledText(label, in: child) { return found }
+  }
+  return nil
+}
+
+@MainActor
+private func labeledScroll(_ label: String, in view: NSView) -> NSScrollView? {
+  if let scroll = view as? NSScrollView, scroll.accessibilityLabel() == label {
+    return scroll
+  }
+  for child in view.subviews {
+    if let found = labeledScroll(label, in: child) { return found }
+  }
+  return nil
 }
 
 @MainActor

@@ -206,6 +206,7 @@ public struct CanvasFeature {
     /// Put a task's tiles back after they were closed. The record is unchanged.
     case loopRevealPrepared(LoopTask)
     case loopRevisionSelected(UUID, Int)
+    case loopRevisionHeld(UUID, Int)
     case loopCollapseToggled(UUID)
     case loopPinToggled(UUID)
     case loopReadingSelected(UUID, UUID)
@@ -1092,6 +1093,15 @@ public struct CanvasFeature {
           return .none
         }
         state.loopTasks[current] = state.loopTasks[current].selectingRevision(index)
+        return .none
+
+      case let .loopRevisionHeld(taskID, index):
+        guard let current = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        let next = state.loopTasks[current].stayingOnRevision(index)
+        guard next != state.loopTasks[current] else { return .none }
+        state.loopTasks[current] = next
         return .none
 
       case let .loopCollapseToggled(taskID):

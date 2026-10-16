@@ -234,6 +234,7 @@ public struct CanvasSceneCallbacks: Sendable {
   public var workspaceArrangementMenuRequested: @MainActor @Sendable (UUID, NSEvent) -> Void = { _, _ in }
   public var workspaceIdentityEditRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopRevisionSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
+  public var loopRevisionHeld: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
   public var loopCollapseToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopPinToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopReadingSelected: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }

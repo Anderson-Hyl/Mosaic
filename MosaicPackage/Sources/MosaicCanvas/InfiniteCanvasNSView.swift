@@ -481,6 +481,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopRevisionSelected = { [weak self] taskID, index in
       self?.callbacks.loopRevisionSelected(taskID, index)
     }
+    factory.onLoopRevisionHeld = { [weak self] taskID, index in
+      self?.callbacks.loopRevisionHeld(taskID, index)
+    }
     factory.onLoopCollapseToggled = { [weak self] taskID in
       self?.callbacks.loopCollapseToggled(taskID)
     }
