@@ -72,7 +72,7 @@ extension MosaicAgentServer {
         ? "Use mosaic_loop_run_check with task_id, run_id, a new UUID check_id, the exact command and its purpose. Mosaic asks the user to approve the command, runs it and records its actual evidence. Reuse the same check_id if retrying the same request. Do not also record that check through mosaic_loop_check."
         : "Run the relevant checks. If the adapter supplies a Mosaic evidence_id, record the check through mosaic_loop_check with that evidence_id and what it proves."
       return """
-        Mosaic Task loop: \(identity). Work in \(task.directory). Implement ONLY the first step: \(task.adoptedPlan?.stepTitle ?? "").
+        Mosaic Task loop: \(identity). Work in \(task.directory). \(LoopStepScope.agentSentence(task))
         Acceptance: \(task.adoptedPlan?.acceptance ?? ""). Feedback: \(task.feedback).
         After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict 结果未知 and explain the missing evidence; never infer a pass from tool completion alone. If a check cannot run, record verdict 未执行 and the reason. Do not claim unrun checks passed. Then stop for the user to inspect; do not proceed to another step, commit, or create rooms to demonstrate the feature.
         """

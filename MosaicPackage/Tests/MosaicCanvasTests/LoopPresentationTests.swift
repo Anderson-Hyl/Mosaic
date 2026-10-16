@@ -127,6 +127,46 @@ struct LoopPresentationTests {
     #expect(decisions.allSatisfy { $0.taskID == task.id && $0.planRevision == task.activeRevision })
   }
 
+  @Test func acceptedStepOffersTheNextStep() {
+    let task = reviewTask().acceptingLimited()
+    let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 560, height: 480),
+      content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
+    let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    #expect(visibleButtons(view).contains { $0.title == "开始下一步" })
+    #expect(visibleButtons(view).contains { $0.title == "结束本轮" } == false)
+  }
+
+  @Test func outputRowOwnsThePort() throws {
+    let task = reviewTask()
+    let rows = LoopStepProjection.rows(task)
+    let node = CanvasNode(kind: .loopDoc, title: "Goal", frame: .init(x: 0, y: 0, width: 560, height: 480),
+      content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
+    let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
+    view.frame = NSRect(x: 0, y: 0, width: 560, height: 480)
+    let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    defer { window.close() }
+    view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    let port = try #require(view.outputPort(for: rows[0].id))
+    #expect(port.x == view.bounds.width)
+    let label = try #require(textField("1. 接入画布空态 · 人工观察未完成", in: view))
+    let mid = label.convert(CGPoint(x: label.bounds.midX, y: label.bounds.midY), to: view)
+    #expect(abs(mid.y - port.y) < 1)
+    #expect(view.outputPort(for: rows[1].id) == nil)
+    #expect(textField("2. 核对创建与隐藏 · 未开始", in: view) != nil)
+    var readingNode = node
+    readingNode.content = LoopTileBinding(taskID: task.id, role: .doc, readingStepID: rows[1].id).contentValue
+    view.apply(node: readingNode, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
+    view.layoutSubtreeIfNeeded()
+    #expect(textField("2. 核对创建与隐藏 · 未开始 · 正在阅读", in: view) != nil)
+    #expect(view.outputPort(for: rows[0].id) != nil)
+    #expect(view.outputPort(for: rows[1].id) == nil)
+    #expect(textField("未开始的步骤没有产出。", in: view) != nil)
+  }
+
   @Test func defaultFactoryProjectsOnlyTheBoundTask() {
     let factory = DefaultCanvasNodeContentFactory()
     let source = CanvasNode(kind: .terminal, title: "Agent", frame: .zero)
@@ -162,6 +202,15 @@ private func reviewTask() -> LoopTask {
   task.showsChange = true
   task.showsVerification = true
   return task
+}
+
+@MainActor
+private func textField(_ text: String, in view: NSView) -> NSTextField? {
+  if let field = view as? NSTextField, field.stringValue == text { return field }
+  for child in view.subviews {
+    if let found = textField(text, in: child) { return found }
+  }
+  return nil
 }
 
 @MainActor

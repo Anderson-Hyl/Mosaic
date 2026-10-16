@@ -458,6 +458,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.loopPinToggled = { [weak self] taskID in
       self?.store.send(.loopPinToggled(taskID))
     }
+    workspace.canvasView.callbacks.loopReadingSelected = { [weak self] taskID, stepID in
+      self?.store.send(.loopReadingSelected(taskID, stepID))
+    }
+    workspace.canvasView.callbacks.loopNextStepOpened = { [weak self] taskID in
+      self?.store.send(.loopNextStepOpened(taskID))
+    }
     workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
       self?.store.send(.loopAttemptSelected(taskID, index))
     }
@@ -470,6 +476,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.loopAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
     workspace.canvasView.callbacks.loopLimitedAccept = { [weak self] decision in
       self?.store.send(.loopLimitedAccept(decision.taskID, planRevision: decision.planRevision))
+    }
+    workspace.canvasView.callbacks.loopAccept = { [weak self] decision in
+      self?.store.send(.loopAccepted(decision.taskID, planRevision: decision.planRevision))
     }
     workspace.canvasView.callbacks.loopReuseRecord = { [weak self] decision in
       self?.store.send(.loopRecordReused(decision.taskID, planRevision: decision.planRevision))

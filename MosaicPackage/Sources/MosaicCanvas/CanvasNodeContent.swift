@@ -69,11 +69,14 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onLoopRevisionSelected: ((UUID, Int) -> Void)?
   public var onLoopCollapseToggled: ((UUID) -> Void)?
   public var onLoopPinToggled: ((UUID) -> Void)?
+  public var onLoopReadingSelected: ((UUID, UUID) -> Void)?
+  public var onLoopNextStepOpened: ((UUID) -> Void)?
   public var onLoopAttemptSelected: ((UUID, Int) -> Void)?
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopAbandon: ((UUID, String) -> Void)?
   public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
   public var onLoopLimitedAccept: ((LoopDecisionContext) -> Void)?
+  public var onLoopAccept: ((LoopDecisionContext) -> Void)?
   public var onLoopReuseRecord: ((LoopDecisionContext) -> Void)?
   public var onLoopObserve: ((LoopDecisionContext, String) -> Void)?
   public var onLoopRestore: ((UUID) -> Void)?
@@ -390,6 +393,12 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onTogglePinned = { [weak self] taskID in
         self?.onLoopPinToggled?(taskID)
       }
+      view.onSelectReading = { [weak self] taskID, stepID in
+        self?.onLoopReadingSelected?(taskID, stepID)
+      }
+      view.onOpenNextStep = { [weak self] taskID in
+        self?.onLoopNextStepOpened?(taskID)
+      }
       view.onSelectAttempt = { [weak self] taskID, index in
         self?.onLoopAttemptSelected?(taskID, index)
       }
@@ -401,6 +410,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
       view.onLimitedAccept = { [weak self] taskID in self?.onLoopLimitedAccept?(taskID) }
+      view.onAccept = { [weak self] taskID in self?.onLoopAccept?(taskID) }
       view.onReuseRecord = { [weak self] taskID in self?.onLoopReuseRecord?(taskID) }
       view.onObserve = { [weak self] taskID, text in self?.onLoopObserve?(taskID, text) }
       view.onRestore = { [weak self] taskID in

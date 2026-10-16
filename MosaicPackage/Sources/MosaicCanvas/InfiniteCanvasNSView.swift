@@ -487,6 +487,12 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopPinToggled = { [weak self] taskID in
       self?.callbacks.loopPinToggled(taskID)
     }
+    factory.onLoopReadingSelected = { [weak self] taskID, stepID in
+      self?.callbacks.loopReadingSelected(taskID, stepID)
+    }
+    factory.onLoopNextStepOpened = { [weak self] taskID in
+      self?.callbacks.loopNextStepOpened(taskID)
+    }
     factory.onLoopAttemptSelected = { [weak self] taskID, index in
       self?.callbacks.loopAttemptSelected(taskID, index)
     }
@@ -498,6 +504,7 @@ public final class InfiniteCanvasNSView: NSView {
     }
     factory.onLoopAdvance = { [weak self] taskID in self?.callbacks.loopAdvance(taskID) }
     factory.onLoopLimitedAccept = { [weak self] taskID in self?.callbacks.loopLimitedAccept(taskID) }
+    factory.onLoopAccept = { [weak self] taskID in self?.callbacks.loopAccept(taskID) }
     factory.onLoopReuseRecord = { [weak self] taskID in self?.callbacks.loopReuseRecord(taskID) }
     factory.onLoopObserve = { [weak self] taskID, text in self?.callbacks.loopObserve(taskID, text) }
     factory.onLoopRestore = { [weak self] taskID in
@@ -533,7 +540,11 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func projectLoopBranches() {
-    let world = LoopTree.wires(tasks: snapshot.loopTasks, nodes: snapshot.nodes)
+    let world = LoopTree.wires(
+      tasks: snapshot.loopTasks,
+      nodes: snapshot.nodes,
+      rowsOrigin: LoopDocChrome.rowsOrigin(theme: theme)
+    )
     let viewWires = world.map { wire in
       LoopWire(
         from: CanvasPoint(

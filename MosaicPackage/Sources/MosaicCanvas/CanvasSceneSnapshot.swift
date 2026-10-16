@@ -236,11 +236,14 @@ public struct CanvasSceneCallbacks: Sendable {
   public var loopRevisionSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
   public var loopCollapseToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopPinToggled: @MainActor @Sendable (UUID) -> Void = { _ in }
+  public var loopReadingSelected: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
+  public var loopNextStepOpened: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopAttemptSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
   public var loopRetry: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
   public var loopAbandon: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
   public var loopAdvance: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopLimitedAccept: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
+  public var loopAccept: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopReuseRecord: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopObserve: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
   public var loopRestore: @MainActor @Sendable (UUID) -> Void = { _ in }

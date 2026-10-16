@@ -1022,6 +1022,7 @@ public struct AppFeature {
       .canvas(.loopRevealPrepared),
       .canvas(.loopCollapseToggled),
       .canvas(.loopPinToggled),
+      .canvas(.loopReadingSelected),
       .setWorkspaceMembership,
       .setWorkspaceShortcut,
       .workspaceHubMoveCommitted,
@@ -3099,14 +3100,16 @@ public struct AppFeature {
         .canvas(.loopRevisionSelected), .canvas(.loopRetrySubmitted),
         .canvas(.loopAttemptSelected), .canvas(.loopAbandonSubmitted),
         .canvas(.loopRestoreSubmitted), .canvas(.loopObservationRecorded),
-        .canvas(.loopLimitedAccept), .canvas(.loopRecordReused), .canvas(.loopBegin),
+        .canvas(.loopLimitedAccept), .canvas(.loopAccepted), .canvas(.loopRecordReused),
+        .canvas(.loopNextStepOpened),
+        .canvas(.loopBegin),
         .canvas(.loopPlan), .canvas(.loopShowChange), .canvas(.loopShowCheck):
         if let roomID = state.roomID {
           Self.storeLoopTasks(state.canvas.loopTasks, roomID: roomID)
         }
         return persistCanvasEffect(state: state)
 
-      case .canvas(.loopCollapseToggled), .canvas(.loopPinToggled):
+      case .canvas(.loopCollapseToggled), .canvas(.loopPinToggled), .canvas(.loopReadingSelected):
         return persistCanvasEffect(state: state)
 
       case .canvas:

@@ -442,6 +442,119 @@ func pinningAStepDoesNotChangeItsRecord() async throws {
 
 @MainActor
 @Test
+func readingAStepDoesNotChangeTheRunningStep() async throws {
+  let taskID = UUID()
+  let later = UUID(uuidString: "00000000-0000-4000-8000-0000000000B2")!
+  let doc = CanvasNode(
+    id: CanvasNodeID(),
+    kind: .loopDoc,
+    title: "Goal",
+    frame: .zero,
+    content: LoopTileBinding(taskID: taskID, role: .doc).contentValue
+  )
+  var task = LoopTask(
+    id: taskID, roomID: UUID(), sourceTileID: UUID(), directory: "/tmp",
+    revisions: [LoopRevision(
+      goal: "目标", understanding: "理解", acceptance: "验收", stepTitle: "接入画布空态",
+      steps: ["接入画布空态", "核对创建与隐藏"],
+      planSteps: [
+        LoopPlanStep(id: taskID, name: "接入画布空态", relation: .carried),
+        LoopPlanStep(id: later, name: "核对创建与隐藏", relation: .carried),
+      ]
+    )],
+    snapshot: LoopSnapshot.make(head: "abc", status: "", diff: ""),
+    groups: [LoopDiffGroup(title: "空态", intent: "接入。", files: [])],
+    checks: [],
+    docTileID: doc.id.rawValue, codeTileID: UUID(), verificationTileID: UUID()
+  )
+  task.phase = .awaitingReview
+  task.showsChange = true
+  let store = TestStore(initialState: CanvasFeature.State(nodes: [doc], loopTasks: [task])) {
+    CanvasFeature()
+  }
+  await store.send(.loopReadingSelected(taskID, later)) {
+    $0.nodes[id: doc.id]?.content = LoopTileBinding(
+      taskID: taskID, role: .doc, readingStepID: later
+    ).contentValue
+  }
+  #expect(store.state.loopTasks == [task])
+  await store.send(.loopReadingSelected(taskID, later))
+  await store.send(.loopReadingSelected(taskID, UUID()))
+  #expect(store.state.loopTasks == [task])
+  #expect(store.state.nodes[id: doc.id]?.content == LoopTileBinding(
+    taskID: taskID, role: .doc, readingStepID: later
+  ).contentValue)
+}
+
+@MainActor
+@Test
+func openingTheNextStepDoesNotReplaceTheGoal() async throws {
+  let snapshot = LoopSnapshot.make(head: "abc1234", status: " M Canvas.swift", diff: "workspaceCount == 0")
+  var task = LoopTask(
+    id: UUID(), roomID: UUID(), sourceTileID: UUID(), directory: "/tmp/empty-room",
+    revisions: [LoopRevision(
+      goal: "为空房间增加清楚的开始引导。", understanding: "普通空房间需要自己的显示条件。",
+      acceptance: "空房间显示引导，创建后隐藏。", stepTitle: "接入画布空态",
+      steps: ["接入画布空态", "核对创建与隐藏"], observationGap: "创建后隐藏引导仍待观察"
+    )],
+    snapshot: snapshot,
+    groups: [LoopDiffGroup(title: "空态", intent: "接入。", files: [])],
+    checks: [LoopCheck(
+      name: "空态条件测试", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "通过", snapshot: snapshot
+    )],
+    docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID()
+  )
+  task.phase = .awaitingReview
+  task.showsChange = true
+  task.showsVerification = true
+  task = task.acceptingLimited()
+  let sourceFrame = CanvasRect(x: 0, y: 0, width: 280, height: 220)
+  let frames = CanvasFeature.loopFrames(around: sourceFrame)
+  let source = CanvasNode(
+    id: CanvasNodeID(rawValue: task.sourceTileID), kind: .agent, title: "Grok", frame: sourceFrame
+  )
+  let doc = CanvasNode(
+    id: CanvasNodeID(rawValue: task.docTileID), kind: .loopDoc, title: "Goal", frame: frames.doc,
+    content: LoopTileBinding(taskID: task.id, role: .doc).contentValue
+  )
+  let code = CanvasNode(
+    id: CanvasNodeID(rawValue: task.codeTileID), kind: .loopCode, title: "Change", frame: frames.code,
+    content: LoopTileBinding(taskID: task.id, role: .code).contentValue
+  )
+  let store = TestStore(initialState: CanvasFeature.State(nodes: [source, doc, code], loopTasks: [task])) {
+    CanvasFeature()
+  } withDependencies: {
+    $0.uuid = .incrementing
+  }
+  store.exhaustivity = .off
+  await store.send(.loopNextStepOpened(task.id))
+  let opened = try #require(store.state.loopTasks.first)
+  #expect(opened.id == task.id)
+  #expect(opened.docTileID == task.docTileID)
+  #expect(opened.phase == .planReady)
+  #expect(opened.keptSteps.first?.codeTileID == task.codeTileID)
+  #expect(store.state.nodes[id: code.id]?.title == "接入画布空态")
+  #expect(store.state.nodes.count == 3)
+  await store.send(.loopShowChange(
+    task.id,
+    groups: [LoopDiffGroup(title: "隐藏", intent: "创建后隐藏引导。", files: [])],
+    snapshot: LoopSnapshot.make(head: "def5678", status: " M Canvas.swift", diff: "created"),
+    whileClosed: false
+  ))
+  let recorded = try #require(store.state.loopTasks.first)
+  #expect(recorded.keptSteps == opened.keptSteps)
+  #expect(recorded.showsChange)
+  let fresh = try #require(store.state.nodes[id: CanvasNodeID(rawValue: recorded.codeTileID)])
+  let kept = try #require(store.state.nodes[id: code.id])
+  #expect(fresh.id != kept.id)
+  #expect(fresh.title == "核对创建与隐藏")
+  #expect(kept.title == "接入画布空态")
+  #expect(!fresh.frame.intersects(kept.frame))
+  #expect(store.state.nodes[id: doc.id] != nil)
+}
+
+@MainActor
+@Test
 func limitedAcceptRecordsTheReportAndDoesNotOpenAnotherStep() async throws {
   let snapshot = LoopSnapshot.make(head: "abc1234", status: " M Canvas.swift", diff: "workspaceCount == 0")
   var task = LoopTask(

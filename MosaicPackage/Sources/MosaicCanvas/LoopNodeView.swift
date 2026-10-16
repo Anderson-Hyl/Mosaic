@@ -3,6 +3,20 @@ import MosaicComponents
 import MosaicCore
 
 @MainActor
+enum LoopDocChrome {
+  static let stripHeight: CGFloat = 28
+  static let stripGap: CGFloat = 8
+
+  static func rowsOrigin(theme: MosaicTheme) -> Double {
+    Double(TileChrome.titleBarHeight(theme: theme) + stripHeight + stripGap)
+  }
+}
+
+private final class LoopStepListView: NSView {
+  override var isFlipped: Bool { true }
+}
+
+@MainActor
 final class LoopNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
@@ -10,11 +24,14 @@ final class LoopNodeView: NSView {
   var onSelectRevision: ((UUID, Int) -> Void)?
   var onToggleCollapsed: ((UUID) -> Void)?
   var onTogglePinned: ((UUID) -> Void)?
+  var onSelectReading: ((UUID, UUID) -> Void)?
+  var onOpenNextStep: ((UUID) -> Void)?
   var onSelectAttempt: ((UUID, Int) -> Void)?
   var onRetry: ((LoopDecisionContext, String) -> Void)?
   var onAbandon: ((UUID, String) -> Void)?
   var onAdvance: ((LoopDecisionContext) -> Void)?
   var onLimitedAccept: ((LoopDecisionContext) -> Void)?
+  var onAccept: ((LoopDecisionContext) -> Void)?
   var onReuseRecord: ((LoopDecisionContext) -> Void)?
   var onObserve: ((LoopDecisionContext, String) -> Void)?
   var onRestore: ((UUID) -> Void)?
@@ -52,6 +69,11 @@ final class LoopNodeView: NSView {
   private var decisionGap: NSLayoutConstraint?
   private let body = NSTextView()
   private let scroll = NSScrollView()
+  private let stepsHost = LoopStepListView()
+  private var stepLabels: [NSTextField] = []
+  private var stepMarks: [LoopStepLayout.Mark] = []
+  private var stepsHeight: NSLayoutConstraint?
+  private var stepsGap: NSLayoutConstraint?
   private var promptBarHeight: NSLayoutConstraint?
 
   init(node: CanvasNode, tier: NodeRenderTier, theme: MosaicTheme) {
@@ -83,6 +105,8 @@ final class LoopNodeView: NSView {
     revisions.action = #selector(revisionChanged)
     revisions.translatesAutoresizingMaskIntoConstraints = false
     addSubview(revisions)
+    stepsHost.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stepsHost)
     attemptsControl.trackingMode = .selectOne
     attemptsControl.target = self
     attemptsControl.action = #selector(attemptChanged)
@@ -146,15 +170,18 @@ final class LoopNodeView: NSView {
       shortcutBadge.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -6),
       revisions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       revisions.topAnchor.constraint(equalTo: topAnchor, constant: bar),
+      revisions.heightAnchor.constraint(equalToConstant: LoopDocChrome.stripHeight),
       attemptsControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       attemptsControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
       foldButton.leadingAnchor.constraint(equalTo: revisions.trailingAnchor, constant: 8),
       foldButton.centerYAnchor.constraint(equalTo: revisions.centerYAnchor),
       pinButton.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 8),
       pinButton.centerYAnchor.constraint(equalTo: foldButton.centerYAnchor),
+      stepsHost.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
+      stepsHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
-      scroll.topAnchor.constraint(equalTo: revisions.bottomAnchor, constant: 8),
+      scroll.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: LoopDocChrome.stripGap),
       promptField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       promptField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
       promptField.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
@@ -167,6 +194,12 @@ final class LoopNodeView: NSView {
     let promptHeight = promptField.heightAnchor.constraint(equalToConstant: 24)
     promptBarHeight = promptHeight
     promptHeight.isActive = true
+    let stepsTop = stepsHost.topAnchor.constraint(equalTo: revisions.bottomAnchor)
+    stepsGap = stepsTop
+    stepsTop.isActive = true
+    let steps = stepsHost.heightAnchor.constraint(equalToConstant: 0)
+    stepsHeight = steps
+    steps.isActive = true
     let gap = actionButton.trailingAnchor.constraint(equalTo: decisionButton.leadingAnchor)
     decisionGap = gap
     gap.isActive = true
@@ -241,7 +274,13 @@ final class LoopNodeView: NSView {
     decisionButtonWidth?.constant = deciding ? 112 : 0
     decisionGap?.constant = deciding ? -8 : 0
     if deciding {
-      decisionButton.title = rechecking ? "沿用记录" : "带限制接受"
+      if rechecking {
+        decisionButton.title = "沿用记录"
+      } else if case .accept = reading?.decision {
+        decisionButton.title = "接受"
+      } else {
+        decisionButton.title = "带限制接受"
+      }
       decisionButton.setAccessibilityLabel(decisionButton.title)
     }
     if role == .doc, let task, task.phase != .legacy {
@@ -252,10 +291,15 @@ final class LoopNodeView: NSView {
         actionButton.title = "保持暂停"
       } else if let projection, case .limitedAccept = projection.decision {
         actionButton.title = "带限制接受"
+      } else if let projection, case .accept = projection.decision {
+        actionButton.title = "接受"
+      } else if task.canOpenNextStep {
+        actionButton.title = "开始下一步"
       } else {
         actionButton.title = task.phase == .awaitingReview ? "结束本轮" : "开始这一步"
       }
       actionButton.isEnabled = (task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
+        || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
         || (task.phase != .paused
           && (task.phase == .planReady || task.phase == .awaitingReview)
           && task.selectedRevision == task.activeRevision)
@@ -281,9 +325,104 @@ final class LoopNodeView: NSView {
     }
     maximizeButton.systemImage = isMaximized
       ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+    if task?.keptStep(forTile: nodeID.rawValue) != nil {
+      promptField.isHidden = true
+      actionButton.isHidden = true
+      decisionButton.isHidden = true
+      attemptsControl.isHidden = true
+      promptBarHeight?.constant = 0
+    }
     profileChrome.apply(node: node, title: titleLabel, theme: theme)
     paint()
+    syncSteps()
     scheduleLiveRead()
+  }
+
+  private func currentDisplay() -> LoopDisplay {
+    LoopDisplay(
+      pinned: binding?.pinned == true,
+      folded: binding?.collapsed == true,
+      readingStepID: binding?.readingStepID
+    )
+  }
+
+  @objc private func stepClicked(_ gesture: NSClickGestureRecognizer) {
+    guard let label = gesture.view as? NSTextField,
+      stepMarks.indices.contains(label.tag),
+      let row = stepMarks[label.tag].row,
+      let task
+    else { return }
+    onSelectReading?(task.id, row.id)
+  }
+
+  func outputPort(for stepID: UUID) -> CGPoint? {
+    guard let index = stepMarks.firstIndex(where: { $0.row?.id == stepID && $0.row?.hasOutput == true })
+    else { return nil }
+    return CGPoint(
+      x: bounds.width,
+      y: LoopDocChrome.rowsOrigin(theme: theme) + (CGFloat(index) + 0.5) * CGFloat(LoopStepLayout.rowHeight)
+    )
+  }
+
+  private func syncSteps() {
+    let display = currentDisplay()
+    let rows = role == .doc && tier != .thumbnail ? task.map { LoopStepProjection.rows($0, display: display) } ?? [] : []
+    let marks = LoopStepLayout.marks(for: rows)
+    stepMarks = marks
+    stepLabels.forEach { $0.removeFromSuperview() }
+    stepLabels = marks.enumerated().map { index, mark in
+      let readingThis = mark.row?.id == display.readingStepID && mark.row?.hasOutput != true
+      let text = readingThis ? "\(mark.text) · 正在阅读" : mark.text
+      let label = NSTextField(labelWithString: text)
+      let ownsWire = mark.row?.hasOutput == true
+      label.font = ownsWire ? theme.fontCaptionSemibold : theme.fontCaption
+      label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
+      label.lineBreakMode = .byTruncatingTail
+      label.drawsBackground = false
+      label.isEditable = false
+      label.isSelectable = false
+      label.isBezeled = false
+      label.tag = index
+      label.translatesAutoresizingMaskIntoConstraints = true
+      if mark.row != nil {
+        let click = NSClickGestureRecognizer(target: self, action: #selector(stepClicked(_:)))
+        label.addGestureRecognizer(click)
+      }
+      stepsHost.addSubview(label)
+      return label
+    }
+    let showsNote = rows.contains { $0.placed && !$0.hasOutput }
+    if showsNote {
+      let note = NSTextField(labelWithString: "未开始的步骤没有产出。")
+      note.font = theme.fontMonoCaption
+      note.textColor = theme.colors.tertiaryText
+      note.lineBreakMode = .byTruncatingTail
+      note.drawsBackground = false
+      note.isEditable = false
+      note.isSelectable = false
+      note.isBezeled = false
+      note.tag = marks.count
+      note.translatesAutoresizingMaskIntoConstraints = true
+      stepsHost.addSubview(note)
+      stepLabels.append(note)
+    }
+    let rowHeight = CGFloat(LoopStepLayout.rowHeight)
+    let noteHeight: CGFloat = showsNote ? 18 : 0
+    stepsGap?.constant = marks.isEmpty ? 0 : LoopDocChrome.stripGap
+    stepsHeight?.constant = marks.isEmpty ? 0 : rowHeight * CGFloat(marks.count) + noteHeight
+    stepsHost.isHidden = marks.isEmpty
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let rowHeight = CGFloat(LoopStepLayout.rowHeight)
+    let width = stepsHost.bounds.width
+    for (index, label) in stepLabels.enumerated() {
+      let height = label.tag == stepMarks.count ? 18 : rowHeight
+      let y = label.tag == stepMarks.count ? rowHeight * CGFloat(stepMarks.count) : rowHeight * CGFloat(index)
+      label.frame = CGRect(x: 0, y: y, width: width, height: height)
+    }
   }
 
   private func roleFor(_ kind: CanvasNodeKind) -> LoopTileBinding.Role {
@@ -294,15 +433,27 @@ final class LoopNodeView: NSView {
     }
   }
 
+  private func presentedTask() -> LoopTask? {
+    guard let task else { return nil }
+    if let kept = task.keptStep(forTile: nodeID.rawValue) {
+      return task.showing(kept)
+    }
+    return task
+  }
+
   private func paint() {
-    guard let task else {
+    guard let task = presentedTask() else {
       body.string = "这份产出的记录不在了。"
       return
     }
-    let blocks: [LoopBlock]
-    let display = LoopDisplay(pinned: binding?.pinned == true, folded: binding?.collapsed == true)
+    var blocks: [LoopBlock]
+    let display = currentDisplay()
     switch role {
-    case .doc: blocks = LoopPresentation.doc(task, display: display)
+    case .doc:
+      blocks = LoopPresentation.doc(task, display: display)
+      if LoopStepProjection.rows(task, display: display).isEmpty == false {
+        blocks.removeAll { $0.tone == .step || $0.text == "计划步骤" }
+      }
     case .code: blocks = LoopPresentation.code(task, display: display)
     case .verification:
       blocks = LoopPresentation.verification(task, live: nil, display: display)
@@ -319,7 +470,7 @@ final class LoopNodeView: NSView {
       case .title:
         font = theme.fontCaptionSemibold
         color = theme.colors.text
-      case .body:
+      case .body, .step:
         font = theme.fontRegular
         color = theme.colors.text
       case .path:
@@ -351,10 +502,11 @@ final class LoopNodeView: NSView {
 
   private func scheduleLiveRead() {
     refreshTask?.cancel()
-    guard let task, task.showsVerification, role == .verification || role == .code else { return }
+    guard let task, task.keptStep(forTile: nodeID.rawValue) == nil,
+      task.showsVerification, role == .verification || role == .code else { return }
     let directory = task.directory
     let readingCode = role == .code
-    let display = LoopDisplay(pinned: binding?.pinned == true, folded: binding?.collapsed == true)
+    let display = currentDisplay()
     refreshTask = Task { [weak self] in
       let live = await Task.detached(priority: .utility) {
         LoopGit.liveSnapshot(directory: directory)
@@ -393,6 +545,8 @@ final class LoopNodeView: NSView {
       onReuseRecord?(LoopDecisionContext(task))
     } else if case .limitedAccept = step.decision {
       onLimitedAccept?(LoopDecisionContext(task))
+    } else if case .accept = step.decision {
+      onAccept?(LoopDecisionContext(task))
     }
   }
 
@@ -403,6 +557,10 @@ final class LoopNodeView: NSView {
         onReuseRecord?(LoopDecisionContext(task))
       } else if let step = LoopStepProjection.current(task), case .limitedAccept = step.decision {
         onLimitedAccept?(LoopDecisionContext(task))
+      } else if let step = LoopStepProjection.current(task), case .accept = step.decision {
+        onAccept?(LoopDecisionContext(task))
+      } else if task.canOpenNextStep {
+        onOpenNextStep?(task.id)
       } else {
         onAdvance?(LoopDecisionContext(task))
       }

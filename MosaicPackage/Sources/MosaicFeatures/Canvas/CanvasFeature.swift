@@ -208,12 +208,15 @@ public struct CanvasFeature {
     case loopRevisionSelected(UUID, Int)
     case loopCollapseToggled(UUID)
     case loopPinToggled(UUID)
+    case loopReadingSelected(UUID, UUID)
+    case loopNextStepOpened(UUID)
     case loopRetrySubmitted(UUID, String)
     case loopAttemptSelected(UUID, Int)
     case loopAbandonSubmitted(UUID, String)
     case loopRestoreSubmitted(UUID)
     case loopObservationRecorded(UUID, planRevision: Int, String)
     case loopLimitedAccept(UUID, planRevision: Int)
+    case loopAccepted(UUID, planRevision: Int)
     case loopRecordReused(UUID, planRevision: Int)
     /// Arms or disarms task loop on an agent or terminal. Does not create or delete a goal.
     case loopTaskUpdated(LoopTask)
@@ -1109,6 +1112,28 @@ public struct CanvasFeature {
         state.nodes[id: nodeID]?.content = binding.contentValue
         return .none
 
+      case let .loopReadingSelected(taskID, stepID):
+        guard let nodeID = state.nodes.first(where: {
+          $0.kind == .loopDoc && LoopTileBinding.parse(content: $0.content)?.taskID == taskID
+        })?.id, var binding = LoopTileBinding.parse(content: state.nodes[id: nodeID]?.content ?? ""),
+          let task = state.loopTasks.first(where: { $0.id == taskID }),
+          LoopStepProjection.rows(task).contains(where: { $0.id == stepID }),
+          binding.readingStepID != stepID
+        else { return .none }
+        binding.readingStepID = stepID
+        state.nodes[id: nodeID]?.content = binding.contentValue
+        return .none
+
+      case let .loopNextStepOpened(taskID):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else { return .none }
+        let next = state.loopTasks[index].openingNextStep(
+          codeTileID: uuid(), verificationTileID: uuid(), attemptID: uuid()
+        )
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        Self.labelOutputTiles(next, state: &state)
+        return .none
+
       case let .loopRetrySubmitted(taskID, prompt):
         guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
           return .none
@@ -1148,6 +1173,15 @@ public struct CanvasFeature {
           state.loopTasks[index].activeRevision == planRevision
         else { return .none }
         let next = state.loopTasks[index].acceptingLimited()
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopAccepted(taskID, planRevision):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }),
+          state.loopTasks[index].activeRevision == planRevision
+        else { return .none }
+        let next = state.loopTasks[index].accepting()
         guard next != state.loopTasks[index] else { return .none }
         state.loopTasks[index] = next
         return .none
@@ -1328,15 +1362,21 @@ extension CanvasFeature {
     frames: (doc: CanvasRect, code: CanvasRect, verification: CanvasRect),
     state: inout State
   ) {
-    var tiles: [(UUID, CanvasNodeKind, CanvasRect, LoopTileBinding.Role)] = [
-      (task.docTileID, .loopDoc, frames.doc, .doc),
+    var tiles: [(UUID, CanvasNodeKind, CanvasRect, LoopTileBinding.Role, UUID?)] = [
+      (task.docTileID, .loopDoc, frames.doc, .doc, nil),
     ]
     let collapsed = state.nodes[id: CanvasNodeID(rawValue: task.docTileID)].flatMap { LoopTileBinding.parse(content: $0.content) }?.collapsed == true
     if task.showsChange && !collapsed {
-      tiles.append((task.codeTileID, .loopCode, frames.code, .code))
+      let frame = openFrame(
+        frames.code, avoiding: task.keptSteps.map(\.codeTileID), in: state
+      )
+      tiles.append((task.codeTileID, .loopCode, frame, .code, task.activeStepID))
     }
     if task.showsVerification && !task.showsChange && !collapsed {
-      tiles.append((task.verificationTileID, .loopVerification, frames.verification, .verification))
+      let frame = openFrame(
+        frames.verification, avoiding: task.keptSteps.map(\.verificationTileID), in: state
+      )
+      tiles.append((task.verificationTileID, .loopVerification, frame, .verification, task.activeStepID))
     }
     for tile in tiles {
       let id = CanvasNodeID(rawValue: tile.0)
@@ -1345,13 +1385,50 @@ extension CanvasFeature {
         CanvasNode(
           id: id,
           kind: tile.1,
-          title: defaultTitle(for: tile.1),
+          title: tile.4.flatMap { stepID in
+            LoopStepProjection.rows(task).first { $0.id == stepID }?.name
+          } ?? defaultTitle(for: tile.1),
           frame: tile.2,
           content: LoopTileBinding(taskID: task.id, role: tile.3).contentValue,
           workspaceID: nil
         )
       )
     }
+    labelOutputTiles(task, state: &state)
+  }
+
+  static func labelOutputTiles(_ task: LoopTask, state: inout State) {
+    let rows = LoopStepProjection.rows(task)
+    func rename(_ tileID: UUID, stepID: UUID, kind: CanvasNodeKind) {
+      let id = CanvasNodeID(rawValue: tileID)
+      guard state.nodes[id: id]?.title == defaultTitle(for: kind),
+        let name = rows.first(where: { $0.id == stepID })?.name, !name.isEmpty
+      else { return }
+      state.nodes[id: id]?.title = name
+    }
+    if task.showsChange {
+      rename(task.codeTileID, stepID: task.activeStepID, kind: .loopCode)
+    } else if task.showsVerification {
+      rename(task.verificationTileID, stepID: task.activeStepID, kind: .loopVerification)
+    }
+    for kept in task.keptSteps {
+      if kept.showsChange {
+        rename(kept.codeTileID, stepID: kept.stepID, kind: .loopCode)
+      } else if kept.showsVerification {
+        rename(kept.verificationTileID, stepID: kept.stepID, kind: .loopVerification)
+      }
+    }
+  }
+
+  static func openFrame(_ preferred: CanvasRect, avoiding ids: [UUID], in state: State) -> CanvasRect {
+    var frame = preferred
+    let blocked = ids.compactMap { state.nodes[id: CanvasNodeID(rawValue: $0)]?.frame }
+    var hops = 0
+    while blocked.contains(where: { $0.intersects(frame) }), hops < 12 {
+      frame.origin.y += frame.height + 28
+      hops += 1
+    }
+    return frame
   }
 }
 
