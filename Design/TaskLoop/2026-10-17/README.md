@@ -15,7 +15,8 @@ compared with the current Doc tile without inventing a second example.
 - `Screenshots/` — Chrome headless captures:
   `doc-dark-900.png` is the full 900-wide page; `doc-dark-560.png` is the
   560 × 460 tile at its first scroll position; `plan-states-dark.png` is the
-  focused mid-task plan; `flow-tiles-dark.png` is the full flow gallery. All
+  focused mid-task plan; `flow-tiles-dark.png` is the full flow gallery;
+  `html-reading-live.png` is the app's maximized Doc after `loop.demo`. All
   are 2× captures.
 
 Open `index.html` directly in a browser. The mock is intentionally dark-only;
