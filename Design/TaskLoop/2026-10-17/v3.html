@@ -29,6 +29,9 @@ h1{margin:0;font:500 32px/39px var(--serif);letter-spacing:-.025em}
 .step.accepted .step-name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}
 .step-note{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
 .step-state{margin-top:4px;color:var(--muted);font-size:11px;line-height:16px}.step-state.success{color:var(--success)}.step-state.warning{color:var(--warning)}
+.key-chip{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--warning);border-radius:4px;color:var(--warning);font:11px/15px var(--sans);vertical-align:1px}
+.step.key .node{box-shadow:0 0 0 3px rgba(232,198,106,.12)}
+.step-key{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
 .reading{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font:11px/15px var(--sans);vertical-align:1px}
 .main{padding:2px 44px 0 44px;border-right:1px solid var(--border-soft)}
 .goal-label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
@@ -50,7 +53,7 @@ section{margin:0 0 28px}section:last-child{margin-bottom:0}
 <header class="head"><div><p class="crumb">Task loop / Doc</p><h1>Empty-room guidance</h1><p class="meta">Step 1 of 4 · Attempt 1 · bbb733d</p></div><div class="head-right"><span class="pill ok"><span class="dot"></span>Checks passed</span><span class="pill">Plan v1</span></div></header>
 <div class="workspace"><aside class="plan"><div class="rail-head"><p class="label">Plan</p><span>4 steps</span></div><div class="progress"><span class="now"></span><span></span><span></span><span></span></div><p class="progress-meta">1 current · 3 not started</p><ol class="steps">
 <li class="step current"><span class="node">1</span><div class="step-name">Add the empty-room guidance condition <span class="reading">Reading</span></div><div class="step-note">Gates 1</div><div class="step-state success">Checks passed</div></li>
-<li class="step"><span class="node">2</span><div class="step-name">Wire the guidance into the canvas</div><div class="step-note">Depends on 1</div><div class="step-state">Not started</div></li>
+<li class="step key"><span class="node">2</span><div class="step-name">Wire the guidance into the canvas <span class="key-chip">Key</span></div><div class="step-note">Depends on 1</div><div class="step-key">This is the behavior the room actually shows.</div><div class="step-state">Not started</div></li>
 <li class="step"><span class="node">3</span><div class="step-name">Keep the lobby unchanged</div><div class="step-state">Not started</div></li>
 <li class="step"><span class="node">4</span><div class="step-name">Run the guidance and canvas checks</div><div class="step-note">Independent · corrected</div><div class="step-state">Not started</div></li>
 </ol></aside>

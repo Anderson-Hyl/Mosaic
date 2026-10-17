@@ -37,6 +37,7 @@ final class LoopNodeView: NSView {
   var onOpenNextStep: ((UUID) -> Void)?
   var onReportIssue: ((UUID, UUID) -> Void)?
   var onEditDependencies: ((UUID, UUID) -> Void)?
+  var onEditKey: ((UUID, UUID) -> Void)?
   var onDeferIssue: ((UUID, UUID) -> Void)?
   var onStartRepair: ((UUID, UUID) -> Void)?
   var onStartRecheck: ((UUID, UUID) -> Void)?
@@ -534,6 +535,7 @@ final class LoopNodeView: NSView {
         : NSFont.systemFont(ofSize: 12, weight: .regular)
       label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
       label.lineBreakMode = .byTruncatingTail
+      if let reason = mark.row?.keyReason { label.toolTip = "Key: \(reason)" }
       if let row = mark.row, row.placed {
         let menu = NSMenu()
         if row.hasOutput {
@@ -556,6 +558,17 @@ final class LoopNodeView: NSView {
             : task.dependencyEditBlockReason
         }
         menu.addItem(dependencies)
+        let key = NSMenuItem(
+          title: row.isKey ? "Remove key marker" : "Mark as key…",
+          action: #selector(editKey(_:)), keyEquivalent: ""
+        )
+        key.target = self
+        key.representedObject = row.id
+        if let task {
+          key.isEnabled = task.canEditKey
+          key.toolTip = task.keyEditBlockReason
+        }
+        menu.addItem(key)
         label.menu = menu
       }
       label.drawsBackground = false
@@ -936,6 +949,10 @@ final class LoopNodeView: NSView {
     }
     let host = ensureHTMLHost()
     host.isHidden = false
+    host.onOpenLink = { url in
+      guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+      NSWorkspace.shared.open(url)
+    }
     host.render(html: LoopHTMLRenderer.render(doc, role: role, theme: theme))
   }
 
@@ -958,6 +975,15 @@ final class LoopNodeView: NSView {
     dependencies.toolTip = (row.number ?? 0) <= 1
       ? "The first step has no upstream steps." : task.dependencyEditBlockReason
     menu.addItem(dependencies)
+    let key = NSMenuItem(
+      title: row.isKey ? "Remove key marker" : "Mark as key…",
+      action: #selector(editKey(_:)), keyEquivalent: ""
+    )
+    key.target = self
+    key.representedObject = row.id
+    key.isEnabled = task.canEditKey
+    key.toolTip = task.keyEditBlockReason
+    menu.addItem(key)
     guard !menu.items.isEmpty else { return }
     guard let host = htmlHost else { return }
     let local = host.convert(point, to: nil)
@@ -1046,6 +1072,11 @@ final class LoopNodeView: NSView {
   @objc private func editDependencies(_ sender: NSMenuItem) {
     guard let task, let stepID = sender.representedObject as? UUID else { return }
     onEditDependencies?(task.id, stepID)
+  }
+
+  @objc private func editKey(_ sender: NSMenuItem) {
+    guard let task, let stepID = sender.representedObject as? UUID else { return }
+    onEditKey?(task.id, stepID)
   }
 
   @objc private func promptSubmitted() {

@@ -18,6 +18,11 @@ struct LoopHTMLReadingTests {
     #expect(html.contains("data-step-id="))
     #expect(html.contains("Depends on 1"))
     #expect(html.contains("Gates 1"))
+    #expect(html.contains("key-chip"))
+    #expect(html.contains("This step is the behavior the room shows."))
+    #expect(html.contains("--head-h"))
+    #expect(html.contains("position:sticky"))
+    #expect(html.contains("table-scroll"))
     #expect(!html.contains("<script>alert(1)</script>"))
     #expect(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
   }
@@ -73,10 +78,11 @@ struct LoopHTMLReadingTests {
   private func makeTask() -> LoopTask {
     let step1 = LoopPlanStep(id: UUID(), name: "Add the guidance", relation: .carried)
     let step2 = LoopPlanStep(
-      id: UUID(), name: "Wire it into the canvas", relation: .carried, dependsOn: [step1.id])
+      id: UUID(), name: "Wire it into the canvas", relation: .carried, dependsOn: [step1.id],
+      isKey: true, keyReason: "This step is the behavior the room shows.")
     let revision = LoopRevision(
       goal: "Show a quiet hint <script>alert(1)</script>",
-      understanding: "The room has no tiles.",
+      understanding: "The room has no tiles.\n\n| Check | Result |\n| --- | --- |\n| Empty | Shows |",
       acceptance: "The first tile hides it.",
       stepTitle: step1.name,
       steps: [step1.name, step2.name],

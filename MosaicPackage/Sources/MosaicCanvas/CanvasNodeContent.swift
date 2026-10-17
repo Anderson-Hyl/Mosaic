@@ -74,6 +74,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onLoopNextStepOpened: ((UUID) -> Void)?
   public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
   public var onLoopDependenciesEditRequested: ((UUID, UUID) -> Void)?
+  public var onLoopKeyEditRequested: ((UUID, UUID) -> Void)?
   public var onLoopIssueDeferred: ((UUID, UUID) -> Void)?
   public var onLoopStartRepair: ((UUID, UUID) -> Void)?
   public var onLoopStartRecheck: ((UUID, UUID) -> Void)?
@@ -411,6 +412,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onReportIssue = { [weak self] taskID, stepID in
         self?.onLoopIssueReportRequested?(taskID, stepID)
+      }
+      view.onEditKey = { [weak self] taskID, stepID in
+        self?.onLoopKeyEditRequested?(taskID, stepID)
       }
       view.onEditDependencies = { [weak self] taskID, stepID in
         self?.onLoopDependenciesEditRequested?(taskID, stepID)

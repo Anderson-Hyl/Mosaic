@@ -88,32 +88,32 @@ struct TaskLoopSnapshotTests {
       var verified = review
       verified.directory = repository.path
       manifest.append(try await recorder.loop("verification-pass", "Verification · 记录通过", "实际临时 Git 树参与指纹比较；检查结果本身是样例。",
-        task: verified, role: .verification, size: size, expectedCurrency: "与这份快照一致。"))
+        task: verified, role: .verification, size: size, expectedCurrency: "Matches this snapshot."))
       if name == "dark" {
         var pending = verified
         pending.attempts[0].checks = []
         manifest.append(try await recorder.loop("verification-pending", "Verification · 尚无检查结果", "仅展示现有组件如何渲染无检查数据；不表示真实流程会提前创建此 Tile。",
-          task: pending, role: .verification, size: size, expectedCurrency: "与这份快照一致。"))
+          task: pending, role: .verification, size: size, expectedCurrency: "Matches this snapshot."))
         var failed = verified
         failed.attempts[0].checks[0].exitCode = 1
         failed.attempts[0].checks[0].verdict = "失败"
         failed.attempts[0].checks[0].evidence = "示例输出：Test hidesInOverview failed. Expected false, got true.\n1 test failed; 5 tests passed."
         manifest.append(try await recorder.loop("verification-failed", "Verification · 检查失败", "失败原因和原始输出的可读性。",
-          task: failed, role: .verification, size: size, expectedCurrency: "与这份快照一致。"))
+          task: failed, role: .verification, size: size, expectedCurrency: "Matches this snapshot."))
         var unknown = verified
         unknown.attempts[0].checks[0].exitCode = nil
         unknown.attempts[0].checks[0].verdict = "结果未知"
         unknown.attempts[0].checks[0].evidence = "检查被取消，没有可靠的退出状态；不能根据部分日志判定通过。"
         manifest.append(try await recorder.loop("verification-unknown", "Verification · 结果未知", "未知与失败需要有不同的解释。",
-          task: unknown, role: .verification, size: size, expectedCurrency: "与这份快照一致。"))
+          task: unknown, role: .verification, size: size, expectedCurrency: "Matches this snapshot."))
         var stale = verified
         stale.attempts[0].snapshot.fingerprint = "earlier-fixture-tree"
         manifest.append(try await recorder.loop("verification-stale", "Verification · 当前代码已变化", "历史通过仍属于原快照；当前树另行判断。",
-          task: stale, role: .verification, size: size, expectedCurrency: "已不同。"))
+          task: stale, role: .verification, size: size, expectedCurrency: "Changed."))
         var missing = verified
         missing.directory = repository.appendingPathComponent("missing").path
         manifest.append(try await recorder.loop("verification-unavailable", "Verification · 当前树不可读", "目录不可访问，不将历史通过当成当前通过。",
-          task: missing, role: .verification, size: size, expectedCurrency: "读不到当前树。"))
+          task: missing, role: .verification, size: size, expectedCurrency: "The current tree cannot be read."))
       }
 
       for phase in name == "dark" ? [ManagedAgentSessionStore.Phase.idle, .preparing, .ready, .running, .stopping, .failed] : [.ready] {

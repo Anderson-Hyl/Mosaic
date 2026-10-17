@@ -80,7 +80,7 @@ extension MosaicAgentServer {
       return """
         Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
         Plan for the checkout this task is bound to, and read enough of it to plan honestly: if it does not look like the project the user describes, say so in the plan rather than editing anything outside it. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
-        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). Optionally include depends_on aligned with steps: each row lists 1-based earlier step numbers this step depends on; omit it only if you cannot state the dependencies, in which case Mosaic assumes later steps depend on earlier ones. If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
+        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). Optionally include depends_on aligned with steps: each row lists 1-based earlier step numbers this step depends on; omit it only if you cannot state the dependencies, in which case Mosaic assumes later steps depend on earlier ones. Optionally include key_steps (1-based step numbers that a reviewer should read first) and key_reason; Key is a reading marker, not a gate. If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
         Latest feedback: \(task.feedback)
         """
     }
@@ -158,6 +158,12 @@ extension MosaicAgentServer {
           "items": .object(["type": "array", "items": ["type": "integer"]]),
           "description": "Optional array aligned with steps. Each row lists 1-based earlier step numbers this step depends on. Omit to use the serial assumption.",
         ]),
+        "key_steps": .object([
+          "type": "array",
+          "items": ["type": "integer"],
+          "description": "Optional 1-based step numbers that a reviewer should read first. A reading marker, not a gate.",
+        ]),
+        "key_reason": stringProperty("Optional shared reason for the plan's Key steps. Omit when it is obvious from the step names."),
         "observation_gap": stringProperty("Human observation still required after automatic checks pass. Omit when this step has no such gap.")],
         required: ["task_id", "run_id", "understanding", "acceptance", "steps"])) { @MainActor [weak self] arguments in
       guard let self else { throw MCPToolFailure("Mosaic closed.") }
@@ -185,9 +191,23 @@ extension MosaicAgentServer {
       } else {
         dependencies = nil
       }
+      let keySteps: [Int]?
+      if let rawKeys = arguments["key_steps"]?.arrayValue {
+        keySteps = try rawKeys.map { value in
+          guard let number = value.numberValue, number >= 1,
+            number == number.rounded(), number <= Double(steps.count)
+          else {
+            throw MCPToolFailure("key_steps entries must be 1-based step numbers in this plan.")
+          }
+          return Int(number)
+        }
+      } else {
+        keySteps = nil
+      }
       let updated = task.writingPlan(
         understanding: understanding, acceptance: acceptance, stepTitle: steps[0], steps: steps,
-        observationGap: arguments["observation_gap"]?.stringValue, dependencies: dependencies
+        observationGap: arguments["observation_gap"]?.stringValue, dependencies: dependencies,
+        keySteps: keySteps, keyReason: arguments["key_reason"]?.stringValue
       )
       try self.saveLoop(updated)
       return self.loopResult(updated)
@@ -313,6 +333,26 @@ extension MosaicAgentServer {
     guard updated != task else {
       throw MCPToolFailure(
         "Only earlier steps can be upstream dependencies, and a reason is required."
+      )
+    }
+    try saveLoop(updated)
+  }
+
+  /// Marks or clears a reading marker on one step. The marker is metadata:
+  /// it never dispatches work or changes acceptance.
+  public func setLoopKey(
+    _ id: UUID, stepID: UUID, isKey: Bool, rationale: String
+  ) throws {
+    guard let task = loopTask(id), task.isOpen else {
+      throw MCPToolFailure("This task is no longer open.")
+    }
+    if let reason = task.keyEditBlockReason { throw MCPToolFailure(reason) }
+    let updated = task.settingKey(stepID: stepID, isKey: isKey, rationale: rationale)
+    guard updated != task else {
+      throw MCPToolFailure(
+        isKey
+          ? "Choose a step in the adopted plan and add a reason."
+          : "That step is not in the adopted plan."
       )
     }
     try saveLoop(updated)

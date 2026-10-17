@@ -34,20 +34,27 @@ public struct LoopPlanStep: Equatable, Sendable, Codable {
   /// Stable IDs of earlier steps this step depends on. Only meaningful when
   /// the revision records explicit dependencies.
   public var dependsOn: [UUID]
+  /// A reading marker, not a gate. Key steps are the ones a reviewer should
+  /// look at first; they do not change execution or acceptance.
+  public var isKey: Bool
+  public var keyReason: String?
 
   public init(
     id: UUID, name: String, relation: Relation, formerNumber: Int? = nil,
-    dependsOn: [UUID] = []
+    dependsOn: [UUID] = [], isKey: Bool = false, keyReason: String? = nil
   ) {
     self.id = id
     self.name = name
     self.relation = relation
     self.formerNumber = formerNumber
     self.dependsOn = dependsOn
+    self.isKey = isKey
+    let reason = keyReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.keyReason = reason?.isEmpty == false ? reason : nil
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, relation, formerNumber, dependsOn
+    case id, name, relation, formerNumber, dependsOn, isKey, keyReason
   }
 
   public init(from decoder: Decoder) throws {
@@ -57,7 +64,9 @@ public struct LoopPlanStep: Equatable, Sendable, Codable {
       name: try container.decode(String.self, forKey: .name),
       relation: try container.decode(Relation.self, forKey: .relation),
       formerNumber: try container.decodeIfPresent(Int.self, forKey: .formerNumber),
-      dependsOn: try container.decodeIfPresent([UUID].self, forKey: .dependsOn) ?? []
+      dependsOn: try container.decodeIfPresent([UUID].self, forKey: .dependsOn) ?? [],
+      isKey: try container.decodeIfPresent(Bool.self, forKey: .isKey) ?? false,
+      keyReason: try container.decodeIfPresent(String.self, forKey: .keyReason)
     )
   }
 
@@ -68,6 +77,8 @@ public struct LoopPlanStep: Equatable, Sendable, Codable {
     try container.encode(relation, forKey: .relation)
     try container.encodeIfPresent(formerNumber, forKey: .formerNumber)
     if !dependsOn.isEmpty { try container.encode(dependsOn, forKey: .dependsOn) }
+    if isKey { try container.encode(isKey, forKey: .isKey) }
+    if let keyReason { try container.encode(keyReason, forKey: .keyReason) }
   }
 }
 
@@ -463,7 +474,9 @@ public struct LoopStepProjection: Equatable, Sendable {
       status: status,
       isPointer: pointer,
       hasOutput: hasOutput,
-      placed: placed
+      placed: placed,
+      isKey: task.effectiveKey(for: step.id),
+      keyReason: task.effectiveKeyReason(for: step.id)
     )
   }
 
@@ -488,6 +501,8 @@ public struct LoopStepRow: Equatable, Sendable, Identifiable {
   public var isPointer: Bool
   public var hasOutput: Bool
   public var placed: Bool
+  public var isKey: Bool
+  public var keyReason: String?
 
   public var line: String {
     let prefix: String
@@ -497,6 +512,7 @@ public struct LoopStepRow: Equatable, Sendable, Identifiable {
       let former = formerNumber.map { "was \($0)" } ?? "was"
       prefix = "\(former). \(name)"
     }
-    return status.isEmpty ? prefix : "\(prefix) · \(status)"
+    let line = status.isEmpty ? prefix : "\(prefix) · \(status)"
+    return isKey ? "\(line) · Key" : line
   }
 }

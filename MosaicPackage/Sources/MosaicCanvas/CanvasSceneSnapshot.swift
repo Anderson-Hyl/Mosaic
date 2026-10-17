@@ -241,6 +241,7 @@ public struct CanvasSceneCallbacks: Sendable {
   public var loopNextStepOpened: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopIssueReportRequested: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
   public var loopDependenciesEditRequested: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
+  public var loopKeyEditRequested: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
   public var loopIssueDeferred: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
   public var loopStartRepair: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
   public var loopStartRecheck: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }

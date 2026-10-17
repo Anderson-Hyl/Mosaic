@@ -1040,6 +1040,69 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
+  /// A Key is a reading marker, never a gate. The reason is stored with the
+  /// plan revision so an older page keeps the note it was marked with.
+  private func presentKeyEditor(taskID: UUID, stepID: UUID) {
+    guard let window = view.window else { return }
+    guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else {
+      showStatusToast("The task record is gone.", theme: .standard)
+      return
+    }
+    if let reason = task.keyEditBlockReason {
+      showStatusToast(reason, theme: .standard)
+      return
+    }
+    guard let row = LoopStepProjection.rows(task).first(where: { $0.id == stepID }), row.placed else {
+      showStatusToast("That step is no longer in the plan.", theme: .standard)
+      return
+    }
+    let isKey = task.effectiveKey(for: stepID)
+    let existing = task.keyEdit(for: stepID)
+    let alert = NSAlert()
+    alert.messageText = isKey ? "Key step: “\(row.name)”" : "Mark “\(row.name)” as a Key step"
+    alert.informativeText = "Key steps are reading markers: they do not gate execution, checks, or acceptance. The marker is kept with plan v\(task.activeRevision + 1)."
+    alert.addButton(withTitle: "Save")
+    alert.addButton(withTitle: "Cancel")
+    if isKey { alert.addButton(withTitle: "Remove key marker") }
+    let field = NSTextField(string: existing?.rationale ?? task.effectiveKeyReason(for: stepID) ?? "")
+    field.frame = NSRect(x: 0, y: 0, width: 440, height: 52)
+    field.placeholderString = "Why should a reviewer look at this step first?"
+    alert.accessoryView = field
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard let self else { return }
+      if response == .alertThirdButtonReturn {
+        self.applyKeyChange(taskID: taskID, stepID: stepID, isKey: false, rationale: "")
+        return
+      }
+      guard response == .alertFirstButtonReturn else { return }
+      let rationale = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !isKey && rationale.isEmpty {
+        self.showStatusToast("Add a reason before marking a Key step.", theme: .standard)
+        return
+      }
+      self.applyKeyChange(taskID: taskID, stepID: stepID, isKey: true, rationale: rationale)
+    }
+  }
+
+  private func applyKeyChange(
+    taskID: UUID, stepID: UUID, isKey: Bool, rationale: String
+  ) {
+    do {
+      guard let server = agentServer else {
+        throw MCPToolFailure("The Task loop service is not running.")
+      }
+      try server.setLoopKey(
+        taskID, stepID: stepID, isKey: isKey, rationale: rationale
+      )
+      showStatusToast(
+        isKey ? "Key step marked for this plan." : "Key marker removed from this plan.",
+        theme: .standard
+      )
+    } catch {
+      showStatusToast(error.localizedDescription, theme: .standard)
+    }
+  }
+
   private func applyDependencyReset(taskID: UUID, stepID: UUID) {
     do {
       guard let server = agentServer else {
@@ -1170,6 +1233,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onLoopDependenciesEditRequested = { [weak self] taskID, stepID in
       self?.presentDependencyEditor(taskID: taskID, stepID: stepID)
+    }
+    canvas.onLoopKeyEditRequested = { [weak self] taskID, stepID in
+      self?.presentKeyEditor(taskID: taskID, stepID: stepID)
     }
     canvas.onLoopStartRepair = { [weak self] taskID, issueID in
       Task { @MainActor in
@@ -3172,6 +3238,18 @@ public final class MosaicRootViewController: NSViewController {
       } catch { return error.localizedDescription }
     }
 
+    public func driverLoopSetKey(
+      _ taskID: UUID, stepID: UUID, isKey: Bool, rationale: String
+    ) -> String? {
+      guard let server = agentServer else { return "The Task loop service is not running." }
+      do {
+        try server.setLoopKey(
+          taskID, stepID: stepID, isKey: isKey, rationale: rationale
+        )
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
     public func driverLoopStartRepair(_ taskID: UUID, issueID: UUID) -> String? {
       guard driverAllLoopTasks().contains(where: { $0.id == taskID }) else { return "No such task." }
       driverLoopDecision { [weak self] in
@@ -3265,6 +3343,27 @@ public final class MosaicRootViewController: NSViewController {
             [
               "step": edit.stepID.uuidString,
               "depends_on": edit.dependsOn.map(\.uuidString),
+              "rationale": edit.rationale,
+              "plan": edit.planRevision,
+              "active": edit.planRevision == task.activeRevision,
+            ] as [String: Any]
+          },
+          "key_steps": { () -> [[String: Any]] in
+            var active = task
+            active.selectedRevision = task.activeRevision
+            return LoopStepProjection.rows(active).filter(\.placed).compactMap { row in
+              guard row.isKey else { return nil }
+              return [
+                "step": row.id.uuidString,
+                "name": row.name,
+                "reason": row.keyReason ?? "",
+              ] as [String: Any]
+            }
+          }(),
+          "key_edits": task.keyEdits.map { edit in
+            [
+              "step": edit.stepID.uuidString,
+              "is_key": edit.isKey,
               "rationale": edit.rationale,
               "plan": edit.planRevision,
               "active": edit.planRevision == task.activeRevision,

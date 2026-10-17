@@ -141,6 +141,8 @@ public enum ControlCommand {
     public var setDependencies:
       (_ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String) -> String?
     public var resetDependencies: (_ taskID: UUID, _ stepID: UUID) -> String?
+    public var setKey:
+      (_ taskID: UUID, _ stepID: UUID, _ isKey: Bool, _ rationale: String) -> String?
     public var seedDemo: (_ role: LoopTileBinding.Role) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
@@ -162,6 +164,9 @@ public enum ControlCommand {
         _ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String
       ) -> String?,
       resetDependencies: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
+      setKey: @escaping (
+        _ taskID: UUID, _ stepID: UUID, _ isKey: Bool, _ rationale: String
+      ) -> String?,
       seedDemo: @escaping (_ role: LoopTileBinding.Role) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
@@ -180,6 +185,7 @@ public enum ControlCommand {
       self.cancelRepair = cancelRepair
       self.setDependencies = setDependencies
       self.resetDependencies = resetDependencies
+      self.setKey = setKey
       self.seedDemo = seedDemo
       self.tasks = tasks
       self.sessions = sessions
@@ -657,6 +663,14 @@ public enum ControlCommand {
     case "loop.resetDependencies":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
       let reason = driver.resetDependencies(try uuid("task"), try uuid("step"))
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.key":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.setKey(
+        try uuid("task"), try uuid("step"), arguments["is_key"] as? Bool ?? true,
+        try string("rationale", "")
+      )
       return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
 
     case "loop.demo":

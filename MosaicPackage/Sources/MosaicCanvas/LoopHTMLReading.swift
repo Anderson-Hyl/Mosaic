@@ -31,6 +31,8 @@ struct LoopHTMLDocument {
     var state: State
     var note: String?
     var isReading: Bool
+    var isKey: Bool
+    var keyReason: String?
   }
 
   struct CheckRow: Equatable {
@@ -159,7 +161,9 @@ struct LoopHTMLDocument {
           status: row.status,
           state: state(for: row),
           note: parts.isEmpty ? nil : parts.joined(separator: " · "),
-          isReading: display.readingStepID == row.id
+          isReading: display.readingStepID == row.id,
+          isKey: task.effectiveKey(for: row.id),
+          keyReason: task.effectiveKeyReason(for: row.id)
         )
       }
     }
@@ -329,6 +333,8 @@ private enum LoopHTMLText {
     html = html.replacingOccurrences(
       of: "href=\"(?:javascript|data):[^\"]*\"", with: "href=\"#\"",
       options: .regularExpression)
+    html = html.replacingOccurrences(of: "<table>", with: "<div class=\"table-scroll\"><table>")
+    html = html.replacingOccurrences(of: "</table>", with: "</table></div>")
     return html
   }
 }
@@ -487,12 +493,18 @@ enum LoopHTMLRenderer {
     }
     let note = row.note.map { "<div class=step-note>\(LoopHTMLText.escape($0))</div>" } ?? ""
     let reading = row.isReading ? "<span class=reading-chip>Reading</span>" : ""
+    let key = row.isKey ? "<span class=key-chip>Key</span>" : ""
+    let keyNote = row.isKey ? row.keyReason.map {
+      "<div class=step-key>\(LoopHTMLText.escape($0))</div>"
+    } ?? "" : ""
     let readingClass = row.isReading ? " reading" : ""
+    let keyClass = row.isKey ? " key" : ""
     return """
-    <li class="step \(stateClass)\(readingClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
+    <li class="step \(stateClass)\(readingClass)\(keyClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
       <span class="node">\(number)</span>
-      <div class="step-name">\(LoopHTMLText.escape(row.name))\(reading)</div>
+      <div class="step-name">\(LoopHTMLText.escape(row.name))\(key)\(reading)</div>
       \(note)
+      \(keyNote)
       <div class="step-state \(statusClass)">\(LoopHTMLText.escape(sentenceCase(row.status.isEmpty ? "Not started" : row.status)))</div>
     </li>
     """
@@ -580,8 +592,8 @@ enum LoopHTMLRenderer {
     return """
     :root{color-scheme:light dark;--canvas:\(canvas);--surface:\(surface);--surface2:\(surface2);--border:\(border);--border-soft:\(borderSoft);--text:\(text);--secondary:\(secondary);--muted:\(muted);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;--serif:ui-serif,"New York","Iowan Old Style",Georgia,serif}
     *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(1000px 500px at 50% -12%,rgba(45,116,204,.08),transparent 62%),var(--canvas);color:var(--text);font:15px/25px var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-    .page{width:min(1280px,calc(100% - 48px));margin:0 auto;padding:30px 0 48px}
-    .head{display:grid;grid-template-columns:1fr auto;gap:16px 28px;padding:0 6px 20px;border-bottom:1px solid var(--border)}
+    .page{width:min(1280px,calc(100% - 48px));margin:0 auto;padding:0 0 48px}
+    .head{display:grid;grid-template-columns:1fr auto;gap:16px 28px;padding:30px 6px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:20;background:var(--canvas)}
     .crumb{margin:0 0 9px;color:var(--muted);font-size:11px;line-height:16px;letter-spacing:.02em}
     h1{margin:0;font:500 32px/39px var(--serif);letter-spacing:-.025em}
     .head-right{display:flex;align-items:flex-start;gap:8px;padding-top:25px}
@@ -591,7 +603,7 @@ enum LoopHTMLRenderer {
     .meta{margin:12px 0 0;color:var(--muted);font-size:11px;line-height:17px}
     .workspace{display:grid;grid-template-columns:266px minmax(0,1fr) 216px;gap:0;margin-top:22px}
     .workspace.no-plan{grid-template-columns:minmax(0,1fr) 216px}
-    .plan{padding:2px 24px 0 6px;border-right:1px solid var(--border-soft);position:sticky;top:20px;align-self:start}
+    .plan{padding:2px 24px 0 6px;border-right:1px solid var(--border-soft);position:sticky;top:calc(var(--head-h, 0px) + 20px);align-self:start}
     .rail-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 12px}.rail-head .label{margin:0}.rail-head span{color:var(--muted);font-size:11px}
     .label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
     .progress{display:flex;gap:4px;margin:0 0 8px}.progress span{height:4px;flex:1;border-radius:99px;background:var(--surface2);border:1px solid var(--border)}.progress .done{background:var(--success);border-color:var(--success)}.progress .now{background:var(--accent);border-color:var(--accent)}.progress .removed{border-style:dashed}
@@ -610,6 +622,9 @@ enum LoopHTMLRenderer {
     .step-note{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
     .step-state{margin-top:4px;color:var(--muted);font-size:11px;line-height:16px}.step-state.success{color:var(--success)}.step-state.warning{color:var(--warning)}.step-state.danger{color:var(--danger)}.step-state.accent{color:var(--accent)}
     .reading-chip{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font:11px/15px var(--sans);text-decoration:none;vertical-align:1px}
+    .key-chip{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--warning);border-radius:4px;color:var(--warning);font:11px/15px var(--sans);vertical-align:1px}
+    .step.key .node{box-shadow:0 0 0 3px rgba(232,198,106,.12)}
+    .step-key{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
     .main{padding:2px 44px 0 44px;border-right:1px solid var(--border-soft);min-width:0}
     .no-plan .main{border-right:1px solid var(--border-soft)}
     .goal-label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
@@ -618,7 +633,7 @@ enum LoopHTMLRenderer {
     p{margin:0 0 10px}p:last-child{margin-bottom:0}
     section{margin:0 0 28px}section:last-child{margin-bottom:0}
     .notice{margin:0 0 20px;padding:9px 12px;border:1px solid var(--border);border-radius:6px;color:var(--secondary);font-size:12px;line-height:18px}
-    .context{padding:2px 0 0 24px;position:sticky;top:20px;align-self:start}
+    .context{padding:2px 0 0 24px;position:sticky;top:calc(var(--head-h, 0px) + 20px);align-self:start}
     .context-block{margin:0 0 22px;padding:0 0 18px;border-bottom:1px solid var(--border-soft)}.context-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
     .ctx-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.ctx-row b{color:var(--secondary);font-weight:500;text-align:right}
     .path{display:block;margin:6px 0 5px;padding:3px 6px;border-radius:4px;background:var(--surface2);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
@@ -634,11 +649,11 @@ enum LoopHTMLRenderer {
     .diff .add{color:var(--success)}.diff .del{color:var(--danger)}.diff .hunk{color:var(--muted)}
     .main ul,.main ol{margin:8px 0 12px;padding-left:22px}.main li{margin:3px 0}
     .main blockquote{margin:12px 0;padding:4px 12px;border-left:2px solid var(--accent);color:var(--secondary)}
-    .main table{border-collapse:collapse;width:100%;font-size:12px}.main th,.main td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+    .table-scroll{overflow-x:auto;margin:12px 0;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft)}.main table{border-collapse:collapse;width:100%;min-width:420px;font-size:12px}.main th,.main td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
     .main pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
     a{color:var(--accent)}
-    @media(max-width:1000px){.page{width:calc(100% - 32px);padding-top:20px}.workspace{grid-template-columns:230px minmax(0,1fr)}.workspace.no-plan{grid-template-columns:1fr}.context{display:none}.main{padding-right:0}.head-right{padding-top:22px}.plan{padding-right:18px}.main{padding-left:28px}}
-    @media(max-width:760px){.workspace,.workspace.no-plan{grid-template-columns:1fr}.plan{display:none}.main{padding:20px 4px 0;border-right:0}.head{grid-template-columns:1fr}.head-right{padding-top:0}.page{padding-top:18px}h1{font-size:25px;line-height:32px}.goal{font-size:22px;line-height:32px}}
+    @media(max-width:1000px){.page{width:calc(100% - 32px)}.head{padding-top:20px}.workspace{grid-template-columns:230px minmax(0,1fr)}.workspace.no-plan{grid-template-columns:1fr}.context{display:none}.main{padding-right:0}.head-right{padding-top:22px}.plan{padding-right:18px}.main{padding-left:28px}}
+    @media(max-width:760px){.workspace,.workspace.no-plan{grid-template-columns:1fr}.plan{display:none}.main{padding:20px 4px 0;border-right:0}.head{grid-template-columns:1fr;padding-top:18px}.head-right{padding-top:0}h1{font-size:25px;line-height:32px}.goal{font-size:22px;line-height:32px}}
     """
   }
 
@@ -660,6 +675,12 @@ enum LoopHTMLRenderer {
       }
     };
     const rowAt = (target) => target && target.closest ? target.closest('[data-step-id]') : null;
+    const setHeadHeight = () => {
+      const head = document.querySelector('.head');
+      if (head) document.documentElement.style.setProperty('--head-h', head.offsetHeight + 'px');
+    };
+    window.addEventListener('resize', setHeadHeight);
+    setHeadHeight();
     document.addEventListener('click', (event) => {
       const link = event.target && event.target.closest ? event.target.closest('a') : null;
       if (link) {
@@ -707,6 +728,7 @@ private extension LoopHTMLDocument.DiffLine.Kind {
 final class LoopHTMLReadingView: NSView, WKScriptMessageHandler, WKNavigationDelegate {
   var onSelectStep: ((UUID) -> Void)?
   var onStepMenu: ((UUID, NSPoint) -> Void)?
+  var onOpenLink: ((URL) -> Void)?
   var onEscape: (() -> Void)? {
     didSet { updateEscapeMonitor() }
   }
@@ -788,6 +810,15 @@ final class LoopHTMLReadingView: NSView, WKScriptMessageHandler, WKNavigationDel
     guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
     if type == "scroll", let y = body["y"] as? Double {
       lastScrollY = y
+      return
+    }
+    if type == "link" {
+      guard let href = body["href"] as? String,
+        let url = URL(string: href),
+        let scheme = url.scheme?.lowercased(),
+        scheme == "http" || scheme == "https"
+      else { return }
+      onOpenLink?(url)
       return
     }
     guard let raw = body["id"] as? String, let id = UUID(uuidString: raw) else { return }

@@ -15,14 +15,14 @@
 - 最大化 Doc 的 HTML 包含完整 plan；focused 但未最大化的 Doc 不重复 plan，顶部 native step spine 继续负责跳转、右键 Dependencies / Report 和输出端口。这样普通画布树和连线不变。
 - 标题栏、revision/attempt 控件、主操作、输入框、确认流程仍由 AppKit 负责。HTML 只读；步骤点击和右键菜单通过 `WKScriptMessageHandler` 回到 Swift，由 Swift 校验 task/step 后再调用现有动作。
 - 固定模板只接受应用生成的标签和 CSS。Markdown 先转义 `<`，再由 `swift-markdown` 的 `HTMLFormatter` 输出；原始 HTML、图片和 `javascript:` / `data:` 链接被移除。WebView 禁止远程导航，没有外部字体、脚本或网络资源。
-- 当前 HTML 状态：`Accepted`（划线）、`Checks passed`、`Current`、`Needs review`、`Recheck pending`、`Blocked`、`Failed`、`Removed`、`Not started`。`Key` 尚未进入领域模型；`Gates N` 只在显式依赖边存在时作为行内说明。
+- 当前 HTML 状态：`Accepted`（划线）、`Checks passed`、`Current`、`Needs review`、`Recheck pending`、`Blocked`、`Failed`、`Removed`、`Not started`。`Key` 已进入领域模型和 Plan rail，带理由、按计划版本读取；`Gates N` 只在显式依赖边存在时作为行内说明。
 - 测试：`MosaicCanvasTests/LoopHTMLReadingTests.swift` 覆盖 Doc plan/状态、HTML 转义、Code diff 和 Verification checks。HTML 视图只在 focused/maximized 时创建，避免每个 preview tile 都常驻 WebKit 进程。
 - 这次实现修订了本文件第 7 节“不以每 Tile 一个 WebView 作为默认方案”：仍不把 WebView 作为所有 tile 的默认渲染器，只在 reading presentation 中启用，并保留 native fallback。
 
 - Doc / Code / Verification 的说明正文现在由 `MarkdownReading` 渲染；标题栏、状态带、步骤行、diff、检查行和操作区仍由结构化数据渲染，不经过 Markdown。
 - 支持 CommonMark 的标题、段落、强调、行内代码、链接、引用、有序/无序嵌套列表、分隔线、fenced code；支持 GFM 表格、删除线和只读任务列表。
 - 用户原话（Goal、问题报告、放弃原因）使用 `raw` 文本显示，`*`、`#` 等不会改变原话。
-- 当前限制：表格以等宽文本网格显示，没有独立横向滚动；链接显示 accent 与下划线并带 URL tooltip，但正文不能直接打开外部页面；代码块没有语法高亮；只有一档阅读密度，字号调节与代码复制尚未接入。
+- 当前限制：表格已提供独立横向滚动；链接可打开安全的 `http` / `https` 页面；代码块仍没有语法高亮；只有一档阅读密度，字号调节与代码复制尚未接入。
 - 实现：`MosaicPackage/Sources/MosaicCanvas/MarkdownReading.swift`；测试：`MosaicCanvasTests/MarkdownReadingTests.swift`。
 - 仍需：两档密度、可选字号、代码复制、表格横向滚动、链接路由、VoiceOver/跨块选择验收，以及代表性快照对照。
 

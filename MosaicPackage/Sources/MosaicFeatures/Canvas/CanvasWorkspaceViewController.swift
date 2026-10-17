@@ -97,6 +97,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
   public var onLoopDependenciesEditRequested: ((UUID, UUID) -> Void)?
+  public var onLoopKeyEditRequested: ((UUID, UUID) -> Void)?
   public var onLoopIssueDeferred: ((UUID, UUID) -> Void)?
   public var onLoopStartRepair: ((UUID, UUID) -> Void)?
   public var onLoopStartRecheck: ((UUID, UUID) -> Void)?
@@ -477,6 +478,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.loopDependenciesEditRequested = { [weak self] taskID, stepID in
       self?.onLoopDependenciesEditRequested?(taskID, stepID)
+    }
+    workspace.canvasView.callbacks.loopKeyEditRequested = { [weak self] taskID, stepID in
+      self?.onLoopKeyEditRequested?(taskID, stepID)
     }
     workspace.canvasView.callbacks.loopIssueDeferred = { [weak self] taskID, issueID in
       self?.onLoopIssueDeferred?(taskID, issueID)

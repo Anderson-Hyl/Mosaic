@@ -9,7 +9,8 @@ compared with the current Doc tile without inventing a second example.
   status row, 680 px reading column and a 200 px context rail.
 - `v3.html` — current production direction: open workspace, serif title and
   Goal, left plan rail, right context rail, checks at the end of the reading
-  column.
+  column. The demo marks step 2 as a Key step; Key is a reading marker, not a
+  gate.
 - `tile.html` — default Doc tile, 560 × 460; the body scrolls.
 - `plan-states.html` — focused mid-task plan: accepted, key, current,
   not started and removed rows.

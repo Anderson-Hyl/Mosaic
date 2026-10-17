@@ -89,6 +89,11 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         resetDependencies: { [weak windowController] task, step in
           windowController?.rootController?.driverLoopResetDependencies(task, stepID: step)
         },
+        setKey: { [weak windowController] task, step, isKey, rationale in
+          windowController?.rootController?.driverLoopSetKey(
+            task, stepID: step, isKey: isKey, rationale: rationale
+          )
+        },
         seedDemo: { [weak windowController] role in
           windowController?.rootController?.driverLoopSeedDemo(role)
         },

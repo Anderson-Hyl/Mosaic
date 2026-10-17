@@ -22,7 +22,8 @@ enum LoopDemoFixture {
     )
     let step2 = LoopPlanStep(
       id: UUID(), name: "Wire the guidance into the canvas", relation: .carried,
-      dependsOn: [step1.id]
+      dependsOn: [step1.id], isKey: true,
+      keyReason: "This is the behavior the room actually shows."
     )
     let step3 = LoopPlanStep(
       id: UUID(), name: "Keep the lobby unchanged", relation: .carried

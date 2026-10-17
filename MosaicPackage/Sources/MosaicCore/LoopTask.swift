@@ -436,6 +436,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   /// User corrections to dependency edges. Each edit names the plan revision
   /// it belongs to, so a new plan never inherits one silently.
   public var dependencyEdits: [LoopDependencyEdit] = []
+  /// User reading markers. Like dependency corrections, they are scoped to a
+  /// plan revision and never change execution.
+  public var keyEdits: [LoopKeyEdit] = []
 
   public var activeStepID: UUID { pointerStepID ?? id }
 
@@ -670,12 +673,27 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
 
   public func writingPlan(
     understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
-    observationGap: String? = nil, dependencies: [[Int]]? = nil
+    observationGap: String? = nil, dependencies: [[Int]]? = nil,
+    keySteps: [Int]? = nil, keyReason: String? = nil
   ) -> LoopTask {
     var copy = self
     let names = (steps ?? [stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     let policy: LoopDependencyPolicy = dependencies == nil ? .serialAssumption : .explicit
-    let adopted = adoptedSteps(named: names.isEmpty ? [stepTitle] : names, dependencies: dependencies)
+    var adopted = adoptedSteps(named: names.isEmpty ? [stepTitle] : names, dependencies: dependencies)
+    if let keySteps {
+      let ids = adopted.current.map(\.id)
+      let marked = Set(keySteps.compactMap { number -> UUID? in
+        guard number >= 1, number <= ids.count else { return nil }
+        return ids[number - 1]
+      })
+      let reason = keyReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+      adopted.current = adopted.current.map { step in
+        var step = step
+        step.isKey = marked.contains(step.id)
+        step.keyReason = step.isKey ? (reason?.isEmpty == false ? reason : nil) : nil
+        return step
+      }
+    }
     let hasReport = showsChange || showsVerification
     let live = adopted.current.first { $0.id == activeStepID }
       ?? adopted.removed.first { $0.id == activeStepID }
@@ -732,7 +750,10 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     for name in names {
       if let existing = previous.first(where: { $0.name == name && !used.contains($0.id) }) {
         used.insert(existing.id)
-        current.append(LoopPlanStep(id: existing.id, name: name, relation: .carried))
+        current.append(LoopPlanStep(
+          id: existing.id, name: name, relation: .carried,
+          isKey: existing.isKey, keyReason: existing.keyReason
+        ))
       } else if previous.isEmpty, current.isEmpty {
         current.append(LoopPlanStep(id: id, name: name, relation: .carried))
       } else {
@@ -953,6 +974,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     case snapshot, groups, checks
     case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
     case pointerStepID, keptSteps, issues, repair, recheckStepIDs, dependencyEdits
+    case keyEdits
   }
 
   public init(from decoder: Decoder) throws {
@@ -1009,6 +1031,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     dependencyEdits = try container.decodeIfPresent(
       [LoopDependencyEdit].self, forKey: .dependencyEdits
     ) ?? []
+    keyEdits = try container.decodeIfPresent([LoopKeyEdit].self, forKey: .keyEdits) ?? []
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -1055,6 +1078,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     if !dependencyEdits.isEmpty {
       try container.encode(dependencyEdits, forKey: .dependencyEdits)
+    }
+    if !keyEdits.isEmpty {
+      try container.encode(keyEdits, forKey: .keyEdits)
     }
   }
 }
@@ -1640,6 +1666,9 @@ public enum LoopPresentation {
         announcedRemoval = true
       }
       blocks.append(LoopBlock(.step, row.line))
+      if row.isKey, let reason = row.keyReason {
+        blocks.append(LoopBlock(.meta, "Key: \(reason)"))
+      }
     }
     if rows.contains(where: { $0.placed && !$0.hasOutput }) {
       blocks.append(LoopBlock(.step, "Steps that have not started have no output."))
