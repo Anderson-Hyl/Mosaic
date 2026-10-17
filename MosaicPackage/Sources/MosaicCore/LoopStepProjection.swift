@@ -158,7 +158,8 @@ public struct LoopStepProjection: Equatable, Sendable {
   public static let notStarted = "Not started"
   public static let insertedNotStarted = "Not started · added in this revision"
 
-  /// This prototype carries one live step, so the step id is the task id.
+  /// The task id is the live step id until a later step is opened; after
+  /// that the pointer carries the step id.
   public var stepID: UUID
   public var name: String
   public var index: Int
@@ -432,7 +433,9 @@ public struct LoopStepProjection: Equatable, Sendable {
         status = keptStatus
       }
     } else if step.relation == .inserted {
-      status = issue != nil ? "\(insertedNotStarted) · problem reported" : insertedNotStarted
+      status = issue != nil
+        ? "\(insertedNotStarted) · problem reported"
+        : dependency != nil ? "\(insertedNotStarted) · dependency needs review" : insertedNotStarted
     } else if !placed {
       if pointer {
         status = removed

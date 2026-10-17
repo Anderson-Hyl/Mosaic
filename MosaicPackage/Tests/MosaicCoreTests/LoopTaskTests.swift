@@ -1642,7 +1642,7 @@ struct LoopTaskTests {
   }
 }
 
-private func emptyRoomReview() -> LoopTask {
+func emptyRoomReview() -> LoopTask {
   let snapshot = LoopSnapshot.make(head: "abc1234", status: " M Canvas.swift", diff: "workspaceCount == 0")
   var task = LoopTask(
     id: UUID(),

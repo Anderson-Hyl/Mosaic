@@ -133,13 +133,8 @@ public extension LoopTask {
     guard !issues.contains(where: { $0.stepID == target && $0.text == trimmed && $0.status != .resolved })
     else { return self }
 
-    let placed = rows.filter(\.placed)
-    let index = placed.firstIndex { $0.id == target } ?? placed.count - 1
-    let policy = adoptedPlan?.dependencyPolicy ?? .serialAssumption
-    let planSteps = adoptedPlan?.planSteps ?? []
-    let affected = policy == .explicit && !planSteps.isEmpty
-      ? affectedSteps(for: target, in: planSteps, policy: policy)
-      : Array(placed.dropFirst(index + 1).map(\.id))
+    let impact = effectiveAffectedSteps(for: target)
+    let affected = impact.stepIDs
     let keptAttempt = keptSteps.first { $0.stepID == target }.flatMap { kept -> UUID? in
       if kept.attempts.indices.contains(kept.selectedAttempt) {
         return kept.attempts[kept.selectedAttempt].id
@@ -151,15 +146,12 @@ public extension LoopTask {
     copy.issues.append(LoopIssue(
       id: id, text: trimmed, stepID: target, attemptID: ownerAttempt,
       planRevision: activeRevision, affectedStepIDs: affected,
-      assumedSerialDependency: policy == .serialAssumption && !affected.isEmpty
+      assumedSerialDependency: impact.usesSerialAssumption
     ))
 
-    let pointerIndex = placed.firstIndex(where: \.isPointer) ?? 0
-    let stepWasBeforePointer = index < pointerIndex
     let affectsActiveStep = affected.contains(activeStepID)
     if [.planReady, .implementing, .awaitingReview].contains(phase),
-      target == activeStepID || affectsActiveStep
-        || (policy == .serialAssumption && stepWasBeforePointer) {
+      target == activeStepID || affectsActiveStep {
       copy.phase = .paused
       copy.failure = "A problem was reported on “\(row.name)”. No new work will be dispatched; the current step’s record is kept."
     }

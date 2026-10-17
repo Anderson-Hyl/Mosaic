@@ -34,12 +34,12 @@ public enum LoopPhase: String, Codable, Equatable, Sendable {
     case .legacy: "This record came from an early prototype. New tasks use a new goal."
     case .planning: "The agent is reading the project and settling the goal. Nothing is edited in this phase."
     case .planReady: "Add feedback in the original session, or start this step."
-    case .implementing: "This round implements only the first planned step, then records its change and checks."
+    case .implementing: "This round implements only the current planned step, then records its change and checks."
     case .awaitingReview: "Feedback in the original session can trigger a new plan; a redo creates a new attempt."
     case .stopping: "No new work is being scheduled; waiting for the stop receipt of the current turn. Existing changes are kept."
     case .executionUnknown: "The connection is gone, so it cannot confirm the original turn stopped. Interrupt in the original terminal and reconnect."
     case .paused: "Existing content is kept. Return to the original session to add feedback, or start again."
-    case .completed: "History is kept. This prototype implements only the first step; later steps are not done. The next task creates a new goal."
+    case .completed: "History is kept. Unfinished steps stay in the record; the next task creates a new goal."
     }
   }
 }

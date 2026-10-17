@@ -425,6 +425,10 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   /// Steps whose old evidence no longer covers the current code after a repair.
   public var recheckStepIDs: [UUID] = []
 
+  /// User corrections to dependency edges. Each edit names the plan revision
+  /// it belongs to, so a new plan never inherits one silently.
+  public var dependencyEdits: [LoopDependencyEdit] = []
+
   public var activeStepID: UUID { pointerStepID ?? id }
 
   public var canOpenNextStep: Bool {
@@ -691,19 +695,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     copy.activeRevision = copy.revisions.count - 1
     // A plan revision can move or insert steps after a reported problem. The
     // report keeps its words and original plan version; the impact list is
-    // recomputed against the plan that is actually adopted now.
-    for index in copy.issues.indices where copy.issues[index].status.blocksAdvance {
-      guard adopted.current.contains(where: { $0.id == copy.issues[index].stepID }) else {
-        copy.issues[index].affectedStepIDs = []
-        copy.issues[index].assumedSerialDependency = false
-        continue
-      }
-      let affected = copy.affectedSteps(
-        for: copy.issues[index].stepID, in: adopted.current, policy: policy
-      )
-      copy.issues[index].affectedStepIDs = affected
-      copy.issues[index].assumedSerialDependency = policy == .serialAssumption && !affected.isEmpty
-    }
+    // recomputed against the plan that is actually adopted now. Corrections
+    // from the previous revision are inactive, so this follows the new plan.
+    copy.recalculateDependencyImpacts()
     copy.recheckStepIDs.removeAll { id in !adopted.current.contains { $0.id == id } }
     if readingCurrent {
       copy.selectedRevision = copy.activeRevision
@@ -759,28 +753,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     return (current, removed)
   }
 
-  /// Steps affected by a problem on `stepID`: the serial prefix under the
-  /// default assumption, or the transitive dependents under explicit edges.
-  func affectedSteps(
-    for stepID: UUID, in steps: [LoopPlanStep], policy: LoopDependencyPolicy
-  ) -> [UUID] {
-    guard let index = steps.firstIndex(where: { $0.id == stepID }) else { return [] }
-    if policy == .serialAssumption {
-      return Array(steps.dropFirst(index + 1).map(\.id))
-    }
-    var affected: Set<UUID> = []
-    var frontier = [stepID]
-    while let current = frontier.popLast() {
-      for step in steps
-      where step.id != stepID && step.dependsOn.contains(current) && !affected.contains(step.id) {
-        affected.insert(step.id)
-        frontier.append(step.id)
-      }
-    }
-    return steps.map(\.id).filter { affected.contains($0) }
-  }
-
-  private func synthesizedPlanSteps(from revision: LoopRevision?) -> [LoopPlanStep] {
+  func synthesizedPlanSteps(from revision: LoopRevision?) -> [LoopPlanStep] {
     guard let revision, revision.understanding != "No understanding written yet." else { return [] }
     let names = (revision.steps ?? [revision.stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     return names.enumerated().map { index, name in
@@ -971,7 +944,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     case showsChange, showsVerification, recordedWhileClosed, newerPlanUnseen
     case snapshot, groups, checks
     case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
-    case pointerStepID, keptSteps, issues, repair, recheckStepIDs
+    case pointerStepID, keptSteps, issues, repair, recheckStepIDs, dependencyEdits
   }
 
   public init(from decoder: Decoder) throws {
@@ -1025,6 +998,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     issues = try container.decodeIfPresent([LoopIssue].self, forKey: .issues) ?? []
     repair = try container.decodeIfPresent(LoopRepair.self, forKey: .repair)
     recheckStepIDs = try container.decodeIfPresent([UUID].self, forKey: .recheckStepIDs) ?? []
+    dependencyEdits = try container.decodeIfPresent(
+      [LoopDependencyEdit].self, forKey: .dependencyEdits
+    ) ?? []
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -1068,6 +1044,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     if !recheckStepIDs.isEmpty {
       try container.encode(recheckStepIDs, forKey: .recheckStepIDs)
+    }
+    if !dependencyEdits.isEmpty {
+      try container.encode(dependencyEdits, forKey: .dependencyEdits)
     }
   }
 }
@@ -1660,23 +1639,72 @@ public enum LoopPresentation {
 
   static func dependencyLines(_ task: LoopTask) -> [LoopBlock] {
     guard let revision = task.revision else { return [] }
-    if revision.dependencyPolicy == .serialAssumption {
+    let rows = LoopStepProjection.rows(task).filter(\.placed)
+    let names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
+    let edges = task.dependencyEdges()
+    let edited = edges.filter { $0.source == .userCorrection }
+
+    let older = olderDependencyEditBlocks(task)
+    if revision.dependencyPolicy == .serialAssumption && edited.isEmpty {
       return [LoopBlock(
         .meta,
         "No explicit dependencies were recorded. Later steps are treated as serial dependents of earlier steps; this is an assumption."
-      )]
+      )] + older
     }
-    let steps = revision.planSteps ?? []
-    let edges = steps.compactMap { step -> String? in
-      let names = step.dependsOn.compactMap { id in steps.first { $0.id == id }?.name }
-      guard !names.isEmpty else { return nil }
-      return "“\(step.name)” depends on \(names.map { "“\($0)”" }.joined(separator: ", "))."
+
+    if edited.isEmpty {
+      let recorded = edges.compactMap { edge -> String? in
+        let upstream = edge.dependsOn.compactMap { names[$0] }
+        guard !upstream.isEmpty else { return nil }
+        return "“\(names[edge.stepID] ?? "A step")” depends on \(upstream.map { "“\($0)”" }.joined(separator: ", "))."
+      }
+      if recorded.isEmpty {
+        return [LoopBlock(.meta, "Dependencies were recorded: no step depends on another.")] + older
+      }
+      return [LoopBlock(.meta, "Dependencies were recorded.")]
+        + recorded.map { LoopBlock(.body, $0) } + older
     }
-    if edges.isEmpty {
-      return [LoopBlock(.meta, "Dependencies were recorded: no step depends on another.")]
+
+    var blocks: [LoopBlock] = []
+    let correctionCount = "You corrected \(edited.count) step\(edited.count == 1 ? "" : "s") on plan v\(task.activeRevision + 1)."
+    blocks.append(LoopBlock(
+      .meta,
+      revision.dependencyPolicy == .serialAssumption
+        ? "The plan used the serial assumption. \(correctionCount)"
+        : "Dependencies were recorded. \(correctionCount)"
+    ))
+    for edge in edges
+    where edge.source == .userCorrection || revision.dependencyPolicy == .explicit {
+      let upstream = edge.dependsOn.compactMap { names[$0] }
+      let name = names[edge.stepID] ?? "A step"
+      if upstream.isEmpty {
+        if edge.source == .userCorrection {
+          blocks.append(LoopBlock(.body, "“\(name)” is independent (you corrected this)."))
+        }
+      } else {
+        let line = "“\(name)” depends on \(upstream.map { "“\($0)”" }.joined(separator: ", "))."
+        blocks.append(LoopBlock(
+          .body, edge.source == .userCorrection ? line + " You corrected this." : line
+        ))
+      }
+      if edge.source == .userCorrection,
+        let rationale = task.dependencyEdit(for: edge.stepID)?.rationale {
+        blocks.append(LoopBlock(.meta, "Reason: \(rationale)"))
+      }
     }
-    return [LoopBlock(.meta, "Dependencies were recorded.")]
-      + edges.map { LoopBlock(.body, $0) }
+    if edges.contains(where: { $0.source == .serialAssumption && !$0.dependsOn.isEmpty }) {
+      blocks.append(LoopBlock(.meta, "Other steps still follow the serial assumption."))
+    }
+    return blocks + older
+  }
+
+  private static func olderDependencyEditBlocks(_ task: LoopTask) -> [LoopBlock] {
+    guard task.dependencyEdits.contains(where: { $0.planRevision != task.activeRevision })
+    else { return [] }
+    return [LoopBlock(
+      .meta,
+      "Dependency corrections from earlier plan versions are kept but do not apply to plan v\(task.activeRevision + 1). Review them if they still matter."
+    )]
   }
 
   static func issueBlocks(_ task: LoopTask) -> [LoopBlock] {
@@ -1690,8 +1718,14 @@ public enum LoopPresentation {
       var line = "“\(owner)” · \(issue.status.title)"
       if !affected.isEmpty {
         line += " · affects \(affected.joined(separator: ", "))"
+      } else if issue.status.blocksAdvance {
+        line += " · no later step is affected"
       }
       blocks.append(LoopBlock(.meta, line))
+      if issue.status.blocksAdvance,
+        task.effectiveAffectedSteps(for: issue.stepID).usesUserCorrection {
+        blocks.append(LoopBlock(.meta, "Impact recalculated after your correction."))
+      }
     }
     if task.issues.contains(where: { $0.assumedSerialDependency && $0.status.blocksAdvance }) {
       blocks.append(LoopBlock(
