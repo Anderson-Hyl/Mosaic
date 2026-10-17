@@ -422,7 +422,7 @@ func pinningAStepDoesNotChangeItsRecord() async throws {
   )
   var task = LoopTask(
     id: taskID, roomID: UUID(), sourceTileID: UUID(), directory: "/tmp",
-    revisions: [LoopRevision(goal: "目标", understanding: "理解", acceptance: "验收", stepTitle: "一步")],
+    revisions: [LoopRevision(goal: "Goal", understanding: "Understanding", acceptance: "Acceptance", stepTitle: "One step")],
     snapshot: LoopSnapshot.make(head: "abc", status: "", diff: ""),
     groups: [], checks: [], docTileID: doc.id.rawValue, codeTileID: UUID(), verificationTileID: UUID()
   )
@@ -455,15 +455,15 @@ func readingAStepDoesNotChangeTheRunningStep() async throws {
   var task = LoopTask(
     id: taskID, roomID: UUID(), sourceTileID: UUID(), directory: "/tmp",
     revisions: [LoopRevision(
-      goal: "目标", understanding: "理解", acceptance: "验收", stepTitle: "接入画布空态",
-      steps: ["接入画布空态", "核对创建与隐藏"],
+      goal: "Goal", understanding: "Understanding", acceptance: "Acceptance", stepTitle: "Wire up the empty canvas state",
+      steps: ["Wire up the empty canvas state", "Check create and hide"],
       planSteps: [
-        LoopPlanStep(id: taskID, name: "接入画布空态", relation: .carried),
-        LoopPlanStep(id: later, name: "核对创建与隐藏", relation: .carried),
+        LoopPlanStep(id: taskID, name: "Wire up the empty canvas state", relation: .carried),
+        LoopPlanStep(id: later, name: "Check create and hide", relation: .carried),
       ]
     )],
     snapshot: LoopSnapshot.make(head: "abc", status: "", diff: ""),
-    groups: [LoopDiffGroup(title: "空态", intent: "接入。", files: [])],
+    groups: [LoopDiffGroup(title: "Empty state", intent: "Wire it up.", files: [])],
     checks: [],
     docTileID: doc.id.rawValue, codeTileID: UUID(), verificationTileID: UUID()
   )
@@ -493,14 +493,14 @@ func openingTheNextStepDoesNotReplaceTheGoal() async throws {
   var task = LoopTask(
     id: UUID(), roomID: UUID(), sourceTileID: UUID(), directory: "/tmp/empty-room",
     revisions: [LoopRevision(
-      goal: "为空房间增加清楚的开始引导。", understanding: "普通空房间需要自己的显示条件。",
-      acceptance: "空房间显示引导，创建后隐藏。", stepTitle: "接入画布空态",
-      steps: ["接入画布空态", "核对创建与隐藏"], observationGap: "创建后隐藏引导仍待观察"
+      goal: "Add clear start guidance to an empty room.", understanding: "A plain empty room needs its own display condition.",
+      acceptance: "An empty room shows the guidance; hidden after a create.", stepTitle: "Wire up the empty canvas state",
+      steps: ["Wire up the empty canvas state", "Check create and hide"], observationGap: "guidance hiding after a create still to observe"
     )],
     snapshot: snapshot,
-    groups: [LoopDiffGroup(title: "空态", intent: "接入。", files: [])],
+    groups: [LoopDiffGroup(title: "Empty state", intent: "Wire it up.", files: [])],
     checks: [LoopCheck(
-      name: "空态条件测试", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "通过", snapshot: snapshot
+      name: "Empty-state condition test", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "Passed", snapshot: snapshot
     )],
     docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID()
   )
@@ -533,11 +533,11 @@ func openingTheNextStepDoesNotReplaceTheGoal() async throws {
   #expect(opened.docTileID == task.docTileID)
   #expect(opened.phase == .planReady)
   #expect(opened.keptSteps.first?.codeTileID == task.codeTileID)
-  #expect(store.state.nodes[id: code.id]?.title == "接入画布空态")
+  #expect(store.state.nodes[id: code.id]?.title == "Wire up the empty canvas state")
   #expect(store.state.nodes.count == 3)
   await store.send(.loopShowChange(
     task.id,
-    groups: [LoopDiffGroup(title: "隐藏", intent: "创建后隐藏引导。", files: [])],
+    groups: [LoopDiffGroup(title: "Hide", intent: "Hide the guidance after a create.", files: [])],
     snapshot: LoopSnapshot.make(head: "def5678", status: " M Canvas.swift", diff: "created"),
     whileClosed: false
   ))
@@ -547,8 +547,8 @@ func openingTheNextStepDoesNotReplaceTheGoal() async throws {
   let fresh = try #require(store.state.nodes[id: CanvasNodeID(rawValue: recorded.codeTileID)])
   let kept = try #require(store.state.nodes[id: code.id])
   #expect(fresh.id != kept.id)
-  #expect(fresh.title == "核对创建与隐藏")
-  #expect(kept.title == "接入画布空态")
+  #expect(fresh.title == "Check create and hide")
+  #expect(kept.title == "Wire up the empty canvas state")
   #expect(!fresh.frame.intersects(kept.frame))
   #expect(store.state.nodes[id: doc.id] != nil)
 }
@@ -564,19 +564,19 @@ func limitedAcceptRecordsTheReportAndDoesNotOpenAnotherStep() async throws {
     directory: "/tmp/empty-room",
     revisions: [
       LoopRevision(
-        goal: "为空房间增加清楚的开始引导。",
-        understanding: "普通空房间需要自己的显示条件。",
-        acceptance: "空房间显示引导，创建后隐藏。",
-        stepTitle: "接入画布空态",
-        steps: ["接入画布空态", "核对创建与隐藏", "完成整体回归"],
-        observationGap: "创建后隐藏引导仍待观察"
+        goal: "Add clear start guidance to an empty room.",
+        understanding: "A plain empty room needs its own display condition.",
+        acceptance: "An empty room shows the guidance; hidden after a create.",
+        stepTitle: "Wire up the empty canvas state",
+        steps: ["Wire up the empty canvas state", "Check create and hide", "Finish the full regression"],
+        observationGap: "guidance hiding after a create still to observe"
       ),
     ],
     snapshot: snapshot,
-    groups: [LoopDiffGroup(title: "空态", intent: "接入画布刷新。", files: [])],
+    groups: [LoopDiffGroup(title: "Empty state", intent: "Wire up the canvas refresh.", files: [])],
     checks: [
       LoopCheck(
-        name: "空态条件测试", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "通过",
+        name: "Empty-state condition test", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "Passed",
         snapshot: snapshot
       ),
     ],
@@ -591,20 +591,20 @@ func limitedAcceptRecordsTheReportAndDoesNotOpenAnotherStep() async throws {
     CanvasFeature()
   }
   await store.send(.loopLimitedAccept(task.id, planRevision: 4))
-  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "创建后引导还在。")) {
-    $0.loopTasks[0].attempts[0].observation = "创建后引导还在。"
+  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "The guidance is still there after a create.")) {
+    $0.loopTasks[0].attempts[0].observation = "The guidance is still there after a create."
   }
   let acceptance = LoopStepAcceptance(
     attemptID: task.attempts[0].id,
     planRevision: task.activeRevision,
     codeFingerprint: snapshot.fingerprint,
-    limitation: "创建后隐藏引导仍待观察"
+    limitation: "guidance hiding after a create still to observe"
   )
   await store.send(.loopLimitedAccept(task.id, planRevision: task.activeRevision)) {
     $0.loopTasks[0].acceptance = acceptance
   }
   await store.send(.loopLimitedAccept(task.id, planRevision: task.activeRevision))
-  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "再记一次"))
+  await store.send(.loopObservationRecorded(task.id, planRevision: task.activeRevision, "Record once more"))
   #expect(store.state.loopTasks[0].phase == .awaitingReview)
   #expect(store.state.loopTasks[0].attempts.count == 1)
 }

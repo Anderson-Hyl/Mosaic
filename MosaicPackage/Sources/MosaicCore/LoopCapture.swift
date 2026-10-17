@@ -39,7 +39,7 @@ public enum LoopGit {
     let patch = try output(["diff", "--no-ext-diff", "--no-textconv", "--binary", baseline, tree],
       directory: directory, allowed: [0])
     guard try currentSnapshot(directory: directory) == snapshot else {
-      throw LoopCaptureError.git("采集期间代码仍在变化，请等待写入完成后重试。")
+      throw LoopCaptureError.git("The code was still changing during capture. Wait for writes to finish, then retry.")
     }
     return LoopCapture(snapshot: snapshot, groups: LoopDiffGrouping.groups(from: patch), fromLastCommit: false)
   }
@@ -70,13 +70,13 @@ public enum LoopGit {
         defer { try? file.close() }
         while let data = try file.read(upToCount: 256 * 1024), !data.isEmpty { hash.update(data: data) }
       } else {
-        throw LoopCaptureError.git("本轮暂不支持子模块或特殊文件的验证指纹：\(path)")
+        throw LoopCaptureError.git("This round does not fingerprint submodules or special files: \(path)")
       }
     }
     let fingerprint = hash.finalize().map { String(format: "%02x", $0) }.joined()
     let dirty = !status.isEmpty
     return LoopSnapshot(head: head, fingerprint: fingerprint, dirty: dirty,
-      label: String(head.prefix(7)) + (dirty ? " · 有未提交改动" : ""))
+      label: String(head.prefix(7)) + (dirty ? " · uncommitted changes" : ""))
   }
 
   static func output(

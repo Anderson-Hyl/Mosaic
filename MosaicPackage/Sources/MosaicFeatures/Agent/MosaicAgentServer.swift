@@ -167,6 +167,7 @@ public final class MosaicAgentServer {
       // Terminal runtime — bounded text I/O, no PTY persistence
       startTerminalTool(),
       sendTerminalInputTool(),
+      sendAgentInputTool(),
       readTerminalTool(),
       // Window runtime — bind a tile to another app's window. Pixels and
       // focus only; nothing here clicks into the captured app.
@@ -1176,6 +1177,17 @@ public final class MosaicAgentServer {
             "Which agent CLI an agent tile enters. Agent tiles only.",
             values: AgentTool.allCases.map(\.rawValue)
           ),
+          "adapter": enumProperty(
+            """
+            Start this agent tile as a Mosaic-managed session instead of a \
+            plain CLI: Mosaic prepares the ACP adapter, checks the connection \
+            and hosts the conversation. Agent tiles only.
+            """,
+            values: ManagedAgentPreparation.packages.keys.sorted()
+          ),
+          "directory": stringProperty(
+            "Project directory for a managed session. Required with adapter."
+          ),
           "workspace_id": stringProperty(
             "Optional explicit workspace membership; must be in the loaded room."
           ),
@@ -1193,6 +1205,21 @@ public final class MosaicAgentServer {
       if agent != nil, kind != .agent {
         throw MCPToolFailure("agent applies to an agent tile; this one is a \(kind.rawValue).")
       }
+      let adapter = arguments["adapter"]?.stringValue
+      let directory = arguments["directory"]?.stringValue
+      if adapter != nil, kind != .agent {
+        throw MCPToolFailure("adapter applies to an agent tile; this one is a \(kind.rawValue).")
+      }
+      if adapter == nil, directory != nil {
+        throw MCPToolFailure("directory applies to a managed agent tile; pass adapter too.")
+      }
+      var isDirectory: ObjCBool = false
+      if let directory, !directory.hasPrefix("/")
+        || !FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory)
+        || !isDirectory.boolValue
+      {
+        throw MCPToolFailure("directory must be an existing absolute path.")
+      }
       let hasURL = arguments["url"] != nil
       let hasWindowID = arguments["window_id"] != nil
       if hasURL, hasWindowID {
@@ -1208,7 +1235,10 @@ public final class MosaicAgentServer {
       }
       // An agent tile's tool lives in the same text column a note's body does,
       // which is storage, not contract: callers name it with `agent`.
-      let content = agent?.rawValue ?? arguments["content"]?.stringValue ?? ""
+      var content = agent?.rawValue ?? arguments["content"]?.stringValue ?? ""
+      if let adapter, let directory {
+        content = ManagedAgentConfiguration(adapterID: adapter, directory: directory).contentValue
+      }
       var workspaceID: UUID?
       if let raw = arguments["workspace_id"]?.stringValue {
         guard let parsed = UUID(uuidString: raw) else {
@@ -1788,6 +1818,44 @@ public final class MosaicAgentServer {
 
   // MARK: Terminal runtime
 
+  private func sendAgentInputTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_send_agent_input",
+      description: """
+        Send a request to a Mosaic-managed agent tile — the ACP conversation \
+        Mosaic prepared for this tile. With Task loop on, the request is \
+        registered as this session's task before the model sees it, exactly \
+        like typing into the tile. Terminal-backed agent tiles take \
+        mosaic_send_terminal_input instead. The response never echoes the \
+        input content — only the sent byte count.
+        """,
+      inputSchema: objectSchema(
+        properties: [
+          "tile_id": stringProperty("Id of a managed agent tile on the loaded canvas."),
+          "text": stringProperty("UTF-8 request text (not logged back in the response)."),
+        ],
+        required: ["tile_id", "text"]
+      )
+    ) { @MainActor [self] arguments in
+      let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
+      guard let node = store.state.canvas.nodes[id: id], node.kind == .agent,
+        ManagedAgentConfiguration.parse(node.content) != nil
+      else {
+        throw MCPToolFailure("tile_id is not a managed agent tile on the loaded canvas.")
+      }
+      let text = try requireNonEmpty(arguments["text"], field: "text")
+      guard let managed = managedAgents else {
+        throw MCPToolFailure("No managed sessions are running.")
+      }
+      try managed.enqueue(id.rawValue, text: text)
+      return .object([
+        "tile_id": .string(id.rawValue.uuidString),
+        "byte_count": .number(Double(text.utf8.count)),
+        "submitted": .bool(true),
+      ])
+    }
+  }
+
   private func startTerminalTool() -> MCPTool {
     MCPTool(
       name: "mosaic_start_terminal",
@@ -1814,6 +1882,25 @@ public final class MosaicAgentServer {
       let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
       let node = try requireTerminalNode(id: id, store: store)
       let focus = arguments["focus"]?.boolValue ?? true
+
+      // A managed agent tile has no shell: its session is the ACP conversation
+      // Mosaic hosts. Starting it is preparing that session again.
+      if let configuration = ManagedAgentConfiguration.parse(node.content) {
+        guard let managed = self.managedAgents else {
+          throw MCPToolFailure("No managed sessions are running.")
+        }
+        managed.prepare(id.rawValue, configuration)
+        return .object([
+          "tile_id": .string(id.rawValue.uuidString),
+          "started": .bool(true),
+          "reused": .bool(false),
+          "is_running": .bool(ManagedAgentSessionStore.shared.entries[id.rawValue]?.phase == .ready),
+          "ready_for_input": .bool(ManagedAgentSessionStore.shared.entries[id.rawValue]?.phase == .ready),
+          "mode": .string("managed"),
+          "adapter": .string(configuration.adapterID),
+          "directory": .string(configuration.directory),
+        ])
+      }
 
       let directory = workingDirectory(for: node, store: store)
       let bound = Set(

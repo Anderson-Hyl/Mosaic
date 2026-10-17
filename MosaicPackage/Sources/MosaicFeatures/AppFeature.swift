@@ -955,17 +955,30 @@ public struct AppFeature {
   /// the tile and carries nothing.
   static func storedContent(for kind: CanvasNodeKind, _ content: String) -> String {
     switch kind {
-    case .note, .sticky, .text: content
-    case .agent: AgentTileConfiguration.parse(content: content)?.contentValue ?? ""
-    case .web: WebAddress(content)?.contentValue ?? ""
+    case .note, .sticky, .text:
+      return content
+    // An agent tile stores which CLI it enters — a plain one, or a managed
+    // session Mosaic hosts. Anything else is not a configuration at all.
+    case .agent:
+      if let managed = ManagedAgentConfiguration.parse(content) {
+        return managed.contentValue
+      }
+      return AgentTileConfiguration.parse(content: content)?.contentValue ?? ""
+    case .web:
+      return WebAddress(content)?.contentValue ?? ""
     // Normalized: garbage decodes to the default configuration, which
     // collapses back to empty content.
-    case .files: FilesTileConfiguration.parse(content: content).contentValue
-    case .git: GitTileConfiguration.parse(content: content).contentValue
-    case .drops: RainTileConfiguration.parse(content: content).contentValue
-    default: ""
+    case .files:
+      return FilesTileConfiguration.parse(content: content).contentValue
+    case .git:
+      return GitTileConfiguration.parse(content: content).contentValue
+    case .drops:
+      return RainTileConfiguration.parse(content: content).contentValue
+    default:
+      return ""
     }
   }
+
 
   /// Default size of a freshly placed workspace region.
   static let newRegionSize = CanvasSize(width: 640, height: 420)
@@ -1619,8 +1632,11 @@ public struct AppFeature {
           loopArmed: Self.storedLoopArms()
         )
         for task in state.canvas.loopTasks where task.isOpen || state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] != nil {
-          let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
-            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]!.frame
+          // Deleting a source tile takes the task's own tiles with it, and a
+          // record outlives them. A task with nothing left on the canvas has
+          // nothing to show; it is not a reason to refuse to open the room.
+          guard let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
+            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]?.frame else { continue }
           CanvasFeature.appendShownTiles(task, around: source, state: &state.canvas)
         }
         state.expandedWorkspaceID = nil
@@ -2994,8 +3010,11 @@ public struct AppFeature {
           loopArmed: Self.storedLoopArms()
         )
         for task in state.canvas.loopTasks where task.isOpen || state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)] != nil {
-          let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
-            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]!.frame
+          // Deleting a source tile takes the task's own tiles with it, and a
+          // record outlives them. A task with nothing left on the canvas has
+          // nothing to show; it is not a reason to refuse to open the room.
+          guard let source = state.canvas.nodes[id: CanvasNodeID(rawValue: task.sourceTileID)]?.frame
+            ?? state.canvas.nodes[id: CanvasNodeID(rawValue: task.docTileID)]?.frame else { continue }
           CanvasFeature.appendShownTiles(task, around: source, state: &state.canvas)
         }
         state.phase = .ready

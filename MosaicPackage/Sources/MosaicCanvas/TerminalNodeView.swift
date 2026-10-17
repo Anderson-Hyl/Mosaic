@@ -38,7 +38,7 @@ final class TerminalNodeView: NSView {
   private let avatarView = AgentAvatarView(frame: .zero)
   private var titleLeadingConstraint: NSLayoutConstraint?
   private let emptyState = TileEmptyState()
-  private let loopButton = NSSwitch()
+  private let loopButton = FirstMouseSwitch()
   private let loopLabel = NSTextField(labelWithString: "Loop")
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
@@ -338,16 +338,16 @@ final class TerminalNodeView: NSView {
     let connected = connection.isReady(tileID: nodeID.rawValue)
     loopButton.state = loopArmed ? .on : .off
     loopButton.isEnabled = connected || loopArmed
-    loopLabel.stringValue = connected ? "Loop" : loopArmed ? "Loop · 连接中断" : "Loop · 未接入"
+    loopLabel.stringValue = connected ? "Loop" : loopArmed ? "Loop · Connection lost" : "Loop · Not connected"
     let hint: String
     if loopArmed && !connected {
-      hint = "Loop 已开启，但接入已中断，不能开始新的受控回合。请确认原回合已停止后重新接入。"
+      hint = "Loop is on, but the connection was lost, so a new controlled turn cannot start. Confirm the original turn stopped, then reconnect."
     } else if connected {
-      hint = "当前会话已接通。打开后，下一条请求先规划，再由你开始实施。"
+      hint = "This session is connected. Once Loop is on, the next request plans first, then you start implementation."
     } else if appliedNode?.kind == .agent, appliedNode?.agentTool != .grok {
-      hint = "此 Agent 尚未接入 Task Loop，当前仍是普通会话。本次试验版本可使用新建的 Grok 会话。"
+      hint = "This agent is not connected to Task loop, so it is still a plain session. In this trial build, use a new Grok session."
     } else {
-      hint = connection.failure ?? "当前仍是普通会话。等待插件注册完成后，新建 Grok tile，连接成功后才能开启。"
+      hint = connection.failure ?? "Still a plain session. After the plugin finishes registering, create a Grok tile and connect it before turning Loop on."
     }
     loopButton.toolTip = hint
     loopLabel.toolTip = hint

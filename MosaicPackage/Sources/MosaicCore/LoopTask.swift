@@ -82,8 +82,8 @@ public struct LoopSnapshot: Equatable, Sendable, Codable {
   public static func make(head: String, status: String, diff: String) -> LoopSnapshot {
     let dirty = !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let fingerprint = LoopSnapshot.fingerprint(head: head, status: status, diff: diff)
-    let short = head.isEmpty ? "无提交" : String(head.prefix(7))
-    let label = dirty ? "\(short) · 有未提交改动" : short
+    let short = head.isEmpty ? "No commit" : String(head.prefix(7))
+    let label = dirty ? "\(short) · uncommitted changes" : short
     return LoopSnapshot(head: head, fingerprint: fingerprint, dirty: dirty, label: label)
   }
 
@@ -221,13 +221,31 @@ public struct LoopCheck: Equatable, Sendable, Codable {
     case name, command, exitCode, evidence, verdict, snapshot, arrival
   }
 
+  /// A verdict is persisted data. The app's copy is English, and records
+  /// written while it was still Chinese have to keep reading the same way: a
+  /// passed check is a passed check, not an unrecognized word.
+  static func legacyVerdict(_ raw: String) -> String {
+    switch raw {
+    case "通过": "Passed"
+    case "失败": "Failed"
+    case "结果未知": "Result unknown"
+    case "未执行": "Not run"
+    case "已观察": "Observed"
+    case "仍待观察": "Still to observe"
+    case "已采集": "Collected"
+    case "未采集": "Not collected"
+    case "待重做": "Redo pending"
+    default: raw
+    }
+  }
+
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     name = try container.decode(String.self, forKey: .name)
     command = try container.decode(String.self, forKey: .command)
     exitCode = try container.decodeIfPresent(Int.self, forKey: .exitCode)
     evidence = try container.decode(String.self, forKey: .evidence)
-    verdict = try container.decode(String.self, forKey: .verdict)
+    verdict = LoopCheck.legacyVerdict(try container.decode(String.self, forKey: .verdict))
     snapshot = try container.decodeIfPresent(LoopSnapshot.self, forKey: .snapshot)
     arrival = try container.decodeIfPresent(LoopCheckArrival.self, forKey: .arrival) ?? .recorded
   }
@@ -613,7 +631,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       removedSteps: adopted.removed.isEmpty ? nil : adopted.removed
     )
     // The first entry is only the user's request; once published, plans append.
-    if phase == .planning && revisions.count == 1 && revisions[0].understanding == "尚未写下理解。" {
+    if phase == .planning && revisions.count == 1 && revisions[0].understanding == "No understanding written yet." {
       copy.revisions[0] = revision
     } else {
       copy.revisions.append(revision)
@@ -628,7 +646,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     if showsChange || showsVerification {
       copy.phase = .paused
-      copy.failure = "计划已采用，保持暂停。尚未用完的实施许可已撤销。当前步骤仍是「\(copy.revision?.stepTitle ?? title)」。"
+      copy.failure = "Plan adopted; the loop stays paused. The unused implementation permit was revoked. The current step is still “\(copy.revision?.stepTitle ?? title)”."
     } else {
       copy.phase = .planReady
       copy.failure = nil
@@ -658,7 +676,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   private func synthesizedPlanSteps(from revision: LoopRevision?) -> [LoopPlanStep] {
-    guard let revision, revision.understanding != "尚未写下理解。" else { return [] }
+    guard let revision, revision.understanding != "No understanding written yet." else { return [] }
     let names = (revision.steps ?? [revision.stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     return names.enumerated().map { index, name in
       LoopPlanStep(id: LoopStepIdentity.id(taskID: id, index: index), name: name, relation: .carried)
@@ -708,7 +726,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       snapshot = copy.keptSteps[step].attempts[attempt].snapshot
     }
     let check = LoopCheck(
-      name: "行为验证", command: command, exitCode: exitCode, evidence: evidence, verdict: verdict,
+      name: "Behavior check", command: command, exitCode: exitCode, evidence: evidence, verdict: verdict,
       snapshot: attachSnapshot ? snapshot : nil,
       arrival: whileClosed ? .closed : (latestLive ? .recorded : .later)
     )
@@ -749,14 +767,14 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     guard attempts[index].groups.allSatisfy({ $0.files.isEmpty }) else { return self }
     let stored = notes.compactMap { note -> LoopCheck? in
       let name = note.name.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !name.isEmpty, note.verdict == "已观察" || note.verdict == "仍待观察" else { return nil }
+      guard !name.isEmpty, note.verdict == "Observed" || note.verdict == "Still to observe" else { return nil }
       return LoopCheck(name: name, command: "", exitCode: nil, evidence: "", verdict: note.verdict)
     }
     guard !stored.isEmpty else { return self }
     var copy = self
     let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmed.isEmpty {
-      copy.attempts[index].groups = [LoopDiffGroup(title: "调查", intent: trimmed, files: [])]
+      copy.attempts[index].groups = [LoopDiffGroup(title: "Investigation", intent: trimmed, files: [])]
     }
     copy.attempts[index].checks.append(contentsOf: stored)
     if copy.attempts[index].outcome == .waiting {
@@ -770,11 +788,11 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     !showsChange
       && attempt.groups.allSatisfy { $0.files.isEmpty }
       && !attempt.checks.isEmpty
-      && attempt.checks.allSatisfy { $0.exitCode == nil && ($0.verdict == "已观察" || $0.verdict == "仍待观察") }
+      && attempt.checks.allSatisfy { $0.exitCode == nil && ($0.verdict == "Observed" || $0.verdict == "Still to observe") }
   }
 
   func observationStillOpen(_ attempt: LoopAttempt) -> Bool {
-    readsAsInvestigation(attempt) && attempt.checks.contains { $0.verdict != "已观察" }
+    readsAsInvestigation(attempt) && attempt.checks.contains { $0.verdict != "Observed" }
   }
 
   /// Saves one observation on the current attempt. Does not accept the report or open another step.
@@ -950,20 +968,20 @@ public struct LoopCurrency: Equatable, Sendable {
       return LoopCurrency(
         matches: false,
         historical: historical,
-        currentLine: "读不到当前树。上面的结论仍只属于 \(recorded.label)。"
+        currentLine: "The current tree cannot be read. The verdict above still belongs only to \(recorded.label)."
       )
     }
     if live.fingerprint == recorded.fingerprint {
       return LoopCurrency(
         matches: true,
         historical: historical,
-        currentLine: "与这份快照一致。"
+        currentLine: "Matches this snapshot."
       )
     }
     return LoopCurrency(
       matches: false,
       historical: historical,
-      currentLine: "已不同。上面的结论只属于 \(recorded.label)，不是当前代码的结果。"
+      currentLine: "Changed. The verdict above belongs only to \(recorded.label), not to the current code."
     )
   }
 }
@@ -1013,8 +1031,8 @@ public struct LoopZoneLayout: Equatable, Sendable {
   }
 
   public static func split(_ blocks: [LoopBlock]) -> LoopZoneLayout {
-    guard let changeAt = blocks.firstIndex(where: { $0.tone == .title && $0.text == "改动" }),
-      let verifyAt = blocks.firstIndex(where: { $0.tone == .title && $0.text == "验证" }),
+    guard let changeAt = blocks.firstIndex(where: { $0.tone == .title && $0.text == "Change" }),
+      let verifyAt = blocks.firstIndex(where: { $0.tone == .title && $0.text == "Verification" }),
       changeAt < verifyAt
     else {
       return LoopZoneLayout(header: blocks, change: [], verification: [])
@@ -1043,7 +1061,7 @@ public struct LoopZoneLayout: Equatable, Sendable {
 public enum LoopPresentation {
   public static func doc(_ task: LoopTask, display: LoopDisplay = .plain) -> [LoopBlock] {
     guard let revision = task.revision else { return [] }
-    let unpublished = task.phase == .planning && revision.understanding == "尚未写下理解。"
+    let unpublished = task.phase == .planning && revision.understanding == "No understanding written yet."
     var blocks = [
       LoopBlock(.title, task.phase.title),
       LoopBlock(.body, task.failure ?? task.phase.detail),
@@ -1051,8 +1069,8 @@ public enum LoopPresentation {
     if task.phase == .planning {
       blocks.append(LoopBlock(
         .meta, unpublished
-          ? "这是草稿，还不能开始。"
-          : "正在规划。下面仍是上一份完整计划，还不能开始。"
+          ? "This is a draft; implementation cannot start yet."
+          : "Planning. Below is still the previous complete plan; implementation cannot start yet."
       ))
     }
     blocks.append(contentsOf: sharedJudgment(task, positioned: true, display: display))
@@ -1068,52 +1086,52 @@ public enum LoopPresentation {
       blocks.append(LoopBlock(.meta, line))
     }
     if display.folded {
-      blocks.append(LoopBlock(.meta, "产出已收起 · 记录仍在完整计划中"))
+      blocks.append(LoopBlock(.meta, "Output folded away · the record is still in the complete plan"))
     }
     if task.attempts.count > 1, task.selectedAttempt < task.attempts.count - 1 {
       blocks.append(LoopBlock(
-        .meta, "正在查看尝试 \(task.selectedAttempt + 1)。当前尝试是 \(task.attempts.count)。"
+        .meta, "Viewing attempt \(task.selectedAttempt + 1). The current attempt is \(task.attempts.count)."
       ))
     }
     if task.newerPlanUnseen {
-      blocks.append(LoopBlock(.meta, "新版本可看。"))
+      blocks.append(LoopBlock(.meta, "A newer version is available."))
     }
     if task.selectedRevision != task.activeRevision, task.revisions.indices.contains(task.activeRevision) {
       blocks.append(LoopBlock(
         .meta,
-        "正在查看计划 v\(task.selectedRevision + 1)。当前采用计划 v\(task.activeRevision + 1)。这一页不能批准，决定仍绑定当前采用的计划。"
+        "Viewing plan v\(task.selectedRevision + 1). The adopted plan is v\(task.activeRevision + 1). This page cannot approve anything; decisions stay bound to the adopted plan."
       ))
     }
     blocks.append(contentsOf: [
-      LoopBlock(.title, "目录"),
+      LoopBlock(.title, "Directory"),
       LoopBlock(.path, task.directory),
-      LoopBlock(.meta, "绑定在长出这张 Doc 时。终端里之后的 cd 不会改它。"),
-      LoopBlock(.title, "目标"),
+      LoopBlock(.meta, "Bound when this Doc was created. A later cd in the terminal does not change it."),
+      LoopBlock(.title, "Goal"),
       LoopBlock(.body, revision.goal),
     ])
     if !unpublished {
       blocks.append(contentsOf: [
-        LoopBlock(.title, "理解"),
+        LoopBlock(.title, "Understanding"),
         LoopBlock(.body, revision.understanding),
-        LoopBlock(.title, "验收"),
+        LoopBlock(.title, "Acceptance"),
         LoopBlock(.body, revision.acceptance),
-        LoopBlock(.title, "计划步骤"),
+        LoopBlock(.title, "Plan steps"),
       ])
       blocks.append(contentsOf: Self.planLines(task, display: display))
-      blocks.append(LoopBlock(.meta, "计划 \(task.selectedRevision + 1) / \(task.revisions.count)"))
+      blocks.append(LoopBlock(.meta, "Plan \(task.selectedRevision + 1) / \(task.revisions.count)"))
     }
     let arrivals = Self.lateArrivalLines(task)
     if !arrivals.isEmpty {
       blocks.append(contentsOf: arrivals.map { LoopBlock(.meta, $0) })
     } else if task.recordedWhileClosed {
-      blocks.append(LoopBlock(.meta, "有一次记入发生在循环关闭之后。"))
+      blocks.append(LoopBlock(.meta, "One record arrived after the loop was closed."))
     }
     if task.abandoned {
-      blocks.insert(LoopBlock(.body, "代码没有退回。"), at: 0)
+      blocks.insert(LoopBlock(.body, "The code was not rolled back."), at: 0)
       blocks.insert(LoopBlock(.body, task.abandonPrompt), at: 0)
-      blocks.insert(LoopBlock(.title, "方案已放弃"), at: 0)
+      blocks.insert(LoopBlock(.title, "Plan abandoned"), at: 0)
     } else if let waiting = task.attempts.last, waiting.outcome == .waiting {
-      blocks.append(LoopBlock(.title, "当前目标仍是这一步"))
+      blocks.append(LoopBlock(.title, "The current goal is still this step"))
       blocks.append(LoopBlock(.body, waiting.prompt))
     }
     return blocks
@@ -1122,24 +1140,24 @@ public enum LoopPresentation {
   public static func code(_ task: LoopTask, live: LoopSnapshot? = nil, display: LoopDisplay = .plain) -> [LoopBlock] {
     var blocks: [LoopBlock] = sharedJudgment(task, positioned: false, display: display)
     if task.abandoned {
-      blocks.append(LoopBlock(.title, "方案已放弃"))
-      blocks.append(LoopBlock(.body, "代码没有退回。"))
+      blocks.append(LoopBlock(.title, "Plan abandoned"))
+      blocks.append(LoopBlock(.body, "The code was not rolled back."))
     }
     if task.attempts.count > 1 {
       blocks.append(
-        LoopBlock(.meta, "尝试 \(task.selectedAttempt + 1) / \(task.attempts.count)")
+        LoopBlock(.meta, "Attempt \(task.selectedAttempt + 1) / \(task.attempts.count)")
       )
     }
     let attempt = task.attempt
     let acceptedThisAttempt = task.acceptance?.attemptID == attempt.id
       && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
     if attempt.outcome == .rejected, !acceptedThisAttempt {
-      blocks.append(LoopBlock(.meta, "这次尝试已被拒绝。"))
+      blocks.append(LoopBlock(.meta, "This attempt was rejected."))
     }
     if attempt.outcome == .waiting {
-      blocks.append(LoopBlock(.title, "待重做"))
+      blocks.append(LoopBlock(.title, "Redo pending"))
       blocks.append(LoopBlock(.body, attempt.prompt))
-      blocks.append(LoopBlock(.body, "还没有按这条意见改代码。上一份差异在前一次尝试里。"))
+      blocks.append(LoopBlock(.body, "The code has not been changed for this note yet. The previous diff is in the earlier attempt."))
       return blocks
     }
     if let evidence = investigationEvidence(task) {
@@ -1147,18 +1165,18 @@ public enum LoopPresentation {
       return blocks
     }
     blocks.append(
-      LoopBlock(.meta, "快照 \(attempt.snapshot.label)。工作区再改，这里仍是这一版。")
+      LoopBlock(.meta, "Snapshot \(attempt.snapshot.label). Later edits in the working tree do not change this version.")
     )
     let showingChange = task.showsChange || attempt.groups.contains { !$0.files.isEmpty }
     if showingChange {
-      blocks.append(LoopBlock(.title, "改动"))
+      blocks.append(LoopBlock(.title, "Change"))
       blocks.append(contentsOf: changeBody(attempt))
     } else if attempt.groups.isEmpty, !task.showsVerification {
-      blocks.append(LoopBlock(.body, "这一版没有可显示的差异。"))
+      blocks.append(LoopBlock(.body, "This version has no diff to show."))
     }
     let verification = verificationZone(task, live: live)
     if !verification.isEmpty, showingChange || task.showsVerification {
-      blocks.append(LoopBlock(.title, "验证"))
+      blocks.append(LoopBlock(.title, "Verification"))
       blocks.append(contentsOf: verification)
     }
     blocks.append(contentsOf: lateArrivalBlocks(task))
@@ -1167,7 +1185,7 @@ public enum LoopPresentation {
 
   static func changeBody(_ attempt: LoopAttempt) -> [LoopBlock] {
     if attempt.groups.isEmpty {
-      return [LoopBlock(.body, "这一版没有可显示的差异。")]
+      return [LoopBlock(.body, "This version has no diff to show.")]
     }
     var blocks: [LoopBlock] = []
     for group in attempt.groups {
@@ -1198,7 +1216,7 @@ public enum LoopPresentation {
     }
     blocks.append(contentsOf: reportedChange(task))
     if task.checks.filter(isShownCheck).isEmpty, task.showsChange || !task.groups.isEmpty {
-      blocks.append(LoopBlock(.body, "这一次还没有检查结果。"))
+      blocks.append(LoopBlock(.body, "No check result for this attempt yet."))
     } else {
       blocks.append(contentsOf: verificationDetail(task, live: live))
     }
@@ -1212,7 +1230,7 @@ public enum LoopPresentation {
     let results = task.checks.filter(isShownCheck)
     var blocks: [LoopBlock]
     if results.isEmpty {
-      blocks = attemptHasChange ? [LoopBlock(.body, "这一次还没有检查结果。")] : []
+      blocks = attemptHasChange ? [LoopBlock(.body, "No check result for this attempt yet.")] : []
     } else if task.showsVerification {
       blocks = verificationDetail(task, live: live)
     } else {
@@ -1227,14 +1245,14 @@ public enum LoopPresentation {
   static func investigationEvidence(_ task: LoopTask) -> [LoopBlock]? {
     let attempt = task.attempt
     guard task.readsAsInvestigation(attempt) else { return nil }
-    var blocks = [LoopBlock(.title, "调查证据")]
+    var blocks = [LoopBlock(.title, "Investigation evidence")]
     if let intent = attempt.groups.map(\.intent).map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
       blocks.append(LoopBlock(.body, intent))
     }
     for check in attempt.checks {
-      blocks.append(LoopBlock(.body, "\(check.name)：\(check.verdict)"))
+      blocks.append(LoopBlock(.body, "\(check.name): \(check.verdict)"))
     }
-    blocks.append(LoopBlock(.body, "本次调查没有文件改动。只展示已有证据，不留空的改动栏。"))
+    blocks.append(LoopBlock(.body, "This investigation changed no files. Only existing evidence is shown; no empty change column is left behind."))
     return blocks
   }
 
@@ -1282,18 +1300,18 @@ public enum LoopPresentation {
   ) -> String? {
     guard check.arrival != .recorded else { return nil }
     let label = check.command.isEmpty ? check.name : check.command
-    let owner = stepName.map { "「\($0)」的尝试 \(attemptNumber)" } ?? "尝试 \(attemptNumber)"
+    let owner = stepName.map { "attempt \(attemptNumber) of “\($0)”" } ?? "attempt \(attemptNumber)"
     switch check.arrival {
     case .recorded:
       return nil
     case .closed:
-      var text = "检查 \(label) 在关闭后返回；归属\(owner)"
-      if paused { text += "，目标仍暂停" }
-      text += "。"
-      if !stillCurrent { text += "不切换当前尝试。" }
+      var text = "Check \(label) returned after the loop closed; owner \(owner)"
+      if paused { text += ", goal still paused" }
+      text += "."
+      if !stillCurrent { text += " The current attempt does not change." }
       return text
     case .later:
-      return "检查 \(label) 晚到；归属\(owner)。不切换当前尝试。"
+      return "Check \(label) arrived late; owner \(owner). The current attempt does not change."
     }
   }
 
@@ -1310,12 +1328,12 @@ public enum LoopPresentation {
       guard earlier.snapshot.fingerprint != latest.snapshot.fingerprint else { continue }
       let recorded = earlier.checks.filter(isRecordedResult)
       guard !recorded.isEmpty else { continue }
-      let summary = recorded.map { checkSummary($0) }.joined(separator: "，")
-      var text = "尝试 \(offset + 1) 对 \(earlier.snapshot.label)：\(summary)"
+      let summary = recorded.map { checkSummary($0) }.joined(separator: ", ")
+      var text = "Attempt \(offset + 1) against \(earlier.snapshot.label): \(summary)"
       if earlierObservationStillOpen(task, attempt: earlier, checks: recorded) {
-        text += "，\(LoopStepProjection.observationOpen)"
+        text += ", \(LoopStepProjection.observationOpen)"
       }
-      text += "。那份记录不作为 \(latest.snapshot.label) 的通过证据。"
+      text += ". That record is not evidence that \(latest.snapshot.label) passed."
       lines.append(text)
     }
     return lines
@@ -1323,7 +1341,7 @@ public enum LoopPresentation {
 
   static func checkSummary(_ check: LoopCheck) -> String {
     let evidence = check.evidence.trimmingCharacters(in: .whitespacesAndNewlines)
-    if check.verdict == "通过", !evidence.isEmpty, !evidence.contains("\n") {
+    if check.verdict == "Passed", !evidence.isEmpty, !evidence.contains("\n") {
       return "\(check.name) \(evidence)"
     }
     return "\(check.name) · \(check.verdict)"
@@ -1333,8 +1351,8 @@ public enum LoopPresentation {
     _ task: LoopTask, attempt: LoopAttempt, checks: [LoopCheck]
   ) -> Bool {
     guard task.acceptance?.attemptID != attempt.id else { return false }
-    guard checks.contains(where: { $0.exitCode == 0 && $0.verdict == "通过" }),
-      !checks.contains(where: { $0.verdict == "失败" || ($0.exitCode != nil && $0.exitCode != 0) })
+    guard checks.contains(where: { $0.exitCode == 0 && $0.verdict == "Passed" }),
+      !checks.contains(where: { $0.verdict == "Failed" || ($0.exitCode != nil && $0.exitCode != 0) })
     else { return false }
     let revision = task.revisions.indices.contains(attempt.planRevision)
       ? task.revisions[attempt.planRevision] : task.adoptedPlan
@@ -1346,11 +1364,11 @@ public enum LoopPresentation {
   }
 
   static func isRecordedResult(_ check: LoopCheck) -> Bool {
-    check.exitCode != nil || check.verdict == "通过" || check.verdict == "失败"
+    check.exitCode != nil || check.verdict == "Passed" || check.verdict == "Failed"
   }
 
   static func isInterrupted(_ check: LoopCheck) -> Bool {
-    check.verdict == "结果未知" && check.exitCode == nil
+    check.verdict == "Result unknown" && check.exitCode == nil
   }
 
   static func isShownCheck(_ check: LoopCheck) -> Bool {
@@ -1359,31 +1377,31 @@ public enum LoopPresentation {
 
   static func verificationDetail(_ task: LoopTask, live: LoopSnapshot?) -> [LoopBlock] {
     let shown = task.checks.filter(isShownCheck)
-    let verdict = shown.isEmpty ? "未验证" :
-      (shown.allSatisfy { $0.exitCode == 0 && $0.verdict == "通过" } ? "已记录检查通过" :
-        (shown.allSatisfy(isInterrupted) ? "结果未知" : "有失败或未完成的检查"))
+    let verdict = shown.isEmpty ? "Unverified" :
+      (shown.allSatisfy { $0.exitCode == 0 && $0.verdict == "Passed" } ? "recorded checks passed" :
+        (shown.allSatisfy(isInterrupted) ? "Result unknown" : "a check failed or did not finish"))
     let currency = LoopCurrency.judge(recorded: task.snapshot, live: live, verdict: verdict)
     var blocks = [
-      LoopBlock(.title, "验收条件"),
+      LoopBlock(.title, "Acceptance"),
       LoopBlock(.body, task.revision?.acceptance ?? ""),
-      LoopBlock(.title, "实际检查"),
+      LoopBlock(.title, "Checks run"),
     ]
     for check in task.checks {
-      blocks.append(LoopBlock(.body, "\(check.name)：\(check.command)"))
-      let exit = check.exitCode.map { "退出码 \($0)" } ?? "没有退出码"
-      let status = check.verdict == "结果未知" ? "\(exit)。结果未知。\(check.evidence)" : "\(exit)。\(check.evidence)"
+      blocks.append(LoopBlock(.body, "\(check.name): \(check.command)"))
+      let exit = check.exitCode.map { "Exit code \($0)" } ?? "No exit code"
+      let status = check.verdict == "Result unknown" ? "\(exit). Result unknown. \(check.evidence)" : "\(exit). \(check.evidence)"
       blocks.append(LoopBlock(.meta, status))
     }
-    blocks.append(LoopBlock(.title, "结论"))
+    blocks.append(LoopBlock(.title, "Verdict"))
     blocks.append(LoopBlock(.historical, currency.historical))
-    blocks.append(LoopBlock(.title, "当前树"))
+    blocks.append(LoopBlock(.title, "Current tree"))
     blocks.append(LoopBlock(.current, currency.currentLine))
     if let step = LoopStepProjection.reading(task), let limitation = step.limitation, !step.isHistory {
-      blocks.append(LoopBlock(.body, "缺口：\(limitation)"))
+      blocks.append(LoopBlock(.body, "Gap: \(limitation)"))
     }
     if let acceptance = task.acceptance, acceptance.attemptID == task.attempt.id,
       acceptance.codeFingerprint == task.snapshot.fingerprint {
-      blocks.append(LoopBlock(.meta, "结果已由用户接受。"))
+      blocks.append(LoopBlock(.meta, "The user accepted this result."))
     }
     return blocks
   }
@@ -1397,39 +1415,39 @@ public enum LoopPresentation {
     }
     blocks.append(LoopBlock(.title, positioned ? step.headline : step.visibleJudgment))
     blocks.append(LoopBlock(
-      .meta, "尝试 \(step.attemptNumber) · 计划 v\(step.planVersion) · \(step.codeVersion)"
+      .meta, "Attempt \(step.attemptNumber) · plan v\(step.planVersion) · \(step.codeVersion)"
     ))
     if step.isHistory {
       blocks.append(LoopBlock(
-        .meta, "正在查看尝试 \(step.attemptNumber)。当前尝试是 \(step.liveAttemptNumber)。此页不改变当前尝试。"
+        .meta, "Viewing attempt \(step.attemptNumber). The current attempt is \(step.liveAttemptNumber). This page does not change the current attempt."
       ))
     }
     if step.judgment == LoopStepProjection.recheck {
-      blocks.append(LoopBlock(.body, "沿用记录只是核对，不恢复写代码的许可。"))
+      blocks.append(LoopBlock(.body, "Reusing the record only checks it; it does not restore permission to write code."))
     }
     if !step.isHistory, let reuse = task.recordReuse, reuse.adoptedPlanRevision == task.activeRevision,
       reuse.attemptID == task.attempts.last?.id, task.phase == .paused {
-      blocks.append(LoopBlock(.body, "记录已沿用。写代码的许可没有恢复。"))
+      blocks.append(LoopBlock(.body, "The record was reused. Permission to write code was not restored."))
     }
     if let limitation = step.limitation {
-      blocks.append(LoopBlock(.body, "限制：\(limitation)"))
+      blocks.append(LoopBlock(.body, "Limit: \(limitation)"))
     }
     if let line = decisionLine(step) {
       blocks.append(LoopBlock(.body, line))
     }
     if let observation = step.observation, !observation.isEmpty {
-      blocks.append(LoopBlock(.meta, "观察：\(observation)"))
+      blocks.append(LoopBlock(.meta, "Observation: \(observation)"))
     }
     return blocks
   }
 
   static func decisionLine(_ step: LoopStepProjection) -> String? {
-    let report = "尝试 \(step.attemptNumber)、计划 v\(step.planVersion)、\(step.codeVersion) 的步骤报告"
+    let report = "the step report for attempt \(step.attemptNumber), plan v\(step.planVersion), \(step.codeVersion)"
     switch step.decision {
     case .limitedAccept:
-      return "带限制接受\(report)。接受后停在这一步，不开始下一步。"
+      return "Accept with limit \(report). Accepting stops at this step and does not start the next one."
     case .accept:
-      return "接受\(report)。接受后停在这一步，不开始下一步。"
+      return "Accept \(report). Accepting stops at this step and does not start the next one."
     case nil:
       return nil
     }
@@ -1444,12 +1462,12 @@ public enum LoopPresentation {
     guard reading.id != pointer.id || !reading.hasOutput else { return [] }
     var lines: [String] = []
     if !reading.hasOutput {
-      lines.append("正在阅读「\(reading.name)」。这一步还没有产出。")
+      lines.append("Reading “\(reading.name)”. This step has no output yet.")
     } else if reading.id != pointer.id {
-      lines.append("正在阅读「\(reading.name)」。")
+      lines.append("Reading “\(reading.name)”.")
     }
     if reading.id != pointer.id {
-      lines.append("执行仍停在「\(pointer.name)」。")
+      lines.append("Execution is still on “\(pointer.name)”.")
     }
     return lines
   }
@@ -1463,13 +1481,13 @@ public enum LoopPresentation {
     var announcedRemoval = false
     for row in rows {
       if !row.placed, !announcedRemoval {
-        blocks.append(LoopBlock(.step, "已移出当前计划"))
+        blocks.append(LoopBlock(.step, "Removed from the current plan"))
         announcedRemoval = true
       }
       blocks.append(LoopBlock(.step, row.line))
     }
     if rows.contains(where: { $0.placed && !$0.hasOutput }) {
-      blocks.append(LoopBlock(.step, "未开始的步骤没有产出。"))
+      blocks.append(LoopBlock(.step, "Steps that have not started have no output."))
     }
     return blocks
   }
@@ -1480,12 +1498,12 @@ public enum LoopPresentation {
         .map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
     }
     var lines = steps.enumerated().map { index, step in
-      step.relation == .inserted ? "\(index + 1). \(step.name) · 未开始 · 本版新增" : "\(index + 1). \(step.name)"
+      step.relation == .inserted ? "\(index + 1). \(step.name) · Not started · added in this revision" : "\(index + 1). \(step.name)"
     }
     if let removed = revision.removedSteps, !removed.isEmpty {
-      lines.append("已移出当前计划")
+      lines.append("Removed from the current plan")
       for step in removed {
-        let number = step.formerNumber.map { "原 \($0)" } ?? "原"
+        let number = step.formerNumber.map { "was \($0)" } ?? "was"
         lines.append("\(number). \(step.name)")
       }
     }
@@ -1494,14 +1512,14 @@ public enum LoopPresentation {
 
   static func reportedChecks(_ task: LoopTask) -> [LoopBlock] {
     guard LoopStepProjection.reading(task) != nil, !task.attempt.checks.isEmpty else { return [] }
-    return [LoopBlock(.title, "检查")] + task.attempt.checks.map { LoopBlock(.body, "\($0.name) · \($0.verdict)") }
+    return [LoopBlock(.title, "Checks")] + task.attempt.checks.map { LoopBlock(.body, "\($0.name) · \($0.verdict)") }
   }
 
   static func reportedChange(_ task: LoopTask) -> [LoopBlock] {
     guard LoopStepProjection.reading(task) != nil else { return [] }
     let intent = task.attempt.groups.first?.intent.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     guard !intent.isEmpty else { return [] }
-    return [LoopBlock(.body, "改动：\(intent)")]
+    return [LoopBlock(.body, "Change: \(intent)")]
   }
 }
 
@@ -1522,7 +1540,7 @@ public enum LoopDiffGrouping {
       return parts[2]
     }
     if parts.count >= 3, parts[0] == "MosaicPackage", parts[1] == "Tests" {
-      return "\(parts[2]) 测试"
+      return "\(parts[2]) tests"
     }
     return parts.first ?? path
   }
@@ -1550,8 +1568,8 @@ public enum LoopDiffGrouping {
     if !noise.isEmpty {
       result.append(
         LoopDiffGroup(
-          title: "生成文件和媒体",
-          intent: "\(noise.count) 个文件收在这里，不参与阅读。",
+          title: "Generated files and media",
+          intent: "\(noise.count) files are collected here and left out of the reading.",
           files: noise
         )
       )
@@ -1664,9 +1682,9 @@ public enum LoopDiffGrouping {
 
   static func intent(for files: [LoopDiffFile]) -> String {
     let names = files.map { ($0.path as NSString).lastPathComponent }
-    guard let first = names.first else { return "没有文件" }
-    if names.count == 1 { return "改动在 \(first)。" }
-    return "改动在 \(first) 等 \(names.count) 个文件。"
+    guard let first = names.first else { return "No files" }
+    if names.count == 1 { return "Changed \(first)." }
+    return "Changed \(first) and \(names.count) files in total."
   }
 
   static func capped(_ patch: String, lines limit: Int) -> String {
@@ -1703,7 +1721,7 @@ public enum LoopStepLayout {
     var announcedRemoval = false
     for row in rows {
       if !row.placed, !announcedRemoval {
-        marks.append(Mark(row: nil, text: "已移出当前计划"))
+        marks.append(Mark(row: nil, text: "Removed from the current plan"))
         announcedRemoval = true
       }
       marks.append(Mark(row: row, text: row.line))
@@ -1800,42 +1818,42 @@ public enum LoopTree {
 public enum LoopCopy {
   public static func revisions(directory: String, fromLastCommit: Bool) -> [LoopRevision] {
     let reading = fromLastCommit
-      ? "工作区是干净的，Code 上放的是最近一次提交，用来看版式。"
-      : "Code 上是长出这一步时采集的工作区差异，包含暂存修改。"
+      ? "The working tree is clean, so Code shows the latest commit for layout reference."
+      : "Code shows the working-tree diff captured when this step was created, including staged edits."
     return [
       LoopRevision(
-        goal: "把这次检出里的改动读清楚。",
-        understanding: "先看这一步改了什么、结论属于哪一次快照。\(reading)",
-        acceptance: "能指出改动落在哪些文件，并且验证结论没有被后来的修改改写。",
-        stepTitle: "读这一步的差异"
+        goal: "Read the changes in this checkout clearly.",
+        understanding: "First see what this step changed and which snapshot the verdict belongs to. \(reading)",
+        acceptance: "You can name the files the change lands in and confirm the verdict was not rewritten by later edits.",
+        stepTitle: "Read this step's diff"
       ),
       LoopRevision(
-        goal: "只确认这一步的阅读是否成立，不继续往下做。",
-        understanding: "目录固定为 \(directory)。\(reading)",
-        acceptance: "Doc、Code、Verification 都指向同一次快照，当前树另行显示。",
-        stepTitle: "读这一步的差异"
+        goal: "Only confirm that this step reads correctly; do not continue further.",
+        understanding: "The directory is fixed at \(directory). \(reading)",
+        acceptance: "Doc, Code, and Verification all point at the same snapshot; the current tree is shown separately.",
+        stepTitle: "Read this step's diff"
       ),
     ]
   }
 
   public static func checks(snapshot: LoopSnapshot, fromLastCommit: Bool) -> [LoopCheck] {
     let evidence = fromLastCommit
-      ? "工作区没有未提交差异，阅读用的是最近一次提交。"
-      : "差异在长出分支时从 git diff HEAD 和未跟踪文本采集。"
+      ? "The working tree has no uncommitted diff, so the reading uses the latest commit."
+      : "The diff was captured from git diff HEAD and untracked text when the branch was created."
     return [
       LoopCheck(
-        name: "采集",
+        name: "Collect",
         command: "git diff HEAD",
         exitCode: 0,
         evidence: evidence,
-        verdict: "已采集"
+        verdict: "Collected"
       ),
       LoopCheck(
-        name: "行为验证",
-        command: "尚未指定",
+        name: "Behavior check",
+        command: "Not specified yet",
         exitCode: nil,
-        evidence: "这一步还没有跑行为检查。",
-        verdict: "未执行"
+        evidence: "No behavior check has run for this step yet.",
+        verdict: "Not run"
       ),
     ]
   }
@@ -1843,18 +1861,18 @@ public enum LoopCopy {
   public static func waitingChecks() -> [LoopCheck] {
     [
       LoopCheck(
-        name: "采集",
+        name: "Collect",
         command: "git diff HEAD",
         exitCode: nil,
-        evidence: "还没有按这条意见改代码。",
-        verdict: "待重做"
+        evidence: "The code has not been changed for this note yet.",
+        verdict: "Redo pending"
       ),
       LoopCheck(
-        name: "行为验证",
-        command: "尚未指定",
+        name: "Behavior check",
+        command: "Not specified yet",
         exitCode: nil,
-        evidence: "这一步还没有跑行为检查。",
-        verdict: "未执行"
+        evidence: "No behavior check has run for this step yet.",
+        verdict: "Not run"
       ),
     ]
   }

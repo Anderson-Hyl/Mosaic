@@ -23,6 +23,15 @@ public enum ControlCommand {
     "window.record.stop",
     "canvas.tiles",
     "tile.text",
+    "tile.loopText",
+    "hit.test",
+    "loop.arm",
+    "loop.advance",
+    "loop.retry",
+    "loop.list",
+    "loop.permission",
+    "loop.sessions",
+    "loop.select",
     "wait.text",
     "camera.to",
     "camera.info",
@@ -102,6 +111,51 @@ public enum ControlCommand {
 
   public static var chordDriver: ChordDriver?
 
+  /// The Task loop's decisions are the canvas's own buttons: start the step,
+  /// accept what it shows, redo it with a note. A script needs the same
+  /// decisions without hunting for the tile they are drawn on.
+  ///
+  /// These are the *user's* actions. They are installed by the app on this
+  /// debug-only socket and are deliberately absent from the MCP surface a
+  /// model can call: a model may publish a plan, never approve its own work.
+  public struct LoopDriver {
+    public var setArmed: (_ tileID: UUID, _ enabled: Bool) throws -> Bool
+    /// Returns the reason the decision did not apply, or nil when it did.
+    public var advance: (_ taskID: UUID) -> String?
+    /// The human "reading" a plan version, so the adopted one can be approved.
+    public var select: (_ taskID: UUID, _ revision: Int) -> String?
+    public var retry: (_ taskID: UUID, _ feedback: String) -> String?
+    public var tasks: () -> [[String: Any]]
+    public var sessions: () -> [[String: Any]]
+    public var decisionError: () -> String
+    public var rendered: (_ taskID: UUID) -> [String: Any]
+    public var answerPermission: (_ tileID: UUID, _ allowed: Bool) -> Bool
+
+    public init(
+      setArmed: @escaping (_ tileID: UUID, _ enabled: Bool) throws -> Bool,
+      advance: @escaping (_ taskID: UUID) -> String?,
+      select: @escaping (_ taskID: UUID, _ revision: Int) -> String?,
+      retry: @escaping (_ taskID: UUID, _ feedback: String) -> String?,
+      tasks: @escaping () -> [[String: Any]],
+      sessions: @escaping () -> [[String: Any]],
+      decisionError: @escaping () -> String,
+      rendered: @escaping (_ taskID: UUID) -> [String: Any],
+      answerPermission: @escaping (_ tileID: UUID, _ allowed: Bool) -> Bool
+    ) {
+      self.setArmed = setArmed
+      self.advance = advance
+      self.select = select
+      self.retry = retry
+      self.tasks = tasks
+      self.sessions = sessions
+      self.decisionError = decisionError
+      self.rendered = rendered
+      self.answerPermission = answerPermission
+    }
+  }
+
+  public static var loopDriver: LoopDriver?
+
   public static func run(_ request: Data) -> Data {
     guard
       let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
@@ -131,6 +185,10 @@ public enum ControlCommand {
       if let value = arguments[key] as? String { return value }
       if let fallback { return fallback }
       throw Failure.missing(key)
+    }
+    func uuid(_ key: String) throws -> UUID {
+      guard let value = UUID(uuidString: try string(key)) else { throw Failure.badUUID(key) }
+      return value
     }
     /// Where to act, in the canvas view. `worldX`/`worldY` say it in world
     /// coordinates instead: a composition is a layout of the canvas, and it
@@ -492,6 +550,55 @@ public enum ControlCommand {
       try UIDriver.key(try string("name"), modifiers: flags(arguments["modifiers"] as? String))
       return ["ok": true]
 
+    case "hit.test":
+      let at = try point()
+      return try UIDriver.hitReport(x: at.x, y: at.y)
+
+    case "loop.arm":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let tile = try uuid("tile")
+      let enabled = arguments["on"] as? Bool ?? true
+      return ["ok": true, "armed": try driver.setArmed(tile, enabled)]
+
+    case "loop.advance":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      guard let reason = driver.advance(try uuid("task")) else {
+        return ["ok": true, "scheduled": true]
+      }
+      return ["ok": true, "scheduled": false, "error": reason]
+
+    case "loop.select":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      guard let revision = arguments["revision"] as? Int else {
+        throw Failure.missing("revision")
+      }
+      let reason = driver.select(try uuid("task"), revision)
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.retry":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      guard let reason = driver.retry(try uuid("task"), try string("feedback")) else {
+        return ["ok": true, "scheduled": true]
+      }
+      return ["ok": true, "scheduled": false, "error": reason]
+
+    case "loop.list":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return ["ok": true, "tasks": driver.tasks()]
+
+    case "loop.sessions":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return ["ok": true, "sessions": driver.sessions(), "lastError": driver.decisionError()]
+
+    case "loop.permission":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let allowed = arguments["allow"] as? Bool ?? false
+      return ["ok": true, "answered": driver.answerPermission(try uuid("tile"), allowed)]
+
+    case "tile.loopText":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return try driver.rendered(uuid("task"))
+
     case "wait":
       RunLoop.current.run(until: Date(timeIntervalSinceNow: try double("seconds", 0.5)))
       return ["ok": true]
@@ -527,6 +634,8 @@ public enum ControlCommand {
     case noTile
     case noChordDriver
     case chordUnavailable(String)
+    case noLoopDriver
+    case badUUID(String)
 
     var description: String {
       switch self {
@@ -534,6 +643,8 @@ public enum ControlCommand {
       case let .unknown(name): "unknown command: \(name)"
       case .noTile: "no tile matches"
       case .noChordDriver: "chord driver not installed in this build"
+      case .noLoopDriver: "this build does not drive the Task loop"
+      case let .badUUID(key): "\(key) is not a UUID"
       case let .chordUnavailable(name): "\(name) is unavailable right now"
       }
     }

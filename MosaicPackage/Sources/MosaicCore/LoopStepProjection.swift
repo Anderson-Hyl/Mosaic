@@ -57,10 +57,10 @@ public enum LoopStepScope {
     guard !task.keptSteps.isEmpty else { return nil }
     let step = name(task)
     if task.phase == .planReady {
-      return "上一步已经接受。下一步是「\(step)」。开始这一步才会写代码。"
+      return "The previous step was accepted. The next step is “\(step)”. Implementation starts only when you start this step."
     }
     if task.phase == .implementing {
-      return "这一步只实施「\(step)」。已经接受的步骤保持原样。"
+      return "This step implements only “\(step)”. Accepted steps stay recorded."
     }
     return nil
   }
@@ -113,16 +113,16 @@ public struct LoopStepProjection: Equatable, Sendable {
     case accept
   }
 
-  public static let observationOpen = "人工观察未完成"
-  public static let observationPending = "观察未完成"
-  public static let checksPassed = "检查已通过"
-  public static let unverifiedChange = "当前改动尚未验证"
-  public static let accepted = "已接受"
-  public static let recheck = "原记录待核对"
-  public static let removed = "已移出"
-  public static let removedAccepted = "已接受 · 已移出"
-  public static let notStarted = "未开始"
-  public static let insertedNotStarted = "未开始 · 本版新增"
+  public static let observationOpen = "human observation still open"
+  public static let observationPending = "observation still open"
+  public static let checksPassed = "checks passed"
+  public static let unverifiedChange = "current change is not verified yet"
+  public static let accepted = "Accepted"
+  public static let recheck = "recorded result to recheck"
+  public static let removed = "Removed"
+  public static let removedAccepted = "Accepted · removed"
+  public static let notStarted = "Not started"
+  public static let insertedNotStarted = "Not started · added in this revision"
 
   /// This prototype carries one live step, so the step id is the task id.
   public var stepID: UUID
@@ -147,11 +147,11 @@ public struct LoopStepProjection: Equatable, Sendable {
     return "\(judgment) · \(displayMark)"
   }
 
-  /// Pin is a display mark. The stored judgment stays 「已接受」.
+  /// Pin is a display mark. The stored judgment stays “Accepted”.
   public func marked(_ display: LoopDisplay) -> LoopStepProjection {
     guard display.pinned, judgment == Self.accepted || judgment == Self.removedAccepted else { return self }
     var copy = self
-    copy.displayMark = "已钉住"
+    copy.displayMark = "pinned"
     if let range = copy.headline.range(of: judgment, options: .backwards) {
       copy.headline.replaceSubrange(range, with: copy.visibleJudgment)
     }
@@ -173,8 +173,8 @@ public struct LoopStepProjection: Equatable, Sendable {
     let gapSource = recordRevision ?? revision
     let gapOwner = gapSource.observationGapStepID ?? task.id
     let gap = task.activeStepID == gapOwner ? gapSource.observationGap : nil
-    let failed = attempt.checks.contains { $0.verdict == "失败" || ($0.exitCode != nil && $0.exitCode != 0) }
-    let passed = attempt.checks.contains { $0.exitCode == 0 && $0.verdict == "通过" }
+    let failed = attempt.checks.contains { $0.verdict == "Failed" || ($0.exitCode != nil && $0.exitCode != 0) }
+    let passed = attempt.checks.contains { $0.exitCode == 0 && $0.verdict == "Passed" }
     let hasChange = task.showsChange || attempt.groups.contains { !$0.files.isEmpty }
     let investigation = task.readsAsInvestigation(attempt)
     let acceptance = task.acceptance
@@ -225,8 +225,8 @@ public struct LoopStepProjection: Equatable, Sendable {
     let planVersion = attempt.planRevision + 1
     let attemptNumber = attemptIndex + 1
     let headline = place.removed
-      ? "原 \(place.index) · \(judgment)"
-      : "第 \(place.index) / \(place.count) 步 · \(judgment)"
+      ? "was \(place.index) · \(judgment)"
+      : "Step \(place.index) / \(place.count) · \(judgment)"
     return LoopStepProjection(
       stepID: task.activeStepID,
       name: place.name,
@@ -237,7 +237,7 @@ public struct LoopStepProjection: Equatable, Sendable {
       attemptNumber: attemptNumber,
       attemptID: attempt.id,
       planVersion: planVersion,
-      codeVersion: investigation ? "调查记录" : attempt.snapshot.label,
+      codeVersion: investigation ? "Investigation record" : attempt.snapshot.label,
       limitation: limitation,
       observation: attempt.observation,
       decision: decision,
@@ -260,13 +260,13 @@ public struct LoopStepProjection: Equatable, Sendable {
     let acceptedEarlier = task.acceptance?.attemptID == attempt.id
       && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
     let judgment = acceptedEarlier
-      ? "已接受 · 不作为尝试 \(liveAttemptNumber) 的通过"
-      : "历史记录 · 不作为尝试 \(liveAttemptNumber) 的通过"
+      ? "Accepted · not a pass for attempt \(liveAttemptNumber)"
+      : "History · not a pass for attempt \(liveAttemptNumber)"
     let limitation = acceptedEarlier && task.acceptance?.limitation.isEmpty == false
       ? task.acceptance?.limitation : nil
     let headline = place.removed
-      ? "原 \(place.index) · \(judgment)"
-      : "第 \(place.index) / \(place.count) 步 · \(judgment)"
+      ? "was \(place.index) · \(judgment)"
+      : "Step \(place.index) / \(place.count) · \(judgment)"
     return LoopStepProjection(
       stepID: task.activeStepID,
       name: place.name,
@@ -322,7 +322,7 @@ public struct LoopStepProjection: Equatable, Sendable {
 
   private static func placedSteps(_ task: LoopTask, revision: LoopRevision) -> [LoopPlanStep] {
     if let steps = revision.planSteps, !steps.isEmpty { return steps }
-    guard revision.understanding != "尚未写下理解。" else { return [] }
+    guard revision.understanding != "No understanding written yet." else { return [] }
     let names = (revision.steps ?? [revision.stepTitle])
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
@@ -374,7 +374,7 @@ public struct LoopStepProjection: Equatable, Sendable {
       acceptance.attemptID == attempt.id,
       acceptance.codeFingerprint == attempt.snapshot.fingerprint
     else { return nil }
-    return display.pinned ? "\(accepted) · 已钉住" : accepted
+    return display.pinned ? "\(accepted) · pinned" : accepted
   }
 }
 
@@ -393,7 +393,7 @@ public struct LoopStepRow: Equatable, Sendable, Identifiable {
     if placed {
       prefix = "\(number ?? 0). \(name)"
     } else {
-      let former = formerNumber.map { "原 \($0)" } ?? "原"
+      let former = formerNumber.map { "was \($0)" } ?? "was"
       prefix = "\(former). \(name)"
     }
     return status.isEmpty ? prefix : "\(prefix) · \(status)"

@@ -29,7 +29,7 @@ public final class AgentFaceCard: NSButton {
     didSet { updateTitleText() }
   }
 
-  /// Secondary Chinese label or subtitle (e.g., "经典双足").
+  /// Secondary label or subtitle (e.g., "Classic Biped").
   public var subtitle: String? {
     didSet { updateTitleText() }
   }

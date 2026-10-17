@@ -20,7 +20,7 @@ final class LoopCheckProcess: @unchecked Sendable {
   func run(command: String, directory: String, environment: [String: String],
     timeout: TimeInterval = 600, outputLimit: Int = 128 * 1024) async throws -> Result {
     guard lock.withLock({ if used { return false }; used = true; return true }) else {
-      throw ACPFailure(message: "检查进程不能重复启动。")
+      throw ACPFailure(message: "The check process cannot be started twice.")
     }
     return try await withTaskCancellationHandler {
       try await Task.detached(priority: .utility) {
@@ -32,9 +32,9 @@ final class LoopCheckProcess: @unchecked Sendable {
 
   private func execute(command: String, directory: String, environment: [String: String],
     timeout: TimeInterval, outputLimit: Int) throws -> Result {
-    guard !isCancelled else { return .init(output: "", interruption: "检查已撤回。", truncated: false) }
+    guard !isCancelled else { return .init(output: "", interruption: "The check was withdrawn.", truncated: false) }
     var descriptors: [Int32] = [0, 0]
-    guard pipe(&descriptors) == 0 else { throw ACPFailure(message: "无法创建检查输出管道。") }
+    guard pipe(&descriptors) == 0 else { throw ACPFailure(message: "Could not create the check output pipe.") }
     let readFD = descriptors[0], writeFD = descriptors[1]
     defer { close(readFD) }
     _ = fcntl(readFD, F_SETFL, O_NONBLOCK)
@@ -53,7 +53,7 @@ final class LoopCheckProcess: @unchecked Sendable {
     }
     setup |= posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
     setup |= posix_spawnattr_setpgroup(&attributes, 0)
-    guard setup == 0 else { close(writeFD); throw ACPFailure(message: "无法配置独立检查进程。") }
+    guard setup == 0 else { close(writeFD); throw ACPFailure(message: "Could not set up an isolated check process.") }
     // No login shell: startup scripts must not change the approved command.
     let argv = ["/bin/zsh", "-f", "-c", command].map { strdup($0) } + [nil]
     let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -65,7 +65,7 @@ final class LoopCheckProcess: @unchecked Sendable {
       }
     }
     close(writeFD)
-    guard launched == 0 else { throw ACPFailure(message: "检查无法启动：\(String(cString: strerror(launched)))") }
+    guard launched == 0 else { throw ACPFailure(message: "The check could not start: \(String(cString: strerror(launched)))") }
 
     let deadline = ProcessInfo.processInfo.systemUptime + max(0.01, timeout)
     var bytes = Data(), clipped = false, eof = false
@@ -88,7 +88,7 @@ final class LoopCheckProcess: @unchecked Sendable {
       drain()
       let now = ProcessInfo.processInfo.systemUptime
       if stoppedAt == nil, isCancelled || now >= deadline {
-        interruption = isCancelled ? "检查已取消。" : "检查超时。"
+        interruption = isCancelled ? "The check was cancelled." : "The check timed out."
         stoppedAt = now
         _ = kill(-pid, SIGTERM)
       }
@@ -100,21 +100,21 @@ final class LoopCheckProcess: @unchecked Sendable {
       if waited == 0, info.si_pid == pid {
         observedExit = true
         if info.si_code == CLD_EXITED { exitCode = Int(info.si_status) }
-        else { interruption = interruption ?? "检查被信号 \(info.si_status) 终止。" }
+        else { interruption = interruption ?? "The check was killed by signal \(info.si_status)." }
         var members = [pid_t](repeating: 0, count: 4096)
         let size = members.count * MemoryLayout<pid_t>.stride
         // proc_listpids returns bytes; convenience proc_list*pids wrappers
         // have different count units and must not be mixed here.
         let count = Int(proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), &members, Int32(size)))
         if count <= 0 || count >= size || members.prefix(count / MemoryLayout<pid_t>.stride).contains(where: { $0 > 0 && $0 != pid }) {
-          interruption = interruption ?? "检查仍有后台进程或无法确认进程组已空，结果未知。"
+          interruption = interruption ?? "The check still has background processes, or its process group could not be confirmed empty. Result unknown."
         }
         _ = kill(-pid, SIGKILL)
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
       } else if waited < 0, errno != EINTR {
         _ = kill(-pid, SIGKILL)
-        interruption = "无法取得检查退出状态。"
+        interruption = "Could not read the check exit status."
         observedExit = true
       } else {
         var pollDescriptor = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
@@ -128,10 +128,10 @@ final class LoopCheckProcess: @unchecked Sendable {
       drain()
       if !eof { usleep(5_000) }
     }
-    if !eof { interruption = interruption ?? "检查输出仍被其他进程占用，结果未知。" }
-    if isCancelled { interruption = interruption ?? "检查已取消。" }
+    if !eof { interruption = interruption ?? "The check output is still held by another process. Result unknown." }
+    if isCancelled { interruption = interruption ?? "The check was cancelled." }
     var output = String(decoding: bytes, as: UTF8.self)
-    if clipped { output += "\n[Mosaic：输出已截断]" }
+    if clipped { output += "\n[Mosaic: output truncated]" }
     return .init(exitCode: interruption == nil ? exitCode : nil, output: output,
       interruption: interruption, truncated: clipped)
   }

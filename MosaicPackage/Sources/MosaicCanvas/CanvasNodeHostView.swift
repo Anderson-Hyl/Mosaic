@@ -20,6 +20,7 @@ final class CanvasNodeHostView: NSView {
   private var isSettingCameraFrame = false
   private var appliedNode: CanvasNode?
   private var appliedIsSelected = false
+  private var appliedArmed = false
   private var appliedInWindow = false
   var isDeparting = false
   var prefersImmediateRemoval: Bool {
@@ -100,7 +101,8 @@ final class CanvasNodeHostView: NSView {
     theme: MosaicTheme = .standard,
     isOverviewing: Bool = false,
     attention: TileAttentionStore? = nil,
-    deferContent: Bool = false
+    deferContent: Bool = false,
+    armed: Bool = false
   ) {
     let supplementaryState = contentFactory.supplementaryState(for: node)
     // Skip until the host has been updated in a window — first responder
@@ -111,6 +113,7 @@ final class CanvasNodeHostView: NSView {
       appliedSupplementaryState == supplementaryState,
       self.tier == tier,
       appliedIsSelected == isSelected,
+      appliedArmed == armed,
       self.zoom == zoom,
       self.theme == theme,
       self.isOverviewing == isOverviewing
@@ -120,6 +123,7 @@ final class CanvasNodeHostView: NSView {
     appliedNode = node
     appliedSupplementaryState = supplementaryState
     appliedIsSelected = isSelected
+    appliedArmed = armed
     appliedInWindow = window != nil
     nodeID = node.id
     self.tier = tier

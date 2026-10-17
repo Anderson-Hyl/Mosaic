@@ -1648,7 +1648,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     if kind == .agent || kind == .terminal {
       entries.append(.item(MosaicContextMenuItem(
         id: Self.loopArmItemID,
-        title: "Task loop（Grok）",
+        title: "Task loop (Grok)",
         systemImage: "arrow.triangle.branch",
         isChecked: loopArmed
       )))

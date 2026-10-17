@@ -2548,6 +2548,20 @@ public final class InfiniteCanvasNSView: NSView {
           x: 0, y: 0,
           width: presented.width, height: presented.height
         )
+      } else if node.kind == .agent, ManagedAgentConfiguration.parse(node.content) != nil {
+        // A managed agent tile is SwiftUI inside an AppKit host. SwiftUI
+        // resolves a click in its own space, and a host whose `bounds` are the
+        // world size under a `frame` of the on-screen size resolves it against
+        // the wrong one — the tile's own controls answered only once the tile
+        // was maximized (zoom 1, no scaling). Lay the conversation out at the
+        // size it is drawn at, the way the presentation path does.
+        let backing = window?.backingScaleFactor ?? 2
+        viewRect = alignedRect(transform.viewRect(for: node.frame), scale: backing)
+        zoom = 1
+        layoutNode.frame = CanvasRect(
+          x: 0, y: 0,
+          width: viewRect.width, height: viewRect.height
+        )
       } else {
         let backing = window?.backingScaleFactor ?? 2
         viewRect = alignedRect(transform.viewRect(for: node.frame), scale: backing)
@@ -2576,7 +2590,8 @@ public final class InfiniteCanvasNSView: NSView {
           theme: theme,
           isOverviewing: snapshot.isOverviewing,
           attention: overviewAttentionStore(),
-          deferContent: deferNewContent
+          deferContent: deferNewContent,
+          armed: snapshot.loopArmed.contains(id.rawValue)
         )
         if animate, isModelMove, duration > 0, !rectsNearlyEqual(host.frame, viewRect) {
           NSAnimationContext.runAnimationGroup { context in
@@ -2607,7 +2622,8 @@ public final class InfiniteCanvasNSView: NSView {
           theme: theme,
           isOverviewing: snapshot.isOverviewing,
           attention: overviewAttentionStore(),
-          deferContent: deferNewContent
+          deferContent: deferNewContent,
+          armed: snapshot.loopArmed.contains(id.rawValue)
         )
         hostViews[id] = host
         // Culling attach (node already in the model) must not fade in — only

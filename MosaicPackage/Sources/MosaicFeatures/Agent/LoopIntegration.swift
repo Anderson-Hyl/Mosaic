@@ -10,13 +10,26 @@ public enum LoopIntegration {
     MosaicSupport.folderName == MosaicSupport.debugFolderName ? "mosaic-task-loop-debug" : "mosaic-task-loop"
   }
 
+  /// Where a Debug helper's coverage profile goes. The instrumented binary
+  /// creates its profile file at launch, in the directory the agent started it
+  /// in — the user's project — so the path has to be in the environment, not
+  /// fixed up after the fact.
+  public static var profileEnvironment: [String: String] {
+    let runtime = (try? MosaicSupport.directory().appendingPathComponent("Runtime", isDirectory: true))
+    guard let runtime else { return [:] }
+    try? FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
+    return ["LLVM_PROFILE_FILE": runtime.appendingPathComponent("helper-%p.profraw").path]
+  }
+
   public static func install(executable: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
     let root = home.appendingPathComponent(".grok/plugins/\(pluginName)")
     let hooks = root.appendingPathComponent("hooks")
     try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
     let quote = AgentLaunch.shellQuoted(executable)!
     let socket = MCPEndpoint.socketPath()
-    let command = "\(quote) --mosaic-loop-hook \(AgentLaunch.shellQuoted(socket)!)"
+    let profile = profileEnvironment["LLVM_PROFILE_FILE"]
+      .map { "LLVM_PROFILE_FILE=\(AgentLaunch.shellQuoted($0)!) " } ?? ""
+    let command = "\(profile)\(quote) --mosaic-loop-hook \(AgentLaunch.shellQuoted(socket)!)"
     var entries: [String: JSONValue] = [:]
     for event in ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopCancelled", "StopFailure", "SessionEnd"] {
       entries[event] = [["hooks": [["type": "command", "command": .string(command), "timeout": 15]]]]
@@ -25,7 +38,8 @@ public enum LoopIntegration {
       (root.appendingPathComponent("plugin.json"), ["name": .string(pluginName), "version": "0.3.0", "description": "Task loop for sessions hosted in Mosaic."]),
       (hooks.appendingPathComponent("hooks.json"), ["hooks": .object(entries)]),
       (root.appendingPathComponent(".mcp.json"), ["mcpServers": [.init(pluginName): ["command": .string(executable),
-        "args": ["--mosaic-loop-mcp", .string(socket)]]]])
+        "args": ["--mosaic-loop-mcp", .string(socket)],
+        "env": .object(profileEnvironment.mapValues { JSONValue.string($0) })]]])
     ]
     for (url, value) in files {
       let data = Data(value.encodedString().utf8)
@@ -113,7 +127,7 @@ public enum LoopIntegration {
         print(payload.encodedString())
       } catch {
         let kind = event["hookEventName"]?.stringValue ?? ""
-        let reason = "Mosaic Task loop 连接中断。本次受控请求未继续，请返回 Mosaic 核对接入。"
+        let reason = "The Mosaic Task loop connection was lost. This controlled request did not continue; return to Mosaic to check the connection."
         let result: JSONValue = kind == "stop" ? ["continue": false, "stopReason": .string(reason)] :
           ["decision": kind == "user_prompt_submit" ? "block" : "deny", "reason": .string(reason)]
         print(result.encodedString())
@@ -184,6 +198,13 @@ public enum LoopIntegration {
               var args = credentials
               args["bridge_id"] = .string(bridgeID)
               args["state"] = "heartbeat"
+              let reply = try? LoopSocket(path: path).call("mosaic_loop_transport", .object(args))
+              // A lease that lapsed (the host was busy, a sleep, a stall) stops
+              // trusting heartbeats until the bridge lists its tools again.
+              // The bridge is the one that listed them, so it may say so once
+              // more instead of staying dead for the rest of the session.
+              guard let reply, reply["error"] != nil else { return }
+              args["state"] = "listed"
               _ = try? LoopSocket(path: path).call("mosaic_loop_transport", .object(args))
             }
             heartbeat.resume()

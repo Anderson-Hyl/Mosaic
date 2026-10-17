@@ -1124,6 +1124,24 @@ public enum UIDriver {
 
   /// Canvas coordinates, top-left origin — the same space a screenshot is read
   /// in, so a script can be written against what the recording shows.
+  /// Who owns a point, named from the top of the hit chain down.
+  ///
+  /// A script that cannot act on something can first ask which view would
+  /// receive the click. A point that belongs to the canvas is not a point on
+  /// the tile the eye reads there.
+  public static func hitReport(x: Double, y: Double) throws -> [String: Any] {
+    let canvas = try canvas()
+    guard let window = canvas.window else { throw Failure.noWindow }
+    let point = windowPoint(x: x, y: y, in: canvas)
+    var chain: [String] = []
+    var view = window.contentView?.hitTest(point)
+    while let current = view {
+      chain.append(NSStringFromClass(Swift.type(of: current)))
+      view = current.superview
+    }
+    return ["ok": true, "x": x, "y": y, "chain": chain]
+  }
+
   private static func windowPoint(x: Double, y: Double, in canvas: NSView) -> NSPoint {
     let local = NSPoint(x: x, y: canvas.isFlipped ? y : canvas.bounds.height - y)
     return canvas.convert(local, to: nil)

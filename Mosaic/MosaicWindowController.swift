@@ -12,7 +12,7 @@ final class MosaicWindowController: NSWindowController, NSWindowDelegate {
     let rootController = MosaicRootViewController()
     rootController.onSendFeedback = { Feedback.openEmailDraft() }
 
-    let window = NSWindow(
+    let window = MosaicWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1_120, height: 760),
       styleMask: [.closable, .miniaturizable, .resizable, .titled],
       backing: .buffered,

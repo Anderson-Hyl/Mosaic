@@ -108,15 +108,15 @@ struct ManagedAgentFlowTests {
     try await wait { state.entries[h.source]?.phase == .ready }
     #expect(state.entries[h.source]?.loopAvailable == true)
     try h.server.setLoopEnabled(.init(rawValue: h.source), enabled: true)
-    try coordinator.enqueue(h.source, text: "新建房间时增加提示")
+    try coordinator.enqueue(h.source, text: "Add guidance when a room is created")
     try await wait { state.entries[h.source]?.phase == .ready }
     #expect(h.task.phase == .planReady)
-    #expect(h.task.revisions.first?.goal == "新建房间时增加提示")
+    #expect(h.task.revisions.first?.goal == "Add guidance when a room is created")
     #expect(h.store.state.canvas.nodes.filter { $0.kind.isLoop }.map(\.kind) == [.loopDoc])
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("should-not-exist").path))
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("planning-should-not-run").path))
     try await h.server.advanceLoop(h.task.id, decision: LoopDecisionContext(h.task))
-    try await wait { state.entries[h.source]?.permission?.title == "运行本步骤的检查？" }
+    try await wait { state.entries[h.source]?.permission?.title == "Run this step's check?" }
     let checkPermission = try #require(state.entries[h.source]?.permission?.id)
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".git/check-count").path))
     if checkOutcome == "change" { try "changed after approval display".write(to: root.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8) }
@@ -132,29 +132,29 @@ struct ManagedAgentFlowTests {
       #expect(h.task.phase == .awaitingReview)
       #expect(h.task.attempts.last?.checks.count == 1)
       #expect(h.task.attempts.last?.checks.last?.exitCode == 0)
-      #expect(h.task.attempts.last?.checks.last?.verdict == "通过")
+      #expect(h.task.attempts.last?.checks.last?.verdict == "Passed")
       #expect(try String(contentsOf: root.appendingPathComponent(".git/check-count"), encoding: .utf8) == "once")
     case "cancel":
       #expect(h.task.phase == .paused)
       #expect(h.task.attempts.last?.checks.last?.exitCode == nil)
-      #expect(h.task.attempts.last?.checks.last?.verdict == "结果未知")
+      #expect(h.task.attempts.last?.checks.last?.verdict == "Result unknown")
       #expect(h.task.recordedWhileClosed)
       try h.server.setLoopEnabled(.init(rawValue: h.source), enabled: true)
     case "disconnect":
       #expect(h.task.phase == .executionUnknown)
       #expect(h.task.attempts.last?.checks.last?.exitCode == nil)
-      #expect(h.task.attempts.last?.checks.last?.verdict == "结果未知")
+      #expect(h.task.attempts.last?.checks.last?.verdict == "Result unknown")
       #expect(state.entries[h.source]?.loopAvailable == false)
       return
     case "mutate_during":
       #expect(h.task.attempts.last?.checks.last?.exitCode == nil)
-      #expect(h.task.attempts.last?.checks.last?.verdict == "结果未知")
+      #expect(h.task.attempts.last?.checks.last?.verdict == "Result unknown")
       #expect(h.task.attempts.last?.checks.last?.snapshot == nil)
     default:
       #expect(h.task.attempts.last?.checks.isEmpty == true)
       #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".git/check-count").path))
     }
-    try coordinator.enqueue(h.source, text: "HOLD_REQUEST 补充需求")
+    try coordinator.enqueue(h.source, text: "HOLD_REQUEST extra requirement")
     try await wait { h.task.phase == .planning }
     try h.server.setLoopEnabled(.init(rawValue: h.source), enabled: false)
     #expect(!h.store.state.canvas.loopArmed.contains(h.source))

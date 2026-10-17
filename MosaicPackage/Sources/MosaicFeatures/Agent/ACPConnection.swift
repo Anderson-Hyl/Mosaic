@@ -29,7 +29,7 @@ actor ACPConnection {
 
   func start(executable: String, arguments: [String], directory: String,
     environment: [String: String], handler: @escaping Handler) throws {
-    guard !started, !closed else { throw ACPFailure(message: "连接已经启动或关闭。") }
+    guard !started, !closed else { throw ACPFailure(message: "The connection is already started or closed.") }
     started = true
     self.handler = handler
     process.executableURL = URL(fileURLWithPath: executable)
@@ -59,16 +59,16 @@ actor ACPConnection {
       for await (isError, data) in stream {
         guard let self else { return }
         if isError { await self.appendDiagnostic(data) }
-        else if data.isEmpty { await self.finish("Agent 连接已关闭。") }
+        else if data.isEmpty { await self.finish("The Agent connection is closed.") }
         else { await self.receive(data) }
       }
     }
     do { try process.run() }
-    catch { finish("无法启动 Agent：\(error.localizedDescription)"); throw error }
+    catch { finish("Could not start the Agent: \(error.localizedDescription)"); throw error }
   }
 
   func request(_ method: String, _ params: JSONValue, timeout: TimeInterval = 30) async throws -> JSONValue {
-    guard started, !closed else { throw ACPFailure(message: "Agent 尚未连接。") }
+    guard started, !closed else { throw ACPFailure(message: "The Agent is not connected.") }
     try Task.checkCancellation()
     nextID += 1
     let id = nextID
@@ -77,29 +77,29 @@ actor ACPConnection {
         pending[id] = continuation
         deadlines[id] = Task { [weak self] in
           do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
-          await self?.failRequest(id, "Agent 未在限定时间内响应 \(method)。")
+          await self?.failRequest(id, "The Agent did not answer \(method) in time.")
         }
         do { try send(["jsonrpc": "2.0", "id": .number(Double(id)), "method": .string(method), "params": params]) }
         catch { failRequest(id, error.localizedDescription) }
       }
     } onCancel: {
-      Task { await self.failRequest(id, "请求已取消。") }
+      Task { await self.failRequest(id, "The request was cancelled.") }
     }
   }
 
   func notify(_ method: String, _ params: JSONValue) throws {
-    guard !closed else { throw ACPFailure(message: "Agent 连接已关闭。") }
+    guard !closed else { throw ACPFailure(message: "The Agent connection is closed.") }
     try send(["jsonrpc": "2.0", "method": .string(method), "params": params])
   }
 
   func close() {
-    finish("会话已关闭。")
+    finish("The session is closed.")
     if process.isRunning { process.terminate() }
   }
 
   private func send(_ value: JSONValue) throws {
     let data = Data((value.encodedString() + "\n").utf8)
-    guard data.count <= Self.maximumFrame else { throw ACPFailure(message: "协议消息过大。") }
+    guard data.count <= Self.maximumFrame else { throw ACPFailure(message: "The protocol message is too large.") }
     // A peer that stops reading must not trap this actor in a pipe write and
     // prevent cancellation/close from ever being handled.
     let descriptor = input.fileHandleForWriting.fileDescriptor
@@ -115,7 +115,7 @@ actor ACPConnection {
           _ = poll(&ready, 1, 50)
           continue
         }
-        throw ACPFailure(message: "Agent 输入通道无响应，消息未能完整发送。")
+        throw ACPFailure(message: "The Agent input channel did not respond, so the message was not sent in full.")
       }
     }
   }
@@ -133,7 +133,7 @@ actor ACPConnection {
       guard line.count <= Self.maximumFrame,
         let message = try? JSONDecoder().decode(JSONValue.self, from: line),
         message["jsonrpc"]?.stringValue == "2.0" else {
-        finish("Agent 返回了无效的 ACP 消息。")
+        finish("The Agent returned an invalid ACP message.")
         if process.isRunning { process.terminate() }
         return
       }
@@ -155,14 +155,14 @@ actor ACPConnection {
         let continuation = pending.removeValue(forKey: id) {
         deadlines.removeValue(forKey: id)?.cancel()
         if let error = message["error"] {
-          continuation.resume(throwing: ACPFailure(message: error["message"]?.stringValue ?? "Agent 拒绝了请求。",
+          continuation.resume(throwing: ACPFailure(message: error["message"]?.stringValue ?? "The Agent rejected the request.",
             code: error["code"]?.numberValue.flatMap(Int.init(exactly:))))
         } else if let result = message["result"] { continuation.resume(returning: result) }
-        else { continuation.resume(throwing: ACPFailure(message: "Agent 响应缺少结果。")) }
+        else { continuation.resume(throwing: ACPFailure(message: "The Agent response has no result.")) }
       }
     }
     if buffer.count > Self.maximumFrame {
-      finish("Agent 返回的协议消息过大。")
+      finish("The Agent returned a protocol message that is too large.")
       if process.isRunning { process.terminate() }
     }
   }

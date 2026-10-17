@@ -66,11 +66,11 @@ final class LoopNodeView: NSView {
   private let revisions = NSSegmentedControl()
   private let attemptsControl = NSSegmentedControl()
   private let focusControl = NSSegmentedControl()
-  private let foldButton = NSButton(title: "Fold", target: nil, action: nil)
-  private let pinButton = NSButton(title: "钉住", target: nil, action: nil)
+  private let foldButton = FirstMouseButton(title: "Fold", target: nil, action: nil)
+  private let pinButton = FirstMouseButton(title: "Pin", target: nil, action: nil)
   private let promptField = NSTextField()
-  private let actionButton = NSButton(title: "重做这一步", target: nil, action: nil)
-  private let decisionButton = NSButton(title: "带限制接受", target: nil, action: nil)
+  private let actionButton = FirstMouseButton(title: "Redo this step", target: nil, action: nil)
+  private let decisionButton = FirstMouseButton(title: "Accept with limit", target: nil, action: nil)
   private var decisionButtonWidth: NSLayoutConstraint?
   private var decisionGap: NSLayoutConstraint?
   private let body = NSTextView()
@@ -120,7 +120,7 @@ final class LoopNodeView: NSView {
     revisions.segmentCount = 2
     revisions.setLabel("v1", forSegment: 0)
     revisions.setLabel("v2", forSegment: 1)
-    revisions.setAccessibilityLabel("计划版本")
+    revisions.setAccessibilityLabel("Plan version")
     revisions.trackingMode = .selectOne
     revisions.target = self
     revisions.action = #selector(revisionChanged)
@@ -134,14 +134,14 @@ final class LoopNodeView: NSView {
     attemptsControl.translatesAutoresizingMaskIntoConstraints = false
     addSubview(attemptsControl)
     focusControl.segmentCount = 3
-    focusControl.setLabel("总览", forSegment: 0)
-    focusControl.setLabel("改动", forSegment: 1)
-    focusControl.setLabel("验证", forSegment: 2)
+    focusControl.setLabel("Overview", forSegment: 0)
+    focusControl.setLabel("Change", forSegment: 1)
+    focusControl.setLabel("Verification", forSegment: 2)
     focusControl.trackingMode = .selectOne
     focusControl.selectedSegment = 0
     focusControl.target = self
     focusControl.action = #selector(focusChanged)
-    focusControl.setAccessibilityLabel("阅读")
+    focusControl.setAccessibilityLabel("Reading")
     focusControl.font = theme.fontCaption
     focusControl.translatesAutoresizingMaskIntoConstraints = false
     focusControl.isHidden = true
@@ -157,10 +157,10 @@ final class LoopNodeView: NSView {
     pinButton.action = #selector(pinChanged)
     pinButton.bezelStyle = .rounded
     pinButton.font = theme.fontCaption
-    pinButton.setAccessibilityLabel("钉住")
+    pinButton.setAccessibilityLabel("Pin")
     pinButton.translatesAutoresizingMaskIntoConstraints = false
     addSubview(pinButton)
-    promptField.placeholderString = "这一步哪里不对"
+    promptField.placeholderString = "What is wrong with this step"
     promptField.font = theme.fontCaption
     promptField.translatesAutoresizingMaskIntoConstraints = false
     addSubview(promptField)
@@ -186,9 +186,9 @@ final class LoopNodeView: NSView {
     configureReading(headerBody, in: headerScroll)
     configureReading(changeBody, in: changeScroll)
     configureReading(verifyBody, in: verifyScroll)
-    headerBody.setAccessibilityLabel("步骤判断")
-    changeScroll.setAccessibilityLabel("改动")
-    verifyScroll.setAccessibilityLabel("验证")
+    headerBody.setAccessibilityLabel("Step judgment")
+    changeScroll.setAccessibilityLabel("Change")
+    verifyScroll.setAccessibilityLabel("Verification")
     columnDivider.wantsLayer = true
     columnHost.addSubview(headerScroll)
     columnHost.addSubview(changeScroll)
@@ -305,13 +305,13 @@ final class LoopNodeView: NSView {
     if role == .doc {
       foldButton.title = (binding?.collapsed == true) ? "Unfold" : "Fold"
       foldButton.setAccessibilityLabel(foldButton.title)
-      pinButton.title = (binding?.pinned == true) ? "已钉住" : "钉住"
+      pinButton.title = (binding?.pinned == true) ? "Pinned" : "Pin"
       pinButton.setAccessibilityLabel(pinButton.title)
     }
     if let task, showsPlan {
       revisions.segmentCount = task.revisions.count
       for index in task.revisions.indices {
-        let current = index == task.activeRevision ? " · 当前" : ""
+        let current = index == task.activeRevision ? " · current" : ""
         revisions.setLabel("v\(index + 1)\(current)", forSegment: index)
       }
       revisions.selectedSegment = task.selectedRevision
@@ -339,28 +339,28 @@ final class LoopNodeView: NSView {
     decisionGap?.constant = deciding ? -8 : 0
     if deciding {
       if rechecking {
-        decisionButton.title = "沿用记录"
+        decisionButton.title = "Reuse record"
       } else if case .accept = reading?.decision {
-        decisionButton.title = "接受"
+        decisionButton.title = "Accept"
       } else {
-        decisionButton.title = "带限制接受"
+        decisionButton.title = "Accept with limit"
       }
       decisionButton.setAccessibilityLabel(decisionButton.title)
     }
     if role == .doc, let task, task.phase != .legacy {
       promptField.isHidden = true
       if task.phase == .paused, projection?.judgment == LoopStepProjection.recheck {
-        actionButton.title = "沿用记录"
+        actionButton.title = "Reuse record"
       } else if task.phase == .paused {
-        actionButton.title = "保持暂停"
+        actionButton.title = "Stay paused"
       } else if let projection, case .limitedAccept = projection.decision {
-        actionButton.title = "带限制接受"
+        actionButton.title = "Accept with limit"
       } else if let projection, case .accept = projection.decision {
-        actionButton.title = "接受"
+        actionButton.title = "Accept"
       } else if task.canOpenNextStep {
-        actionButton.title = "开始下一步"
+        actionButton.title = "Start next step"
       } else {
-        actionButton.title = task.phase == .awaitingReview ? "结束本轮" : "开始这一步"
+        actionButton.title = task.phase == .awaitingReview ? "End this round" : "Start this step"
       }
       actionButton.isEnabled = (task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
         || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
@@ -368,29 +368,29 @@ final class LoopNodeView: NSView {
           && (task.phase == .planReady || task.phase == .awaitingReview)
           && task.selectedRevision == task.activeRevision)
       if task.phase == .planning {
-        actionButton.title = "还不能开始"
+        actionButton.title = "Not ready to start"
         actionButton.isEnabled = false
       } else if task.selectedRevision != task.activeRevision {
-        actionButton.title = "不能批准这一页"
+        actionButton.title = "Cannot approve this page"
         actionButton.isEnabled = false
       }
       actionButton.isHidden = !showsBody || task.phase == .completed
       actionButton.setAccessibilityLabel(actionButton.title)
     } else if observing {
-      promptField.placeholderString = "记下这一次观察"
-      actionButton.title = "记录人工观察"
-      actionButton.setAccessibilityLabel("记录人工观察")
+      promptField.placeholderString = "Record this observation"
+      actionButton.title = "Record observation"
+      actionButton.setAccessibilityLabel("Record observation")
       promptField.isEnabled = true
       actionButton.isEnabled = true
     } else if role == .doc {
-      promptField.placeholderString = "方案哪里不对"
-      actionButton.title = task?.abandoned == true ? "恢复方案" : "放弃方案"
+      promptField.placeholderString = "What is wrong with the plan"
+      actionButton.title = task?.abandoned == true ? "Restore plan" : "Abandon plan"
       actionButton.setAccessibilityLabel(actionButton.title)
       promptField.isEnabled = task?.abandoned != true
     } else if role == .code {
-      promptField.placeholderString = "这一步哪里不对"
-      actionButton.title = "重做这一步"
-      actionButton.setAccessibilityLabel("重做这一步")
+      promptField.placeholderString = "What is wrong with this step"
+      actionButton.title = "Redo this step"
+      actionButton.setAccessibilityLabel("Redo this step")
       promptField.isEnabled = task?.abandoned != true
       actionButton.isEnabled = task?.phase == .awaitingReview && task?.selectedAttempt == (task?.attempts.count ?? 0) - 1
     }
@@ -460,7 +460,7 @@ final class LoopNodeView: NSView {
     stepLabels.forEach { $0.removeFromSuperview() }
     stepLabels = marks.enumerated().map { index, mark in
       let readingThis = mark.row?.id == display.readingStepID && mark.row?.hasOutput != true
-      let text = readingThis ? "\(mark.text) · 正在阅读" : mark.text
+      let text = readingThis ? "\(mark.text) · reading" : mark.text
       let label = NSTextField(labelWithString: text)
       let ownsWire = mark.row?.hasOutput == true
       label.font = ownsWire ? theme.fontCaptionSemibold : theme.fontCaption
@@ -481,7 +481,7 @@ final class LoopNodeView: NSView {
     }
     let showsNote = rows.contains { $0.placed && !$0.hasOutput }
     if showsNote {
-      let note = NSTextField(labelWithString: "未开始的步骤没有产出。")
+      let note = NSTextField(labelWithString: "Steps that have not started have no output.")
       note.font = theme.fontMonoCaption
       note.textColor = theme.colors.tertiaryText
       note.lineBreakMode = .byTruncatingTail
@@ -544,7 +544,7 @@ final class LoopNodeView: NSView {
       columnHost.isHidden = true
       focusControl.isHidden = true
       scroll.isHidden = tier == .thumbnail
-      body.string = "这份产出的记录不在了。"
+      body.string = "The record for this output is gone."
       return
     }
     var blocks: [LoopBlock]
@@ -553,7 +553,7 @@ final class LoopNodeView: NSView {
     case .doc:
       blocks = LoopPresentation.doc(task, display: display)
       if LoopStepProjection.rows(task, display: display).isEmpty == false {
-        blocks.removeAll { $0.tone == .step || $0.text == "计划步骤" }
+        blocks.removeAll { $0.tone == .step || $0.text == "Plan steps" }
       }
     case .code: blocks = LoopPresentation.code(task, display: display)
     case .verification:

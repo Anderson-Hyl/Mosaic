@@ -17,29 +17,29 @@ public enum LoopPhase: String, Codable, Equatable, Sendable {
 
   public var title: String {
     switch self {
-    case .legacy: "原型历史"
-    case .planning: "正在规划"
-    case .planReady: "计划就绪"
-    case .implementing: "正在实施这一步"
-    case .awaitingReview: "等待查看本步结果"
-    case .stopping: "正在停止"
-    case .executionUnknown: "执行状态未知"
-    case .paused: "已暂停"
-    case .completed: "本轮已结束"
+    case .legacy: "Prototype history"
+    case .planning: "Planning"
+    case .planReady: "Plan ready"
+    case .implementing: "Implementing this step"
+    case .awaitingReview: "Waiting for you to review this step"
+    case .stopping: "Stopping"
+    case .executionUnknown: "Execution state unknown"
+    case .paused: "Paused"
+    case .completed: "This round has ended"
     }
   }
 
   public var detail: String {
     switch self {
-    case .legacy: "这是早期原型留下的记录。新任务会使用新的目标。"
-    case .planning: "Agent 正在阅读项目和明确目标，此阶段不会实施修改。"
-    case .planReady: "可以在原会话补充意见，或开始这一步。"
-    case .implementing: "本轮只实施计划中的第一步，然后记录改动与检查。"
-    case .awaitingReview: "在原会话提出意见可以重新规划；重做会创建新的尝试。"
-    case .stopping: "已停止安排新动作，等待当前回合的停止回执。已有改动会保留。"
-    case .executionUnknown: "接入已失效，不能确认原回合是否停止。请在原终端中断并重新接入。"
-    case .paused: "保留已有内容。回到原会话补充意见，或重新开始。"
-    case .completed: "历史保留。本原型只实施第一步，其余步骤不表示已完成。下一条任务会创建新的目标。"
+    case .legacy: "This record came from an early prototype. New tasks use a new goal."
+    case .planning: "The agent is reading the project and settling the goal. Nothing is edited in this phase."
+    case .planReady: "Add feedback in the original session, or start this step."
+    case .implementing: "This round implements only the first planned step, then records its change and checks."
+    case .awaitingReview: "Feedback in the original session can trigger a new plan; a redo creates a new attempt."
+    case .stopping: "No new work is being scheduled; waiting for the stop receipt of the current turn. Existing changes are kept."
+    case .executionUnknown: "The connection is gone, so it cannot confirm the original turn stopped. Interrupt in the original terminal and reconnect."
+    case .paused: "Existing content is kept. Return to the original session to add feedback, or start again."
+    case .completed: "History is kept. This prototype implements only the first step; later steps are not done. The next task creates a new goal."
     }
   }
 }

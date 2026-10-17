@@ -35,12 +35,12 @@ actor ManagedAgentPreparation {
       .trimmingCharacters(in: .whitespacesAndNewlines)
     environment["PATH"] = loginPath
     guard FileManager.default.fileExists(atPath: configuration.directory) else {
-      throw ACPFailure(message: "项目目录不存在，请重新选择。")
+      throw ACPFailure(message: "The project directory does not exist. Choose it again.")
     }
     if configuration.adapterID == "custom" {
       guard let executable = configuration.executable, executable.hasPrefix("/"),
         FileManager.default.isExecutableFile(atPath: executable) else {
-        throw ACPFailure(message: "请选择可执行的 ACP 程序绝对路径。")
+        throw ACPFailure(message: "Choose the absolute path of an executable ACP program.")
       }
       return .init(executable: executable, arguments: configuration.arguments ?? [], environment: environment)
     }
@@ -51,18 +51,18 @@ actor ManagedAgentPreparation {
     if configuration.adapterID == "agy" {
       let executable = try Self.resolve("agy", path: loginPath)
       let version = try await Self.command(executable, ["--version"], timeout: 10)
-      throw ACPFailure(message: "已发现 agy \(version.trimmingCharacters(in: .whitespacesAndNewlines))。当前 CLI 流式接入尚不能提供已验证的权限答复、阶段切换和取消回执，因此不能开启受控 Loop。可使用现有终端，或选择提供这些能力的 ACP 适配器。SDK 使用独立认证，Mosaic 不会自动替换你的 CLI 登录。")
+      throw ACPFailure(message: "agy \(version.trimmingCharacters(in: .whitespacesAndNewlines)) was found. The current CLI streaming connection cannot yet provide verified permission answers, phase switches, and cancel receipts, so a controlled Loop cannot be turned on. Use the existing terminal, or choose an ACP adapter that provides these. The SDK uses its own authentication; Mosaic does not replace your CLI login.")
     }
     guard let package = Self.packages[configuration.adapterID] else {
-      throw ACPFailure(message: "尚未登记这个适配器，请使用自定义 ACP 入口。")
+      throw ACPFailure(message: "This adapter is not registered. Use the custom ACP entry.")
     }
     let node = try Self.resolve("node", path: loginPath)
     let version = try await Self.command(node, ["--version"], timeout: 10)
     guard let major = Int(version.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst().split(separator: ".").first ?? ""), major >= 22 else {
-      throw ACPFailure(message: "适配器需要 Node.js 22 或更新版本。")
+      throw ACPFailure(message: "The adapter needs Node.js 22 or newer.")
     }
     let npm = try Self.resolve("npm", path: loginPath)
-    await progress("正在准备 \(package.name) \(package.version)…")
+    await progress("Preparing \(package.name) \(package.version)…")
     let key = configuration.adapterID + "-" + package.version
     let install: Task<URL, Error>
     if let existing = installs[key] { install = existing }
@@ -86,7 +86,7 @@ actor ManagedAgentPreparation {
       let candidate = String(directory) + "/" + name
       if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
     }
-    throw ACPFailure(message: "找不到 \(name)。请先安装该运行环境，再点重新准备。")
+    throw ACPFailure(message: "Could not find \(name). Install that runtime first, then press Prepare again.")
   }
 
   private static func install(_ package: Package, key: String, npm: String, environment: [String: String]) async throws -> URL {
@@ -98,7 +98,7 @@ actor ManagedAgentPreparation {
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: staging) }
     _ = try await command(npm, ["install", "--prefix", staging.path, "--save-exact", "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org", "\(package.name)@\(package.version)"], environment: environment, timeout: 180)
-    guard validInstallation(staging, package: package) else { throw ACPFailure(message: "适配器版本或完整性记录不匹配，未启用。") }
+    guard validInstallation(staging, package: package) else { throw ACPFailure(message: "The adapter version or integrity record does not match, so it is not enabled.") }
     // No running session is upgraded in place. A damaged owned version is
     // retained for diagnosis instead of merging new files into it.
     if FileManager.default.fileExists(atPath: target.path) {
@@ -144,9 +144,9 @@ actor ManagedAgentPreparation {
         try process.run()
         guard completed.wait(timeout: .now() + timeout) == .success else {
           process.terminate()
-          throw ACPFailure(message: "适配器准备超时，请重试。")
+          throw ACPFailure(message: "Adapter preparation timed out. Try again.")
         }
-        guard process.terminationStatus == 0 else { throw ACPFailure(message: "适配器准备命令失败（退出码 \(process.terminationStatus)）。请检查网络和运行环境后重试。") }
+        guard process.terminationStatus == 0 else { throw ACPFailure(message: "The adapter preparation command failed (exit code \(process.terminationStatus)). Check the network and the runtime, then retry.") }
         return String(decoding: try Data(contentsOf: output), as: UTF8.self)
   }
 }

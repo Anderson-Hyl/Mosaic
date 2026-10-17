@@ -62,8 +62,8 @@ extension MosaicAgentServer {
     if task.phase == .planning {
       return """
         Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
-        First verify that this checkout is the actual project requested; a fixture is not the product. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
-        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press 开始这一步 in the Doc tile. Do not start implementation in this turn.
+        Plan for the checkout this task is bound to, and read enough of it to plan honestly: if it does not look like the project the user describes, say so in the plan rather than editing anything outside it. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
+        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
         Latest feedback: \(task.feedback)
         """
     }
@@ -74,13 +74,13 @@ extension MosaicAgentServer {
       return """
         Mosaic Task loop: \(identity). Work in \(task.directory). \(LoopStepScope.agentSentence(task))
         Acceptance: \(task.adoptedPlan?.acceptance ?? ""). Feedback: \(task.feedback).
-        After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict 结果未知 and explain the missing evidence; never infer a pass from tool completion alone. If a check cannot run, record verdict 未执行 and the reason. Do not claim unrun checks passed. Then stop for the user to inspect; do not proceed to another step, commit, or create rooms to demonstrate the feature.
+        After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict Result unknown and explain the missing evidence; never infer a pass from tool completion alone. If a check cannot run, record verdict Not run and the reason. Do not claim unrun checks passed. Then stop for the user to inspect; do not proceed to another step, commit, or create rooms to demonstrate the feature.
         """
     }
     if let step = LoopStepProjection.current(task) {
-      let limit = step.limitation.map { "限制：\($0)。" } ?? ""
+      let limit = step.limitation.map { "Limit: \($0). " } ?? ""
       return """
-        Mosaic Task loop \(identity). \(step.headline). \(limit)尝试 \(step.attemptNumber)，计划 v\(step.planVersion)，代码版本 \(step.codeVersion)。
+        Mosaic Task loop \(identity). \(step.headline). \(limit)Attempt \(step.attemptNumber), plan v\(step.planVersion), code version \(step.codeVersion).
         Stop this turn. Do not modify files and do not start the next step. A passed check is not acceptance.
         """
     }
@@ -163,7 +163,7 @@ extension MosaicAgentServer {
       let capture = try await Task.detached { try LoopGit.capture(directory: task.directory, baselineTree: task.baselineTree) }.value
       var current = try self.checkedLoop(arguments, phase: .implementing)
       var groups = capture.groups
-      if groups.isEmpty { groups = [LoopDiffGroup(title: "本步记录", intent: summary, files: [])] }
+      if groups.isEmpty { groups = [LoopDiffGroup(title: "This step's record", intent: summary, files: [])] }
       else { groups[0].intent = summary }
       current = current.recordingChange(groups: groups, snapshot: capture.snapshot,
         whileClosed: !self.store.state.canvas.loopArmed.contains(task.sourceTileID))
@@ -173,10 +173,10 @@ extension MosaicAgentServer {
   }
 
   func loopCheckTool() -> MCPTool {
-    MCPTool(name: "mosaic_loop_check", description: "Record a check using evidence_id from a real shell tool result. Without verifiable evidence, only 未执行 or 结果未知 can be recorded; never a pass. Exit codes come from the tool event.",
+    MCPTool(name: "mosaic_loop_check", description: "Record a check using evidence_id from a real shell tool result. Without verifiable evidence, only Not run or Result unknown can be recorded; never a pass. Exit codes come from the tool event.",
       inputSchema: objectSchema(properties: ["task_id": stringProperty("From hook context."), "run_id": stringProperty("From hook context."),
         "evidence_id": stringProperty("From the shell result hook."), "command": stringProperty("Command, or intended check if not run."),
-        "evidence": stringProperty("Behavior this check proves, or why execution/evidence is unavailable."), "verdict": stringProperty("Use 未执行 if not run, or 结果未知 if no verifiable evidence_id exists.")], required: ["task_id", "run_id", "command", "evidence"])) { @MainActor [weak self] arguments in
+        "evidence": stringProperty("Behavior this check proves, or why execution/evidence is unavailable."), "verdict": stringProperty("Use Not run if not run, or Result unknown if no verifiable evidence_id exists.")], required: ["task_id", "run_id", "command", "evidence"])) { @MainActor [weak self] arguments in
       guard let self else { throw MCPToolFailure("Mosaic closed.") }
       var task = try self.checkedLoop(arguments, phase: .implementing)
       let explanation = try requireNonEmpty(arguments["evidence"], field: "evidence")
@@ -189,9 +189,9 @@ extension MosaicAgentServer {
         }
         task = task.recordingCheck(command: command, exitCode: evidence.exitCode,
           evidence: explanation + "\n" + evidence.output,
-          verdict: evidence.exitCode == nil ? "结果未知" : evidence.exitCode == 0 ? "通过" : "失败", whileClosed: !self.store.state.canvas.loopArmed.contains(task.sourceTileID))
+          verdict: evidence.exitCode == nil ? "Result unknown" : evidence.exitCode == 0 ? "Passed" : "Failed", whileClosed: !self.store.state.canvas.loopArmed.contains(task.sourceTileID))
       } else {
-        guard let verdict = arguments["verdict"]?.stringValue, ["未执行", "结果未知"].contains(verdict) else { throw MCPToolFailure("A passed check needs actual tool evidence.") }
+        guard let verdict = arguments["verdict"]?.stringValue, ["Not run", "Result unknown"].contains(verdict) else { throw MCPToolFailure("A passed check needs actual tool evidence.") }
         task = task.recordingCheck(command: command, exitCode: nil, evidence: explanation, verdict: verdict, whileClosed: false)
       }
       try self.saveLoop(task)
@@ -200,25 +200,25 @@ extension MosaicAgentServer {
   }
 
   public func advanceLoop(_ id: UUID, decision: LoopDecisionContext? = nil) async throws {
-    guard var task = loopTask(id) else { throw MCPToolFailure("找不到目标。") }
-    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("计划或尝试已更新，请阅读当前版本后再确认。") }
-    guard loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID) else { throw MCPToolFailure("原会话尚未接入或连接已失效。") }
+    guard var task = loopTask(id) else { throw MCPToolFailure("Target not found.") }
+    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The plan or attempt was updated. Read the current version, then confirm.") }
+    guard loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID) else { throw MCPToolFailure("The original session is not connected, or the connection is gone.") }
     if task.phase == .awaitingReview {
       task.phase = .completed
       try saveLoop(task)
       return
     }
     guard task.phase == .planReady, store.state.canvas.loopArmed.contains(task.sourceTileID) else {
-      throw MCPToolFailure("请开启 Task loop，并等待完整计划。")
+      throw MCPToolFailure("Turn on Task loop and wait for the complete plan.")
     }
     try await startLoopAttempt(task, feedback: task.feedback)
   }
 
   public func retryLoop(_ id: UUID, prompt: String, decision: LoopDecisionContext? = nil) async throws {
     guard let task = loopTask(id), task.phase == .awaitingReview,
-      !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("请先写下这一步需要修正的地方。") }
-    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("尝试已更新，请阅读当前版本后再重做。") }
-    guard store.state.canvas.loopArmed.contains(task.sourceTileID) else { throw MCPToolFailure("请先打开 Task loop。") }
+      !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("Write what this step needs to fix first.") }
+    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The attempt was updated. Read the current version, then redo.") }
+    guard store.state.canvas.loopArmed.contains(task.sourceTileID) else { throw MCPToolFailure("Turn on Task loop first.") }
     try await startLoopAttempt(task, feedback: prompt)
   }
 
@@ -226,14 +226,14 @@ extension MosaicAgentServer {
     guard let session = original.sourceSessionID, !loopBusySessions.contains(session),
       loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
       (managedAgents?.owns(original.sourceTileID) == true || terminalRuntime.isRunning(CanvasNodeID(rawValue: original.sourceTileID))) else {
-      throw MCPToolFailure("请等待原 Agent 结束当前回复，并保持该会话打开。")
+      throw MCPToolFailure("Wait for the original agent to finish its reply and keep that session open.")
     }
     let baseline = try await Task.detached { try LoopGit.checkpoint(directory: original.directory) }.value
     guard let latest = loopTask(original.id), latest.runID == original.runID,
       store.state.canvas.loopArmed.contains(original.sourceTileID),
       loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
       !loopBusySessions.contains(session),
-      latest.phase == .planReady || latest.phase == .awaitingReview else { throw MCPToolFailure("计划状态已改变，请重新开始。") }
+      latest.phase == .planReady || latest.phase == .awaitingReview else { throw MCPToolFailure("The plan state changed. Start again.") }
     var task = original
     task.baselineTree = baseline
     task.runID = UUID()
@@ -252,7 +252,7 @@ extension MosaicAgentServer {
     ))
     task.selectedAttempt = task.attempts.count - 1
     loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
-    let text = "Mosaic：用户已开始这一步。\n" + loopInstructions(task)
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
     loopPendingStarts[task.id] = text
     try saveLoop(task)
     do {
@@ -261,7 +261,7 @@ extension MosaicAgentServer {
     }
     catch {
       loopPendingStarts[task.id] = nil
-      task.pause("无法发送到原会话：\(error.localizedDescription)")
+      task.pause("Could not send to the original session: \(error.localizedDescription)")
       try saveLoop(task)
       throw error
     }
@@ -318,22 +318,22 @@ extension MosaicAgentServer {
 
   public func setLoopEnabled(_ source: CanvasNodeID, enabled: Bool) throws {
     guard let node = store.state.canvas.nodes[id: source], node.kind == .terminal || node.kind == .agent else {
-      throw MCPToolFailure("来源 Tile 已经不存在，Loop 开关未生效。")
+      throw MCPToolFailure("The source tile no longer exists, so the Loop switch had no effect.")
     }
     let wasOn = store.state.canvas.loopArmed.contains(source.rawValue)
     guard !enabled || loopConnections.isReady(tileID: source.rawValue) else {
-      throw MCPToolFailure("Loop 尚未接入，当前仍是普通会话。等待插件注册完成后，在新建的 Grok tile 中连接。")
+      throw MCPToolFailure("Loop is not connected, so this is still a plain session. After the plugin finishes registering, connect in a new Grok tile.")
     }
     if enabled, ManagedAgentConfiguration.parse(node.content) != nil,
       ManagedAgentSessionStore.shared.entries[source.rawValue]?.loopAvailable != true {
-      throw MCPToolFailure("这个会话尚未确认 Loop 阶段控制，开关未生效。")
+      throw MCPToolFailure("This session has not confirmed Loop phase control, so the switch had no effect.")
     }
     // A delayed view or repeated click must never reverse an already applied
     // enable request. Success acknowledges the authoritative reducer state.
     guard enabled != wasOn else { return }
     store.send(.canvas(.loopArmToggled(source)))
     guard store.state.canvas.loopArmed.contains(source.rawValue) == enabled else {
-      throw MCPToolFailure("Loop 状态未能更新，请重试。")
+      throw MCPToolFailure("The Loop state could not be updated. Try again.")
     }
     guard wasOn else { return }
     cancelLoopChecks(source: source.rawValue)
@@ -351,7 +351,7 @@ extension MosaicAgentServer {
         catch {
           var unknown = task
           unknown.phase = .executionUnknown
-          unknown.failure = "停止请求未送达。请在原终端中断；已有记录保留。"
+          unknown.failure = "The stop request was not delivered. Interrupt in the original terminal; existing records are kept."
           try saveLoop(unknown)
         }
       }
@@ -372,7 +372,7 @@ extension MosaicAgentServer {
       guard stopTimedOut || !loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID, now: now) else { continue }
       cancelLoopChecks(source: task.sourceTileID)
       task.phase = .executionUnknown
-      task.failure = stopTimedOut ? "尚未收到停止回执，执行状态未知。请在原终端确认；不会自动继续。" : "会话连接已失效，执行状态未知。请在原终端中断；重新连接不会自动继续。"
+      task.failure = stopTimedOut ? "No stop receipt arrived, so the execution state is unknown. Confirm in the original terminal; nothing continues on its own." : "The session connection is gone, so the execution state is unknown. Interrupt in the original terminal; reconnecting does not continue on its own."
       loopPendingStarts[task.id] = nil
       try? saveLoop(task)
     }
@@ -391,12 +391,12 @@ extension MosaicAgentServer {
     if kind == .sessionStarted {
       if !loopConnections.sessionStarted(tileID: sourceID, sessionID: session, directory: event.directory) {
         checkLoopConnections()
-        return ["decision": "deny", "reason": "这个终端的会话已改变，请在新 Tile 中重新接入 Loop。"]
+        return ["decision": "deny", "reason": "This terminal session changed. Reconnect Loop in a new tile."]
       }
       return [:]
     }
     guard loopConnections.bindings[sourceID]?.sessionID == session else {
-      return ["decision": kind == .userRequest ? "block" : "deny", "reason": "Mosaic 未确认这个会话的启动。请在新 Tile 中重新接入。"]
+      return ["decision": kind == .userRequest ? "block" : "deny", "reason": "Mosaic did not confirm this session launch. Reconnect in a new tile."]
     }
     if kind == .sessionEnded {
       loopConnections.sessionEnded(tileID: sourceID, sessionID: session)
@@ -406,16 +406,16 @@ extension MosaicAgentServer {
     if kind == .userRequest {
       let key = session + ":" + promptID
       let text = event.text
-      guard !promptID.isEmpty else { return ["decision": "block", "reason": "请求缺少回合身份，未启动 Loop。"] }
+      guard !promptID.isEmpty else { return ["decision": "block", "reason": "The request has no turn identity, so Loop did not start."] }
       if loopSeenPrompts.contains(key) {
-        return task?.promptID == promptID ? [:] : ["decision": "block", "reason": "这是已经处理过的旧请求，请明确重新提交。"]
+        return task?.promptID == promptID ? [:] : ["decision": "block", "reason": "This request was already handled. Submit it again explicitly."]
       }
       if let task, [.stopping, .executionUnknown].contains(task.phase) {
-        return ["decision": "block", "reason": "原回合尚未确认停止。此输入未发送，请先在终端中断并核对状态。"]
+        return ["decision": "block", "reason": "The original turn has not confirmed it stopped. This input was not sent; interrupt in the terminal and check the state first."]
       }
-      if text.hasPrefix("Mosaic：用户已开始这一步。"),
+      if text.hasPrefix("Mosaic: the user started this step."),
         !(armed && task?.phase == .implementing && task.map { loopPendingStarts[$0.id] == text } == true) {
-        return ["decision": "block", "reason": "这条开始指令已经失效，请重新查看计划后开始。"]
+        return ["decision": "block", "reason": "This start command is no longer valid. Read the plan again, then start."]
       }
       guard armed else {
         loopOrdinaryPrompts[session] = promptID
@@ -423,13 +423,13 @@ extension MosaicAgentServer {
         return [:]
       }
       guard loopConnections.isReady(tileID: sourceID, sessionID: session) else {
-        return ["decision": "block", "reason": "Loop 尚未接入：需要当前会话的 hooks 和 MCP 工具均就绪。此输入未发送。"]
+        return ["decision": "block", "reason": "Loop is not connected: this session needs both its hooks and its MCP tools ready. This input was not sent."]
       }
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        return ["decision": "block", "reason": "Mosaic 没有收到完整请求文本，请重新提交。"]
+        return ["decision": "block", "reason": "Mosaic did not receive the complete request text. Submit it again."]
       }
       guard !loopBusySessions.contains(session) else {
-        return ["decision": "block", "reason": "原回合仍在执行。请先中断，等待停止回执后再发送。"]
+        return ["decision": "block", "reason": "The original turn is still running. Interrupt first, wait for the stop receipt, then send."]
       }
       if var current = task, current.phase == .implementing, loopPendingStarts[current.id] == text {
         loopPendingStarts[current.id] = nil
@@ -446,12 +446,12 @@ extension MosaicAgentServer {
         let roomID = source != nil ? store.state.roomID : try await RoomStore.tiles(ids: [sourceID]).first?.roomID
         guard let roomID, store.state.canvas.loopArmed.contains(sourceID),
           loopConnections.isReady(tileID: sourceID, sessionID: session) else {
-          return ["decision": "block", "reason": "来源 Tile 或连接已经改变。"]
+          return ["decision": "block", "reason": "The source tile or connection changed."]
         }
         let directory = loopConnections.bindings[sourceID]?.directory ?? ""
-        guard !directory.isEmpty else { return ["decision": "block", "reason": "尚未确认项目目录。"] }
+        guard !directory.isEmpty else { return ["decision": "block", "reason": "The project directory is not confirmed yet."] }
         var created = LoopTask(id: UUID(), roomID: roomID, sourceTileID: sourceID, directory: directory,
-          revisions: [LoopRevision(goal: text, understanding: "尚未写下理解。", acceptance: "尚未写下验收。", stepTitle: "尚未分步")],
+          revisions: [LoopRevision(goal: text, understanding: "No understanding written yet.", acceptance: "No acceptance written yet.", stepTitle: "No steps yet")],
           snapshot: .make(head: "", status: "", diff: ""), groups: [], checks: [],
           docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID())
         created.beginPlanning(session: session, prompt: promptID, text: text)
@@ -479,7 +479,7 @@ extension MosaicAgentServer {
     }
     guard var current = task, current.sourceTileID == sourceID else { return [:] }
     if !promptID.isEmpty && current.promptID != promptID {
-      return kind == .beforeOperation ? ["decision": "deny", "reason": "旧回合的执行许可已失效。"] : [:]
+      return kind == .beforeOperation ? ["decision": "deny", "reason": "The earlier turn no longer holds an implementation permit."] : [:]
     }
     let tool = event.operationName
     let toolID = event.operationID
@@ -488,22 +488,22 @@ extension MosaicAgentServer {
       if event.operation == .status { return [:] }
       guard armed, loopConnections.isReady(tileID: sourceID, sessionID: session),
         loopBusySessions.contains(session), current.phase == .planning || current.phase == .implementing else {
-        return ["decision": "deny", "reason": "Mosaic 已撤回本轮执行许可。停止当前回合，等待用户核对；不得重试或改用其他工具。"]
+        return ["decision": "deny", "reason": "Mosaic revoked the implementation permit for this round. Stop the current turn and wait for the user to check; do not retry or switch tools."]
       }
       let allowed = event.operation == .read || (current.phase == .planning
         ? event.operation == .plan : [.record, .edit, .command].contains(event.operation))
       guard allowed else { return ["decision": "deny", "reason": .string(loopInstructions(current))] }
-      guard !toolID.isEmpty else { return ["decision": "deny", "reason": "工具缺少执行身份，不能归属到当前回合。"] }
+      guard !toolID.isEmpty else { return ["decision": "deny", "reason": "The tool call has no execution identity, so it cannot belong to the current turn."] }
       if let old = loopDispatches[dispatchKey] {
-        guard old.runID == current.runID else { return ["decision": "deny", "reason": "旧回合的工具不能重新派发。"] }
-        return ["decision": "deny", "reason": "这个工具调用已经派发，不重复执行。"]
+        guard old.runID == current.runID else { return ["decision": "deny", "reason": "A tool from an earlier turn cannot be dispatched again."] }
+        return ["decision": "deny", "reason": "This tool call was already dispatched; it does not run twice."]
       }
       if event.operation == .command {
         let directory = current.directory
         let before = await Task.detached { LoopGit.liveSnapshot(directory: directory) }.value
         guard let latest = loopTask(current.id), latest.phase == .implementing, latest.runID == current.runID,
           store.state.canvas.loopArmed.contains(sourceID), loopConnections.isReady(tileID: sourceID, sessionID: session) else {
-          return ["decision": "deny", "reason": "检查基线期间执行许可已撤回。"]
+          return ["decision": "deny", "reason": "The implementation permit was revoked while the baseline was being checked."]
         }
         loopBeforeCommands[dispatchKey] = before
       }
@@ -527,27 +527,27 @@ extension MosaicAgentServer {
     // A shutdown without a prompt ID still belongs to this binding. A late
     // turn-end carrying a different prompt ID was rejected above.
     if [.stopping, .executionUnknown].contains(current.phase) || !armed {
-      current.pause("原回合已停止。已有改动与证据保留；重新开启不会自动继续。")
+      current.pause("The original turn stopped. Existing changes and evidence are kept; turning Loop on again does not continue on its own.")
       try saveLoop(current)
       loopBusySessions.remove(session)
       loopPendingStarts[current.id] = nil
       loopStopRequests[current.id] = nil
       captureInterruptedChange(current)
-      return ["continue": false, "stopReason": "Loop 已停止。"]
+      return ["continue": false, "stopReason": "Loop stopped."]
     }
     if kind == .turnFinished {
       if current.phase == .planning || (current.phase == .implementing && (!current.showsChange || !current.showsVerification)) {
         if event.retryingStop {
-          current.pause("本轮没有发布完整结果。请在原会话补充意见后重试。")
+          current.pause("This round published no complete result. Add feedback in the original session, then retry.")
           try saveLoop(current)
           loopBusySessions.remove(session)
-          return ["continue": false, "stopReason": "Task loop 等待完整产出。"]
+          return ["continue": false, "stopReason": "Task loop is waiting for the full output."]
         }
         return ["decision": "block", "reason": .string(loopInstructions(current))]
       }
       if current.phase == .implementing { current.phase = .awaitingReview; try saveLoop(current) }
     } else if current.phase == .planning || current.phase == .implementing {
-      current.pause(kind == .turnFailed ? "Agent 本轮失败，已有内容保留。" : "会话已中断，已有内容保留。")
+      current.pause(kind == .turnFailed ? "The agent failed this round; existing content is kept." : "The session was interrupted; existing content is kept.")
       try saveLoop(current)
       captureInterruptedChange(current)
     }

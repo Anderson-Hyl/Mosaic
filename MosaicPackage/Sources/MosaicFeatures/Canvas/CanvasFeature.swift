@@ -1034,18 +1034,18 @@ public struct CanvasFeature {
               groups: [],
               checks: [
                 LoopCheck(
-                  name: "采集",
+                  name: "Collect",
                   command: "git diff HEAD",
                   exitCode: nil,
-                  evidence: "这个目录读不到 git。",
-                  verdict: "未采集"
+                  evidence: "git cannot be read in this directory.",
+                  verdict: "Not collected"
                 ),
                 LoopCheck(
-                  name: "行为验证",
-                  command: "尚未指定",
+                  name: "Behavior check",
+                  command: "Not specified yet",
                   exitCode: nil,
-                  evidence: "这一步还没有跑行为检查。",
-                  verdict: "未执行"
+                  evidence: "No behavior check has run for this step yet.",
+                  verdict: "Not run"
                 ),
               ],
               docTileID: uuid(),
@@ -1231,9 +1231,9 @@ public struct CanvasFeature {
             switch state.loopTasks[index].phase {
             case .planning, .implementing:
               state.loopTasks[index].phase = .stopping
-              state.loopTasks[index].failure = "Loop 已关闭，等待原回合停止；已发生的改动会保留。"
+              state.loopTasks[index].failure = "Loop is off and waiting for the original turn to stop; changes already made are kept."
             case .planReady, .awaitingReview:
-              state.loopTasks[index].pause("Loop 已关闭。重新开启后请先核对当前计划和代码。")
+              state.loopTasks[index].pause("Loop is off. After turning it on again, check the current plan and code first.")
             default: break
             }
           }
@@ -1266,9 +1266,9 @@ public struct CanvasFeature {
           revisions: [
             LoopRevision(
               goal: text,
-              understanding: "尚未写下理解。",
-              acceptance: "尚未写下验收。",
-              stepTitle: "尚未分步"
+              understanding: "No understanding written yet.",
+              acceptance: "No acceptance written yet.",
+              stepTitle: "No steps yet"
             ),
           ],
           snapshot: LoopSnapshot.make(head: "", status: "", diff: ""),

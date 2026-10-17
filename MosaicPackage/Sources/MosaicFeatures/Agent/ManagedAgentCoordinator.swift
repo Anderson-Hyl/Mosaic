@@ -55,8 +55,8 @@ final class ManagedAgentCoordinator {
       session.sessionID?.lowercased() == task.sourceSessionID, session.turn != nil,
       state.entries[id]?.phase == .running, permissions[id] == nil, let server else { return nil }
     let permissionID = UUID()
-    state.entries[id]?.permission = .init(id: permissionID, title: "运行本步骤的检查？",
-      detail: "目录：\(task.directory)\n命令（zsh）：\(command)\n证明：\(purpose)\n最长运行：10 分钟\n代码版本：\(task.attempts.last?.snapshot.fingerprint ?? "未知")")
+    state.entries[id]?.permission = .init(id: permissionID, title: "Run this step's check?",
+      detail: "Directory: \(task.directory)\nCommand (zsh): \(command)\nProves: \(purpose)\nMax runtime: 10 minutes\nCode version: \(task.attempts.last?.snapshot.fingerprint ?? "unknown")")
     let expiry = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(120)) } catch { return }
       guard let self, state.entries[id]?.permission?.id == permissionID else { return }
@@ -81,7 +81,7 @@ final class ManagedAgentCoordinator {
       let ready = server.loopConnections.isReady(tileID: id, sessionID: session.sessionID)
       if state.entries[id]?.loopAvailable != ready {
         state.entries[id]?.loopAvailable = ready
-        if !ready { state.entries[id]?.detail = "Loop 接入中断，不能发送新的受控任务。" }
+        if !ready { state.entries[id]?.detail = "The Loop connection was lost, so a new controlled task cannot be sent." }
       }
     }
   }
@@ -92,7 +92,7 @@ final class ManagedAgentCoordinator {
     sessions[id] = Session(generation: generation, connection: connection, configuration: configuration)
     state.entries[id] = .init()
     state.entries[id]?.phase = .preparing
-    state.entries[id]?.detail = "正在检查运行环境…"
+    state.entries[id]?.detail = "Checking the runtime…"
     sessions[id]?.preparing = Task { [weak self] in
       guard let self, let server = self.server else { return }
       do {
@@ -110,13 +110,13 @@ final class ManagedAgentCoordinator {
         ]) { _, value in value }
         try await connection.start(executable: launch.executable, arguments: launch.arguments,
           directory: configuration.directory, environment: environment) { [weak self] method, params, request in
-            guard let self else { throw ACPFailure(message: "Mosaic 已关闭。") }
+            guard let self else { throw ACPFailure(message: "Mosaic closed.") }
             return try await self.handle(id, generation: generation, method: method, params: params, request: request)
           }
         let info = try await connection.request("initialize", ["protocolVersion": 1,
           "clientInfo": ["name": "mosaic", "version": "0.1.0"], "clientCapabilities": [:]])
         guard current(id, generation), info["protocolVersion"]?.numberValue == 1 else {
-          throw ACPFailure(message: "适配器未协商到支持的 ACP v1 协议。")
+          throw ACPFailure(message: "The adapter did not negotiate a supported ACP v1 protocol.")
         }
         state.entries[id]?.authentication = (info["authMethods"]?.arrayValue ?? []).compactMap {
           guard let id = $0["id"]?.stringValue else { return nil }
@@ -138,9 +138,11 @@ final class ManagedAgentCoordinator {
 
   private func createSession(_ id: UUID, generation: UUID, environment: [String: String]) async throws {
     guard let session = sessions[id], let launch = session.launch,
-      let executable = Bundle.main.executableURL?.path, let server else { throw ACPFailure(message: "会话准备已失效。") }
-    progress(id, generation: generation, "正在建立会话并检查 MCP 与阶段控制…")
-    let variables: [JSONValue] = environment.filter { $0.key.hasPrefix("MOSAIC_LOOP_") }.map { ["name": .string($0.key), "value": .string($0.value)] }
+      let executable = Bundle.main.executableURL?.path, let server else { throw ACPFailure(message: "Session preparation is no longer valid.") }
+    progress(id, generation: generation, "Setting up the session and checking MCP and phase control…")
+    var variables: [JSONValue] = environment.filter { $0.key.hasPrefix("MOSAIC_LOOP_") }
+      .map { ["name": .string($0.key), "value": .string($0.value)] }
+    variables += LoopIntegration.profileEnvironment.map { ["name": .string($0.key), "value": .string($0.value)] }
     var parameters: [String: JSONValue] = ["cwd": .string(session.configuration.directory),
       "mcpServers": [["name": .string(LoopIntegration.pluginName), "command": .string(executable),
         "args": ["--mosaic-loop-mcp", .string(MCPEndpoint.socketPath())], "env": .array(variables)]]]
@@ -152,12 +154,12 @@ final class ManagedAgentCoordinator {
     }
     let result = try await session.connection.request("session/new", .object(parameters), timeout: 60)
     guard current(id, generation), let sessionID = result["sessionId"]?.stringValue, !sessionID.isEmpty else {
-      throw ACPFailure(message: "Agent 没有返回有效会话。")
+      throw ACPFailure(message: "The Agent returned no valid session.")
     }
     sessions[id]?.sessionID = sessionID
     let bound = try await server.receiveAgentEvent(sourceID: id, event: .init(kind: .sessionStarted,
       sessionID: sessionID, directory: session.configuration.directory))
-    guard bound["decision"] == nil else { throw ACPFailure(message: "会话身份未能绑定。") }
+    guard bound["decision"] == nil else { throw ACPFailure(message: "The session identity could not be bound.") }
     let modes = result["modes"]?["availableModes"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? []
     let controlled = launch.planningMode.map { modes.contains($0) } == true
       && launch.implementationMode.map { modes.contains($0) } == true
@@ -180,14 +182,14 @@ final class ManagedAgentCoordinator {
     state.entries[id]?.phase = .ready
     state.entries[id]?.authentication = []
     state.entries[id]?.detail = loopAvailable
-      ? "会话已接入。打开 Loop 后，下一条请求先规划。"
-      : "会话已连接；尚未确认完整的 Loop 执行控制，Loop 保持关闭。"
+      ? "The session is connected. With Loop on, the next request plans first."
+      : "The session is connected, but full Loop execution control is not confirmed, so Loop stays off."
   }
 
   func enqueue(_ id: UUID, text: String) throws {
     guard let session = sessions[id], session.sessionID != nil, session.turn == nil,
       state.entries[id]?.phase == .ready, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      text.utf8.count <= 64 * 1024 else { throw ACPFailure(message: "请等待当前回合结束，再提交完整请求。") }
+      text.utf8.count <= 64 * 1024 else { throw ACPFailure(message: "Wait for the current turn to end, then submit the complete request.") }
     let requestID = UUID().uuidString
     sessions[id]?.requestID = requestID
     state.entries[id]?.phase = .running
@@ -200,7 +202,7 @@ final class ManagedAgentCoordinator {
     do {
       let decision = try await server.receiveAgentEvent(sourceID: id, event: .init(kind: .userRequest,
         sessionID: sessionID, requestID: requestID, text: text))
-      guard decision["decision"] == nil else { throw ACPFailure(message: decision["reason"]?.stringValue ?? "请求未发送。") }
+      guard decision["decision"] == nil else { throw ACPFailure(message: decision["reason"]?.stringValue ?? "The request was not sent.") }
       let task = server.activeLoop(session: sessionID.lowercased())
       let armed = server.store.state.canvas.loopArmed.contains(id)
       let mode = armed && task?.phase != .implementing ? session.launch?.planningMode : session.launch?.implementationMode
@@ -208,15 +210,15 @@ final class ManagedAgentCoordinator {
         sessions[id]?.mode = mode
         _ = try await session.connection.request("session/set_mode", ["sessionId": .string(sessionID), "modeId": .string(mode)])
         guard current(id, generation), sessions[id]?.requestID == requestID,
-          state.entries[id]?.phase == .running else { throw ACPFailure(message: "发送前请求已撤回。") }
+          state.entries[id]?.phase == .running else { throw ACPFailure(message: "The request was withdrawn before it was sent.") }
       }
       // Revalidate after changing the provider's permissions, before inference.
       if armed {
         guard server.loopConnections.isReady(tileID: id, sessionID: sessionID), server.store.state.canvas.loopArmed.contains(id),
           let latest = server.activeLoop(session: sessionID.lowercased()), latest.runID == task?.runID,
-          [.planning, .implementing].contains(latest.phase) else { throw ACPFailure(message: "Loop 许可已变化，请重新提交。") }
+          [.planning, .implementing].contains(latest.phase) else { throw ACPFailure(message: "The Loop permit changed. Submit again.") }
       }
-      state.append("\n你：\(text)\n\nAgent：", to: id)
+      state.append("\nYou: \(text)\n\nAgent: ", to: id)
       let context = armed ? task.map(server.loopInstructions) ?? "" : ""
       dispatched = true
       let response = try await session.connection.request("session/prompt", ["sessionId": .string(sessionID),
@@ -226,7 +228,7 @@ final class ManagedAgentCoordinator {
       server.cancelLoopChecks(source: id)
       _ = try await server.receiveAgentEvent(sourceID: id, event: .init(kind: cancelled ? .turnCancelled : .turnFinished,
         sessionID: sessionID, requestID: requestID, retryingStop: true))
-      state.entries[id]?.detail = cancelled ? "本回合已取消。" : "本回合结束。"
+      state.entries[id]?.detail = cancelled ? "This turn was cancelled." : "This turn has ended."
     } catch {
       guard current(id, generation), sessions[id]?.requestID == requestID else { return }
       state.entries[id]?.detail = error.localizedDescription
@@ -256,17 +258,17 @@ final class ManagedAgentCoordinator {
     guard session.turn != nil, let sessionID = session.sessionID else { return }
     state.entries[id]?.phase = .stopping
     answerPermission(id, false)
-    state.entries[id]?.detail = "已请求取消，等待 Agent 确认。"
+    state.entries[id]?.detail = "Cancellation was requested; waiting for the Agent to confirm."
     sessions[id]?.cancelDispatch = Task { [weak self] in
       guard let self, current(id, session.generation), sessions[id]?.requestID == session.requestID else { return }
       do { try await session.connection.notify("session/cancel", ["sessionId": .string(sessionID)]) }
-      catch { state.entries[id]?.detail = "取消请求未送达，执行状态未知。" }
+      catch { state.entries[id]?.detail = "The cancel request was not delivered, so the execution state is unknown." }
     }
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(10))
       guard let self, current(id, session.generation), sessions[id]?.requestID == session.requestID,
         sessions[id]?.turn != nil else { return }
-      state.entries[id]?.detail = "尚未收到取消回执，执行状态未知；不会继续发送任务。"
+      state.entries[id]?.detail = "No cancel receipt arrived, so the execution state is unknown; no further tasks are sent."
     }
   }
 
@@ -309,18 +311,18 @@ final class ManagedAgentCoordinator {
   }
 
   private func handle(_ id: UUID, generation: UUID, method: String, params: JSONValue, request: Bool) async throws -> JSONValue {
-    guard current(id, generation), let session = sessions[id], let server else { throw ACPFailure(message: "旧连接已失效。") }
+    guard current(id, generation), let session = sessions[id], let server else { throw ACPFailure(message: "The old connection is gone.") }
     if method == "mosaic/connectionClosed" {
       server.cancelLoopChecks(source: id)
       state.entries[id]?.loopAvailable = false
       state.entries[id]?.phase = .failed
-      state.entries[id]?.detail = "会话连接中断，请重新准备；原任务不会自动恢复。"
+      state.entries[id]?.detail = "The session connection was lost. Prepare again; the original task does not resume on its own."
       server.loopConnections.remove(tileID: id)
       answerPermission(id, false)
       server.checkLoopConnections()
       return [:]
     }
-    if let source = params["sessionId"]?.stringValue, source != session.sessionID { throw ACPFailure(message: "会话身份不匹配。") }
+    if let source = params["sessionId"]?.stringValue, source != session.sessionID { throw ACPFailure(message: "The session identity does not match.") }
     if method == "session/update" {
       let update = params["update"] ?? [:]
       if update["sessionUpdate"]?.stringValue == "agent_message_chunk", let text = update["content"]?["text"]?.stringValue {
@@ -329,7 +331,7 @@ final class ManagedAgentCoordinator {
       if update["sessionUpdate"]?.stringValue == "current_mode_update", let mode = update["currentModeId"]?.stringValue,
         let currentMode = session.mode, mode != currentMode, session.turn != nil {
         // Agent-driven permission changes cannot approve a Mosaic step.
-        state.entries[id]?.detail = "Agent 的权限模式发生了变化，已请求停止。"
+        state.entries[id]?.detail = "The Agent permission mode changed, so a stop was requested."
         stop(id)
       }
       return [:]
@@ -338,22 +340,41 @@ final class ManagedAgentCoordinator {
       // Never turn a provider's permission question into blanket approval.
       // Own MCP task tools validate phase/run again inside the host service.
       let call = params["toolCall"] ?? [:]
-      let name = call["_meta"]?["claudeCode"]?["toolName"]?.stringValue ?? ""
-      let ownServer = call["_meta"]?["claudeCode"]?["mcpServer"]?["name"]?.stringValue == LoopIntegration.pluginName
+      // Adapters name an MCP tool differently. Claude puts the tool and its
+      // server in its own metadata; Codex asks for an MCP tool approval with
+      // the server on the raw input and no per-tool field at all. Reading only
+      // Claude's shape answered Codex's protocol call as a silent cancellation,
+      // and the turn ended without publishing a plan.
+      let claude = call["_meta"]?["claudeCode"]
+      let input = call["rawInput"]
+      let serverName = claude?["mcpServer"]?["name"]?.stringValue
+        ?? input?["serverName"]?.stringValue
+        ?? input?["server"]?.stringValue
+      let name = claude?["toolName"]?.stringValue
+        ?? call["name"]?.stringValue
+        ?? input?["tool"]?.stringValue
+        ?? ""
+      // The loop server exposes the protocol tools and nothing else, so its
+      // identity is enough for an adapter that names no tool.
+      let ownServer = serverName?.lowercased() == LoopIntegration.pluginName.lowercased()
+        || name.contains(LoopIntegration.pluginName)
+      let toolApproval = params["_meta"]?["is_mcp_tool_approval"]?.boolValue == true
       let task = session.sessionID.flatMap { server.activeLoop(session: $0.lowercased()) }
       let ordinary = session.sessionID.flatMap { server.loopOrdinaryPrompts[$0.lowercased()] } != nil
       let active = !ordinary && state.entries[id]?.phase == .running && server.store.state.canvas.loopArmed.contains(id)
         && server.loopConnections.isReady(tileID: id)
-      var permitted = active && ownServer && (name.hasSuffix("__mosaic_loop_status")
-        || (task?.phase == .planning && name.hasSuffix("__mosaic_loop_plan"))
-        || (task?.phase == .implementing && ["__mosaic_loop_change", "__mosaic_loop_check", "__mosaic_loop_run_check"].contains(where: name.hasSuffix)))
+      var permitted = active && ownServer && (name.isEmpty || name.hasSuffix("mosaic_loop_status")
+        || (task?.phase == .planning && name.hasSuffix("mosaic_loop_plan"))
+        || (task?.phase == .implementing && ["mosaic_loop_change", "mosaic_loop_check", "mosaic_loop_run_check"].contains(where: name.hasSuffix)))
       let permissionDetail = call.encodedString()
       let mayAsk = state.entries[id]?.phase == .running && permissions[id] == nil && permissionDetail.utf8.count <= 32_000
-        && (ordinary || (active && task?.phase == .implementing))
+        && (ordinary || (active && (task?.phase == .implementing || toolApproval)))
         && !server.loopHostedChecks.values.contains(where: { $0.sourceID == id && !$0.finished })
         && call["rawInput"]?["run_in_background"]?.boolValue != true
       if !permitted && mayAsk {
-        state.entries[id]?.permission = .init(id: UUID(), title: call["title"]?.stringValue ?? "Agent 请求执行此操作。", detail: permissionDetail)
+        let askTitle = [call["title"]?.stringValue ?? "The Agent asks to run this operation.",
+          name.isEmpty ? serverName : name].compactMap { $0 }.joined(separator: " · ")
+        state.entries[id]?.permission = .init(id: UUID(), title: askTitle, detail: permissionDetail)
         let originalRequest = session.requestID
         permitted = await withCheckedContinuation { permissions[id] = $0 }
         // Approval cannot survive stop, a different turn, or phase revocation.
@@ -366,7 +387,7 @@ final class ManagedAgentCoordinator {
       if let optionID = option?["optionId"]?.stringValue { return ["outcome": ["outcome": "selected", "optionId": .string(optionID)]] }
       return ["outcome": ["outcome": "cancelled"]]
     }
-    if request { throw ACPFailure(message: "Mosaic 未开放这个客户端能力：\(method)") }
+    if request { throw ACPFailure(message: "Mosaic does not expose this client capability: \(method)") }
     return [:]
   }
 

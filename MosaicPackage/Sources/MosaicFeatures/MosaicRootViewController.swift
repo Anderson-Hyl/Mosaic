@@ -933,23 +933,23 @@ public final class MosaicRootViewController: NSViewController {
   private func presentManagedAgent(at point: CanvasPoint) {
     guard let window = view.window else { return }
     let alert = NSAlert()
-    alert.messageText = "新建受控 Agent 会话"
-    alert.informativeText = "Mosaic 会准备适配器、检查连接，并在此 Tile 中显示对话。现有终端会话继续保留。"
-    alert.addButton(withTitle: "创建")
-    alert.addButton(withTitle: "取消")
+    alert.messageText = "New controlled Agent session"
+    alert.informativeText = "Mosaic prepares the adapter, checks the connection, and shows the conversation in this tile. Existing terminal sessions stay as they are."
+    alert.addButton(withTitle: "Create")
+    alert.addButton(withTitle: "Cancel")
     let providers = ["claude", "codex", "grok", "agy", "custom"]
     let picker = NSPopUpButton(frame: NSRect(x: 0, y: 150, width: 440, height: 26))
-    picker.addItems(withTitles: ["Claude", "Codex", "Grok ACP（接入检查）", "agy（接入检查）", "自定义 ACP"])
+    picker.addItems(withTitles: ["Claude", "Codex", "Grok ACP (connection check)", "agy (connection check)", "Custom ACP"])
     let directory = NSTextField(string: store.roomDirectory ?? store.activeWorkspaceDirectory ?? NSHomeDirectory())
     directory.frame = NSRect(x: 0, y: 112, width: 440, height: 26)
-    directory.placeholderString = "项目目录的绝对路径"
+    directory.placeholderString = "Absolute path of the project directory"
     let command = NSTextField(string: "")
     command.frame = NSRect(x: 0, y: 74, width: 440, height: 26)
-    command.placeholderString = "自定义 ACP 程序的绝对路径（仅自定义时填写）"
+    command.placeholderString = "Absolute path of the custom ACP program (only for Custom)"
     let arguments = NSTextField(string: "[]")
     arguments.frame = NSRect(x: 0, y: 36, width: 440, height: 26)
-    arguments.placeholderString = "自定义启动参数，JSON 数组"
-    let note = NSTextField(labelWithString: "认证需要时由 Agent 自己的登录流程完成。")
+    arguments.placeholderString = "Custom launch arguments, JSON array"
+    let note = NSTextField(labelWithString: "When authentication is needed, the agent completes it through its own login flow.")
     note.frame = NSRect(x: 0, y: 0, width: 440, height: 26)
     let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 180))
     for control in [picker, directory, command, arguments, note] { accessory.addSubview(control) }
@@ -960,11 +960,11 @@ public final class MosaicRootViewController: NSViewController {
       let path = directory.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
       var isDirectory: ObjCBool = false
       guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
-        self.showStatusToast("请选择存在的项目目录。", theme: .standard); return
+        self.showStatusToast("Choose a project directory that exists.", theme: .standard); return
       }
       let args = try? JSONDecoder().decode([String].self, from: Data(arguments.stringValue.utf8))
       if adapter == "custom", args == nil || !FileManager.default.isExecutableFile(atPath: command.stringValue) {
-        self.showStatusToast("请填写可执行程序路径和有效的参数数组。", theme: .standard); return
+        self.showStatusToast("Fill in the executable path and a valid argument array.", theme: .standard); return
       }
       let configuration = ManagedAgentConfiguration(adapterID: adapter, directory: path,
         executable: adapter == "custom" ? command.stringValue : nil, arguments: adapter == "custom" ? args : nil)
@@ -1032,7 +1032,7 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onLoopArmToggle = { [weak self] source, enabled in
       do {
-        guard let server = self?.agentServer else { throw MCPToolFailure("Task Loop 服务尚未启动，开关未生效。") }
+        guard let server = self?.agentServer else { throw MCPToolFailure("The Task Loop service is not running, so the switch had no effect.") }
         try server.setLoopEnabled(source, enabled: enabled)
       }
       catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
@@ -2902,6 +2902,154 @@ public final class MosaicRootViewController: NSViewController {
       }
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
       return inspectorSplitController.isInspectorPresented
+    }
+
+    /// The Task loop's user decisions, for a script driving this machine.
+    /// They call the same service the tiles' buttons call.
+    /// The last decision's failure, so a script learns why nothing happened.
+    private var driverLoopLastError = ""
+
+    public func driverLoopDecisionError() -> String { driverLoopLastError }
+
+    public func driverLoopSetArmed(_ tileID: UUID, enabled: Bool) throws -> Bool {
+      guard let server = agentServer else {
+        throw MCPToolFailure("The Task loop service is not running.")
+      }
+      try server.setLoopEnabled(CanvasNodeID(rawValue: tileID), enabled: enabled)
+      return store.canvas.loopArmed.contains(tileID)
+    }
+
+    /// Schedules one decision. The work is async on the main actor and this
+    /// command is already on it, so the caller confirms by reading the task
+    /// back (loop.list / loop.sessions) instead of waiting here: a nested
+    /// runloop does not service the main actor's executor.
+    private func driverLoopDecision(_ work: @escaping () async throws -> Void) {
+      driverLoopLastError = ""
+      Task { @MainActor in
+        do { try await work() }
+        catch {
+          self.driverLoopLastError = error.localizedDescription
+          self.showStatusToast("Task loop: \(error.localizedDescription)", theme: .standard)
+        }
+      }
+    }
+
+    /// Reading a plan version, the way the Doc's version control does it: the
+    /// page can only approve while it shows the adopted revision.
+    public func driverLoopSelect(_ taskID: UUID, revision: Int) -> String? {
+      guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else {
+        return "No such task."
+      }
+      guard task.revisions.indices.contains(revision) else {
+        return "No such plan revision."
+      }
+      store.send(.canvas(.loopRevisionSelected(taskID, revision)))
+      guard driverAllLoopTasks().first(where: { $0.id == taskID })?.selectedRevision == revision else {
+        return "The revision did not change."
+      }
+      return nil
+    }
+
+    /// The Doc's own button carries the decision it was drawn for, and it is
+    /// only enabled while the adopted plan is the one on screen. A scripted
+    /// decision is held to the same rule.
+    public func driverLoopAdvance(_ taskID: UUID) -> String? {
+      guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else { return "No such task." }
+      if task.phase == .planReady, task.selectedRevision != task.activeRevision {
+        return "View the adopted plan first."
+      }
+      driverLoopDecision { [weak self] in
+        try await self?.agentServer?.advanceLoop(taskID, decision: LoopDecisionContext(task))
+      }
+      return nil
+    }
+
+    public func driverLoopRetry(_ taskID: UUID, feedback: String) -> String? {
+      guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else { return "No such task." }
+      driverLoopDecision { [weak self] in
+        try await self?.agentServer?.retryLoop(taskID, prompt: feedback, decision: LoopDecisionContext(task))
+      }
+      return nil
+    }
+
+    /// Answer the permission a managed agent is waiting on, the way the
+    /// tile's own buttons do. False when there is nothing waiting.
+    public func driverLoopAnswerPermission(_ tileID: UUID, allowed: Bool) -> Bool {
+      let id = CanvasNodeID(rawValue: tileID)
+      guard let permission = ManagedAgentSessionStore.shared.entries[tileID]?.permission else { return false }
+      ManagedAgentSessionStore.shared.answerPermission?(tileID, permission.id, allowed)
+      return store.canvas.nodes[id: id] != nil
+    }
+
+    /// Open tasks plus the archive: a record outlives the round it belongs to,
+    /// and reading it back must not depend on the task still being open.
+    private func driverAllLoopTasks() -> [LoopTask] {
+      var all = store.canvas.loopTasks
+      let known = Set(all.map(\.id))
+      all += ((try? LoopTaskArchive.loadAll()) ?? []).filter { !known.contains($0.id) }
+      return all
+    }
+
+    /// What each managed tile's conversation is doing, read-only.
+    public func driverLoopSessions() -> [[String: Any]] {
+      // Errors from a scheduled decision have nowhere else to go: a toast is
+      // gone in seconds and a script cannot read it.
+      store.canvas.nodes.compactMap { node -> [String: Any]? in
+        guard node.kind == .agent, ManagedAgentConfiguration.parse(node.content) != nil else { return nil }
+        let id = node.id.rawValue
+        let entry = ManagedAgentSessionStore.shared.entries[id]
+        var row: [String: Any] = [
+          "tile": id.uuidString,
+          "adapter": ManagedAgentConfiguration.parse(node.content)?.adapterID ?? "",
+          "phase": entry.map { String(describing: $0.phase) } ?? "no-session",
+          "detail": entry?.detail ?? "",
+          "loopAvailable": entry?.loopAvailable ?? false,
+          "transcriptBytes": (entry?.transcript ?? "").utf8.count,
+        ]
+        if let permission = entry?.permission {
+          row["permission"] = ["id": permission.id.uuidString, "title": permission.title]
+        }
+        if let tail = entry?.transcript, !tail.isEmpty {
+          row["transcriptTail"] = String(tail.suffix(600))
+        }
+        return row
+      }
+    }
+
+    public func driverLoopTasks() -> [[String: Any]] {
+      driverAllLoopTasks().map { task in
+        var row: [String: Any] = [
+          "task": task.id.uuidString,
+          "tile": task.sourceTileID.uuidString,
+          "phase": task.phase.rawValue,
+          "directory": task.directory,
+          "armed": store.canvas.loopArmed.contains(task.sourceTileID),
+          "open": task.isOpen,
+          "revisions": task.revisions.count,
+          "attempts": task.attempts.count,
+        ]
+        if let step = LoopStepProjection.current(task) {
+          row["headline"] = step.headline
+          row["judgment"] = step.judgment
+          row["attempt"] = step.attemptNumber
+        }
+        if let failure = task.failure { row["failure"] = failure }
+        return row
+      }
+    }
+
+    /// What a person reads on the task's tiles, text-only.
+    public func driverLoopRendered(_ taskID: UUID) -> [String: Any] {
+      guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else { return [:] }
+      func texts(_ blocks: [LoopBlock]) -> [String] { blocks.map(\.text) }
+      return [
+        "ok": true,
+        "task": taskID.uuidString,
+        "phase": task.phase.rawValue,
+        "doc": texts(LoopPresentation.doc(task)),
+        "code": texts(LoopPresentation.code(task, live: nil)),
+        "verification": texts(LoopPresentation.verification(task, live: nil)),
+      ]
     }
   #endif
 

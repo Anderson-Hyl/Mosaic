@@ -20,7 +20,7 @@ struct LoopCheckProcessTests {
   @Test func timeoutAndCancellationAreNeverSuccessfulChecks() async throws {
     let timed = try await LoopCheckProcess().run(command: "/bin/sleep 20", directory: "/tmp", environment: [:], timeout: 0.1)
     #expect(timed.exitCode == nil)
-    #expect(timed.interruption == "检查超时。")
+    #expect(timed.interruption == "The check timed out.")
     let process = LoopCheckProcess()
     process.cancel()
     let cancelled = try await process.run(command: "exit 0", directory: "/tmp", environment: [:])

@@ -28,7 +28,7 @@ extension MosaicAgentServer {
         "command": stringProperty("Exact foreground zsh command. No detached/background work."),
         "purpose": stringProperty("Behavior this command is intended to verify.")
       ], required: ["task_id", "run_id", "check_id", "command", "purpose"])) { @MainActor [weak self] args in
-        guard let self else { throw MCPToolFailure("Mosaic 已关闭。") }
+        guard let self else { throw MCPToolFailure("Mosaic closed.") }
         return try await self.runLoopCheck(args)
       }
   }
@@ -39,18 +39,18 @@ extension MosaicAgentServer {
     let command = try requireNonEmpty(args["command"], field: "command")
     let purpose = try requireNonEmpty(args["purpose"], field: "purpose")
     guard command.utf8.count <= 16_000, purpose.utf8.count <= 4000,
-      !command.contains("\0"), !purpose.contains("\0") else { throw MCPToolFailure("检查命令或说明过长或包含无效字符。") }
+      !command.contains("\0"), !purpose.contains("\0") else { throw MCPToolFailure("The check command or its description is too long or contains invalid characters.") }
     if let existing = loopHostedChecks[id] {
       guard existing.taskID == task.id, existing.runID == task.runID,
         existing.command == command, existing.purpose == purpose else {
-        throw MCPToolFailure("check_id 已用于另一个检查；不能改变原请求。")
+        throw MCPToolFailure("check_id already belongs to another check; the original request cannot be changed.")
       }
       return try await existing.result.value
     }
     guard task.showsChange, task.attempts.last?.id == task.runID,
       let coordinator = managedAgents, coordinator.owns(task.sourceTileID),
       !loopHostedChecks.values.contains(where: { $0.sourceID == task.sourceTileID && !$0.finished }) else {
-      throw MCPToolFailure("请在受控会话中先记录本步骤的 Code，并等待上一个检查结束。")
+      throw MCPToolFailure("In the controlled session, record this step's Code first and wait for the previous check to finish.")
     }
     // Keep IDs for the whole run, including failures and refusals. A rejected
     // ID cannot silently become a fresh execution on retry.
@@ -61,28 +61,28 @@ extension MosaicAgentServer {
         return task?.isOpen != true || task?.runID != $0.value.runID
       }.keys
       for key in old { loopHostedChecks[key] = nil }
-      guard loopHostedChecks.count < 128 else { throw MCPToolFailure("检查记录已达本次会话上限，请结束本轮后再继续。") }
+      guard loopHostedChecks.count < 128 else { throw MCPToolFailure("The session reached its check limit. End this round before continuing.") }
     }
     let process = LoopCheckProcess()
     let result = Task { @MainActor [weak self] () throws -> JSONValue in
-      guard let self else { throw MCPToolFailure("Mosaic 已关闭。") }
+      guard let self else { throw MCPToolFailure("Mosaic closed.") }
       defer { self.loopHostedChecks[id]?.finished = true }
       guard let environment = await coordinator.approveLoopCheck(task, command: command, purpose: purpose) else {
-        throw MCPToolFailure("检查未获批准，或原步骤的执行许可已撤回。")
+        throw MCPToolFailure("The check was not approved, or the original step no longer holds an implementation permit.")
       }
       let before = await Task.detached { LoopGit.liveSnapshot(directory: task.directory) }.value
       let current = try self.checkedLoop(args, phase: .implementing)
       guard let before, before == task.attempts.last?.snapshot,
         current.attempts.last?.snapshot == before else {
-        throw MCPToolFailure("批准期间代码已变化，请重新记录 Code，再提交新的检查。")
+        throw MCPToolFailure("The code changed while approval was pending. Record Code again, then submit a new check.")
       }
       let execution = try await process.run(command: command, directory: task.directory, environment: environment)
       let after = await Task.detached { LoopGit.liveSnapshot(directory: task.directory) }.value
       let stable = after == before
       var exitCode = stable ? execution.exitCode : nil
-      var reason = execution.interruption ?? (stable ? nil : "检查期间代码发生变化，结果不能证明当前 Code。")
-      let evidence = purpose + "\n" + execution.output + (reason.map { "\nMosaic：" + $0 } ?? "")
-      var verdict = exitCode.map { $0 == 0 ? "通过" : "失败" } ?? "结果未知"
+      var reason = execution.interruption ?? (stable ? nil : "The code changed during the check, so the result cannot prove the current Code.")
+      let evidence = purpose + "\n" + execution.output + (reason.map { "\nMosaic: " + $0 } ?? "")
+      var verdict = exitCode.map { $0 == 0 ? "Passed" : "Failed" } ?? "Result unknown"
       var recorded = false
       if let latest = self.loopTask(task.id), let runID = task.runID,
         let owner = latest.attempts.first(where: { $0.id == runID })
@@ -91,12 +91,12 @@ extension MosaicAgentServer {
         let withdrawn = !self.store.state.canvas.loopArmed.contains(task.sourceTileID)
           || latest.phase != .implementing || !self.loopConnections.isReady(tileID: task.sourceTileID)
         let updated = latest.recordingCheck(command: command, exitCode: matches ? exitCode : nil,
-          evidence: evidence, verdict: matches ? verdict : "结果未知", whileClosed: withdrawn,
+          evidence: evidence, verdict: matches ? verdict : "Result unknown", whileClosed: withdrawn,
           attemptID: runID, attachSnapshot: matches)
         if updated != latest {
           if !matches {
-            exitCode = nil; verdict = "结果未知"
-            reason = reason ?? "Code 记录已变化，检查只属于原代码版本。"
+            exitCode = nil; verdict = "Result unknown"
+            reason = reason ?? "The Code record changed, so this check belongs only to the earlier code version."
           }
           try self.saveLoop(updated)
           recorded = true

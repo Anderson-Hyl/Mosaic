@@ -116,12 +116,12 @@ struct LoopPresentationTests {
     let code = presented(.code, kind: .loopCode)
     let verification = presented(.verification, kind: .loopVerification)
     window.contentView = code
-    let codeAccept = try #require(visibleButtons(code).first { $0.title == "带限制接受" })
-    #expect(visibleButtons(code).contains { $0.title == "重做这一步" })
+    let codeAccept = try #require(visibleButtons(code).first { $0.title == "Accept with limit" })
+    #expect(visibleButtons(code).contains { $0.title == "Redo this step" })
     _ = codeAccept.sendAction(codeAccept.action, to: codeAccept.target)
     window.contentView = verification
-    let verificationAccept = try #require(visibleButtons(verification).first { $0.title == "带限制接受" })
-    #expect(visibleButtons(verification).contains { $0.title == "记录人工观察" })
+    let verificationAccept = try #require(visibleButtons(verification).first { $0.title == "Accept with limit" })
+    #expect(visibleButtons(verification).contains { $0.title == "Record observation" })
     _ = verificationAccept.sendAction(verificationAccept.action, to: verificationAccept.target)
     #expect(decisions.count == 2)
     #expect(decisions.allSatisfy { $0.taskID == task.id && $0.planRevision == task.activeRevision })
@@ -134,30 +134,30 @@ struct LoopPresentationTests {
     let stacked = visibleText(in: narrow.view)
     #expect(stacked.count == 1)
     let text = try #require(stacked.first)
-    let change = try #require(text.range(of: "改动"))
-    let verify = try #require(text.range(of: "验证"))
-    #expect(text.contains("人工观察未完成"))
+    let change = try #require(text.range(of: "Change"))
+    let verify = try #require(text.range(of: "Verification"))
+    #expect(text.contains("human observation still open"))
     #expect(change.lowerBound < verify.lowerBound)
-    #expect(labeledScroll("改动", in: narrow.view)?.isHiddenOrHasHiddenAncestor == true)
+    #expect(labeledScroll("Change", in: narrow.view)?.isHiddenOrHasHiddenAncestor == true)
 
     let wideWidth = LoopZoneLayout.sideBySideMinimum + TileChrome.padding * 2 + 8
     let wide = try presentedCode(task, width: wideWidth)
     defer { wide.window.close() }
     let columns = visibleText(in: wide.view)
     #expect(columns.count == 3)
-    #expect(columns.joined().components(separatedBy: "人工观察未完成").count == 2)
-    let header = try #require(labeledText("步骤判断", in: wide.view))
-    let changeScroll = try #require(labeledScroll("改动", in: wide.view))
-    let verifyScroll = try #require(labeledScroll("验证", in: wide.view))
-    #expect(header.string.contains("人工观察未完成"))
-    #expect(!header.string.contains("结论"))
+    #expect(columns.joined().components(separatedBy: "human observation still open").count == 2)
+    let header = try #require(labeledText("Step judgment", in: wide.view))
+    let changeScroll = try #require(labeledScroll("Change", in: wide.view))
+    let verifyScroll = try #require(labeledScroll("Verification", in: wide.view))
+    #expect(header.string.contains("human observation still open"))
+    #expect(!header.string.contains("Verdict"))
     let changeText = try #require((changeScroll.documentView as? NSTextView)?.string)
     let verifyText = try #require((verifyScroll.documentView as? NSTextView)?.string)
-    #expect(changeText.contains("接入画布刷新。"))
-    #expect(!changeText.contains("结论"))
-    #expect(verifyText.contains("结论"))
-    #expect(verifyText.contains("缺口：创建后隐藏引导仍待观察"))
-    #expect(!verifyText.contains("人工观察未完成"))
+    #expect(changeText.contains("Wire up the canvas refresh."))
+    #expect(!changeText.contains("Verdict"))
+    #expect(verifyText.contains("Verdict"))
+    #expect(verifyText.contains("Gap: guidance hiding after a create still to observe"))
+    #expect(!verifyText.contains("human observation still open"))
     #expect(changeScroll.frame.minX < verifyScroll.frame.minX)
     #expect(changeScroll.frame.width > verifyScroll.frame.width)
     #expect(abs(changeScroll.frame.minY - verifyScroll.frame.minY) < 1)
@@ -172,10 +172,10 @@ struct LoopPresentationTests {
     defer { wide.window.close() }
     var selectedAttempts: [Int] = []
     wide.view.onSelectAttempt = { _, index in selectedAttempts.append(index) }
-    let focus = try #require(segmentedControl("阅读", in: wide.view))
-    #expect(focus.label(forSegment: 0) == "总览")
-    #expect(focus.label(forSegment: 1) == "改动")
-    #expect(focus.label(forSegment: 2) == "验证")
+    let focus = try #require(segmentedControl("Reading", in: wide.view))
+    #expect(focus.label(forSegment: 0) == "Overview")
+    #expect(focus.label(forSegment: 1) == "Change")
+    #expect(focus.label(forSegment: 2) == "Verification")
     #expect(visibleText(in: wide.view).count == 3)
 
     focus.selectedSegment = 1
@@ -183,13 +183,13 @@ struct LoopPresentationTests {
     wide.view.layoutSubtreeIfNeeded()
     let changeVisible = visibleText(in: wide.view).joined()
     #expect(visibleText(in: wide.view).count == 2)
-    #expect(changeVisible.components(separatedBy: "人工观察未完成").count == 2)
-    #expect(changeVisible.contains("接入画布刷新。"))
-    #expect(!changeVisible.contains("结论"))
-    let changeScroll = try #require(labeledScroll("改动", in: wide.view))
-    let headerScroll = try #require(labeledText("步骤判断", in: wide.view)?.enclosingScrollView)
+    #expect(changeVisible.components(separatedBy: "human observation still open").count == 2)
+    #expect(changeVisible.contains("Wire up the canvas refresh."))
+    #expect(!changeVisible.contains("Verdict"))
+    let changeScroll = try #require(labeledScroll("Change", in: wide.view))
+    let headerScroll = try #require(labeledText("Step judgment", in: wide.view)?.enclosingScrollView)
     #expect(changeScroll.isHidden == false)
-    #expect(labeledScroll("验证", in: wide.view)?.isHidden == true)
+    #expect(labeledScroll("Verification", in: wide.view)?.isHidden == true)
     #expect(abs(changeScroll.frame.width - headerScroll.frame.width) < 1)
     #expect(abs(changeScroll.frame.minX - headerScroll.frame.minX) < 1)
     #expect(selectedAttempts.isEmpty)
@@ -199,20 +199,20 @@ struct LoopPresentationTests {
     wide.view.apply(node: wide.node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
     wide.view.layoutSubtreeIfNeeded()
     #expect(focus.selectedSegment == 1)
-    #expect(!visibleText(in: wide.view).joined().contains("结论"))
+    #expect(!visibleText(in: wide.view).joined().contains("Verdict"))
 
     focus.selectedSegment = 2
     _ = focus.sendAction(focus.action, to: focus.target)
     wide.view.layoutSubtreeIfNeeded()
     let verifyVisible = visibleText(in: wide.view).joined()
     #expect(visibleText(in: wide.view).count == 2)
-    #expect(verifyVisible.contains("人工观察未完成"))
-    #expect(verifyVisible.contains("结论"))
-    #expect(verifyVisible.contains("缺口：创建后隐藏引导仍待观察"))
-    #expect(!verifyVisible.contains("接入画布刷新。"))
-    let verifyScroll = try #require(labeledScroll("验证", in: wide.view))
+    #expect(verifyVisible.contains("human observation still open"))
+    #expect(verifyVisible.contains("Verdict"))
+    #expect(verifyVisible.contains("Gap: guidance hiding after a create still to observe"))
+    #expect(!verifyVisible.contains("Wire up the canvas refresh."))
+    let verifyScroll = try #require(labeledScroll("Verification", in: wide.view))
     #expect(verifyScroll.isHidden == false)
-    #expect(labeledScroll("改动", in: wide.view)?.isHidden == true)
+    #expect(labeledScroll("Change", in: wide.view)?.isHidden == true)
     #expect(abs(verifyScroll.frame.width - headerScroll.frame.width) < 1)
     #expect(selectedAttempts.isEmpty)
     #expect(task.selectedAttempt == 0)
@@ -221,8 +221,8 @@ struct LoopPresentationTests {
     _ = focus.sendAction(focus.action, to: focus.target)
     wide.view.layoutSubtreeIfNeeded()
     #expect(visibleText(in: wide.view).count == 3)
-    let overviewChange = try #require(labeledScroll("改动", in: wide.view))
-    let overviewVerify = try #require(labeledScroll("验证", in: wide.view))
+    let overviewChange = try #require(labeledScroll("Change", in: wide.view))
+    let overviewVerify = try #require(labeledScroll("Verification", in: wide.view))
     #expect(overviewChange.isHidden == false)
     #expect(overviewVerify.isHidden == false)
     #expect(overviewChange.frame.minX < overviewVerify.frame.minX)
@@ -240,23 +240,23 @@ struct LoopPresentationTests {
 
     let narrow = try presentedCode(task, width: 440)
     defer { narrow.window.close() }
-    let narrowFocus = try #require(segmentedControl("阅读", in: narrow.view))
+    let narrowFocus = try #require(segmentedControl("Reading", in: narrow.view))
     #expect(visibleText(in: narrow.view).count == 1)
     narrowFocus.selectedSegment = 1
     _ = narrowFocus.sendAction(narrowFocus.action, to: narrowFocus.target)
     narrow.view.layoutSubtreeIfNeeded()
     #expect(visibleText(in: narrow.view).count == 2)
-    let narrowChange = try #require(labeledScroll("改动", in: narrow.view))
-    let narrowHeader = try #require(labeledText("步骤判断", in: narrow.view)?.enclosingScrollView)
+    let narrowChange = try #require(labeledScroll("Change", in: narrow.view))
+    let narrowHeader = try #require(labeledText("Step judgment", in: narrow.view)?.enclosingScrollView)
     #expect(narrowChange.isHidden == false)
-    #expect(labeledScroll("验证", in: narrow.view)?.isHidden == true)
+    #expect(labeledScroll("Verification", in: narrow.view)?.isHidden == true)
     #expect(abs(narrowChange.frame.width - narrowHeader.frame.width) < 1)
-    #expect(visibleText(in: narrow.view).joined().contains("接入画布刷新。"))
-    #expect(!visibleText(in: narrow.view).joined().contains("结论"))
+    #expect(visibleText(in: narrow.view).joined().contains("Wire up the canvas refresh."))
+    #expect(!visibleText(in: narrow.view).joined().contains("Verdict"))
   }
 
   @Test func scrolledPlanKeepsItsPlaceWhenANewPlanArrives() throws {
-    let long = String(repeating: "计划正文需要超出窗口。\n", count: 40)
+    let long = String(repeating: "Plan body needs to exceed the window.\n", count: 40)
     var task = reviewTask()
     task.phase = .planReady
     task.revisions[0].understanding = long
@@ -281,8 +281,8 @@ struct LoopPresentationTests {
     view.onHoldRevision = { _, index in held = index }
     var followed = task
     followed.revisions.append(LoopRevision(
-      goal: task.revisions[0].goal, understanding: "第二版才写到这里。", acceptance: "仍要隐藏。",
-      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏"]
+      goal: task.revisions[0].goal, understanding: "The second revision only got this far.", acceptance: "It still hides.",
+      stepTitle: "Wire up the empty canvas state", steps: ["Wire up the empty canvas state", "Check create and hide"]
     ))
     followed.activeRevision = 1
     followed.selectedRevision = 1
@@ -292,8 +292,8 @@ struct LoopPresentationTests {
     view.apply(node: node, tier: .preview, theme: .standard, task: stayed, isSelected: false, isMaximized: false)
     view.layoutSubtreeIfNeeded()
     #expect(abs(scroll.contentView.bounds.origin.y - place) < 24)
-    #expect(visibleText(in: view).joined().contains("新版本可看。"))
-    #expect(!visibleText(in: view).joined().contains("第二版才写到这里。"))
+    #expect(visibleText(in: view).joined().contains("A newer version is available."))
+    #expect(!visibleText(in: view).joined().contains("The second revision only got this far."))
 
     view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
     view.layoutSubtreeIfNeeded()
@@ -306,7 +306,7 @@ struct LoopPresentationTests {
     view.apply(node: node, tier: .preview, theme: .standard, task: followed, isSelected: false, isMaximized: false)
     #expect(held == nil)
     view.layoutSubtreeIfNeeded()
-    #expect(visibleText(in: view).joined().contains("第二版才写到这里。"))
+    #expect(visibleText(in: view).joined().contains("The second revision only got this far."))
   }
 
   @Test func planningDoesNotOfferStart() throws {
@@ -314,8 +314,8 @@ struct LoopPresentationTests {
     task.phase = .planning
     task.revisions = [
       LoopRevision(
-        goal: "为空房间增加清楚的开始引导。", understanding: "尚未写下理解。",
-        acceptance: "尚未写下验收。", stepTitle: "尚未分步", steps: ["尚未分步"]
+        goal: "Add clear start guidance to an empty room.", understanding: "No understanding written yet.",
+        acceptance: "No acceptance written yet.", stepTitle: "No steps yet", steps: ["No steps yet"]
       ),
     ]
     let frame = NSRect(x: 0, y: 0, width: 560, height: 420)
@@ -329,22 +329,22 @@ struct LoopPresentationTests {
     window.contentView = view
     view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
     view.layoutSubtreeIfNeeded()
-    let blocked = try #require(visibleButtons(view).first { $0.title == "还不能开始" })
+    let blocked = try #require(visibleButtons(view).first { $0.title == "Not ready to start" })
     #expect(blocked.isEnabled == false)
-    #expect(visibleButtons(view).contains { $0.title == "开始这一步" } == false)
+    #expect(visibleButtons(view).contains { $0.title == "Start this step" } == false)
     let text = visibleText(in: view).joined()
-    #expect(text.contains("正在规划"))
-    #expect(text.contains("这是草稿，还不能开始。"))
-    #expect(text.contains("为空房间增加清楚的开始引导。"))
-    #expect(!text.contains("尚未写下理解。"))
+    #expect(text.contains("Planning"))
+    #expect(text.contains("This is a draft; implementation cannot start yet."))
+    #expect(text.contains("Add clear start guidance to an empty room."))
+    #expect(!text.contains("No understanding written yet."))
   }
 
   @Test func oldPlanCannotApproveThePageOnScreen() throws {
     var task = reviewTask()
     task.phase = .planReady
     task.revisions.append(LoopRevision(
-      goal: "第二版目标。", understanding: "改了范围。", acceptance: "仍要隐藏。",
-      stepTitle: "接入画布空态", steps: ["接入画布空态", "核对创建与隐藏"]
+      goal: "Second revision goal.", understanding: "Changed the scope.", acceptance: "It still hides.",
+      stepTitle: "Wire up the empty canvas state", steps: ["Wire up the empty canvas state", "Check create and hide"]
     ))
     task.activeRevision = 1
     let frame = NSRect(x: 0, y: 0, width: 560, height: 480)
@@ -358,17 +358,17 @@ struct LoopPresentationTests {
     window.contentView = view
     view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
     view.layoutSubtreeIfNeeded()
-    let blocked = try #require(visibleButtons(view).first { $0.title == "不能批准这一页" })
+    let blocked = try #require(visibleButtons(view).first { $0.title == "Cannot approve this page" })
     #expect(blocked.isEnabled == false)
-    #expect(visibleButtons(view).contains { $0.title == "开始这一步" } == false)
-    let versions = try #require(segmentedControl("计划版本", in: view))
+    #expect(visibleButtons(view).contains { $0.title == "Start this step" } == false)
+    let versions = try #require(segmentedControl("Plan version", in: view))
     #expect(versions.label(forSegment: 0) == "v1")
-    #expect(versions.label(forSegment: 1) == "v2 · 当前")
+    #expect(versions.label(forSegment: 1) == "v2 · current")
     #expect(versions.selectedSegment == 0)
     let text = visibleText(in: view).joined()
-    #expect(text.contains("正在查看计划 v1。当前采用计划 v2。这一页不能批准，决定仍绑定当前采用的计划。"))
-    #expect(text.contains("为空房间增加清楚的开始引导。"))
-    #expect(!text.contains("第二版目标。"))
+    #expect(text.contains("Viewing plan v1. The adopted plan is v2. This page cannot approve anything; decisions stay bound to the adopted plan."))
+    #expect(text.contains("Add clear start guidance to an empty room."))
+    #expect(!text.contains("Second revision goal."))
   }
 
   @Test func acceptedStepOffersTheNextStep() {
@@ -377,8 +377,8 @@ struct LoopPresentationTests {
       content: LoopTileBinding(taskID: task.id, role: .doc).contentValue)
     let view = LoopNodeView(node: node, tier: .preview, theme: .standard)
     view.apply(node: node, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
-    #expect(visibleButtons(view).contains { $0.title == "开始下一步" })
-    #expect(visibleButtons(view).contains { $0.title == "结束本轮" } == false)
+    #expect(visibleButtons(view).contains { $0.title == "Start next step" })
+    #expect(visibleButtons(view).contains { $0.title == "End this round" } == false)
   }
 
   @Test func outputRowOwnsThePort() throws {
@@ -396,19 +396,19 @@ struct LoopPresentationTests {
     view.layoutSubtreeIfNeeded()
     let port = try #require(view.outputPort(for: rows[0].id))
     #expect(port.x == view.bounds.width)
-    let label = try #require(textField("1. 接入画布空态 · 人工观察未完成", in: view))
+    let label = try #require(textField("1. Wire up the empty canvas state · human observation still open", in: view))
     let mid = label.convert(CGPoint(x: label.bounds.midX, y: label.bounds.midY), to: view)
     #expect(abs(mid.y - port.y) < 1)
     #expect(view.outputPort(for: rows[1].id) == nil)
-    #expect(textField("2. 核对创建与隐藏 · 未开始", in: view) != nil)
+    #expect(textField("2. Check create and hide · Not started", in: view) != nil)
     var readingNode = node
     readingNode.content = LoopTileBinding(taskID: task.id, role: .doc, readingStepID: rows[1].id).contentValue
     view.apply(node: readingNode, tier: .preview, theme: .standard, task: task, isSelected: false, isMaximized: false)
     view.layoutSubtreeIfNeeded()
-    #expect(textField("2. 核对创建与隐藏 · 未开始 · 正在阅读", in: view) != nil)
+    #expect(textField("2. Check create and hide · Not started · reading", in: view) != nil)
     #expect(view.outputPort(for: rows[0].id) != nil)
     #expect(view.outputPort(for: rows[1].id) == nil)
-    #expect(textField("未开始的步骤没有产出。", in: view) != nil)
+    #expect(textField("Steps that have not started have no output.", in: view) != nil)
   }
 
   @Test func defaultFactoryProjectsOnlyTheBoundTask() {
@@ -431,14 +431,14 @@ private func reviewTask() -> LoopTask {
   var task = LoopTask(
     id: UUID(), roomID: UUID(), sourceTileID: UUID(), directory: "/tmp/empty-room",
     revisions: [LoopRevision(
-      goal: "为空房间增加清楚的开始引导。", understanding: "普通空房间需要自己的显示条件。",
-      acceptance: "空房间显示引导，创建后隐藏。", stepTitle: "接入画布空态",
-      steps: ["接入画布空态", "核对创建与隐藏"], observationGap: "创建后隐藏引导仍待观察"
+      goal: "Add clear start guidance to an empty room.", understanding: "A plain empty room needs its own display condition.",
+      acceptance: "An empty room shows the guidance; hidden after a create.", stepTitle: "Wire up the empty canvas state",
+      steps: ["Wire up the empty canvas state", "Check create and hide"], observationGap: "guidance hiding after a create still to observe"
     )],
     snapshot: snapshot,
-    groups: [LoopDiffGroup(title: "空态", intent: "接入画布刷新。", files: [])],
+    groups: [LoopDiffGroup(title: "Empty state", intent: "Wire up the canvas refresh.", files: [])],
     checks: [LoopCheck(
-      name: "空态条件测试", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "通过", snapshot: snapshot
+      name: "Empty-state condition test", command: "swift test", exitCode: 0, evidence: "6 / 6", verdict: "Passed", snapshot: snapshot
     )],
     docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID()
   )

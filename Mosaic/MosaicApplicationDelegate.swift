@@ -50,6 +50,38 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
           windowController?.rootController?.driverSetInspectorPresented(presented)
         }
       )
+      // The loop's own decisions live on the canvas buttons. A script driving
+      // this machine needs them as commands, and they stay outside MCP so a
+      // model in a tile can never approve its own work.
+      ControlCommand.loopDriver = ControlCommand.LoopDriver(
+        setArmed: { [weak windowController] tile, enabled in
+          try windowController?.rootController?.driverLoopSetArmed(tile, enabled: enabled) ?? false
+        },
+        advance: { [weak windowController] task in
+          windowController?.rootController?.driverLoopAdvance(task)
+        },
+        select: { [weak windowController] task, revision in
+          windowController?.rootController?.driverLoopSelect(task, revision: revision)
+        },
+        retry: { [weak windowController] task, feedback in
+          windowController?.rootController?.driverLoopRetry(task, feedback: feedback)
+        },
+        tasks: { [weak windowController] in
+          windowController?.rootController?.driverLoopTasks() ?? []
+        },
+        sessions: { [weak windowController] in
+          windowController?.rootController?.driverLoopSessions() ?? []
+        },
+        decisionError: { [weak windowController] in
+          windowController?.rootController?.driverLoopDecisionError() ?? ""
+        },
+        rendered: { [weak windowController] task in
+          windowController?.rootController?.driverLoopRendered(task) ?? [:]
+        },
+        answerPermission: { [weak windowController] tile, allowed in
+          windowController?.rootController?.driverLoopAnswerPermission(tile, allowed: allowed) ?? false
+        }
+      )
       let control = ControlServer()
       control.start()
       self.control = control

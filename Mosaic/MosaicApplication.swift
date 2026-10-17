@@ -18,7 +18,7 @@ enum MosaicApplication {
           }.value
           LoopConnectionState.shared.failure = nil
         } catch {
-          LoopConnectionState.shared.failure = "Task loop 插件注册失败。请确认 grok 可运行，再重新打开 Mosaic。"
+          LoopConnectionState.shared.failure = "Task loop plugin registration failed. Confirm grok runs, then reopen Mosaic."
           NSLog("Task loop integration unavailable: %@", error.localizedDescription)
         }
       }

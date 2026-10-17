@@ -32,7 +32,7 @@ public final class ManagedAgentSessionStore {
   }
   public struct Entry: Equatable, Sendable {
     public var phase: Phase = .idle
-    public var detail = "准备会话后再发送任务。准备过程不会创建目标或运行模型。"
+    public var detail = "Prepare the session before sending a task. Preparation creates no goal and runs no model."
     public var transcript = ""
     public var loopAvailable = false
     public var permission: Permission?

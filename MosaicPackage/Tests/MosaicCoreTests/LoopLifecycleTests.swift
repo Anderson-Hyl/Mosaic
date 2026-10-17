@@ -5,7 +5,7 @@ import Testing
 struct LoopLifecycleTests {
   private func task() -> LoopTask {
     LoopTask(id: UUID(), roomID: UUID(), sourceTileID: UUID(), directory: "/tmp",
-      revisions: [LoopRevision(goal: "真实目标", understanding: "", acceptance: "", stepTitle: "第一步")],
+      revisions: [LoopRevision(goal: "The real goal", understanding: "", acceptance: "", stepTitle: "First step")],
       snapshot: LoopSnapshot.make(head: "abc", status: " M file", diff: "A"),
       groups: [], checks: [], docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID())
   }
@@ -21,11 +21,11 @@ struct LoopLifecycleTests {
   }
 
   @Test func newCaptureMustNotReusePreviousPass() {
-    let checked = task().recordingCheck(command: "test-A", exitCode: 0, evidence: "A passed", verdict: "通过", whileClosed: false)
+    let checked = task().recordingCheck(command: "test-A", exitCode: 0, evidence: "A passed", verdict: "Passed", whileClosed: false)
     let next = LoopSnapshot.make(head: "abc", status: " M file", diff: "B")
     let changed = checked.recordingChange(groups: [], snapshot: next, whileClosed: false)
     #expect(changed.checks.isEmpty)
-    #expect(changed.attempts.contains { $0.checks.contains { $0.command == "test-A" && $0.verdict == "通过" } })
+    #expect(changed.attempts.contains { $0.checks.contains { $0.command == "test-A" && $0.verdict == "Passed" } })
   }
 
   @Test func codeBranchConnectsBeforeVerificationExists() {
@@ -62,6 +62,6 @@ struct LoopLifecycleTests {
     let first = try LoopGit.capture(directory: root.path).snapshot
     try (prefix + "\nlet behavior = 2\n").write(to: file, atomically: true, encoding: .utf8)
     let second = try LoopGit.capture(directory: root.path).snapshot
-    #expect(first.fingerprint != second.fingerprint, "新文件第 41 行的真实修改没有改变树指纹")
+    #expect(first.fingerprint != second.fingerprint, "A real edit on line 41 of a new file did not change the tree fingerprint")
   }
 }
