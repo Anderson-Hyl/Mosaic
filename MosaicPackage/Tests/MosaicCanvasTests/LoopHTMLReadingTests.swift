@@ -45,6 +45,18 @@ struct LoopHTMLReadingTests {
     #expect(html.contains("swift test"))
   }
 
+  @Test func readingStepIsVisibleInTheHTMLPlan() throws {
+    _ = NSApplication.shared
+    let task = makeTask()
+    let stepID = try #require(task.revision?.planSteps?.last?.id)
+    let display = LoopDisplay(pinned: false, folded: false, readingStepID: stepID)
+    let doc = try #require(LoopHTMLDocument.make(task: task, role: .doc, display: display))
+    let html = LoopHTMLRenderer.render(doc, role: .doc, theme: .standard)
+
+    #expect(html.contains("reading-chip"))
+    #expect(html.contains("Reading"))
+  }
+
   @Test func compactDocCanOmitThePlan() throws {
     _ = NSApplication.shared
     let task = makeTask()

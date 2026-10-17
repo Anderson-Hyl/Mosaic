@@ -30,6 +30,7 @@ struct LoopHTMLDocument {
     var status: String
     var state: State
     var note: String?
+    var isReading: Bool
   }
 
   struct CheckRow: Equatable {
@@ -119,7 +120,8 @@ struct LoopHTMLDocument {
           name: row.name,
           status: row.status,
           state: state(for: row),
-          note: note
+          note: note,
+          isReading: display.readingStepID == row.id
         )
       }
     }
@@ -375,10 +377,12 @@ enum LoopHTMLRenderer {
     default: statusClass = "muted"
     }
     let note = row.note.map { "<div class=row-note>\(LoopHTMLText.escape($0))</div>" } ?? ""
+    let reading = row.isReading ? "<span class=reading-chip>Reading</span>" : ""
+    let readingClass = row.isReading ? " reading" : ""
     return """
-    <li class="row \(stateClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
+    <li class="row \(stateClass)\(readingClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
       <span class="row-number">\(number)</span>
-      <div class="row-main"><div class="row-name">\(LoopHTMLText.escape(row.name))</div>\(note)</div>
+      <div class="row-main"><div class="row-name">\(LoopHTMLText.escape(row.name))\(reading)</div>\(note)</div>
       <span class="row-state \(statusClass)">\(LoopHTMLText.escape(sentenceCase(row.status.isEmpty ? "Not started" : row.status)))</span>
     </li>
     """
@@ -482,6 +486,8 @@ enum LoopHTMLRenderer {
     .row:hover{background:rgba(255,255,255,.025)}
     .row-number{padding-top:1px;color:var(--muted);font:11px/20px "SF Mono",Menlo,monospace;text-align:right}
     .row-name{color:var(--text);font-size:14px;line-height:22px;font-weight:500}
+    .reading-chip{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-size:11px;line-height:16px;vertical-align:1px;text-decoration:none}
+    .row.reading .row-name{font-weight:600}
     .row-note{margin-top:2px;color:var(--muted);font-size:11px;line-height:17px}
     .row-state{padding-top:2px;color:var(--muted);font-size:11px;line-height:18px;white-space:nowrap}
     .row.accepted .row-name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}.row.accepted .row-number,.row.accepted .row-state{color:var(--success)}
