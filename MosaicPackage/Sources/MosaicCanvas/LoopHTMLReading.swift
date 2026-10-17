@@ -499,8 +499,14 @@ enum LoopHTMLRenderer {
     } ?? "" : ""
     let readingClass = row.isReading ? " reading" : ""
     let keyClass = row.isKey ? " key" : ""
+    let accessibility = [
+      number == "–" ? row.name : "\(number). \(row.name)",
+      row.status.isEmpty ? nil : row.status,
+      row.isKey ? "Key step" : nil,
+      row.keyReason,
+    ].compactMap { $0 }.joined(separator: ". ")
     return """
-    <li class="step \(stateClass)\(readingClass)\(keyClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
+    <li class="step \(stateClass)\(readingClass)\(keyClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button" aria-label="\(LoopHTMLText.escape(accessibility))">
       <span class="node">\(number)</span>
       <div class="step-name">\(LoopHTMLText.escape(row.name))\(key)\(reading)</div>
       \(note)
@@ -712,6 +718,7 @@ enum LoopHTMLRenderer {
       button.type = 'button';
       button.className = 'copy';
       button.textContent = 'Copy';
+      button.setAttribute('aria-label', 'Copy code');
       button.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -764,6 +771,7 @@ final class LoopHTMLReadingView: NSView, WKScriptMessageHandler, WKNavigationDel
     webView.translatesAutoresizingMaskIntoConstraints = false
     webView.navigationDelegate = self
     webView.allowsBackForwardNavigationGestures = false
+    webView.setAccessibilityLabel("Task loop reading")
     webView.allowsMagnification = false
     webView.underPageBackgroundColor = .clear
     webView.setValue(false, forKey: "drawsBackground")

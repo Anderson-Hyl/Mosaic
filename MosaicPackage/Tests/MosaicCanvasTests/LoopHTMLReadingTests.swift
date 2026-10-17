@@ -24,6 +24,8 @@ struct LoopHTMLReadingTests {
     #expect(html.contains("position:sticky"))
     #expect(html.contains("table-scroll"))
     #expect(html.contains("type:'copy'"))
+    #expect(html.contains("aria-label="))
+    #expect(html.contains("Copy code"))
     #expect(!html.contains("<script>alert(1)</script>"))
     #expect(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
   }
