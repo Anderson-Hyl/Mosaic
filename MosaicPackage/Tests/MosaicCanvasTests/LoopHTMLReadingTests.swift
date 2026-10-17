@@ -17,6 +17,7 @@ struct LoopHTMLReadingTests {
     #expect(html.contains("Plan"))
     #expect(html.contains("data-step-id="))
     #expect(html.contains("Depends on 1"))
+    #expect(html.contains("Gates 1"))
     #expect(!html.contains("<script>alert(1)</script>"))
     #expect(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
   }

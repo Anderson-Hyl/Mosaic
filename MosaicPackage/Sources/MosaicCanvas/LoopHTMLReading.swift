@@ -102,17 +102,36 @@ struct LoopHTMLDocument {
         for: revision, planRevision: task.selectedRevision
       )
       let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+      var downstream: [UUID: Set<UUID>] = [:]
+      for edge in edges {
+        for dependency in edge.dependsOn {
+          downstream[dependency, default: []].insert(edge.stepID)
+        }
+      }
+      func gates(_ id: UUID) -> Int {
+        var seen: Set<UUID> = []
+        var pending = Array(downstream[id] ?? [])
+        while let next = pending.popLast() {
+          guard seen.insert(next).inserted else { continue }
+          pending.append(contentsOf: downstream[next] ?? [])
+        }
+        return seen.count
+      }
       plan = rows.map { row in
         let edge = edges.first { $0.stepID == row.id }
-        var note: String?
+        var parts: [String] = []
         if let edge, !edge.dependsOn.isEmpty {
           let names = edge.dependsOn.compactMap { byID[$0]?.number }.map(String.init)
           if !names.isEmpty {
-            note = "Depends on \(names.joined(separator: ", "))"
-            if edge.source == .userCorrection { note? += " · corrected" }
+            parts.append("Depends on \(names.joined(separator: ", "))")
+            if edge.source == .userCorrection { parts.append("corrected") }
           }
         } else if let edge, edge.source == .userCorrection {
-          note = "Independent · corrected"
+          parts.append("Independent · corrected")
+        }
+        if revision.dependencyPolicy == .explicit {
+          let count = gates(row.id)
+          if count > 0 { parts.append("Gates \(count)") }
         }
         return PlanRow(
           id: row.id,
@@ -120,7 +139,7 @@ struct LoopHTMLDocument {
           name: row.name,
           status: row.status,
           state: state(for: row),
-          note: note,
+          note: parts.isEmpty ? nil : parts.joined(separator: " · "),
           isReading: display.readingStepID == row.id
         )
       }
@@ -255,7 +274,10 @@ struct LoopHTMLDocument {
     patch.split(separator: "\n", omittingEmptySubsequences: false).map { raw in
       let line = String(raw)
       let kind: DiffLine.Kind
-      if line.hasPrefix("+") { kind = .addition }
+      if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff --git")
+        || line.hasPrefix("index ") {
+        kind = .header
+      } else if line.hasPrefix("+") { kind = .addition }
       else if line.hasPrefix("-") { kind = .deletion }
       else if line.hasPrefix("@@") { kind = .header }
       else { kind = .context }
@@ -467,7 +489,7 @@ enum LoopHTMLRenderer {
     let danger = hex(c.danger)
     let wash = rgba(c.accent, 0.09)
     return """
-    :root{color-scheme:dark;--bg:\(background);--text:\(text);--secondary:\(secondary);--muted:\(muted);--border:\(border);--raised:\(raised);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--wash:\(wash)}
+    :root{color-scheme:light dark;--bg:\(background);--text:\(text);--secondary:\(secondary);--muted:\(muted);--border:\(border);--raised:\(raised);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--wash:\(wash)}
     *{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;color:var(--text);font:14px/23px -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
     .status{padding:12px 26px 13px;background:var(--wash);border-bottom:1px solid var(--border)}
     .status.success .status-title,.status-title{font-size:13px;line-height:20px;font-weight:600;color:var(--success)}
@@ -504,6 +526,12 @@ enum LoopHTMLRenderer {
     .check-mark{color:var(--success);font-size:12px}.check-row.failed .check-mark{color:var(--danger)}
     .check-name{color:var(--text);font-size:13px;line-height:18px}.check-detail{color:var(--muted);font-size:11px;line-height:17px}.check-state{color:var(--success);font-size:11px;white-space:nowrap}.check-row.failed .check-state{color:var(--danger)}
     .issues p{padding:8px 10px;border-left:2px solid var(--warning);color:var(--secondary)}
+    .loop ul,.loop ol{margin:8px 0 12px;padding-left:22px}
+    .loop li{margin:3px 0}
+    .loop blockquote{margin:12px 0;padding:4px 12px;border-left:2px solid var(--accent);color:var(--secondary)}
+    .loop table{border-collapse:collapse;width:100%;font-size:12px}
+    .loop th,.loop td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+    .loop pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px "SF Mono",Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
     a{color:var(--accent)}
     """
   }
