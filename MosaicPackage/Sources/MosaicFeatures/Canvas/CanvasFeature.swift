@@ -1443,13 +1443,16 @@ extension CanvasFeature {
     for tile in tiles {
       let id = CanvasNodeID(rawValue: tile.0)
       guard state.nodes[id: id] == nil else { continue }
+      let stepTitle = tile.4.flatMap { stepID in
+        LoopStepProjection.rows(task).first { $0.id == stepID }?.name
+      }
+      let title = tile.3 == .doc
+        ? (task.revision?.title ?? defaultTitle(for: tile.1)) : (stepTitle ?? defaultTitle(for: tile.1))
       state.nodes.append(
         CanvasNode(
           id: id,
           kind: tile.1,
-          title: tile.4.flatMap { stepID in
-            LoopStepProjection.rows(task).first { $0.id == stepID }?.name
-          } ?? defaultTitle(for: tile.1),
+          title: title,
           frame: tile.2,
           content: LoopTileBinding(taskID: task.id, role: tile.3).contentValue,
           workspaceID: nil

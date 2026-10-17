@@ -106,6 +106,9 @@ public struct LoopRevision: Equatable, Sendable, Codable {
   public var understanding: String
   public var acceptance: String
   public var stepTitle: String
+  /// Optional human title for the plan page. Falls back to `stepTitle` when
+  /// the producer does not supply one.
+  public var title: String?
   public var steps: [String]?
   public var observationGap: String?
   public var observationGapStepID: UUID?
@@ -114,7 +117,8 @@ public struct LoopRevision: Equatable, Sendable, Codable {
   public var dependencyPolicy: LoopDependencyPolicy
 
   public init(
-    goal: String, understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
+    goal: String, understanding: String, acceptance: String, stepTitle: String,
+    title: String? = nil, steps: [String]? = nil,
     observationGap: String? = nil, observationGapStepID: UUID? = nil,
     planSteps: [LoopPlanStep]? = nil, removedSteps: [LoopPlanStep]? = nil,
     dependencyPolicy: LoopDependencyPolicy = .serialAssumption
@@ -123,6 +127,8 @@ public struct LoopRevision: Equatable, Sendable, Codable {
     self.understanding = understanding
     self.acceptance = acceptance
     self.stepTitle = stepTitle
+    let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.title = trimmedTitle?.isEmpty == false ? trimmedTitle : nil
     self.steps = steps
     let gap = observationGap?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.observationGap = gap?.isEmpty == false ? gap : nil
@@ -133,7 +139,7 @@ public struct LoopRevision: Equatable, Sendable, Codable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case goal, understanding, acceptance, stepTitle, steps, observationGap, observationGapStepID
+    case goal, understanding, acceptance, stepTitle, title, steps, observationGap, observationGapStepID
     case planSteps, removedSteps, dependencyPolicy
   }
 
@@ -144,6 +150,7 @@ public struct LoopRevision: Equatable, Sendable, Codable {
       understanding: try container.decode(String.self, forKey: .understanding),
       acceptance: try container.decode(String.self, forKey: .acceptance),
       stepTitle: try container.decode(String.self, forKey: .stepTitle),
+      title: try container.decodeIfPresent(String.self, forKey: .title),
       steps: try container.decodeIfPresent([String].self, forKey: .steps),
       observationGap: try container.decodeIfPresent(String.self, forKey: .observationGap),
       observationGapStepID: try container.decodeIfPresent(UUID.self, forKey: .observationGapStepID),
@@ -161,6 +168,7 @@ public struct LoopRevision: Equatable, Sendable, Codable {
     try container.encode(understanding, forKey: .understanding)
     try container.encode(acceptance, forKey: .acceptance)
     try container.encode(stepTitle, forKey: .stepTitle)
+    try container.encodeIfPresent(title, forKey: .title)
     try container.encodeIfPresent(steps, forKey: .steps)
     try container.encodeIfPresent(observationGap, forKey: .observationGap)
     try container.encodeIfPresent(observationGapStepID, forKey: .observationGapStepID)

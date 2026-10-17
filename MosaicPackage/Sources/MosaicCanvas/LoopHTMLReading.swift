@@ -65,6 +65,11 @@ struct LoopHTMLDocument {
 
   var status: Status
   var meta: [String]
+  var title: String
+  var eyebrow: String
+  var badge: String
+  var attemptNumber: Int?
+  var snapshotLabel: String?
   var goal: String?
   var understanding: String?
   var acceptance: String?
@@ -85,6 +90,20 @@ struct LoopHTMLDocument {
     let attempt = task.attempts.indices.contains(task.selectedAttempt)
       ? task.attempts[task.selectedAttempt] : task.attempts.last
     let status = makeStatus(task: task, role: role, projection: projection, attempt: attempt)
+    let title = revision.title ?? revision.stepTitle
+    let eyebrow: String
+    let badge: String
+    switch role {
+    case .doc:
+      eyebrow = "Task loop · Doc"
+      badge = "Plan v\(task.selectedRevision + 1)"
+    case .code:
+      eyebrow = "Task loop · Code"
+      badge = "Attempt \(task.selectedAttempt + 1)"
+    case .verification:
+      eyebrow = "Task loop · Verification"
+      badge = "Attempt \(task.selectedAttempt + 1)"
+    }
     var meta: [String] = []
     if let projection {
       meta.append("Step \(projection.index) of \(projection.count)")
@@ -176,6 +195,11 @@ struct LoopHTMLDocument {
     return LoopHTMLDocument(
       status: status,
       meta: meta,
+      title: title,
+      eyebrow: eyebrow,
+      badge: badge,
+      attemptNumber: attempt.map { _ in task.selectedAttempt + 1 },
+      snapshotLabel: attempt?.snapshot.label,
       goal: role == .doc ? revision.goal : nil,
       understanding: role == .doc ? revision.understanding : nil,
       acceptance: role == .doc ? revision.acceptance : nil,
@@ -318,6 +342,10 @@ enum LoopHTMLRenderer {
     case .code: body = codeBody(doc)
     case .verification: body = verificationBody(doc)
     }
+    let hasRail = role == .doc && !doc.plan.isEmpty
+    let statusMeta = doc.meta.filter { !$0.hasPrefix("Plan v") }.joined(separator: " · ")
+    let mainClass = hasRail ? "" : " single"
+    let rail = hasRail ? railView(doc) : ""
     return """
     <!doctype html>
     <html>
@@ -328,16 +356,26 @@ enum LoopHTMLRenderer {
     <style>\(css(theme))</style>
     </head>
     <body>
-    <div class="status \(doc.status.tone)">
-      <div class="status-title">\(LoopHTMLText.escape(doc.status.title))</div>
-      <div class="status-detail">\(LoopHTMLText.escape(doc.status.detail))</div>
-      <div class="status-meta">\(LoopHTMLText.escape(doc.meta.joined(separator: " · ")))</div>
+    <div class="canvas">
+      <article class="sheet">
+        <header class="sheet-head">
+          <div><p class="eyebrow">\(LoopHTMLText.escape(doc.eyebrow))</p><h1>\(LoopHTMLText.escape(doc.title))</h1></div>
+          <span class="plan-pill">\(LoopHTMLText.escape(doc.badge))</span>
+        </header>
+        <div class="statusbar \(doc.status.tone)">
+          <div class="statusline"><span class="dot"></span><strong>\(LoopHTMLText.escape(doc.status.title))</strong><span class="sep">·</span><span>\(LoopHTMLText.escape(doc.status.detail))</span></div>
+          \(statusMeta.isEmpty ? "" : "<div class=\"statusmeta\">\(LoopHTMLText.escape(statusMeta))</div>")
+        </div>
+        <div class="sheet-main\(mainClass)">
+          <main class="article">
+            \(doc.banner.map { "<div class=notice>\(LoopHTMLText.escape($0))</div>" } ?? "")
+            \(body)
+            \(doc.issues.isEmpty ? "" : issues(doc.issues))
+          </main>
+          \(rail)
+        </div>
+      </article>
     </div>
-    <main class="loop">
-      \(doc.banner.map { "<div class=notice>\(LoopHTMLText.escape($0))</div>" } ?? "")
-      \(body)
-      \(doc.issues.isEmpty ? "" : issues(doc.issues))
-    </main>
     <script>\(script)</script>
     </body>
     </html>
@@ -349,8 +387,8 @@ enum LoopHTMLRenderer {
     if let goal = doc.goal {
       out += """
       <section class="goal-block">
-        <p class="kicker">Goal</p>
-        <p class="goal-text">\(LoopHTMLText.escape(goal))</p>
+        <p class="label">Goal</p>
+        <p class="lead">\(LoopHTMLText.escape(goal))</p>
       </section>
       """
     }
@@ -363,22 +401,62 @@ enum LoopHTMLRenderer {
     if !doc.plan.isEmpty {
       out += """
       <section class="plan">
-        <div class="section-head"><h2>Plan</h2><span class="section-meta">\(LoopHTMLText.escape(doc.planMeta))</span></div>
-        <ol class="plan-list">
+        <div class="section-head"><h2>Plan</h2><span>\(LoopHTMLText.escape(doc.planMeta))</span></div>
+        <div class="timeline">
       """
       for row in doc.plan {
         out += planRow(row)
       }
-      out += "</ol></section>"
+      out += "</div></section>"
     }
+    return out
+  }
+
+  private static func railView(_ doc: LoopHTMLDocument) -> String {
+    let accepted = doc.plan.filter { $0.state == .accepted }.count
+    let current = doc.plan.filter { $0.state == .current }.count
+    let removed = doc.plan.filter { $0.state == .removed }.count
+    let open = doc.plan.filter { $0.state == .notStarted || $0.state == .checksPassed }.count
+    let segmentHTML = doc.plan.map { row -> String in
+      let cls: String
+      switch row.state {
+      case .accepted: cls = "done"
+      case .current: cls = "now"
+      case .removed: cls = "removed"
+      default: cls = ""
+      }
+      return "<span class=\"\(cls)\"></span>"
+    }.joined()
+    var meta = "\(current) current · \(open) open"
+    if accepted > 0 { meta = "\(accepted) accepted · " + meta }
+    if removed > 0 { meta += " · \(removed) removed" }
+    var out = """
+    <aside class="rail">
+      <div class="rail-block">
+        <p class="label">Progress</p>
+        <div class="segments">\(segmentHTML)</div>
+        <div class="rail-meta">\(LoopHTMLText.escape(meta))</div>
+      </div>
+      <div class="rail-block">
+        <p class="label">This step</p>
+        <div class="rail-row"><span>Status</span><b>\(LoopHTMLText.escape(doc.status.title))</b></div>
+        \(doc.attemptNumber.map { "<div class=rail-row><span>Attempt</span><b>\($0)</b></div>" } ?? "")
+        \(doc.snapshotLabel.map { label in
+          let short = label.split(separator: " · ").first.map(String.init) ?? label
+          return "<div class=rail-row><span>Snapshot</span><b>\(LoopHTMLText.escape(short))</b></div>"
+        } ?? "")
+      </div>
+    """
     if let source = doc.source, !source.isEmpty {
       out += """
-      <section class="source">
-        <div class="source-line"><span>Source</span><code>\(LoopHTMLText.escape(source))</code></div>
-        <p class="source-note">Bound at creation.</p>
-      </section>
+      <div class="rail-block">
+        <p class="label">Source</p>
+        <code class="path">\(LoopHTMLText.escape(source))</code>
+        <p class="rail-note">Bound at creation.</p>
+      </div>
       """
     }
+    out += "</aside>"
     return out
   }
 
@@ -388,25 +466,26 @@ enum LoopHTMLRenderer {
   }
 
   private static func planRow(_ row: LoopHTMLDocument.PlanRow) -> String {
-    let number = row.number.map { "\($0)" } ?? "—"
+    let number = row.number.map { "\($0)" } ?? "–"
     let stateClass = row.state.rawValue
     let statusClass: String
     switch row.state {
     case .accepted, .checksPassed: statusClass = "success"
     case .needsReview, .recheck, .blocked: statusClass = "warning"
     case .failed: statusClass = "danger"
-    case .current: statusClass = row.status.lowercased().contains("checks passed") ? "success" : "accent"
+    case .current:
+      statusClass = row.status.lowercased().contains("checks passed") ? "success" : "accent"
     default: statusClass = "muted"
     }
-    let note = row.note.map { "<div class=row-note>\(LoopHTMLText.escape($0))</div>" } ?? ""
+    let note = row.note.map { "<div class=note>\(LoopHTMLText.escape($0))</div>" } ?? ""
     let reading = row.isReading ? "<span class=reading-chip>Reading</span>" : ""
     let readingClass = row.isReading ? " reading" : ""
     return """
-    <li class="row \(stateClass)\(readingClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
-      <span class="row-number">\(number)</span>
-      <div class="row-main"><div class="row-name">\(LoopHTMLText.escape(row.name))\(reading)</div>\(note)</div>
-      <span class="row-state \(statusClass)">\(LoopHTMLText.escape(sentenceCase(row.status.isEmpty ? "Not started" : row.status)))</span>
-    </li>
+    <div class="step-row \(stateClass)\(readingClass)" data-step-id="\(row.id.uuidString)" tabindex="0" role="button">
+      <span class="node">\(number)</span>
+      <div class="step-copy"><div class="name">\(LoopHTMLText.escape(row.name))\(reading)</div>\(note)</div>
+      <span class="state \(statusClass)">\(LoopHTMLText.escape(sentenceCase(row.status.isEmpty ? "Not started" : row.status)))</span>
+    </div>
     """
   }
 
@@ -477,62 +556,88 @@ enum LoopHTMLRenderer {
 
   private static func css(_ theme: MosaicTheme) -> String {
     let c = theme.colors
-    let background = hex(c.background)
+    let canvas = hex(c.canvasBackground)
+    let panel = hex(c.background)
+    let raised = hex(c.controlSurface)
+    let border = hex(c.border)
+    let borderSoft = hex(c.subtleBorder)
     let text = hex(c.text)
     let secondary = hex(c.grayText)
     let muted = hex(c.tertiaryText)
-    let border = hex(c.border)
-    let raised = hex(c.controlSurface)
     let accent = hex(c.accent)
     let success = hex(c.success)
     let warning = hex(c.warning)
     let danger = hex(c.danger)
-    let wash = rgba(c.accent, 0.09)
     return """
-    :root{color-scheme:light dark;--bg:\(background);--text:\(text);--secondary:\(secondary);--muted:\(muted);--border:\(border);--raised:\(raised);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--wash:\(wash)}
-    *{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;color:var(--text);font:14px/23px -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
-    .status{padding:12px 26px 13px;background:var(--wash);border-bottom:1px solid var(--border)}
-    .status.success .status-title,.status-title{font-size:13px;line-height:20px;font-weight:600;color:var(--success)}
-    .status.warning .status-title{color:var(--warning)}.status.danger .status-title{color:var(--danger)}.status.accent .status-title{color:var(--accent)}.status.muted .status-title{color:var(--secondary)}
-    .status-detail{margin-top:3px;color:var(--secondary);font-size:11px;line-height:17px}
-    .status-meta{margin-top:2px;color:var(--muted);font-size:11px;line-height:17px}
-    .loop{max-width:680px;margin:0 auto;padding:28px 24px 36px}
+    :root{color-scheme:light dark;--canvas:\(canvas);--panel:\(panel);--raised:\(raised);--border:\(border);--border-soft:\(borderSoft);--text:\(text);--secondary:\(secondary);--muted:\(muted);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif}
+    *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(900px 420px at 50% -10%,rgba(45,116,204,.09),transparent 60%),var(--canvas);color:var(--text);font:15px/25px var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+    .canvas{min-height:100vh;padding:30px 28px 46px;position:relative}
+    .canvas:after{content:"";position:fixed;left:0;right:0;bottom:0;height:26px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--canvas))}
+    .sheet{width:min(1040px,100%);margin:0 auto;background:var(--panel);border:1px solid var(--border);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.34);overflow:hidden}
+    .sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding:26px 32px 22px}
+    .eyebrow{margin:0 0 7px;color:var(--muted);font-size:11px;line-height:16px;font-weight:500;letter-spacing:.02em}
+    h1{margin:0;font-size:26px;line-height:32px;font-weight:650;letter-spacing:-.022em}
+    .plan-pill{flex:0 0 auto;margin-top:2px;padding:3px 8px;border:1px solid var(--border);border-radius:5px;color:var(--secondary);font-size:11px;line-height:16px;white-space:nowrap}
+    .statusbar{display:flex;align-items:center;gap:14px;padding:12px 32px;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);background:rgba(111,172,247,.035)}
+    .statusline{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0;color:var(--text);font-size:13px;line-height:19px}
+    .dot{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px rgba(114,201,154,.12);flex:0 0 auto}
+    .statusline strong{color:var(--success);font-weight:600}
+    .statusbar.warning strong{color:var(--warning)}.statusbar.danger strong{color:var(--danger)}.statusbar.accent strong{color:var(--accent)}.statusbar.muted strong{color:var(--secondary)}
+    .statusbar.warning .dot{background:var(--warning)}.statusbar.danger .dot{background:var(--danger)}.statusbar.accent .dot{background:var(--accent)}.statusbar.muted .dot{background:var(--muted)}
+    .statusline .sep{color:var(--muted)}
+    .statusmeta{margin-left:auto;color:var(--muted);font-size:11px;line-height:17px;white-space:nowrap}
+    .sheet-main{display:grid;grid-template-columns:680px 200px;gap:36px;padding:30px 32px 38px}
+    .sheet-main.single{grid-template-columns:minmax(0,760px);justify-content:center}
+    .article{min-width:0}
+    section{margin:0 0 28px}section:last-child{margin-bottom:0}
+    .label{margin:0 0 7px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+    .lead{margin:0;font-size:23px;line-height:34px;font-weight:500;letter-spacing:-.016em;text-wrap:pretty;white-space:pre-wrap}
+    h2{margin:0 0 10px;font-size:17px;line-height:26px;font-weight:600;letter-spacing:-.008em}
+    p{margin:0 0 10px;color:var(--text)}p:last-child{margin-bottom:0}
     .notice{margin:0 0 20px;padding:9px 12px;border:1px solid var(--border);border-radius:6px;color:var(--secondary);font-size:12px;line-height:18px}
-    .goal-block{margin:0 0 28px}.kicker{margin:0 0 6px;color:var(--secondary);font-size:11px;font-weight:600}
-    .goal-text{margin:0;color:var(--text);font-size:18px;line-height:28px;font-weight:500;letter-spacing:-.012em;white-space:pre-wrap;text-wrap:pretty}
-    section{margin:0 0 26px}h2{margin:0 0 8px;color:var(--text);font-size:16px;line-height:24px;font-weight:600;letter-spacing:-.008em}
-    p{margin:0 0 10px}p:last-child{margin-bottom:0}.muted{color:var(--muted)}
-    .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:8px}.section-head h2{margin:0}.section-meta{color:var(--muted);font-size:11px;white-space:nowrap}
-    .plan-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--border)}
-    .row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:0 12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--border);cursor:pointer}
-    .row:hover{background:rgba(255,255,255,.025)}
-    .row-number{padding-top:1px;color:var(--muted);font:11px/20px "SF Mono",Menlo,monospace;text-align:right}
-    .row-name{color:var(--text);font-size:14px;line-height:22px;font-weight:500}
+    .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:12px}.section-head h2{margin:0}.section-head span{color:var(--muted);font-size:11px}
+    .timeline{position:relative;padding-left:28px}
+    .timeline:before{content:"";position:absolute;left:7px;top:14px;bottom:14px;width:1px;background:var(--border)}
+    .step-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;padding:11px 0;border-bottom:1px solid var(--border-soft);cursor:pointer}
+    .step-row:last-child{border-bottom:0}
+    .node{position:absolute;left:-28px;top:13px;width:16px;height:16px;border-radius:50%;border:1px solid var(--border);background:var(--panel);color:var(--secondary);font:11px/14px var(--mono);text-align:center}
+    .step-row.current .node{background:var(--accent);border-color:var(--accent);color:#08111a;box-shadow:0 0 0 4px rgba(111,172,247,.12)}
+    .step-row.accepted .node{background:var(--success);border-color:var(--success);color:#08130d}
+    .step-copy{min-width:0}
+    .name{font-size:15px;line-height:22px;font-weight:500;color:var(--text)}
+    .note{margin-top:3px;color:var(--muted);font-size:11px;line-height:17px}
+    .state{padding-top:2px;color:var(--muted);font-size:11px;line-height:18px;white-space:nowrap}
+    .state.success{color:var(--success)}.state.warning{color:var(--warning)}.state.danger{color:var(--danger)}.state.accent{color:var(--accent)}
+    .step-row.accepted .name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}
+    .step-row.removed{opacity:.62}.step-row.removed .name{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--border)}
     .reading-chip{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font-size:11px;line-height:16px;vertical-align:1px;text-decoration:none}
-    .row.reading .row-name{font-weight:600}
-    .row-note{margin-top:2px;color:var(--muted);font-size:11px;line-height:17px}
-    .row-state{padding-top:2px;color:var(--muted);font-size:11px;line-height:18px;white-space:nowrap}
-    .row.accepted .row-name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}.row.accepted .row-number,.row.accepted .row-state{color:var(--success)}
-    .row.removed{opacity:.68}.row.removed .row-name{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--border)}
-    .row.current{margin:0 -10px;padding-left:10px;padding-right:10px;border-left:2px solid var(--accent);background:rgba(111,173,247,.05)}
-    .row.current .row-number,.row-state.accent{color:var(--accent)}
-    .row-state.success{color:var(--success)}.row-state.warning{color:var(--warning)}.row-state.danger{color:var(--danger)}
-    .source{margin-top:28px;padding-top:14px;border-top:1px solid var(--border)}.source-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:11px}.source code{color:var(--secondary);background:var(--raised);border-radius:4px;padding:1px 5px}.source-note{margin:6px 0 0;color:var(--muted);font-size:11px}
+    .rail{min-width:0;border-left:1px solid var(--border-soft);padding-left:22px}
+    .rail-block{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--border-soft)}
+    .rail-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+    .rail-block .label{margin-bottom:9px}
+    .segments{display:flex;gap:5px;margin:12px 0 8px}.segments span{height:5px;flex:1;border-radius:99px;background:var(--raised);border:1px solid var(--border)}
+    .segments .done{background:var(--success);border-color:var(--success)}.segments .now{background:var(--accent);border-color:var(--accent)}.segments .removed{border-style:dashed}
+    .rail-meta{color:var(--muted);font-size:11px;line-height:17px}
+    .rail-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.rail-row b{color:var(--secondary);font-weight:500;text-align:right}
+    .path{display:block;margin:7px 0 6px;padding:3px 6px;border-radius:4px;background:var(--raised);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
+    .rail-note{color:var(--muted);font-size:11px;line-height:17px}
+    .source{display:none}
     .group-intent{color:var(--secondary)}.file{margin:12px 0}.file>code{color:var(--secondary);font-size:11px}
-    .diff{margin:7px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px "SF Mono",Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+    .diff{margin:7px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
     .diff .add{color:var(--success)}.diff .del{color:var(--danger)}.diff .hunk{color:var(--muted)}
     .check-list{margin-top:10px;border-top:1px solid var(--border)}
     .check-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--border)}
     .check-mark{color:var(--success);font-size:12px}.check-row.failed .check-mark{color:var(--danger)}
     .check-name{color:var(--text);font-size:13px;line-height:18px}.check-detail{color:var(--muted);font-size:11px;line-height:17px}.check-state{color:var(--success);font-size:11px;white-space:nowrap}.check-row.failed .check-state{color:var(--danger)}
     .issues p{padding:8px 10px;border-left:2px solid var(--warning);color:var(--secondary)}
-    .loop ul,.loop ol{margin:8px 0 12px;padding-left:22px}
-    .loop li{margin:3px 0}
-    .loop blockquote{margin:12px 0;padding:4px 12px;border-left:2px solid var(--accent);color:var(--secondary)}
-    .loop table{border-collapse:collapse;width:100%;font-size:12px}
-    .loop th,.loop td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
-    .loop pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px "SF Mono",Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+    .loop ul,.loop ol,.article ul,.article ol{margin:8px 0 12px;padding-left:22px}
+    .article li{margin:3px 0}
+    .article blockquote{margin:12px 0;padding:4px 12px;border-left:2px solid var(--accent);color:var(--secondary)}
+    .article table{border-collapse:collapse;width:100%;font-size:12px}
+    .article th,.article td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+    .article pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
     a{color:var(--accent)}
+    @media(max-width:900px){.canvas{padding:16px}.sheet-main{grid-template-columns:1fr}.rail{display:none}.sheet-head{padding:22px 22px 18px}.statusbar{padding:11px 22px;flex-wrap:wrap}.statusmeta{margin-left:0}.sheet-main{padding:24px 22px 28px}.lead{font-size:20px;line-height:30px}h1{font-size:23px;line-height:30px}}
     """
   }
 

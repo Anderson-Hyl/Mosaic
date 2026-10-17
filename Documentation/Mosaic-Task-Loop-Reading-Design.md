@@ -7,9 +7,11 @@
 
 ## 0. 2026-10-17 原生阅读层状态
 
-### HTML 阅读面（已接入）
+### HTML 阅读面（已接入，v2）
 
 - `MosaicCanvas/LoopHTMLReading.swift` 为 **focused 或 maximized** 的 Doc / Code / Verification 正文提供固定 HTML 模板；普通 `.preview` 和缩略图仍使用原生视图。
+- v2 布局采用居中的 1040 pt sheet、26 pt 标题、紧凑状态行、680 pt 阅读列和 200 pt 上下文栏；Plan 使用编号时间线，避免整页在 1440 pt 窗口里显得空。参考了 Linear Method、Fumadocs、Nextra 和 Starlight 的层级与卡片处理，但没有复制模板或第二套色板。
+- `LoopRevision` 增加可选 `title`；Doc tile 的 native 标题和最大化标题优先使用它，旧计划没有标题时退回 `stepTitle`。
 - 最大化 Doc 的 HTML 包含完整 plan；focused 但未最大化的 Doc 不重复 plan，顶部 native step spine 继续负责跳转、右键 Dependencies / Report 和输出端口。这样普通画布树和连线不变。
 - 标题栏、revision/attempt 控件、主操作、输入框、确认流程仍由 AppKit 负责。HTML 只读；步骤点击和右键菜单通过 `WKScriptMessageHandler` 回到 Swift，由 Swift 校验 task/step 后再调用现有动作。
 - 固定模板只接受应用生成的标签和 CSS。Markdown 先转义 `<`，再由 `swift-markdown` 的 `HTMLFormatter` 输出；原始 HTML、图片和 `javascript:` / `data:` 链接被移除。WebView 禁止远程导航，没有外部字体、脚本或网络资源。

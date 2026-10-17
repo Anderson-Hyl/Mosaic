@@ -37,6 +37,7 @@ enum LoopDemoFixture {
       understanding: "A new room has no tiles or workspaces. The guidance must sit above the empty canvas, stay out of the lobby, and not touch persistence or undo.",
       acceptance: "An empty room shows the guidance; the first tile or workspace hides it. Existing content, maximize and overview do not show it. The guidance is not written to the database or undo.",
       stepTitle: step1.name,
+      title: "Empty-room guidance",
       steps: steps.map(\.name),
       planSteps: steps,
       dependencyPolicy: .explicit

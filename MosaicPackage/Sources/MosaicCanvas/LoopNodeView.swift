@@ -95,6 +95,8 @@ final class LoopNodeView: NSView {
   private let columnDivider = NSView()
   private let stepsHost = LoopStepListView()
   private var htmlHost: LoopHTMLReadingView?
+  private var htmlTopAfterSteps: NSLayoutConstraint?
+  private var htmlTopUnderBar: NSLayoutConstraint?
   private var isMaximized = false
   private var useHTMLReading = false
   private var zoneBlocks: [LoopBlock] = []
@@ -309,6 +311,7 @@ final class LoopNodeView: NSView {
     htmlHost?.onEscape = isMaximized ? { [weak self] in self?.onRequestToggleMaximize?() } : nil
     titleLabel.stringValue = node.profileTitle
     titleLabel.textColor = theme.colors.text
+    titleLabel.isHidden = isMaximized && useHTMLReading
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
     shortcutBadge.textColor = theme.colors.tertiaryText
     layer?.backgroundColor = theme.colors.background.cgColor
@@ -318,6 +321,7 @@ final class LoopNodeView: NSView {
     let showsBody = tier != .thumbnail
     scroll.isHidden = !showsBody || useHTMLReading
     htmlHost?.isHidden = !useHTMLReading
+    updateHTMLTopConstraint()
     if useHTMLReading {
       columnHost.isHidden = true
       focusControl.isHidden = true
@@ -898,14 +902,27 @@ final class LoopNodeView: NSView {
       self?.showHTMLStepMenu(stepID, at: point)
     }
     host.onEscape = isMaximized ? { [weak self] in self?.onRequestToggleMaximize?() } : nil
+    let afterSteps = host.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: 8)
+    let underBar = host.topAnchor.constraint(
+      equalTo: topAnchor, constant: TileChrome.titleBarHeight(theme: theme) + 8)
+    afterSteps.isActive = true
+    underBar.isActive = false
     NSLayoutConstraint.activate([
       host.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       host.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
-      host.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: 8),
       host.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8),
     ])
+    htmlTopAfterSteps = afterSteps
+    htmlTopUnderBar = underBar
     htmlHost = host
+    updateHTMLTopConstraint()
     return host
+  }
+
+  private func updateHTMLTopConstraint() {
+    let underBar = useHTMLReading && isMaximized
+    htmlTopAfterSteps?.isActive = !underBar
+    htmlTopUnderBar?.isActive = underBar
   }
 
   private func updateHTMLReading() {

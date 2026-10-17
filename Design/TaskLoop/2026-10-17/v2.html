@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task loop · Doc v2</title>
+<style>
+:root{color-scheme:dark;--canvas:#0b0f14;--panel:#151c24;--raised:#1b242e;--border:#2b3643;--border-soft:#222c37;--text:#f3f6fa;--secondary:#a9b4c2;--muted:#7f8b9a;--accent:#6facf7;--accent-strong:#2d74cc;--accent-wash:rgba(111,172,247,.09);--success:#72c99a;--warning:#e8c66a;--danger:#f07a76;--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(900px 420px at 50% -10%,rgba(45,116,204,.09),transparent 60%),var(--canvas);color:var(--text);font:15px/25px var(--sans);-webkit-font-smoothing:antialiased}
+.canvas{min-height:100vh;padding:30px 28px 46px}
+.sheet{width:min(1040px,100%);margin:0 auto;background:var(--panel);border:1px solid var(--border);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.34);overflow:hidden}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding:26px 32px 22px}
+.eyebrow{margin:0 0 7px;color:var(--muted);font-size:11px;line-height:16px;font-weight:500;letter-spacing:.02em}
+h1{margin:0;font-size:26px;line-height:32px;font-weight:650;letter-spacing:-.022em}
+.plan-pill{flex:0 0 auto;margin-top:2px;padding:3px 8px;border:1px solid var(--border);border-radius:5px;color:var(--secondary);font-size:11px;line-height:16px}
+.statusbar{display:flex;align-items:center;gap:14px;padding:12px 32px;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);background:rgba(111,172,247,.035)}
+.statusline{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0;color:var(--text);font-size:13px;line-height:19px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px rgba(114,201,154,.12);flex:0 0 auto}
+.statusline strong{color:var(--success);font-weight:600}
+.statusline .sep{color:var(--muted)}
+.statusmeta{margin-left:auto;color:var(--muted);font-size:11px;line-height:17px;white-space:nowrap}
+.sheet-main{display:grid;grid-template-columns:680px 200px;gap:36px;padding:30px 32px 38px}
+.article{min-width:0}
+section{margin:0 0 28px}
+section:last-child{margin-bottom:0}
+.label{margin:0 0 7px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+.lead{margin:0;font-size:23px;line-height:34px;font-weight:500;letter-spacing:-.016em;text-wrap:pretty}
+h2{margin:0 0 10px;font-size:17px;line-height:26px;font-weight:600;letter-spacing:-.008em}
+p{margin:0 0 10px;color:var(--text)}p:last-child{margin-bottom:0}
+.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:12px}.section-head h2{margin:0}.section-head span{color:var(--muted);font-size:11px}
+.timeline{position:relative;padding-left:28px}
+.timeline:before{content:"";position:absolute;left:7px;top:14px;bottom:14px;width:1px;background:var(--border)}
+.step{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;padding:11px 0;border-bottom:1px solid var(--border-soft)}
+.step:last-child{border-bottom:0}
+.node{position:absolute;left:-28px;top:13px;width:16px;height:16px;border-radius:50%;border:1px solid var(--border);background:var(--panel);color:var(--secondary);font:11px/14px var(--mono);text-align:center}
+.step.current .node{background:var(--accent);border-color:var(--accent);color:#08111a;box-shadow:0 0 0 4px rgba(111,172,247,.12)}
+.step.accepted .node{background:var(--success);border-color:var(--success);color:#08130d}
+.name{font-size:15px;line-height:22px;font-weight:500;color:var(--text)}
+.note{margin-top:3px;color:var(--muted);font-size:11px;line-height:17px}
+.state{padding-top:2px;color:var(--muted);font-size:11px;line-height:18px;white-space:nowrap}
+.state.success{color:var(--success)}.state.warning{color:var(--warning)}
+.step.accepted .name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}
+.step.removed{opacity:.62}.step.removed .name{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--border)}
+.rail{min-width:0;border-left:1px solid var(--border-soft);padding-left:22px}
+.rail-block{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--border-soft)}
+.rail-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.rail-block .label{margin-bottom:9px}
+.segments{display:flex;gap:5px;margin:12px 0 8px}.segments span{height:5px;flex:1;border-radius:99px;background:var(--raised);border:1px solid var(--border)}
+.segments .done{background:var(--success);border-color:var(--success)}.segments .now{background:var(--accent);border-color:var(--accent)}
+.rail-meta{color:var(--muted);font-size:11px;line-height:17px}
+.rail-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.rail-row b{color:var(--secondary);font-weight:500;text-align:right}
+.path{display:block;margin:7px 0 6px;padding:3px 6px;border-radius:4px;background:var(--raised);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
+.rail-note{color:var(--muted);font-size:11px;line-height:17px}
+@media(max-width:900px){.canvas{padding:16px}.sheet-main{grid-template-columns:1fr}.rail{display:none}.sheet-head{padding:22px 22px 18px}.statusbar{padding:11px 22px;flex-wrap:wrap}.statusmeta{margin-left:0}.sheet-main{padding:24px 22px 28px}.lead{font-size:20px;line-height:30px}h1{font-size:23px;line-height:30px}}
+</style>
+</head>
+<body><div class="canvas"><article class="sheet">
+<header class="sheet-head"><div><p class="eyebrow">Task loop · Doc</p><h1>Empty-room guidance</h1></div><span class="plan-pill">Plan v1</span></header>
+<div class="statusbar"><div class="statusline"><span class="dot"></span><strong>Checks passed</strong><span class="sep">·</span><span>Waiting for you to review step 1</span></div><div class="statusmeta">Step 1 of 4 · Attempt 1 · bbb733d</div></div>
+<div class="sheet-main"><main class="article">
+<section><p class="label">Goal</p><p class="lead">When a room is empty, show a quiet line that explains how to start. Hide it as soon as the first tile or workspace appears.</p></section>
+<section><h2>Understanding</h2><p>A new room has no tiles or workspaces. The guidance sits above the canvas; the lobby, persistence and undo are unchanged.</p></section>
+<section><h2>Acceptance</h2><p>Empty room shows it; the first tile hides it. Persistence and undo stay untouched.</p></section>
+<section><div class="section-head"><h2>Plan</h2><span>4 steps</span></div><div class="timeline">
+<div class="step current"><span class="node">1</span><div><div class="name">Add the empty-room guidance condition</div><div class="note">Gates 1</div></div><span class="state success">Checks passed</span></div>
+<div class="step"><span class="node">2</span><div><div class="name">Wire the guidance into the canvas</div><div class="note">Depends on 1</div></div><span class="state">Not started</span></div>
+<div class="step"><span class="node">3</span><div><div class="name">Keep the lobby unchanged</div></div><span class="state">Not started</span></div>
+<div class="step"><span class="node">4</span><div><div class="name">Run the guidance and canvas checks</div><div class="note">Independent · corrected</div></div><span class="state">Not started</span></div>
+</div></section>
+</main><aside class="rail">
+<div class="rail-block"><p class="label">Progress</p><div class="segments"><span class="now"></span><span></span><span></span><span></span></div><div class="rail-meta">1 current · 3 not started</div></div>
+<div class="rail-block"><p class="label">This step</p><div class="rail-row"><span>Status</span><b>Checks passed</b></div><div class="rail-row"><span>Attempt</span><b>1</b></div><div class="rail-row"><span>Snapshot</span><b>bbb733d</b></div></div>
+<div class="rail-block"><p class="label">Source</p><code class="path">/tmp/mosaic-loop-demo</code><p class="rail-note">Bound at creation.</p></div>
+</aside></div>
+</article></div></body></html>

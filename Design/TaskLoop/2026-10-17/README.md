@@ -4,7 +4,9 @@
 wired into Mosaic. The content comes from `LoopDemoFixture` so the page can be
 compared with the current Doc tile without inventing a second example.
 
-- `index.html` — maximized Doc page, 900 px wide, reading column 680 px.
+- `index.html` — original 900 px Doc page.
+- `v2.html` — current sheet direction: 1040 px centered card, compact status
+  row, 680 px reading column and a 200 px context rail.
 - `tile.html` — default Doc tile, 560 × 460; the body scrolls.
 - `plan-states.html` — focused mid-task plan: accepted, key, current,
   not started and removed rows.
@@ -171,3 +173,26 @@ renderer should take a structured row model; otherwise a wording change in
 The word `Completed` is reserved for `LoopPhase.completed` (the round ended).
 A step is `Accepted`, not `Completed`; using both for different concepts would
 make the plan lie about the task state.
+
+
+## References used for v2
+
+These are visual references, not copied templates. The palette, type sizes and
+controls remain Mosaic's.
+
+- **Linear Method** — editorial confidence, one accent, large display type and
+  generous negative space. We kept the single accent and strong title, but not
+  the marketing hero.
+- **Fumadocs** — a bordered document sheet, quiet side rail, compact meta and
+  clear card surfaces. This is the closest layout reference.
+- **Nextra** — a readable content column with a right-side context rail; the
+  status/meta row is quieter than the content.
+- **Starlight** — a single strong headline and restrained color; only the
+  hierarchy was borrowed, not the landing-page composition.
+- **Vercel Geist / GitHub Primer** — monochrome technical surfaces, crisp
+  borders and status/diff grammar.
+
+The v2 change is structural: the previous full-bleed HTML page had a 680 px
+column floating in a 1440 px tile. A centered sheet, a real title, a compact
+status row and a right rail give the eye a frame and a place to land. The plan
+became a timeline with numbered nodes; the reading step gets a chip.
