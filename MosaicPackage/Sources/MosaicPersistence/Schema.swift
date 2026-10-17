@@ -299,6 +299,27 @@ internal func makeMosaicMigrator() -> DatabaseMigrator {
     try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"profileRaw\" TEXT").execute(db)
   }
 
+  migrator.registerMigration("Persist Task loop records v14") { db in
+    try #sql(
+      """
+      CREATE TABLE "loop_tasks" (
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "roomID" TEXT NOT NULL,
+        "position" INTEGER NOT NULL DEFAULT 0,
+        "payload" TEXT NOT NULL,
+        "updatedAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) STRICT
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      CREATE INDEX "index_loop_tasks_on_roomID" ON "loop_tasks"("roomID", "position")
+      """
+    )
+    .execute(db)
+  }
+
   return migrator
 }
 

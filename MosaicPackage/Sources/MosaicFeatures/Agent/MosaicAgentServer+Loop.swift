@@ -24,17 +24,14 @@ extension MosaicAgentServer {
   func loopTask(_ id: UUID) -> LoopTask? {
     if let task = store.state.canvas.loopTasks.first(where: { $0.id == id }) { return task }
     @Dependency(\.context) var context
-    return context == .live ? try? LoopTaskArchive.loadAll().first { $0.id == id } : nil
+    return context == .live ? try? LoopTaskStore.loadAll().first { $0.id == id } : nil
   }
 
   func saveLoop(_ task: LoopTask) throws {
     @Dependency(\.context) var context
     if context == .live {
-      var all = try LoopTaskArchive.loadAll()
-      all.removeAll { $0.id == task.id }
-      all.append(task)
       // Do not grant execution when saving the task failed.
-      try LoopTaskArchive.saveAll(all)
+      try LoopTaskStore.save(task)
     }
     if store.state.roomID == task.roomID { store.send(.canvas(.loopTaskUpdated(task))) }
   }
@@ -43,7 +40,7 @@ extension MosaicAgentServer {
     if let id = loopSessions[session], let task = loopTask(id), task.isOpen { return task }
     if let task = store.state.canvas.loopTasks.last(where: { $0.sourceSessionID == session && $0.isOpen }) { return task }
     @Dependency(\.context) var context
-    return context == .live ? try? LoopTaskArchive.loadAll().last { $0.sourceSessionID == session && $0.isOpen } : nil
+    return context == .live ? try? LoopTaskStore.loadAll().last { $0.sourceSessionID == session && $0.isOpen } : nil
   }
 
   func checkedLoop(_ arguments: JSONValue, phase: LoopPhase) throws -> LoopTask {
@@ -622,7 +619,7 @@ extension MosaicAgentServer {
     managedAgents?.refreshConnections()
     var tasks = store.state.canvas.loopTasks
     @Dependency(\.context) var context
-    if context == .live, let archived = try? LoopTaskArchive.loadAll() {
+    if context == .live, let archived = try? LoopTaskStore.loadAll() {
       let loaded = Set(tasks.map(\.id))
       tasks += archived.filter { !loaded.contains($0.id) }
     }

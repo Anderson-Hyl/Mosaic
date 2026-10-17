@@ -935,13 +935,13 @@ public struct AppFeature {
   static func storedLoopTasks(roomID: UUID) -> [LoopTask] {
     @Dependency(\.context) var context
     guard context == .live else { return [] }
-    return LoopTaskArchive.load(roomID: roomID)
+    return (try? LoopTaskStore.load(roomID: roomID)) ?? []
   }
 
   static func storeLoopTasks(_ tasks: [LoopTask], roomID: UUID) {
     @Dependency(\.context) var context
     guard context == .live else { return }
-    LoopTaskArchive.replace(roomID: roomID, tasks: tasks)
+    try? LoopTaskStore.replace(roomID: roomID, tasks: tasks)
   }
 
   /// What a tile's text column is allowed to hold, by kind.

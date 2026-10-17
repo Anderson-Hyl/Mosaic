@@ -3214,7 +3214,7 @@ public final class MosaicRootViewController: NSViewController {
       store.send(.canvas(.loopDemoSeeded(demo.task, demo.source, role)))
       // The canvas action removes the old tiles; replace the room's archive
       // too, so a connection check cannot reload the test tasks.
-      LoopTaskArchive.replace(roomID: roomID, tasks: [demo.task])
+      try? LoopTaskStore.replace(roomID: roomID, tasks: [demo.task])
       return nil
     }
 
@@ -3286,7 +3286,7 @@ public final class MosaicRootViewController: NSViewController {
     private func driverAllLoopTasks() -> [LoopTask] {
       var all = store.canvas.loopTasks
       let known = Set(all.map(\.id))
-      all += ((try? LoopTaskArchive.loadAll()) ?? []).filter { !known.contains($0.id) }
+      all += ((try? LoopTaskStore.loadAll()) ?? []).filter { !known.contains($0.id) }
       return all
     }
 
