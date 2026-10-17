@@ -1233,9 +1233,6 @@ public enum LoopPresentation {
       ))
     }
     blocks.append(contentsOf: [
-      LoopBlock(.title, "Directory"),
-      LoopBlock(.path, task.directory),
-      LoopBlock(.meta, "Bound when this Doc was created. A later cd in the terminal does not change it."),
       LoopBlock(.title, "Goal"),
       LoopBlock(.raw, revision.goal),
     ])
@@ -1267,6 +1264,11 @@ public enum LoopPresentation {
       blocks.append(LoopBlock(.title, "The current goal is still this step"))
       blocks.append(LoopBlock(.body, waiting.prompt))
     }
+    blocks.append(contentsOf: [
+      LoopBlock(.title, "Source"),
+      LoopBlock(.path, task.directory),
+      LoopBlock(.meta, "Bound when this Doc was created. A later cd in the terminal does not change it."),
+    ])
     return blocks
   }
 

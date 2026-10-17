@@ -366,7 +366,7 @@ enum MarkdownReading {
 
   private static func bodyParagraph(theme: MosaicTheme, quote: Int = 0) -> NSParagraphStyle {
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 4
+    paragraph.lineSpacing = 6
     paragraph.paragraphSpacing = 12
     paragraph.firstLineHeadIndent = CGFloat(quote) * 14
     paragraph.headIndent = CGFloat(quote) * 14
@@ -375,7 +375,7 @@ enum MarkdownReading {
 
   private static func headingParagraph(level: Int, quote: Int = 0) -> NSParagraphStyle {
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = 3
+    paragraph.lineSpacing = 4
     paragraph.paragraphSpacingBefore = level == 1 ? 8 : 14
     paragraph.paragraphSpacing = 8
     paragraph.firstLineHeadIndent = CGFloat(quote) * 14

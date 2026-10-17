@@ -1640,6 +1640,15 @@ struct LoopTaskTests {
     #expect(decoded.id == task.id)
     #expect(decoded.attempts[0].checks[0].verdict == "Passed")
   }
+
+  @Test func docLeadsWithGoalAndKeepsSourceLast() {
+    let texts = LoopPresentation.doc(emptyRoomReview()).map(\.text)
+    let goal = texts.firstIndex(of: "Goal")
+    let source = texts.firstIndex(of: "Source")
+    #expect(goal != nil)
+    #expect(source != nil)
+    if let goal, let source { #expect(goal < source) }
+  }
 }
 
 func emptyRoomReview() -> LoopTask {

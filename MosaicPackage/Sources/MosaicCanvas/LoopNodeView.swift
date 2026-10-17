@@ -4,6 +4,10 @@ import MosaicCore
 
 @MainActor
 enum LoopDocChrome {
+  /// Content sits 24 pt from the tile edge: 12 pt chrome padding + 12 pt inset.
+  static let contentInset: CGFloat = 12
+  static let contentVerticalInset: CGFloat = 8
+  static let maxReadingWidth: CGFloat = 680
   static let stripHeight: CGFloat = 28
   static let stripGap: CGFloat = 8
 
@@ -224,8 +228,10 @@ final class LoopNodeView: NSView {
       foldButton.centerYAnchor.constraint(equalTo: revisions.centerYAnchor),
       pinButton.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 8),
       pinButton.centerYAnchor.constraint(equalTo: foldButton.centerYAnchor),
-      stepsHost.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
-      stepsHost.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
+      stepsHost.leadingAnchor.constraint(
+        equalTo: leadingAnchor, constant: TileChrome.padding + LoopDocChrome.contentInset),
+      stepsHost.trailingAnchor.constraint(
+        equalTo: trailingAnchor, constant: -(TileChrome.padding + LoopDocChrome.contentInset)),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       scroll.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: LoopDocChrome.stripGap),
@@ -491,7 +497,9 @@ final class LoopNodeView: NSView {
       let text = readingThis ? "\(mark.text) · reading" : mark.text
       let label = NSTextField(labelWithString: text)
       let ownsWire = mark.row?.hasOutput == true
-      label.font = ownsWire ? theme.fontCaptionSemibold : theme.fontCaption
+      label.font = ownsWire
+        ? NSFont.systemFont(ofSize: 12, weight: .semibold)
+        : NSFont.systemFont(ofSize: 12, weight: .regular)
       label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
       label.lineBreakMode = .byTruncatingTail
       if let row = mark.row, row.placed {
@@ -759,7 +767,8 @@ final class LoopNodeView: NSView {
     text.isEditable = false
     text.isSelectable = true
     text.drawsBackground = false
-    text.textContainerInset = NSSize(width: 2, height: 4)
+    text.textContainerInset = NSSize(
+      width: LoopDocChrome.contentInset, height: LoopDocChrome.contentVerticalInset)
     text.isVerticallyResizable = true
     text.isHorizontallyResizable = false
     text.textContainer?.widthTracksTextView = true
@@ -777,7 +786,9 @@ final class LoopNodeView: NSView {
   }
 
   private func fit(_ text: NSTextView, in scroll: NSScrollView) {
-    let width = max(scroll.contentSize.width, scroll.bounds.width)
+    let inset = text.textContainerInset.width * 2
+    let available = max(scroll.contentSize.width, scroll.bounds.width)
+    let width = min(available, LoopDocChrome.maxReadingWidth + inset)
     let height = max(scroll.contentSize.height, textHeight(text, width: width))
     text.frame = NSRect(x: 0, y: 0, width: width, height: height)
   }
@@ -793,10 +804,13 @@ final class LoopNodeView: NSView {
       let color: NSColor
       switch block.tone {
       case .title:
-        font = theme.fontCaptionSemibold
+        font = theme.fontHeadline
         color = theme.colors.text
-      case .body, .step:
+      case .body:
         font = theme.fontRegular
+        color = theme.colors.text
+      case .step:
+        font = .systemFont(ofSize: 13)
         color = theme.colors.text
       case .raw:
         font = .systemFont(ofSize: 13)
@@ -826,7 +840,7 @@ final class LoopNodeView: NSView {
       ]
       if block.tone == .raw {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
+        paragraph.lineSpacing = 6
         paragraph.paragraphSpacing = 12
         attributes[.paragraphStyle] = paragraph
       }

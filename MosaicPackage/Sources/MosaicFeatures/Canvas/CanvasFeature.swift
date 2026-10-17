@@ -1597,11 +1597,11 @@ func defaultSize(for kind: CanvasNodeKind) -> CanvasSize {
     // windows are landscape. A 16:10-ish tile letterboxes the least.
     CanvasSize(width: 360, height: 250)
   case .loopDoc:
-    CanvasSize(width: 300, height: 300)
+    CanvasSize(width: 560, height: 460)
   case .loopCode:
-    CanvasSize(width: 440, height: 380)
+    CanvasSize(width: 560, height: 460)
   case .loopVerification:
-    CanvasSize(width: 360, height: 320)
+    CanvasSize(width: 560, height: 460)
   case .placeholder:
     CanvasSize(width: 220, height: 140)
   }
