@@ -205,7 +205,7 @@ public struct CanvasFeature {
     case loopSproutPrepared(LoopTask)
     /// Debug-only: replace the room's loop tiles and tasks with one readable
     /// simulated task. Used to inspect the reading surface without a model.
-    case loopDemoSeeded(LoopTask, CanvasNode)
+    case loopDemoSeeded(LoopTask, CanvasNode, LoopTileBinding.Role)
     /// Put a task's tiles back after they were closed. The record is unchanged.
     case loopRevealPrepared(LoopTask)
     case loopRevisionSelected(UUID, Int)
@@ -1060,7 +1060,7 @@ public struct CanvasFeature {
           await send(.loopSproutPrepared(task))
         }
 
-      case let .loopDemoSeeded(task, source):
+      case let .loopDemoSeeded(task, source, role):
         let loopKinds: Set<CanvasNodeKind> = [.loopDoc, .loopCode, .loopVerification]
         state.nodes.removeAll {
           loopKinds.contains($0.kind) || $0.title == "Demo request"
@@ -1071,9 +1071,14 @@ public struct CanvasFeature {
         state.focusedNodeID = nil
         state.maximizedNodeID = nil
         state.nodes.append(source)
-        state.loopTasks.append(task)
+        var seeded = task
+        if role == .verification {
+          seeded.showsChange = false
+          seeded.showsVerification = true
+        }
+        state.loopTasks.append(seeded)
         let placed = Self.loopFrames(around: source.frame)
-        var verification = task
+        var verification = seeded
         verification.showsChange = false
         verification.showsVerification = true
         Self.appendMissingLoopTiles(verification, frames: placed, state: &state)
@@ -1081,12 +1086,16 @@ public struct CanvasFeature {
         change.showsChange = true
         change.showsVerification = false
         Self.appendMissingLoopTiles(change, frames: placed, state: &state)
-        let docID = CanvasNodeID(rawValue: task.docTileID)
-        state.selection = [docID]
-        state.focusedNodeID = docID
-        state.maximizedNodeID = docID
-        if let doc = state.nodes[id: docID] {
-          state.viewport = CanvasViewport(center: doc.frame.center, zoom: 1).clamped()
+        let targetID = switch role {
+        case .doc: CanvasNodeID(rawValue: task.docTileID)
+        case .code: CanvasNodeID(rawValue: task.codeTileID)
+        case .verification: CanvasNodeID(rawValue: task.verificationTileID)
+        }
+        state.selection = [targetID]
+        state.focusedNodeID = targetID
+        state.maximizedNodeID = targetID
+        if let target = state.nodes[id: targetID] {
+          state.viewport = CanvasViewport(center: target.frame.center, zoom: 1).clamped()
         }
         return .none
 

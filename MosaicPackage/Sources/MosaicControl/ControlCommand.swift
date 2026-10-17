@@ -141,7 +141,7 @@ public enum ControlCommand {
     public var setDependencies:
       (_ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String) -> String?
     public var resetDependencies: (_ taskID: UUID, _ stepID: UUID) -> String?
-    public var seedDemo: () -> String?
+    public var seedDemo: (_ role: LoopTileBinding.Role) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
     public var decisionError: () -> String
@@ -162,7 +162,7 @@ public enum ControlCommand {
         _ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String
       ) -> String?,
       resetDependencies: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
-      seedDemo: @escaping () -> String?,
+      seedDemo: @escaping (_ role: LoopTileBinding.Role) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
@@ -661,8 +661,13 @@ public enum ControlCommand {
 
     case "loop.demo":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
-      let reason = driver.seedDemo()
-      return ["ok": true, "seeded": reason == nil, "error": reason ?? ""]
+      let role: LoopTileBinding.Role = switch (arguments["role"] as? String ?? "doc").lowercased() {
+      case "code": .code
+      case "verification": .verification
+      default: .doc
+      }
+      let reason = driver.seedDemo(role)
+      return ["ok": true, "seeded": reason == nil, "role": role.rawValue, "error": reason ?? ""]
 
     case "loop.list":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }

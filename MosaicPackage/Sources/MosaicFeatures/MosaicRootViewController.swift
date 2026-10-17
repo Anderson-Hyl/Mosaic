@@ -3141,11 +3141,11 @@ public final class MosaicRootViewController: NSViewController {
 
     /// Replaces the current room's loop tiles/tasks with one readable
     /// simulated task. Debug-only; it never contacts a model.
-    public func driverLoopSeedDemo() -> String? {
+    public func driverLoopSeedDemo(_ role: LoopTileBinding.Role = .doc) -> String? {
       guard let roomID = store.roomID else { return "Open a room first." }
       let frame = CanvasRect(x: 0, y: 10_000, width: 360, height: 250)
       let demo = LoopDemoFixture.make(roomID: roomID, sourceFrame: frame)
-      store.send(.canvas(.loopDemoSeeded(demo.task, demo.source)))
+      store.send(.canvas(.loopDemoSeeded(demo.task, demo.source, role)))
       // The canvas action removes the old tiles; replace the room's archive
       // too, so a connection check cannot reload the test tasks.
       LoopTaskArchive.replace(roomID: roomID, tasks: [demo.task])
