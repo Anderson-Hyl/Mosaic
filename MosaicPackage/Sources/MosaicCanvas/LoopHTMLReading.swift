@@ -35,6 +35,12 @@ struct LoopHTMLDocument {
     var keyReason: String?
   }
 
+  struct DependencyEdge: Equatable {
+    var from: Int
+    var to: Int
+    var source: String
+  }
+
   struct CheckRow: Equatable {
     var name: String
     var detail: String
@@ -77,6 +83,7 @@ struct LoopHTMLDocument {
   var acceptance: String?
   var plan: [PlanRow]
   var planMeta: String
+  var dependencies: [DependencyEdge]
   var issues: [String]
   var banner: String?
   var source: String?
@@ -168,6 +175,19 @@ struct LoopHTMLDocument {
       }
     }
 
+    let numbers = Dictionary(uniqueKeysWithValues: plan.compactMap { row in
+      row.number.map { (row.id, $0) }
+    })
+    let dependencies = plan.flatMap { row -> [DependencyEdge] in
+      guard let to = row.number else { return [] }
+      let source = task.effectiveDependencySource(row.id)
+      guard source != .serialAssumption else { return [] }
+      return task.effectiveDependsOn(row.id).compactMap { upstream in
+        guard let from = numbers[upstream] else { return nil }
+        return DependencyEdge(from: from, to: to, source: source?.rawValue ?? "plan")
+      }
+    }
+
     var banner: String?
     if task.selectedRevision != task.activeRevision {
       banner = "Viewing plan v\(task.selectedRevision + 1). The adopted plan is v\(task.activeRevision + 1)."
@@ -209,6 +229,7 @@ struct LoopHTMLDocument {
       acceptance: role == .doc ? revision.acceptance : nil,
       plan: plan,
       planMeta: "\(plan.count) steps",
+      dependencies: dependencies,
       issues: role == .doc ? task.unresolvedIssues.map(\.text) : [],
       banner: banner,
       source: role == .doc ? task.directory : nil,
@@ -461,6 +482,16 @@ enum LoopHTMLRenderer {
         } ?? "")
       </div>
     """
+    if !doc.dependencies.isEmpty {
+      out += """
+      <div class="context-block">
+        <p class="label">Dependencies</p>
+      """
+      for edge in doc.dependencies {
+        out += "<div class=dep-row><span>\(edge.from) → \(edge.to)</span><em>\(LoopHTMLText.escape(edge.source == "userCorrection" ? "corrected" : edge.source == "explicitPlan" ? "plan" : "serial"))</em></div>"
+      }
+      out += "</div>"
+    }
     if let source = doc.source, !source.isEmpty {
       out += """
       <div class="context-block">
@@ -642,6 +673,7 @@ enum LoopHTMLRenderer {
     .context{padding:2px 0 0 24px;position:sticky;top:calc(var(--head-h, 0px) + 20px);align-self:start}
     .context-block{margin:0 0 22px;padding:0 0 18px;border-bottom:1px solid var(--border-soft)}.context-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
     .ctx-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.ctx-row b{color:var(--secondary);font-weight:500;text-align:right}
+    .dep-row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;color:var(--secondary);font:11px/17px var(--mono)}.dep-row em{color:var(--muted);font-style:normal;font-family:var(--sans)}
     .path{display:block;margin:6px 0 5px;padding:3px 6px;border-radius:4px;background:var(--surface2);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
     .note{color:var(--muted);font-size:11px;line-height:17px}
     .checks{margin-top:2px;padding-top:18px;border-top:1px solid var(--border-soft)}
