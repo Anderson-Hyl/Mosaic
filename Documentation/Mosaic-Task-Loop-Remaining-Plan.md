@@ -61,11 +61,56 @@
 
 这是下一个真正的门槛，不能在 Phase 1 里假装完成。
 
-- [x] `loop_tasks` SQLite 表保存完整 `LoopTask` payload；单条 upsert、房间替换、重开测试。
-- [x] 旧 JSON 一次性迁移到空表；迁移在写事务里完成。
-- [ ] 把 payload 拆成步骤、计划版本、尝试、检查、问题、依赖修正、Key 修正和用户决定等独立表。
-- [ ] 晚到事件归属、执行许可和持久化服务边界。
-- [ ] 崩溃恢复、重复保存和并发写入测试。
+### Phase 2 数据层设计
+
+当前实现采用“最新快照 + 追加事件”的两层结构，先把崩溃恢复和审计边界做可靠，再拆查询投影。这样避免为了拆表而复制两套事实来源。
+
+#### 表
+
+- `loop_tasks`
+  - 一行一个任务，保存最新 `LoopTask` JSON payload。
+  - `id`、`roomID`、`position`、`updatedAt`。
+  - 读取时按 `roomID, position, updatedAt, id` 排序。
+- `loop_task_events`
+  - 追加写入，不覆盖。
+  - `sequence` 自增主键、`taskID`、`roomID`、`createdAt`、`reason`、`phase`、`payload`。
+  - 每次真实状态变化写一条；相同 payload 的重复保存不写新事件。
+  - 用于审计、重启后解释状态、后续晚到事件归属。
+- 后续可选投影表：`loop_revisions`、`loop_steps`、`loop_attempts`、`loop_checks`、`loop_issues`、`loop_edits`。它们只能作为读取投影，不能成为第二个事实来源。
+
+#### 写路径
+
+1. 在一个 SQLite 写事务里读取现有 `loop_tasks` payload。
+2. 如果 payload 相同，直接返回，不产生事件。
+3. 计算房间内位置；upsert `loop_tasks`。
+4. 追加 `loop_task_events`，记录 reason、phase 和完整 payload。
+5. 事务提交后才发布到 UI；失败时调用方抛错，不显示成功。
+
+#### 迁移
+
+- 新表创建后，首次 live 读取/写入时检查 `loop_tasks` 是否为空。
+- 空表时读取 legacy `loop-tasks.json`，逐条插入最新快照，并追加 `legacy-migration` 事件。
+- 迁移和首次写入在同一个事务里；重复运行不会重复导入。
+- 旧 JSON 保留只读，不删除；删除要单独做，且必须先确认 SQLite 已有完整数据。
+
+#### 恢复与失败边界
+
+- 应用重启只读最新快照，不重放事件，不重新派发动作。
+- 事件顺序不代表新的执行许可；许可仍由任务状态和连接状态校验。
+- 晚到检查结果仍写回原 attempt；事件只记录变化，不改变归属。
+- 如果最新快照和事件原子提交失败，数据库保持旧状态；界面不能显示新状态。
+- 同一任务并发保存时，SQLite 串行化写入；后写覆盖最新快照，但两条事件都保留。
+
+#### 验收
+
+- `[x]` 最新快照、房间隔离、重开测试。
+- `[x]` 单条 upsert / 房间 replace。
+- `[x]` 相同 payload 不产生重复事件。
+- `[x]` 每次真实变化产生一条事件，顺序稳定。
+- `[x]` legacy JSON 迁移只导入一次；首次迁移也写事件。
+- `[ ]` 写失败不更新 UI；并发保存不丢事件（事务已保证，压力测试未做）。
+- `[ ]` 重启后不重放事件；晚到结果仍属于原 attempt。
+- `[ ]` 更细的读取投影（按步骤、检查、问题查询）。
 
 验收：
 

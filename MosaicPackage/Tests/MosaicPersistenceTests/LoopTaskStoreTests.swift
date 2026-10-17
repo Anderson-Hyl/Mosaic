@@ -43,6 +43,23 @@ struct LoopTaskStoreTests {
     #expect(try LoopTaskStore.load(roomID: roomB).map(\.id) == [kept.id])
   }
 
+  @Test func duplicateSavesDoNotAppendEvents() throws {
+    let roomID = UUID()
+    var task = makeTask(roomID: roomID, name: "Evented")
+    try LoopTaskStore.replace(roomID: roomID, tasks: [task], reason: "seed")
+    #expect(try LoopTaskStore.history(taskID: task.id).map(\.reason) == ["seed"])
+
+    try LoopTaskStore.save(task)
+    #expect(try LoopTaskStore.history(taskID: task.id).count == 1)
+
+    task.phase = .paused
+    try LoopTaskStore.save(task, reason: "paused")
+    let history = try LoopTaskStore.history(taskID: task.id)
+    #expect(history.map(\.reason) == ["seed", "paused"])
+    #expect(history.map(\.phase) == [LoopPhase.planReady.rawValue, LoopPhase.paused.rawValue])
+    #expect(history.last?.task.phase == .paused)
+  }
+
   @Test func recordsSurviveAReopen() async throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("loop-store-\(UUID()).sqlite")
     defer { try? FileManager.default.removeItem(at: url) }

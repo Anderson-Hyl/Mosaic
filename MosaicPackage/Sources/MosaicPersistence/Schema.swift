@@ -320,6 +320,47 @@ internal func makeMosaicMigrator() -> DatabaseMigrator {
     .execute(db)
   }
 
+  migrator.registerMigration("Append Task loop events v15") { db in
+    try #sql(
+      """
+      CREATE TABLE "loop_task_events" (
+        "sequence" INTEGER PRIMARY KEY AUTOINCREMENT,
+        "taskID" TEXT NOT NULL,
+        "roomID" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "reason" TEXT NOT NULL DEFAULT 'save',
+        "phase" TEXT NOT NULL DEFAULT '',
+        "payload" TEXT NOT NULL
+      ) STRICT
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      CREATE INDEX "index_loop_task_events_on_taskID"
+      ON "loop_task_events"("taskID", "sequence")
+      """
+    )
+    .execute(db)
+  }
+
+  migrator.registerMigration("Backfill Task loop event baselines v16") { db in
+    try #sql(
+      """
+      INSERT INTO "loop_task_events" ("taskID", "roomID", "reason", "phase", "payload")
+      SELECT "id", "roomID", 'schema-migration',
+        COALESCE(json_extract("payload", '$.phase'), ''), "payload"
+      FROM "loop_tasks"
+      WHERE NOT EXISTS (
+        SELECT 1 FROM "loop_task_events"
+        WHERE "loop_task_events"."taskID" = "loop_tasks"."id"
+          AND "loop_task_events"."reason" = 'schema-migration'
+      )
+      """
+    )
+    .execute(db)
+  }
+
   return migrator
 }
 
