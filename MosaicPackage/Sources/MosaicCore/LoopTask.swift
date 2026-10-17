@@ -1115,6 +1115,8 @@ public struct LoopBlock: Equatable, Sendable {
   public enum Tone: Equatable, Sendable {
     case title
     case body
+    /// User words shown exactly as written, without Markdown interpretation.
+    case raw
     case path
     case addition
     case deletion
@@ -1256,7 +1258,7 @@ public enum LoopPresentation {
       LoopBlock(.path, task.directory),
       LoopBlock(.meta, "Bound when this Doc was created. A later cd in the terminal does not change it."),
       LoopBlock(.title, "Goal"),
-      LoopBlock(.body, revision.goal),
+      LoopBlock(.raw, revision.goal),
     ])
     if !unpublished {
       blocks.append(contentsOf: [
@@ -1280,7 +1282,7 @@ public enum LoopPresentation {
     }
     if task.abandoned {
       blocks.insert(LoopBlock(.body, "The code was not rolled back."), at: 0)
-      blocks.insert(LoopBlock(.body, task.abandonPrompt), at: 0)
+      blocks.insert(LoopBlock(.raw, task.abandonPrompt), at: 0)
       blocks.insert(LoopBlock(.title, "Plan abandoned"), at: 0)
     } else if let waiting = task.attempts.last, waiting.outcome == .waiting {
       blocks.append(LoopBlock(.title, "The current goal is still this step"))
@@ -1683,7 +1685,7 @@ public enum LoopPresentation {
     var blocks = [LoopBlock(.title, "Problems")]
     for issue in task.issues {
       let owner = rows.first { $0.id == issue.stepID }?.name ?? "A step removed from the plan"
-      blocks.append(LoopBlock(.body, issue.text))
+      blocks.append(LoopBlock(.raw, issue.text))
       let affected = issue.affectedStepIDs.compactMap { id in rows.first { $0.id == id }?.name }
       var line = "“\(owner)” · \(issue.status.title)"
       if !affected.isEmpty {

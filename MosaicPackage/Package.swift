@@ -50,6 +50,10 @@ let package = Package(
       url: "https://github.com/migueldeicaza/SwiftTerm",
       from: "1.16.0"
     ),
+    .package(
+      url: "https://github.com/swiftlang/swift-markdown",
+      from: "0.5.0"
+    ),
   ],
   targets: [
     .target(
@@ -57,6 +61,7 @@ let package = Package(
       dependencies: [
         "MosaicComponents",
         "MosaicCore",
+        .product(name: "Markdown", package: "swift-markdown"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
       ],
       resources: [

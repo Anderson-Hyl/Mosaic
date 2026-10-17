@@ -768,6 +768,10 @@ final class LoopNodeView: NSView {
   private func attributed(_ blocks: [LoopBlock]) -> NSAttributedString {
     let result = NSMutableAttributedString()
     for block in blocks {
+      if block.tone == .body {
+        result.append(MarkdownReading.attributed(block.text, theme: theme))
+        continue
+      }
       let font: NSFont
       let color: NSColor
       switch block.tone {
@@ -776,6 +780,9 @@ final class LoopNodeView: NSView {
         color = theme.colors.text
       case .body, .step:
         font = theme.fontRegular
+        color = theme.colors.text
+      case .raw:
+        font = .systemFont(ofSize: 13)
         color = theme.colors.text
       case .path:
         font = theme.fontMonoCaption
@@ -796,10 +803,17 @@ final class LoopNodeView: NSView {
         font = theme.fontCaptionSemibold
         color = theme.colors.accent
       }
-      result.append(NSAttributedString(string: block.text + "\n", attributes: [
+      var attributes: [NSAttributedString.Key: Any] = [
         .font: font,
         .foregroundColor: color,
-      ]))
+      ]
+      if block.tone == .raw {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+        paragraph.paragraphSpacing = 12
+        attributes[.paragraphStyle] = paragraph
+      }
+      result.append(NSAttributedString(string: block.text + "\n", attributes: attributes))
     }
     return result
   }
