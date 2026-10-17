@@ -203,6 +203,9 @@ public struct CanvasFeature {
     /// captured now; a later `cd` in that shell does not move it.
     case loopSproutRequested(CanvasNodeID, directory: String, roomID: UUID)
     case loopSproutPrepared(LoopTask)
+    /// Debug-only: replace the room's loop tiles and tasks with one readable
+    /// simulated task. Used to inspect the reading surface without a model.
+    case loopDemoSeeded(LoopTask, CanvasNode)
     /// Put a task's tiles back after they were closed. The record is unchanged.
     case loopRevealPrepared(LoopTask)
     case loopRevisionSelected(UUID, Int)
@@ -1056,6 +1059,36 @@ public struct CanvasFeature {
           }
           await send(.loopSproutPrepared(task))
         }
+
+      case let .loopDemoSeeded(task, source):
+        let loopKinds: Set<CanvasNodeKind> = [.loopDoc, .loopCode, .loopVerification]
+        state.nodes.removeAll {
+          loopKinds.contains($0.kind) || $0.title == "Demo request"
+        }
+        state.loopTasks.removeAll()
+        state.loopArmed.removeAll()
+        state.selection = []
+        state.focusedNodeID = nil
+        state.maximizedNodeID = nil
+        state.nodes.append(source)
+        state.loopTasks.append(task)
+        let placed = Self.loopFrames(around: source.frame)
+        var verification = task
+        verification.showsChange = false
+        verification.showsVerification = true
+        Self.appendMissingLoopTiles(verification, frames: placed, state: &state)
+        var change = task
+        change.showsChange = true
+        change.showsVerification = false
+        Self.appendMissingLoopTiles(change, frames: placed, state: &state)
+        let docID = CanvasNodeID(rawValue: task.docTileID)
+        state.selection = [docID]
+        state.focusedNodeID = docID
+        state.maximizedNodeID = docID
+        if let doc = state.nodes[id: docID] {
+          state.viewport = CanvasViewport(center: doc.frame.center, zoom: 1).clamped()
+        }
+        return .none
 
       case let .loopSproutPrepared(task):
         state.loopSproutInFlight.remove(task.sourceTileID)

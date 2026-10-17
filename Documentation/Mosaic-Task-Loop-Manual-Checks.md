@@ -132,3 +132,12 @@ Grok 1.0.52 的 hooks 在超时/崩溃时可能放行，用户的 `!` bash 命�
 7. 采用新计划后，旧修正应显示为历史，不自动应用到新计划。重启后修正仍在。
 8. **Reset to plan** 应回到计划记录边或串行前一步，并重算问题影响，不改写问题的原话、状态和计划版本。
 9. 依赖修正不得写文件、启动 Agent 或恢复旧实施许可。调试控制 socket 的 `loop.dependencies` 需要 task、step、rationale 和可选的 depends_on（UUID 数组）；`loop.resetDependencies` 需要 task、step。两者与界面使用同一领域规则。
+
+
+## 阅读面演示（2026-10-17 调试）
+
+1. 调试控制 socket 的 `loop.demo` 会移除当前房间的全部 loop task 和 Doc/Code/Verification tile，然后创建一条四步的模拟 task，并把 Doc 最大化。它不调用模型，也不写业务代码。
+2. 模拟 task 的目录是 `/tmp/mosaic-loop-demo`，包含一条真实的临时 git diff；检查结果是构造的证据，不应被当成真实模型验收。
+3. 按 Esc 退出最大化可看到左侧的 Demo request、中间的 Doc、右侧的 Code 与下方 Verification。
+4. 再执行一次 `loop.demo` 会替换上一次的模拟 task，不会叠加 Doc。
+5. 当前房间里的非 loop 测试 tile 不会被这个命令删除；需要干净房间时应另建房间或手动清理。

@@ -35,6 +35,7 @@ public enum ControlCommand {
     "loop.cancelRepair",
     "loop.dependencies",
     "loop.resetDependencies",
+    "loop.demo",
     "loop.list",
     "loop.permission",
     "loop.sessions",
@@ -140,6 +141,7 @@ public enum ControlCommand {
     public var setDependencies:
       (_ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String) -> String?
     public var resetDependencies: (_ taskID: UUID, _ stepID: UUID) -> String?
+    public var seedDemo: () -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
     public var decisionError: () -> String
@@ -160,6 +162,7 @@ public enum ControlCommand {
         _ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String
       ) -> String?,
       resetDependencies: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
+      seedDemo: @escaping () -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
@@ -177,6 +180,7 @@ public enum ControlCommand {
       self.cancelRepair = cancelRepair
       self.setDependencies = setDependencies
       self.resetDependencies = resetDependencies
+      self.seedDemo = seedDemo
       self.tasks = tasks
       self.sessions = sessions
       self.decisionError = decisionError
@@ -654,6 +658,11 @@ public enum ControlCommand {
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
       let reason = driver.resetDependencies(try uuid("task"), try uuid("step"))
       return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.demo":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.seedDemo()
+      return ["ok": true, "seeded": reason == nil, "error": reason ?? ""]
 
     case "loop.list":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
