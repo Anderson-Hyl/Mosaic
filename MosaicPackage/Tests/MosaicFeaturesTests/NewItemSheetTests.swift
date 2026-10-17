@@ -119,6 +119,7 @@ struct NewItemSheetTests {
         "mosaic.agent.claude",
         "mosaic.agent.codex",
         "mosaic.agent.grok",
+        "managed-agent",
       ]
     )
     #expect(
