@@ -3237,13 +3237,17 @@ public final class MosaicRootViewController: NSViewController {
           "revisions": task.revisions.count,
           "attempts": task.attempts.count,
           "recheck": task.recheckStepIDs.map(\.uuidString),
-          "dependencies": LoopStepProjection.rows(task).filter(\.placed).map { row in
-            [
-              "step": row.id.uuidString,
-              "depends_on": task.effectiveDependsOn(row.id).map(\.uuidString),
-              "source": task.effectiveDependencySource(row.id)?.rawValue ?? "",
-            ] as [String: Any]
-          },
+          "dependencies": { () -> [[String: Any]] in
+            var active = task
+            active.selectedRevision = task.activeRevision
+            return LoopStepProjection.rows(active).filter(\.placed).map { row in
+              [
+                "step": row.id.uuidString,
+                "depends_on": task.effectiveDependsOn(row.id).map(\.uuidString),
+                "source": task.effectiveDependencySource(row.id)?.rawValue ?? "",
+              ] as [String: Any]
+            }
+          }(),
           "dependency_edits": task.dependencyEdits.map { edit in
             [
               "step": edit.stepID.uuidString,

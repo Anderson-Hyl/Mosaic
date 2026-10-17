@@ -1393,7 +1393,7 @@ public enum LoopPresentation {
   }
 
   static func lateArrivalLines(_ task: LoopTask) -> [String] {
-    let rows = LoopStepProjection.rows(task)
+    let rows = activeRows(task)
     let paused = task.phase == .paused
     var lines: [String] = []
     let keptSteps = task.keptSteps + (task.repair?.suspendedStep.map { [$0] } ?? [])
@@ -1637,14 +1637,25 @@ public enum LoopPresentation {
     return blocks
   }
 
+  /// Current-context sections (problems, rechecks, late arrivals) describe the
+  /// adopted plan even while an older page is being read.
+  private static func activeRows(_ task: LoopTask) -> [LoopStepRow] {
+    var active = task
+    active.selectedRevision = task.activeRevision
+    return LoopStepProjection.rows(active)
+  }
+
   static func dependencyLines(_ task: LoopTask) -> [LoopBlock] {
     guard let revision = task.revision else { return [] }
     let rows = LoopStepProjection.rows(task).filter(\.placed)
     let names = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })
-    let edges = task.dependencyEdges()
+    let edges = task.dependencyEdges(
+      for: revision, planRevision: task.selectedRevision
+    )
     let edited = edges.filter { $0.source == .userCorrection }
 
-    let older = olderDependencyEditBlocks(task)
+    let older = task.selectedRevision == task.activeRevision
+      ? olderDependencyEditBlocks(task) : []
     if revision.dependencyPolicy == .serialAssumption && edited.isEmpty {
       return [LoopBlock(
         .meta,
@@ -1666,7 +1677,7 @@ public enum LoopPresentation {
     }
 
     var blocks: [LoopBlock] = []
-    let correctionCount = "You corrected \(edited.count) step\(edited.count == 1 ? "" : "s") on plan v\(task.activeRevision + 1)."
+    let correctionCount = "You corrected \(edited.count) step\(edited.count == 1 ? "" : "s") on plan v\(task.selectedRevision + 1)."
     blocks.append(LoopBlock(
       .meta,
       revision.dependencyPolicy == .serialAssumption
@@ -1688,7 +1699,9 @@ public enum LoopPresentation {
         ))
       }
       if edge.source == .userCorrection,
-        let rationale = task.dependencyEdit(for: edge.stepID)?.rationale {
+        let rationale = task.dependencyEdit(
+          for: edge.stepID, planRevision: task.selectedRevision
+        )?.rationale {
         blocks.append(LoopBlock(.meta, "Reason: \(rationale)"))
       }
     }
@@ -1709,7 +1722,7 @@ public enum LoopPresentation {
 
   static func issueBlocks(_ task: LoopTask) -> [LoopBlock] {
     guard !task.issues.isEmpty else { return [] }
-    let rows = LoopStepProjection.rows(task)
+    let rows = activeRows(task)
     var blocks = [LoopBlock(.title, "Problems")]
     for issue in task.issues {
       let owner = rows.first { $0.id == issue.stepID }?.name ?? "A step removed from the plan"
@@ -1741,7 +1754,7 @@ public enum LoopPresentation {
 
   static func recheckBlocks(_ task: LoopTask) -> [LoopBlock] {
     guard !task.recheckStepIDs.isEmpty else { return [] }
-    let rows = LoopStepProjection.rows(task)
+    let rows = activeRows(task)
     var blocks = [LoopBlock(.title, "Recheck pending")]
     for stepID in task.recheckStepIDs {
       let name = rows.first { $0.id == stepID }?.name ?? "A step"

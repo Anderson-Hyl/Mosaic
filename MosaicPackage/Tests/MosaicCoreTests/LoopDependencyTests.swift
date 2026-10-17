@@ -91,6 +91,28 @@ import Testing
     })
   }
 
+  @Test func readingAnOldPlanShowsItsOwnCorrection() throws {
+    let planned = fourStepPlan()
+    let steps = try #require(planned.adoptedPlan?.planSteps)
+    let edited = planned.editingDependencies(
+      stepID: steps[3].id, dependsOn: [], rationale: "D is independent."
+    )
+    let revised = edited.writingPlan(
+      understanding: "A new plan.",
+      acceptance: "Same behavior.",
+      stepTitle: "A",
+      steps: ["A", "B", "C", "D"]
+    )
+    let old = revised.selectingRevision(planned.activeRevision)
+    #expect(old.selectedRevision == planned.activeRevision)
+    let oldDoc = LoopPresentation.doc(old).map(\.text)
+    #expect(oldDoc.contains { $0.contains("You corrected 1 step on plan v2.") })
+    #expect(oldDoc.contains("“D” is independent (you corrected this)."))
+    #expect(oldDoc.contains("Reason: D is independent."))
+    let currentDoc = LoopPresentation.doc(revised).map(\.text)
+    #expect(currentDoc.contains { $0.contains("earlier plan versions") })
+  }
+
   @Test func invalidOrBlockedEditsAreIgnored() throws {
     let planned = fourStepPlan()
     let steps = try #require(planned.adoptedPlan?.planSteps)

@@ -58,7 +58,11 @@ public extension LoopTask {
   }
 
   func dependencyEdit(for stepID: UUID) -> LoopDependencyEdit? {
-    dependencyEdits.last { $0.planRevision == activeRevision && $0.stepID == stepID }
+    dependencyEdit(for: stepID, planRevision: activeRevision)
+  }
+
+  func dependencyEdit(for stepID: UUID, planRevision: Int) -> LoopDependencyEdit? {
+    dependencyEdits.last { $0.planRevision == planRevision && $0.stepID == stepID }
   }
 
   var canEditDependencies: Bool { dependencyEditBlockReason == nil }
@@ -88,17 +92,28 @@ public extension LoopTask {
   /// The current effective edges: a user correction, otherwise the plan's
   /// explicit edge, otherwise the serial predecessor.
   func dependencyEdges(includeUserEdits: Bool = true) -> [LoopDependencyEdge] {
-    let steps = placedDependencySteps()
+    guard let revision = adoptedPlan else { return [] }
+    return dependencyEdges(
+      for: revision, planRevision: activeRevision, includeUserEdits: includeUserEdits
+    )
+  }
+
+  /// Edges for the plan version being read. Old pages keep their own
+  /// corrections instead of borrowing the adopted plan's edges.
+  func dependencyEdges(
+    for revision: LoopRevision, planRevision: Int, includeUserEdits: Bool = true
+  ) -> [LoopDependencyEdge] {
+    let steps = planSteps(for: revision)
     return steps.enumerated().map { index, step in
       let earlier = Set(steps.prefix(index).map(\.id))
-      if includeUserEdits, let edit = dependencyEdit(for: step.id) {
+      if includeUserEdits, let edit = dependencyEdit(for: step.id, planRevision: planRevision) {
         return LoopDependencyEdge(
           stepID: step.id,
           dependsOn: sanitizedDependencies(edit.dependsOn, within: earlier),
           source: .userCorrection
         )
       }
-      if adoptedPlan?.dependencyPolicy == .explicit {
+      if revision.dependencyPolicy == .explicit {
         return LoopDependencyEdge(
           stepID: step.id,
           dependsOn: sanitizedDependencies(step.dependsOn, within: earlier),
@@ -219,6 +234,10 @@ public extension LoopTask {
 
   internal func placedDependencySteps() -> [LoopPlanStep] {
     guard let revision = adoptedPlan else { return [] }
+    return planSteps(for: revision)
+  }
+
+  private func planSteps(for revision: LoopRevision) -> [LoopPlanStep] {
     if let steps = revision.planSteps, !steps.isEmpty { return steps }
     return synthesizedPlanSteps(from: revision)
   }
