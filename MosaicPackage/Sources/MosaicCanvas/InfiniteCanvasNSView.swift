@@ -499,6 +499,9 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopIssueReportRequested = { [weak self] taskID, stepID in
       self?.callbacks.loopIssueReportRequested(taskID, stepID)
     }
+    factory.onLoopDependenciesEditRequested = { [weak self] taskID, stepID in
+      self?.callbacks.loopDependenciesEditRequested(taskID, stepID)
+    }
     factory.onLoopIssueDeferred = { [weak self] taskID, issueID in
       self?.callbacks.loopIssueDeferred(taskID, issueID)
     }

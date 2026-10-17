@@ -33,6 +33,8 @@ public enum ControlCommand {
     "loop.repair",
     "loop.recheck",
     "loop.cancelRepair",
+    "loop.dependencies",
+    "loop.resetDependencies",
     "loop.list",
     "loop.permission",
     "loop.sessions",
@@ -135,6 +137,9 @@ public enum ControlCommand {
     public var startRepair: (_ taskID: UUID, _ issueID: UUID) -> String?
     public var startRecheck: (_ taskID: UUID, _ stepID: UUID) -> String?
     public var cancelRepair: (_ taskID: UUID) -> String?
+    public var setDependencies:
+      (_ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String) -> String?
+    public var resetDependencies: (_ taskID: UUID, _ stepID: UUID) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
     public var decisionError: () -> String
@@ -151,6 +156,10 @@ public enum ControlCommand {
       startRepair: @escaping (_ taskID: UUID, _ issueID: UUID) -> String?,
       startRecheck: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
       cancelRepair: @escaping (_ taskID: UUID) -> String?,
+      setDependencies: @escaping (
+        _ taskID: UUID, _ stepID: UUID, _ dependsOn: [UUID], _ rationale: String
+      ) -> String?,
+      resetDependencies: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
@@ -166,6 +175,8 @@ public enum ControlCommand {
       self.startRepair = startRepair
       self.startRecheck = startRecheck
       self.cancelRepair = cancelRepair
+      self.setDependencies = setDependencies
+      self.resetDependencies = resetDependencies
       self.tasks = tasks
       self.sessions = sessions
       self.decisionError = decisionError
@@ -625,6 +636,23 @@ public enum ControlCommand {
     case "loop.cancelRepair":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
       let reason = driver.cancelRepair(try uuid("task"))
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.dependencies":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let raw = arguments["depends_on"] as? [Any] ?? []
+      let dependsOn = raw.compactMap { value in
+        (value as? String).flatMap(UUID.init(uuidString:))
+      }
+      guard dependsOn.count == raw.count else { throw Failure.badUUID("depends_on") }
+      let reason = driver.setDependencies(
+        try uuid("task"), try uuid("step"), dependsOn, try string("rationale")
+      )
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.resetDependencies":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.resetDependencies(try uuid("task"), try uuid("step"))
       return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
 
     case "loop.list":

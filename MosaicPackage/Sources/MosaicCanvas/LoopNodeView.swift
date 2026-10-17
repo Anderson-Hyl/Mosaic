@@ -32,6 +32,7 @@ final class LoopNodeView: NSView {
   var onSelectReading: ((UUID, UUID) -> Void)?
   var onOpenNextStep: ((UUID) -> Void)?
   var onReportIssue: ((UUID, UUID) -> Void)?
+  var onEditDependencies: ((UUID, UUID) -> Void)?
   var onDeferIssue: ((UUID, UUID) -> Void)?
   var onStartRepair: ((UUID, UUID) -> Void)?
   var onStartRecheck: ((UUID, UUID) -> Void)?
@@ -493,12 +494,28 @@ final class LoopNodeView: NSView {
       label.font = ownsWire ? theme.fontCaptionSemibold : theme.fontCaption
       label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
       label.lineBreakMode = .byTruncatingTail
-      if mark.row?.hasOutput == true, mark.row?.placed == true {
+      if let row = mark.row, row.placed {
         let menu = NSMenu()
-        let item = NSMenuItem(title: "Report a problem…", action: #selector(reportProblem(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = mark.row?.id
-        menu.addItem(item)
+        if row.hasOutput {
+          let item = NSMenuItem(
+            title: "Report a problem…", action: #selector(reportProblem(_:)), keyEquivalent: ""
+          )
+          item.target = self
+          item.representedObject = row.id
+          menu.addItem(item)
+        }
+        let dependencies = NSMenuItem(
+          title: "Dependencies…", action: #selector(editDependencies(_:)), keyEquivalent: ""
+        )
+        dependencies.target = self
+        dependencies.representedObject = row.id
+        if let task {
+          dependencies.isEnabled = task.canEditDependencies && (row.number ?? 0) > 1
+          dependencies.toolTip = (row.number ?? 0) <= 1
+            ? "The first step has no upstream steps."
+            : task.dependencyEditBlockReason
+        }
+        menu.addItem(dependencies)
         label.menu = menu
       }
       label.drawsBackground = false
@@ -893,6 +910,11 @@ final class LoopNodeView: NSView {
   @objc private func reportProblem(_ sender: NSMenuItem) {
     guard let task, let stepID = sender.representedObject as? UUID else { return }
     onReportIssue?(task.id, stepID)
+  }
+
+  @objc private func editDependencies(_ sender: NSMenuItem) {
+    guard let task, let stepID = sender.representedObject as? UUID else { return }
+    onEditDependencies?(task.id, stepID)
   }
 
   @objc private func promptSubmitted() {

@@ -81,6 +81,14 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         cancelRepair: { [weak windowController] task in
           windowController?.rootController?.driverLoopCancelRepair(task)
         },
+        setDependencies: { [weak windowController] task, step, dependsOn, rationale in
+          windowController?.rootController?.driverLoopSetDependencies(
+            task, stepID: step, dependsOn: dependsOn, rationale: rationale
+          )
+        },
+        resetDependencies: { [weak windowController] task, step in
+          windowController?.rootController?.driverLoopResetDependencies(task, stepID: step)
+        },
         tasks: { [weak windowController] in
           windowController?.rootController?.driverLoopTasks() ?? []
         },

@@ -298,6 +298,39 @@ extension MosaicAgentServer {
     try saveLoop(updated)
   }
 
+  /// A user correction to the adopted plan's dependency edges. It never
+  /// dispatches work or restores an implementation permit.
+  public func setLoopDependencies(
+    _ id: UUID, stepID: UUID, dependsOn: [UUID], rationale: String
+  ) throws {
+    guard let task = loopTask(id), task.isOpen else {
+      throw MCPToolFailure("This task is no longer open.")
+    }
+    if let reason = task.dependencyEditBlockReason { throw MCPToolFailure(reason) }
+    let updated = task.editingDependencies(
+      stepID: stepID, dependsOn: dependsOn, rationale: rationale
+    )
+    guard updated != task else {
+      throw MCPToolFailure(
+        "Only earlier steps can be upstream dependencies, and a reason is required."
+      )
+    }
+    try saveLoop(updated)
+  }
+
+  /// Returns one step to the plan's recorded edge, or to the serial predecessor.
+  public func resetLoopDependencies(_ id: UUID, stepID: UUID) throws {
+    guard let task = loopTask(id), task.isOpen else {
+      throw MCPToolFailure("This task is no longer open.")
+    }
+    if let reason = task.dependencyEditBlockReason { throw MCPToolFailure(reason) }
+    let updated = task.resettingDependencies(stepID: stepID)
+    guard updated != task else {
+      throw MCPToolFailure("There is no active dependency correction on this step.")
+    }
+    try saveLoop(updated)
+  }
+
   /// Opens a scoped repair context on the reported step. The live pointer
   /// moves there, but later records and tiles stay where they are.
   public func startLoopRepair(_ id: UUID, issueID: UUID) async throws {

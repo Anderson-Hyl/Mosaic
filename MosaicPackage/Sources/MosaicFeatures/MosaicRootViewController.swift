@@ -961,6 +961,97 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
+  /// The user corrects one step's upstream edges. The sheet changes the
+  /// current impact only; it never dispatches work or edits files.
+  private func presentDependencyEditor(taskID: UUID, stepID: UUID) {
+    guard let window = view.window else { return }
+    guard let task = driverAllLoopTasks().first(where: { $0.id == taskID }) else {
+      showStatusToast("The task record is gone.", theme: .standard)
+      return
+    }
+    if let reason = task.dependencyEditBlockReason {
+      showStatusToast(reason, theme: .standard)
+      return
+    }
+    let rows = LoopStepProjection.rows(task).filter(\.placed)
+    guard let index = rows.firstIndex(where: { $0.id == stepID }) else {
+      showStatusToast("That step is no longer in the plan.", theme: .standard)
+      return
+    }
+    guard index > 0 else {
+      showStatusToast("This is the first step; it has no upstream steps.", theme: .standard)
+      return
+    }
+    let earlier = rows.prefix(index).map { row in
+      LoopDependencyAccessoryView.Step(
+        id: row.id, name: row.name, number: row.number ?? 0
+      )
+    }
+    let current = Set(task.effectiveDependsOn(stepID))
+    let existing = task.dependencyEdit(for: stepID)
+    let accessory = LoopDependencyAccessoryView(
+      steps: Array(earlier), selected: current,
+      rationale: existing?.rationale ?? "Corrected by user."
+    )
+    let alert = NSAlert()
+    alert.messageText = "Dependencies for “\(rows[index].name)”"
+    var info = "Only earlier steps can be upstream. Leave every box empty to mark this step independent. Saving recalculates the impact of open problems; it does not edit files or start the agent."
+    if let existing {
+      info += " This step has a correction on plan v\(existing.planRevision + 1)."
+    }
+    alert.informativeText = info
+    alert.addButton(withTitle: "Save")
+    alert.addButton(withTitle: "Cancel")
+    if existing != nil { alert.addButton(withTitle: "Reset to plan") }
+    alert.accessoryView = accessory
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard let self else { return }
+      if response == .alertThirdButtonReturn {
+        self.applyDependencyReset(taskID: taskID, stepID: stepID)
+        return
+      }
+      guard response == .alertFirstButtonReturn else { return }
+      let rationale = accessory.rationaleText
+      guard !rationale.isEmpty else {
+        self.showStatusToast(
+          "Add a reason before saving the dependency change.", theme: .standard
+        )
+        return
+      }
+      let selected = Set(accessory.selectedStepIDs)
+      if existing == nil, selected == current {
+        self.showStatusToast("Dependencies are unchanged.", theme: .standard)
+        return
+      }
+      do {
+        guard let server = self.agentServer else {
+          throw MCPToolFailure("The Task loop service is not running.")
+        }
+        try server.setLoopDependencies(
+          taskID, stepID: stepID, dependsOn: accessory.selectedStepIDs,
+          rationale: rationale
+        )
+        self.showStatusToast(
+          "Dependencies updated. Open problems were recalculated.", theme: .standard
+        )
+      } catch {
+        self.showStatusToast(error.localizedDescription, theme: .standard)
+      }
+    }
+  }
+
+  private func applyDependencyReset(taskID: UUID, stepID: UUID) {
+    do {
+      guard let server = agentServer else {
+        throw MCPToolFailure("The Task loop service is not running.")
+      }
+      try server.resetLoopDependencies(taskID, stepID: stepID)
+      showStatusToast("Dependencies reset to the plan.", theme: .standard)
+    } catch {
+      showStatusToast(error.localizedDescription, theme: .standard)
+    }
+  }
+
   private func presentManagedAgent(at point: CanvasPoint) {
     guard let window = view.window else { return }
     let alert = NSAlert()
@@ -1076,6 +1167,9 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onLoopIssueReportRequested = { [weak self] taskID, stepID in
       self?.presentIssueReport(taskID: taskID, stepID: stepID)
+    }
+    canvas.onLoopDependenciesEditRequested = { [weak self] taskID, stepID in
+      self?.presentDependencyEditor(taskID: taskID, stepID: stepID)
     }
     canvas.onLoopStartRepair = { [weak self] taskID, issueID in
       Task { @MainActor in
@@ -3045,6 +3139,26 @@ public final class MosaicRootViewController: NSViewController {
       } catch { return error.localizedDescription }
     }
 
+    public func driverLoopSetDependencies(
+      _ taskID: UUID, stepID: UUID, dependsOn: [UUID], rationale: String
+    ) -> String? {
+      guard let server = agentServer else { return "The Task loop service is not running." }
+      do {
+        try server.setLoopDependencies(
+          taskID, stepID: stepID, dependsOn: dependsOn, rationale: rationale
+        )
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
+    public func driverLoopResetDependencies(_ taskID: UUID, stepID: UUID) -> String? {
+      guard let server = agentServer else { return "The Task loop service is not running." }
+      do {
+        try server.resetLoopDependencies(taskID, stepID: stepID)
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
     public func driverLoopStartRepair(_ taskID: UUID, issueID: UUID) -> String? {
       guard driverAllLoopTasks().contains(where: { $0.id == taskID }) else { return "No such task." }
       driverLoopDecision { [weak self] in
@@ -3123,6 +3237,22 @@ public final class MosaicRootViewController: NSViewController {
           "revisions": task.revisions.count,
           "attempts": task.attempts.count,
           "recheck": task.recheckStepIDs.map(\.uuidString),
+          "dependencies": LoopStepProjection.rows(task).filter(\.placed).map { row in
+            [
+              "step": row.id.uuidString,
+              "depends_on": task.effectiveDependsOn(row.id).map(\.uuidString),
+              "source": task.effectiveDependencySource(row.id)?.rawValue ?? "",
+            ] as [String: Any]
+          },
+          "dependency_edits": task.dependencyEdits.map { edit in
+            [
+              "step": edit.stepID.uuidString,
+              "depends_on": edit.dependsOn.map(\.uuidString),
+              "rationale": edit.rationale,
+              "plan": edit.planRevision,
+              "active": edit.planRevision == task.activeRevision,
+            ] as [String: Any]
+          },
           "issues": task.issues.map { issue in
             [
               "id": issue.id.uuidString,
