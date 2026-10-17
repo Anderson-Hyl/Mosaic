@@ -22,7 +22,7 @@
 - Doc / Code / Verification 的说明正文现在由 `MarkdownReading` 渲染；标题栏、状态带、步骤行、diff、检查行和操作区仍由结构化数据渲染，不经过 Markdown。
 - 支持 CommonMark 的标题、段落、强调、行内代码、链接、引用、有序/无序嵌套列表、分隔线、fenced code；支持 GFM 表格、删除线和只读任务列表。
 - 用户原话（Goal、问题报告、放弃原因）使用 `raw` 文本显示，`*`、`#` 等不会改变原话。
-- 当前限制：表格已提供独立横向滚动；链接可打开安全的 `http` / `https` 页面；代码块仍没有语法高亮；只有一档阅读密度，字号调节与代码复制尚未接入。
+- 当前限制：表格已提供独立横向滚动；链接可打开安全的 `http` / `https` 页面；代码块可复制，仍没有语法高亮；只有一档阅读密度，字号调节尚未接入。
 - 实现：`MosaicPackage/Sources/MosaicCanvas/MarkdownReading.swift`；测试：`MosaicCanvasTests/MarkdownReadingTests.swift`。
 - 仍需：两档密度、可选字号、代码复制、表格横向滚动、链接路由、VoiceOver/跨块选择验收，以及代表性快照对照。
 

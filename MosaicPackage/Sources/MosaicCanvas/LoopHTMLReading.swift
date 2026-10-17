@@ -651,6 +651,7 @@ enum LoopHTMLRenderer {
     .main blockquote{margin:12px 0;padding:4px 12px;border-left:2px solid var(--accent);color:var(--secondary)}
     .table-scroll{overflow-x:auto;margin:12px 0;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft)}.main table{border-collapse:collapse;width:100%;min-width:420px;font-size:12px}.main th,.main td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
     .main pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+    .copy{display:block;width:max-content;margin:2px 0 6px auto;padding:2px 7px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--muted);font:11px/16px var(--sans);cursor:pointer}.copy:hover{color:var(--text);border-color:var(--secondary)}
     a{color:var(--accent)}
     @media(max-width:1000px){.page{width:calc(100% - 32px)}.head{padding-top:20px}.workspace{grid-template-columns:230px minmax(0,1fr)}.workspace.no-plan{grid-template-columns:1fr}.context{display:none}.main{padding-right:0}.head-right{padding-top:22px}.plan{padding-right:18px}.main{padding-left:28px}}
     @media(max-width:760px){.workspace,.workspace.no-plan{grid-template-columns:1fr}.plan{display:none}.main{padding:20px 4px 0;border-right:0}.head{grid-template-columns:1fr;padding-top:18px}.head-right{padding-top:0}h1{font-size:25px;line-height:32px}.goal{font-size:22px;line-height:32px}}
@@ -705,6 +706,20 @@ enum LoopHTMLRenderer {
       if (!row) return;
       event.preventDefault();
       send({type:'menu', id: row.dataset.stepId, x: event.clientX, y: event.clientY});
+    });
+    document.querySelectorAll('pre').forEach((pre) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'copy';
+      button.textContent = 'Copy';
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        send({type:'copy', text: pre.innerText || pre.textContent || ''});
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = 'Copy'; }, 1200);
+      });
+      pre.parentNode.insertBefore(button, pre);
     });
     window.addEventListener('scroll', () => {
       send({type:'scroll', y: window.scrollY});
@@ -810,6 +825,12 @@ final class LoopHTMLReadingView: NSView, WKScriptMessageHandler, WKNavigationDel
     guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
     if type == "scroll", let y = body["y"] as? Double {
       lastScrollY = y
+      return
+    }
+    if type == "copy", let text = body["text"] as? String {
+      let pasteboard = NSPasteboard.general
+      pasteboard.clearContents()
+      pasteboard.setString(text, forType: .string)
       return
     }
     if type == "link" {

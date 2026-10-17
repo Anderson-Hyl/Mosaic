@@ -24,6 +24,7 @@
 - 页头在滚动时保持可见；Plan rail 和上下文栏的 sticky 偏移跟随页头高度。
 - 表格允许独立横向滚动，不把正文列撑宽。
 - 正文链接点击通过 Swift 打开；只允许 `http` / `https`，拒绝其他 scheme。
+- 代码块和 diff 提供复制按钮；复制仍由 Swift 写入系统剪贴板。
 - HTML 交互只做只读路由；Accept / Redo / Report / Dependencies / Key 仍由 AppKit 校验和执行。
 
 验收：
