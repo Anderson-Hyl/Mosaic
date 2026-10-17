@@ -94,6 +94,9 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
             task, stepID: step, isKey: isKey, rationale: rationale
           )
         },
+        history: { [weak windowController] task in
+          windowController?.rootController?.driverLoopHistory(task) ?? []
+        },
         seedDemo: { [weak windowController] role in
           windowController?.rootController?.driverLoopSeedDemo(role)
         },

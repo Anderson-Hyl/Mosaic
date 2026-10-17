@@ -3238,6 +3238,19 @@ public final class MosaicRootViewController: NSViewController {
       } catch { return error.localizedDescription }
     }
 
+    public func driverLoopHistory(_ taskID: UUID) -> [[String: Any]] {
+      ((try? LoopTaskStore.history(taskID: taskID)) ?? []).map { event in
+        [
+          "sequence": event.sequence,
+          "reason": event.reason,
+          "phase": event.phase,
+          "at": event.createdAt,
+          "task": event.taskID.uuidString,
+          "room": event.roomID.uuidString,
+        ] as [String: Any]
+      }
+    }
+
     public func driverLoopSetKey(
       _ taskID: UUID, stepID: UUID, isKey: Bool, rationale: String
     ) -> String? {

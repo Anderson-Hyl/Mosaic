@@ -143,6 +143,7 @@ public enum ControlCommand {
     public var resetDependencies: (_ taskID: UUID, _ stepID: UUID) -> String?
     public var setKey:
       (_ taskID: UUID, _ stepID: UUID, _ isKey: Bool, _ rationale: String) -> String?
+    public var history: (_ taskID: UUID) -> [[String: Any]]
     public var seedDemo: (_ role: LoopTileBinding.Role) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
@@ -167,6 +168,7 @@ public enum ControlCommand {
       setKey: @escaping (
         _ taskID: UUID, _ stepID: UUID, _ isKey: Bool, _ rationale: String
       ) -> String?,
+      history: @escaping (_ taskID: UUID) -> [[String: Any]],
       seedDemo: @escaping (_ role: LoopTileBinding.Role) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
@@ -186,6 +188,7 @@ public enum ControlCommand {
       self.setDependencies = setDependencies
       self.resetDependencies = resetDependencies
       self.setKey = setKey
+      self.history = history
       self.seedDemo = seedDemo
       self.tasks = tasks
       self.sessions = sessions
@@ -672,6 +675,10 @@ public enum ControlCommand {
         try string("rationale", "")
       )
       return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.history":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return ["ok": true, "events": driver.history(try uuid("task"))]
 
     case "loop.demo":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
