@@ -7,6 +7,9 @@ compared with the current Doc tile without inventing a second example.
 - `index.html` — original 900 px Doc page.
 - `v2.html` — current sheet direction: 1040 px centered card, compact status
   row, 680 px reading column and a 200 px context rail.
+- `v3.html` — editorial workspace variant: serif title and Goal, left plan
+  rail, right context rail, checks at the end of the reading column. This is a
+  design exploration, not the current production surface.
 - `tile.html` — default Doc tile, 560 × 460; the body scrolls.
 - `plan-states.html` — focused mid-task plan: accepted, key, current,
   not started and removed rows.
@@ -18,6 +21,7 @@ compared with the current Doc tile without inventing a second example.
   `doc-dark-900.png` is the full 900-wide page; `doc-dark-560.png` is the
   560 × 460 tile at its first scroll position; `plan-states-dark.png` is the
   focused mid-task plan; `flow-tiles-dark.png` is the full flow gallery;
+  `doc-dark-v3.png` is the editorial workspace variant;
   `html-reading-live.png` is the app's maximized Doc after `loop.demo`;
   `html-reading-code.png` and `html-reading-verification.png` are the same
   run with `role=code` and `role=verification`. All are 2× captures.
