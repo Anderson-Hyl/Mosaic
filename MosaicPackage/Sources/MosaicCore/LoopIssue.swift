@@ -293,6 +293,31 @@ public extension LoopTask {
       || kept.attempts.contains { !$0.groups.isEmpty || !$0.checks.isEmpty }
   }
 
+  /// The repair attempt's changed files also appear in a later kept step.
+  /// This is a warning for review, not an automatic merge.
+  var repairConflictStepIDs: [UUID] {
+    guard let repair, let attempt = attempts.first(where: { $0.id == repair.attemptID }) else {
+      return []
+    }
+    let paths = Set(attempt.groups.flatMap { $0.files.map(\.path) })
+    guard !paths.isEmpty else { return [] }
+    var conflicts: [UUID] = []
+    if let suspended = repair.suspendedStep,
+      suspended.attempts.contains(where: { step in
+        step.groups.contains { group in group.files.contains { paths.contains($0.path) } }
+      }) {
+      conflicts.append(suspended.stepID)
+    }
+    for kept in keptSteps where !conflicts.contains(kept.stepID) {
+      if kept.attempts.contains(where: { step in
+        step.groups.contains { group in group.files.contains { paths.contains($0.path) } }
+      }) {
+        conflicts.append(kept.stepID)
+      }
+    }
+    return conflicts
+  }
+
   /// Leaves a scoped context without accepting it. The working tree is not
   /// rolled back; the scoped attempt is removed so the earlier report reads
   /// correctly again, and the problem returns to its open state.

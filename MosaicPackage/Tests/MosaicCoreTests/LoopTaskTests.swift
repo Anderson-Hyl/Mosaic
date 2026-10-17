@@ -1504,6 +1504,45 @@ struct LoopTaskTests {
     #expect(try JSONDecoder().decode(LoopTask.self, from: legacy).issues.isEmpty)
   }
 
+  @Test func aRepairWarnsWhenItSharesFilesWithALaterStep() throws {
+    let first = emptyRoomReview().acceptingLimited()
+    var second = first.openingNextStep(
+      codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID()
+    )
+    let snapshot = LoopSnapshot.make(head: "def5678", status: " M Canvas.swift", diff: "changed")
+    second = second.recordingChange(
+      groups: [LoopDiffGroup(
+        title: "Canvas", intent: "Change the canvas.",
+        files: [LoopDiffFile(path: "Sources/Canvas.swift", patch: "+later", noise: false)]
+      )],
+      snapshot: snapshot, whileClosed: false
+    )
+    second = second.recordingCheck(
+      command: "swift test", exitCode: 0, evidence: "passed", verdict: "Passed",
+      whileClosed: false
+    )
+    second.phase = .awaitingReview
+    let acceptedSecond = second.accepting()
+    let reported = acceptedSecond.reportingIssue(
+      "The first step is wrong.", onStep: first.id, id: UUID()
+    )
+    let repairing = reported.startingRepair(
+      issueID: try #require(reported.issues.first).id,
+      attemptID: UUID(), snapshot: snapshot
+    )
+    let repaired = repairing.recordingChange(
+      groups: [LoopDiffGroup(
+        title: "Repair", intent: "Repair the same file.",
+        files: [LoopDiffFile(path: "Sources/Canvas.swift", patch: "+repair", noise: false)]
+      )],
+      snapshot: snapshot, whileClosed: false
+    )
+    #expect(repaired.repairConflictStepIDs == [acceptedSecond.activeStepID])
+    #expect(LoopPresentation.doc(repaired).contains {
+      $0.text.contains("File overlap with “Check create and hide”")
+    })
+  }
+
   @Test func aRepairReturnsToTheLaterStepAndMarksItsEvidenceForRecheck() throws {
     let first = emptyRoomReview().acceptingLimited()
     let secondCode = UUID()

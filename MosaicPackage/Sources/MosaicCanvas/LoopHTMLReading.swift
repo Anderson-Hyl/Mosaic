@@ -193,6 +193,11 @@ struct LoopHTMLDocument {
       banner = "Viewing plan v\(task.selectedRevision + 1). The adopted plan is v\(task.activeRevision + 1)."
     } else if task.abandoned {
       banner = "Plan abandoned. The code was not rolled back."
+    } else if !task.repairConflictStepIDs.isEmpty {
+      let conflicts = task.repairConflictStepIDs.compactMap { id in
+        LoopStepProjection.rows(task).first { $0.id == id }?.name
+      }
+      banner = "File overlap with \(conflicts.map { "“\($0)”" }.joined(separator: ", ")). Review both diffs before accepting; this is a warning, not a merge."
     }
 
     let checks = (attempt?.checks ?? []).map { check in

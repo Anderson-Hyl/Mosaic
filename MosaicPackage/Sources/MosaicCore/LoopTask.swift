@@ -1236,6 +1236,15 @@ public enum LoopPresentation {
           blocks.append(LoopBlock(.body, "Reported problem: \(issue.text)"))
         }
         blocks.append(LoopBlock(.meta, "The step that was live is kept and will return after this repair."))
+        let conflicts = task.repairConflictStepIDs.compactMap { id in
+          LoopStepProjection.rows(task).first { $0.id == id }?.name
+        }
+        if !conflicts.isEmpty {
+          blocks.append(LoopBlock(
+            .meta,
+            "File overlap with \(conflicts.map { "“\($0)”" }.joined(separator: ", ")). Review both diffs before accepting; this is a warning, not a merge."
+          ))
+        }
       }
     }
     if let scope = LoopStepScope.notice(task), task.failure == nil, task.phase == .implementing {
