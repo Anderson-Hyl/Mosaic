@@ -93,6 +93,14 @@ public struct LoopSnapshot: Equatable, Sendable, Codable {
   }
 }
 
+public enum LoopDependencyPolicy: String, Codable, Equatable, Sendable {
+  /// No dependency record was supplied; later steps are treated as serial
+  /// dependents. This is an explicit assumption, not proof.
+  case serialAssumption
+  /// The plan supplied dependencies. Steps without an edge are independent.
+  case explicit
+}
+
 public struct LoopRevision: Equatable, Sendable, Codable {
   public var goal: String
   public var understanding: String
@@ -103,11 +111,13 @@ public struct LoopRevision: Equatable, Sendable, Codable {
   public var observationGapStepID: UUID?
   public var planSteps: [LoopPlanStep]?
   public var removedSteps: [LoopPlanStep]?
+  public var dependencyPolicy: LoopDependencyPolicy
 
   public init(
     goal: String, understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
     observationGap: String? = nil, observationGapStepID: UUID? = nil,
-    planSteps: [LoopPlanStep]? = nil, removedSteps: [LoopPlanStep]? = nil
+    planSteps: [LoopPlanStep]? = nil, removedSteps: [LoopPlanStep]? = nil,
+    dependencyPolicy: LoopDependencyPolicy = .serialAssumption
   ) {
     self.goal = goal
     self.understanding = understanding
@@ -119,11 +129,12 @@ public struct LoopRevision: Equatable, Sendable, Codable {
     self.observationGapStepID = self.observationGap == nil ? nil : observationGapStepID
     self.planSteps = planSteps
     self.removedSteps = removedSteps
+    self.dependencyPolicy = dependencyPolicy
   }
 
   private enum CodingKeys: String, CodingKey {
     case goal, understanding, acceptance, stepTitle, steps, observationGap, observationGapStepID
-    case planSteps, removedSteps
+    case planSteps, removedSteps, dependencyPolicy
   }
 
   public init(from decoder: Decoder) throws {
@@ -137,7 +148,10 @@ public struct LoopRevision: Equatable, Sendable, Codable {
       observationGap: try container.decodeIfPresent(String.self, forKey: .observationGap),
       observationGapStepID: try container.decodeIfPresent(UUID.self, forKey: .observationGapStepID),
       planSteps: try container.decodeIfPresent([LoopPlanStep].self, forKey: .planSteps),
-      removedSteps: try container.decodeIfPresent([LoopPlanStep].self, forKey: .removedSteps)
+      removedSteps: try container.decodeIfPresent([LoopPlanStep].self, forKey: .removedSteps),
+      dependencyPolicy: try container.decodeIfPresent(
+        LoopDependencyPolicy.self, forKey: .dependencyPolicy
+      ) ?? .serialAssumption
     )
   }
 
@@ -152,6 +166,7 @@ public struct LoopRevision: Equatable, Sendable, Codable {
     try container.encodeIfPresent(observationGapStepID, forKey: .observationGapStepID)
     try container.encodeIfPresent(planSteps, forKey: .planSteps)
     try container.encodeIfPresent(removedSteps, forKey: .removedSteps)
+    try container.encode(dependencyPolicy, forKey: .dependencyPolicy)
   }
 }
 
@@ -643,11 +658,12 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
 
   public func writingPlan(
     understanding: String, acceptance: String, stepTitle: String, steps: [String]? = nil,
-    observationGap: String? = nil
+    observationGap: String? = nil, dependencies: [[Int]]? = nil
   ) -> LoopTask {
     var copy = self
     let names = (steps ?? [stepTitle]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    let adopted = adoptedSteps(named: names.isEmpty ? [stepTitle] : names)
+    let policy: LoopDependencyPolicy = dependencies == nil ? .serialAssumption : .explicit
+    let adopted = adoptedSteps(named: names.isEmpty ? [stepTitle] : names, dependencies: dependencies)
     let hasReport = showsChange || showsVerification
     let live = adopted.current.first { $0.id == activeStepID }
       ?? adopted.removed.first { $0.id == activeStepID }
@@ -662,7 +678,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       observationGap: gap,
       observationGapStepID: gap == nil ? nil : activeStepID,
       planSteps: adopted.current,
-      removedSteps: adopted.removed.isEmpty ? nil : adopted.removed
+      removedSteps: adopted.removed.isEmpty ? nil : adopted.removed,
+      dependencyPolicy: policy
     )
     // The first entry is only the user's request; once published, plans append.
     if phase == .planning && revisions.count == 1 && revisions[0].understanding == "No understanding written yet." {
@@ -676,14 +693,16 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     // report keeps its words and original plan version; the impact list is
     // recomputed against the plan that is actually adopted now.
     for index in copy.issues.indices where copy.issues[index].status.blocksAdvance {
-      guard let step = adopted.current.firstIndex(where: { $0.id == copy.issues[index].stepID }) else {
+      guard adopted.current.contains(where: { $0.id == copy.issues[index].stepID }) else {
         copy.issues[index].affectedStepIDs = []
         copy.issues[index].assumedSerialDependency = false
         continue
       }
-      let affected = Array(adopted.current.dropFirst(step + 1).map(\.id))
+      let affected = copy.affectedSteps(
+        for: copy.issues[index].stepID, in: adopted.current, policy: policy
+      )
       copy.issues[index].affectedStepIDs = affected
-      copy.issues[index].assumedSerialDependency = !affected.isEmpty
+      copy.issues[index].assumedSerialDependency = policy == .serialAssumption && !affected.isEmpty
     }
     copy.recheckStepIDs.removeAll { id in !adopted.current.contains { $0.id == id } }
     if readingCurrent {
@@ -702,7 +721,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     return copy
   }
 
-  private func adoptedSteps(named names: [String]) -> (current: [LoopPlanStep], removed: [LoopPlanStep]) {
+  private func adoptedSteps(
+    named names: [String], dependencies: [[Int]]? = nil
+  ) -> (current: [LoopPlanStep], removed: [LoopPlanStep]) {
     let previous = adoptedPlan?.planSteps ?? synthesizedPlanSteps(from: adoptedPlan)
     var used: Set<UUID> = []
     var current: [LoopPlanStep] = []
@@ -720,7 +741,43 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       guard !used.contains(step.id) else { return nil }
       return LoopPlanStep(id: step.id, name: step.name, relation: .removed, formerNumber: index + 1)
     }
+    if let dependencies {
+      let ids = current.map(\.id)
+      current = current.enumerated().map { index, step in
+        var step = step
+        var seen: Set<UUID> = []
+        step.dependsOn = (index < dependencies.count ? dependencies[index] : []).compactMap { number in
+          // Dependencies point only at earlier steps; invalid references are
+          // dropped rather than silently reordered.
+          guard number >= 1, number <= ids.count, number - 1 < index else { return nil }
+          let id = ids[number - 1]
+          return seen.insert(id).inserted ? id : nil
+        }
+        return step
+      }
+    }
     return (current, removed)
+  }
+
+  /// Steps affected by a problem on `stepID`: the serial prefix under the
+  /// default assumption, or the transitive dependents under explicit edges.
+  func affectedSteps(
+    for stepID: UUID, in steps: [LoopPlanStep], policy: LoopDependencyPolicy
+  ) -> [UUID] {
+    guard let index = steps.firstIndex(where: { $0.id == stepID }) else { return [] }
+    if policy == .serialAssumption {
+      return Array(steps.dropFirst(index + 1).map(\.id))
+    }
+    var affected: Set<UUID> = []
+    var frontier = [stepID]
+    while let current = frontier.popLast() {
+      for step in steps
+      where step.id != stepID && step.dependsOn.contains(current) && !affected.contains(step.id) {
+        affected.insert(step.id)
+        frontier.append(step.id)
+      }
+    }
+    return steps.map(\.id).filter { affected.contains($0) }
   }
 
   private func synthesizedPlanSteps(from revision: LoopRevision?) -> [LoopPlanStep] {
@@ -1154,7 +1211,6 @@ public enum LoopPresentation {
     }
     blocks.append(contentsOf: sharedJudgment(task, positioned: true, display: display))
     if let repair = task.repair {
-      let name = LoopStepProjection.rows(task).first { $0.id == repair.stepID }?.name ?? "the reported step"
       if repair.kind == .recheck {
         blocks.append(LoopBlock(.title, "Recheck context"))
         blocks.append(LoopBlock(.meta, "The step that was live is kept and will return after this recheck."))
@@ -1212,6 +1268,7 @@ public enum LoopPresentation {
       ])
       blocks.append(contentsOf: Self.planLines(task, display: display))
       blocks.append(LoopBlock(.meta, "Plan \(task.selectedRevision + 1) / \(task.revisions.count)"))
+      blocks.append(contentsOf: Self.dependencyLines(task))
     }
     blocks.append(contentsOf: Self.issueBlocks(task))
     blocks.append(contentsOf: Self.recheckBlocks(task))
@@ -1599,6 +1656,27 @@ public enum LoopPresentation {
     return blocks
   }
 
+  static func dependencyLines(_ task: LoopTask) -> [LoopBlock] {
+    guard let revision = task.revision else { return [] }
+    if revision.dependencyPolicy == .serialAssumption {
+      return [LoopBlock(
+        .meta,
+        "No explicit dependencies were recorded. Later steps are treated as serial dependents of earlier steps; this is an assumption."
+      )]
+    }
+    let steps = revision.planSteps ?? []
+    let edges = steps.compactMap { step -> String? in
+      let names = step.dependsOn.compactMap { id in steps.first { $0.id == id }?.name }
+      guard !names.isEmpty else { return nil }
+      return "“\(step.name)” depends on \(names.map { "“\($0)”" }.joined(separator: ", "))."
+    }
+    if edges.isEmpty {
+      return [LoopBlock(.meta, "Dependencies were recorded: no step depends on another.")]
+    }
+    return [LoopBlock(.meta, "Dependencies were recorded.")]
+      + edges.map { LoopBlock(.body, $0) }
+  }
+
   static func issueBlocks(_ task: LoopTask) -> [LoopBlock] {
     guard !task.issues.isEmpty else { return [] }
     let rows = LoopStepProjection.rows(task)
@@ -1616,7 +1694,7 @@ public enum LoopPresentation {
     if task.issues.contains(where: { $0.assumedSerialDependency && $0.status.blocksAdvance }) {
       blocks.append(LoopBlock(
         .meta,
-        "No explicit dependency was recorded. Later steps are assumed to depend on the reported step; this is an assumption, not proof that they are independent."
+        "Impact follows the serial assumption shown under Plan steps; it is not proof that the affected work is independent."
       ))
     }
     if let deferred = task.issues.last(where: { $0.status == .deferred }) {

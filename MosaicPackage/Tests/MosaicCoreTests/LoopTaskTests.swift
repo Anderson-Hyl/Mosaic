@@ -1371,7 +1371,8 @@ struct LoopTaskTests {
     #expect(doc.contains("Problems"))
     #expect(doc.contains(issue.text))
     #expect(doc.contains { $0.contains("affects Check create and hide, Finish the full regression") })
-    #expect(doc.contains { $0.contains("No explicit dependency was recorded") })
+    #expect(doc.contains { $0.contains("No explicit dependencies were recorded") })
+    #expect(doc.contains { $0.contains("Impact follows the serial assumption") })
     #expect(doc.contains { $0.contains("No new work will be dispatched") })
 
     let reading = reported.showing(reported.keptSteps[0])
@@ -1402,6 +1403,62 @@ struct LoopTaskTests {
     #expect(!doc.contains("Resolved"))
     #expect(LoopStepProjection.rows(deferred)[0].status == LoopStepProjection.accepted)
     #expect(deferred.reportingIssue("The hide step still shows after a create.", onStep: task.id) == deferred)
+  }
+
+  @Test func explicitDependenciesNarrowTheImpactAndLeaveAnIndependentStepAlone() throws {
+    let base = emptyRoomReview()
+    let planned = base.writingPlan(
+      understanding: "Four steps with recorded dependencies.",
+      acceptance: "The same empty-room behavior, checked in order.",
+      stepTitle: "Wire up the empty canvas state",
+      steps: [
+        "Wire up the empty canvas state", "Check create and hide",
+        "Independent tooltip", "Finish the full regression",
+      ],
+      dependencies: [[], [1], [], [2]]
+    )
+    let revision = try #require(planned.adoptedPlan)
+    #expect(revision.dependencyPolicy == .explicit)
+    let steps = try #require(revision.planSteps)
+    #expect(steps.count == 4)
+    #expect(steps[0].dependsOn.isEmpty)
+    #expect(steps[1].dependsOn == [steps[0].id])
+    #expect(steps[2].dependsOn.isEmpty)
+    #expect(steps[3].dependsOn == [steps[1].id])
+    #expect(LoopPresentation.doc(planned).contains {
+      $0.text == "“Check create and hide” depends on “Wire up the empty canvas state”."
+    })
+
+    let reported = planned.reportingIssue(
+      "Step one treats loading as empty.", onStep: steps[0].id, id: UUID()
+    )
+    let issue = try #require(reported.issues.first)
+    #expect(issue.affectedStepIDs == [steps[1].id, steps[3].id])
+    #expect(!issue.assumedSerialDependency)
+    let rows = LoopStepProjection.rows(reported)
+    #expect(rows[0].isPointer)
+    #expect(rows[1].status == LoopStepProjection.dependencyReview)
+    #expect(rows[2].status != LoopStepProjection.dependencyReview)
+    #expect(rows[3].status == LoopStepProjection.dependencyReview)
+    #expect(LoopPresentation.doc(reported).contains { $0.text == "Dependencies were recorded." })
+  }
+
+  @Test func invalidDependencyReferencesAreDropped() throws {
+    let base = emptyRoomReview()
+    let planned = base.writingPlan(
+      understanding: "A plan with invalid references.",
+      acceptance: "Nothing pretends to depend on an unknown step.",
+      stepTitle: "Wire up the empty canvas state",
+      steps: ["Wire up the empty canvas state", "Check create and hide"],
+      dependencies: [[0], [99]]
+    )
+    let revision = try #require(planned.adoptedPlan)
+    #expect(revision.dependencyPolicy == .explicit)
+    let steps = try #require(revision.planSteps)
+    #expect(steps.allSatisfy { $0.dependsOn.isEmpty })
+    #expect(LoopPresentation.doc(planned).contains {
+      $0.text == "Dependencies were recorded: no step depends on another."
+    })
   }
 
   @Test func adoptingANewPlanRecalculatesTheReportedImpact() throws {
@@ -1572,12 +1629,14 @@ struct LoopTaskTests {
     object["attempts"] = attempts
     var revisions = try #require(object["revisions"] as? [[String: Any]])
     revisions[0].removeValue(forKey: "observationGap")
+    revisions[0].removeValue(forKey: "dependencyPolicy")
     object["revisions"] = revisions
     let legacy = try JSONSerialization.data(withJSONObject: object)
     let decoded = try JSONDecoder().decode(LoopTask.self, from: legacy)
     #expect(decoded.acceptance == nil)
     #expect(decoded.attempts[0].observation == nil)
     #expect(decoded.revisions[0].observationGap == nil)
+    #expect(decoded.revisions[0].dependencyPolicy == .serialAssumption)
     #expect(decoded.id == task.id)
     #expect(decoded.attempts[0].checks[0].verdict == "Passed")
   }

@@ -80,7 +80,7 @@ extension MosaicAgentServer {
       return """
         Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
         Plan for the checkout this task is bound to, and read enough of it to plan honestly: if it does not look like the project the user describes, say so in the plan rather than editing anything outside it. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
-        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
+        Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). Optionally include depends_on aligned with steps: each row lists 1-based earlier step numbers this step depends on; omit it only if you cannot state the dependencies, in which case Mosaic assumes later steps depend on earlier ones. If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
         Latest feedback: \(task.feedback)
         """
     }
@@ -149,10 +149,15 @@ extension MosaicAgentServer {
   }
 
   func loopPlanTool() -> MCPTool {
-    MCPTool(name: "mosaic_loop_plan", description: "Publish the complete plan for the current planning turn. The Doc updates; implementation remains blocked until the user starts it.",
+    MCPTool(name: "mosaic_loop_plan", description: "Publish the complete plan for the current planning turn. Include depends_on when earlier-step dependencies are known; omit it to use the serial assumption. The Doc updates; implementation remains blocked until the user starts it.",
       inputSchema: objectSchema(properties: ["task_id": stringProperty("From hook context."), "run_id": stringProperty("From hook context."),
         "understanding": stringProperty("Goal, scope, assumptions and exclusions."), "acceptance": stringProperty("Observable acceptance conditions and intended checks."),
         "steps": .object(["type": "array", "items": ["type": "string"], "minItems": 1]),
+        "depends_on": .object([
+          "type": "array",
+          "items": .object(["type": "array", "items": ["type": "integer"]]),
+          "description": "Optional array aligned with steps. Each row lists 1-based earlier step numbers this step depends on. Omit to use the serial assumption.",
+        ]),
         "observation_gap": stringProperty("Human observation still required after automatic checks pass. Omit when this step has no such gap.")],
         required: ["task_id", "run_id", "understanding", "acceptance", "steps"])) { @MainActor [weak self] arguments in
       guard let self else { throw MCPToolFailure("Mosaic closed.") }
@@ -161,9 +166,28 @@ extension MosaicAgentServer {
       let acceptance = try requireNonEmpty(arguments["acceptance"], field: "acceptance")
       let steps = arguments["steps"]?.arrayValue?.compactMap(\.stringValue).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
       guard !steps.isEmpty else { throw MCPToolFailure("At least one concrete step is required.") }
+      let dependencies: [[Int]]?
+      if let rawRows = arguments["depends_on"]?.arrayValue {
+        guard rawRows.count == steps.count else {
+          throw MCPToolFailure("depends_on must be aligned with steps; omit it to use the serial assumption.")
+        }
+        dependencies = try rawRows.map { row in
+          guard let values = row.arrayValue else {
+            throw MCPToolFailure("Each depends_on row must be an array of earlier step numbers.")
+          }
+          return try values.map { value in
+            guard let number = value.numberValue, number >= 0,
+              number == number.rounded(), number <= Double(Int.max)
+            else { throw MCPToolFailure("depends_on entries must be whole step numbers.") }
+            return Int(number)
+          }
+        }
+      } else {
+        dependencies = nil
+      }
       let updated = task.writingPlan(
         understanding: understanding, acceptance: acceptance, stepTitle: steps[0], steps: steps,
-        observationGap: arguments["observation_gap"]?.stringValue
+        observationGap: arguments["observation_gap"]?.stringValue, dependencies: dependencies
       )
       try self.saveLoop(updated)
       return self.loopResult(updated)

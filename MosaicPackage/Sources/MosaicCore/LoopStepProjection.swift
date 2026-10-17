@@ -31,12 +31,43 @@ public struct LoopPlanStep: Equatable, Sendable, Codable {
   public var name: String
   public var relation: Relation
   public var formerNumber: Int?
+  /// Stable IDs of earlier steps this step depends on. Only meaningful when
+  /// the revision records explicit dependencies.
+  public var dependsOn: [UUID]
 
-  public init(id: UUID, name: String, relation: Relation, formerNumber: Int? = nil) {
+  public init(
+    id: UUID, name: String, relation: Relation, formerNumber: Int? = nil,
+    dependsOn: [UUID] = []
+  ) {
     self.id = id
     self.name = name
     self.relation = relation
     self.formerNumber = formerNumber
+    self.dependsOn = dependsOn
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, relation, formerNumber, dependsOn
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      id: try container.decode(UUID.self, forKey: .id),
+      name: try container.decode(String.self, forKey: .name),
+      relation: try container.decode(Relation.self, forKey: .relation),
+      formerNumber: try container.decodeIfPresent(Int.self, forKey: .formerNumber),
+      dependsOn: try container.decodeIfPresent([UUID].self, forKey: .dependsOn) ?? []
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(name, forKey: .name)
+    try container.encode(relation, forKey: .relation)
+    try container.encodeIfPresent(formerNumber, forKey: .formerNumber)
+    if !dependsOn.isEmpty { try container.encode(dependsOn, forKey: .dependsOn) }
   }
 }
 

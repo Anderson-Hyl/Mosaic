@@ -125,7 +125,8 @@ public extension LoopTask {
     _ text: String, onStep stepID: UUID? = nil, attemptID: UUID? = nil, id: UUID = UUID()
   ) -> LoopTask {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !abandoned, repair == nil else { return self }
+    guard !trimmed.isEmpty, !abandoned, repair == nil, selectedRevision == activeRevision
+    else { return self }
     let target = stepID ?? activeStepID
     let rows = LoopStepProjection.rows(self)
     guard let row = rows.first(where: { $0.id == target && $0.placed }) else { return self }
@@ -134,7 +135,11 @@ public extension LoopTask {
 
     let placed = rows.filter(\.placed)
     let index = placed.firstIndex { $0.id == target } ?? placed.count - 1
-    let affected = Array(placed.dropFirst(index + 1).map(\.id))
+    let policy = adoptedPlan?.dependencyPolicy ?? .serialAssumption
+    let planSteps = adoptedPlan?.planSteps ?? []
+    let affected = policy == .explicit && !planSteps.isEmpty
+      ? affectedSteps(for: target, in: planSteps, policy: policy)
+      : Array(placed.dropFirst(index + 1).map(\.id))
     let keptAttempt = keptSteps.first { $0.stepID == target }.flatMap { kept -> UUID? in
       if kept.attempts.indices.contains(kept.selectedAttempt) {
         return kept.attempts[kept.selectedAttempt].id
@@ -146,13 +151,15 @@ public extension LoopTask {
     copy.issues.append(LoopIssue(
       id: id, text: trimmed, stepID: target, attemptID: ownerAttempt,
       planRevision: activeRevision, affectedStepIDs: affected,
-      assumedSerialDependency: !affected.isEmpty
+      assumedSerialDependency: policy == .serialAssumption && !affected.isEmpty
     ))
 
     let pointerIndex = placed.firstIndex(where: \.isPointer) ?? 0
     let stepWasBeforePointer = index < pointerIndex
+    let affectsActiveStep = affected.contains(activeStepID)
     if [.planReady, .implementing, .awaitingReview].contains(phase),
-      stepWasBeforePointer || target == activeStepID {
+      target == activeStepID || affectsActiveStep
+        || (policy == .serialAssumption && stepWasBeforePointer) {
       copy.phase = .paused
       copy.failure = "A problem was reported on “\(row.name)”. No new work will be dispatched; the current step’s record is kept."
     }
@@ -163,7 +170,7 @@ public extension LoopTask {
   /// stays in the record with its words and impact; it is not presented as
   /// resolved. An accepted step can be opened again, but no old permit returns.
   func deferringIssue(_ id: UUID) -> LoopTask {
-    guard repair == nil,
+    guard repair == nil, selectedRevision == activeRevision,
       let index = issues.firstIndex(where: { $0.id == id && $0.status.blocksAdvance })
     else { return self }
     var copy = self
