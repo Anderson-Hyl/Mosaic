@@ -5,7 +5,7 @@
 执行状态：
 
 - **Phase 1 已完成**：sticky 页头、表格横向滚动、安全链接、代码复制、Key 步骤、快照清理。
-- **Phase 2 进行中**：`loop_tasks` SQLite 表、legacy JSON 一次性迁移、单条 upsert、房间替换、重开测试已完成。独立任务服务、晚到事件归属和完整崩溃恢复仍需继续；当前实现是可靠的本地存储，不是完整事件服务。
+- **Phase 2 进行中**：`loop_tasks` SQLite 最新快照、`loop_task_events` 追加事件、legacy JSON 一次性迁移、schema-migration 基线、单条 upsert、房间替换、重开测试已完成。`loop.history` 可读事件。独立任务服务、晚到事件归属、读取投影和并发压力测试仍需继续。
 - **Phase 4 部分完成**：HTML 右栏显示有效依赖边（计划 / 用户修正），带 `aria-label`；修复尝试与后续步骤文件重叠时会显示警告，但还没有自动合并；画布上的拖线编辑和批量复检仍未实现。
 - **Phase 5 部分完成**：HTML 步骤、复制按钮和 WebView 有辅助功能标签；真实 VoiceOver、浅色模式、字号/密度和 UI 自动化仍未验收。
 - **Phase 3 尚未开始**：它需要真实 Claude / Codex / Grok / agy 会话、权限回执和停止协议验证，不能用本地单元测试代替。
