@@ -502,6 +502,15 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopIssueDeferred = { [weak self] taskID, issueID in
       self?.callbacks.loopIssueDeferred(taskID, issueID)
     }
+    factory.onLoopStartRepair = { [weak self] taskID, issueID in
+      self?.callbacks.loopStartRepair(taskID, issueID)
+    }
+    factory.onLoopStartRecheck = { [weak self] taskID, stepID in
+      self?.callbacks.loopStartRecheck(taskID, stepID)
+    }
+    factory.onLoopRepairCancelled = { [weak self] taskID in
+      self?.callbacks.loopRepairCancelled(taskID)
+    }
     factory.onLoopAttemptSelected = { [weak self] taskID, index in
       self?.callbacks.loopAttemptSelected(taskID, index)
     }

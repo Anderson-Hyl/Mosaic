@@ -74,3 +74,24 @@ Grok 1.0.52 的 hooks 在超时/崩溃时可能放行，用户的 `!` bash 命�
 5. 用脚本重复同一决定：`loop.issue` 需要 task、step、text；`loop.defer` 需要 task、issue。`loop.list` 的 `issues` 字段应能读回状态和影响范围。脚本与界面使用同一校验，不能借脚本跳过问题记录。
 
 当前限制：影响范围来自“后续步骤默认依赖前一步”的串行假设，不代表真实依赖已经证明；尚无确认修复、当前代码补修和修复后的恢复动作。报告后若要真正修复，本轮仍需在原会话中说明并重新安排工作。若报告发生在执行中，本轮只停止新的工具派发，不会向 Agent 发送额外的取消请求；在途调用可能完成，结果仍按原尝试记录。
+
+
+## 补修与复验（2026-10-17 构建）
+
+建议在已有“步骤 1 已接受、步骤 2 已有 Code/Verification”的任务上：
+
+1. 在步骤 1 上报告问题，确认 Doc 暂停并显示 **Start repair**。点击后：
+   - 执行指针应临时回到步骤 1；
+   - 步骤 2 的 Code/Verification 和接受记录仍在画布上，不重建 Tile；
+   - Doc 显示 **Repair context** 和原问题原话。
+2. Agent 只修这个问题。修复回合应记录实际 diff 和检查；不应重做步骤 1 的旧内容，也不应开始步骤 3。
+3. 接受修复报告后：
+   - 问题显示为 **Resolved**；
+   - 执行指针回到原步骤 2；
+   - 步骤 2 显示 **Recheck pending**，因为它的旧证据是在修复前记录的；
+   - 旧的 Code/Verification 仍可读。
+4. 点击 **Recheck affected step**。该回合不应编辑文件，只运行真实检查。接受后 Recheck pending 消失，才能继续下一步。
+5. 脚本路径：`loop.repair` 需要 task、issue；`loop.recheck` 需要 task、step；`loop.cancelRepair` 需要 task。`loop.list` 应返回 `repair`、`recheck` 和 `issues`。
+6. 关闭 Loop、断线或 Agent 失败时，修复上下文不应自动继续；恢复后仍需用户明确 Accept 或重新开始。在非执行阶段可点 **Cancel repair**：文件不回滚，问题回到 Reported，可重新开始修复。
+
+当前限制：修复只针对当前代码上的一个问题；若修复与其他后续改动冲突，尚未提供合并预览。受影响步骤逐个复验；尚未提供批量复验。依赖范围仍来自串行假设。

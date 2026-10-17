@@ -59,6 +59,23 @@ extension MosaicAgentServer {
 
   func loopInstructions(_ task: LoopTask) -> String {
     let identity = "task_id=\(task.id.uuidString), run_id=\(task.runID?.uuidString ?? "")"
+    if let repair = task.repair {
+      let step = LoopStepScope.name(task)
+      if repair.kind == .recheck {
+        return """
+          Mosaic Task loop is ON (recheck). \(identity). Recheck ONLY “\(step)” on the current code in \(task.directory).
+          Do not edit files, create rooms or tiles, redo accepted steps, or start another step. Run the checks that prove this step's behavior. In a controlled session use mosaic_loop_run_check with task_id, run_id, a new UUID check_id, the exact command and its purpose; otherwise record a real evidence_id through mosaic_loop_check. If no verifiable evidence exists, record Result unknown or Not run and explain why. Then STOP for the user to review; a passed check is not acceptance.
+          """
+      }
+      let issue = repair.issueID.flatMap { id in task.issues.first { $0.id == id } }?.text ?? task.feedback
+      let checkInstructions = managedAgents?.owns(task.sourceTileID) == true
+        ? "Use mosaic_loop_run_check with task_id, run_id, a new UUID check_id, the exact command and its purpose. Mosaic asks the user to approve the command, runs it and records its actual evidence. Reuse the same check_id if retrying the same request."
+        : "Run the relevant checks. If the adapter supplies a Mosaic evidence_id, record the check through mosaic_loop_check with that evidence_id and what it proves."
+      return """
+        Mosaic Task loop is ON (repair). \(identity). Repair ONLY the reported problem on “\(step)”: \(issue)
+        Work in \(task.directory). Do not redo accepted steps, start a later step, commit, or create rooms to demonstrate the fix. After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict Result unknown and explain the missing evidence. Then STOP for the user to inspect; do not proceed to another step.
+        """
+    }
     if task.phase == .planning {
       return """
         Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
@@ -159,6 +176,9 @@ extension MosaicAgentServer {
         "summary": stringProperty("Behavior changed, review findings, unresolved concerns.")], required: ["task_id", "run_id", "summary"])) { @MainActor [weak self] arguments in
       guard let self else { throw MCPToolFailure("Mosaic closed.") }
       let task = try self.checkedLoop(arguments, phase: .implementing)
+      guard task.repair?.kind != .recheck else {
+        throw MCPToolFailure("This is a recheck. Do not record a code change; record the real checks and stop.")
+      }
       let summary = try requireNonEmpty(arguments["summary"], field: "summary")
       let capture = try await Task.detached { try LoopGit.capture(directory: task.directory, baselineTree: task.baselineTree) }.value
       var current = try self.checkedLoop(arguments, phase: .implementing)
@@ -184,7 +204,8 @@ extension MosaicAgentServer {
       if let id = arguments["evidence_id"]?.stringValue {
         guard let evidence = self.loopEvidence[id], evidence.taskID == task.id, evidence.runID == task.runID,
           evidence.command == command, let snapshot = evidence.snapshot,
-          snapshot.fingerprint == task.attempts.last?.snapshot.fingerprint, task.showsChange else {
+          snapshot.fingerprint == task.attempts.last?.snapshot.fingerprint,
+          task.showsChange || task.repair?.kind == .recheck else {
           throw MCPToolFailure("Evidence does not match this captured code. Record the change, run the check on that tree, then record its evidence_id.")
         }
         task = task.recordingCheck(command: command, exitCode: evidence.exitCode,
@@ -202,6 +223,9 @@ extension MosaicAgentServer {
   public func advanceLoop(_ id: UUID, decision: LoopDecisionContext? = nil) async throws {
     guard var task = loopTask(id) else { throw MCPToolFailure("Target not found.") }
     guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The plan or attempt was updated. Read the current version, then confirm.") }
+    guard task.repair == nil else {
+      throw MCPToolFailure("This is a repair context. Accept the repair report or finish the repair before ending the round.")
+    }
     guard task.blockingIssue(onStep: task.activeStepID) == nil,
       task.blockingIssue(affecting: task.activeStepID) == nil
     else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
@@ -223,6 +247,9 @@ extension MosaicAgentServer {
     guard let task = loopTask(id), task.isOpen else {
       throw MCPToolFailure("This task is no longer open, so the problem was not recorded.")
     }
+    guard task.repair == nil else {
+      throw MCPToolFailure("Finish the current repair or recheck before reporting another problem.")
+    }
     let updated = task.reportingIssue(text, onStep: stepID)
     guard updated != task else {
       throw MCPToolFailure("Write what is wrong, or this problem is already on the step.")
@@ -239,14 +266,113 @@ extension MosaicAgentServer {
     guard let task = loopTask(id), task.isOpen else {
       throw MCPToolFailure("This task is no longer open.")
     }
+    guard task.repair == nil else {
+      throw MCPToolFailure("Finish the current repair or recheck before changing a problem decision.")
+    }
     let updated = task.deferringIssue(issueID)
     guard updated != task else { throw MCPToolFailure("That problem is no longer waiting for a decision.") }
     try saveLoop(updated)
   }
 
+  /// Opens a scoped repair context on the reported step. The live pointer
+  /// moves there, but later records and tiles stay where they are.
+  public func startLoopRepair(_ id: UUID, issueID: UUID) async throws {
+    guard let original = loopTask(id), original.isOpen, original.repair == nil,
+      original.canStartRepair,
+      original.issues.contains(where: {
+        $0.id == issueID && ($0.status == .reported || $0.status == .repairNeeded)
+      })
+    else { throw MCPToolFailure("This problem cannot start a repair from the current state.") }
+    guard let session = original.sourceSessionID, !loopBusySessions.contains(session),
+      store.state.canvas.loopArmed.contains(original.sourceTileID),
+      loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
+      managedAgents?.owns(original.sourceTileID) == true
+        || terminalRuntime.isRunning(CanvasNodeID(rawValue: original.sourceTileID))
+    else { throw MCPToolFailure("Wait for the original agent to finish and keep that session connected.") }
+    let baseline = try await Task.detached {
+      try LoopGit.checkpoint(directory: original.directory)
+    }.value
+    guard let latest = loopTask(id), latest.repair == nil, latest.canStartRepair,
+      latest.activeStepID == original.activeStepID, latest.phase == original.phase,
+      latest.issues.contains(where: {
+        $0.id == issueID && ($0.status == .reported || $0.status == .repairNeeded)
+      }),
+      store.state.canvas.loopArmed.contains(latest.sourceTileID),
+      loopConnections.isReady(tileID: latest.sourceTileID, sessionID: session),
+      !loopBusySessions.contains(session)
+    else { throw MCPToolFailure("The task or its problem changed. Read it again before starting the repair.") }
+    let snapshot = LoopGit.liveSnapshot(directory: latest.directory) ?? latest.snapshot
+    let runID = UUID()
+    var task = latest.startingRepair(issueID: issueID, attemptID: runID, snapshot: snapshot)
+    guard task.repair != nil else { throw MCPToolFailure("The repair context could not be opened.") }
+    task.baselineTree = baseline
+    task.runID = runID
+    loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
+    try dispatchLoopStart(task, text: text)
+  }
+
+  /// Rechecks an affected step against the current code. It never edits files;
+  /// accepting the recheck clears the step's stale-evidence flag.
+  public func startLoopRecheck(_ id: UUID, stepID: UUID) async throws {
+    guard let original = loopTask(id), original.isOpen, original.repair == nil,
+      original.recheckStepIDs.contains(stepID), original.selectedRevision == original.activeRevision,
+      [.planReady, .paused, .awaitingReview].contains(original.phase)
+    else { throw MCPToolFailure("This step is not waiting for a recheck from the current state.") }
+    guard let session = original.sourceSessionID, !loopBusySessions.contains(session),
+      store.state.canvas.loopArmed.contains(original.sourceTileID),
+      loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
+      managedAgents?.owns(original.sourceTileID) == true
+        || terminalRuntime.isRunning(CanvasNodeID(rawValue: original.sourceTileID))
+    else { throw MCPToolFailure("Wait for the original agent to finish and keep that session connected.") }
+    let baseline = try await Task.detached {
+      try LoopGit.checkpoint(directory: original.directory)
+    }.value
+    guard let latest = loopTask(id), latest.repair == nil,
+      latest.recheckStepIDs.contains(stepID), latest.phase == original.phase,
+      latest.activeStepID == original.activeStepID,
+      store.state.canvas.loopArmed.contains(latest.sourceTileID),
+      loopConnections.isReady(tileID: latest.sourceTileID, sessionID: session),
+      !loopBusySessions.contains(session)
+    else { throw MCPToolFailure("The task changed. Read it again before starting the recheck.") }
+    let snapshot = LoopGit.liveSnapshot(directory: latest.directory) ?? latest.snapshot
+    let runID = UUID()
+    var task = latest.startingRecheck(stepID: stepID, attemptID: runID, snapshot: snapshot)
+    guard task.repair != nil else { throw MCPToolFailure("The recheck context could not be opened.") }
+    task.baselineTree = baseline
+    task.runID = runID
+    loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
+    try dispatchLoopStart(task, text: text)
+  }
+
+  private func dispatchLoopStart(_ task: LoopTask, text: String) throws {
+    guard let session = task.sourceSessionID else { throw MCPToolFailure("The original session is missing.") }
+    loopPendingStarts[task.id] = text
+    try saveLoop(task)
+    do {
+      if managedAgents?.owns(task.sourceTileID) == true {
+        try managedAgents?.enqueue(task.sourceTileID, text: text)
+      } else {
+        _ = try terminalRuntime.sendLoopInput(
+          CanvasNodeID(rawValue: task.sourceTileID), session, text, true
+        )
+      }
+    } catch {
+      loopPendingStarts[task.id] = nil
+      var paused = task
+      paused.pause("Could not send to the original session: \(error.localizedDescription)")
+      try saveLoop(paused)
+      throw error
+    }
+  }
+
   public func retryLoop(_ id: UUID, prompt: String, decision: LoopDecisionContext? = nil) async throws {
     guard let task = loopTask(id), task.phase == .awaitingReview,
       !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("Write what this step needs to fix first.") }
+    guard task.repair == nil else {
+      throw MCPToolFailure("This is a repair context. Accept the repair report instead of starting a redo.")
+    }
     guard task.blockingIssue(onStep: task.activeStepID) == nil,
       task.blockingIssue(affecting: task.activeStepID) == nil
     else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
@@ -526,8 +652,11 @@ extension MosaicAgentServer {
         loopBusySessions.contains(session), current.phase == .planning || current.phase == .implementing else {
         return ["decision": "deny", "reason": "Mosaic revoked the implementation permit for this round. Stop the current turn and wait for the user to check; do not retry or switch tools."]
       }
+      let recheck = current.repair?.kind == .recheck
       let allowed = event.operation == .read || (current.phase == .planning
-        ? event.operation == .plan : [.record, .edit, .command].contains(event.operation))
+        ? event.operation == .plan
+        : recheck ? [.record, .command].contains(event.operation)
+          : [.record, .edit, .command].contains(event.operation))
       guard allowed else { return ["decision": "deny", "reason": .string(loopInstructions(current))] }
       guard !toolID.isEmpty else { return ["decision": "deny", "reason": "The tool call has no execution identity, so it cannot belong to the current turn."] }
       if let old = loopDispatches[dispatchKey] {
@@ -572,7 +701,9 @@ extension MosaicAgentServer {
       return ["continue": false, "stopReason": "Loop stopped."]
     }
     if kind == .turnFinished {
-      if current.phase == .planning || (current.phase == .implementing && (!current.showsChange || !current.showsVerification)) {
+      let recheck = current.repair?.kind == .recheck
+      if current.phase == .planning
+        || (current.phase == .implementing && ((!recheck && !current.showsChange) || !current.showsVerification)) {
         if event.retryingStop {
           current.pause("This round published no complete result. Add feedback in the original session, then retry.")
           try saveLoop(current)

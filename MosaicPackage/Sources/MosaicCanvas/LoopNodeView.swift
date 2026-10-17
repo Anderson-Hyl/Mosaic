@@ -33,6 +33,9 @@ final class LoopNodeView: NSView {
   var onOpenNextStep: ((UUID) -> Void)?
   var onReportIssue: ((UUID, UUID) -> Void)?
   var onDeferIssue: ((UUID, UUID) -> Void)?
+  var onStartRepair: ((UUID, UUID) -> Void)?
+  var onStartRecheck: ((UUID, UUID) -> Void)?
+  var onCancelRepair: ((UUID) -> Void)?
   var onSelectAttempt: ((UUID, Int) -> Void)?
   var onRetry: ((LoopDecisionContext, String) -> Void)?
   var onAbandon: ((UUID, String) -> Void)?
@@ -333,13 +336,19 @@ final class LoopNodeView: NSView {
     let showPrompt = showsBody && (role == .doc || role == .code || observing)
     let rechecking = reading?.judgment == LoopStepProjection.recheck
     let deciding = showsBody && (role == .code || role == .verification) && (reading?.decision != nil || rechecking)
-    let deferringIssue = showsBody && role == .doc && task?.unresolvedIssues.first != nil
+    let repairActive = task?.repair != nil
+    let repairStartable = showsBody && role == .doc && !repairActive && task?.canStartRepair == true
+    let recheckStepID = (repairActive || task?.unresolvedIssues.isEmpty == false) ? nil : task?.recheckStepIDs.first
+    let deferringIssue = showsBody && role == .doc && !repairActive
+      && task?.unresolvedIssues.first != nil
+    let canCancelRepair = showsBody && role == .doc && repairActive
+      && task?.phase != .implementing
     promptField.isHidden = !showPrompt
     actionButton.isHidden = !showPrompt
     promptBarHeight?.constant = showPrompt ? 24 : 0
-    decisionButton.isHidden = !deciding && !deferringIssue
-    decisionButtonWidth?.constant = deciding ? 112 : (deferringIssue ? 168 : 0)
-    decisionGap?.constant = (deciding || deferringIssue) ? -8 : 0
+    decisionButton.isHidden = !deciding && !deferringIssue && !canCancelRepair
+    decisionButtonWidth?.constant = deciding ? 112 : (deferringIssue ? 168 : (canCancelRepair ? 132 : 0))
+    decisionGap?.constant = (deciding || deferringIssue || canCancelRepair) ? -8 : 0
     if deciding {
       if rechecking {
         decisionButton.title = "Reuse record"
@@ -352,10 +361,17 @@ final class LoopNodeView: NSView {
     } else if deferringIssue, let issue = task?.unresolvedIssues.first {
       decisionButton.title = "Continue with problem"
       decisionButton.setAccessibilityLabel("Continue with the known problem \(issue.text)")
+    } else if canCancelRepair {
+      decisionButton.title = task?.repair?.kind == .recheck ? "Cancel recheck" : "Cancel repair"
+      decisionButton.setAccessibilityLabel(decisionButton.title)
     }
     if role == .doc, let task, task.phase != .legacy {
       promptField.isHidden = true
-      if task.phase == .paused, projection?.judgment == LoopStepProjection.recheck {
+      if repairStartable {
+        actionButton.title = "Start repair"
+      } else if recheckStepID != nil {
+        actionButton.title = "Recheck affected step"
+      } else if task.phase == .paused, projection?.judgment == LoopStepProjection.recheck {
         actionButton.title = "Reuse record"
       } else if task.phase == .paused {
         actionButton.title = "Stay paused"
@@ -368,14 +384,15 @@ final class LoopNodeView: NSView {
       } else {
         actionButton.title = task.phase == .awaitingReview ? "End this round" : "Start this step"
       }
-      let activeProblem = task.blockingIssue(onStep: task.activeStepID) != nil
-        || task.blockingIssue(affecting: task.activeStepID) != nil
-      actionButton.isEnabled = !activeProblem
+      let activeProblem = task.repair == nil
+        && (task.blockingIssue(onStep: task.activeStepID) != nil
+          || task.blockingIssue(affecting: task.activeStepID) != nil)
+      actionButton.isEnabled = repairStartable || recheckStepID != nil || (!activeProblem
         && ((task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
           || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
           || (task.phase != .paused
             && (task.phase == .planReady || task.phase == .awaitingReview)
-            && task.selectedRevision == task.activeRevision))
+            && task.selectedRevision == task.activeRevision)))
       if task.phase == .planning {
         actionButton.title = "Not ready to start"
         actionButton.isEnabled = false
@@ -401,7 +418,8 @@ final class LoopNodeView: NSView {
       actionButton.title = "Redo this step"
       actionButton.setAccessibilityLabel("Redo this step")
       promptField.isEnabled = task?.abandoned != true
-      actionButton.isEnabled = task?.phase == .awaitingReview && task?.selectedAttempt == (task?.attempts.count ?? 0) - 1
+      actionButton.isEnabled = task?.repair == nil && task?.phase == .awaitingReview
+        && task?.selectedAttempt == (task?.attempts.count ?? 0) - 1
     }
     maximizeButton.systemImage = isMaximized
       ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
@@ -840,6 +858,10 @@ final class LoopNodeView: NSView {
 
   @objc private func decisionSubmitted() {
     guard let task else { return }
+    if role == .doc, task.repair != nil {
+      onCancelRepair?(task.id)
+      return
+    }
     if role == .doc, let issue = task.unresolvedIssues.first {
       onDeferIssue?(task.id, issue.id)
       return
@@ -862,6 +884,14 @@ final class LoopNodeView: NSView {
   @objc private func promptSubmitted() {
     guard let task else { return }
     if role == .doc, task.phase != .legacy {
+      if task.repair == nil, task.canStartRepair, let issue = task.unresolvedIssues.first {
+        onStartRepair?(task.id, issue.id)
+        return
+      }
+      if task.repair == nil, task.unresolvedIssues.isEmpty, let stepID = task.recheckStepIDs.first {
+        onStartRecheck?(task.id, stepID)
+        return
+      }
       if let step = LoopStepProjection.current(task), step.judgment == LoopStepProjection.recheck {
         onReuseRecord?(LoopDecisionContext(task))
       } else if let step = LoopStepProjection.current(task), case .limitedAccept = step.decision {

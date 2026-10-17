@@ -277,6 +277,8 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
   public var outcome: LoopAttemptOutcome
   public var observation: String?
   public var planRevision: Int
+  /// Set on an attempt that exists to repair a reported problem.
+  public var repairIssueID: UUID?
 
   public init(
     id: UUID,
@@ -286,7 +288,8 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
     checks: [LoopCheck],
     outcome: LoopAttemptOutcome,
     observation: String? = nil,
-    planRevision: Int = 0
+    planRevision: Int = 0,
+    repairIssueID: UUID? = nil
   ) {
     self.id = id
     self.prompt = prompt
@@ -296,10 +299,11 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
     self.outcome = outcome
     self.observation = observation
     self.planRevision = planRevision
+    self.repairIssueID = repairIssueID
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, prompt, snapshot, groups, checks, outcome, observation, planRevision
+    case id, prompt, snapshot, groups, checks, outcome, observation, planRevision, repairIssueID
   }
 
   public init(from decoder: Decoder) throws {
@@ -312,7 +316,8 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
       checks: try container.decode([LoopCheck].self, forKey: .checks),
       outcome: try container.decode(LoopAttemptOutcome.self, forKey: .outcome),
       observation: try container.decodeIfPresent(String.self, forKey: .observation),
-      planRevision: try container.decodeIfPresent(Int.self, forKey: .planRevision) ?? 0
+      planRevision: try container.decodeIfPresent(Int.self, forKey: .planRevision) ?? 0,
+      repairIssueID: try container.decodeIfPresent(UUID.self, forKey: .repairIssueID)
     )
   }
 
@@ -326,6 +331,7 @@ public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
     try container.encode(outcome, forKey: .outcome)
     try container.encodeIfPresent(observation, forKey: .observation)
     try container.encode(planRevision, forKey: .planRevision)
+    try container.encodeIfPresent(repairIssueID, forKey: .repairIssueID)
   }
 }
 
@@ -398,13 +404,18 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   /// User-reported problems and their current applicability. History stays
   /// here; the step's own accepted report is never rewritten by an issue.
   public var issues: [LoopIssue] = []
+  /// A scoped repair or recheck that temporarily moves the live pointer back
+  /// to an earlier step. The step that was live is kept in the context.
+  public var repair: LoopRepair?
+  /// Steps whose old evidence no longer covers the current code after a repair.
+  public var recheckStepIDs: [UUID] = []
 
   public var activeStepID: UUID { pointerStepID ?? id }
 
   public var canOpenNextStep: Bool {
-    guard let next = nextPlacedStepID() else { return false }
-    return acceptedLiveAttempt && blockingIssue(onStep: next) == nil
-      && blockingIssue(affecting: next) == nil
+    guard repair == nil, let next = nextPlacedStepID() else { return false }
+    return acceptedLiveAttempt && !recheckStepIDs.contains(next)
+      && blockingIssue(onStep: next) == nil && blockingIssue(affecting: next) == nil
   }
 
   public init(
@@ -449,8 +460,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   public func openingNextStep(codeTileID: UUID, verificationTileID: UUID, attemptID: UUID) -> LoopTask {
-    guard let nextID = nextPlacedStepID(), acceptedLiveAttempt, let latest = attempts.last,
-      blockingIssue(onStep: nextID) == nil, blockingIssue(affecting: nextID) == nil
+    guard repair == nil, let nextID = nextPlacedStepID(), acceptedLiveAttempt, let latest = attempts.last,
+      !recheckStepIDs.contains(nextID), blockingIssue(onStep: nextID) == nil,
+      blockingIssue(affecting: nextID) == nil
     else { return self }
     var copy = self
     copy.keptSteps.append(LoopKeptStep(
@@ -483,7 +495,13 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   public func keptStep(forTile tileID: UUID) -> LoopKeptStep? {
-    keptSteps.first { $0.codeTileID == tileID || $0.verificationTileID == tileID }
+    if let kept = keptSteps.first(where: { $0.codeTileID == tileID || $0.verificationTileID == tileID }) {
+      return kept
+    }
+    guard let suspended = repair?.suspendedStep,
+      suspended.codeTileID == tileID || suspended.verificationTileID == tileID
+    else { return nil }
+    return suspended
   }
 
   public func showing(_ kept: LoopKeptStep) -> LoopTask {
@@ -506,10 +524,19 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
         showsChange: $0.showsChange, showsVerification: $0.showsVerification
       )
     }
-    if showsChange || showsVerification {
+    if showsChange || showsVerification || repair?.stepID == activeStepID {
       targets.append(LoopOutputTarget(
         stepID: activeStepID, codeTileID: codeTileID, verificationTileID: verificationTileID,
         showsChange: showsChange, showsVerification: showsVerification
+      ))
+    }
+    if let suspended = repair?.suspendedStep,
+      suspended.showsChange || suspended.showsVerification,
+      !targets.contains(where: { $0.stepID == suspended.stepID }) {
+      targets.append(LoopOutputTarget(
+        stepID: suspended.stepID, codeTileID: suspended.codeTileID,
+        verificationTileID: suspended.verificationTileID,
+        showsChange: suspended.showsChange, showsVerification: suspended.showsVerification
       ))
     }
     return targets
@@ -658,6 +685,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       copy.issues[index].affectedStepIDs = affected
       copy.issues[index].assumedSerialDependency = !affected.isEmpty
     }
+    copy.recheckStepIDs.removeAll { id in !adopted.current.contains { $0.id == id } }
     if readingCurrent {
       copy.selectedRevision = copy.activeRevision
       copy.newerPlanUnseen = false
@@ -712,8 +740,11 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     if copy.attempts[index].snapshot.fingerprint != snapshot.fingerprint,
       !copy.attempts[index].checks.isEmpty {
       // A new captured tree is a new report; keep the old report intact.
-      copy.attempts.append(LoopAttempt(id: UUID(), prompt: copy.feedback, snapshot: snapshot,
-        groups: groups, checks: [], outcome: .recorded, planRevision: copy.activeRevision))
+      copy.attempts.append(LoopAttempt(
+        id: UUID(), prompt: copy.feedback, snapshot: snapshot, groups: groups, checks: [],
+        outcome: .recorded, planRevision: copy.activeRevision,
+        repairIssueID: copy.attempts[index].repairIssueID
+      ))
       copy.selectedAttempt = copy.attempts.count - 1
       copy.showsChange = true
       copy.recordedWhileClosed = copy.recordedWhileClosed || whileClosed
@@ -753,7 +784,12 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     switch target {
     case let .live(index):
       copy.attempts[index].checks.append(check)
-      if latestLive { copy.showsVerification = true }
+      if latestLive {
+        copy.showsVerification = true
+        if copy.attempts[index].outcome == .waiting {
+          copy.attempts[index].outcome = .recorded
+        }
+      }
     case let .kept(step, attempt):
       copy.keptSteps[step].attempts[attempt].checks.append(check)
       copy.keptSteps[step].showsVerification = true
@@ -837,7 +873,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       codeFingerprint: attempt.snapshot.fingerprint,
       limitation: ""
     )
-    return copy
+    return copy.repair == nil ? copy : copy.finishingRepair(accepted: true)
   }
 
   /// Accepts the current step report with its named limit and leaves the phase where it is.
@@ -854,7 +890,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       codeFingerprint: attempt.snapshot.fingerprint,
       limitation: limitation
     )
-    return copy
+    return copy.repair == nil ? copy : copy.finishingRepair(accepted: true)
   }
 
   public func reusingRecord() -> LoopTask {
@@ -878,7 +914,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     case showsChange, showsVerification, recordedWhileClosed, newerPlanUnseen
     case snapshot, groups, checks
     case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
-    case pointerStepID, keptSteps, issues
+    case pointerStepID, keptSteps, issues, repair, recheckStepIDs
   }
 
   public init(from decoder: Decoder) throws {
@@ -930,6 +966,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     pointerStepID = try container.decodeIfPresent(UUID.self, forKey: .pointerStepID)
     keptSteps = try container.decodeIfPresent([LoopKeptStep].self, forKey: .keptSteps) ?? []
     issues = try container.decodeIfPresent([LoopIssue].self, forKey: .issues) ?? []
+    repair = try container.decodeIfPresent(LoopRepair.self, forKey: .repair)
+    recheckStepIDs = try container.decodeIfPresent([UUID].self, forKey: .recheckStepIDs) ?? []
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -967,6 +1005,12 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     if !issues.isEmpty {
       try container.encode(issues, forKey: .issues)
+    }
+    if let repair {
+      try container.encode(repair, forKey: .repair)
+    }
+    if !recheckStepIDs.isEmpty {
+      try container.encode(recheckStepIDs, forKey: .recheckStepIDs)
     }
   }
 }
@@ -1086,9 +1130,20 @@ public enum LoopPresentation {
   public static func doc(_ task: LoopTask, display: LoopDisplay = .plain) -> [LoopBlock] {
     guard let revision = task.revision else { return [] }
     let unpublished = task.phase == .planning && revision.understanding == "No understanding written yet."
+    let scopedName = task.repair.flatMap { repair in
+      LoopStepProjection.rows(task).first { $0.id == repair.stepID }?.name
+    }
+    let statusDetail: String
+    if let repair = task.repair, let scopedName {
+      statusDetail = repair.kind == .recheck
+        ? "Rechecking “\(scopedName)” on the current code. No file edits are expected."
+        : "Repairing “\(scopedName)” on the current code. Accepted steps are not redone."
+    } else {
+      statusDetail = task.failure ?? task.phase.detail
+    }
     var blocks = [
       LoopBlock(.title, task.phase.title),
-      LoopBlock(.body, task.failure ?? task.phase.detail),
+      LoopBlock(.body, statusDetail),
     ]
     if task.phase == .planning {
       blocks.append(LoopBlock(
@@ -1098,6 +1153,20 @@ public enum LoopPresentation {
       ))
     }
     blocks.append(contentsOf: sharedJudgment(task, positioned: true, display: display))
+    if let repair = task.repair {
+      let name = LoopStepProjection.rows(task).first { $0.id == repair.stepID }?.name ?? "the reported step"
+      if repair.kind == .recheck {
+        blocks.append(LoopBlock(.title, "Recheck context"))
+        blocks.append(LoopBlock(.meta, "The step that was live is kept and will return after this recheck."))
+      } else {
+        blocks.append(LoopBlock(.title, "Repair context"))
+        if let issueID = repair.issueID,
+          let issue = task.issues.first(where: { $0.id == issueID }) {
+          blocks.append(LoopBlock(.body, "Reported problem: \(issue.text)"))
+        }
+        blocks.append(LoopBlock(.meta, "The step that was live is kept and will return after this repair."))
+      }
+    }
     if let scope = LoopStepScope.notice(task), task.failure == nil, task.phase == .implementing {
       if let index = blocks.firstIndex(where: { $0.text == task.phase.detail }) {
         blocks[index] = LoopBlock(.body, scope)
@@ -1145,6 +1214,7 @@ public enum LoopPresentation {
       blocks.append(LoopBlock(.meta, "Plan \(task.selectedRevision + 1) / \(task.revisions.count)"))
     }
     blocks.append(contentsOf: Self.issueBlocks(task))
+    blocks.append(contentsOf: Self.recheckBlocks(task))
     let arrivals = Self.lateArrivalLines(task)
     if !arrivals.isEmpty {
       blocks.append(contentsOf: arrivals.map { LoopBlock(.meta, $0) })
@@ -1174,6 +1244,9 @@ public enum LoopPresentation {
       )
     }
     let attempt = task.attempt
+    if attempt.repairIssueID != nil {
+      blocks.append(LoopBlock(.meta, "Repair attempt for a reported problem. Earlier accepted steps are unchanged."))
+    }
     let acceptedThisAttempt = task.acceptance?.attemptID == attempt.id
       && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
     if attempt.outcome == .rejected, !acceptedThisAttempt {
@@ -1285,7 +1358,8 @@ public enum LoopPresentation {
     let rows = LoopStepProjection.rows(task)
     let paused = task.phase == .paused
     var lines: [String] = []
-    for kept in task.keptSteps {
+    let keptSteps = task.keptSteps + (task.repair?.suspendedStep.map { [$0] } ?? [])
+    for kept in keptSteps {
       let name = rows.first { $0.id == kept.stepID }?.name
       for (offset, attempt) in kept.attempts.enumerated() {
         for check in attempt.checks {
@@ -1548,6 +1622,18 @@ public enum LoopPresentation {
     if let deferred = task.issues.last(where: { $0.status == .deferred }) {
       blocks.append(LoopBlock(.meta, "Continuing with a known problem: \(deferred.text) It is not resolved."))
     }
+    return blocks
+  }
+
+  static func recheckBlocks(_ task: LoopTask) -> [LoopBlock] {
+    guard !task.recheckStepIDs.isEmpty else { return [] }
+    let rows = LoopStepProjection.rows(task)
+    var blocks = [LoopBlock(.title, "Recheck pending")]
+    for stepID in task.recheckStepIDs {
+      let name = rows.first { $0.id == stepID }?.name ?? "A step"
+      blocks.append(LoopBlock(.body, "“\(name)” was recorded before the repair. Its old evidence does not cover the current code."))
+    }
+    blocks.append(LoopBlock(.meta, "Recheck the affected steps before accepting or opening them again."))
     return blocks
   }
 

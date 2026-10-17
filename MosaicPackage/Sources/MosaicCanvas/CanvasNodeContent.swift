@@ -74,6 +74,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onLoopNextStepOpened: ((UUID) -> Void)?
   public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
   public var onLoopIssueDeferred: ((UUID, UUID) -> Void)?
+  public var onLoopStartRepair: ((UUID, UUID) -> Void)?
+  public var onLoopStartRecheck: ((UUID, UUID) -> Void)?
+  public var onLoopRepairCancelled: ((UUID) -> Void)?
   public var onLoopAttemptSelected: ((UUID, Int) -> Void)?
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopAbandon: ((UUID, String) -> Void)?
@@ -410,6 +413,15 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       }
       view.onDeferIssue = { [weak self] taskID, issueID in
         self?.onLoopIssueDeferred?(taskID, issueID)
+      }
+      view.onStartRepair = { [weak self] taskID, issueID in
+        self?.onLoopStartRepair?(taskID, issueID)
+      }
+      view.onStartRecheck = { [weak self] taskID, stepID in
+        self?.onLoopStartRecheck?(taskID, stepID)
+      }
+      view.onCancelRepair = { [weak self] taskID in
+        self?.onLoopRepairCancelled?(taskID)
       }
       view.onSelectAttempt = { [weak self] taskID, index in
         self?.onLoopAttemptSelected?(taskID, index)

@@ -97,6 +97,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
   public var onLoopIssueDeferred: ((UUID, UUID) -> Void)?
+  public var onLoopStartRepair: ((UUID, UUID) -> Void)?
+  public var onLoopStartRecheck: ((UUID, UUID) -> Void)?
   public var onLoopArmToggle: ((CanvasNodeID, Bool) -> Void)?
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
   public var onChooseAgentIdentity: ((CanvasPoint) -> Void)?
@@ -474,6 +476,15 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.loopIssueDeferred = { [weak self] taskID, issueID in
       self?.onLoopIssueDeferred?(taskID, issueID)
+    }
+    workspace.canvasView.callbacks.loopStartRepair = { [weak self] taskID, issueID in
+      self?.onLoopStartRepair?(taskID, issueID)
+    }
+    workspace.canvasView.callbacks.loopStartRecheck = { [weak self] taskID, stepID in
+      self?.onLoopStartRecheck?(taskID, stepID)
+    }
+    workspace.canvasView.callbacks.loopRepairCancelled = { [weak self] taskID in
+      self?.store.send(.loopRepairCancelled(taskID))
     }
     workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
       self?.store.send(.loopAttemptSelected(taskID, index))

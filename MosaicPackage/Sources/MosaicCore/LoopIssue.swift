@@ -42,6 +42,8 @@ public struct LoopIssue: Equatable, Sendable, Codable, Identifiable {
   /// that the work is actually dependent.
   public var affectedStepIDs: [UUID]
   public var assumedSerialDependency: Bool
+  /// The attempt that repaired this issue, once one is accepted.
+  public var repairAttemptID: UUID?
 
   public init(
     id: UUID,
@@ -51,7 +53,8 @@ public struct LoopIssue: Equatable, Sendable, Codable, Identifiable {
     planRevision: Int,
     status: LoopIssueStatus = .reported,
     affectedStepIDs: [UUID] = [],
-    assumedSerialDependency: Bool = true
+    assumedSerialDependency: Bool = true,
+    repairAttemptID: UUID? = nil
   ) {
     self.id = id
     self.text = text
@@ -61,6 +64,44 @@ public struct LoopIssue: Equatable, Sendable, Codable, Identifiable {
     self.status = status
     self.affectedStepIDs = affectedStepIDs
     self.assumedSerialDependency = assumedSerialDependency
+    self.repairAttemptID = repairAttemptID
+  }
+}
+
+public enum LoopRepairKind: String, Codable, Equatable, Sendable {
+  /// Fix the reported behavior; code changes are expected.
+  case repair
+  /// Re-run checks against the current code; no file changes are expected.
+  case recheck
+}
+
+/// A scoped execution context that temporarily moves the live pointer to an
+/// earlier step without rebuilding the tree. The step that was live is kept
+/// intact and restored when the repair (or recheck) is accepted.
+public struct LoopRepair: Equatable, Sendable, Codable {
+  public var issueID: UUID?
+  public var stepID: UUID
+  public var kind: LoopRepairKind
+  public var returnStepID: UUID
+  public var returnPhase: LoopPhase
+  public var suspendedStep: LoopKeptStep?
+  public var attemptID: UUID?
+  /// The attempt that was selected before the scoped attempt was appended.
+  public var previousSelectedAttempt: Int
+
+  public init(
+    issueID: UUID?, stepID: UUID, kind: LoopRepairKind, returnStepID: UUID,
+    returnPhase: LoopPhase, suspendedStep: LoopKeptStep? = nil, attemptID: UUID? = nil,
+    previousSelectedAttempt: Int = 0
+  ) {
+    self.issueID = issueID
+    self.stepID = stepID
+    self.kind = kind
+    self.returnStepID = returnStepID
+    self.returnPhase = returnPhase
+    self.suspendedStep = suspendedStep
+    self.attemptID = attemptID
+    self.previousSelectedAttempt = previousSelectedAttempt
   }
 }
 
@@ -84,7 +125,7 @@ public extension LoopTask {
     _ text: String, onStep stepID: UUID? = nil, attemptID: UUID? = nil, id: UUID = UUID()
   ) -> LoopTask {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !abandoned else { return self }
+    guard !trimmed.isEmpty, !abandoned, repair == nil else { return self }
     let target = stepID ?? activeStepID
     let rows = LoopStepProjection.rows(self)
     guard let row = rows.first(where: { $0.id == target && $0.placed }) else { return self }
@@ -122,9 +163,9 @@ public extension LoopTask {
   /// stays in the record with its words and impact; it is not presented as
   /// resolved. An accepted step can be opened again, but no old permit returns.
   func deferringIssue(_ id: UUID) -> LoopTask {
-    guard let index = issues.firstIndex(where: { $0.id == id && $0.status.blocksAdvance }) else {
-      return self
-    }
+    guard repair == nil,
+      let index = issues.firstIndex(where: { $0.id == id && $0.status.blocksAdvance })
+    else { return self }
     var copy = self
     copy.issues[index].status = .deferred
     let name = LoopStepProjection.rows(self).first { $0.id == copy.issues[index].stepID }?.name
@@ -137,4 +178,220 @@ public extension LoopTask {
     }
     return copy
   }
+
+  var canStartRepair: Bool {
+    guard repair == nil, !abandoned, selectedRevision == activeRevision,
+      [.planReady, .paused, .awaitingReview].contains(phase)
+    else { return false }
+    let placed = Set(LoopStepProjection.rows(self).filter(\.placed).map(\.id))
+    return unresolvedIssues.contains { placed.contains($0.stepID) }
+  }
+
+  var pendingRecheckStepID: UUID? { recheckStepIDs.first }
+
+  /// Moves the live pointer to the reported step and opens a repair attempt on
+  /// the current code. Later records stay where they are; the step that was
+  /// live is kept in the repair context and restored on acceptance.
+  func startingRepair(
+    issueID: UUID, attemptID: UUID, snapshot: LoopSnapshot, note: String = ""
+  ) -> LoopTask {
+    guard canStartRepair,
+      let issueIndex = issues.firstIndex(where: {
+        $0.id == issueID && ($0.status == .reported || $0.status == .repairNeeded)
+      }),
+      LoopStepProjection.rows(self).contains(where: {
+        $0.id == issues[issueIndex].stepID && $0.placed
+      })
+    else { return self }
+    return startingScopedAttempt(
+      issueID: issueID, stepID: issues[issueIndex].stepID, kind: .repair,
+      attemptID: attemptID, snapshot: snapshot,
+      prompt: "Repair the reported problem: \(issues[issueIndex].text)\(note)"
+    )
+  }
+
+  /// Runs checks for an affected step against the current code. No file edits
+  /// are expected; accepting the attempt clears the recheck flag.
+  func startingRecheck(
+    stepID: UUID, attemptID: UUID, snapshot: LoopSnapshot
+  ) -> LoopTask {
+    guard repair == nil, recheckStepIDs.contains(stepID), !abandoned,
+      selectedRevision == activeRevision,
+      [.planReady, .paused, .awaitingReview].contains(phase)
+    else { return self }
+    return startingScopedAttempt(
+      issueID: nil, stepID: stepID, kind: .recheck, attemptID: attemptID,
+      snapshot: snapshot,
+      prompt: "Recheck this step's behavior on the current code. Do not edit files; record the real checks and stop."
+    )
+  }
+
+  private func startingScopedAttempt(
+    issueID: UUID?, stepID: UUID, kind: LoopRepairKind, attemptID: UUID,
+    snapshot: LoopSnapshot, prompt: String
+  ) -> LoopTask {
+    var copy = self
+    let returnStepID = copy.activeStepID
+    let returnPhase = copy.phase
+    let previousSelectedAttempt = copy.selectedAttempt
+    var suspended: LoopKeptStep?
+    if stepID != copy.activeStepID {
+      guard let index = copy.keptSteps.firstIndex(where: { $0.stepID == stepID }) else { return self }
+      let record = copy.keptSteps.remove(at: index)
+      suspended = copy.archivingActiveStep()
+      copy.attempts = record.attempts
+      copy.selectedAttempt = record.selectedAttempt
+      copy.showsChange = record.showsChange
+      copy.showsVerification = record.showsVerification
+      copy.acceptance = record.acceptance
+      copy.codeTileID = record.codeTileID
+      copy.verificationTileID = record.verificationTileID
+      copy.pointerStepID = stepID
+    }
+    copy.attempts.append(LoopAttempt(
+      id: attemptID, prompt: prompt, snapshot: snapshot, groups: [], checks: [],
+      outcome: .waiting, planRevision: copy.activeRevision, repairIssueID: issueID
+    ))
+    copy.selectedAttempt = copy.attempts.count - 1
+    copy.showsChange = false
+    copy.showsVerification = false
+    copy.phase = .implementing
+    copy.runID = attemptID
+    copy.promptID = nil
+    copy.feedback = prompt
+    copy.failure = nil
+    copy.recordReuse = nil
+    copy.repair = LoopRepair(
+      issueID: issueID, stepID: stepID, kind: kind, returnStepID: returnStepID,
+      returnPhase: returnPhase, suspendedStep: suspended, attemptID: attemptID,
+      previousSelectedAttempt: previousSelectedAttempt
+    )
+    if let issueID, let index = copy.issues.firstIndex(where: { $0.id == issueID }) {
+      copy.issues[index].status = .repairNeeded
+    }
+    return copy
+  }
+
+  private func archivingActiveStep() -> LoopKeptStep {
+    LoopKeptStep(
+      stepID: activeStepID, attempts: attempts, selectedAttempt: selectedAttempt,
+      showsChange: showsChange, showsVerification: showsVerification,
+      acceptance: acceptance, codeTileID: codeTileID, verificationTileID: verificationTileID
+    )
+  }
+
+  private func hasEvidence(_ stepID: UUID) -> Bool {
+    if stepID == activeStepID {
+      return showsChange || showsVerification
+        || attempts.contains { !$0.groups.isEmpty || !$0.checks.isEmpty }
+    }
+    if let suspended = repair?.suspendedStep, suspended.stepID == stepID {
+      return suspended.showsChange || suspended.showsVerification
+        || suspended.attempts.contains { !$0.groups.isEmpty || !$0.checks.isEmpty }
+    }
+    guard let kept = keptSteps.first(where: { $0.stepID == stepID }) else { return false }
+    return kept.showsChange || kept.showsVerification
+      || kept.attempts.contains { !$0.groups.isEmpty || !$0.checks.isEmpty }
+  }
+
+  /// Leaves a scoped context without accepting it. The working tree is not
+  /// rolled back; the scoped attempt is removed so the earlier report reads
+  /// correctly again, and the problem returns to its open state.
+  func cancellingRepair() -> LoopTask {
+    guard let repair,
+      [.paused, .executionUnknown, .awaitingReview, .planReady].contains(phase)
+    else { return self }
+    var copy = self
+    if let attemptID = repair.attemptID {
+      copy.attempts.removeAll { $0.id == attemptID }
+    }
+    copy.selectedAttempt = min(repair.previousSelectedAttempt, max(0, copy.attempts.count - 1))
+    if repair.stepID != repair.returnStepID {
+      let record = copy.archivingActiveStep()
+      copy.keptSteps.removeAll { $0.stepID == repair.stepID }
+      copy.keptSteps.append(record)
+      if let suspended = repair.suspendedStep {
+        copy.attempts = suspended.attempts
+        copy.selectedAttempt = suspended.selectedAttempt
+        copy.showsChange = suspended.showsChange
+        copy.showsVerification = suspended.showsVerification
+        copy.acceptance = suspended.acceptance
+        copy.codeTileID = suspended.codeTileID
+        copy.verificationTileID = suspended.verificationTileID
+        copy.pointerStepID = suspended.stepID
+      } else {
+        copy.pointerStepID = repair.returnStepID
+      }
+    }
+    copy.phase = repair.returnPhase
+    if let issueID = repair.issueID, let index = copy.issues.firstIndex(where: { $0.id == issueID }),
+      copy.issues[index].status == .repairNeeded {
+      copy.issues[index].status = .reported
+    }
+    copy.repair = nil
+    copy.runID = nil
+    copy.promptID = nil
+    copy.feedback = ""
+    copy.recordReuse = nil
+    copy.failure = repair.kind == .recheck
+      ? "The recheck was cancelled. The step still needs a recheck on the current code."
+      : "The repair was cancelled. Existing files and records are kept; the reported problem is still open."
+    return copy
+  }
+
+  /// Closes the scoped context. Acceptance records the repair result, resolves
+  /// the issue (or clears the recheck flag), and restores the step that was
+  /// live. It never restores an implementation permit.
+  func finishingRepair(accepted: Bool) -> LoopTask {
+    guard let repair else { return self }
+    var copy = self
+    if let issueID = repair.issueID, let index = copy.issues.firstIndex(where: { $0.id == issueID }) {
+      if accepted {
+        copy.issues[index].status = .resolved
+        copy.issues[index].repairAttemptID = repair.attemptID
+        for stepID in copy.issues[index].affectedStepIDs where stepID != repair.stepID {
+          guard copy.hasEvidence(stepID), !copy.recheckStepIDs.contains(stepID) else { continue }
+          copy.recheckStepIDs.append(stepID)
+        }
+      } else {
+        copy.issues[index].status = .reported
+      }
+    }
+    if accepted {
+      copy.recheckStepIDs.removeAll { $0 == repair.stepID }
+    }
+    if repair.stepID != repair.returnStepID {
+      let record = copy.archivingActiveStep()
+      copy.keptSteps.removeAll { $0.stepID == repair.stepID }
+      copy.keptSteps.append(record)
+      if let suspended = repair.suspendedStep {
+        copy.attempts = suspended.attempts
+        copy.selectedAttempt = suspended.selectedAttempt
+        copy.showsChange = suspended.showsChange
+        copy.showsVerification = suspended.showsVerification
+        copy.acceptance = suspended.acceptance
+        copy.codeTileID = suspended.codeTileID
+        copy.verificationTileID = suspended.verificationTileID
+        copy.pointerStepID = suspended.stepID
+      } else {
+        copy.pointerStepID = repair.returnStepID
+      }
+      copy.phase = repair.returnPhase
+    } else {
+      copy.phase = accepted ? .awaitingReview : self.phase
+    }
+    copy.repair = nil
+    copy.runID = nil
+    copy.promptID = nil
+    copy.feedback = ""
+    copy.recordReuse = nil
+    if accepted {
+      let noun = repair.kind == .recheck ? "recheck" : "repair"
+      copy.failure = copy.recheckStepIDs.isEmpty
+        ? "The \(noun) was accepted on the current code. Earlier records stay readable."
+        : "The \(noun) was accepted. Steps whose old evidence no longer covers this code are marked Recheck pending."
+    }
+    return copy
+  }
+
 }

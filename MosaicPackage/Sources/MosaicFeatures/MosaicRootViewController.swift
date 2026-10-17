@@ -1077,6 +1077,18 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onLoopIssueReportRequested = { [weak self] taskID, stepID in
       self?.presentIssueReport(taskID: taskID, stepID: stepID)
     }
+    canvas.onLoopStartRepair = { [weak self] taskID, issueID in
+      Task { @MainActor in
+        do { try await self?.agentServer?.startLoopRepair(taskID, issueID: issueID) }
+        catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
+      }
+    }
+    canvas.onLoopStartRecheck = { [weak self] taskID, stepID in
+      Task { @MainActor in
+        do { try await self?.agentServer?.startLoopRecheck(taskID, stepID: stepID) }
+        catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
+      }
+    }
     canvas.onLoopIssueDeferred = { [weak self] taskID, issueID in
       do {
         guard let server = self?.agentServer else { throw MCPToolFailure("The Task loop service is not running.") }
@@ -3033,6 +3045,28 @@ public final class MosaicRootViewController: NSViewController {
       } catch { return error.localizedDescription }
     }
 
+    public func driverLoopStartRepair(_ taskID: UUID, issueID: UUID) -> String? {
+      guard driverAllLoopTasks().contains(where: { $0.id == taskID }) else { return "No such task." }
+      driverLoopDecision { [weak self] in
+        try await self?.agentServer?.startLoopRepair(taskID, issueID: issueID)
+      }
+      return nil
+    }
+
+    public func driverLoopStartRecheck(_ taskID: UUID, stepID: UUID) -> String? {
+      guard driverAllLoopTasks().contains(where: { $0.id == taskID }) else { return "No such task." }
+      driverLoopDecision { [weak self] in
+        try await self?.agentServer?.startLoopRecheck(taskID, stepID: stepID)
+      }
+      return nil
+    }
+
+    public func driverLoopCancelRepair(_ taskID: UUID) -> String? {
+      guard driverAllLoopTasks().contains(where: { $0.id == taskID }) else { return "No such task." }
+      store.send(.canvas(.loopRepairCancelled(taskID)))
+      return nil
+    }
+
     /// Answer the permission a managed agent is waiting on, the way the
     /// tile's own buttons do. False when there is nothing waiting.
     public func driverLoopAnswerPermission(_ tileID: UUID, allowed: Bool) -> Bool {
@@ -3088,6 +3122,7 @@ public final class MosaicRootViewController: NSViewController {
           "open": task.isOpen,
           "revisions": task.revisions.count,
           "attempts": task.attempts.count,
+          "recheck": task.recheckStepIDs.map(\.uuidString),
           "issues": task.issues.map { issue in
             [
               "id": issue.id.uuidString,
@@ -3104,6 +3139,13 @@ public final class MosaicRootViewController: NSViewController {
           row["attempt"] = step.attemptNumber
         }
         if let failure = task.failure { row["failure"] = failure }
+        if let repair = task.repair {
+          row["repair"] = [
+            "kind": repair.kind.rawValue,
+            "step": repair.stepID.uuidString,
+            "return_step": repair.returnStepID.uuidString,
+          ]
+        }
         return row
       }
     }

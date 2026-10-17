@@ -219,6 +219,7 @@ public struct CanvasFeature {
     case loopLimitedAccept(UUID, planRevision: Int)
     case loopAccepted(UUID, planRevision: Int)
     case loopRecordReused(UUID, planRevision: Int)
+    case loopRepairCancelled(UUID)
     /// Arms or disarms task loop on an agent or terminal. Does not create or delete a goal.
     case loopTaskUpdated(LoopTask)
     case loopArmToggled(CanvasNodeID)
@@ -1201,6 +1202,15 @@ public struct CanvasFeature {
           state.loopTasks[index].activeRevision == planRevision
         else { return .none }
         let next = state.loopTasks[index].reusingRecord()
+        guard next != state.loopTasks[index] else { return .none }
+        state.loopTasks[index] = next
+        return .none
+
+      case let .loopRepairCancelled(taskID):
+        guard let index = state.loopTasks.firstIndex(where: { $0.id == taskID }) else {
+          return .none
+        }
+        let next = state.loopTasks[index].cancellingRepair()
         guard next != state.loopTasks[index] else { return .none }
         state.loopTasks[index] = next
         return .none

@@ -3120,6 +3120,7 @@ public struct AppFeature {
         .canvas(.loopAttemptSelected), .canvas(.loopAbandonSubmitted),
         .canvas(.loopRestoreSubmitted), .canvas(.loopObservationRecorded),
         .canvas(.loopLimitedAccept), .canvas(.loopAccepted), .canvas(.loopRecordReused),
+        .canvas(.loopRepairCancelled),
         .canvas(.loopNextStepOpened),
         .canvas(.loopBegin),
         .canvas(.loopPlan), .canvas(.loopShowChange), .canvas(.loopShowCheck):

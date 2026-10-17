@@ -1447,6 +1447,120 @@ struct LoopTaskTests {
     #expect(try JSONDecoder().decode(LoopTask.self, from: legacy).issues.isEmpty)
   }
 
+  @Test func aRepairReturnsToTheLaterStepAndMarksItsEvidenceForRecheck() throws {
+    let first = emptyRoomReview().acceptingLimited()
+    let secondCode = UUID()
+    let secondVerify = UUID()
+    var second = first.openingNextStep(
+      codeTileID: secondCode, verificationTileID: secondVerify, attemptID: UUID()
+    )
+    let secondSnapshot = LoopSnapshot.make(
+      head: "def5678", status: " M Canvas.swift", diff: "hide after create"
+    )
+    second = second.recordingChange(
+      groups: [LoopDiffGroup(title: "Hide", intent: "Hide the guidance.", files: [])],
+      snapshot: secondSnapshot, whileClosed: false
+    )
+    second = second.recordingCheck(
+      command: "swift test --filter Hide", exitCode: 0, evidence: "hide passed",
+      verdict: "Passed", whileClosed: false
+    )
+    second.phase = .awaitingReview
+    let acceptedSecond = second.accepting()
+    #expect(acceptedSecond.acceptance != nil)
+    #expect(acceptedSecond.canOpenNextStep)
+    let issueID = UUID()
+    let reported = acceptedSecond.reportingIssue(
+      "Step one treats data that has not loaded yet as an empty room.", onStep: first.id, id: issueID
+    )
+    #expect(reported.phase == .paused)
+    let repairAttempt = UUID()
+    let repairSnapshot = LoopSnapshot.make(
+      head: "abc9999", status: " M Canvas.swift", diff: "loading is not empty"
+    )
+    let repairing = reported.startingRepair(
+      issueID: issueID, attemptID: repairAttempt, snapshot: repairSnapshot
+    )
+    #expect(repairing.repair?.kind == .repair)
+    #expect(repairing.phase == .implementing)
+    #expect(repairing.activeStepID == first.id)
+    #expect(repairing.repair?.returnStepID == acceptedSecond.activeStepID)
+    #expect(repairing.repair?.suspendedStep?.stepID == acceptedSecond.activeStepID)
+    #expect(repairing.attempts.last?.repairIssueID == issueID)
+    #expect(repairing.issues.first?.status == .repairNeeded)
+    #expect(!repairing.keptSteps.contains { $0.stepID == first.id })
+    #expect(repairing.codeTileID == acceptedSecond.keptSteps[0].codeTileID)
+    #expect(repairing.outputTargets.contains { $0.stepID == acceptedSecond.activeStepID })
+    #expect(!repairing.canOpenNextStep)
+    let repairRows = LoopStepProjection.rows(repairing)
+    #expect(repairRows[0].status == "repairing · current code")
+    #expect(repairRows[0].hasOutput)
+    #expect(LoopPresentation.doc(repairing).contains {
+      $0.text == "Repairing “Wire up the empty canvas state” on the current code. Accepted steps are not redone."
+    })
+    let encoded = try JSONEncoder().encode(repairing)
+    #expect(try JSONDecoder().decode(LoopTask.self, from: encoded) == repairing)
+
+    var repaired = repairing.recordingChange(
+      groups: [LoopDiffGroup(title: "Loading", intent: "Separate loading from empty.", files: [])],
+      snapshot: repairSnapshot, whileClosed: false
+    )
+    repaired = repaired.recordingCheck(
+      command: "swift test --filter Loading", exitCode: 0, evidence: "loading passed",
+      verdict: "Passed", whileClosed: false
+    )
+    repaired.phase = .awaitingReview
+    let live = try #require(LoopStepProjection.current(repaired))
+    #expect(live.issue == nil)
+    #expect(live.decision != nil)
+    let acceptedRepair = repaired.acceptingLimited()
+    #expect(acceptedRepair.repair == nil)
+    #expect(acceptedRepair.activeStepID == acceptedSecond.activeStepID)
+    #expect(acceptedRepair.phase == .paused)
+    #expect(acceptedRepair.issues.first?.status == .resolved)
+    #expect(acceptedRepair.issues.first?.repairAttemptID == repairAttempt)
+    #expect(acceptedRepair.recheckStepIDs == [acceptedSecond.activeStepID])
+    #expect(acceptedRepair.keptSteps.contains { $0.stepID == first.id })
+    #expect(!acceptedRepair.canOpenNextStep)
+    #expect(LoopStepProjection.current(acceptedRepair)?.judgment == LoopStepProjection.recheckPending)
+    #expect(try JSONDecoder().decode(LoopTask.self, from: JSONEncoder().encode(acceptedRepair)) == acceptedRepair)
+    let rows = LoopStepProjection.rows(acceptedRepair)
+    #expect(rows[0].status == "Accepted · recheck pending" || rows[0].status == LoopStepProjection.accepted)
+
+    let recheckAttempt = UUID()
+    let rechecking = acceptedRepair.startingRecheck(
+      stepID: acceptedSecond.activeStepID, attemptID: recheckAttempt, snapshot: repairSnapshot
+    )
+    #expect(rechecking.repair?.kind == .recheck)
+    #expect(rechecking.phase == .implementing)
+    #expect(rechecking.activeStepID == acceptedSecond.activeStepID)
+    var rechecked = rechecking.recordingCheck(
+      command: "swift test --filter Room", exitCode: 0, evidence: "regression passed",
+      verdict: "Passed", whileClosed: false
+    )
+    rechecked.phase = .awaitingReview
+    #expect(!rechecked.showsChange)
+    #expect(LoopStepProjection.current(rechecked)?.decision == .accept)
+    let done = rechecked.accepting()
+    #expect(done.repair == nil)
+    #expect(done.recheckStepIDs.isEmpty)
+    #expect(done.phase == .awaitingReview)
+    #expect(done.canOpenNextStep)
+    #expect(done.issues.first?.status == .resolved)
+    #expect(done.attempts.last?.checks.contains { $0.verdict == "Passed" } == true)
+  }
+
+  @Test func aRepairCannotStartWhileTheTurnIsImplementing() {
+    let task = emptyRoomReview()
+    let reported = task.reportingIssue("Wrong.", onStep: task.id, id: UUID())
+    var running = reported
+    running.phase = .implementing
+    #expect(running.startingRepair(
+      issueID: reported.issues[0].id, attemptID: UUID(),
+      snapshot: LoopSnapshot.make(head: "abc", status: "", diff: "")
+    ) == running)
+  }
+
   @Test func olderRecordsDecodeWithoutTheJudgmentFields() throws {
     let task = emptyRoomReview()
     let data = try JSONEncoder().encode(task)

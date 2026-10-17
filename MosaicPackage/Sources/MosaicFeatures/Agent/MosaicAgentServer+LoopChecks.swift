@@ -47,10 +47,11 @@ extension MosaicAgentServer {
       }
       return try await existing.result.value
     }
-    guard task.showsChange, task.attempts.last?.id == task.runID,
+    let recheck = task.repair?.kind == .recheck
+    guard task.showsChange || recheck, task.attempts.last?.id == task.runID,
       let coordinator = managedAgents, coordinator.owns(task.sourceTileID),
       !loopHostedChecks.values.contains(where: { $0.sourceID == task.sourceTileID && !$0.finished }) else {
-      throw MCPToolFailure("In the controlled session, record this step's Code first and wait for the previous check to finish.")
+      throw MCPToolFailure("In the controlled session, record this step's Code first (or start a recheck) and wait for the previous check to finish.")
     }
     // Keep IDs for the whole run, including failures and refusals. A rejected
     // ID cannot silently become a fresh execution on retry.

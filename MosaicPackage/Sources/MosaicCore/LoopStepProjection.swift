@@ -121,6 +121,7 @@ public struct LoopStepProjection: Equatable, Sendable {
   public static let recheck = "recorded result to recheck"
   public static let issueReported = "problem reported · needs review"
   public static let dependencyReview = "dependency needs review"
+  public static let recheckPending = "recheck pending after an earlier repair"
   public static let removed = "Removed"
   public static let removedAccepted = "Accepted · removed"
   public static let notStarted = "Not started"
@@ -190,8 +191,10 @@ public struct LoopStepProjection: Equatable, Sendable {
     let judgment: String
     let limitation: String?
     let decision: Decision?
-    let issue = task.blockingIssue(onStep: task.activeStepID)
+    let repairing = task.repair?.stepID == task.activeStepID
+    let issue = repairing ? nil : task.blockingIssue(onStep: task.activeStepID)
     let dependencyIssue = issue == nil ? task.blockingIssue(affecting: task.activeStepID) : nil
+    let rechecking = !repairing && task.recheckStepIDs.contains(task.activeStepID)
     let reuseKept = task.recordReuse?.attemptID == attempt.id
       && task.recordReuse?.recordPlanRevision == attempt.planRevision
       && task.recordReuse?.adoptedPlanRevision == task.activeRevision
@@ -202,6 +205,10 @@ public struct LoopStepProjection: Equatable, Sendable {
       decision = nil
     } else if dependencyIssue != nil {
       judgment = Self.dependencyReview
+      limitation = nil
+      decision = nil
+    } else if rechecking {
+      judgment = Self.recheckPending
       limitation = nil
       decision = nil
     } else if place.removed {
@@ -277,8 +284,10 @@ public struct LoopStepProjection: Equatable, Sendable {
     let liveAttemptNumber = task.attempts.count
     let acceptedEarlier = task.acceptance?.attemptID == attempt.id
       && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
-    let issue = task.blockingIssue(onStep: task.activeStepID)
+    let repairing = task.repair?.stepID == task.activeStepID
+    let issue = repairing ? nil : task.blockingIssue(onStep: task.activeStepID)
     let dependencyIssue = issue == nil ? task.blockingIssue(affecting: task.activeStepID) : nil
+    let rechecking = !repairing && task.recheckStepIDs.contains(task.activeStepID)
     var judgment = acceptedEarlier
       ? "Accepted · not a pass for attempt \(liveAttemptNumber)"
       : "History · not a pass for attempt \(liveAttemptNumber)"
@@ -286,6 +295,8 @@ public struct LoopStepProjection: Equatable, Sendable {
       judgment += " · problem reported"
     } else if dependencyIssue != nil {
       judgment += " · dependency needs review"
+    } else if rechecking {
+      judgment += " · recheck pending"
     }
     let limitation = acceptedEarlier && task.acceptance?.limitation.isEmpty == false
       ? task.acceptance?.limitation : nil
@@ -364,19 +375,28 @@ public struct LoopStepProjection: Equatable, Sendable {
     display: LoopDisplay
   ) -> LoopStepRow {
     let pointer = step.id == task.activeStepID
-    let kept = task.keptSteps.first { $0.stepID == step.id }
-    let hasOutput = kept.map { $0.showsChange || $0.showsVerification }
-      ?? (pointer && (task.showsChange || task.showsVerification))
-    let issue = task.blockingIssue(onStep: step.id)
+    let suspended = task.repair?.suspendedStep.flatMap { $0.stepID == step.id ? $0 : nil }
+    let kept = task.keptSteps.first { $0.stepID == step.id } ?? suspended
+    let repairingThisStep = task.repair?.stepID == step.id
+    let hasOutput = (kept.map { $0.showsChange || $0.showsVerification }
+      ?? (pointer && (task.showsChange || task.showsVerification))) || repairingThisStep
+    let issue = repairingThisStep ? nil : task.blockingIssue(onStep: step.id)
     let dependency = issue == nil ? task.blockingIssue(affecting: step.id) : nil
+    let recheck = task.recheckStepIDs.contains(step.id) && !repairingThisStep
     let status: String
     if pointer, let live {
       status = live.visibleJudgment
+    } else if repairingThisStep {
+      status = task.phase == .implementing
+        ? (task.repair?.kind == .recheck ? "rechecking · current code" : "repairing · current code")
+        : task.phase.title
     } else if let kept, let keptStatus = keptJudgment(kept, display: display) {
       if issue != nil {
         status = "\(keptStatus) · problem reported"
       } else if dependency != nil {
         status = "\(keptStatus) · dependency needs review"
+      } else if recheck {
+        status = "\(keptStatus) · recheck pending"
       } else {
         status = keptStatus
       }

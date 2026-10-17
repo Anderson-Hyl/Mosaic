@@ -30,6 +30,9 @@ public enum ControlCommand {
     "loop.retry",
     "loop.issue",
     "loop.defer",
+    "loop.repair",
+    "loop.recheck",
+    "loop.cancelRepair",
     "loop.list",
     "loop.permission",
     "loop.sessions",
@@ -129,6 +132,9 @@ public enum ControlCommand {
     public var retry: (_ taskID: UUID, _ feedback: String) -> String?
     public var reportIssue: (_ taskID: UUID, _ stepID: UUID, _ text: String) -> String?
     public var deferIssue: (_ taskID: UUID, _ issueID: UUID) -> String?
+    public var startRepair: (_ taskID: UUID, _ issueID: UUID) -> String?
+    public var startRecheck: (_ taskID: UUID, _ stepID: UUID) -> String?
+    public var cancelRepair: (_ taskID: UUID) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
     public var decisionError: () -> String
@@ -142,6 +148,9 @@ public enum ControlCommand {
       retry: @escaping (_ taskID: UUID, _ feedback: String) -> String?,
       reportIssue: @escaping (_ taskID: UUID, _ stepID: UUID, _ text: String) -> String?,
       deferIssue: @escaping (_ taskID: UUID, _ issueID: UUID) -> String?,
+      startRepair: @escaping (_ taskID: UUID, _ issueID: UUID) -> String?,
+      startRecheck: @escaping (_ taskID: UUID, _ stepID: UUID) -> String?,
+      cancelRepair: @escaping (_ taskID: UUID) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
@@ -154,6 +163,9 @@ public enum ControlCommand {
       self.retry = retry
       self.reportIssue = reportIssue
       self.deferIssue = deferIssue
+      self.startRepair = startRepair
+      self.startRecheck = startRecheck
+      self.cancelRepair = cancelRepair
       self.tasks = tasks
       self.sessions = sessions
       self.decisionError = decisionError
@@ -598,6 +610,21 @@ public enum ControlCommand {
     case "loop.defer":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
       let reason = driver.deferIssue(try uuid("task"), try uuid("issue"))
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.repair":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.startRepair(try uuid("task"), try uuid("issue"))
+      return ["ok": true, "scheduled": reason == nil, "error": reason ?? ""]
+
+    case "loop.recheck":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.startRecheck(try uuid("task"), try uuid("step"))
+      return ["ok": true, "scheduled": reason == nil, "error": reason ?? ""]
+
+    case "loop.cancelRepair":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.cancelRepair(try uuid("task"))
       return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
 
     case "loop.list":
