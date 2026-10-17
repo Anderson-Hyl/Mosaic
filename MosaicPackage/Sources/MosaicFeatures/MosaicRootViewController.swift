@@ -930,6 +930,37 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
+  /// The user reports a defect on the step they are reading. The words are
+  /// kept as a fact; no agent turn starts and no evidence is rewritten.
+  private func presentIssueReport(taskID: UUID, stepID: UUID) {
+    guard let window = view.window else { return }
+    guard let task = store.canvas.loopTasks.first(where: { $0.id == taskID }) else {
+      showStatusToast("The task record is gone.", theme: .standard)
+      return
+    }
+    let stepName = LoopStepProjection.rows(task).first { $0.id == stepID }?.name ?? "this step"
+    let alert = NSAlert()
+    alert.messageText = "Report a problem with “\(stepName)”"
+    alert.informativeText = "Mosaic keeps this report with the step. If later work was already running, it stops dispatching. The old checks and acceptance stay readable."
+    alert.addButton(withTitle: "Report problem")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSTextField(string: "")
+    field.frame = NSRect(x: 0, y: 0, width: 440, height: 56)
+    field.placeholderString = "What is wrong? Name the behavior you observed."
+    field.lineBreakMode = .byWordWrapping
+    alert.accessoryView = field
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn, let self else { return }
+      do {
+        guard let server = self.agentServer else { throw MCPToolFailure("The Task loop service is not running.") }
+        try server.reportLoopIssue(taskID, stepID: stepID, text: field.stringValue)
+        self.showStatusToast("Problem recorded. Later work is paused until you decide.", theme: .standard)
+      } catch {
+        self.showStatusToast(error.localizedDescription, theme: .standard)
+      }
+    }
+  }
+
   private func presentManagedAgent(at point: CanvasPoint) {
     guard let window = view.window else { return }
     let alert = NSAlert()
@@ -1042,6 +1073,18 @@ public final class MosaicRootViewController: NSViewController {
         do { try await self?.agentServer?.retryLoop(taskID.taskID, prompt: prompt, decision: taskID) }
         catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
       }
+    }
+    canvas.onLoopIssueReportRequested = { [weak self] taskID, stepID in
+      self?.presentIssueReport(taskID: taskID, stepID: stepID)
+    }
+    canvas.onLoopIssueDeferred = { [weak self] taskID, issueID in
+      do {
+        guard let server = self?.agentServer else { throw MCPToolFailure("The Task loop service is not running.") }
+        try server.deferLoopIssue(taskID, issueID: issueID)
+        self?.showStatusToast(
+          "Continuing with a known problem. It stays in the record as unresolved.", theme: MosaicTheme.standard
+        )
+      } catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
     }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
@@ -2972,6 +3015,24 @@ public final class MosaicRootViewController: NSViewController {
       return nil
     }
 
+    /// A script reports the same problem a person would, without rewriting
+    /// evidence or starting an agent turn.
+    public func driverLoopReportIssue(_ taskID: UUID, stepID: UUID, text: String) -> String? {
+      guard let server = agentServer else { return "The Task loop service is not running." }
+      do {
+        try server.reportLoopIssue(taskID, stepID: stepID, text: text)
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
+    public func driverLoopDeferIssue(_ taskID: UUID, issueID: UUID) -> String? {
+      guard let server = agentServer else { return "The Task loop service is not running." }
+      do {
+        try server.deferLoopIssue(taskID, issueID: issueID)
+        return nil
+      } catch { return error.localizedDescription }
+    }
+
     /// Answer the permission a managed agent is waiting on, the way the
     /// tile's own buttons do. False when there is nothing waiting.
     public func driverLoopAnswerPermission(_ tileID: UUID, allowed: Bool) -> Bool {
@@ -3027,6 +3088,15 @@ public final class MosaicRootViewController: NSViewController {
           "open": task.isOpen,
           "revisions": task.revisions.count,
           "attempts": task.attempts.count,
+          "issues": task.issues.map { issue in
+            [
+              "id": issue.id.uuidString,
+              "step": issue.stepID.uuidString,
+              "text": issue.text,
+              "status": issue.status.rawValue,
+              "affects": issue.affectedStepIDs.map(\.uuidString),
+            ] as [String: Any]
+          },
         ]
         if let step = LoopStepProjection.current(task) {
           row["headline"] = step.headline

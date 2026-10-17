@@ -1337,6 +1337,116 @@ struct LoopTaskTests {
     #expect(again == decoded)
   }
 
+  @Test func aProblemOnAnEarlierStepStopsLaterWorkAndKeepsTheOldAcceptance() throws {
+    let accepted = emptyRoomReview().acceptingLimited()
+    let opened = accepted.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID())
+    let first = try #require(opened.keptSteps.first)
+    let issueID = UUID()
+    let reported = opened.reportingIssue(
+      "Step one treats data that has not loaded yet as an empty room.", onStep: first.stepID, id: issueID
+    )
+    #expect(reported.phase == .paused)
+    #expect(reported.issues.count == 1)
+    let issue = try #require(reported.issues.first)
+    #expect(issue.id == issueID)
+    #expect(issue.stepID == first.stepID)
+    #expect(issue.status == .reported)
+    #expect(issue.attemptID == first.attempts[first.selectedAttempt].id)
+    #expect(issue.affectedStepIDs == Array(LoopStepProjection.rows(opened).dropFirst().map(\.id)))
+    #expect(issue.assumedSerialDependency)
+    #expect(reported.keptSteps.first?.acceptance == first.acceptance)
+    #expect(reported.keptSteps.first?.attempts == first.attempts)
+    let rows = LoopStepProjection.rows(reported)
+    #expect(rows[0].status == "Accepted · problem reported")
+    #expect(rows[1].status == LoopStepProjection.dependencyReview)
+    #expect(rows[2].status == LoopStepProjection.dependencyReview)
+    let live = try #require(LoopStepProjection.current(reported))
+    #expect(live.judgment == LoopStepProjection.dependencyReview)
+    #expect(live.decision == nil)
+    #expect(live.issue == nil)
+    #expect(live.dependencyIssue?.id == issueID)
+    #expect(!reported.canOpenNextStep)
+    #expect(reported.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID()) == reported)
+    let doc = LoopPresentation.doc(reported).map(\.text)
+    #expect(doc.contains("Problems"))
+    #expect(doc.contains(issue.text))
+    #expect(doc.contains { $0.contains("affects Check create and hide, Finish the full regression") })
+    #expect(doc.contains { $0.contains("No explicit dependency was recorded") })
+    #expect(doc.contains { $0.contains("No new work will be dispatched") })
+
+    let reading = reported.showing(reported.keptSteps[0])
+    let keptStep = try #require(LoopStepProjection.current(reading))
+    #expect(keptStep.judgment == LoopStepProjection.issueReported)
+    #expect(keptStep.decision == nil)
+    #expect(keptStep.issue?.id == issueID)
+    let code = LoopPresentation.code(reading).map(\.text)
+    #expect(code.contains("Reported problem: \(issue.text)"))
+    #expect(code.contains("The user accepted this result."))
+  }
+
+  @Test func deferringAKnownProblemKeepsTheWordsAndDoesNotResolveIt() throws {
+    let task = emptyRoomReview().acceptingLimited()
+    let reported = task.reportingIssue("The hide step still shows after a create.", onStep: task.id, id: UUID())
+    #expect(reported.phase == .paused)
+    let id = try #require(reported.issues.first?.id)
+    let deferred = reported.deferringIssue(id)
+    #expect(deferred.phase == .awaitingReview)
+    #expect(deferred.issues.first?.status == .deferred)
+    #expect(deferred.unresolvedIssues.isEmpty)
+    #expect(deferred.failure?.contains("It is not resolved.") == true)
+    #expect(deferred.canOpenNextStep)
+    #expect(deferred.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID()) != deferred)
+    #expect(deferred.phase == .awaitingReview)
+    let doc = LoopPresentation.doc(deferred).map(\.text)
+    #expect(doc.contains("Continuing with a known problem: The hide step still shows after a create. It is not resolved."))
+    #expect(!doc.contains("Resolved"))
+    #expect(LoopStepProjection.rows(deferred)[0].status == LoopStepProjection.accepted)
+    #expect(deferred.reportingIssue("The hide step still shows after a create.", onStep: task.id) == deferred)
+  }
+
+  @Test func adoptingANewPlanRecalculatesTheReportedImpact() throws {
+    let accepted = emptyRoomReview().acceptingLimited()
+    let opened = accepted.openingNextStep(codeTileID: UUID(), verificationTileID: UUID(), attemptID: UUID())
+    let first = try #require(opened.keptSteps.first)
+    let reported = opened.reportingIssue("The empty check is wrong.", onStep: first.stepID, id: UUID())
+    #expect(reported.issues.first?.affectedStepIDs.count == 2)
+    let revised = reported.writingPlan(
+      understanding: "Add one more check before the regression.",
+      acceptance: "Same behavior, with the new check recorded.",
+      stepTitle: "Wire up the empty canvas state",
+      steps: [
+        "Wire up the empty canvas state", "Check create and hide", "Check the loading state",
+        "Finish the full regression",
+      ]
+    )
+    let issue = try #require(revised.issues.first)
+    #expect(issue.planRevision == 0)
+    #expect(issue.affectedStepIDs.count == 3)
+    let third = LoopStepProjection.rows(revised)[2].id
+    #expect(issue.affectedStepIDs.contains(third))
+    #expect(revised.blockingIssue(affecting: third)?.id == issue.id)
+  }
+
+  @Test func aProblemOnTheCurrentStepCannotBeAccepted() throws {
+    let task = emptyRoomReview()
+    let reported = task.reportingIssue("The guidance is wrong.", onStep: task.activeStepID, id: UUID())
+    #expect(reported.phase == .paused)
+    #expect(reported.issues.first?.attemptID == task.attempts.last?.id)
+    let live = try #require(LoopStepProjection.current(reported))
+    #expect(live.judgment == LoopStepProjection.issueReported)
+    #expect(live.decision == nil)
+    #expect(reported.accepting() == reported)
+    #expect(reported.acceptingLimited() == reported)
+    let data = try JSONEncoder().encode(reported)
+    let decoded = try JSONDecoder().decode(LoopTask.self, from: data)
+    #expect(decoded == reported)
+    #expect(decoded.issues.first?.text == "The guidance is wrong.")
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object.removeValue(forKey: "issues")
+    let legacy = try JSONSerialization.data(withJSONObject: object)
+    #expect(try JSONDecoder().decode(LoopTask.self, from: legacy).issues.isEmpty)
+  }
+
   @Test func olderRecordsDecodeWithoutTheJudgmentFields() throws {
     let task = emptyRoomReview()
     let data = try JSONEncoder().encode(task)

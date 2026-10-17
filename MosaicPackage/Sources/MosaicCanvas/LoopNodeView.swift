@@ -31,6 +31,8 @@ final class LoopNodeView: NSView {
   var onTogglePinned: ((UUID) -> Void)?
   var onSelectReading: ((UUID, UUID) -> Void)?
   var onOpenNextStep: ((UUID) -> Void)?
+  var onReportIssue: ((UUID, UUID) -> Void)?
+  var onDeferIssue: ((UUID, UUID) -> Void)?
   var onSelectAttempt: ((UUID, Int) -> Void)?
   var onRetry: ((LoopDecisionContext, String) -> Void)?
   var onAbandon: ((UUID, String) -> Void)?
@@ -331,12 +333,13 @@ final class LoopNodeView: NSView {
     let showPrompt = showsBody && (role == .doc || role == .code || observing)
     let rechecking = reading?.judgment == LoopStepProjection.recheck
     let deciding = showsBody && (role == .code || role == .verification) && (reading?.decision != nil || rechecking)
+    let deferringIssue = showsBody && role == .doc && task?.unresolvedIssues.first != nil
     promptField.isHidden = !showPrompt
     actionButton.isHidden = !showPrompt
     promptBarHeight?.constant = showPrompt ? 24 : 0
-    decisionButton.isHidden = !deciding
-    decisionButtonWidth?.constant = deciding ? 112 : 0
-    decisionGap?.constant = deciding ? -8 : 0
+    decisionButton.isHidden = !deciding && !deferringIssue
+    decisionButtonWidth?.constant = deciding ? 112 : (deferringIssue ? 168 : 0)
+    decisionGap?.constant = (deciding || deferringIssue) ? -8 : 0
     if deciding {
       if rechecking {
         decisionButton.title = "Reuse record"
@@ -346,6 +349,9 @@ final class LoopNodeView: NSView {
         decisionButton.title = "Accept with limit"
       }
       decisionButton.setAccessibilityLabel(decisionButton.title)
+    } else if deferringIssue, let issue = task?.unresolvedIssues.first {
+      decisionButton.title = "Continue with problem"
+      decisionButton.setAccessibilityLabel("Continue with the known problem \(issue.text)")
     }
     if role == .doc, let task, task.phase != .legacy {
       promptField.isHidden = true
@@ -362,11 +368,14 @@ final class LoopNodeView: NSView {
       } else {
         actionButton.title = task.phase == .awaitingReview ? "End this round" : "Start this step"
       }
-      actionButton.isEnabled = (task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
-        || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
-        || (task.phase != .paused
-          && (task.phase == .planReady || task.phase == .awaitingReview)
-          && task.selectedRevision == task.activeRevision)
+      let activeProblem = task.blockingIssue(onStep: task.activeStepID) != nil
+        || task.blockingIssue(affecting: task.activeStepID) != nil
+      actionButton.isEnabled = !activeProblem
+        && ((task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
+          || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
+          || (task.phase != .paused
+            && (task.phase == .planReady || task.phase == .awaitingReview)
+            && task.selectedRevision == task.activeRevision))
       if task.phase == .planning {
         actionButton.title = "Not ready to start"
         actionButton.isEnabled = false
@@ -466,6 +475,14 @@ final class LoopNodeView: NSView {
       label.font = ownsWire ? theme.fontCaptionSemibold : theme.fontCaption
       label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
       label.lineBreakMode = .byTruncatingTail
+      if mark.row?.hasOutput == true, mark.row?.placed == true {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "Report a problem…", action: #selector(reportProblem(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = mark.row?.id
+        menu.addItem(item)
+        label.menu = menu
+      }
       label.drawsBackground = false
       label.isEditable = false
       label.isSelectable = false
@@ -822,7 +839,12 @@ final class LoopNodeView: NSView {
   }
 
   @objc private func decisionSubmitted() {
-    guard let task, let step = LoopStepProjection.reading(task) else { return }
+    guard let task else { return }
+    if role == .doc, let issue = task.unresolvedIssues.first {
+      onDeferIssue?(task.id, issue.id)
+      return
+    }
+    guard let step = LoopStepProjection.reading(task) else { return }
     if step.judgment == LoopStepProjection.recheck {
       onReuseRecord?(LoopDecisionContext(task))
     } else if case .limitedAccept = step.decision {
@@ -830,6 +852,11 @@ final class LoopNodeView: NSView {
     } else if case .accept = step.decision {
       onAccept?(LoopDecisionContext(task))
     }
+  }
+
+  @objc private func reportProblem(_ sender: NSMenuItem) {
+    guard let task, let stepID = sender.representedObject as? UUID else { return }
+    onReportIssue?(task.id, stepID)
   }
 
   @objc private func promptSubmitted() {

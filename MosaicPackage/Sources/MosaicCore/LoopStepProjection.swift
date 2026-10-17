@@ -119,6 +119,8 @@ public struct LoopStepProjection: Equatable, Sendable {
   public static let unverifiedChange = "current change is not verified yet"
   public static let accepted = "Accepted"
   public static let recheck = "recorded result to recheck"
+  public static let issueReported = "problem reported · needs review"
+  public static let dependencyReview = "dependency needs review"
   public static let removed = "Removed"
   public static let removedAccepted = "Accepted · removed"
   public static let notStarted = "Not started"
@@ -141,6 +143,10 @@ public struct LoopStepProjection: Equatable, Sendable {
   public var isHistory: Bool
   public var liveAttemptNumber: Int
   public var displayMark: String?
+  /// The report that currently makes this step need review, if any.
+  public var issue: LoopIssue?
+  /// A problem on an earlier step that this step is assumed to depend on.
+  public var dependencyIssue: LoopIssue?
 
   public var visibleJudgment: String {
     guard let displayMark else { return judgment }
@@ -184,11 +190,21 @@ public struct LoopStepProjection: Equatable, Sendable {
     let judgment: String
     let limitation: String?
     let decision: Decision?
+    let issue = task.blockingIssue(onStep: task.activeStepID)
+    let dependencyIssue = issue == nil ? task.blockingIssue(affecting: task.activeStepID) : nil
     let reuseKept = task.recordReuse?.attemptID == attempt.id
       && task.recordReuse?.recordPlanRevision == attempt.planRevision
       && task.recordReuse?.adoptedPlanRevision == task.activeRevision
     let planMoved = !reuseKept && attempt.planRevision != task.activeRevision && (hasChange || !attempt.checks.isEmpty)
-    if place.removed {
+    if issue != nil {
+      judgment = Self.issueReported
+      limitation = nil
+      decision = nil
+    } else if dependencyIssue != nil {
+      judgment = Self.dependencyReview
+      limitation = nil
+      decision = nil
+    } else if place.removed {
       judgment = acceptanceMatches ? Self.removedAccepted : Self.removed
       limitation = acceptance?.limitation
       decision = nil
@@ -243,7 +259,9 @@ public struct LoopStepProjection: Equatable, Sendable {
       decision: decision,
       isHistory: false,
       liveAttemptNumber: attemptNumber,
-      displayMark: nil
+      displayMark: nil,
+      issue: issue,
+      dependencyIssue: dependencyIssue
     )
   }
 
@@ -259,9 +277,16 @@ public struct LoopStepProjection: Equatable, Sendable {
     let liveAttemptNumber = task.attempts.count
     let acceptedEarlier = task.acceptance?.attemptID == attempt.id
       && task.acceptance?.codeFingerprint == attempt.snapshot.fingerprint
-    let judgment = acceptedEarlier
+    let issue = task.blockingIssue(onStep: task.activeStepID)
+    let dependencyIssue = issue == nil ? task.blockingIssue(affecting: task.activeStepID) : nil
+    var judgment = acceptedEarlier
       ? "Accepted · not a pass for attempt \(liveAttemptNumber)"
       : "History · not a pass for attempt \(liveAttemptNumber)"
+    if issue != nil {
+      judgment += " · problem reported"
+    } else if dependencyIssue != nil {
+      judgment += " · dependency needs review"
+    }
     let limitation = acceptedEarlier && task.acceptance?.limitation.isEmpty == false
       ? task.acceptance?.limitation : nil
     let headline = place.removed
@@ -283,7 +308,9 @@ public struct LoopStepProjection: Equatable, Sendable {
       decision: nil,
       isHistory: true,
       liveAttemptNumber: liveAttemptNumber,
-      displayMark: nil
+      displayMark: nil,
+      issue: issue,
+      dependencyIssue: dependencyIssue
     )
   }
 
@@ -340,15 +367,35 @@ public struct LoopStepProjection: Equatable, Sendable {
     let kept = task.keptSteps.first { $0.stepID == step.id }
     let hasOutput = kept.map { $0.showsChange || $0.showsVerification }
       ?? (pointer && (task.showsChange || task.showsVerification))
+    let issue = task.blockingIssue(onStep: step.id)
+    let dependency = issue == nil ? task.blockingIssue(affecting: step.id) : nil
     let status: String
     if pointer, let live {
       status = live.visibleJudgment
     } else if let kept, let keptStatus = keptJudgment(kept, display: display) {
-      status = keptStatus
+      if issue != nil {
+        status = "\(keptStatus) · problem reported"
+      } else if dependency != nil {
+        status = "\(keptStatus) · dependency needs review"
+      } else {
+        status = keptStatus
+      }
     } else if step.relation == .inserted {
-      status = insertedNotStarted
+      status = issue != nil ? "\(insertedNotStarted) · problem reported" : insertedNotStarted
     } else if !placed {
-      status = pointer ? removed : ""
+      if pointer {
+        status = removed
+      } else if issue != nil {
+        status = "Removed · problem reported"
+      } else if dependency != nil {
+        status = "Removed · dependency needs review"
+      } else {
+        status = ""
+      }
+    } else if issue != nil {
+      status = issueReported
+    } else if dependency != nil {
+      status = dependencyReview
     } else if hasOutput {
       status = ""
     } else {

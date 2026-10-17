@@ -66,6 +66,12 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         retry: { [weak windowController] task, feedback in
           windowController?.rootController?.driverLoopRetry(task, feedback: feedback)
         },
+        reportIssue: { [weak windowController] task, step, text in
+          windowController?.rootController?.driverLoopReportIssue(task, stepID: step, text: text)
+        },
+        deferIssue: { [weak windowController] task, issue in
+          windowController?.rootController?.driverLoopDeferIssue(task, issueID: issue)
+        },
         tasks: { [weak windowController] in
           windowController?.rootController?.driverLoopTasks() ?? []
         },

@@ -28,6 +28,8 @@ public enum ControlCommand {
     "loop.arm",
     "loop.advance",
     "loop.retry",
+    "loop.issue",
+    "loop.defer",
     "loop.list",
     "loop.permission",
     "loop.sessions",
@@ -125,6 +127,8 @@ public enum ControlCommand {
     /// The human "reading" a plan version, so the adopted one can be approved.
     public var select: (_ taskID: UUID, _ revision: Int) -> String?
     public var retry: (_ taskID: UUID, _ feedback: String) -> String?
+    public var reportIssue: (_ taskID: UUID, _ stepID: UUID, _ text: String) -> String?
+    public var deferIssue: (_ taskID: UUID, _ issueID: UUID) -> String?
     public var tasks: () -> [[String: Any]]
     public var sessions: () -> [[String: Any]]
     public var decisionError: () -> String
@@ -136,6 +140,8 @@ public enum ControlCommand {
       advance: @escaping (_ taskID: UUID) -> String?,
       select: @escaping (_ taskID: UUID, _ revision: Int) -> String?,
       retry: @escaping (_ taskID: UUID, _ feedback: String) -> String?,
+      reportIssue: @escaping (_ taskID: UUID, _ stepID: UUID, _ text: String) -> String?,
+      deferIssue: @escaping (_ taskID: UUID, _ issueID: UUID) -> String?,
       tasks: @escaping () -> [[String: Any]],
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
@@ -146,6 +152,8 @@ public enum ControlCommand {
       self.advance = advance
       self.select = select
       self.retry = retry
+      self.reportIssue = reportIssue
+      self.deferIssue = deferIssue
       self.tasks = tasks
       self.sessions = sessions
       self.decisionError = decisionError
@@ -581,6 +589,16 @@ public enum ControlCommand {
         return ["ok": true, "scheduled": true]
       }
       return ["ok": true, "scheduled": false, "error": reason]
+
+    case "loop.issue":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.reportIssue(try uuid("task"), try uuid("step"), try string("text"))
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
+
+    case "loop.defer":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      let reason = driver.deferIssue(try uuid("task"), try uuid("issue"))
+      return ["ok": true, "applied": reason == nil, "error": reason ?? ""]
 
     case "loop.list":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }

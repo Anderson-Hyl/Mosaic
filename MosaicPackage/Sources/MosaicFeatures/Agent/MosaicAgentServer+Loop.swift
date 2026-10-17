@@ -202,6 +202,9 @@ extension MosaicAgentServer {
   public func advanceLoop(_ id: UUID, decision: LoopDecisionContext? = nil) async throws {
     guard var task = loopTask(id) else { throw MCPToolFailure("Target not found.") }
     guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The plan or attempt was updated. Read the current version, then confirm.") }
+    guard task.blockingIssue(onStep: task.activeStepID) == nil,
+      task.blockingIssue(affecting: task.activeStepID) == nil
+    else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
     guard loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID) else { throw MCPToolFailure("The original session is not connected, or the connection is gone.") }
     if task.phase == .awaitingReview {
       task.phase = .completed
@@ -214,15 +217,48 @@ extension MosaicAgentServer {
     try await startLoopAttempt(task, feedback: task.feedback)
   }
 
+  /// Records a user-reported problem. It never dispatches work; if the
+  /// reported step is before the current one, the task stops where it is.
+  public func reportLoopIssue(_ id: UUID, stepID: UUID, text: String) throws {
+    guard let task = loopTask(id), task.isOpen else {
+      throw MCPToolFailure("This task is no longer open, so the problem was not recorded.")
+    }
+    let updated = task.reportingIssue(text, onStep: stepID)
+    guard updated != task else {
+      throw MCPToolFailure("Write what is wrong, or this problem is already on the step.")
+    }
+    if updated.phase == .paused, task.phase != .paused {
+      cancelLoopChecks(source: task.sourceTileID)
+    }
+    try saveLoop(updated)
+  }
+
+  /// The user chose to continue with a known problem. The record stays; it is
+  /// not marked resolved and no old implementation permit returns.
+  public func deferLoopIssue(_ id: UUID, issueID: UUID) throws {
+    guard let task = loopTask(id), task.isOpen else {
+      throw MCPToolFailure("This task is no longer open.")
+    }
+    let updated = task.deferringIssue(issueID)
+    guard updated != task else { throw MCPToolFailure("That problem is no longer waiting for a decision.") }
+    try saveLoop(updated)
+  }
+
   public func retryLoop(_ id: UUID, prompt: String, decision: LoopDecisionContext? = nil) async throws {
     guard let task = loopTask(id), task.phase == .awaitingReview,
       !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("Write what this step needs to fix first.") }
+    guard task.blockingIssue(onStep: task.activeStepID) == nil,
+      task.blockingIssue(affecting: task.activeStepID) == nil
+    else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
     guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The attempt was updated. Read the current version, then redo.") }
     guard store.state.canvas.loopArmed.contains(task.sourceTileID) else { throw MCPToolFailure("Turn on Task loop first.") }
     try await startLoopAttempt(task, feedback: prompt)
   }
 
   private func startLoopAttempt(_ original: LoopTask, feedback: String) async throws {
+    guard original.blockingIssue(onStep: original.activeStepID) == nil,
+      original.blockingIssue(affecting: original.activeStepID) == nil
+    else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
     guard let session = original.sourceSessionID, !loopBusySessions.contains(session),
       loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
       (managedAgents?.owns(original.sourceTileID) == true || terminalRuntime.isRunning(CanvasNodeID(rawValue: original.sourceTileID))) else {

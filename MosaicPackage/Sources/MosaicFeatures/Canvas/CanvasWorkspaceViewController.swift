@@ -95,6 +95,8 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
+  public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
+  public var onLoopIssueDeferred: ((UUID, UUID) -> Void)?
   public var onLoopArmToggle: ((CanvasNodeID, Bool) -> Void)?
   public var onCreateWorkspace: ((CanvasRect?) -> Void)?
   public var onChooseAgentIdentity: ((CanvasPoint) -> Void)?
@@ -466,6 +468,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.loopNextStepOpened = { [weak self] taskID in
       self?.store.send(.loopNextStepOpened(taskID))
+    }
+    workspace.canvasView.callbacks.loopIssueReportRequested = { [weak self] taskID, stepID in
+      self?.onLoopIssueReportRequested?(taskID, stepID)
+    }
+    workspace.canvasView.callbacks.loopIssueDeferred = { [weak self] taskID, issueID in
+      self?.onLoopIssueDeferred?(taskID, issueID)
     }
     workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
       self?.store.send(.loopAttemptSelected(taskID, index))

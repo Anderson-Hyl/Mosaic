@@ -486,4 +486,31 @@ struct LoopFlowTests {
     #expect(h.task.runID == run)
   }
 
+  @Test func reportingAProblemStopsTheTaskAndKeepsItInTheRecord() async throws {
+    let h = try await harness()
+    let snapshot = LoopSnapshot.make(head: "abc", status: "", diff: "")
+    let roomID = try #require(h.store.state.roomID)
+    var task = LoopTask(
+      id: UUID(), roomID: roomID, sourceTileID: h.source, directory: "/tmp",
+      revisions: [LoopRevision(
+        goal: "Read the room", understanding: "Two steps", acceptance: "Both read clearly",
+        stepTitle: "One", steps: ["One", "Two"]
+      )],
+      snapshot: snapshot, groups: [], checks: [],
+      docTileID: UUID(), codeTileID: UUID(), verificationTileID: UUID()
+    )
+    task.phase = .awaitingReview
+    h.store.send(.canvas(.loopTaskUpdated(task)))
+    try h.server.reportLoopIssue(task.id, stepID: task.id, text: "The first step is wrong.")
+    let reported = try #require(h.store.state.canvas.loopTasks.first { $0.id == task.id })
+    #expect(reported.phase == .paused)
+    #expect(reported.issues.count == 1)
+    let second = LoopStepProjection.rows(reported)[1].id
+    #expect(reported.blockingIssue(affecting: second) != nil)
+    try h.server.deferLoopIssue(task.id, issueID: reported.issues[0].id)
+    let deferred = try #require(h.store.state.canvas.loopTasks.first { $0.id == task.id })
+    #expect(deferred.issues[0].status == .deferred)
+    #expect(deferred.unresolvedIssues.isEmpty)
+  }
+
 }

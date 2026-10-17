@@ -395,11 +395,16 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   public var recordReuse: LoopRecordReuse?
   public var pointerStepID: UUID?
   public var keptSteps: [LoopKeptStep] = []
+  /// User-reported problems and their current applicability. History stays
+  /// here; the step's own accepted report is never rewritten by an issue.
+  public var issues: [LoopIssue] = []
 
   public var activeStepID: UUID { pointerStepID ?? id }
 
   public var canOpenNextStep: Bool {
-    nextPlacedStepID() != nil && acceptedLiveAttempt
+    guard let next = nextPlacedStepID() else { return false }
+    return acceptedLiveAttempt && blockingIssue(onStep: next) == nil
+      && blockingIssue(affecting: next) == nil
   }
 
   public init(
@@ -444,7 +449,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   public func openingNextStep(codeTileID: UUID, verificationTileID: UUID, attemptID: UUID) -> LoopTask {
-    guard let nextID = nextPlacedStepID(), acceptedLiveAttempt, let latest = attempts.last else { return self }
+    guard let nextID = nextPlacedStepID(), acceptedLiveAttempt, let latest = attempts.last,
+      blockingIssue(onStep: nextID) == nil, blockingIssue(affecting: nextID) == nil
+    else { return self }
     var copy = self
     copy.keptSteps.append(LoopKeptStep(
       stepID: activeStepID,
@@ -638,6 +645,19 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     let readingCurrent = copy.selectedRevision == copy.activeRevision
     copy.activeRevision = copy.revisions.count - 1
+    // A plan revision can move or insert steps after a reported problem. The
+    // report keeps its words and original plan version; the impact list is
+    // recomputed against the plan that is actually adopted now.
+    for index in copy.issues.indices where copy.issues[index].status.blocksAdvance {
+      guard let step = adopted.current.firstIndex(where: { $0.id == copy.issues[index].stepID }) else {
+        copy.issues[index].affectedStepIDs = []
+        copy.issues[index].assumedSerialDependency = false
+        continue
+      }
+      let affected = Array(adopted.current.dropFirst(step + 1).map(\.id))
+      copy.issues[index].affectedStepIDs = affected
+      copy.issues[index].assumedSerialDependency = !affected.isEmpty
+    }
     if readingCurrent {
       copy.selectedRevision = copy.activeRevision
       copy.newerPlanUnseen = false
@@ -858,7 +878,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     case showsChange, showsVerification, recordedWhileClosed, newerPlanUnseen
     case snapshot, groups, checks
     case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
-    case pointerStepID, keptSteps
+    case pointerStepID, keptSteps, issues
   }
 
   public init(from decoder: Decoder) throws {
@@ -909,6 +929,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     recordReuse = try container.decodeIfPresent(LoopRecordReuse.self, forKey: .recordReuse)
     pointerStepID = try container.decodeIfPresent(UUID.self, forKey: .pointerStepID)
     keptSteps = try container.decodeIfPresent([LoopKeptStep].self, forKey: .keptSteps) ?? []
+    issues = try container.decodeIfPresent([LoopIssue].self, forKey: .issues) ?? []
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -943,6 +964,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     try container.encodeIfPresent(pointerStepID, forKey: .pointerStepID)
     if !keptSteps.isEmpty {
       try container.encode(keptSteps, forKey: .keptSteps)
+    }
+    if !issues.isEmpty {
+      try container.encode(issues, forKey: .issues)
     }
   }
 }
@@ -1120,6 +1144,7 @@ public enum LoopPresentation {
       blocks.append(contentsOf: Self.planLines(task, display: display))
       blocks.append(LoopBlock(.meta, "Plan \(task.selectedRevision + 1) / \(task.revisions.count)"))
     }
+    blocks.append(contentsOf: Self.issueBlocks(task))
     let arrivals = Self.lateArrivalLines(task)
     if !arrivals.isEmpty {
       blocks.append(contentsOf: arrivals.map { LoopBlock(.meta, $0) })
@@ -1432,6 +1457,14 @@ public enum LoopPresentation {
     if let limitation = step.limitation {
       blocks.append(LoopBlock(.body, "Limit: \(limitation)"))
     }
+    if let issue = step.issue {
+      blocks.append(LoopBlock(.body, "Reported problem: \(issue.text)"))
+    }
+    if let dependency = step.dependencyIssue {
+      let rows = LoopStepProjection.rows(task)
+      let upstream = rows.first { $0.id == dependency.stepID }?.name ?? "an earlier step"
+      blocks.append(LoopBlock(.body, "Dependency needs review: “\(upstream)” has a reported problem."))
+    }
     if let line = decisionLine(step) {
       blocks.append(LoopBlock(.body, line))
     }
@@ -1488,6 +1521,32 @@ public enum LoopPresentation {
     }
     if rows.contains(where: { $0.placed && !$0.hasOutput }) {
       blocks.append(LoopBlock(.step, "Steps that have not started have no output."))
+    }
+    return blocks
+  }
+
+  static func issueBlocks(_ task: LoopTask) -> [LoopBlock] {
+    guard !task.issues.isEmpty else { return [] }
+    let rows = LoopStepProjection.rows(task)
+    var blocks = [LoopBlock(.title, "Problems")]
+    for issue in task.issues {
+      let owner = rows.first { $0.id == issue.stepID }?.name ?? "A step removed from the plan"
+      blocks.append(LoopBlock(.body, issue.text))
+      let affected = issue.affectedStepIDs.compactMap { id in rows.first { $0.id == id }?.name }
+      var line = "“\(owner)” · \(issue.status.title)"
+      if !affected.isEmpty {
+        line += " · affects \(affected.joined(separator: ", "))"
+      }
+      blocks.append(LoopBlock(.meta, line))
+    }
+    if task.issues.contains(where: { $0.assumedSerialDependency && $0.status.blocksAdvance }) {
+      blocks.append(LoopBlock(
+        .meta,
+        "No explicit dependency was recorded. Later steps are assumed to depend on the reported step; this is an assumption, not proof that they are independent."
+      ))
+    }
+    if let deferred = task.issues.last(where: { $0.status == .deferred }) {
+      blocks.append(LoopBlock(.meta, "Continuing with a known problem: \(deferred.text) It is not resolved."))
     }
     return blocks
   }
