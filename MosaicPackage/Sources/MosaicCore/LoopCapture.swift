@@ -152,6 +152,8 @@ private final class CollectedOutput: @unchecked Sendable {
   }
 }
 
+/// Legacy JSON archive. New writes go to `LoopTaskStore`; this only remains as
+/// the source for the one-time SQLite migration.
 public enum LoopTaskArchive {
   public static func load(roomID: UUID) -> [LoopTask] {
     (try? loadAll())?.filter { $0.roomID == roomID } ?? []
