@@ -141,3 +141,13 @@ Grok 1.0.52 的 hooks 在超时/崩溃时可能放行，用户的 `!` bash 命�
 3. 按 Esc 退出最大化可看到左侧的 Demo request、中间的 Doc、右侧的 Code 与下方 Verification。
 4. 再执行一次 `loop.demo` 会替换上一次的模拟 task，不会叠加 Doc。
 5. 当前房间里的非 loop 测试 tile 不会被这个命令删除；需要干净房间时应另建房间或手动清理。
+
+
+## HTML 阅读面（2026-10-17）
+
+1. 在 Task loop 房间执行 `loop.demo`，Doc 会最大化。等待正文出现后，确认显示 Goal、Understanding、Acceptance、Plan、Source；Fold/Pin 和原生 step spine 在最大化时不显示。
+2. 点击 Plan 里的步骤，应和 native step spine 一样进入该步骤的阅读状态；右键步骤应出现 `Report a problem…` 与 `Dependencies…`。
+3. 按 Esc 应退出最大化。退出后普通 `.preview` tile 仍为 native 渲染，step spine、连线和右键菜单保持不变。
+4. 选中/最大化 Code 或 Verification 时，正文应使用同一 HTML 模板；diff 保留 `+/-` 和等宽换行，checks 保留名称、命令、退出结果和 verdict。
+5. HTML 不应加载网络资源；Goal 中的 `<script>` 等文本应显示为文字，不执行。
+6. 只在 focused/maximized 时创建 WebView。普通 preview 不应为每个 loop tile 常驻一个 WebKit 进程。

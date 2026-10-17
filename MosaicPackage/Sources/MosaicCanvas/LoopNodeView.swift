@@ -94,6 +94,9 @@ final class LoopNodeView: NSView {
   private let verifyBody = NSTextView()
   private let columnDivider = NSView()
   private let stepsHost = LoopStepListView()
+  private var htmlHost: LoopHTMLReadingView?
+  private var isMaximized = false
+  private var useHTMLReading = false
   private var zoneBlocks: [LoopBlock] = []
   private var readingFocus: LoopReadingFocus = .overview
   private var readingFrame: ReadingFrame = .stack
@@ -298,8 +301,12 @@ final class LoopNodeView: NSView {
     self.tier = tier
     self.theme = theme
     self.task = task
+    self.isMaximized = isMaximized
     binding = LoopTileBinding.parse(content: node.content)
     role = binding?.role ?? roleFor(node.kind)
+    useHTMLReading = (isMaximized || tier == .live) && tier != .thumbnail
+      && (role == .doc || role == .code || role == .verification)
+    htmlHost?.onEscape = isMaximized ? { [weak self] in self?.onRequestToggleMaximize?() } : nil
     titleLabel.stringValue = node.profileTitle
     titleLabel.textColor = theme.colors.text
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
@@ -309,7 +316,17 @@ final class LoopNodeView: NSView {
     layer?.borderColor = theme.colors.accent.cgColor
     columnDivider.layer?.backgroundColor = theme.colors.subtleBorder.cgColor
     let showsBody = tier != .thumbnail
-    scroll.isHidden = !showsBody
+    scroll.isHidden = !showsBody || useHTMLReading
+    htmlHost?.isHidden = !useHTMLReading
+    if useHTMLReading {
+      columnHost.isHidden = true
+      focusControl.isHidden = true
+      if isMaximized {
+        stepsHost.isHidden = true
+        foldButton.isHidden = true
+        pinButton.isHidden = true
+      }
+    }
     let showsPlan = showsBody && role == .doc && (task?.revisions.count ?? 0) > 1
     revisions.isHidden = !showsPlan
     foldButton.isHidden = !showsBody || role != .doc
@@ -447,8 +464,19 @@ final class LoopNodeView: NSView {
       if onHoldRevision != nil { return }
       keepDocOffset = false
     }
+    if useHTMLReading {
+      scroll.isHidden = true
+      columnHost.isHidden = true
+      focusControl.isHidden = true
+      if isMaximized {
+        stepsHost.isHidden = true
+        foldButton.isHidden = true
+        pinButton.isHidden = true
+      }
+    }
     paint()
     syncSteps()
+    updateHTMLReading()
     scheduleLiveRead()
   }
 
@@ -557,13 +585,14 @@ final class LoopNodeView: NSView {
     let rowHeight = CGFloat(LoopStepLayout.rowHeight)
     let noteHeight: CGFloat = showsNote ? 18 : 0
     stepsGap?.constant = marks.isEmpty ? 0 : LoopDocChrome.stripGap
-    stepsHeight?.constant = marks.isEmpty ? 0 : rowHeight * CGFloat(marks.count) + noteHeight
-    stepsHost.isHidden = marks.isEmpty
+    stepsHeight?.constant = (useHTMLReading && isMaximized) ? 0 : (marks.isEmpty ? 0 : rowHeight * CGFloat(marks.count) + noteHeight)
+    stepsHost.isHidden = (useHTMLReading && isMaximized) || marks.isEmpty
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
+    if useHTMLReading && isMaximized { return }
     let rowHeight = CGFloat(LoopStepLayout.rowHeight)
     let width = stepsHost.bounds.width
     for (index, label) in stepLabels.enumerated() {
@@ -654,6 +683,12 @@ final class LoopNodeView: NSView {
   }
 
   private func applyReadingLayout(_ frame: ReadingFrame) {
+    if useHTMLReading {
+      scroll.isHidden = true
+      columnHost.isHidden = true
+      if isMaximized { stepsHost.isHidden = true }
+      return
+    }
     readingFrame = frame
     let showsBody = tier != .thumbnail
     let zones = LoopZoneLayout.split(zoneBlocks)
@@ -849,6 +884,70 @@ final class LoopNodeView: NSView {
     return result
   }
 
+  private func ensureHTMLHost() -> LoopHTMLReadingView {
+    if let htmlHost { return htmlHost }
+    let host = LoopHTMLReadingView()
+    host.translatesAutoresizingMaskIntoConstraints = false
+    host.isHidden = true
+    addSubview(host)
+    host.onSelectStep = { [weak self] stepID in
+      guard let self, let task = self.task else { return }
+      self.onSelectReading?(task.id, stepID)
+    }
+    host.onStepMenu = { [weak self] stepID, point in
+      self?.showHTMLStepMenu(stepID, at: point)
+    }
+    host.onEscape = isMaximized ? { [weak self] in self?.onRequestToggleMaximize?() } : nil
+    NSLayoutConstraint.activate([
+      host.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
+      host.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
+      host.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: 8),
+      host.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8),
+    ])
+    htmlHost = host
+    return host
+  }
+
+  private func updateHTMLReading() {
+    guard useHTMLReading, let task,
+      let doc = LoopHTMLDocument.make(
+        task: task, role: role, display: currentDisplay(), includePlan: isMaximized)
+    else {
+      htmlHost?.isHidden = true
+      htmlHost?.clear()
+      return
+    }
+    let host = ensureHTMLHost()
+    host.isHidden = false
+    host.render(html: LoopHTMLRenderer.render(doc, role: role, theme: theme))
+  }
+
+  private func showHTMLStepMenu(_ stepID: UUID, at point: NSPoint) {
+    guard let task, let row = LoopStepProjection.rows(task, display: currentDisplay())
+      .first(where: { $0.id == stepID }) else { return }
+    let menu = NSMenu()
+    if row.hasOutput {
+      let report = NSMenuItem(
+        title: "Report a problem…", action: #selector(reportProblem(_:)), keyEquivalent: "")
+      report.target = self
+      report.representedObject = stepID
+      menu.addItem(report)
+    }
+    let dependencies = NSMenuItem(
+      title: "Dependencies…", action: #selector(editDependencies(_:)), keyEquivalent: "")
+    dependencies.target = self
+    dependencies.representedObject = stepID
+    dependencies.isEnabled = task.canEditDependencies && (row.number ?? 0) > 1
+    dependencies.toolTip = (row.number ?? 0) <= 1
+      ? "The first step has no upstream steps." : task.dependencyEditBlockReason
+    menu.addItem(dependencies)
+    guard !menu.items.isEmpty else { return }
+    guard let host = htmlHost else { return }
+    let local = host.convert(point, to: nil)
+    let screen = window?.convertPoint(toScreen: local) ?? local
+    menu.popUp(positioning: nil, at: screen, in: nil)
+  }
+
   private func scheduleLiveRead() {
     refreshTask?.cancel()
     guard let task, task.keptStep(forTile: nodeID.rawValue) == nil,
@@ -865,6 +964,7 @@ final class LoopNodeView: NSView {
         ? LoopPresentation.code(task, live: live, display: display)
         : LoopPresentation.verification(task, live: live, display: display)
       self.present(blocks)
+      self.updateHTMLReading()
     }
   }
 

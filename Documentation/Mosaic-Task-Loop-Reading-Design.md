@@ -1,11 +1,21 @@
 # Task Loop · 阅读与 Markdown 设计
 
-2026-10-15 · 设计讨论稿。依据当前代码、用户提供的 Goal 截图和 [交互与状态提案](Mosaic-AI-Development-Loop-Proposal.md)。2026-10-17 已接入受限的原生 Markdown 阅读层；完整主题、密度切换和表格横向滚动仍待后续。单目标/多步设计的边界仍以原提案为准。
+2026-10-15 · 设计讨论稿。依据当前代码、用户提供的 Goal 截图和 [交互与状态提案](Mosaic-AI-Development-Loop-Proposal.md)。2026-10-17 已接入受限的原生 Markdown 阅读层；同日开始接入固定 HTML 阅读面（见下节），完整主题、密度切换和表格横向滚动仍待后续。单目标/多步设计的边界仍以原提案为准。
 
 打开 [离线截图与主题对照](../Design/TaskLoop/2026-10-15/index.html)。页面包含 42 张真实组件快照，可筛选类型与深浅外观；另有可切换阅读密度、宽度、状态和源码的 Markdown 预览。HTML 预览是排版实验，不能视为原生渲染器或 Task Loop 功能已经实现。
 
 
 ## 0. 2026-10-17 原生阅读层状态
+
+### HTML 阅读面（已接入）
+
+- `MosaicCanvas/LoopHTMLReading.swift` 为 **focused 或 maximized** 的 Doc / Code / Verification 正文提供固定 HTML 模板；普通 `.preview` 和缩略图仍使用原生视图。
+- 最大化 Doc 的 HTML 包含完整 plan；focused 但未最大化的 Doc 不重复 plan，顶部 native step spine 继续负责跳转、右键 Dependencies / Report 和输出端口。这样普通画布树和连线不变。
+- 标题栏、revision/attempt 控件、主操作、输入框、确认流程仍由 AppKit 负责。HTML 只读；步骤点击和右键菜单通过 `WKScriptMessageHandler` 回到 Swift，由 Swift 校验 task/step 后再调用现有动作。
+- 固定模板只接受应用生成的标签和 CSS。Markdown 先转义 `<`，再由 `swift-markdown` 的 `HTMLFormatter` 输出；原始 HTML、图片和 `javascript:` / `data:` 链接被移除。WebView 禁止远程导航，没有外部字体、脚本或网络资源。
+- 当前 HTML 状态：`Accepted`（划线）、`Checks passed`、`Current`、`Needs review`、`Recheck pending`、`Blocked`、`Failed`、`Removed`、`Not started`。`Key` 尚未进入领域模型；`Gates N` 只在显式依赖边存在时作为行内说明。
+- 测试：`MosaicCanvasTests/LoopHTMLReadingTests.swift` 覆盖 Doc plan/状态、HTML 转义、Code diff 和 Verification checks。HTML 视图只在 focused/maximized 时创建，避免每个 preview tile 都常驻 WebKit 进程。
+- 这次实现修订了本文件第 7 节“不以每 Tile 一个 WebView 作为默认方案”：仍不把 WebView 作为所有 tile 的默认渲染器，只在 reading presentation 中启用，并保留 native fallback。
 
 - Doc / Code / Verification 的说明正文现在由 `MarkdownReading` 渲染；标题栏、状态带、步骤行、diff、检查行和操作区仍由结构化数据渲染，不经过 Markdown。
 - 支持 CommonMark 的标题、段落、强调、行内代码、链接、引用、有序/无序嵌套列表、分隔线、fenced code；支持 GFM 表格、删除线和只读任务列表。
@@ -150,7 +160,7 @@
 - [Textual](https://github.com/gonzalezreal/textual) 提供 SwiftUI 的块文档、主题和文本选择能力，值得作为 NSHostingView 内的候选。需要先验证与 Mosaic 的缩放、culling、跨段复制和长文性能配合；不能只看示例截图就确定采用。
 - [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) 官方已标为维护模式并指向 Textual，不建议仅因为熟悉它就作为新的默认依赖。
 
-不以每 Tile 一个 WebView 作为默认方案：当前画布更重视视图数量、选择、滚动和本地语义控制。也不自行写正则 Markdown 解析器。离线预览使用 Marked 仅为让排版方案可交互对比，未添加到 Mosaic 的运行时依赖。
+不以每 Tile 一个 WebView 作为默认方案：当前画布更重视视图数量、选择、滚动和本地语义控制。也不自行写正则 Markdown 解析器。离线预览使用 Marked 仅为让排版方案可交互对比，未添加到 Mosaic 的运行时依赖。2026-10-17：focused/maximized 的 reading presentation 已使用固定 HTML 正文；preview/thumbnail 仍为 native，步骤导航和端口仍走 native spine。
 
 当前 `LoopBlock(tone,text)` 适合过渡输出，但丢失段落语义，不适合长期承载完整 Markdown、代码与检查状态。先在表现层拆分内容类型，保持任务数据和执行控制稳定；再按完整提案演进多步状态，避免把这轮可读性工作扩大成一次全模型重写。
 

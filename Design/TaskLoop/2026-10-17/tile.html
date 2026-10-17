@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task loop · Doc tile</title>
+  <link rel="stylesheet" href="loop.css">
+</head>
+<body>
+  <main class="stage stage--tile">
+    <article class="doc doc--tile">
+      <header class="doc-head">
+        <span class="doc-kind">Doc</span>
+        <span class="doc-title">Empty-room guidance</span>
+        <span class="doc-version">Plan v1</span>
+      </header>
+      <div class="status">
+        <div class="status-line">
+          <span class="status-dot" aria-hidden="true"></span>
+          <strong>Checks passed</strong>
+          <span class="sep">·</span>
+          <span>Waiting for you to review this step</span>
+        </div>
+        <div class="status-meta">Step 1 of 4 · Attempt 1 · plan v1</div>
+      </div>
+      <div class="doc-body">
+        <div class="reading">
+          <section class="goal-block">
+            <p class="kicker">Goal</p>
+            <p class="goal-text">When a room is empty, show a quiet line that explains how to start. Hide it as soon as the first tile or workspace appears.</p>
+          </section>
+          <div class="section-head" style="margin-top: 16px;">
+            <h2>Plan</h2>
+            <span class="section-meta">4 steps</span>
+          </div>
+          <ol class="mini-steps">
+            <li class="mini-step is-current">
+              <span class="mini-num">1</span>
+              <span class="mini-name">Add the empty-room guidance condition</span>
+              <span class="mini-state success">Checks passed</span>
+            </li>
+            <li class="mini-step">
+              <span class="mini-num">2</span>
+              <span class="mini-name">Wire the guidance into the canvas</span>
+              <span class="mini-state">Not started</span>
+            </li>
+            <li class="mini-step">
+              <span class="mini-num">3</span>
+              <span class="mini-name">Keep the lobby unchanged</span>
+              <span class="mini-state">Not started</span>
+            </li>
+            <li class="mini-step">
+              <span class="mini-num">4</span>
+              <span class="mini-name">Run the guidance and canvas checks</span>
+              <span class="mini-state">Not started</span>
+            </li>
+          </ol>
+          <section class="source">
+            <div class="source-line">
+              <span class="source-label">Source</span>
+              <code>/tmp/mosaic-loop-demo</code>
+            </div>
+            <p class="source-note">Bound at creation.</p>
+          </section>
+        </div>
+      </div>
+      <footer class="doc-foot">
+        <div class="actions">
+          <button class="btn ghost" type="button">Redo this step</button>
+          <button class="btn primary" type="button">Accept step report</button>
+        </div>
+      </footer>
+    </article>
+  </main>
+</body>
+</html>

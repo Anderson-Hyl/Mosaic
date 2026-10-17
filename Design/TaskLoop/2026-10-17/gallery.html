@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task loop · Flow tiles</title>
+  <link rel="stylesheet" href="loop.css">
+  <style>
+    .gallery-stage {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 38px 24px 56px;
+    }
+    .gallery-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 22px;
+    }
+    .gallery-title { color: var(--text); font-size: 13px; font-weight: 600; }
+    .gallery-title span { color: var(--muted); font-weight: 400; }
+    .gallery-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .flow-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin: 0 0 30px;
+      padding: 0 0 18px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .flow-chip {
+      padding: 3px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--secondary);
+      background: var(--raised);
+      font-size: 11px;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+    .flow-chip.accent { color: var(--accent); border-color: rgba(111, 173, 247, 0.42); background: var(--accent-wash); }
+    .flow-arrow { color: var(--muted); font-size: 11px; }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 560px);
+      gap: 30px 28px;
+      align-items: start;
+    }
+    figure { margin: 0; }
+    figcaption {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin: 0 2px 8px;
+      color: var(--secondary);
+      font-size: 11px;
+      line-height: 16px;
+    }
+    figcaption strong { color: var(--text); font-weight: 600; }
+    figcaption span { color: var(--muted); }
+
+    .status-line strong.accent { color: var(--accent); }
+    .status-line strong.warning { color: var(--warning); }
+    .status-dot.accent { background: var(--accent); box-shadow: 0 0 0 3px rgba(111, 173, 247, 0.12); }
+    .status-dot.warning { background: var(--warning); box-shadow: 0 0 0 3px rgba(237, 209, 71, 0.12); }
+
+    .note-copy {
+      margin: 6px 0 0;
+      color: var(--text);
+      font-size: 15px;
+      line-height: 24px;
+      font-weight: 500;
+    }
+    .note-eyebrow { margin: 0; color: var(--muted); font-size: 11px; line-height: 17px; }
+
+    .mini-steps {
+      list-style: none;
+      margin: 12px 0 0;
+      padding: 0;
+      border-top: 1px solid var(--border-soft);
+    }
+    .mini-step {
+      display: grid;
+      grid-template-columns: 18px minmax(0, 1fr) auto;
+      gap: 0 8px;
+      align-items: baseline;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .mini-num { color: var(--muted); font: 11px/18px var(--mono); text-align: right; }
+    .mini-name { color: var(--text); font-size: 13px; line-height: 18px; }
+    .mini-state { color: var(--muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+    .mini-state.success { color: var(--success); }
+    .mini-state.warning { color: var(--warning); }
+    .mini-step.is-current {
+      margin: 0 -8px;
+      padding-left: 8px;
+      padding-right: 8px;
+      border-left: 2px solid var(--accent);
+      border-radius: 0 4px 4px 0;
+      background: rgba(111, 173, 247, 0.045);
+    }
+    .mini-step.is-current .mini-num { color: var(--accent); }
+    .mini-step.is-accepted .mini-name {
+      color: var(--secondary);
+      text-decoration-line: line-through;
+      text-decoration-color: var(--muted);
+      text-decoration-thickness: 1px;
+    }
+    .mini-step.is-accepted .mini-num,
+    .mini-step.is-accepted .mini-state { color: var(--success); }
+    .mini-step.is-removed { opacity: .68; }
+    .mini-step.is-removed .mini-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--border); }
+
+    .terminal {
+      margin: 12px 0 0;
+      padding: 12px;
+      border: 1px solid var(--border-soft);
+      border-radius: 6px;
+      background: rgba(14, 18, 23, 0.68);
+      color: var(--secondary);
+      font: 12px/19px var(--mono);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .terminal .prompt { color: var(--accent); }
+    .terminal .ok { color: var(--success); }
+    .agent-prompt {
+      margin: 12px 0 0;
+      color: var(--text);
+      font-size: 13px;
+      line-height: 19px;
+    }
+    .agent-prompt span { color: var(--muted); }
+
+    .file-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0 8px;
+      color: var(--secondary);
+      font-size: 11px;
+      line-height: 17px;
+    }
+    .file-row code { color: var(--text); font-size: 11px; }
+    .diff {
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border-soft);
+      border-radius: 6px;
+      background: rgba(14, 18, 23, 0.68);
+      color: var(--secondary);
+      font: 12px/19px var(--mono);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .diff .add { color: var(--success); }
+    .diff .del { color: var(--danger); }
+    .diff .ctx { color: var(--muted); }
+
+    .checks { margin: 12px 0 0; border-top: 1px solid var(--border-soft); }
+    .check-row {
+      display: grid;
+      grid-template-columns: 18px minmax(0, 1fr) auto;
+      gap: 0 8px;
+      align-items: baseline;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .check-mark { color: var(--success); font-size: 12px; line-height: 18px; }
+    .check-name { color: var(--text); font-size: 13px; line-height: 18px; }
+    .check-detail { color: var(--muted); font-size: 11px; line-height: 17px; }
+    .check-state { color: var(--success); font-size: 11px; line-height: 17px; white-space: nowrap; }
+
+    .doc--tile .doc-foot { bottom: 0; }
+    .doc--tile .doc-body { scrollbar-width: none; }
+    .doc--tile .doc-body::-webkit-scrollbar { display: none; }
+    .doc--tile .goal-text { font-size: 15px; line-height: 23px; }
+    .doc--tile .goal-block { margin-bottom: 16px; }
+    .doc--tile .kicker { margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <main class="gallery-stage">
+    <div class="gallery-head">
+      <div class="gallery-title">Task loop <span>· flow tiles</span></div>
+      <div class="gallery-meta">Dark · default 560 × 460</div>
+    </div>
+    <div class="flow-strip" aria-label="Task loop flow">
+      <span class="flow-chip accent">Request</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Plan</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Implement</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Review</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Change</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Checks</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Issue / recheck</span><span class="flow-arrow">→</span>
+      <span class="flow-chip">Next</span>
+    </div>
+
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><strong>01 · Source</strong><span>Request note</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Note</span>
+            <span class="doc-title">Demo request</span>
+            <span class="doc-version">from you</span>
+          </header>
+          <div class="doc-body">
+            <div class="reading">
+              <p class="note-eyebrow">Goal source</p>
+              <p class="note-copy">Add clear start guidance to an empty room. Keep the lobby unchanged and check the first create.</p>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions"><button class="btn ghost" type="button">Open Doc</button></div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>02 · Doc</strong><span>Plan ready</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Doc</span>
+            <span class="doc-title">Empty-room guidance</span>
+            <span class="doc-version">Plan v1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot accent"></span><strong class="accent">Plan ready</strong><span class="sep">·</span><span>Start when ready</span></div>
+            <div class="status-meta">4 steps · no files changed</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <section class="goal-block">
+                <p class="kicker">Goal</p>
+                <p class="goal-text">Show a quiet start hint in an empty room. Hide it when the first tile appears.</p>
+              </section>
+              <ol class="mini-steps">
+                <li class="mini-step"><span class="mini-num">1</span><span class="mini-name">Add the empty-room guidance condition</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">2</span><span class="mini-name">Wire the guidance into the canvas</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">3</span><span class="mini-name">Keep the lobby unchanged</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">4</span><span class="mini-name">Run the guidance and canvas checks</span><span class="mini-state">Not started</span></li>
+              </ol>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions"><button class="btn primary" type="button">Start step 1</button></div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>03 · Agent</strong><span>Implementing step 1</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Agent</span>
+            <span class="doc-title">Implementing step 1</span>
+            <span class="doc-version">Step 1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot accent"></span><strong class="accent">Implementing</strong><span class="sep">·</span><span>Sources/WorkspaceOpenSpace.swift</span></div>
+            <div class="status-meta">Only step 1 · accepted steps are not redone</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <p class="agent-prompt">Implement only step 1. <span>Keep the lobby unchanged.</span></p>
+              <pre class="terminal"><span class="prompt">$</span> swift test --filter WorkspaceOpenSpaceTests
+read Sources/WorkspaceOpenSpace.swift
+edit Sources/WorkspaceOpenSpace.swift
+<span class="ok">running checks…</span></pre>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">Open session</button>
+              <button class="btn primary" type="button">Stop</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>04 · Doc</strong><span>Awaiting review</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Doc</span>
+            <span class="doc-title">Empty-room guidance</span>
+            <span class="doc-version">Plan v1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot"></span><strong>Checks passed</strong><span class="sep">·</span><span>Waiting for you to review step 1</span></div>
+            <div class="status-meta">Step 1 of 4 · Attempt 1</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <section class="goal-block">
+                <p class="kicker">Goal</p>
+                <p class="goal-text">Show a quiet start hint in an empty room. Hide it when the first tile appears.</p>
+              </section>
+              <ol class="mini-steps">
+                <li class="mini-step is-current"><span class="mini-num">1</span><span class="mini-name">Add the empty-room guidance condition</span><span class="mini-state success">Checks passed</span></li>
+                <li class="mini-step"><span class="mini-num">2</span><span class="mini-name">Wire the guidance into the canvas</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">3</span><span class="mini-name">Keep the lobby unchanged</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">4</span><span class="mini-name">Run the guidance and canvas checks</span><span class="mini-state">Not started</span></li>
+              </ol>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">Redo</button>
+              <button class="btn primary" type="button">Accept step</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>05 · Code</strong><span>Current change</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Code</span>
+            <span class="doc-title">Attempt 1 · current</span>
+            <span class="doc-version">Plan v1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot"></span><strong>Checks passed</strong><span class="sep">·</span><span>Step 1</span></div>
+            <div class="status-meta">bbb733d · uncommitted changes</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <div class="section-head"><h2>Change</h2><span class="section-meta">1 file · +3 −0</span></div>
+              <div class="file-row"><code>Sources/WorkspaceOpenSpace.swift</code><span>1 group</span></div>
+              <pre class="diff"><span class="ctx">@@ -6,6 +6,9 @@</span>
+<span class="ctx"> CanvasGrid()</span>
+<span class="add">+if nodes.isEmpty &amp;&amp; workspaces.isEmpty {</span>
+<span class="add">+    EmptyRoomGuidance()</span>
+<span class="add">+}</span>
+<span class="ctx"> ForEach(nodes)</span></pre>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">Open Doc</button>
+              <button class="btn primary" type="button">Redo step</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>06 · Verification</strong><span>Checks passed</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Verification</span>
+            <span class="doc-title">Step 1 evidence</span>
+            <span class="doc-version">Plan v1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot"></span><strong>2 checks passed</strong><span class="sep">·</span><span>Attempt 1</span></div>
+            <div class="status-meta">bbb733d · current attempt</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <div class="checks">
+                <div class="check-row"><span class="check-mark">✓</span><div><div class="check-name">Guidance visibility</div><div class="check-detail">WorkspaceOpenSpaceTests · exit 0</div></div><span class="check-state">Passed</span></div>
+                <div class="check-row"><span class="check-mark">✓</span><div><div class="check-name">Canvas boundary</div><div class="check-detail">CanvasFeatureTests · exit 0</div></div><span class="check-state">Passed</span></div>
+              </div>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">Open log</button>
+              <button class="btn primary" type="button">Record observation</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>07 · Doc</strong><span>Problem reported</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Doc</span>
+            <span class="doc-title">Empty-room guidance</span>
+            <span class="doc-version">Plan v2</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot warning"></span><strong class="warning">Problem reported</strong><span class="sep">·</span><span>Step 2 needs review</span></div>
+            <div class="status-meta">Guidance appears in the lobby · 1 accepted step</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <section class="goal-block">
+                <p class="kicker">Goal</p>
+                <p class="goal-text">Show a quiet start hint in an empty room. Hide it when the first tile appears.</p>
+              </section>
+              <ol class="mini-steps">
+                <li class="mini-step is-accepted"><span class="mini-num">1</span><span class="mini-name">Add the empty-room guidance condition</span><span class="mini-state success">Accepted</span></li>
+                <li class="mini-step"><span class="mini-num">2</span><span class="mini-name">Wire the guidance into the canvas</span><span class="mini-state warning">Needs review</span></li>
+                <li class="mini-step"><span class="mini-num">3</span><span class="mini-name">Keep the lobby unchanged</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">4</span><span class="mini-name">Run the guidance and canvas checks</span><span class="mini-state">Not started</span></li>
+              </ol>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">Defer</button>
+              <button class="btn primary" type="button">Start repair</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+
+      <figure>
+        <figcaption><strong>08 · Doc</strong><span>Accepted → next step</span></figcaption>
+        <article class="doc doc--tile">
+          <header class="doc-head">
+            <span class="doc-kind">Doc</span>
+            <span class="doc-title">Empty-room guidance</span>
+            <span class="doc-version">Plan v1</span>
+          </header>
+          <div class="status">
+            <div class="status-line"><span class="status-dot"></span><strong>Step 1 accepted</strong><span class="sep">·</span><span>Next step is ready</span></div>
+            <div class="status-meta">1 accepted · 1 current</div>
+          </div>
+          <div class="doc-body">
+            <div class="reading">
+              <section class="goal-block">
+                <p class="kicker">Goal</p>
+                <p class="goal-text">Show a quiet start hint in an empty room. Hide it when the first tile appears.</p>
+              </section>
+              <ol class="mini-steps">
+                <li class="mini-step is-accepted"><span class="mini-num">1</span><span class="mini-name">Add the empty-room guidance condition</span><span class="mini-state success">Accepted</span></li>
+                <li class="mini-step is-current"><span class="mini-num">2</span><span class="mini-name">Wire the guidance into the canvas</span><span class="mini-state">Next</span></li>
+                <li class="mini-step"><span class="mini-num">3</span><span class="mini-name">Keep the lobby unchanged</span><span class="mini-state">Not started</span></li>
+                <li class="mini-step"><span class="mini-num">4</span><span class="mini-name">Run the guidance and canvas checks</span><span class="mini-state">Not started</span></li>
+              </ol>
+            </div>
+          </div>
+          <footer class="doc-foot">
+            <div class="actions">
+              <button class="btn ghost" type="button">View history</button>
+              <button class="btn primary" type="button">Start step 2</button>
+            </div>
+          </footer>
+        </article>
+      </figure>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Task loop · Mid-task plan</title>
+  <link rel="stylesheet" href="loop.css">
+  <style>
+    .doc--max { min-height: 0; }
+    .key-chip {
+      display: inline-flex;
+      align-items: center;
+      height: 17px;
+      margin-left: 6px;
+      padding: 0 5px;
+      border: 1px solid rgba(111, 173, 247, 0.45);
+      border-radius: 4px;
+      color: var(--accent);
+      font: 11px/15px var(--sans);
+      vertical-align: 1px;
+      white-space: nowrap;
+    }
+    .step.is-accepted .step-name {
+      color: var(--secondary);
+      text-decoration-line: line-through;
+      text-decoration-color: var(--muted);
+      text-decoration-thickness: 1px;
+    }
+    .step.is-accepted .step-num,
+    .step.is-accepted .step-status { color: var(--success); }
+    .step.is-removed { opacity: .68; }
+    .step.is-removed .step-name {
+      color: var(--muted);
+      text-decoration-line: line-through;
+      text-decoration-color: var(--border);
+    }
+    .step.is-removed .step-num,
+    .step.is-removed .step-status { color: var(--muted); }
+    .progress-rail {
+      display: flex;
+      gap: 4px;
+      margin: 12px 0 2px;
+    }
+    .progress-rail span {
+      flex: 1;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--raised);
+      border: 1px solid var(--border-soft);
+    }
+    .progress-rail .is-accepted { background: var(--success); border-color: var(--success); }
+    .progress-rail .is-current { background: var(--accent); border-color: var(--accent); }
+    .progress-rail .is-removed { background: transparent; border-style: dashed; }
+    .plan-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px 16px;
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 17px;
+    }
+    .plan-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+    .legend-dot.success { background: var(--success); }
+    .legend-dot.accent { background: var(--accent); }
+    .legend-dot.removed { background: var(--border); }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div>
+      <div class="board-note">
+        <span><strong>Task loop</strong> · Plan states</span>
+        <span>Dark · mid-task example</span>
+      </div>
+      <article class="doc doc--max">
+        <header class="doc-head">
+          <span class="doc-kind">Plan</span>
+          <span class="doc-title">Accepted, key and removed steps</span>
+          <span class="doc-version">Plan v2</span>
+        </header>
+        <div class="status">
+          <div class="status-line">
+            <span class="status-dot" aria-hidden="true"></span>
+            <strong>Checks passed</strong>
+            <span class="sep">·</span>
+            <span>Waiting for you to review this step</span>
+          </div>
+          <div class="status-meta">Step 3 of 5 · Plan v2 · 1 accepted · 1 current · 2 not started · 1 removed</div>
+        </div>
+        <div class="doc-body">
+          <div class="reading">
+            <div class="section-head">
+              <h2>Plan</h2>
+              <span class="section-meta">5 steps</span>
+            </div>
+            <div class="progress-rail" aria-hidden="true">
+              <span class="is-accepted"></span>
+              <span></span>
+              <span class="is-current"></span>
+              <span></span>
+              <span class="is-removed"></span>
+            </div>
+            <ol class="steps">
+              <li class="step is-accepted">
+                <span class="step-num">1</span>
+                <div>
+                  <div class="step-name">Add the empty-room guidance condition</div>
+                  <div class="step-note">Accepted in plan v1</div>
+                </div>
+                <span class="step-status success">✓ Accepted</span>
+              </li>
+              <li class="step">
+                <span class="step-num">2</span>
+                <div>
+                  <div class="step-name">Wire the guidance into the canvas<span class="key-chip">Key</span></div>
+                  <div class="step-note">Gates 4 · depends on 1</div>
+                </div>
+                <span class="step-status">Not started</span>
+              </li>
+              <li class="step is-current">
+                <span class="step-num">3</span>
+                <div>
+                  <div class="step-name">Keep the lobby unchanged</div>
+                  <div class="step-note">Current · independent</div>
+                </div>
+                <span class="step-status success">Checks passed</span>
+              </li>
+              <li class="step">
+                <span class="step-num">4</span>
+                <div>
+                  <div class="step-name">Run the guidance and canvas checks</div>
+                  <div class="step-note">Depends on step 2</div>
+                </div>
+                <span class="step-status">Not started</span>
+              </li>
+              <li class="step is-removed">
+                <span class="step-num">5</span>
+                <div>
+                  <div class="step-name">Verify the first create in the terminal</div>
+                  <div class="step-note">Removed in plan v2</div>
+                </div>
+                <span class="step-status">Removed</span>
+              </li>
+            </ol>
+            <div class="plan-legend">
+              <span><i class="legend-dot success"></i>✓ Accepted</span>
+              <span><i class="legend-dot accent"></i>● Current</span>
+              <span><i class="legend-dot"></i>○ Not started</span>
+              <span><i class="legend-dot removed"></i>– Removed</span>
+              <span><span class="key-chip">Key</span> explicit marker</span>
+            </div>
+          </div>
+        </div>
+        <footer class="doc-foot">
+          <p class="action-note">Static design reference; step rows are not interactive.</p>
+          <div class="actions"><button class="btn ghost" type="button">Back to Doc</button></div>
+        </footer>
+      </article>
+    </div>
+  </main>
+</body>
+</html>
