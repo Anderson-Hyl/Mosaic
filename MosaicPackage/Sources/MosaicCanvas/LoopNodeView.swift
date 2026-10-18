@@ -674,9 +674,18 @@ final class LoopNodeView: NSView {
           blocks.removeAll { $0.tone == .step || $0.text == "Plan steps" }
         }
       }
-    case .code: blocks = LoopPresentation.code(task, display: display)
+    case .code:
+      if !isMaximized {
+        blocks = LoopPresentation.compactCode(task)
+      } else {
+        blocks = LoopPresentation.code(task, display: display)
+      }
     case .verification:
-      blocks = LoopPresentation.verification(task, live: nil, display: display)
+      if !isMaximized {
+        blocks = LoopPresentation.compactVerification(task)
+      } else {
+        blocks = LoopPresentation.verification(task, live: nil, display: display)
+      }
     }
     present(blocks)
   }
@@ -1026,8 +1035,12 @@ final class LoopNodeView: NSView {
       }.value
       guard !Task.isCancelled, let self, let task = self.task else { return }
       let blocks = readingCode
-        ? LoopPresentation.code(task, live: live, display: display)
-        : LoopPresentation.verification(task, live: live, display: display)
+        ? (self.isMaximized
+          ? LoopPresentation.code(task, live: live, display: display)
+          : LoopPresentation.compactCode(task))
+        : (self.isMaximized
+          ? LoopPresentation.verification(task, live: live, display: display)
+          : LoopPresentation.compactVerification(task))
       self.present(blocks)
       self.updateHTMLReading()
     }

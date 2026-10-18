@@ -1375,6 +1375,91 @@ public enum LoopPresentation {
     return blocks
   }
 
+  /// Compact Code tile: intent, diff scale, and checks. The full diff lives in
+  /// the maximized reading surface.
+  public static func compactCode(_ task: LoopTask) -> [LoopBlock] {
+    guard let attempt = task.attempts.indices.contains(task.selectedAttempt)
+      ? task.attempts[task.selectedAttempt] : task.attempts.last
+    else { return [] }
+    var blocks: [LoopBlock] = [LoopBlock(.meta, "Code")]
+    let intent = attempt.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !intent.isEmpty {
+      blocks.append(LoopBlock(.title, "Intent"))
+      blocks.append(LoopBlock(.body, intent))
+    }
+    let files = attempt.groups.flatMap(\.files)
+    let additions = files.reduce(0) { total, file in
+      total + file.patch.split(separator: "\n").filter {
+        $0.hasPrefix("+") && !$0.hasPrefix("+++")
+      }.count
+    }
+    let deletions = files.reduce(0) { total, file in
+      total + file.patch.split(separator: "\n").filter {
+        $0.hasPrefix("-") && !$0.hasPrefix("---")
+      }.count
+    }
+    var change = "\(files.count) file\(files.count == 1 ? "" : "s")"
+    if additions + deletions > 0 { change += " · +\(additions) −\(deletions)" }
+    change += " · \(attempt.snapshot.label)"
+    blocks.append(LoopBlock(.meta, change))
+    if !files.isEmpty {
+      blocks.append(LoopBlock(.title, "Files"))
+      for file in files.prefix(3) {
+        blocks.append(LoopBlock(.path, file.path))
+      }
+      if files.count > 3 {
+        blocks.append(LoopBlock(.meta, "+\(files.count - 3) more"))
+      }
+      if let file = files.first(where: { !$0.patch.isEmpty }) {
+        blocks.append(LoopBlock(.title, "Diff preview"))
+        for line in file.patch.split(separator: "\n", omittingEmptySubsequences: false).prefix(8) {
+          let text = String(line)
+          if text.hasPrefix("+") && !text.hasPrefix("+++") {
+            blocks.append(LoopBlock(.addition, text))
+          } else if text.hasPrefix("-") && !text.hasPrefix("---") {
+            blocks.append(LoopBlock(.deletion, text))
+          } else {
+            blocks.append(LoopBlock(.meta, text))
+          }
+        }
+      }
+    }
+    appendCompactChecks(task, to: &blocks)
+    blocks.append(LoopBlock(.meta, "Open this tile for the full diff."))
+    return blocks
+  }
+
+  /// Compact Verification tile: acceptance and recorded checks.
+  public static func compactVerification(_ task: LoopTask) -> [LoopBlock] {
+    guard let revision = task.revision else { return [] }
+    var blocks: [LoopBlock] = [LoopBlock(.meta, "Verification")]
+    blocks.append(LoopBlock(.title, "Acceptance"))
+    blocks.append(LoopBlock(.body, revision.acceptance))
+    appendCompactChecks(task, to: &blocks)
+    if task.checks.isEmpty {
+      blocks.append(LoopBlock(.meta, "No checks recorded yet."))
+    } else {
+      blocks.append(LoopBlock(.meta, "Open this tile for commands, exit codes and evidence."))
+    }
+    return blocks
+  }
+
+  private static func appendCompactChecks(_ task: LoopTask, to blocks: inout [LoopBlock]) {
+    guard !task.checks.isEmpty else { return }
+    let passed = task.checks.filter { $0.verdict == "Passed" }.count
+    blocks.append(LoopBlock(.title, "Checks"))
+    blocks.append(LoopBlock(
+      .meta, "\(passed) passed" + (passed == task.checks.count ? "" : " · \(task.checks.count - passed) not passed")
+    ))
+    for check in task.checks.prefix(2) {
+      let mark = check.verdict == "Passed" ? "✓" : (check.verdict == "Failed" ? "✕" : "•")
+      blocks.append(LoopBlock(.meta, "\(mark) \(check.name) · \(check.verdict)"))
+      if !check.command.isEmpty {
+        blocks.append(LoopBlock(.meta, check.command))
+      }
+    }
+  }
+
   public static func code(_ task: LoopTask, live: LoopSnapshot? = nil, display: LoopDisplay = .plain) -> [LoopBlock] {
     var blocks: [LoopBlock] = sharedJudgment(task, positioned: false, display: display)
     if task.abandoned {
