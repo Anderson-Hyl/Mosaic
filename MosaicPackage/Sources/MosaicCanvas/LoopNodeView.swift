@@ -530,10 +530,19 @@ final class LoopNodeView: NSView {
       let text = readingThis ? "\(mark.text) · reading" : mark.text
       let label = NSTextField(labelWithString: text)
       let ownsWire = mark.row?.hasOutput == true
-      label.font = ownsWire
+      let current = mark.row?.isPointer == true
+      label.font = (ownsWire || current)
         ? NSFont.systemFont(ofSize: 12, weight: .semibold)
         : NSFont.systemFont(ofSize: 12, weight: .regular)
-      label.textColor = mark.row == nil ? theme.colors.tertiaryText : theme.colors.text
+      if mark.row == nil {
+        label.textColor = theme.colors.tertiaryText
+      } else if current {
+        label.textColor = theme.colors.accent
+      } else if mark.row?.status.lowercased().contains("accepted") == true {
+        label.textColor = theme.colors.grayText
+      } else {
+        label.textColor = theme.colors.text
+      }
       label.lineBreakMode = .byTruncatingTail
       if let reason = mark.row?.keyReason { label.toolTip = "Key: \(reason)" }
       if let row = mark.row, row.placed {
