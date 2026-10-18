@@ -396,7 +396,7 @@ enum LoopHTMLRenderer {
     <style>\(css(theme))</style>
     </head>
     <body>
-    <main class="page">
+    <main class="page tone-\(pillClass)">
       <header class="head">
         <div>
           <p class="crumb">\(LoopHTMLText.escape(doc.eyebrow))</p>
@@ -703,7 +703,7 @@ enum LoopHTMLRenderer {
     .step:hover{background:rgba(255,255,255,.025)}
     .step:last-child{padding-bottom:9px}
     .node{position:absolute;left:9px;top:11px;width:17px;height:17px;border:1px solid var(--border);border-radius:50%;background:var(--surface);color:var(--secondary);font:11px/15px var(--mono);text-align:center}
-    .step.current{background:var(--accent-wash);box-shadow:inset 2px 0 0 var(--accent)}
+    .step.current{background:var(--accent-wash);box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(111,172,247,.10)}
     .step.current .node{background:var(--accent);border-color:var(--accent);color:#08111a;box-shadow:0 0 0 4px rgba(111,172,247,.1)}
     .step.accepted .node{background:var(--success);border-color:var(--success);color:#08130d}
     .step-name{color:var(--text);font-size:13px;line-height:19px;font-weight:500}
@@ -717,12 +717,16 @@ enum LoopHTMLRenderer {
     .step.key .node{box-shadow:0 0 0 3px rgba(232,198,106,.12)}
     .step-key{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
     .rail-foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--border-soft);color:var(--muted);font-size:11px;line-height:16px}
-    .main{padding:28px 36px 26px;border-right:1px solid var(--panel-border);min-width:0;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(45,116,204,.045),rgba(255,255,255,.018) 140px)}
+    .main{padding:28px 36px 26px;border-right:1px solid var(--panel-border);min-width:0;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(45,116,204,.045),rgba(255,255,255,.018) 140px);box-shadow:inset 0 1px 0 rgba(255,255,255,.035),var(--panel-shadow)}
+    .tone-ok .main{background:linear-gradient(180deg,rgba(111,201,154,.055),rgba(255,255,255,.018) 140px);box-shadow:inset 0 1px 0 rgba(111,201,154,.16),var(--panel-shadow)}
+    .tone-warn .main{background:linear-gradient(180deg,rgba(232,198,106,.05),rgba(255,255,255,.018) 140px);box-shadow:inset 0 1px 0 rgba(232,198,106,.16),var(--panel-shadow)}
+    .tone-danger .main{background:linear-gradient(180deg,rgba(240,122,118,.05),rgba(255,255,255,.018) 140px);box-shadow:inset 0 1px 0 rgba(240,122,118,.16),var(--panel-shadow)}
+    .tone-accent .main{background:linear-gradient(180deg,rgba(111,172,247,.06),rgba(255,255,255,.018) 140px);box-shadow:inset 0 1px 0 rgba(111,172,247,.18),var(--panel-shadow)}
     .no-plan .main{border-right:1px solid var(--panel-border)}
-    .goal-label{margin:0 0 7px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+    .goal-label{display:flex;align-items:center;gap:8px;margin:0 0 7px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}.goal-label:before{content:"";width:18px;height:1px;background:var(--accent);opacity:.85}
     .goal{margin:0 0 28px;font:500 22px/32px var(--serif);letter-spacing:-.018em;text-wrap:pretty;white-space:pre-wrap}
     h2{margin:0 0 9px;font-size:16px;line-height:24px;font-weight:600;letter-spacing:-.006em}
-    p{margin:0 0 10px}p:last-child{margin-bottom:0}
+    p{margin:0 0 10px;line-height:24px}p:last-child{margin-bottom:0}
     section{margin:0 0 24px}section:last-child{margin-bottom:0}
     .notice{margin:0 0 20px;padding:9px 12px;border:1px solid var(--border);border-radius:6px;color:var(--secondary);font-size:12px;line-height:18px}
     .context{padding:18px 16px}
