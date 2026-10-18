@@ -7,10 +7,12 @@ compared with the current Doc tile without inventing a second example.
 - `index.html` — original 900 px Doc page.
 - `v2.html` — earlier framed-sheet direction: 1040 px centered card, compact
   status row, 680 px reading column and a 200 px context rail.
-- `v3.html` — current production direction: open workspace, serif title and
-  Goal, left plan rail, right context rail, checks at the end of the reading
-  column. The demo marks step 2 as a Key step; Key is a reading marker, not a
-  gate.
+- `v3.html` — earlier open-workspace direction: serif title and Goal, left
+  plan rail, right context rail. Superseded by v4.
+- `v4.html` — framed-panel direction: three panels on the canvas (Plan /
+  document / context), token-scale type and panel radius 14. Production also
+  adds a document footer and a progress summary in the context rail. The demo
+  marks step 2 as a Key step; Key is a reading marker, not a gate.
 - `tile.html` — default Doc tile, 560 × 460; the body scrolls.
 - `plan-states.html` — focused mid-task plan: accepted, key, current,
   not started and removed rows.
@@ -22,7 +24,8 @@ compared with the current Doc tile without inventing a second example.
   `doc-dark-900.png` is the full 900-wide page; `doc-dark-560.png` is the
   560 × 460 tile at its first scroll position; `plan-states-dark.png` is the
   focused mid-task plan; `flow-tiles-dark.png` is the full flow gallery;
-  `doc-dark-v3.png` is the editorial workspace design;
+  `doc-dark-v3.png` is the open-workspace design;
+  `doc-dark-v4.png` is the framed-panel design;
   `html-reading-live.png` is the app's maximized Doc after `loop.demo`;
   `html-reading-code.png` and `html-reading-verification.png` are the same
   run with `role=code` and `role=verification`. All are 2× captures.

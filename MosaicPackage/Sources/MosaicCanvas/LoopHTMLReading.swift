@@ -231,14 +231,14 @@ struct LoopHTMLDocument {
       snapshotLabel: attempt?.snapshot.label,
       goal: role == .doc ? revision.goal : nil,
       understanding: role == .doc ? revision.understanding : nil,
-      acceptance: role == .doc ? revision.acceptance : nil,
+      acceptance: role == .doc || role == .verification ? revision.acceptance : nil,
       plan: plan,
-      planMeta: "\(plan.count) steps",
+      planMeta: role == .doc ? "\(plan.count) steps" : (attempt?.snapshot.label.split(separator: " · ").first.map(String.init) ?? "No snapshot"),
       dependencies: dependencies,
       issues: role == .doc ? task.unresolvedIssues.map(\.text) : [],
       banner: banner,
       source: role == .doc ? task.directory : nil,
-      codePrompt: role == .code ? attempt?.prompt : nil,
+      codePrompt: role == .code || role == .verification ? attempt?.prompt : nil,
       groups: groups,
       checks: checks
     )
@@ -376,6 +376,8 @@ enum LoopHTMLRenderer {
     }
     let hasPlan = role == .doc && !doc.plan.isEmpty
     let statusMeta = doc.meta.filter { !$0.hasPrefix("Plan v") }.joined(separator: " · ")
+    let footLeft = role == .doc ? "\(doc.badge) · \(doc.planMeta)" : doc.badge
+    let footRight = role == .doc ? "Accepting stops at this step." : doc.planMeta
     let pillClass: String
     switch doc.status.tone {
     case "success": pillClass = "ok"
@@ -412,8 +414,9 @@ enum LoopHTMLRenderer {
           \(doc.banner.map { "<div class=notice>\(LoopHTMLText.escape($0))</div>" } ?? "")
           \(body)
           \(doc.issues.isEmpty ? "" : issues(doc.issues))
+          <footer class="doc-foot"><span>\(LoopHTMLText.escape(footLeft))</span><span>\(LoopHTMLText.escape(footRight))</span></footer>
         </article>
-        \(contextView(doc))
+        \(contextView(doc, role: role))
       </div>
     </main>
     <script>\(script)</script>
@@ -446,7 +449,7 @@ enum LoopHTMLRenderer {
     let accepted = doc.plan.filter { $0.state == .accepted }.count
     let current = doc.plan.filter { $0.state == .current }.count
     let removed = doc.plan.filter { $0.state == .removed }.count
-    let open = doc.plan.filter { $0.state == .notStarted || $0.state == .checksPassed }.count
+    let openCount = doc.plan.filter { $0.state == .notStarted || $0.state == .checksPassed }.count
     let segmentHTML = doc.plan.map { row -> String in
       let cls: String
       switch row.state {
@@ -457,7 +460,7 @@ enum LoopHTMLRenderer {
       }
       return "<span class=\"\(cls)\"></span>"
     }.joined()
-    var meta = "\(current) current · \(open) open"
+    var meta = "\(current) current · \(openCount) open"
     if accepted > 0 { meta = "\(accepted) accepted · " + meta }
     if removed > 0 { meta += " · \(removed) removed" }
     var out = """
@@ -470,11 +473,11 @@ enum LoopHTMLRenderer {
     for row in doc.plan {
       out += planRow(row)
     }
-    out += "</ol></aside>"
+    out += "</ol><p class=rail-foot>Key marks a step to read first; it does not gate execution.</p></aside>"
     return out
   }
 
-  private static func contextView(_ doc: LoopHTMLDocument) -> String {
+  private static func contextView(_ doc: LoopHTMLDocument, role: LoopTileBinding.Role) -> String {
     var out = """
     <aside class="context">
       <div class="context-block">
@@ -487,6 +490,44 @@ enum LoopHTMLRenderer {
         } ?? "")
       </div>
     """
+    let accepted = doc.plan.filter { $0.state == .accepted }.count
+    let current = doc.plan.filter { $0.state == .current }.count
+    let openCount = doc.plan.filter { $0.state == .notStarted || $0.state == .checksPassed }.count
+    let segments = doc.plan.map { row -> String in
+      switch row.state {
+      case .accepted: "done"
+      case .current: "now"
+      case .removed: "removed"
+      default: ""
+      }
+    }.map { "<span class=\"\($0)\"></span>" }.joined()
+    if !doc.plan.isEmpty {
+      out += """
+      <div class="context-block">
+        <p class="label">Progress</p>
+        <div class="context-progress">\(segments)</div>
+        <p class="note">\(accepted) accepted · \(current) current · \(openCount) open</p>
+      </div>
+      """
+    }
+    if role == .code {
+      let files = doc.groups.reduce(0) { $0 + $1.files.count }
+      out += """
+      <div class="context-block">
+        <p class="label">Change</p>
+        <div class="ctx-row"><span>Files</span><b>\(files)</b></div>
+        <div class="ctx-row"><span>Groups</span><b>\(doc.groups.count)</b></div>
+      </div>
+      """
+    } else if role == .verification {
+      let passed = doc.checks.filter(\.passed).count
+      out += """
+      <div class="context-block">
+        <p class="label">Checks</p>
+        <div class="ctx-row"><span>Passed</span><b>\(passed) / \(doc.checks.count)</b></div>
+      </div>
+      """
+    }
     if !doc.dependencies.isEmpty {
       out += """
       <div class="context-block">
@@ -582,6 +623,9 @@ enum LoopHTMLRenderer {
 
   private static func verificationBody(_ doc: LoopHTMLDocument) -> String {
     var out = ""
+    if let acceptance = doc.acceptance, !acceptance.isEmpty {
+      out += "<section><h2>Acceptance</h2>\(LoopHTMLText.markdown(acceptance))</section>"
+    }
     if doc.checks.isEmpty {
       out += "<section><h2>Checks</h2><p class=muted>No checks recorded yet.</p></section>"
     } else {
@@ -594,7 +638,9 @@ enum LoopHTMLRenderer {
   }
 
   private static func checksSection(_ checks: [LoopHTMLDocument.CheckRow]) -> String {
-    var out = "<section class=checks><h2>Checks</h2><div class=check-list>"
+    let passed = checks.filter(\.passed).count
+    let summary = "\(passed) passed" + (checks.count == passed ? "" : " · \(checks.count - passed) not passed")
+    var out = "<section class=checks><div class=section-head><h2>Checks</h2><span class=section-meta>\(summary)</span></div><div class=check-list>"
     for check in checks {
       out += """
       <div class="check-row \(check.passed ? "passed" : "failed")">
@@ -632,29 +678,32 @@ enum LoopHTMLRenderer {
     let warning = hex(c.warning)
     let danger = hex(c.danger)
     return """
-    :root{color-scheme:light dark;--canvas:\(canvas);--surface:\(surface);--surface2:\(surface2);--border:\(border);--border-soft:\(borderSoft);--text:\(text);--secondary:\(secondary);--muted:\(muted);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;--serif:ui-serif,"New York","Iowan Old Style",Georgia,serif}
-    *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(1000px 500px at 50% -12%,rgba(45,116,204,.08),transparent 62%),var(--canvas);color:var(--text);font:15px/25px var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-    .page{width:min(1280px,calc(100% - 48px));margin:0 auto;padding:0 0 48px}
-    .head{display:grid;grid-template-columns:1fr auto;gap:16px 28px;padding:30px 6px 20px;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:20;background:var(--canvas)}
-    .crumb{margin:0 0 9px;color:var(--muted);font-size:11px;line-height:16px;letter-spacing:.02em}
-    h1{margin:0;font:500 32px/39px var(--serif);letter-spacing:-.025em}
-    .head-right{display:flex;align-items:flex-start;gap:8px;padding-top:25px}
-    .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border);border-radius:5px;color:var(--secondary);font-size:11px;line-height:17px;white-space:nowrap}
+    :root{color-scheme:light dark;--canvas:\(canvas);--surface:\(surface);--surface2:\(surface2);--border:\(border);--border-soft:\(borderSoft);--text:\(text);--secondary:\(secondary);--muted:\(muted);--accent:\(accent);--success:\(success);--warning:\(warning);--danger:\(danger);--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;--serif:ui-serif,"New York","Iowan Old Style",Georgia,serif;--panel:rgba(255,255,255,.026);--panel-border:rgba(255,255,255,.075);--panel-shadow:0 18px 50px rgba(0,0,0,.24);--accent-wash:rgba(111,172,247,.09)}
+    *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(900px 460px at 50% -10%,rgba(45,116,204,.10),transparent 60%),linear-gradient(180deg,#0b111a 0%,#090d14 100%);color:var(--text);font:14px/23px var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+    .page{width:min(1280px,calc(100% - 40px));margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding:22px 0 24px}
+    .head{display:grid;grid-template-columns:1fr auto;gap:12px 24px;padding:0 2px 16px;border-bottom:0;position:sticky;top:0;z-index:20;background:linear-gradient(180deg,#0b111a 0%,#0b111a 82%,rgba(11,17,26,.94))}
+    .crumb{margin:0 0 6px;color:var(--muted);font-size:11px;line-height:16px;letter-spacing:.035em}
+    h1{margin:0;font:500 28px/35px var(--serif);letter-spacing:-.022em}
+    .head-right{display:flex;align-items:flex-start;gap:8px;padding-top:18px}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border);border-radius:6px;background:rgba(255,255,255,.025);color:var(--secondary);font-size:11px;line-height:17px;white-space:nowrap}
     .pill.ok{color:var(--success);border-color:rgba(114,201,154,.34)}.pill.warn{color:var(--warning);border-color:rgba(232,198,106,.3)}.pill.danger{color:var(--danger);border-color:rgba(240,122,118,.3)}.pill.accent{color:var(--accent);border-color:rgba(111,172,247,.34)}
     .pill .dot{width:6px;height:6px;border-radius:50%;background:var(--success)}.pill.warn .dot{background:var(--warning)}.pill.danger .dot{background:var(--danger)}.pill.accent .dot{background:var(--accent)}.pill.muted .dot{background:var(--muted)}
-    .meta{margin:12px 0 0;color:var(--muted);font-size:11px;line-height:17px}
-    .workspace{display:grid;grid-template-columns:266px minmax(0,1fr) 216px;gap:0;margin-top:22px}
-    .workspace.no-plan{grid-template-columns:minmax(0,1fr) 216px}
-    .plan{padding:2px 24px 0 6px;border-right:1px solid var(--border-soft);position:sticky;top:calc(var(--head-h, 0px) + 20px);align-self:start}
-    .rail-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 12px}.rail-head .label{margin:0}.rail-head span{color:var(--muted);font-size:11px}
+    .meta{margin:7px 0 0;color:var(--muted);font-size:11px;line-height:17px}
+    .workspace{flex:1;min-height:calc(100vh - 150px);display:grid;grid-template-columns:258px minmax(0,1fr) 214px;gap:12px;margin-top:14px}
+    .workspace.no-plan{grid-template-columns:minmax(0,1fr) 214px}
+    .plan,.main,.context{background:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,.018));border:1px solid var(--panel-border);border-radius:14px;box-shadow:var(--panel-shadow);min-height:0}
+    .plan{padding:18px 14px 18px 18px;border-right:1px solid var(--panel-border);display:flex;flex-direction:column}
+    .rail-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 14px}.rail-head .label{margin:0}.rail-head span{color:var(--muted);font-size:11px}
     .label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
-    .progress{display:flex;gap:4px;margin:0 0 8px}.progress span{height:4px;flex:1;border-radius:99px;background:var(--surface2);border:1px solid var(--border)}.progress .done{background:var(--success);border-color:var(--success)}.progress .now{background:var(--accent);border-color:var(--accent)}.progress .removed{border-style:dashed}
-    .progress-meta{color:var(--muted);font-size:11px;line-height:17px;margin:0 0 22px}
+    .progress{display:flex;gap:4px;margin:0 0 10px}.progress span{height:5px;flex:1;border-radius:99px;background:var(--surface2);border:1px solid var(--border)}.progress .done{background:var(--success);border-color:var(--success)}.progress .now{background:var(--accent);border-color:var(--accent)}.progress .removed{border-style:dashed}
+    .progress-meta{color:var(--muted);font-size:11px;line-height:17px;margin:0 0 18px}
     .steps{position:relative;margin:0;padding:0;list-style:none}
-    .steps:before{content:"";position:absolute;left:8px;top:14px;bottom:20px;width:1px;background:var(--border)}
-    .step{position:relative;padding:0 0 20px 28px;cursor:pointer}
-    .step:last-child{padding-bottom:0}
-    .node{position:absolute;left:0;top:2px;width:17px;height:17px;border:1px solid var(--border);border-radius:50%;background:var(--surface);color:var(--secondary);font:11px/15px var(--mono);text-align:center}
+    .steps:before{content:"";position:absolute;left:18px;top:18px;bottom:18px;width:1px;background:var(--border)}
+    .step{position:relative;padding:9px 8px 9px 34px;margin:0 -8px 2px;border-radius:9px;cursor:pointer}
+    .step:hover{background:rgba(255,255,255,.025)}
+    .step:last-child{padding-bottom:9px}
+    .node{position:absolute;left:9px;top:11px;width:17px;height:17px;border:1px solid var(--border);border-radius:50%;background:var(--surface);color:var(--secondary);font:11px/15px var(--mono);text-align:center}
+    .step.current{background:var(--accent-wash);box-shadow:inset 2px 0 0 var(--accent)}
     .step.current .node{background:var(--accent);border-color:var(--accent);color:#08111a;box-shadow:0 0 0 4px rgba(111,172,247,.1)}
     .step.accepted .node{background:var(--success);border-color:var(--success);color:#08130d}
     .step-name{color:var(--text);font-size:13px;line-height:19px;font-weight:500}
@@ -667,23 +716,26 @@ enum LoopHTMLRenderer {
     .key-chip{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--warning);border-radius:4px;color:var(--warning);font:11px/15px var(--sans);vertical-align:1px}
     .step.key .node{box-shadow:0 0 0 3px rgba(232,198,106,.12)}
     .step-key{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
-    .main{padding:2px 44px 0 44px;border-right:1px solid var(--border-soft);min-width:0}
-    .no-plan .main{border-right:1px solid var(--border-soft)}
-    .goal-label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
-    .goal{margin:0 0 34px;font:500 27px/38px var(--serif);letter-spacing:-.018em;text-wrap:pretty;white-space:pre-wrap}
+    .rail-foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--border-soft);color:var(--muted);font-size:11px;line-height:16px}
+    .main{padding:28px 36px 26px;border-right:1px solid var(--panel-border);min-width:0;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(45,116,204,.045),rgba(255,255,255,.018) 140px)}
+    .no-plan .main{border-right:1px solid var(--panel-border)}
+    .goal-label{margin:0 0 7px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+    .goal{margin:0 0 28px;font:500 22px/32px var(--serif);letter-spacing:-.018em;text-wrap:pretty;white-space:pre-wrap}
     h2{margin:0 0 9px;font-size:16px;line-height:24px;font-weight:600;letter-spacing:-.006em}
     p{margin:0 0 10px}p:last-child{margin-bottom:0}
-    section{margin:0 0 28px}section:last-child{margin-bottom:0}
+    section{margin:0 0 24px}section:last-child{margin-bottom:0}
     .notice{margin:0 0 20px;padding:9px 12px;border:1px solid var(--border);border-radius:6px;color:var(--secondary);font-size:12px;line-height:18px}
-    .context{padding:2px 0 0 24px;position:sticky;top:calc(var(--head-h, 0px) + 20px);align-self:start}
+    .context{padding:18px 16px}
     .context-block{margin:0 0 22px;padding:0 0 18px;border-bottom:1px solid var(--border-soft)}.context-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
     .ctx-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.ctx-row b{color:var(--secondary);font-weight:500;text-align:right}
     .dep-row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;color:var(--secondary);font:11px/17px var(--mono)}.dep-row em{color:var(--muted);font-style:normal;font-family:var(--sans)}
-    .path{display:block;margin:6px 0 5px;padding:3px 6px;border-radius:4px;background:var(--surface2);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
+    .context-progress{display:flex;gap:3px;margin:7px 0 6px}.context-progress span{height:4px;flex:1;border-radius:99px;background:var(--surface2);border:1px solid var(--border)}.context-progress .done{background:var(--success);border-color:var(--success)}.context-progress .now{background:var(--accent);border-color:var(--accent)}.context-progress .removed{border-style:dashed}
+    .path{display:block;margin:6px 0 5px;padding:3px 6px;border-radius:4px;background:rgba(0,0,0,.18);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
     .note{color:var(--muted);font-size:11px;line-height:17px}
-    .checks{margin-top:2px;padding-top:18px;border-top:1px solid var(--border-soft)}
+    .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.section-head h2{margin-bottom:9px}.section-meta{color:var(--muted);font-size:11px;line-height:17px}
+    .checks{margin-top:4px;padding-top:16px;border-top:1px solid var(--border-soft)}
     .checks h2{margin-bottom:6px}.check-list{margin-top:4px;border-top:1px solid var(--border-soft)}
-    .check-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--border-soft);font-size:13px;line-height:19px}.check-row:last-child{border-bottom:0}
+    .check-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--border-soft);font-size:13px;line-height:19px}.check-row:last-child{border-bottom:0}
     .check-mark{color:var(--success);font-size:12px}.check-row.failed .check-mark{color:var(--danger)}
     .check-name{color:var(--text);font-weight:500}.check-detail{color:var(--muted);font-size:11px;line-height:16px}.check-state{color:var(--success);font-size:11px;white-space:nowrap}.check-row.failed .check-state{color:var(--danger)}
     .issues p{padding:8px 10px;border-left:2px solid var(--warning);color:var(--secondary)}
@@ -695,9 +747,10 @@ enum LoopHTMLRenderer {
     .table-scroll{overflow-x:auto;margin:12px 0;border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft)}.main table{border-collapse:collapse;width:100%;min-width:420px;font-size:12px}.main th,.main td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
     .main pre{padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:rgba(0,0,0,.16);font:12px/19px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
     .copy{display:block;width:max-content;margin:2px 0 6px auto;padding:2px 7px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--muted);font:11px/16px var(--sans);cursor:pointer}.copy:hover{color:var(--text);border-color:var(--secondary)}
+    .doc-foot{display:flex;justify-content:space-between;gap:12px;margin-top:auto;padding-top:14px;border-top:1px solid var(--border-soft);color:var(--muted);font-size:11px;line-height:17px}
     a{color:var(--accent)}
-    @media(max-width:1000px){.page{width:calc(100% - 32px)}.head{padding-top:20px}.workspace{grid-template-columns:230px minmax(0,1fr)}.workspace.no-plan{grid-template-columns:1fr}.context{display:none}.main{padding-right:0}.head-right{padding-top:22px}.plan{padding-right:18px}.main{padding-left:28px}}
-    @media(max-width:760px){.workspace,.workspace.no-plan{grid-template-columns:1fr}.plan{display:none}.main{padding:20px 4px 0;border-right:0}.head{grid-template-columns:1fr;padding-top:18px}.head-right{padding-top:0}h1{font-size:25px;line-height:32px}.goal{font-size:22px;line-height:32px}}
+    @media(max-width:1000px){.page{width:calc(100% - 24px)}.workspace{grid-template-columns:230px minmax(0,1fr);min-height:calc(100vh - 140px)}.workspace.no-plan{grid-template-columns:1fr}.context{display:none}.plan{padding-right:14px}.main{padding:24px 26px}.head-right{padding-top:18px}}
+    @media(max-width:760px){.page{width:calc(100% - 24px);padding-top:14px;padding-bottom:18px}.head{grid-template-columns:1fr;position:static;padding-bottom:14px}.head-right{padding-top:0}.workspace,.workspace.no-plan{grid-template-columns:1fr;min-height:0;margin-top:12px}.plan{display:none}.main{padding:22px 18px;border:1px solid var(--panel-border);border-radius:14px}h1{font-size:24px;line-height:31px}.goal{font-size:20px;line-height:29px}}
     """
   }
 

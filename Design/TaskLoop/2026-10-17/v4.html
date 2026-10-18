@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Task loop · Doc v3</title>
+<style>
+:root{color-scheme:dark;--canvas:#0b0f14;--surface:#121820;--surface2:#171f28;--border:#293542;--border-soft:#222c37;--text:#f2f5fa;--secondary:#abb6c4;--muted:#7f8b9a;--accent:#6facf7;--success:#72c99a;--warning:#e8c66a;--mono:"SFMono-Regular","SF Mono",Menlo,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;--serif:ui-serif,"New York","Iowan Old Style",Georgia,serif}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(1000px 500px at 50% -12%,rgba(45,116,204,.08),transparent 62%),var(--canvas);color:var(--text);font:15px/25px var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.page{width:min(1280px,calc(100% - 48px));margin:0 auto;padding:30px 0 48px}
+.head{display:grid;grid-template-columns:1fr auto;gap:16px 28px;padding:0 6px 20px;border-bottom:1px solid var(--border)}
+.crumb{margin:0 0 9px;color:var(--muted);font-size:11px;line-height:16px;letter-spacing:.02em}
+h1{margin:0;font:500 32px/39px var(--serif);letter-spacing:-.025em}
+.head-right{display:flex;align-items:flex-start;gap:8px;padding-top:25px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border);border-radius:5px;color:var(--secondary);font-size:11px;line-height:17px;white-space:nowrap}
+.pill.ok{color:var(--success);border-color:rgba(114,201,154,.34)}.pill .dot{width:6px;height:6px;border-radius:50%;background:var(--success)}
+.meta{margin:12px 0 0;color:var(--muted);font-size:11px;line-height:17px}
+.workspace{display:grid;grid-template-columns:266px minmax(0,1fr) 216px;gap:0;margin-top:22px}
+.plan{padding:2px 24px 0 6px;border-right:1px solid var(--border-soft);position:sticky;top:20px;align-self:start}
+.rail-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 12px}.rail-head .label{margin:0}.rail-head span{color:var(--muted);font-size:11px}
+.label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+.progress{display:flex;gap:4px;margin:0 0 8px}.progress span{height:4px;flex:1;border-radius:99px;background:var(--surface2);border:1px solid var(--border)}.progress .done{background:var(--success);border-color:var(--success)}.progress .now{background:var(--accent);border-color:var(--accent)}
+.progress-meta{color:var(--muted);font-size:11px;line-height:17px;margin:0 0 22px}
+.steps{position:relative;margin:0;padding:0;list-style:none}
+.steps:before{content:"";position:absolute;left:8px;top:14px;bottom:20px;width:1px;background:var(--border)}
+.step{position:relative;padding:0 0 20px 28px}
+.step:last-child{padding-bottom:0}
+.node{position:absolute;left:0;top:2px;width:17px;height:17px;border:1px solid var(--border);border-radius:50%;background:var(--surface);color:var(--secondary);font:11px/15px var(--mono);text-align:center}
+.step.current .node{background:var(--accent);border-color:var(--accent);color:#08111a;box-shadow:0 0 0 4px rgba(111,172,247,.1)}
+.step.accepted .node{background:var(--success);border-color:var(--success);color:#08130d}
+.step-name{color:var(--text);font-size:13px;line-height:19px;font-weight:500}
+.step.current .step-name{font-weight:600}
+.step.accepted .step-name{color:var(--secondary);text-decoration:line-through;text-decoration-color:var(--muted);text-decoration-thickness:1px}
+.step-note{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
+.step-state{margin-top:4px;color:var(--muted);font-size:11px;line-height:16px}.step-state.success{color:var(--success)}.step-state.warning{color:var(--warning)}
+.key-chip{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--warning);border-radius:4px;color:var(--warning);font:11px/15px var(--sans);vertical-align:1px}
+.step.key .node{box-shadow:0 0 0 3px rgba(232,198,106,.12)}
+.step-key{margin-top:2px;color:var(--muted);font-size:11px;line-height:16px}
+.reading{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid var(--accent);border-radius:4px;color:var(--accent);font:11px/15px var(--sans);vertical-align:1px}
+.main{padding:2px 44px 0 44px;border-right:1px solid var(--border-soft)}
+.goal-label{margin:0 0 8px;color:var(--secondary);font-size:11px;line-height:17px;font-weight:500}
+.goal{margin:0 0 34px;font:500 27px/38px var(--serif);letter-spacing:-.018em;text-wrap:pretty}
+h2{margin:0 0 9px;font-size:16px;line-height:24px;font-weight:600;letter-spacing:-.006em}
+p{margin:0 0 10px}p:last-child{margin-bottom:0}
+section{margin:0 0 28px}section:last-child{margin-bottom:0}
+.context{padding:2px 0 0 24px;position:sticky;top:20px;align-self:start}
+.context-block{margin:0 0 22px;padding:0 0 18px;border-bottom:1px solid var(--border-soft)}.context-block:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.ctx-row{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--muted);font-size:11px;line-height:17px}.ctx-row b{color:var(--secondary);font-weight:500;text-align:right}
+.path{display:block;margin:6px 0 5px;padding:3px 6px;border-radius:4px;background:var(--surface2);color:var(--secondary);font:11px/17px var(--mono);overflow-wrap:anywhere}
+.note{color:var(--muted);font-size:11px;line-height:17px}
+.checks{margin-top:2px;padding-top:18px;border-top:1px solid var(--border-soft)}
+.checks-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:6px}.checks-head h2{margin:0}.checks-head span{color:var(--muted);font-size:11px}
+.check{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--border-soft);font-size:13px;line-height:19px}.check:last-child{border-bottom:0}.check .ok{color:var(--success);font-size:12px}.check b{font-weight:500}.check small{display:block;color:var(--muted);font-size:11px;line-height:16px}.check>span:last-child{color:var(--success);font-size:11px;white-space:nowrap}
+@media(max-width:1000px){.page{width:calc(100% - 32px);padding-top:20px}.workspace{grid-template-columns:230px minmax(0,1fr)}.context{display:none}.main{padding-right:0}.head-right{padding-top:22px}.plan{padding-right:18px}.main{padding-left:28px}}
+@media(max-width:760px){.workspace{grid-template-columns:1fr}.plan{display:none}.main{padding:20px 4px 0;border-right:0}.head{grid-template-columns:1fr}.head-right{padding-top:0}.page{padding-top:18px}h1{font-size:25px;line-height:32px}.goal{font-size:22px;line-height:32px}}
+</style>
+<style>
+/* V4 · framed workspace panels */
+:root{--panel:rgba(255,255,255,.026);--panel-border:rgba(255,255,255,.075);--panel-shadow:0 18px 50px rgba(0,0,0,.24);--accent-wash:rgba(111,172,247,.09)}
+html,body{background:radial-gradient(900px 460px at 50% -10%,rgba(45,116,204,.10),transparent 60%),linear-gradient(180deg,#0b111a 0%,#090d14 100%)}
+.page{width:min(1280px,calc(100% - 40px));min-height:100vh;display:flex;flex-direction:column;padding:22px 0 24px}
+.head{position:static;grid-template-columns:1fr auto;gap:12px 24px;padding:0 2px 16px;border-bottom:0;background:transparent}
+.crumb{margin-bottom:6px;font-size:11px;letter-spacing:.035em}
+h1{font-size:28px;line-height:35px}
+.head-right{padding-top:18px}
+.meta{margin-top:7px}
+.pill{border-radius:6px;background:rgba(255,255,255,.025)}
+.workspace{flex:1;min-height:calc(100vh - 150px);grid-template-columns:258px minmax(0,1fr) 214px;gap:12px;margin-top:14px}
+.workspace.no-plan{grid-template-columns:minmax(0,1fr) 214px}
+.plan,.main,.context{background:linear-gradient(180deg,rgba(255,255,255,.032),rgba(255,255,255,.018));border:1px solid var(--panel-border);border-radius:14px;box-shadow:var(--panel-shadow);position:static;align-self:stretch;min-height:0}
+.plan{padding:18px 14px 18px 18px;border-right:1px solid var(--panel-border)}
+.main{padding:28px 36px 26px;border-right:1px solid var(--panel-border);background:linear-gradient(180deg,rgba(45,116,204,.045),rgba(255,255,255,.018) 140px)}
+.context{padding:18px 16px}
+.rail-head{margin-bottom:14px}
+.progress{height:5px;margin-bottom:10px}
+.progress span{height:5px}
+.progress-meta{margin-bottom:18px}
+.steps:before{left:18px;top:18px;bottom:18px}
+.step{padding:9px 8px 9px 34px;margin:0 -8px 2px;border-radius:9px}
+.step:hover{background:rgba(255,255,255,.025)}
+.step.current{background:var(--accent-wash);box-shadow:inset 2px 0 0 var(--accent)}
+.step.current .node{left:9px;top:11px}
+.step .node{left:9px;top:11px}
+.step:last-child{padding-bottom:9px}
+.step-name{font-size:13px;line-height:19px}
+.step-note,.step-state,.step-key{font-size:11px;line-height:16px}
+.goal-label{margin-bottom:7px}
+.goal{font-size:22px;line-height:32px;margin-bottom:28px}
+h2{font-size:16px;line-height:24px}
+p{font-size:14px;line-height:23px}
+section{margin-bottom:24px}
+.checks{margin-top:4px;padding-top:16px}
+.check-row{font-size:13px;line-height:19px;padding:9px 0}
+.context-block{border-color:rgba(255,255,255,.06)}
+.ctx-row{font-size:11px}
+.label{font-size:11px}
+.path{background:rgba(0,0,0,.18)}
+@media(max-width:1000px){.workspace{grid-template-columns:230px minmax(0,1fr)}.context{display:none}.plan{min-height:0}.main{min-height:0}}
+@media(max-width:760px){.page{width:calc(100% - 24px);padding-top:14px}.workspace,.workspace.no-plan{grid-template-columns:1fr;min-height:0}.plan{display:none}.main{padding:22px 18px;border:1px solid var(--panel-border);border-radius:14px}.head{padding-bottom:14px}}
+</style>
+</head><body><main class="page">
+<header class="head"><div><p class="crumb">Task loop / Doc</p><h1>Empty-room guidance</h1><p class="meta">Step 1 of 4 · Attempt 1 · bbb733d</p></div><div class="head-right"><span class="pill ok"><span class="dot"></span>Checks passed</span><span class="pill">Plan v1</span></div></header>
+<div class="workspace"><aside class="plan"><div class="rail-head"><p class="label">Plan</p><span>4 steps</span></div><div class="progress"><span class="now"></span><span></span><span></span><span></span></div><p class="progress-meta">1 current · 3 not started</p><ol class="steps">
+<li class="step current"><span class="node">1</span><div class="step-name">Add the empty-room guidance condition <span class="reading">Reading</span></div><div class="step-note">Gates 1</div><div class="step-state success">Checks passed</div></li>
+<li class="step key"><span class="node">2</span><div class="step-name">Wire the guidance into the canvas <span class="key-chip">Key</span></div><div class="step-note">Depends on 1</div><div class="step-key">This is the behavior the room actually shows.</div><div class="step-state">Not started</div></li>
+<li class="step"><span class="node">3</span><div class="step-name">Keep the lobby unchanged</div><div class="step-state">Not started</div></li>
+<li class="step"><span class="node">4</span><div class="step-name">Run the guidance and canvas checks</div><div class="step-note">Independent · corrected</div><div class="step-state">Not started</div></li>
+</ol></aside>
+<article class="main"><p class="goal-label">Goal</p><p class="goal">When a room is empty, show a quiet line that explains how to start. Hide it as soon as the first tile or workspace appears.</p>
+<section><h2>Understanding</h2><p>A new room has no tiles or workspaces. The guidance sits above the canvas; the lobby, persistence and undo are unchanged.</p></section>
+<section><h2>Acceptance</h2><p>Empty room shows it; the first tile hides it. Persistence and undo stay untouched.</p></section>
+<section class="checks"><div class="checks-head"><h2>Checks</h2><span>2 passed</span></div><div class="check"><span class="ok">✓</span><div><b>Guidance visibility</b><small>WorkspaceOpenSpaceTests · 4 tests</small></div><span>Passed</span></div><div class="check"><span class="ok">✓</span><div><b>Canvas boundary</b><small>CanvasFeatureTests · 18 tests</small></div><span>Passed</span></div></section>
+</article>
+<aside class="context"><div class="context-block"><p class="label">This step</p><div class="ctx-row"><span>Status</span><b>Checks passed</b></div><div class="ctx-row"><span>Attempt</span><b>1</b></div><div class="ctx-row"><span>Snapshot</span><b>bbb733d</b></div></div><div class="context-block"><p class="label">Source</p><code class="path">/tmp/mosaic-loop-demo</code><p class="note">Bound at creation.</p></div></aside></div>
+</main></body></html>
