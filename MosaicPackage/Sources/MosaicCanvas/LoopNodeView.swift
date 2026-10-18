@@ -657,9 +657,13 @@ final class LoopNodeView: NSView {
     let display = currentDisplay()
     switch role {
     case .doc:
-      blocks = LoopPresentation.doc(task, display: display)
-      if LoopStepProjection.rows(task, display: display).isEmpty == false {
-        blocks.removeAll { $0.tone == .step || $0.text == "Plan steps" }
+      if !isMaximized, tier != .thumbnail {
+        blocks = LoopPresentation.compactDoc(task, display: display)
+      } else {
+        blocks = LoopPresentation.doc(task, display: display)
+        if LoopStepProjection.rows(task, display: display).isEmpty == false {
+          blocks.removeAll { $0.tone == .step || $0.text == "Plan steps" }
+        }
       }
     case .code: blocks = LoopPresentation.code(task, display: display)
     case .verification:
@@ -864,6 +868,10 @@ final class LoopNodeView: NSView {
       case .step:
         font = .systemFont(ofSize: 13)
         color = theme.colors.text
+      case .goal:
+        font = NSFont(name: "NewYork-Regular", size: 18)
+          ?? .systemFont(ofSize: 18, weight: .regular)
+        color = theme.colors.text
       case .raw:
         font = .systemFont(ofSize: 13)
         color = theme.colors.text
@@ -894,6 +902,11 @@ final class LoopNodeView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 6
         paragraph.paragraphSpacing = 12
+        attributes[.paragraphStyle] = paragraph
+      } else if block.tone == .goal {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        paragraph.paragraphSpacing = 8
         attributes[.paragraphStyle] = paragraph
       }
       result.append(NSAttributedString(string: block.text + "\n", attributes: attributes))

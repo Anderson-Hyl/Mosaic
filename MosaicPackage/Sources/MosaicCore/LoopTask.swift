@@ -1137,6 +1137,8 @@ public struct LoopBlock: Equatable, Sendable {
     case historical
     case current
     case step
+    /// A compact Doc's hero sentence. Rendered with the reading serif.
+    case goal
   }
 
   public var tone: Tone
@@ -1312,6 +1314,64 @@ public enum LoopPresentation {
       LoopBlock(.path, task.directory),
       LoopBlock(.meta, "Bound when this Doc was created. A later cd in the terminal does not change it."),
     ])
+    return blocks
+  }
+
+  /// The 560-wide Doc tile. It keeps the first screen to the Goal, status,
+  /// acceptance, and checks; the native step spine owns the plan.
+  public static func compactDoc(
+    _ task: LoopTask, display: LoopDisplay = .plain
+  ) -> [LoopBlock] {
+    guard let revision = task.revision else { return [] }
+    var blocks: [LoopBlock] = [
+      LoopBlock(.meta, "Goal"),
+      LoopBlock(.goal, revision.goal),
+    ]
+    let step = LoopStepProjection.current(task) ?? LoopStepProjection.reading(task)
+    var status: String
+    if let step, !step.visibleJudgment.isEmpty {
+      status = step.visibleJudgment.prefix(1).uppercased() + step.visibleJudgment.dropFirst()
+    } else {
+      status = task.phase.title
+    }
+    status += " · Plan v\(task.selectedRevision + 1) · Attempt \(task.selectedAttempt + 1)"
+    blocks.append(LoopBlock(.meta, status))
+    if task.phase != .planning {
+      blocks.append(LoopBlock(.title, "Acceptance"))
+      blocks.append(LoopBlock(.body, revision.acceptance))
+    }
+    if !task.checks.isEmpty {
+      let passed = task.checks.filter { $0.verdict == "Passed" }.count
+      blocks.append(LoopBlock(.title, "Checks"))
+      blocks.append(LoopBlock(.meta, "\(passed) passed" + (passed == task.checks.count ? "" : " · \(task.checks.count - passed) not passed")))
+      for check in task.checks.prefix(2) {
+        let mark = check.verdict == "Passed" ? "✓" : (check.verdict == "Failed" ? "✕" : "•")
+        blocks.append(LoopBlock(.meta, "\(mark) \(check.name) · \(check.verdict)"))
+      }
+    }
+    if let issue = task.unresolvedIssues.first {
+      blocks.append(LoopBlock(.title, "Problem"))
+      blocks.append(LoopBlock(.body, issue.text))
+    }
+    switch task.phase {
+    case .planReady:
+      blocks.append(LoopBlock(.meta, "Start this step from the tile action."))
+    case .implementing:
+      blocks.append(LoopBlock(.meta, "Implementation is running in the original session."))
+    case .awaitingReview, .paused:
+      blocks.append(LoopBlock(.meta, "Accepting stops at this step; the next step does not start."))
+    case .planning:
+      blocks.append(LoopBlock(.meta, task.feedback.isEmpty ? "Planning in the original session." : task.feedback))
+    case .stopping:
+      blocks.append(LoopBlock(.meta, "Waiting for the stop receipt. Existing changes are kept."))
+    case .executionUnknown:
+      blocks.append(LoopBlock(.meta, "Confirm the original terminal; this tile will not continue on its own."))
+    case .legacy, .completed:
+      break
+    }
+    for note in Self.readingNotes(task, display: display) {
+      blocks.append(LoopBlock(.meta, note))
+    }
     return blocks
   }
 

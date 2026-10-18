@@ -26,6 +26,7 @@ compared with the current Doc tile without inventing a second example.
   focused mid-task plan; `flow-tiles-dark.png` is the full flow gallery;
   `doc-dark-v3.png` is the open-workspace design;
   `doc-dark-v4.png` is the framed-panel design;
+  `compact-doc-v4.png` is the native 560 × 460 compact Doc;
   `html-reading-live.png` is the app's maximized Doc after `loop.demo`;
   `html-reading-code.png` and `html-reading-verification.png` are the same
   run with `role=code` and `role=verification`. All are 2× captures.

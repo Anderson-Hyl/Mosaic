@@ -11,6 +11,7 @@
 
 - `MosaicCanvas/LoopHTMLReading.swift` 为 **focused 或 maximized** 的 Doc / Code / Verification 正文提供固定 HTML 模板；普通 `.preview` 和缩略图仍使用原生视图。
 - v2 采用过居中的 1040 pt sheet；v3 改为开放式 workspace；当前 v4 进一步改成 canvas 上的三块 framed panel：左侧 Plan、中间阅读文档、右侧上下文。标题与 Goal 使用 serif，正文使用 14/23 的阅读比例，面板使用 Mosaic 的 radius 14 和 slate 表面。页脚和右侧 Progress 补足短文档的空白；Plan rail 底部说明 Key 只是阅读标记。参考了 Linear Method、Fumadocs、Nextra 和 Starlight 的层级与留白，但没有复制模板或第二套色板。
+- 默认 560 × 460 Doc 不再复用完整文档正文：native compact projection 先显示 serif Goal、状态、Acceptance 和 Checks 摘要；步骤列表仍由 native spine 负责，不重复渲染 Plan。这样既保留输出端口和原生菜单，又避免默认 tile 变成一块未排版的文本。
 - `LoopRevision` 增加可选 `title`；Doc tile 的 native 标题和最大化标题优先使用它，旧计划没有标题时退回 `stepTitle`。
 - 最大化 Doc 的 HTML 包含完整 plan；focused 但未最大化的 Doc 不重复 plan，顶部 native step spine 继续负责跳转、右键 Dependencies / Report 和输出端口。这样普通画布树和连线不变。
 - 标题栏、revision/attempt 控件、主操作、输入框、确认流程仍由 AppKit 负责。HTML 只读；步骤点击和右键菜单通过 `WKScriptMessageHandler` 回到 Swift，由 Swift 校验 task/step 后再调用现有动作。
