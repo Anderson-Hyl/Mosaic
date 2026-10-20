@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Task Loop commands. Talks to Mosaic's real task service; never drives UI."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import time
+import uuid
+
+SUPPORT = Path.home() / 'Library/Application Support/Mosaic Debug'
+
+
+def exchange(path, payload, timeout=30):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(timeout)
+        peer.connect(str(path))
+        peer.sendall(json.dumps(payload, ensure_ascii=False).encode() + b'\n')
+        with peer.makefile('rb') as stream:
+            line = stream.readline(32 * 1024 * 1024)
+        if not line.endswith(b'\n'):
+            raise RuntimeError('Incomplete service response')
+        return json.loads(line)
+
+
+class Client:
+    def __init__(self, control, mcp):
+        self.control, self.mcp = control, mcp
+
+    def command(self, name, **arguments):
+        result = exchange(self.control, {'command': name, 'arguments': arguments})
+        if not result.get('ok'):
+            raise RuntimeError(result.get('error', str(result)))
+        return result
+
+    def tool(self, name, **arguments):
+        result = exchange(self.mcp, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                    'params': {'name': name, 'arguments': arguments}}, 90)
+        if 'error' in result:
+            raise RuntimeError(str(result['error']))
+        payload = result['result']
+        if payload.get('isError'):
+            raise RuntimeError(str(payload.get('content', payload)))
+        if 'structuredContent' in payload:
+            return payload['structuredContent']
+        for part in payload.get('content', []):
+            if part.get('type') == 'text':
+                return json.loads(part['text'])
+        return payload
+
+    def apply(self, action, task, expected, text=None, step=None, role=None,
+              permission_id=None, allowed=None, command_id=None, discovery=None, acceptance=None, evidence=None, timeout=30):
+        args = dict(action=action, task=task, expected=expected,
+                    command_id=command_id or str(uuid.uuid4()))
+        for key, value in dict(text=text, step=step, role=role,
+                               permission_id=permission_id, allowed=allowed, discovery=discovery, acceptance=acceptance, evidence=evidence).items():
+            if value is not None:
+                args[key] = value
+        submitted = self.command('loop.command', **args)
+        operation = submitted['operation']
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            result = self.command('loop.operation', operation=operation)
+            if result['state'] == 'succeeded':
+                return result
+            time.sleep(.1)
+        raise RuntimeError(f'Dispatch still pending; poll: Scripts/loop operation {operation}. Do not resend with a new command ID.')
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--control-socket', default=os.environ.get('MOSAIC_CONTROL_SOCKET', str(SUPPORT / 'control.sock')))
+    p.add_argument('--mcp-socket', default=os.environ.get('MOSAIC_MCP_SOCKET', str(SUPPORT / 'mcp.sock')))
+    sub = p.add_subparsers(dest='verb', required=True)
+    for verb in ['tasks', 'sessions']:
+        sub.add_parser(verb)
+    for verb, identity in [('context', 'task'), ('operation', 'operation')]:
+        sub.add_parser(verb).add_argument(identity)
+    new = sub.add_parser('new-agent', help='Create and prepare a managed agent; does not submit a task')
+    new.add_argument('--directory', required=True)
+    new.add_argument('--adapter', choices=['codex', 'claude'], default='codex')
+    new.add_argument('--title', default='Task Loop CLI')
+    enable = sub.add_parser('enable')
+    enable.add_argument('tile')
+    enable.add_argument('--off', action='store_true')
+    send = sub.add_parser('send', help='Submit the original task to a prepared, enabled agent')
+    send.add_argument('tile')
+    for verb in ['revise-goal', 'revise-step', 'refresh', 'start', 'accept', 'next', 'finish', 'reopen', 'ask', 'retry', 'permission', 'discover', 'adopt', 'append-step']:
+        action = sub.add_parser(verb)
+        action.add_argument('task')
+        action.add_argument('--expected', required=True, help='Exact token returned by context; never auto-approved')
+        action.add_argument('--command-id', help='Retain this UUID when retrying the same request')
+        if verb in ['adopt', 'append-step']:
+            action.add_argument('--discovery', required=True)
+        if verb == 'adopt':
+            action.add_argument('--acceptance', required=True)
+        if verb == 'discover':
+            action.add_argument('--step')
+            action.add_argument('--evidence', default='')
+        if verb in ['revise-step', 'refresh']:
+            action.add_argument('--step', required=True, help='Stable step UUID from context')
+        if verb == 'ask':
+            action.add_argument('--step')
+            action.add_argument('--role', choices=['doc', 'code', 'verification'], default='doc')
+        if verb == 'permission':
+            action.add_argument('--permission-id', required=True)
+            answer = action.add_mutually_exclusive_group(required=True)
+            answer.add_argument('--allow', action='store_true')
+            answer.add_argument('--deny', action='store_true')
+    for name in ['send', 'revise-goal', 'revise-step', 'reopen', 'ask', 'retry', 'discover', 'append-step']:
+        target = sub.choices[name]
+        text = target.add_mutually_exclusive_group(required=True)
+        text.add_argument('--text')
+        text.add_argument('--text-file', type=Path)
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    client = Client(args.control_socket, args.mcp_socket)
+    text = getattr(args, 'text', None)
+    if getattr(args, 'text_file', None):
+        text = args.text_file.read_text()
+    if args.verb in ['tasks', 'sessions']:
+        return client.command('loop.list' if args.verb == 'tasks' else 'loop.sessions')
+    if args.verb == 'context':
+        return client.command('loop.context', task=args.task)
+    if args.verb == 'operation':
+        return client.command('loop.operation', operation=args.operation)
+    if args.verb == 'enable':
+        return client.command('loop.arm', tile=args.tile, on=not args.off)
+    if args.verb == 'new-agent':
+        directory = Path(args.directory).expanduser().resolve(strict=True)
+        if not directory.is_dir():
+            raise RuntimeError('directory must be a directory')
+        created = client.tool('mosaic_create_tile', kind='agent', adapter=args.adapter,
+                              directory=str(directory), title=args.title)
+        tile = created.get('tile_id') or created.get('id')
+        if not tile:
+            raise RuntimeError('Created tile identity missing: ' + str(created))
+        prepared = client.tool('mosaic_start_terminal', tile_id=tile, focus=False)
+        return dict(tile=tile, preparation=prepared, next='Read sessions; enable only after loopAvailable is true.')
+    if args.verb == 'send':
+        return client.tool('mosaic_send_agent_input', tile_id=args.tile, text=text)
+    return client.apply(args.verb, args.task, args.expected, text=text,
+                        step=getattr(args, 'step', None), role=getattr(args, 'role', None),
+                        permission_id=getattr(args, 'permission_id', None),
+                        allowed=args.allow if args.verb == 'permission' else None,
+                        command_id=args.command_id, discovery=getattr(args, 'discovery', None),
+                        acceptance=getattr(args, 'acceptance', None), evidence=getattr(args, 'evidence', None))
+
+
+if __name__ == '__main__':
+    try:
+        print(json.dumps(main(), ensure_ascii=False, indent=2))
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
+        print(f'loop: {error}', file=sys.stderr)
+        sys.exit(1)

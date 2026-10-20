@@ -94,6 +94,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Creating a workspace belongs to the app feature, not the canvas one.
   /// A non-nil frame comes from the ⌘-drag marquee.
   public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
+  public var onLoopFeedback: ((LoopFeedbackContext, LoopFeedbackIntent, String) async throws -> Void)?
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopIssueReportRequested: ((UUID, UUID) -> Void)?
   public var onLoopDependenciesEditRequested: ((UUID, UUID) -> Void)?
@@ -497,6 +498,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
     workspace.canvasView.callbacks.loopAttemptSelected = { [weak self] taskID, index in
       self?.store.send(.loopAttemptSelected(taskID, index))
     }
+    workspace.canvasView.callbacks.loopFeedback = { [weak self] context, intent, text in
+      guard let feedback = self?.onLoopFeedback else {
+        throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [NSLocalizedDescriptionKey: "The original agent service is not available. Your draft is kept."])
+      }
+      try await feedback(context, intent, text)
+    }
     workspace.canvasView.callbacks.loopRetry = { [weak self] taskID, prompt in
       self?.onLoopRetry?(taskID, prompt)
     }
@@ -505,16 +512,28 @@ public final class CanvasWorkspaceViewController: NSViewController {
     }
     workspace.canvasView.callbacks.loopAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
     workspace.canvasView.callbacks.loopLimitedAccept = { [weak self] decision in
-      self?.store.send(.loopLimitedAccept(decision.taskID, planRevision: decision.planRevision))
+      guard let self, let task = self.store.loopTasks.first(where: { $0.id == decision.taskID }),
+        LoopDecisionContext(task) == decision else { return }
+      self.store.send(.loopLimitedAccept(decision.taskID, planRevision: decision.planRevision))
     }
     workspace.canvasView.callbacks.loopAccept = { [weak self] decision in
-      self?.store.send(.loopAccepted(decision.taskID, planRevision: decision.planRevision))
+      guard let self, let task = self.store.loopTasks.first(where: { $0.id == decision.taskID }),
+        LoopDecisionContext(task) == decision else { return }
+      self.store.send(.loopAccepted(decision.taskID, planRevision: decision.planRevision))
     }
     workspace.canvasView.callbacks.loopReuseRecord = { [weak self] decision in
-      self?.store.send(.loopRecordReused(decision.taskID, planRevision: decision.planRevision))
+      guard let self, let task = self.store.loopTasks.first(where: { $0.id == decision.taskID }),
+        LoopDecisionContext(task) == decision else { return }
+      self.store.send(.loopRecordReused(decision.taskID, planRevision: decision.planRevision))
     }
     workspace.canvasView.callbacks.loopObserve = { [weak self] decision, text in
-      self?.store.send(.loopObservationRecorded(decision.taskID, planRevision: decision.planRevision, text))
+      guard let self, let task = self.store.loopTasks.first(where: { $0.id == decision.taskID }),
+        LoopDecisionContext(task) == decision,
+        let current = LoopStepProjection.current(task), case .limitedAccept = current.decision
+      else { return false }
+      self.store.send(.loopObservationRecorded(decision.taskID, planRevision: decision.planRevision, text))
+      return self.store.loopTasks.first(where: { $0.id == decision.taskID })?.attempts.last?.observation
+        == text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     workspace.canvasView.callbacks.loopRestore = { [weak self] taskID in
       self?.store.send(.loopRestoreSubmitted(taskID))

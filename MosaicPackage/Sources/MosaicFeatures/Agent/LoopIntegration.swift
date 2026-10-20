@@ -102,7 +102,7 @@ public enum LoopIntegration {
     return try Data(contentsOf: output)
   }
 
-  static let exposedTools = ["mosaic_loop_status", "mosaic_loop_begin", "mosaic_loop_plan", "mosaic_loop_change", "mosaic_loop_check", "mosaic_loop_run_check"]
+  static let exposedTools = ["mosaic_loop_reply", "mosaic_loop_status", "mosaic_loop_begin", "mosaic_loop_plan", "mosaic_loop_change", "mosaic_loop_check", "mosaic_loop_run_check"]
 
   /// Returns before the application starts for hook and MCP child processes.
   public static func runCommandLineIfNeeded() -> Bool {

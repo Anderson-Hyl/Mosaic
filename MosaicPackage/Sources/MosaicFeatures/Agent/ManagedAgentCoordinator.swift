@@ -2,6 +2,70 @@ import Foundation
 import MosaicCore
 import MosaicMCP
 
+/// Codex ACP sends the MCP identity in a tool-call notification, then asks
+/// permission with only its ID. Correlation is local to one provider turn.
+struct ManagedAgentToolCallMetadata {
+  static let maximumEntries = 64
+  static let maximumEntryBytes = 32 * 1024
+  private(set) var count = 0
+  private var generation: UUID?
+  private var requestID: String?
+  private var calls: [String: JSONValue] = [:]
+  private var order: [String] = []
+
+  mutating func begin(generation: UUID, requestID: String) {
+    clear()
+    self.generation = generation
+    self.requestID = requestID
+  }
+
+  mutating func clear() {
+    generation = nil
+    requestID = nil
+    calls.removeAll(keepingCapacity: true)
+    order.removeAll(keepingCapacity: true)
+    count = 0
+  }
+
+  mutating func record(_ update: JSONValue, generation: UUID, requestID: String) {
+    guard self.generation == generation, self.requestID == requestID,
+      let id = update["toolCallId"]?.stringValue, !id.isEmpty, id.utf8.count <= 512 else { return }
+    let kind = update["sessionUpdate"]?.stringValue
+    guard kind == "tool_call" || (kind == "tool_call_update" && calls[id] != nil) else { return }
+    let merged = Self.merge(kind == "tool_call" ? [:] : calls[id] ?? [:], update)
+    guard merged.encodedString().utf8.count <= Self.maximumEntryBytes else {
+      calls[id] = nil
+      order.removeAll { $0 == id }
+      count = calls.count
+      return
+    }
+    if calls[id] == nil {
+      if order.count == Self.maximumEntries, let oldest = order.first {
+        order.removeFirst(); calls[oldest] = nil
+      }
+      order.append(id)
+    }
+    calls[id] = merged
+    count = calls.count
+  }
+
+  func resolving(_ call: JSONValue, generation: UUID, requestID: String) -> JSONValue {
+    guard self.generation == generation, self.requestID == requestID,
+      let id = call["toolCallId"]?.stringValue, let original = calls[id] else { return call }
+    return Self.merge(original, call)
+  }
+
+  private static func merge(_ original: JSONValue, _ update: JSONValue) -> JSONValue {
+    guard var object = original.objectValue, let fields = update.objectValue else { return update }
+    for (key, value) in fields {
+      if let previous = object[key], previous.objectValue != nil, value.objectValue != nil {
+        object[key] = merge(previous, value)
+      } else { object[key] = value }
+    }
+    return .object(object)
+  }
+}
+
 @MainActor
 final class ManagedAgentCoordinator {
   private struct Session {
@@ -16,6 +80,7 @@ final class ManagedAgentCoordinator {
     var preparing: Task<Void, Never>?
     var turn: Task<Void, Never>?
     var cancelDispatch: Task<Void, Never>?
+    var toolCalls = ManagedAgentToolCallMetadata()
   }
   private weak var server: MosaicAgentServer?
   private let state: ManagedAgentSessionStore
@@ -192,6 +257,7 @@ final class ManagedAgentCoordinator {
       text.utf8.count <= 64 * 1024 else { throw ACPFailure(message: "Wait for the current turn to end, then submit the complete request.") }
     let requestID = UUID().uuidString
     sessions[id]?.requestID = requestID
+    sessions[id]?.toolCalls.begin(generation: session.generation, requestID: requestID)
     state.entries[id]?.phase = .running
     sessions[id]?.turn = Task { [weak self] in await self?.run(id, generation: session.generation, requestID: requestID, text: text) }
   }
@@ -205,7 +271,8 @@ final class ManagedAgentCoordinator {
       guard decision["decision"] == nil else { throw ACPFailure(message: decision["reason"]?.stringValue ?? "The request was not sent.") }
       let task = server.activeLoop(session: sessionID.lowercased())
       let armed = server.store.state.canvas.loopArmed.contains(id)
-      let mode = armed && task?.phase != .implementing ? session.launch?.planningMode : session.launch?.implementationMode
+      let discussion = server.isLoopDiscussion(sourceID: id, requestID: requestID)
+      let mode = armed && (discussion || task?.phase != .implementing) ? session.launch?.planningMode : session.launch?.implementationMode
       if let mode {
         sessions[id]?.mode = mode
         _ = try await session.connection.request("session/set_mode", ["sessionId": .string(sessionID), "modeId": .string(mode)])
@@ -213,13 +280,18 @@ final class ManagedAgentCoordinator {
           state.entries[id]?.phase == .running else { throw ACPFailure(message: "The request was withdrawn before it was sent.") }
       }
       // Revalidate after changing the provider's permissions, before inference.
-      if armed {
+      if armed && !discussion {
         guard server.loopConnections.isReady(tileID: id, sessionID: sessionID), server.store.state.canvas.loopArmed.contains(id),
           let latest = server.activeLoop(session: sessionID.lowercased()), latest.runID == task?.runID,
           [.planning, .implementing].contains(latest.phase) else { throw ACPFailure(message: "The Loop permit changed. Submit again.") }
       }
-      state.append("\nYou: \(text)\n\nAgent: ", to: id)
-      let context = armed ? task.map(server.loopInstructions) ?? "" : ""
+      if discussion {
+        guard server.isLoopDiscussion(sourceID: id, requestID: requestID),
+          current(id, generation), sessions[id]?.requestID == requestID,
+          state.entries[id]?.phase == .running else { throw ACPFailure(message: "The page discussion was withdrawn before it was sent.") }
+      }
+      state.appendUser(text, to: id)
+      let context = armed && !discussion ? task.map(server.loopInstructions) ?? "" : ""
       dispatched = true
       let response = try await session.connection.request("session/prompt", ["sessionId": .string(sessionID),
         "prompt": [["type": "text", "text": .string(context + "\n\n" + text)]]], timeout: 3600)
@@ -228,6 +300,7 @@ final class ManagedAgentCoordinator {
       server.cancelLoopChecks(source: id)
       _ = try await server.receiveAgentEvent(sourceID: id, event: .init(kind: cancelled ? .turnCancelled : .turnFinished,
         sessionID: sessionID, requestID: requestID, retryingStop: true))
+      state.finishAgentMessage(to: id)
       state.entries[id]?.detail = cancelled ? "This turn was cancelled." : "This turn has ended."
     } catch {
       guard current(id, generation), sessions[id]?.requestID == requestID else { return }
@@ -235,9 +308,12 @@ final class ManagedAgentCoordinator {
       if dispatched {
         server.loopConnections.remove(tileID: id)
         server.checkLoopConnections()
+        server.finishLoopFeedback(sourceID: id, failed: true)
         state.entries[id]?.phase = .failed
         state.entries[id]?.loopAvailable = false
+        state.finishAgentMessage(to: id)
         sessions[id]?.turn = nil
+        sessions[id]?.toolCalls.clear()
         await session.connection.close()
         return
       }
@@ -248,12 +324,15 @@ final class ManagedAgentCoordinator {
     sessions[id]?.cancelDispatch = nil
     sessions[id]?.turn = nil
     sessions[id]?.requestID = nil
+    sessions[id]?.toolCalls.clear()
     state.entries[id]?.phase = .ready
   }
 
   func stop(_ id: UUID) {
+    server?.revokeLoopFeedback(sourceID: id)
     server?.cancelLoopChecks(source: id)
     guard let session = sessions[id] else { return }
+    sessions[id]?.toolCalls.clear()
     if session.sessionID == nil { close(id); return }
     guard session.turn != nil, let sessionID = session.sessionID else { return }
     state.entries[id]?.phase = .stopping
@@ -273,8 +352,10 @@ final class ManagedAgentCoordinator {
   }
 
   func close(_ id: UUID) {
+    server?.revokeLoopFeedback(sourceID: id)
     server?.cancelLoopChecks(source: id)
     guard let session = sessions.removeValue(forKey: id) else { return }
+    server?.finishLoopFeedback(sourceID: id, failed: true)
     session.preparing?.cancel()
     answerPermission(id, false)
     // Closing transport is not a successful cancellation acknowledgement.
@@ -287,6 +368,7 @@ final class ManagedAgentCoordinator {
   func closeAll() { for id in Array(sessions.keys) { close(id) } }
   private func closeConnection(_ id: UUID, generation: UUID) {
     guard current(id, generation), let session = sessions.removeValue(forKey: id) else { return }
+    server?.finishLoopFeedback(sourceID: id, failed: true)
     server?.loopConnections.remove(tileID: id)
     Task { await session.connection.close() }
   }
@@ -313,6 +395,7 @@ final class ManagedAgentCoordinator {
   private func handle(_ id: UUID, generation: UUID, method: String, params: JSONValue, request: Bool) async throws -> JSONValue {
     guard current(id, generation), let session = sessions[id], let server else { throw ACPFailure(message: "The old connection is gone.") }
     if method == "mosaic/connectionClosed" {
+      sessions[id]?.toolCalls.clear()
       server.cancelLoopChecks(source: id)
       state.entries[id]?.loopAvailable = false
       state.entries[id]?.phase = .failed
@@ -320,13 +403,18 @@ final class ManagedAgentCoordinator {
       server.loopConnections.remove(tileID: id)
       answerPermission(id, false)
       server.checkLoopConnections()
+      server.finishLoopFeedback(sourceID: id, failed: true)
       return [:]
     }
     if let source = params["sessionId"]?.stringValue, source != session.sessionID { throw ACPFailure(message: "The session identity does not match.") }
     if method == "session/update" {
       let update = params["update"] ?? [:]
+      if state.entries[id]?.phase == .running, let requestID = session.requestID {
+        sessions[id]?.toolCalls.record(update, generation: generation, requestID: requestID)
+      }
       if update["sessionUpdate"]?.stringValue == "agent_message_chunk", let text = update["content"]?["text"]?.stringValue {
-        state.append(text, to: id)
+        state.appendAgent(text, to: id)
+        server.appendLoopFeedbackReply(sourceID: id, requestID: session.requestID, text: text)
       }
       if update["sessionUpdate"]?.stringValue == "current_mode_update", let mode = update["currentModeId"]?.stringValue,
         let currentMode = session.mode, mode != currentMode, session.turn != nil {
@@ -339,12 +427,14 @@ final class ManagedAgentCoordinator {
     if method == "session/request_permission" {
       // Never turn a provider's permission question into blanket approval.
       // Own MCP task tools validate phase/run again inside the host service.
-      let call = params["toolCall"] ?? [:]
+      let sparseCall = params["toolCall"] ?? [:]
+      let call = session.requestID.map {
+        session.toolCalls.resolving(sparseCall, generation: generation, requestID: $0)
+      } ?? sparseCall
       // Adapters name an MCP tool differently. Claude puts the tool and its
-      // server in its own metadata; Codex asks for an MCP tool approval with
-      // the server on the raw input and no per-tool field at all. Reading only
-      // Claude's shape answered Codex's protocol call as a silent cancellation,
-      // and the turn ended without publishing a plan.
+      // server in its own metadata. Codex may put rawInput only in the earlier
+      // tool_call notification, or ask for a grant for the bounded MCP server.
+      // The approval marker by itself establishes neither server nor tool.
       let claude = call["_meta"]?["claudeCode"]
       let input = call["rawInput"]
       let serverName = claude?["mcpServer"]?["name"]?.stringValue
@@ -356,18 +446,29 @@ final class ManagedAgentCoordinator {
         ?? ""
       // The loop server exposes the protocol tools and nothing else, so its
       // identity is enough for an adapter that names no tool.
-      let ownServer = serverName?.lowercased() == LoopIntegration.pluginName.lowercased()
-        || name.contains(LoopIntegration.pluginName)
+      let pluginName = LoopIntegration.pluginName.lowercased()
+      let ownServer = serverName.map { $0.lowercased() == pluginName }
+        ?? name.lowercased().hasPrefix("mcp__" + pluginName + "__")
       let toolApproval = params["_meta"]?["is_mcp_tool_approval"]?.boolValue == true
       let task = session.sessionID.flatMap { server.activeLoop(session: $0.lowercased()) }
       let ordinary = session.sessionID.flatMap { server.loopOrdinaryPrompts[$0.lowercased()] } != nil
       let active = !ordinary && state.entries[id]?.phase == .running && server.store.state.canvas.loopArmed.contains(id)
         && server.loopConnections.isReady(tileID: id)
+      if server.loopFeedbackTurns[id]?.intent == .ask {
+        let permitted = state.entries[id]?.phase == .running
+          && server.isLoopDiscussion(sourceID: id, requestID: session.requestID)
+          && (serverName == nil || ownServer)
+          && Self.discussionPermissionAllowed(name: name, kind: call["kind"]?.stringValue, ownServer: ownServer)
+        let option = params["options"]?.arrayValue?.first { $0["kind"]?.stringValue == (permitted ? "allow_once" : "reject_once") }
+        if let optionID = option?["optionId"]?.stringValue { return ["outcome": ["outcome": "selected", "optionId": .string(optionID)]] }
+        return ["outcome": ["outcome": "cancelled"]]
+      }
       var permitted = active && ownServer && (name.isEmpty || name.hasSuffix("mosaic_loop_status")
+        || (name.hasSuffix("mosaic_loop_reply") && server.isActiveLoopFeedback(sourceID: id, requestID: session.requestID))
         || (task?.phase == .planning && name.hasSuffix("mosaic_loop_plan"))
         || (task?.phase == .implementing && ["mosaic_loop_change", "mosaic_loop_check", "mosaic_loop_run_check"].contains(where: name.hasSuffix)))
       let permissionDetail = call.encodedString()
-      let mayAsk = state.entries[id]?.phase == .running && permissions[id] == nil && permissionDetail.utf8.count <= 32_000
+      let mayAsk = !ownServer && state.entries[id]?.phase == .running && permissions[id] == nil && permissionDetail.utf8.count <= 32_000
         && (ordinary || (active && (task?.phase == .implementing || toolApproval)))
         && !server.loopHostedChecks.values.contains(where: { $0.sourceID == id && !$0.finished })
         && call["rawInput"]?["run_in_background"]?.boolValue != true
@@ -389,6 +490,21 @@ final class ManagedAgentCoordinator {
     }
     if request { throw ACPFailure(message: "Mosaic does not expose this client capability: \(method)") }
     return [:]
+  }
+
+  static func discussionPermissionAllowed(name: String, kind: String?, ownServer: Bool) -> Bool {
+    if ownServer {
+      // Codex requests a transport grant for this bounded MCP server without
+      // naming the eventual tool. Every mutating host tool rejects Ask again.
+      return name.isEmpty || ["mosaic_loop_status", "mosaic_loop_reply"].contains(where: name.hasSuffix)
+    }
+    let forbidden = ["mosaic_loop_plan", "mosaic_loop_change", "mosaic_loop_check", "mosaic_loop_run_check",
+      "bash", "write", "edit", "notebookedit", "exitplanmode", "exec_command", "run_terminal_command", "search_replace"]
+    let normalized = name.lowercased()
+    if forbidden.contains(where: { normalized == $0 || normalized.hasSuffix("__" + $0) }) { return false }
+    // ACP operation kinds are provider-owned, not user-entered strings. An
+    // unclassified operation must never open the implementation approval UI.
+    return ["read", "search", "fetch"].contains(kind ?? "")
   }
 
   private func answerPermission(_ id: UUID, _ allowed: Bool) {

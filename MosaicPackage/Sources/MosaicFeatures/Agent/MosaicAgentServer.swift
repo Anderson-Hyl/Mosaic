@@ -36,9 +36,12 @@ public final class MosaicAgentServer {
   let loopConnections: LoopConnectionState
   var loopDispatches: [String: LoopToolDispatch] = [:]
   var loopSeenPrompts: Set<String> = []
+  var loopFeedbackTurns: [UUID: LoopFeedbackTurn] = [:]
   private var loopMonitor: Task<Void, Never>?
   var managedAgents: ManagedAgentCoordinator?
   var loopHostedChecks: [UUID: LoopHostedCheck] = [:]
+  var loopCommandOperations: [UUID: JSONValue] = [:]
+  var loopCommandReservations: Set<UUID> = []
 
 
   /// DEBUG / demo only: synthesize a visible Command-drag workspace marquee
@@ -103,6 +106,7 @@ public final class MosaicAgentServer {
   }
 
   public func stop() {
+    for source in Array(loopFeedbackTurns.keys) { revokeLoopFeedback(sourceID: source) }
     for check in loopHostedChecks.values { check.process.cancel() }
     managedAgents?.closeAll()
     loopMonitor?.cancel()
@@ -131,6 +135,7 @@ public final class MosaicAgentServer {
       loopEventTool(),
       loopTransportTool(),
       loopStatusTool(),
+      loopReplyTool(),
       loopBeginTool(),
       loopPlanTool(),
       loopChangeTool(),

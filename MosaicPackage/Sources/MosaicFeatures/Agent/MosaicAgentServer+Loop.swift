@@ -45,6 +45,9 @@ extension MosaicAgentServer {
 
   func checkedLoop(_ arguments: JSONValue, phase: LoopPhase) throws -> LoopTask {
     let id = try parseUUID(arguments["task_id"], field: "task_id")
+    if let task = loopTask(id), loopFeedbackTurns[task.sourceTileID]?.intent == .ask {
+      throw MCPToolFailure("This is a read-only page discussion. It cannot publish a plan, change, or check.")
+    }
     guard let task = loopTask(id), task.phase == phase, task.isOpen,
       store.state.canvas.loopArmed.contains(task.sourceTileID),
       (try? checkedLoopOrigin(arguments)) == task.sourceTileID,
@@ -55,6 +58,10 @@ extension MosaicAgentServer {
   }
 
   func loopInstructions(_ task: LoopTask) -> String {
+    loopPhaseInstructions(task) + "\nLatest shared task context (all modules):\n" + loopSharedAgentContext(task).encodedString()
+  }
+
+  private func loopPhaseInstructions(_ task: LoopTask) -> String {
     let identity = "task_id=\(task.id.uuidString), run_id=\(task.runID?.uuidString ?? "")"
     if let repair = task.repair {
       let step = LoopStepScope.name(task)
@@ -70,12 +77,13 @@ extension MosaicAgentServer {
         : "Run the relevant checks. If the adapter supplies a Mosaic evidence_id, record the check through mosaic_loop_check with that evidence_id and what it proves."
       return """
         Mosaic Task loop is ON (repair). \(identity). Repair ONLY the reported problem on “\(step)”: \(issue)
+        Latest review feedback for this repair attempt: \(task.feedback)
         Work in \(task.directory). Do not redo accepted steps, start a later step, commit, or create rooms to demonstrate the fix. After implementation, inspect the actual diff, then call mosaic_loop_change with task_id, run_id and a summary including your review findings. \(checkInstructions) If no verifiable evidence exists, record verdict Result unknown and explain the missing evidence. Then STOP for the user to inspect; do not proceed to another step.
         """
     }
     if task.phase == .planning {
       return """
-        Mosaic Task loop is ON. \(identity). The real goal is: \(task.revisions.first?.goal ?? "").
+        Mosaic Task loop is ON. \(identity). The real goal is: \(task.adoptedPlan?.goal ?? task.revisions.last?.goal ?? "").
         Plan for the checkout this task is bound to, and read enough of it to plan honestly: if it does not look like the project the user describes, say so in the plan rather than editing anything outside it. This turn is PLANNING ONLY. Use the available read-only inspection tools. Do not edit files, run shell commands, spawn agents, or create rooms/tiles.
         Publish a complete plan with mosaic_loop_plan on the Mosaic loop MCP server: task_id, run_id, understanding, acceptance, steps (ordered strings). Optionally include depends_on aligned with steps: each row lists 1-based earlier step numbers this step depends on; omit it only if you cannot state the dependencies, in which case Mosaic assumes later steps depend on earlier ones. Optionally include key_steps (1-based step numbers that a reviewer should read first) and key_reason; Key is a reading marker, not a gate. If automatic checks can pass while a person still needs to look, include observation_gap for that remaining gap; omit it when the step has none. Then STOP and wait for the user to press Start this step in the Doc tile. Do not start implementation in this turn.
         Latest feedback: \(task.feedback)
@@ -133,6 +141,7 @@ extension MosaicAgentServer {
     var fields: [String: JSONValue] = [
       "task_id": .string(task.id.uuidString), "run_id": .string(task.runID?.uuidString ?? ""),
       "phase": .string(task.phase.rawValue), "next": .string(loopInstructions(task)),
+      "context": (try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(task.sharedContext))) ?? .null,
     ]
     if let step = LoopStepProjection.current(task) {
       fields["judgment"] = .string(step.judgment)
@@ -271,6 +280,31 @@ extension MosaicAgentServer {
       task.blockingIssue(affecting: task.activeStepID) == nil
     else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
     guard loopConnections.isReady(tileID: task.sourceTileID, sessionID: task.sourceSessionID) else { throw MCPToolFailure("The original session is not connected, or the connection is gone.") }
+    if task.phase == .paused {
+      guard let session = task.sourceSessionID, !loopBusySessions.contains(session),
+        loopFeedbackTurns[task.sourceTileID] == nil else {
+        throw MCPToolFailure("Wait for the original agent to finish its reply before resuming this report.")
+      }
+      guard store.state.canvas.loopArmed.contains(task.sourceTileID) else {
+        throw MCPToolFailure("Turn on Task loop before resuming this task.")
+      }
+      if task.canResumeReview {
+        guard let live = LoopGit.liveSnapshot(directory: task.directory) else {
+          throw MCPToolFailure("The current code could not be read. The task stays paused.")
+        }
+        let resumed = task.resumingReview(live: live)
+        guard resumed.phase == .awaitingReview else {
+          throw MCPToolFailure("The code changed since this report. Use Refine or Rewrite on the current output to create a fresh attempt; the existing checks cannot approve these changes.")
+        }
+        try saveLoop(resumed)
+        return
+      }
+      guard task.canStartRevisedStep else {
+        throw MCPToolFailure("Review the adopted plan, resolve its blockers, and select the latest attempt before continuing.")
+      }
+      try await startLoopAttempt(task, feedback: task.feedback)
+      return
+    }
     if task.phase == .awaitingReview {
       task.phase = .completed
       try saveLoop(task)
@@ -402,7 +436,7 @@ extension MosaicAgentServer {
     task.baselineTree = baseline
     task.runID = runID
     loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
-    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task) + loopFeedbackReplyInstructions(sourceID: task.sourceTileID)
     try dispatchLoopStart(task, text: text)
   }
 
@@ -436,13 +470,19 @@ extension MosaicAgentServer {
     task.baselineTree = baseline
     task.runID = runID
     loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
-    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task) + loopFeedbackReplyInstructions(sourceID: task.sourceTileID)
     try dispatchLoopStart(task, text: text)
   }
 
-  private func dispatchLoopStart(_ task: LoopTask, text: String) throws {
+  func dispatchLoopStart(_ task: LoopTask, text: String) throws {
     guard let session = task.sourceSessionID else { throw MCPToolFailure("The original session is missing.") }
     loopPendingStarts[task.id] = text
+    if var turn = loopFeedbackTurns[task.sourceTileID], turn.taskID == task.id,
+      turn.intent != .ask, turn.requestID == nil {
+      turn.text = text
+      loopFeedbackTurns[task.sourceTileID] = turn
+      loopBusySessions.insert(session)
+    }
     try saveLoop(task)
     do {
       if managedAgents?.owns(task.sourceTileID) == true {
@@ -462,20 +502,27 @@ extension MosaicAgentServer {
   }
 
   public func retryLoop(_ id: UUID, prompt: String, decision: LoopDecisionContext? = nil) async throws {
-    guard let task = loopTask(id), task.phase == .awaitingReview,
+    guard let task = loopTask(id), task.phase == .awaitingReview || task.canStartRevisedStep,
       !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MCPToolFailure("Write what this step needs to fix first.") }
-    guard task.repair == nil else {
-      throw MCPToolFailure("This is a repair context. Accept the repair report instead of starting a redo.")
+    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The attempt was updated. Read the current version, then redo.") }
+    if let repair = task.repair {
+      guard repair.kind == .repair else {
+        throw MCPToolFailure("This is a read-only recheck. Report the problem and start a repair before changing its code.")
+      }
+      try await retryLoopRepair(task, feedback: prompt)
+      return
     }
     guard task.blockingIssue(onStep: task.activeStepID) == nil,
       task.blockingIssue(affecting: task.activeStepID) == nil
     else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
-    guard decision == nil || decision == LoopDecisionContext(task) else { throw MCPToolFailure("The attempt was updated. Read the current version, then redo.") }
+    guard task.acceptance?.attemptID != task.attempts.last?.id || task.acceptance?.planRevision != task.activeRevision else {
+      throw MCPToolFailure("This report was accepted. Report a problem and start a repair before changing its code.")
+    }
     guard store.state.canvas.loopArmed.contains(task.sourceTileID) else { throw MCPToolFailure("Turn on Task loop first.") }
     try await startLoopAttempt(task, feedback: prompt)
   }
 
-  private func startLoopAttempt(_ original: LoopTask, feedback: String) async throws {
+  func startLoopAttempt(_ original: LoopTask, feedback: String) async throws {
     guard original.blockingIssue(onStep: original.activeStepID) == nil,
       original.blockingIssue(affecting: original.activeStepID) == nil
     else { throw MCPToolFailure("A problem is reported on this step or a step it depends on. Address it, or choose Continue with problem first.") }
@@ -486,11 +533,18 @@ extension MosaicAgentServer {
     }
     let baseline = try await Task.detached { try LoopGit.checkpoint(directory: original.directory) }.value
     guard let latest = loopTask(original.id), latest.runID == original.runID,
+      latest.phase == original.phase, latest.activeStepID == original.activeStepID,
+      latest.activeRevision == original.activeRevision, latest.acceptance == original.acceptance,
+      latest.repair == original.repair,
+      latest.attempts.last?.id == original.attempts.last?.id,
+      latest.attempts.last?.snapshot.fingerprint == original.attempts.last?.snapshot.fingerprint,
+      latest.blockingIssue(onStep: latest.activeStepID) == nil,
+      latest.blockingIssue(affecting: latest.activeStepID) == nil,
       store.state.canvas.loopArmed.contains(original.sourceTileID),
       loopConnections.isReady(tileID: original.sourceTileID, sessionID: session),
       !loopBusySessions.contains(session),
-      latest.phase == .planReady || latest.phase == .awaitingReview else { throw MCPToolFailure("The plan state changed. Start again.") }
-    var task = original
+      latest.phase == .planReady || latest.phase == .awaitingReview || latest.canStartRevisedStep else { throw MCPToolFailure("The plan or report changed while preparing this attempt. Read it again before starting.") }
+    var task = latest
     task.baselineTree = baseline
     task.runID = UUID()
     task.phase = .implementing
@@ -507,9 +561,16 @@ extension MosaicAgentServer {
       planRevision: task.activeRevision
     ))
     task.selectedAttempt = task.attempts.count - 1
+    task = task.stampingAttemptContext(task.attempts.last!.id)
     loopEvidence = loopEvidence.filter { $0.value.taskID != task.id }
-    let text = "Mosaic: the user started this step.\n" + loopInstructions(task)
+    let text = "Mosaic: the user started this step.\n" + loopInstructions(task) + loopFeedbackReplyInstructions(sourceID: task.sourceTileID)
     loopPendingStarts[task.id] = text
+    if var turn = loopFeedbackTurns[task.sourceTileID], turn.taskID == task.id,
+      turn.intent != .ask, turn.requestID == nil {
+      turn.text = text
+      loopFeedbackTurns[task.sourceTileID] = turn
+      loopBusySessions.insert(session)
+    }
     try saveLoop(task)
     do {
       if managedAgents?.owns(task.sourceTileID) == true { try managedAgents?.enqueue(task.sourceTileID, text: text) }
@@ -593,6 +654,11 @@ extension MosaicAgentServer {
     }
     guard wasOn else { return }
     cancelLoopChecks(source: source.rawValue)
+    if let turn = loopFeedbackTurns[source.rawValue], turn.intent == .ask {
+      revokeLoopFeedback(sourceID: source.rawValue)
+      if managedAgents?.owns(source.rawValue) == true { managedAgents?.stop(source.rawValue) }
+      else { _ = try? terminalRuntime.sendLoopInput(source, turn.sessionID, "\u{03}", false) }
+    }
     for task in store.state.canvas.loopTasks where task.sourceTileID == source.rawValue && task.isOpen {
       loopPendingStarts[task.id] = nil
       if task.phase == .stopping {
@@ -617,6 +683,9 @@ extension MosaicAgentServer {
   func checkLoopConnections(now: Date = Date()) {
     _ = loopConnections.expire(now: now)
     managedAgents?.refreshConnections()
+    for (source, turn) in loopFeedbackTurns where !loopConnections.isReady(tileID: source, sessionID: turn.sessionID, now: now) {
+      revokeLoopFeedback(sourceID: source)
+    }
     var tasks = store.state.canvas.loopTasks
     @Dependency(\.context) var context
     if context == .live, let archived = try? LoopTaskStore.loadAll() {
@@ -656,6 +725,51 @@ extension MosaicAgentServer {
     }
     if kind == .sessionEnded {
       loopConnections.sessionEnded(tileID: sourceID, sessionID: session)
+    }
+    // Page discussions have their own request identity. They never call
+    // beginPlanning and never borrow the live step's implementation permit.
+    if let turn = loopFeedbackTurns[sourceID], turn.sessionID == session {
+      if kind == .userRequest {
+        guard !promptID.isEmpty, event.text == turn.text,
+          turn.requestID == nil || turn.requestID == promptID, !turn.revoked else {
+          return ["decision": "block", "reason": "The page discussion is still active or was withdrawn. Wait for its stop receipt before sending another request."]
+        }
+        loopFeedbackTurns[sourceID]?.requestID = promptID
+        if turn.intent == .ask {
+          loopSeenPrompts.insert(session + ":" + promptID)
+          loopBusySessions.insert(session)
+          return [:]
+        }
+        // Release only the pending reservation. A duplicate hook for the
+        // same request must retain the already-running turn's busy marker.
+        if turn.requestID == nil { loopBusySessions.remove(session) }
+      } else if turn.intent == .ask {
+        let matching = promptID.isEmpty || promptID == turn.requestID
+        guard matching else {
+          return kind == .beforeOperation ? ["decision": "deny", "reason": "This operation belongs to a different discussion request."] : [:]
+        }
+        if [.turnFinished, .turnCancelled, .turnFailed, .sessionEnded].contains(kind) {
+          if kind == .turnFinished, ["channel_closed", "shutdown"].contains(event.finishReason) { return [:] }
+          finishLoopFeedback(sourceID: sourceID, failed: kind != .turnFinished)
+          loopBusySessions.remove(session)
+          return [:]
+        }
+        if kind == .beforeOperation {
+          guard isLoopDiscussion(sourceID: sourceID, requestID: turn.requestID),
+            [.read, .status, .reply].contains(event.operation) else {
+            return ["decision": "deny", "reason": "This is a read-only page discussion. Do not edit, execute commands, publish plans, record changes or checks, or switch tools to bypass this restriction."]
+          }
+          return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": "Answer this page discussion only. Use mosaic_loop_reply to record the answer, then stop; do not change execution or the plan."]]
+        }
+        return [:]
+      }
+    }
+    if kind == .userRequest, event.text.hasPrefix("Mosaic: discuss this page only.") {
+      return ["decision": "block", "reason": "This discussion was withdrawn or belongs to an earlier request. Send it again explicitly from the page."]
+    }
+    if kind == .userRequest, event.text.hasPrefix("Mosaic: the user requested plan refinement."),
+      loopFeedbackTurns[sourceID]?.text != event.text {
+      return ["decision": "block", "reason": "This plan refinement was withdrawn or belongs to an earlier request. Send it again explicitly from the page."]
     }
     var task = activeLoop(session: session)
     let armed = store.state.canvas.loopArmed.contains(sourceID)
@@ -742,6 +856,12 @@ extension MosaicAgentServer {
     let dispatchKey = session + ":" + toolID
     if kind == .beforeOperation {
       if event.operation == .status { return [:] }
+      if event.operation == .reply {
+        guard isActiveLoopFeedback(sourceID: sourceID, requestID: current.promptID) else {
+          return ["decision": "deny", "reason": "No current page-feedback request can receive this reply."]
+        }
+        return [:]
+      }
       guard armed, loopConnections.isReady(tileID: sourceID, sessionID: session),
         loopBusySessions.contains(session), current.phase == .planning || current.phase == .implementing else {
         return ["decision": "deny", "reason": "Mosaic revoked the implementation permit for this round. Stop the current turn and wait for the user to check; do not retry or switch tools."]
@@ -792,6 +912,7 @@ extension MosaicAgentServer {
       loopPendingStarts[current.id] = nil
       loopStopRequests[current.id] = nil
       captureInterruptedChange(current)
+      finishLoopFeedback(sourceID: sourceID, failed: true)
       return ["continue": false, "stopReason": "Loop stopped."]
     }
     if kind == .turnFinished {
@@ -802,6 +923,7 @@ extension MosaicAgentServer {
           current.pause("This round published no complete result. Add feedback in the original session, then retry.")
           try saveLoop(current)
           loopBusySessions.remove(session)
+          finishLoopFeedback(sourceID: sourceID, failed: true)
           return ["continue": false, "stopReason": "Task loop is waiting for the full output."]
         }
         return ["decision": "block", "reason": .string(loopInstructions(current))]
@@ -813,6 +935,7 @@ extension MosaicAgentServer {
       captureInterruptedChange(current)
     }
     loopBusySessions.remove(session)
+    finishLoopFeedback(sourceID: sourceID, failed: kind != .turnFinished)
     return [:]
   }
 

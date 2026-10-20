@@ -39,7 +39,7 @@ public enum LoopPhase: String, Codable, Equatable, Sendable {
     case .stopping: "No new work is being scheduled; waiting for the stop receipt of the current turn. Existing changes are kept."
     case .executionUnknown: "The connection is gone, so it cannot confirm the original turn stopped. Interrupt in the original terminal and reconnect."
     case .paused: "Existing content is kept. Return to the original session to add feedback, or start again."
-    case .completed: "History is kept. Unfinished steps stay in the record; the next task creates a new goal."
+    case .completed: "History is kept. Reopen this goal to handle a later discovery, or create a new goal."
     }
   }
 }

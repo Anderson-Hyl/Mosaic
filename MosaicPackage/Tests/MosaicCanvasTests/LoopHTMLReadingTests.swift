@@ -78,6 +78,75 @@ struct LoopHTMLReadingTests {
     #expect(!html.contains("data-step-id="))
     #expect(html.contains("Goal"))
     #expect(html.contains("Understanding"))
+    #expect(doc.planMeta == "2 steps")
+    #expect(!html.contains("0 steps"))
+  }
+
+  @Test func expandedReadingUsesAQuietArticleAndThemeColors() throws {
+    _ = NSApplication.shared
+    let doc = try #require(LoopHTMLDocument.make(task: makeTask(), role: .doc, display: .plain))
+    let html = LoopHTMLRenderer.render(doc, role: .doc, theme: .standard)
+    #expect(html.contains("max-width:680px"))
+    #expect(html.contains("background:var(--surface)"))
+    #expect(!html.contains("<aside class=\"context\""))
+    #expect(!html.contains("context-progress"))
+    #expect(!html.contains("#0b111a"))
+    #expect(!html.contains("--serif"))
+    let goal = try #require(html.range(of: "<p class=\"goal\">"))
+    let acceptance = try #require(html.range(of: "<h2>Acceptance</h2>"))
+    let rationale = try #require(html.range(of: "<details class=understanding>"))
+    #expect(goal.lowerBound < acceptance.lowerBound)
+    #expect(acceptance.lowerBound < rationale.lowerBound)
+  }
+
+  @Test func diffHasIndependentScrollingLineNumbersAndAnExactPatchCopy() throws {
+    _ = NSApplication.shared
+    var task = makeTask()
+    let patch = "@@ -20,1 +20,2 @@\n-\told\n+\tif value < 3 {\n+    print(\"中文\")  \n\\ No newline at end of file\n"
+    task.attempts[0].groups[0].files[0].patch = patch
+    let doc = try #require(LoopHTMLDocument.make(task: task, role: .code, display: .plain))
+    let html = LoopHTMLRenderer.render(doc, role: .code, theme: .standard)
+    #expect(html.contains("<h2>Change</h2>"))
+    #expect(html.contains("<h2>Verification</h2>"))
+    #expect(html.contains("href=\"#file-0\""))
+    #expect(html.contains("class=diff-scroll"))
+    #expect(html.contains("aria-label=\"Old line\">20</span>"))
+    #expect(html.contains("aria-label=\"New line\">21</span>"))
+    #expect(html.contains("<code class=source>\tif value &lt; 3 {</code>"))
+    #expect(html.contains("print(&quot;中文&quot;)  </code>"))
+    #expect(html.contains("data-patch=\"\(Data(patch.utf8).base64EncodedString())\""))
+    #expect(html.contains("Copy patch"))
+  }
+
+  @Test func currentAttemptDoesNotBorrowAnEarlierAttemptsChecks() throws {
+    _ = NSApplication.shared
+    var task = makeTask()
+    let first = task.attempts[0]
+    task.attempts.append(LoopAttempt(
+      id: UUID(), prompt: "Repair the condition.", snapshot: first.snapshot,
+      groups: first.groups, checks: [], outcome: .recorded))
+    task.selectedAttempt = 1
+    let doc = try #require(LoopHTMLDocument.make(task: task, role: .code, display: .plain))
+    let html = LoopHTMLRenderer.render(doc, role: .code, theme: .standard)
+    #expect(doc.checks.isEmpty)
+    #expect(!html.contains("Guidance visibility"))
+    #expect(html.contains("No checks recorded for this attempt"))
+    #expect(doc.status.tone != "success")
+
+    task.selectedAttempt = 0
+    let history = try #require(LoopHTMLDocument.make(task: task, role: .code, display: .plain))
+    #expect(history.checks.count == 1)
+    #expect(history.banner?.contains("Viewing attempt 1") == true)
+  }
+
+  @Test func missingAttemptDoesNotFallBackToAnotherVersionsEvidence() throws {
+    _ = NSApplication.shared
+    var task = makeTask()
+    task.selectedAttempt = 99
+    let doc = try #require(LoopHTMLDocument.make(task: task, role: .code, display: .plain))
+    #expect(doc.groups.isEmpty)
+    #expect(doc.checks.isEmpty)
+    #expect(doc.attemptNumber == nil)
   }
 
   private func makeTask() -> LoopTask {

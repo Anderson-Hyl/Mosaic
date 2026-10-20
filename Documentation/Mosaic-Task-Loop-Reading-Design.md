@@ -1,5 +1,7 @@
 # Task Loop · 阅读与 Markdown 设计
 
+2026-10-20：当前 UI 转向 Goal 与步骤 Thread 的 message list。版本、固定计划、历史引用、跨步骤反馈及 UI 交付后的实施契约见 [消息列表与版本反馈流程规划](Mosaic-Task-Loop-Message-Flow-Plan.md)。下文保留已有阅读组件规则和历史验证，旧的 Doc / Code / Verification 页面组织与 Ask / Refine / Rewrite 入口需要结合 UI 交付核对迁移，不能直接视作新流程已完成。
+
 2026-10-15 · 设计讨论稿。依据当前代码、用户提供的 Goal 截图和 [交互与状态提案](Mosaic-AI-Development-Loop-Proposal.md)。2026-10-17 已接入受限的原生 Markdown 阅读层；同日开始接入固定 HTML 阅读面（见下节），完整主题、密度切换和表格横向滚动仍待后续。单目标/多步设计的边界仍以原提案为准。
 
 打开 [离线截图与主题对照](../Design/TaskLoop/2026-10-15/index.html)。页面包含 42 张真实组件快照，可筛选类型与深浅外观；另有可切换阅读密度、宽度、状态和源码的 Markdown 预览。HTML 预览是排版实验，不能视为原生渲染器或 Task Loop 功能已经实现。
@@ -7,7 +9,22 @@
 
 ## 0. 2026-10-17 原生阅读层状态
 
-### HTML 阅读面（已接入，v2）
+### 2026-10-19 修订：稳定的卡片、专用 diff 与逐步对话
+
+本节覆盖下方 v4 的呈现规则；旧截图保留为问题证据。
+
+- 普通 Doc 的顺序是当前判断 → Goal 原话 → 验收摘要 → 步骤导航 → 当前执行决定。导航在独立滚动区，最多占 112 pt；滚出可见区的步骤不借用其他行的出线端口。
+- 普通卡片的 preview / focused 使用相同原生布局，聚焦不更换渲染器或阅读密度。HTML 保留给最大化阅读，使用同一任务投影，去掉右侧重复状态、进度与大块嵌套容器；背景、文字与边框从 MosaicTheme 解析。
+- 每步组合产出保留共享 attempt 选择和 Overview / Change / Verification。Overview 解释意图和检查摘要；Change 使用独立源码阅读器，不把 patch 当 Markdown 或混入摘要。文件选择、旧/新行号、增删标记、真等宽源码、局部横向滚动与原始 patch 复制均独立呈现。
+- Change 的 **Discuss selection** 把所选文件和代码引用放进当前输入，仍由用户选择 Ask / Refine / Rewrite 并发送。选择本身不会调用 agent 或改变任务。非空草稿绑定创建时的版本；后台更新或切换到其他版本会保留草稿并暂停发送，返回原版本或清空后才能继续，不能把旧代码引用归到新 attempt。
+- Doc 与每步产出都有原生输入与 Conversation。反馈绑定 task、tile、stable step、计划版本、attempt 与代码指纹；Ask 只读、不改变计划、执行位置或许可。Refine / Rewrite 在当前代码上形成新尝试；历史修改先报告该步骤的问题，再明确开始 repair，不静默修改另一步。
+- repair 报告仍不正确时，可以继续定向微调，保留原问题、已有接受记录和原执行位置；只有接受 repair 报告后才恢复原步骤。Doc 在 repair 内不跨范围重规划。
+- 对话回复属于原 agent 的对应请求，通过 ACP 消息或 `mosaic_loop_reply` 返回并持久化。断线/关闭会撤销运行时讨论许可；持久化消息不恢复执行许可。发送失败保留输入，忙时说明原因，不排队执行。
+- 自动检查通过与人工验收仍分开；需要人工观察的组合产出可从同一输入记录 Observation，不必寻找隐藏的 Verification tile。
+
+验收同时检查实际组件截图、UI 焦点/版本切换、对话协议与人类操作路径。模拟 provider 测试和 fixture 截图不代表真实模型会话已经验收。
+
+### 2026-10-17 HTML 阅读面（历史记录，v2–v4）
 
 - `MosaicCanvas/LoopHTMLReading.swift` 为 **focused 或 maximized** 的 Doc / Code / Verification 正文提供固定 HTML 模板；普通 `.preview` 和缩略图仍使用原生视图。
 - v2 采用过居中的 1040 pt sheet；v3 改为开放式 workspace；当前 v4 进一步改成 canvas 上的三块 framed panel：左侧 Plan、中间阅读文档、右侧上下文。标题与 Goal 使用 serif，正文使用 14/23 的阅读比例，面板使用 Mosaic 的 radius 14 和 slate 表面。页脚和右侧 Progress 补足短文档的空白；Plan rail 底部说明 Key 只是阅读标记。参考了 Linear Method、Fumadocs、Nextra 和 Starlight 的层级与留白，但没有复制模板或第二套色板。

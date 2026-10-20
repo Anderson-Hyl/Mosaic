@@ -88,11 +88,17 @@ public struct LoopRepair: Equatable, Sendable, Codable {
   public var attemptID: UUID?
   /// The attempt that was selected before the scoped attempt was appended.
   public var previousSelectedAttempt: Int
+  /// Attempts from this index onward belong to this scoped repair/recheck.
+  /// Optional so records written before cancellation kept history still load.
+  public var previousAttemptCount: Int?
+  public var previousShowsChange: Bool?
+  public var previousShowsVerification: Bool?
 
   public init(
     issueID: UUID?, stepID: UUID, kind: LoopRepairKind, returnStepID: UUID,
     returnPhase: LoopPhase, suspendedStep: LoopKeptStep? = nil, attemptID: UUID? = nil,
-    previousSelectedAttempt: Int = 0
+    previousSelectedAttempt: Int = 0, previousAttemptCount: Int? = nil,
+    previousShowsChange: Bool? = nil, previousShowsVerification: Bool? = nil
   ) {
     self.issueID = issueID
     self.stepID = stepID
@@ -102,6 +108,9 @@ public struct LoopRepair: Equatable, Sendable, Codable {
     self.suspendedStep = suspendedStep
     self.attemptID = attemptID
     self.previousSelectedAttempt = previousSelectedAttempt
+    self.previousAttemptCount = previousAttemptCount
+    self.previousShowsChange = previousShowsChange
+    self.previousShowsVerification = previousShowsVerification
   }
 }
 
@@ -232,7 +241,6 @@ public extension LoopTask {
     var copy = self
     let returnStepID = copy.activeStepID
     let returnPhase = copy.phase
-    let previousSelectedAttempt = copy.selectedAttempt
     var suspended: LoopKeptStep?
     if stepID != copy.activeStepID {
       guard let index = copy.keptSteps.firstIndex(where: { $0.stepID == stepID }) else { return self }
@@ -247,6 +255,10 @@ public extension LoopTask {
       copy.verificationTileID = record.verificationTileID
       copy.pointerStepID = stepID
     }
+    let previousSelectedAttempt = copy.selectedAttempt
+    let previousAttemptCount = copy.attempts.count
+    let previousShowsChange = copy.showsChange
+    let previousShowsVerification = copy.showsVerification
     copy.attempts.append(LoopAttempt(
       id: attemptID, prompt: prompt, snapshot: snapshot, groups: [], checks: [],
       outcome: .waiting, planRevision: copy.activeRevision, repairIssueID: issueID
@@ -263,7 +275,10 @@ public extension LoopTask {
     copy.repair = LoopRepair(
       issueID: issueID, stepID: stepID, kind: kind, returnStepID: returnStepID,
       returnPhase: returnPhase, suspendedStep: suspended, attemptID: attemptID,
-      previousSelectedAttempt: previousSelectedAttempt
+      previousSelectedAttempt: previousSelectedAttempt,
+      previousAttemptCount: previousAttemptCount,
+      previousShowsChange: previousShowsChange,
+      previousShowsVerification: previousShowsVerification
     )
     if let issueID, let index = copy.issues.firstIndex(where: { $0.id == issueID }) {
       copy.issues[index].status = .repairNeeded
@@ -319,17 +334,30 @@ public extension LoopTask {
   }
 
   /// Leaves a scoped context without accepting it. The working tree is not
-  /// rolled back; the scoped attempt is removed so the earlier report reads
-  /// correctly again, and the problem returns to its open state.
+  /// rolled back. Every scoped attempt stays readable as cancelled history;
+  /// the previous report selection returns and the problem stays open.
   func cancellingRepair() -> LoopTask {
     guard let repair,
       [.paused, .executionUnknown, .awaitingReview, .planReady].contains(phase)
     else { return self }
     var copy = self
-    if let attemptID = repair.attemptID {
-      copy.attempts.removeAll { $0.id == attemptID }
+    let firstScopedAttempt = repair.previousAttemptCount
+      ?? repair.attemptID.flatMap { id in copy.attempts.firstIndex { $0.id == id } }
+      ?? copy.attempts.count
+    if firstScopedAttempt >= 0, firstScopedAttempt < copy.attempts.count {
+      for index in firstScopedAttempt..<copy.attempts.count {
+        copy.attempts[index].outcome = .cancelled
+      }
     }
     copy.selectedAttempt = min(repair.previousSelectedAttempt, max(0, copy.attempts.count - 1))
+    // The step still has output if either its prior report or the cancelled
+    // work has evidence. Selecting the old report does not hide new history.
+    copy.showsChange = (repair.previousShowsChange ?? false)
+      || copy.showsChange
+      || copy.attempts.contains { $0.groups.contains { !$0.files.isEmpty } }
+    copy.showsVerification = (repair.previousShowsVerification ?? false)
+      || copy.showsVerification
+      || copy.attempts.contains { !$0.checks.isEmpty }
     if repair.stepID != repair.returnStepID {
       let record = copy.archivingActiveStep()
       copy.keptSteps.removeAll { $0.stepID == repair.stepID }

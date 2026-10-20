@@ -247,13 +247,16 @@ public struct CanvasSceneCallbacks: Sendable {
   public var loopStartRecheck: @MainActor @Sendable (UUID, UUID) -> Void = { _, _ in }
   public var loopRepairCancelled: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopAttemptSelected: @MainActor @Sendable (UUID, Int) -> Void = { _, _ in }
+  public var loopFeedback: @MainActor @Sendable (LoopFeedbackContext, LoopFeedbackIntent, String) async throws -> Void = { _, _, _ in
+    throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [NSLocalizedDescriptionKey: "The original agent service is not available. Your draft is kept."])
+  }
   public var loopRetry: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
   public var loopAbandon: @MainActor @Sendable (UUID, String) -> Void = { _, _ in }
   public var loopAdvance: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopLimitedAccept: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopAccept: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
   public var loopReuseRecord: @MainActor @Sendable (LoopDecisionContext) -> Void = { _ in }
-  public var loopObserve: @MainActor @Sendable (LoopDecisionContext, String) -> Void = { _, _ in }
+  public var loopObserve: @MainActor @Sendable (LoopDecisionContext, String) -> Bool = { _, _ in false }
   public var loopRestore: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var loopArmToggled: @MainActor @Sendable (CanvasNodeID, Bool) -> Void = { _, _ in }
 

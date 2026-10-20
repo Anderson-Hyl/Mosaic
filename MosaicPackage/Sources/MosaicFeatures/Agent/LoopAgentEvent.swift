@@ -5,7 +5,7 @@ import MosaicMCP
 /// task ownership, phases and revocation stay in MosaicAgentServer.
 struct LoopAgentEvent: Sendable {
   enum Kind: Sendable { case sessionStarted, sessionEnded, userRequest, beforeOperation, operationFinished, operationFailed, turnFinished, turnCancelled, turnFailed, other }
-  enum Operation: Sendable { case read, status, plan, record, edit, command, unknown }
+  enum Operation: Sendable { case read, status, reply, plan, record, edit, command, unknown }
   var kind: Kind
   var sessionID: String
   var requestID = ""
@@ -52,6 +52,7 @@ enum GrokLoopAdapter {
   }
 
   static func operation(_ name: String) -> LoopAgentEvent.Operation {
+    if name == "mosaic_loop_reply" || name.hasSuffix("__mosaic_loop_reply") { return .reply }
     if name == "mosaic_loop_status" || name.hasSuffix("__mosaic_loop_status") { return .status }
     if name == "mosaic_loop_plan" || name.hasSuffix("__mosaic_loop_plan") { return .plan }
     if ["mosaic_loop_change", "mosaic_loop_check"].contains(where: { name == $0 || name.hasSuffix("__" + $0) }) { return .record }

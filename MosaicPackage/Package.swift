@@ -54,6 +54,10 @@ let package = Package(
       url: "https://github.com/swiftlang/swift-markdown",
       from: "0.5.0"
     ),
+    .package(
+      url: "https://github.com/EnesKaraosman/SwiftyChat.git",
+      from: "4.3.0"
+    ),
   ],
   targets: [
     .target(
@@ -62,6 +66,7 @@ let package = Package(
         "MosaicComponents",
         "MosaicCore",
         .product(name: "Markdown", package: "swift-markdown"),
+        .product(name: "SwiftyChat", package: "SwiftyChat"),
         .product(name: "SwiftTerm", package: "SwiftTerm"),
       ],
       resources: [

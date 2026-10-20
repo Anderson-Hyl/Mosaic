@@ -114,6 +114,15 @@ final class MosaicApplicationDelegate: NSObject, NSApplicationDelegate {
         },
         answerPermission: { [weak windowController] tile, allowed in
           windowController?.rootController?.driverLoopAnswerPermission(tile, allowed: allowed) ?? false
+        },
+        context: { [weak windowController] task in
+          windowController?.rootController?.driverLoopContext(task) ?? ["ok": false, "error": "No task service."]
+        },
+        submitCommand: { [weak windowController] arguments in
+          windowController?.rootController?.driverLoopSubmitCommand(arguments) ?? ["ok": false, "error": "No task service."]
+        },
+        operation: { [weak windowController] id in
+          windowController?.rootController?.driverLoopOperation(id) ?? ["ok": false, "error": "No task service."]
         }
       )
       let control = ControlServer()

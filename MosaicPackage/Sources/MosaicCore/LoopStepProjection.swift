@@ -230,6 +230,7 @@ public struct LoopStepProjection: Equatable, Sendable {
     let acceptance = task.acceptance
     let acceptanceMatches = acceptance?.attemptID == attempt.id
       && acceptance?.codeFingerprint == attempt.snapshot.fingerprint
+    let currentAcceptanceMatches = acceptanceMatches && acceptance?.planRevision == task.activeRevision
 
     let judgment: String
     let limitation: String?
@@ -254,6 +255,10 @@ public struct LoopStepProjection: Equatable, Sendable {
       judgment = Self.recheckPending
       limitation = nil
       decision = nil
+    } else if attempt.outcome == .cancelled {
+      judgment = "Cancelled · not accepted"
+      limitation = nil
+      decision = nil
     } else if place.removed {
       judgment = acceptanceMatches ? Self.removedAccepted : Self.removed
       limitation = acceptance?.limitation
@@ -262,7 +267,7 @@ public struct LoopStepProjection: Equatable, Sendable {
       judgment = Self.recheck
       limitation = nil
       decision = nil
-    } else if acceptanceMatches, let acceptance {
+    } else if currentAcceptanceMatches, let acceptance {
       judgment = Self.accepted
       limitation = acceptance.limitation.isEmpty ? nil : acceptance.limitation
       decision = nil

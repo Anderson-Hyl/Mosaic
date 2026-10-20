@@ -1,5 +1,39 @@
 # Task Loop · 本轮手动验收
 
+## 2026-10-19 追加：阅读、局部反馈与人类路径
+
+下述内容是本次 UI 修订的验收路径；下方 10-15 / 10-17 的记录描述旧构建。原生组件截图与模拟 provider 测试可以证明布局和协议边界，不能代替真实模型会话。
+
+### Feature 路径
+
+1. 在独立临时仓库、新房间创建受控 agent，打开 Loop，提出小功能。规划完成后，普通 Doc 第一屏应看到目标、当前判断和验收；聚焦不换版，长计划不能挤走目标。
+2. 在 Doc 选择 **Ask** 询问范围。回复应留在 Conversation；计划版本、attempt、执行位置与许可不变。
+3. 选择 **Refine** 修正一项要求。新版计划发布后停在审阅边界；不会因发送反馈而开始实施。返回正文后，版本控件仍可使用。
+4. 明确开始当前步骤；查看组合产出的 Overview、Change、Verification。同一 attempt 共用判断；切换标签及异步状态刷新不把 Verification 换回概览。
+5. 在 Change 选择文件与若干源码，点击 **Discuss selection**，再选择 Ask 或 Refine 并发送。文件与引用必须随反馈送达；选择本身不触发工作。引用后切到另一 attempt 或等待另一张卡生成新 attempt，原草稿应保留且禁止错发；返回引用的 attempt 后可以继续发送。
+6. 微调后出现新 attempt，旧 diff 可读，新 attempt 没有借用旧 checks。需要人工观察时，同卡的 **Record observation…** 使用输入区记录观察；Accept 仍是独立决定。
+7. 接受当前步骤后，下一步等待明确开始。历史提问仍引用所看的版本；历史修改给出该步骤的 **Report problem…** 入口。
+
+### Bug / repair 路径
+
+1. 接受步骤 1 并推进步骤 2；从步骤 1 的历史产出报告缺陷，明确开始 repair。
+2. 第一份 repair 报告仍不完整时，从当前 repair 产出继续 Refine / Rewrite。新 attempt 必须带上最新纠正要求，保留问题、原接受记录和步骤 2 的返回位置。
+3. 新报告发布后仍停在 repair 审阅；明确接受后才关闭问题并回到原步骤。repair 期间的 Doc 跨范围重规划应被拒绝并说明可用入口。
+4. 忙、断线、关闭 Loop、版本过期与磁盘失败时，不清空发送失败的草稿，不新增执行许可，也不把旧请求的回复写到新线程。
+
+### 视觉与证据
+
+- 检查 560×460、长计划、窄边界、最大化、深浅外观及中文。源码使用真等宽字体，保留空格、tab 和长行；Copy patch 得到完整原文。
+- `LoopPresentationTests.exportReadingReview` 由 `MOSAIC_LOOP_REVIEW_IMAGES` 显式导出本机组件和 WebKit 截图；对话示例回复为 fixture，必须保留这一证据说明。
+- 定向测试范围：LoopPresentation / LoopPatch / LoopDiffReading / LoopHTMLReading、LoopFeedback / LoopFeedbackPersistence、LoopFlow / ManagedAgentFlow。真实模型走查另行记录，不能从测试通过推导已验收。
+
+### 2026-10-19 本次验证记录
+
+- 137 项定向测试通过：62 项阅读、反馈与受控会话测试，加上 75 项任务状态、存储和检查进程回归测试。包含真实临时 Git 仓库与模拟 ACP provider；不代表真实模型完成了功能实现。
+- 导出并检查 10 张实际组件截图（普通 Goal、Change、Conversation 与最大化 HTML 的深浅外观），位置为 `.build/TaskLoopReview-20261019/`。截图中的任务与对话为标明来源的 fixture。
+- 独立代码复查发现并修复了人工观察的失败回执及引用草稿的版本错绑；最后复查无剩余具体发现。
+- Xcode 应用构建停在既有依赖的宏信任检查：DependenciesMacrosPlugin、PerceptionMacros、StructuredQueriesMacros、StructuredQueriesSQLiteMacros 均提示指纹变化，需要在 Xcode 确认 Trust & Enable。SwiftPM 编译和上述测试通过；新版 Debug 应用尚未替换，真实模型的整轮 GUI 走查仍待该确认。
+
 日期：2026-10-15，更新于 2026-10-17。范围：Grok 与受控 ACP 会话的准备/规划链路、多步推进、旧步骤问题传播、独立修复/复验和原生 Markdown 阅读。本轮不使用 computer use。
 
 ## 启动准备

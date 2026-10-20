@@ -2,6 +2,29 @@
 
 2026-10-17 · 基线 `5f0b1f5`，分支 `ai-development-loop`。
 
+## 2026-10-20 消息列表转向后的工作顺序
+
+当前正在构建 message list UI。后续流程按 [消息列表与版本反馈流程规划](Mosaic-Task-Loop-Message-Flow-Plan.md) 推进：UI 交付盘点 → 统一记录与版本 → 局部反馈闭环 → 跨步骤改版 → 恢复与完成 → 真实产品验收。决策模型在基础 Task Loop 完成后作为独立扩展，先提供建议，不作为前置依赖。本次仅整理规划，不启动代码实施或重启应用。
+
+下方 10 月 19 日及更早的状态保留为实现与验证历史，其中“UI 仍暂停”等表述属于当时边界，不覆盖当前 UI 工作。实施前结合实际交付重新盘点，复用已完成能力。
+
+## 2026-10-19 · 当前推进边界
+
+以下优先级更新当前工作顺序；后文 Phase 状态保留为 10 月 17 日的记录。
+
+- **本步完成：范围扩充命令场景通过。** 记录 C/D → 采用新范围 → 追加两步工作 → 读取同一 task 的最新上下文；旧步骤、tile ID、attempt 和 acceptance 保留，新步骤尚未覆盖，`finish` 被拒绝。设计契约见 [持续演进的任务](Mosaic-AI-Development-Loop-Proposal.md#131-持续演进的任务2026-10-19)。
+  证据：`LoopScopeTests` 与 `LoopCommandFlowTests` 的范围扩充场景（真实 git 与进程）通过；原有的两步修改 Goal 命令测试也恢复通过。
+- **本步完成：追加工作的实施与验收覆盖。** 两个追加步骤分别 start、记录真实 change/check、accept；第一项验收通过后仍保持未覆盖，第二项通过后 `hasUncoveredScope` 才解除，`finish` 成功。旧步骤、attempt、tile ID 和 acceptance 均保留。
+  覆盖状态由当前报告和检查推导，不信任可能过期的持久标志；修改 Goal 或使追加步骤过期后，已覆盖项会重新变为未覆盖。
+  证据：`LoopScopeTests`（5 项）与 `LoopCommandFlowTests`（同一场景延伸到 `finish`）通过。
+- **本步完成：完成后发现 E、显式重开与再次完成。** 完成记录保存当时的 Goal、验收、计划版本、范围快照和每一步的 acceptance；已完成后不能直接记录发现，必须先 `reopen` 并给出原因。重开保留旧完成记录和生成新 attempt 的能力，但不自动派发 Agent。记录 E、采用并追加工作后，新验收未覆盖时 `finish` 再次被拒绝；实施并接受 E 后第二次完成成功，旧完成记录原样保留。
+  证据：`LoopScopeTests`（6 项，含重开与历史保留）与 `LoopCommandFlowTests`（命令级 E 场景，真实 git 与进程）通过。
+- **下一步：真实 Agent 会话与 UI 复核。** 用真实 Claude / Codex / Grok / agy 会话走同一范围扩充与重开场景；重启 Debug App 后用 `Scripts/loop` 复核 CLI；UI 仍暂停。
+
+共享上下文、版本失效和命令桥接已有命令级证据。真实 App 内的 CLI 尚未复核：当前运行的 Mosaic Debug 进程早于本轮命令加入，`loop.context` 在旧进程上返回 unknown command；需要重启 App 后才能用 `Scripts/loop` 走同一场景。UI 与离线视觉稿本轮不修改。
+
+另有已知失败：`LoopFeedbackTests.repairReportCanBeRefinedWithoutLosingItsScope` 仍在“修复报告再次修正”流程失败（首个断言即未进入下一步）。它属于修复上下文，不在本轮范围扩充场景内。`ManagedAgentFlowTests` 单独运行通过，但与多个真实进程测试并行时可能因等待超时而失败；测试隔离仍待整理。
+
 执行状态：
 
 - **Phase 1 已完成**：sticky 页头、表格横向滚动、安全链接、代码复制、Key 步骤、快照清理。
@@ -15,6 +38,8 @@
 ## 当前已经成立
 
 - 规划、开始、单步实施、代码记录、检查记录和接受。
+- 发现记录、范围采用、追加工作及验收覆盖（命令层；真实 Agent 未验证）。
+- 完成记录、显式重开与同一主题的再次完成（命令层；旧完成记录保留）。
 - 用户问题记录、影响传播、带已知问题继续。
 - 独立修复上下文、当前代码补修、受影响复检、取消。
 - 显式依赖、串行假设、依赖修正和影响重算。

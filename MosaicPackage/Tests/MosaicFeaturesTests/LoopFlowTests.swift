@@ -31,6 +31,9 @@ struct LoopFlowTests {
       return try await call("mosaic_loop_event", ["event": .object(event), "source_tile_id": .string(source.uuidString)])
     }
     func call(_ name: String, _ args: JSONValue) async throws -> JSONValue {
+      // The adapter would heartbeat in production; tests must keep the lease
+      // alive explicitly when they run slowly under parallel load.
+      server.loopConnections.bridgeConnected(tileID: source, bridgeID: bridge, listed: false)
       let tool = try #require(server.makeTools().first { $0.name == name })
       var arguments = args.objectValue ?? [:]
       arguments["source_tile_id"] = .string(source.uuidString)

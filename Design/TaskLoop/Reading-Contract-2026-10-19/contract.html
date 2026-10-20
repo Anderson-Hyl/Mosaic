@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Task Loop · 候选视觉与交互规范</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --slate50: #f2f5fa;
+      --slate100: #e1e6ed;
+      --slate200: #c5ccd6;
+      --slate300: #a2abb8;
+      --slate400: #818b99;
+      --slate600: #4a5361;
+      --slate700: #38404d;
+      --slate800: #29303a;
+      --slate900: #1e242b;
+      --slate950: #15191f;
+      --white: #fff;
+      --accent500: #2d74cc;
+      --accent300: #6fadf7;
+      --floor: var(--slate50);
+      --surface: var(--white);
+      --text: var(--slate950);
+      --secondary: var(--slate600);
+      --meta: var(--slate600);
+      --line: var(--slate200);
+      --accent: var(--accent500);
+      --selection: #2d74cc1f;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      --mono: "SFMono-Regular", "SF Mono", Menlo, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --floor: var(--slate950);
+        --surface: var(--slate900);
+        --text: var(--slate50);
+        --secondary: var(--slate300);
+        --meta: var(--slate300);
+        --line: var(--slate700);
+        --accent: var(--accent300);
+        --selection: #6fadf71f;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 24px; }
+    body { margin: 0; background: var(--floor); color: var(--text); font: 400 16px/26px var(--sans); -webkit-font-smoothing: antialiased; }
+    main { width: min(100%, 744px); margin: 0 auto; padding: 28px 32px 48px; background: var(--surface); min-height: 100vh; }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:hover { text-decoration-thickness: 2px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+    ::selection { background: var(--selection); }
+    h1 { margin: 14px 0 12px; font-size: 22px; line-height: 30px; font-weight: 600; }
+    h2 { margin: 0 0 16px; font-size: 22px; line-height: 30px; font-weight: 600; }
+    h3 { margin: 20px 0 8px; font-size: 16px; line-height: 26px; font-weight: 600; }
+    p { margin: 0 0 16px; }
+    strong { font-weight: 600; }
+    code { font-family: var(--mono); font-size: .875em; overflow-wrap: anywhere; }
+    .meta { font-size: 12px; line-height: 20px; color: var(--meta); }
+    .summary { font-size: 13px; line-height: 22px; color: var(--secondary); }
+    .back { display: inline-block; margin-bottom: 16px; }
+    .status { margin: 0 0 12px; font-size: 13px; line-height: 22px; color: var(--accent); }
+    header { padding-bottom: 24px; }
+    header p:last-child { margin-bottom: 0; }
+    nav { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 0; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    nav a { font-size: 13px; line-height: 22px; }
+    section { padding-top: 32px; }
+    section + section { margin-top: 32px; border-top: 1px solid var(--line); }
+    ul, ol { padding-left: 24px; margin: 0 0 16px; }
+    li { padding-left: 2px; margin-bottom: 12px; }
+    li:last-child { margin-bottom: 0; }
+    .rules li { margin-bottom: 16px; }
+    .modes { margin: 0; }
+    .modes dt { font-weight: 600; margin: 20px 0 8px; }
+    .modes dt:first-child { margin-top: 0; }
+    .modes dd { margin: 0; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; line-height: 22px; }
+    th { font-weight: 600; color: var(--secondary); }
+    th, td { vertical-align: top; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); }
+    th:last-child, td:last-child { padding-right: 0; }
+    td:first-child { min-width: 96px; font-weight: 600; }
+    td p { margin: 0 0 8px; }
+    td p:last-child { margin-bottom: 0; }
+    caption { text-align: left; color: var(--secondary); padding-bottom: 12px; }
+    .sources { padding-left: 22px; }
+    .sources li { margin-bottom: 20px; }
+    .sources p { margin: 8px 0 0; }
+    footer { border-top: 1px solid var(--line); margin-top: 32px; padding-top: 20px; }
+    footer p:last-child { margin-bottom: 0; }
+    @media (max-width: 600px) {
+      main { padding: 20px 20px 32px; }
+      section { padding-top: 24px; }
+      section + section { margin-top: 24px; }
+      .scenarios { min-width: 560px; }
+    }
+    @media print {
+      body, main { background: white; color: black; }
+      main { width: 100%; padding: 0; }
+      nav { display: none; }
+      a { color: inherit; }
+      section { break-inside: auto; }
+      tr, li { break-inside: avoid; }
+      .table-scroll { overflow: visible; }
+      .scenarios { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="back summary" href="index.html">← 返回交互设计板</a>
+    <p class="meta">Mosaic · Task Loop · 2026-10-19</p>
+    <h1>视觉注意力与交互规范</h1>
+    <p class="status">候选设计 · 生产实现暂停 · 尚未人工视觉验收</p>
+    <p>每个小颗粒模块拥有独立持续会话，产物随会话形成新版；当前模块保持清楚的焦点，上下游版本与下一次决定始终可核对。</p>
+    <p class="summary">本页与设计板配套，记录待确认的设计方向。它不是已批准或已冻结的规范，不证明生产界面、真实 Agent 流程或无障碍已经通过验收。</p>
+  </header>
+
+  <nav aria-label="规范目录">
+    <a href="#attention">共享注意力规则</a>
+    <a href="#modes">三种工作模式</a>
+    <a href="#ownership">内容归属</a>
+    <a href="#refresh">版本与刷新</a>
+    <a href="#scenes">七类场景</a>
+    <a href="#interaction">交互边界</a>
+    <a href="#checks">人工验收</a>
+    <a href="#references">研究依据</a>
+  </nav>
+
+  <section id="attention">
+    <h2>共享注意力规则</h2>
+    <ol class="rules">
+      <li><strong>一个主要工作面。</strong>当前模块产物或其会话窗口拥有最清楚的表面与文字对比；周围导航、其他 Tile 和辅助信息退入背景。焦点层承载实际工作，上下文层保留归属，工具层回应当前操作。</li>
+      <li><strong>用表面和分组表达层级。</strong>深色沿用 slate950 背景、slate900 工作面、slate800 工具表面；浅色沿用白色工作面与 slate50 背景。相关内容靠近，不同概念拉开距离；小节保持连续表面，工具浮层才使用抬升与阴影。</li>
+      <li><strong>克制使用强调色。</strong>accent500／accent300 标记当前选择和当前主动作。成功、警告、危险沿用 MosaicTheme 的语义色，并配文字或图标。版本、路径、数量保持中性，不与内容争夺第一落点。</li>
+      <li><strong>文字服务于工作距离。</strong>专注阅读正文 16／26 regular；画布摘要与上下文 13／22；元信息 12／20；标题 22／30。宽屏文档阅读列为 640–680pt。代码与原始日志保留真等宽、空格和换行，专用 diff 可使用更宽工作面。</li>
+      <li><strong>稳定的位置，清楚的边界。</strong>顶部左侧交代模块、所见版本和上游依据，右侧只有一处主状态。主要内容沿稳定左边线排列。相关项间距 8pt，信息组间距 16pt，章节间距 24pt；圆角沿用 4／6／10／14。</li>
+      <li><strong>主动作指向当前问题。</strong>待刷新时显示“刷新此模块”，需要修正时打开该模块会话处理，未验证时进入核对，失败时允许重试。修正目标或代码不能被表述为只读讨论。当前窗口底部右侧只有一个强调主动作，其余决定保持安静且对象明确。</li>
+      <li><strong>工具按需显露，异常始终可见。</strong>选中、悬停、键盘焦点或明确入口唤出复制、查找、引用等工具。待刷新、正在停止、执行未知、权限缺口、历史版本及证据不适用不能藏进菜单，不能只靠颜色表达。</li>
+    </ol>
+    <p class="summary">这些比例是本轮设计候选。设计板应以真实逻辑尺寸呈现，不能把整套界面缩小来塞入卡片；后续原生字号与无障碍仍须校准。</p>
+  </section>
+
+  <section id="modes">
+    <h2>三种工作模式</h2>
+    <dl class="modes">
+      <dt>画布定位：找到模块与当前问题</dt>
+      <dd>显示短目标、模块关系、主状态和已有产出摘要。上游改变后，后续模块保留原内容并显示待刷新。完整计划、patch、日志和会话输入留给相应模块；未生成的产物不伪装为已有结果。</dd>
+      <dt>模块产物：专注处理一份有版本的内容</dt>
+      <dd>Goal、步骤、差异和检查各有适合其工作的产物面。身份栏、状态位置与动作语法一致，正文保持小颗粒。Agent 一轮完成后整体发布新版；旧版继续可读，不随着生成逐字跳动，也不被失败草稿覆盖。</dd>
+      <dt>模块会话：独立窗口，持续交流与修正</dt>
+      <dd>每个模块由稳定 module ID 绑定自己的会话身份、消息和产物历史。打开后是可持续使用的独立窗口；同一模块只保留一个会话窗口，再次打开唤回原窗口。关闭窗口不删除会话、版本、草稿或阅读位置，不把内容并入全局聊天，也不以临时 modal 或附着讨论面板作为主要形态。</dd>
+    </dl>
+    <p>会话既能回答问题，也能根据明确要求修正模块产物。它不是仅供旁注的聊天框。窗口可按需打开，但会话与内容持续存在；上游变化不会自动打开一排后续窗口。</p>
+  </section>
+
+  <section id="ownership">
+    <h2>内容各有归属，避免重复</h2>
+    <ul>
+      <li><strong>目标结果与跨步骤边界</strong>属于 Goal。用户原话保留在来源记录，和 Agent 的理解有明确区分。</li>
+      <li><strong>本步要求、依赖与本步验收</strong>属于 Step。步骤长指令不同时充当大标题、导航标签和概览正文。</li>
+      <li><strong>实际文件变化</strong>属于 diff；<strong>检查结论、适用版本、覆盖缺口与日志</strong>属于 Verification。模型总结不能代替它们。</li>
+      <li><strong>问题、解释、调整要求与回复</strong>属于该模块的独立会话。消息引用所见模块、产物和上游版本；不逐条复述整份目标、计划和验收，也不混入其他模块的线程。</li>
+    </ul>
+    <p>短标题和摘要应来自明确字段或 Agent 发布的结构化内容。缺失时用中性步骤编号并保留原文入口；渲染器不从长字符串猜测目标、验收或执行状态。</p>
+  </section>
+
+  <section id="refresh">
+    <h2>版本变化与显式刷新</h2>
+    <h3>新版上游使所有后续内容待刷新</h3>
+    <p>本候选采用保守的全后续标记：同一目标的上游模块发布新版后，后续计划、步骤、改动和检查保留旧内容，并标明“需要刷新”及过期原因。不用尚未核实的独立性缩小范围；其他独立目标不随之失效。</p>
+    <p>例如 Goal 从允许 24 小时内重试改为 12 小时内重试，原计划、旧 diff 和旧检查仍可查看，但不能继续作为当前 Goal 的有效产物。原接受与通过只属于其历史版本。</p>
+    <h3>一次刷新绑定一组明确的最新输入</h3>
+    <p>“刷新此模块”是显式动作，启动时记录所用上游版本，结束时再次核对。若上游在刷新期间又变化，新产物必须继续标为待刷新，不能冒充最新结果。刷新中保留旧产物和阅读位置，完成一轮后整体发布新版。</p>
+    <p>用户可以只处理当前模块。级联刷新由用户明确发起，按依赖顺序使用已更新的上游；需要的上游尚未就绪时显示阻塞，不能跳过。级联不自动接受结果、不授予下一步实施许可，也不默认执行代码。</p>
+    <div class="table-scroll" role="region" aria-label="刷新状态的含义" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">主状态</th><th scope="col">明确含义</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">待刷新</th><td>现有内容基于旧上游，仍可阅读；下一动作是基于最新版本刷新。</td></tr>
+          <tr><th scope="row">刷新中</th><td>正在生成新版；旧内容保留，尚未把生成中内容当作有效新产物。</td></tr>
+          <tr><th scope="row">已刷新但未验证</th><td>新版已形成，仍缺该模块约定的验证；生成完成不等于通过。</td></tr>
+          <tr><th scope="row">已验证</th><td>验证明确归属当前产物及上游版本；仍不等于用户接受或许可下一步。</td></tr>
+          <tr><th scope="row">阻塞</th><td>缺少必要上游、当前现场核对或有效许可；显示具体前提。</td></tr>
+          <tr><th scope="row">失败</th><td>本次刷新或验证失败，显示原因并保留旧内容及本次记录。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>代码刷新先明确修改范围</h3>
+    <p>代码模块先说明这次拟修改什么、基于哪个上游版本和当前代码现场。写入仍须具有该范围的有效许可；“刷新”本身不授予修改文件或启动下一步的权限。保留未提交改动与旧尝试，不自动 reset、回滚或覆盖用户现场；冲突和无法归属的改动须明确呈现。</p>
+    <p>新版代码不继承旧检查或旧接受。检查需要针对新代码与最新约定重新取得证据；旧成功继续作为历史事实保存。</p>
+  </section>
+
+  <section id="scenes">
+    <h2>七类场景使用同一套语法</h2>
+    <div class="table-scroll" role="region" aria-label="七类场景的焦点与例外" tabindex="0">
+      <table class="scenarios">
+        <caption>变化的是当前工作内容；表面层次、身份位置和动作规则保持一致。</caption>
+        <thead><tr><th scope="col">场景</th><th scope="col">第一、第二落点</th><th scope="col">上下文与例外</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Goal</th><td>当前目标结果 → 可核对的完成条件。</td><td>修正由 Goal 独立会话完成，一轮结束发布新版，并标记所有后续内容待刷新。</td></tr>
+          <tr><th scope="row">Step</th><td>本步行为 → 当前产物与缺口。</td><td>上游依据和刷新状态明确。阅读步骤与执行指针分别表达；刷新不默认开始本步。</td></tr>
+          <tr><th scope="row">Diff</th><td>所见版本的真实变化 → 当前适用性。</td><td>旧 diff 待刷新时保留。代码修正先说明范围与现场；保留 hunk、行号、增删标记和原文。</td></tr>
+          <tr><th scope="row">Verification</th><td>当前验证状态及适用版本 → 支撑证据。</td><td>上游或代码新版使旧通过留在历史。未执行、未知、受干扰和缺覆盖分别陈述。</td></tr>
+          <tr><th scope="row">Conversation</th><td>该模块当前问题与回复 → 本轮产物更新。</td><td>独立持续窗口按 module ID 唤回；保留消息、草稿和引用。可实际修正模块，不默认许可后续执行。</td></tr>
+          <tr><th scope="row">Permission</th><td>本次动作、用途与范围 → 明确的允许或拒绝。</td><td>保留目录、命令、模块、输入版本与期限。前提过期时旧请求不能继续使用。</td></tr>
+          <tr><th scope="row">History</th><td>所选历史内容 → 与最新上游及当前产物的关系。</td><td>正常对比阅读，固定历史身份和返回当前入口。旧接受、旧通过不承接到新版。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="interaction">
+    <h2>呈现与执行保持独立</h2>
+    <h3>关系入口不跟随正文滚动</h3>
+    <p>D3 端口绑定稳定步骤身份，模块关系绑定稳定 module ID，均不绑定编号、Markdown 行或字符位置。正文滚动不移动端口；隐藏或离屏入口的线路一并隐藏，不借用其他步骤端口。刷新、版本切换和重排不改变记录归属。</p>
+    <h3>决定指向明确对象与版本</h3>
+    <p>刷新、开始、接受、调整、重做和继续均说明模块、产物版本及上游依据。多个页面或窗口露出的执行入口使用同一份领域决定与执行许可。查看、选中、钉住、唤回会话窗口、恢复布局都不授予实施许可；会话中的明确修正请求也不能扩大成后续步骤的许可。</p>
+    <p>检查通过、用户接受和允许下一步是不同事实。旧尝试的通过不能覆盖新改动；历史反馈保留所见版本，若需要修改当前代码，行动前应说明差别。</p>
+    <h3>保留阅读与未发送内容</h3>
+    <p>切换场景、版本或尺寸时保留对象、滚动锚点和选区；会话窗口关闭后保留历史、输入草稿和代码引用，再次打开唤回原窗口与上下文。产物在 Agent 一轮完成后整体生成新版，用户阅读旧版时只提示新版本可看，不逐字替换或抢页。晚到结果补入原记录，不恢复旧许可。</p>
+    <p class="summary">项目依据：<a href="../Revision-D3-2026-10-15/Design-Notes.md">D3 步骤与组合产出说明</a>、<a href="../../../Documentation/Mosaic-Task-Loop-Reading-Design.md">阅读设计</a>、<a href="../../../Documentation/Mosaic-AI-Development-Loop-Proposal.md">交互与状态提案</a>。独立持续会话窗口和保守全后续刷新来自本轮用户新方向，替代此前附着讨论面板与精细影响传播作为默认呈现的假设；旧文档需在设计确认后统一更新。</p>
+  </section>
+
+  <section id="checks">
+    <h2>之后需要执行的人工验收</h2>
+    <p class="summary">以下 12 项是待执行标准。本页没有运行生产界面、真实模型回合或人工视觉验收，不将样例状态视为通过证据。</p>
+    <ol>
+      <li>七类场景都能辨认唯一焦点、模块身份和当前问题；画布摘要可扫读状态，导航与来源不抢占正文。</li>
+      <li>专注面按真实尺寸使用 16／26 正文和约 640–680pt 文档行宽；长中文与代码可读，无整页缩小或截断。</li>
+      <li>每个模块都有独立持续会话；再次打开唤回同一窗口，关闭后不丢消息、草稿、代码引用和滚动位置，不复用全局聊天。</li>
+      <li>在 Goal 会话把 24 小时改为 12 小时后，一轮完成才发布新版；所有后续模块、改动和检查保留旧内容并显示待刷新。</li>
+      <li>刷新显式绑定最新上游版本；刷新期间上游再变时不能误标最新。失败保留旧内容和本次失败记录。</li>
+      <li>只刷新当前模块不会顺带刷新其他模块；明确级联后按依赖顺序进行，上游未就绪时显示具体阻塞原因。</li>
+      <li>待刷新、刷新中、已刷新但未验证、已验证、阻塞与失败可辨认；停止、未知和历史提示不隐藏，也不只靠颜色。</li>
+      <li>代码刷新先说明范围和当前现场；刷新本身不执行代码、不授予下一步，已有改动和旧尝试不被 reset 或静默覆盖。</li>
+      <li>跨文件 diff 保留完整 hunk、行号、增删与空格；旧接受和旧通过不承接新版，检查证据明确绑定当前代码和约定。</li>
+      <li>主动作可处理当前修正或刷新问题，不把实际修正说成只读讨论；打开窗口、发送解释性问题与接受、继续各有明确边界。</li>
+      <li>正文滚动、刷新和版本切换不换绑 D3 端口；阅读历史时收到新版不抢页、不丢选区，晚到事件不恢复旧许可。</li>
+      <li>系统深浅外观、键盘、200% 文字缩放与 VoiceOver 可完成主要操作；再以真实 feature 和 bug 回合验证修正、刷新、验证及明确继续。</li>
+    </ol>
+  </section>
+
+  <section id="references">
+    <h2>研究依据与策略推论</h2>
+    <p>下列资料提供参考主题，不替代 Mosaic 的产品验收。我们将减少周边竞争、让工具按需出现、保留会话上下文等做法组合为本候选方案；独立窗口与刷新机制是本轮设计选择，不表示来源验证过 Task Loop。</p>
+    <ol class="sources">
+      <li><a href="https://ia.net/writer/support/editor/focus-mode?platform=windows">iA Writer · Focus Mode</a><p class="summary"><strong>来源事实：</strong>可突出当前句或段落，让周围退让；文档也提醒自动跟随可能使编辑位置跳动。<strong>本设计选择：</strong>当前内容拥有清楚的视觉焦点，编辑和选择时不自动追随新内容。</p></li>
+      <li><a href="https://support.microsoft.com/en-us/accessibility/word/use-a-screen-reader-to-explore-and-navigate-word">Microsoft Word · 使用屏幕阅读器探索和导航</a><p class="summary"><strong>来源事实：</strong>Focus 隐藏功能区和状态栏，可按 Esc 退出。<strong>本设计选择：</strong>低频工具退让，并保留清楚的返回路径和键盘入口；Task Loop 的必要执行状态继续可见。</p></li>
+      <li><a href="https://linear.app/docs/comment-on-issues">Linear · Comment on issues</a><p class="summary"><strong>来源事实：</strong>评论位于具体 issue 内，通过 Comment 或 Cmd／Ctrl + Enter 明确提交，草稿可保留。<strong>本设计选择：</strong>借鉴明确归属与草稿保留；每个模块采用独立持续会话窗口，该窗口形态并非 Linear 资料的结论。</p></li>
+      <li><a href="https://www.nngroup.com/articles/progressive-disclosure/">Nielsen Norman Group · Progressive Disclosure</a><p class="summary"><strong>来源事实：</strong>优先呈现主要功能，次要内容按需揭示；入口应明确，频繁跨内容的任务未必适合层层递进。<strong>本设计选择：</strong>工具按需显露，但 diff 与相关证据可同时核对，停止、未知和权限缺口仍直接可见。</p></li>
+      <li><a href="https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html">W3C · Understanding SC 1.4.8: Visual Presentation</a><p class="summary"><strong>来源事实：</strong>该 AAA 网页准则涉及文本块的行宽、间距和调整；其中 CJK 40 字符属于该上下文。<strong>本设计选择：</strong>允许放大并控制阅读行宽；16／26 与 640–680pt 是候选参数，不是 WCAG 指定值，也不把网页准则直接当作原生应用要求。</p></li>
+    </ol>
+    <p class="meta">链接指向原始资料。以上本设计选择均为策略推论；来源未验证 Task Loop 的效果，本页也不构成无障碍符合性声明。</p>
+  </section>
+
+  <footer>
+    <p><a href="index.html">返回同一份 Task Loop 交互设计板 →</a></p>
+    <p class="meta">候选规范 · 生产实现暂停 · 未审批、未冻结、未人工视觉验收</p>
+  </footer>
+</main>
+</body>
+</html>

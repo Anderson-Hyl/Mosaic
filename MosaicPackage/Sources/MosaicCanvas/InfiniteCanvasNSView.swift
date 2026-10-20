@@ -520,6 +520,12 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopAttemptSelected = { [weak self] taskID, index in
       self?.callbacks.loopAttemptSelected(taskID, index)
     }
+    factory.onLoopFeedback = { [weak self] context, intent, text in
+      guard let self else {
+        throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [NSLocalizedDescriptionKey: "The canvas closed before your message was sent."])
+      }
+      try await self.callbacks.loopFeedback(context, intent, text)
+    }
     factory.onLoopRetry = { [weak self] taskID, prompt in
       self?.callbacks.loopRetry(taskID, prompt)
     }
@@ -530,7 +536,7 @@ public final class InfiniteCanvasNSView: NSView {
     factory.onLoopLimitedAccept = { [weak self] taskID in self?.callbacks.loopLimitedAccept(taskID) }
     factory.onLoopAccept = { [weak self] taskID in self?.callbacks.loopAccept(taskID) }
     factory.onLoopReuseRecord = { [weak self] taskID in self?.callbacks.loopReuseRecord(taskID) }
-    factory.onLoopObserve = { [weak self] taskID, text in self?.callbacks.loopObserve(taskID, text) }
+    factory.onLoopObserve = { [weak self] taskID, text in self?.callbacks.loopObserve(taskID, text) ?? false }
     factory.onLoopRestore = { [weak self] taskID in
       self?.callbacks.loopRestore(taskID)
     }
@@ -563,23 +569,36 @@ public final class InfiniteCanvasNSView: NSView {
     }
   }
 
+  func refreshLoopBranches() { projectLoopBranches() }
+
   private func projectLoopBranches() {
     let world = LoopTree.wires(
       tasks: snapshot.loopTasks,
       nodes: snapshot.nodes,
       rowsOrigin: LoopDocChrome.rowsOrigin(theme: theme)
     )
-    let viewWires = world.map { wire in
-      LoopWire(
+    let viewWires = world.compactMap { wire -> LoopWire? in
+      var origin = wire.from
+      if let stepID = wire.stepID,
+        let task = snapshot.loopTasks.first(where: { task in
+          task.outputTargets.contains(where: { $0.stepID == stepID })
+        }),
+        let node = snapshot.nodes.first(where: { $0.id.rawValue == task.docTileID }),
+        let doc = hostViews[node.id]?.contentView as? LoopNodeView {
+        guard let port = doc.outputPort(for: stepID) else { return nil }
+        origin = CanvasPoint(x: node.frame.minX + port.x, y: node.frame.minY + port.y)
+      }
+      return LoopWire(
         from: CanvasPoint(
-          x: transform.viewPoint(for: wire.from).x,
-          y: transform.viewPoint(for: wire.from).y
+          x: transform.viewPoint(for: origin).x,
+          y: transform.viewPoint(for: origin).y
         ),
         to: CanvasPoint(
           x: transform.viewPoint(for: wire.to).x,
           y: transform.viewPoint(for: wire.to).y
         ),
-        label: wire.label
+        label: wire.label,
+        stepID: wire.stepID
       )
     }
     loopBranchLayer.frame = bounds

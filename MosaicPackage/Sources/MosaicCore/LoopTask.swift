@@ -289,6 +289,8 @@ public enum LoopAttemptOutcome: String, Equatable, Sendable, Codable {
   case recorded
   case rejected
   case waiting
+  /// A stopped scoped attempt. Its files and evidence remain historical facts.
+  case cancelled
 }
 
 public struct LoopAttempt: Equatable, Sendable, Codable, Identifiable {
@@ -439,6 +441,16 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   /// User reading markers. Like dependency corrections, they are scoped to a
   /// plan revision and never change execution.
   public var keyEdits: [LoopKeyEdit] = []
+  public var feedbackMessages: [LoopFeedbackMessage] = []
+  /// Shared task inputs and the versions consumed by each report. Tile and
+  /// conversation views project this record instead of owning private copies.
+  public var contextState: LoopSharedContextState?
+  public var scopeState: LoopScopeState?
+  /// Completed rounds of the same evolving topic. Reopening does not erase
+  /// what was accepted and verified at that time.
+  public var completions: [LoopCompletionRecord] = []
+  /// Explicit user decisions that reopened a completed round.
+  public var reopens: [LoopReopenRecord] = []
 
   public var activeStepID: UUID { pointerStepID ?? id }
 
@@ -495,6 +507,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       blockingIssue(affecting: nextID) == nil
     else { return self }
     var copy = self
+    copy.keptSteps.removeAll { $0.stepID == activeStepID }
     copy.keptSteps.append(LoopKeptStep(
       stepID: activeStepID,
       attempts: attempts,
@@ -505,6 +518,16 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       codeTileID: self.codeTileID,
       verificationTileID: self.verificationTileID
     ))
+    if let index = copy.keptSteps.firstIndex(where: { $0.stepID == nextID }) {
+      let next = copy.keptSteps.remove(at: index)
+      copy.installSharedStep(next)
+      copy.phase = .planReady
+      copy.failure = nil
+      copy.recordReuse = nil
+      copy.runID = nil
+      copy.promptID = nil
+      return copy
+    }
     copy.pointerStepID = nextID
     copy.acceptance = nil
     copy.recordReuse = nil
@@ -573,7 +596,11 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   private var acceptedLiveAttempt: Bool {
-    guard phase == .awaitingReview, !abandoned, let acceptance, let latest = attempts.last else { return false }
+    guard phase == .awaitingReview, !abandoned, let acceptance,
+      selectedRevision == activeRevision,
+      sharedAcceptanceIsCurrent(stepID: activeStepID),
+      let latest = attempts.last, latest.outcome == .recorded
+    else { return false }
     return acceptance.attemptID == latest.id && acceptance.codeFingerprint == latest.snapshot.fingerprint
   }
 
@@ -583,7 +610,6 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       return nil
     }
     let next = placed[placed.index(after: index)]
-    guard !keptSteps.contains(where: { $0.stepID == next.id }) else { return nil }
     return next.id
   }
 
@@ -638,7 +664,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       copy.selectedAttempt = latest
       return copy
     }
-    copy.attempts[latest].outcome = .rejected
+    if copy.attempts[latest].outcome != .cancelled {
+      copy.attempts[latest].outcome = .rejected
+    }
     let base = copy.attempts[latest].snapshot
     copy.attempts.append(
       LoopAttempt(
@@ -647,10 +675,14 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
         snapshot: base,
         groups: [],
         checks: LoopCopy.waitingChecks(),
-        outcome: .waiting
+        outcome: .waiting,
+        planRevision: activeRevision
       )
     )
     copy.selectedAttempt = copy.attempts.count - 1
+    copy.initializeSharedContext(from: self)
+    let inputVersion = copy.requiredSharedInputVersion(copy.activeStepID)
+    copy.contextState?.attemptInputVersions[id.uuidString] = inputVersion
     return copy
   }
 
@@ -701,7 +733,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     let trimmedGap = observationGap?.trimmingCharacters(in: .whitespacesAndNewlines)
     let gap = trimmedGap?.isEmpty == false ? trimmedGap : nil
     let revision = LoopRevision(
-      goal: revisions.first?.goal ?? "",
+      goal: adoptedPlan?.goal ?? revisions.first?.goal ?? "",
       understanding: understanding.trimmingCharacters(in: .whitespacesAndNewlines),
       acceptance: acceptance.trimmingCharacters(in: .whitespacesAndNewlines),
       stepTitle: title.trimmingCharacters(in: .whitespacesAndNewlines), steps: names,
@@ -719,6 +751,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     let readingCurrent = copy.selectedRevision == copy.activeRevision
     copy.activeRevision = copy.revisions.count - 1
+    copy.initializeSharedContext(from: self)
+    copy.invalidateSharedSteps(copy.sharedPlanSteps.map(\.id))
     // A plan revision can move or insert steps after a reported problem. The
     // report keeps its words and original plan version; the impact list is
     // recomputed against the plan that is actually adopted now. Corrections
@@ -795,6 +829,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   ) -> LoopTask {
     guard !attempts.isEmpty else { return self }
     var copy = self
+    copy = copy.stampingAttemptContext(copy.attempts.last!.id)
     let index = copy.attempts.count - 1
     if copy.attempts[index].snapshot.fingerprint != snapshot.fingerprint,
       !copy.attempts[index].checks.isEmpty {
@@ -807,6 +842,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       copy.selectedAttempt = copy.attempts.count - 1
       copy.showsChange = true
       copy.recordedWhileClosed = copy.recordedWhileClosed || whileClosed
+      copy.copySharedAttemptStamp(from: attempts[index].id, to: copy.attempts.last!.id)
+      copy.invalidateSharedStepsAfter(activeStepID)
       return copy
     }
     copy.attempts[index].groups = groups
@@ -816,6 +853,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     copy.showsChange = true
     if whileClosed { copy.recordedWhileClosed = true }
+    if attempts[index].snapshot != snapshot || attempts[index].groups != groups {
+      copy.invalidateSharedStepsAfter(activeStepID)
+    }
     return copy
   }
 
@@ -825,6 +865,9 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   ) -> LoopTask {
     guard let target = checkTarget(attemptID: attemptID) else { return self }
     var copy = self
+    if case let .live(index) = target, index == copy.attempts.count - 1 {
+      copy = copy.stampingAttemptContext(copy.attempts[index].id)
+    }
     let latestLive: Bool
     let snapshot: LoopSnapshot
     switch target {
@@ -848,6 +891,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
         if copy.attempts[index].outcome == .waiting {
           copy.attempts[index].outcome = .recorded
         }
+        copy.invalidateSharedStepsAfter(activeStepID)
       }
     case let .kept(step, attempt):
       copy.keptSteps[step].attempts[attempt].checks.append(check)
@@ -887,6 +931,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     guard !stored.isEmpty else { return self }
     var copy = self
+    copy = copy.stampingAttemptContext(copy.attempts[index].id)
     let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmed.isEmpty {
       copy.attempts[index].groups = [LoopDiffGroup(title: "Investigation", intent: trimmed, files: [])]
@@ -921,7 +966,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
   }
 
   public func accepting() -> LoopTask {
-    guard let step = LoopStepProjection.current(self), case .accept = step.decision,
+    guard contextIsCurrent(stepID: activeStepID),
+      let step = LoopStepProjection.current(self), case .accept = step.decision,
       let latest = attempts.indices.last
     else { return self }
     var copy = self
@@ -932,12 +978,14 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       codeFingerprint: attempt.snapshot.fingerprint,
       limitation: ""
     )
+    copy.stampSharedAcceptance(attempt.id)
+    copy.refreshScopeCoverage()
     return copy.repair == nil ? copy : copy.finishingRepair(accepted: true)
   }
 
   /// Accepts the current step report with its named limit and leaves the phase where it is.
   public func acceptingLimited() -> LoopTask {
-    guard let step = LoopStepProjection.current(self),
+    guard contextIsCurrent(stepID: activeStepID), let step = LoopStepProjection.current(self),
       case let .limitedAccept(limitation) = step.decision,
       let latest = attempts.indices.last
     else { return self }
@@ -949,6 +997,8 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       codeFingerprint: attempt.snapshot.fingerprint,
       limitation: limitation
     )
+    copy.stampSharedAcceptance(attempt.id)
+    copy.refreshScopeCoverage()
     return copy.repair == nil ? copy : copy.finishingRepair(accepted: true)
   }
 
@@ -963,6 +1013,66 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       recordPlanRevision: attempt.planRevision,
       adoptedPlanRevision: copy.activeRevision
     )
+    copy.reuseSharedAttemptStamp(attempt.id)
+    return copy
+  }
+
+  /// Reopens only the review boundary. A paused report from an older plan
+  /// first needs an explicit record-reuse decision; no execution permit is
+  /// restored by either action.
+  public var canResumeReview: Bool {
+    guard phase == .paused, !abandoned, repair == nil,
+      selectedRevision == activeRevision,
+      selectedAttempt == attempts.count - 1,
+      let attempt = attempts.last, attempt.outcome == .recorded,
+      showsChange || showsVerification,
+      blockingIssue(onStep: activeStepID) == nil,
+      blockingIssue(affecting: activeStepID) == nil,
+      !recheckStepIDs.contains(activeStepID),
+      let step = LoopStepProjection.current(self),
+      ![LoopStepProjection.removed, LoopStepProjection.removedAccepted,
+        LoopStepProjection.recheck].contains(step.judgment)
+    else { return false }
+    if attempt.planRevision != activeRevision {
+      guard let reuse = recordReuse, reuse.attemptID == attempt.id,
+        reuse.recordPlanRevision == attempt.planRevision,
+        reuse.adoptedPlanRevision == activeRevision
+      else { return false }
+    }
+    return true
+  }
+
+  /// An explicit implementation choice after replanning or pausing. The
+  /// server still captures the current code and creates a new empty attempt;
+  /// this does not revive the old attempt or its execution permission.
+  public var canStartRevisedStep: Bool {
+    guard phase == .paused, !abandoned, repair == nil,
+      selectedRevision == activeRevision,
+      selectedAttempt == attempts.count - 1,
+      let attempt = attempts.last,
+      showsChange || showsVerification,
+      blockingIssue(onStep: activeStepID) == nil,
+      blockingIssue(affecting: activeStepID) == nil,
+      !recheckStepIDs.contains(activeStepID),
+      LoopStepProjection.rows(self).contains(where: { $0.id == activeStepID && $0.placed })
+    else { return false }
+    let alreadyAccepted = acceptance?.planRevision == activeRevision
+      && acceptance?.attemptID == attempt.id
+      && acceptance?.codeFingerprint == attempt.snapshot.fingerprint
+    return !alreadyAccepted
+  }
+
+  /// The caller captures the live tree immediately before committing this
+  /// decision. Changed code requires a new attempt or recheck, never borrowed
+  /// checks from the paused report.
+  public func resumingReview(live: LoopSnapshot) -> LoopTask {
+    guard canResumeReview, live.fingerprint == attempts.last?.snapshot.fingerprint
+    else { return self }
+    var copy = self
+    copy.phase = .awaitingReview
+    copy.runID = nil
+    copy.promptID = nil
+    copy.failure = nil
     return copy
   }
 
@@ -974,7 +1084,7 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     case snapshot, groups, checks
     case docTileID, codeTileID, verificationTileID, acceptance, recordReuse
     case pointerStepID, keptSteps, issues, repair, recheckStepIDs, dependencyEdits
-    case keyEdits
+    case keyEdits, feedbackMessages, contextState, scopeState, completions, reopens
   }
 
   public init(from decoder: Decoder) throws {
@@ -1032,6 +1142,11 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
       [LoopDependencyEdit].self, forKey: .dependencyEdits
     ) ?? []
     keyEdits = try container.decodeIfPresent([LoopKeyEdit].self, forKey: .keyEdits) ?? []
+    feedbackMessages = try container.decodeIfPresent([LoopFeedbackMessage].self, forKey: .feedbackMessages) ?? []
+    contextState = try container.decodeIfPresent(LoopSharedContextState.self, forKey: .contextState)
+    scopeState = try container.decodeIfPresent(LoopScopeState.self, forKey: .scopeState)
+    completions = try container.decodeIfPresent([LoopCompletionRecord].self, forKey: .completions) ?? []
+    reopens = try container.decodeIfPresent([LoopReopenRecord].self, forKey: .reopens) ?? []
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -1081,6 +1196,17 @@ public struct LoopTask: Equatable, Sendable, Codable, Identifiable {
     }
     if !keyEdits.isEmpty {
       try container.encode(keyEdits, forKey: .keyEdits)
+    }
+    if !feedbackMessages.isEmpty {
+      try container.encode(feedbackMessages, forKey: .feedbackMessages)
+    }
+    try container.encodeIfPresent(contextState, forKey: .contextState)
+    try container.encodeIfPresent(scopeState, forKey: .scopeState)
+    if !completions.isEmpty {
+      try container.encode(completions, forKey: .completions)
+    }
+    if !reopens.isEmpty {
+      try container.encode(reopens, forKey: .reopens)
     }
   }
 }
@@ -1728,7 +1854,10 @@ public enum LoopPresentation {
     }
     if let acceptance = task.acceptance, acceptance.attemptID == task.attempt.id,
       acceptance.codeFingerprint == task.snapshot.fingerprint {
-      blocks.append(LoopBlock(.meta, "The user accepted this result."))
+      let text = acceptance.planRevision == task.activeRevision
+        ? "The user accepted this result."
+        : "The user accepted this attempt under plan v\(acceptance.planRevision + 1). The adopted plan v\(task.activeRevision + 1) needs a new acceptance."
+      blocks.append(LoopBlock(.meta, text))
     }
     return blocks
   }
@@ -1744,6 +1873,9 @@ public enum LoopPresentation {
     blocks.append(LoopBlock(
       .meta, "Attempt \(step.attemptNumber) · plan v\(step.planVersion) · \(step.codeVersion)"
     ))
+    if task.attempt.outcome == .cancelled {
+      blocks.append(LoopBlock(.meta, "This attempt was cancelled without accepting it. Its changes were not rolled back; its checks remain historical evidence."))
+    }
     if step.isHistory {
       blocks.append(LoopBlock(
         .meta, "Viewing attempt \(step.attemptNumber). The current attempt is \(step.liveAttemptNumber). This page does not change the current attempt."

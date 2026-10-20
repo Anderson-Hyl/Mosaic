@@ -1,6 +1,7 @@
 import AppKit
 import MosaicComponents
 import MosaicCore
+import SwiftUI
 
 @MainActor
 enum LoopDocChrome {
@@ -10,9 +11,10 @@ enum LoopDocChrome {
   static let maxReadingWidth: CGFloat = 680
   static let stripHeight: CGFloat = 28
   static let stripGap: CGFloat = 8
+  static let summaryHeight: CGFloat = 132
 
   static func rowsOrigin(theme: MosaicTheme) -> Double {
-    Double(TileChrome.titleBarHeight(theme: theme) + stripHeight + stripGap)
+    Double(TileChrome.titleBarHeight(theme: theme) + stripHeight + stripGap + summaryHeight + stripGap)
   }
 }
 
@@ -25,7 +27,7 @@ private final class LoopColumnHost: NSView {
 }
 
 @MainActor
-final class LoopNodeView: NSView {
+final class LoopNodeView: NSView, NSTextFieldDelegate {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
@@ -44,12 +46,13 @@ final class LoopNodeView: NSView {
   var onCancelRepair: ((UUID) -> Void)?
   var onSelectAttempt: ((UUID, Int) -> Void)?
   var onRetry: ((LoopDecisionContext, String) -> Void)?
+  var onFeedback: ((LoopFeedbackContext, LoopFeedbackIntent, String) async throws -> Void)?
   var onAbandon: ((UUID, String) -> Void)?
   var onAdvance: ((LoopDecisionContext) -> Void)?
   var onLimitedAccept: ((LoopDecisionContext) -> Void)?
   var onAccept: ((LoopDecisionContext) -> Void)?
   var onReuseRecord: ((LoopDecisionContext) -> Void)?
-  var onObserve: ((LoopDecisionContext, String) -> Void)?
+  var onObserve: ((LoopDecisionContext, String) -> Bool)?
   var onRestore: ((UUID) -> Void)?
   var liveSnapshot: ((String) -> LoopSnapshot?)?
 
@@ -95,7 +98,23 @@ final class LoopNodeView: NSView {
   private let verifyBody = NSTextView()
   private let columnDivider = NSView()
   private let stepsHost = LoopStepListView()
+  private let stepsScroll = NSScrollView()
+  private let diffReader = LoopDiffReadingView(frame: .zero)
+  private let feedbackField = NSTextField()
+  private let feedbackIntent = NSPopUpButton()
+  private let feedbackSend = FirstMouseButton(title: "Send", target: nil, action: nil)
+  private let feedbackContext = NSTextField(labelWithString: "")
+  private let threadButton = FirstMouseButton(title: "Conversation", target: nil, action: nil)
+  private var showingConversation = false
+  private var sendingFeedback = false
+  private var feedbackDraftContext: LoopFeedbackContext?
+  private var scrollBottom: NSLayoutConstraint?
+  private var summaryHeight: NSLayoutConstraint?
+  private var stepsObserver: NSObjectProtocol?
+  private var lastStepPointer: UUID?
+  private var stepToReveal: UUID?
   private var htmlHost: LoopHTMLReadingView?
+  private var messageHost: FirstMouseHostingView<LoopMessageSurface>?
   private var htmlTopAfterSteps: NSLayoutConstraint?
   private var htmlTopUnderBar: NSLayoutConstraint?
   private var isMaximized = false
@@ -142,9 +161,20 @@ final class LoopNodeView: NSView {
     revisions.action = #selector(revisionChanged)
     revisions.translatesAutoresizingMaskIntoConstraints = false
     addSubview(revisions)
-    stepsHost.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(stepsHost)
+    stepsScroll.drawsBackground = false
+    stepsScroll.hasVerticalScroller = true
+    stepsScroll.autohidesScrollers = true
+    stepsScroll.documentView = stepsHost
+    stepsScroll.translatesAutoresizingMaskIntoConstraints = false
+    stepsScroll.contentView.postsBoundsChangedNotifications = true
+    addSubview(stepsScroll)
+    stepsObserver = NotificationCenter.default.addObserver(
+      forName: NSView.boundsDidChangeNotification, object: stepsScroll.contentView, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshStepWires() }
+    }
     attemptsControl.trackingMode = .selectOne
+    attemptsControl.setAccessibilityLabel("Attempt")
     attemptsControl.target = self
     attemptsControl.action = #selector(attemptChanged)
     attemptsControl.translatesAutoresizingMaskIntoConstraints = false
@@ -196,6 +226,45 @@ final class LoopNodeView: NSView {
     configureReading(body, in: scroll)
     scroll.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scroll)
+    diffReader.translatesAutoresizingMaskIntoConstraints = false
+    diffReader.isHidden = true
+    addSubview(diffReader)
+    diffReader.onQuoteSelection = { [weak self] path, selection in
+      guard let self, let context = self.feedbackTarget() else { return }
+      if !self.feedbackField.stringValue.isEmpty,
+        let draftContext = self.feedbackDraftContext, draftContext != context {
+        self.feedbackContext.stringValue = "Return to the draft's version or clear it before quoting another version."
+        return
+      }
+      self.feedbackDraftContext = context
+      self.feedbackField.stringValue = "In \(path):\n```\n\(selection)\n```\n\n" + self.feedbackField.stringValue
+      self.feedbackContext.stringValue = "Selected code attached · add your question or correction"
+      self.window?.makeFirstResponder(self.feedbackField)
+    }
+    feedbackField.placeholderString = "Ask about this step, or describe a change…"
+    feedbackField.font = theme.fontRegular
+    feedbackField.delegate = self
+    feedbackField.setAccessibilityLabel("Message to the agent about this step")
+    feedbackIntent.addItems(withTitles: ["Ask", "Refine", "Rewrite"])
+    feedbackIntent.font = theme.fontCaption
+    feedbackIntent.target = self
+    feedbackIntent.action = #selector(feedbackIntentChanged)
+    feedbackIntent.menu?.autoenablesItems = false
+    feedbackIntent.setAccessibilityLabel("Message intent")
+    feedbackSend.target = self
+    feedbackSend.action = #selector(feedbackSubmitted)
+    feedbackSend.bezelStyle = .rounded
+    feedbackSend.font = theme.fontCaption
+    feedbackContext.font = theme.fontCaption
+    feedbackContext.lineBreakMode = .byTruncatingTail
+    threadButton.target = self
+    threadButton.action = #selector(toggleConversation)
+    threadButton.bezelStyle = .inline
+    threadButton.font = theme.fontCaption
+    for control in [feedbackField, feedbackIntent, feedbackSend, feedbackContext, threadButton] {
+      control.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(control)
+    }
     columnHost.translatesAutoresizingMaskIntoConstraints = false
     columnHost.isHidden = true
     addSubview(columnHost)
@@ -230,30 +299,53 @@ final class LoopNodeView: NSView {
       attemptsControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
       focusControl.topAnchor.constraint(equalTo: topAnchor, constant: bar),
       focusControl.heightAnchor.constraint(equalToConstant: LoopDocChrome.stripHeight),
-      foldButton.leadingAnchor.constraint(equalTo: revisions.trailingAnchor, constant: 8),
+      foldButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -8),
       foldButton.centerYAnchor.constraint(equalTo: revisions.centerYAnchor),
-      pinButton.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 8),
+      pinButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       pinButton.centerYAnchor.constraint(equalTo: foldButton.centerYAnchor),
-      stepsHost.leadingAnchor.constraint(
+      stepsScroll.leadingAnchor.constraint(
         equalTo: leadingAnchor, constant: TileChrome.padding + LoopDocChrome.contentInset),
-      stepsHost.trailingAnchor.constraint(
+      stepsScroll.trailingAnchor.constraint(
         equalTo: trailingAnchor, constant: -(TileChrome.padding + LoopDocChrome.contentInset)),
       scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
       scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
-      scroll.topAnchor.constraint(equalTo: stepsHost.bottomAnchor, constant: LoopDocChrome.stripGap),
+      scroll.topAnchor.constraint(equalTo: revisions.bottomAnchor, constant: LoopDocChrome.stripGap),
+      diffReader.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+      diffReader.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+      diffReader.topAnchor.constraint(equalTo: scroll.topAnchor),
+      diffReader.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8),
       columnHost.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
       columnHost.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
       columnHost.topAnchor.constraint(equalTo: scroll.topAnchor),
       columnHost.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
       promptField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
-      promptField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+      promptField.bottomAnchor.constraint(equalTo: feedbackContext.topAnchor, constant: -8),
       promptField.trailingAnchor.constraint(equalTo: actionButton.leadingAnchor, constant: -8),
       actionButton.centerYAnchor.constraint(equalTo: promptField.centerYAnchor),
       actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88),
       decisionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
       decisionButton.centerYAnchor.constraint(equalTo: promptField.centerYAnchor),
-      scroll.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8),
+      feedbackField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+      feedbackField.heightAnchor.constraint(equalToConstant: 28),
+      feedbackIntent.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
+      feedbackIntent.centerYAnchor.constraint(equalTo: feedbackField.centerYAnchor),
+      feedbackIntent.widthAnchor.constraint(equalToConstant: 82),
+      feedbackField.leadingAnchor.constraint(equalTo: feedbackIntent.trailingAnchor, constant: 6),
+      feedbackField.trailingAnchor.constraint(equalTo: feedbackSend.leadingAnchor, constant: -6),
+      feedbackSend.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
+      feedbackSend.centerYAnchor.constraint(equalTo: feedbackField.centerYAnchor),
+      feedbackSend.widthAnchor.constraint(equalToConstant: 56),
+      feedbackContext.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TileChrome.padding),
+      feedbackContext.bottomAnchor.constraint(equalTo: feedbackField.topAnchor, constant: -6),
+      feedbackContext.heightAnchor.constraint(equalToConstant: 18),
+      feedbackContext.trailingAnchor.constraint(lessThanOrEqualTo: threadButton.leadingAnchor, constant: -8),
+      threadButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -TileChrome.padding),
+      threadButton.centerYAnchor.constraint(equalTo: feedbackContext.centerYAnchor),
     ])
+    let bottom = scroll.bottomAnchor.constraint(equalTo: promptField.topAnchor, constant: -8)
+    bottom.isActive = true
+    scrollBottom = bottom
+    summaryHeight = scroll.heightAnchor.constraint(equalToConstant: LoopDocChrome.summaryHeight)
     let promptHeight = promptField.heightAnchor.constraint(equalToConstant: 24)
     promptBarHeight = promptHeight
     promptHeight.isActive = true
@@ -265,12 +357,13 @@ final class LoopNodeView: NSView {
     focusAtLeading.isActive = true
     focusLeadingToAttempts = focusAfterAttempts
     focusLeadingToEdge = focusAtLeading
-    let stepsTop = stepsHost.topAnchor.constraint(equalTo: revisions.bottomAnchor)
+    let stepsTop = stepsScroll.topAnchor.constraint(equalTo: scroll.bottomAnchor)
     stepsGap = stepsTop
     stepsTop.isActive = true
-    let steps = stepsHost.heightAnchor.constraint(equalToConstant: 0)
+    let steps = stepsScroll.heightAnchor.constraint(equalToConstant: 0)
     stepsHeight = steps
     steps.isActive = true
+    stepsScroll.bottomAnchor.constraint(lessThanOrEqualTo: promptField.topAnchor, constant: -8).isActive = true
     let gap = actionButton.trailingAnchor.constraint(equalTo: decisionButton.leadingAnchor)
     decisionGap = gap
     gap.isActive = true
@@ -282,8 +375,33 @@ final class LoopNodeView: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if let host = messageHost, !host.isHidden, host.frame.contains(point) {
+      return host.hitTest(point) ?? host
+    }
+    return super.hitTest(point)
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    guard task != nil else { return }
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = theme.colors.background.cgColor
+      paint()
+      configureFeedback()
+      updateHTMLReading()
+    }
+  }
+
+  deinit {
+    MainActor.assumeIsolated {
+      if let stepsObserver { NotificationCenter.default.removeObserver(stepsObserver) }
+      refreshTask?.cancel()
+    }
+  }
 
   func apply(
     node: CanvasNode,
@@ -296,8 +414,14 @@ final class LoopNodeView: NSView {
     let sameTile = node.id == nodeID
     let prior = sameTile ? self.task : nil
     let priorPinned = sameTile && role == .doc && docPinnedToBottom()
+    if sameTile, feedbackDraftContext == nil, !feedbackField.stringValue.isEmpty {
+      feedbackDraftContext = feedbackTarget()
+    }
     if !sameTile {
       readingFocus = .overview
+      showingConversation = false
+      feedbackField.stringValue = ""
+      feedbackDraftContext = nil
       keepDocOffset = false
     }
     nodeID = node.id
@@ -307,7 +431,7 @@ final class LoopNodeView: NSView {
     self.isMaximized = isMaximized
     binding = LoopTileBinding.parse(content: node.content)
     role = binding?.role ?? roleFor(node.kind)
-    useHTMLReading = (isMaximized || tier == .live) && tier != .thumbnail
+    useHTMLReading = isMaximized && !showingConversation && tier != .thumbnail
       && (role == .doc || role == .code || role == .verification)
     htmlHost?.onEscape = isMaximized ? { [weak self] in self?.onRequestToggleMaximize?() } : nil
     titleLabel.stringValue = node.profileTitle
@@ -402,6 +526,10 @@ final class LoopNodeView: NSView {
         actionButton.title = "Recheck affected step"
       } else if task.phase == .paused, projection?.judgment == LoopStepProjection.recheck {
         actionButton.title = "Reuse record"
+      } else if task.canResumeReview {
+        actionButton.title = "Resume review"
+      } else if task.canStartRevisedStep {
+        actionButton.title = "Implement revised step"
       } else if task.phase == .paused {
         actionButton.title = "Stay paused"
       } else if let projection, case .limitedAccept = projection.decision {
@@ -409,7 +537,7 @@ final class LoopNodeView: NSView {
       } else if let projection, case .accept = projection.decision {
         actionButton.title = "Accept"
       } else if task.canOpenNextStep {
-        actionButton.title = "Start next step"
+        actionButton.title = "Review next step"
       } else {
         actionButton.title = task.phase == .awaitingReview ? "End this round" : "Start this step"
       }
@@ -418,6 +546,7 @@ final class LoopNodeView: NSView {
           || task.blockingIssue(affecting: task.activeStepID) != nil)
       actionButton.isEnabled = repairStartable || recheckStepID != nil || (!activeProblem
         && ((task.phase == .paused && projection?.judgment == LoopStepProjection.recheck)
+          || task.canResumeReview || task.canStartRevisedStep
           || (task.canOpenNextStep && task.selectedRevision == task.activeRevision)
           || (task.phase != .paused
             && (task.phase == .planReady || task.phase == .awaitingReview)
@@ -481,6 +610,7 @@ final class LoopNodeView: NSView {
     }
     paint()
     syncSteps()
+    configureFeedback()
     updateHTMLReading()
     scheduleLiveRead()
   }
@@ -513,10 +643,22 @@ final class LoopNodeView: NSView {
   func outputPort(for stepID: UUID) -> CGPoint? {
     guard let index = stepMarks.firstIndex(where: { $0.row?.id == stepID && $0.row?.hasOutput == true })
     else { return nil }
-    return CGPoint(
-      x: bounds.width,
-      y: LoopDocChrome.rowsOrigin(theme: theme) + (CGFloat(index) + 0.5) * CGFloat(LoopStepLayout.rowHeight)
-    )
+    guard !stepsScroll.isHidden, !showingConversation else { return nil }
+    let point = CGPoint(x: stepsHost.bounds.width, y: (CGFloat(index) + 0.5) * CGFloat(LoopStepLayout.rowHeight))
+    guard point.y >= stepsScroll.documentVisibleRect.minY,
+      point.y <= stepsScroll.documentVisibleRect.maxY else { return nil }
+    return CGPoint(x: bounds.width, y: convert(point, from: stepsHost).y)
+  }
+
+  private func refreshStepWires() {
+    var ancestor = superview
+    while let view = ancestor {
+      if let canvas = view as? InfiniteCanvasNSView {
+        canvas.refreshLoopBranches()
+        return
+      }
+      ancestor = view.superview
+    }
   }
 
   private func syncSteps() {
@@ -524,6 +666,11 @@ final class LoopNodeView: NSView {
     let rows = role == .doc && tier != .thumbnail ? task.map { LoopStepProjection.rows($0, display: display) } ?? [] : []
     let marks = LoopStepLayout.marks(for: rows)
     stepMarks = marks
+    let pointer = rows.first(where: \.isPointer)?.id
+    if pointer != lastStepPointer {
+      stepToReveal = pointer
+      lastStepPointer = pointer
+    }
     stepLabels.forEach { $0.removeFromSuperview() }
     stepLabels = marks.enumerated().map { index, mark in
       let readingThis = mark.row?.id == display.readingStepID && mark.row?.hasOutput != true
@@ -593,7 +740,7 @@ final class LoopNodeView: NSView {
       stepsHost.addSubview(label)
       return label
     }
-    let showsNote = rows.contains { $0.placed && !$0.hasOutput }
+    let showsNote = false
     if showsNote {
       let note = NSTextField(labelWithString: "Steps that have not started have no output.")
       note.font = theme.fontMonoCaption
@@ -611,8 +758,15 @@ final class LoopNodeView: NSView {
     let rowHeight = CGFloat(LoopStepLayout.rowHeight)
     let noteHeight: CGFloat = showsNote ? 18 : 0
     stepsGap?.constant = marks.isEmpty ? 0 : LoopDocChrome.stripGap
-    stepsHeight?.constant = (useHTMLReading && isMaximized) ? 0 : (marks.isEmpty ? 0 : rowHeight * CGFloat(marks.count) + noteHeight)
-    stepsHost.isHidden = (useHTMLReading && isMaximized) || marks.isEmpty
+    let nativeDoc = role == .doc && tier != .thumbnail && !useHTMLReading && !showingConversation
+    stepsHeight?.constant = nativeDoc ? min(112, rowHeight * CGFloat(marks.count) + noteHeight) : 0
+    stepsScroll.isHidden = !nativeDoc || marks.isEmpty
+    stepsHost.frame = CGRect(x: 0, y: 0, width: stepsScroll.contentSize.width,
+      height: rowHeight * CGFloat(marks.count) + noteHeight)
+    scrollBottom?.isActive = false
+    summaryHeight?.isActive = false
+    if nativeDoc { summaryHeight?.isActive = true }
+    else { scrollBottom?.isActive = true }
     needsLayout = true
   }
 
@@ -620,11 +774,16 @@ final class LoopNodeView: NSView {
     super.layout()
     if useHTMLReading && isMaximized { return }
     let rowHeight = CGFloat(LoopStepLayout.rowHeight)
-    let width = stepsHost.bounds.width
+    let width = stepsScroll.contentSize.width
+    stepsHost.setFrameSize(NSSize(width: width, height: CGFloat(stepMarks.count) * rowHeight))
     for (index, label) in stepLabels.enumerated() {
       let height = label.tag == stepMarks.count ? 18 : rowHeight
       let y = label.tag == stepMarks.count ? rowHeight * CGFloat(stepMarks.count) : rowHeight * CGFloat(index)
       label.frame = CGRect(x: 0, y: y, width: width, height: height)
+    }
+    if let stepToReveal, let index = stepMarks.firstIndex(where: { $0.row?.id == stepToReveal }) {
+      stepsHost.scrollToVisible(CGRect(x: 0, y: CGFloat(index) * rowHeight, width: width, height: rowHeight))
+      self.stepToReveal = nil
     }
     let frame = currentFrame()
     if frame != readingFrame {
@@ -634,6 +793,7 @@ final class LoopNodeView: NSView {
     } else {
       layoutColumns()
     }
+    if role == .doc { refreshStepWires() }
   }
 
   private func roleFor(_ kind: CanvasNodeKind) -> LoopTileBinding.Role {
@@ -652,7 +812,77 @@ final class LoopNodeView: NSView {
     return task
   }
 
+  private func updateMessageSurface() {
+    guard role == .doc, tier != .thumbnail, let task = presentedTask() else {
+      messageHost?.isHidden = true
+      return
+    }
+    installMessageSurfaceIfNeeded(task: task)
+    messageHost?.isHidden = false
+    messageHost?.rootView = messageSurface(task: task)
+    // The message surface replaces the native reading page. Hide the controls
+    // behind it so they cannot take hit-testing or first responder away from
+    // the SwiftUI composer and message cells.
+    scroll.isHidden = true
+    stepsScroll.isHidden = true
+    columnHost.isHidden = true
+    feedbackField.isHidden = true
+    feedbackIntent.isHidden = true
+    feedbackSend.isHidden = true
+    feedbackContext.isHidden = true
+    threadButton.isHidden = true
+    promptField.isHidden = true
+    actionButton.isHidden = true
+    decisionButton.isHidden = true
+    diffReader.isHidden = true
+    revisions.isHidden = true
+    attemptsControl.isHidden = true
+    focusControl.isHidden = true
+    foldButton.isHidden = true
+    pinButton.isHidden = true
+  }
+
+  private func messageSurface(task: LoopTask) -> LoopMessageSurface {
+    LoopMessageSurface(
+      task: task, tileID: nodeID.rawValue, theme: theme,
+      onFeedback: { [weak self] context, intent, text in
+        guard let self, let feedback = self.onFeedback else {
+          throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "The original agent service is not available. Your draft is kept."
+          ])
+        }
+        try await feedback(context, intent, text)
+      },
+      onSelectReading: { [weak self] taskID, stepID in
+        self?.onSelectReading?(taskID, stepID)
+      },
+      onReportIssue: { [weak self] taskID, stepID in
+        self?.onReportIssue?(taskID, stepID)
+      },
+      primaryTitle: actionButton.isHidden ? nil : actionButton.title,
+      primaryEnabled: actionButton.isEnabled,
+      secondaryTitle: decisionButton.isHidden ? nil : decisionButton.title,
+      onPrimaryAction: { [weak self] in self?.actionButton.performClick(nil) },
+      onSecondaryAction: { [weak self] in self?.decisionButton.performClick(nil) }
+    )
+  }
+
+  private func installMessageSurfaceIfNeeded(task: LoopTask) {
+    guard messageHost == nil else { return }
+    let host = FirstMouseHostingView(rootView: messageSurface(task: task))
+    host.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(host, positioned: .above, relativeTo: nil)
+    NSLayoutConstraint.activate([
+      host.leadingAnchor.constraint(equalTo: leadingAnchor),
+      host.trailingAnchor.constraint(equalTo: trailingAnchor),
+      host.topAnchor.constraint(equalTo: topAnchor, constant: TileChrome.titleBarHeight(theme: theme)),
+      host.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+    messageHost = host
+  }
+
   private func paint() {
+    defer { updateMessageSurface() }
     guard let task = presentedTask() else {
       zoneBlocks = []
       readingFrame = .stack
@@ -664,10 +894,31 @@ final class LoopNodeView: NSView {
     }
     var blocks: [LoopBlock]
     let display = currentDisplay()
+    if showingConversation {
+      present(conversationBlocks(task))
+      return
+    }
     switch role {
     case .doc:
       if !isMaximized, tier != .thumbnail {
+        let status = LoopStepProjection.current(task) ?? LoopStepProjection.reading(task)
         blocks = LoopPresentation.compactDoc(task, display: display)
+        if blocks.count >= 3 {
+          blocks.remove(at: 2) // Status has a dedicated first row.
+          blocks.remove(at: 0) // The Goal itself establishes the reading target.
+        }
+        if let checks = blocks.firstIndex(where: { $0.tone == .title && $0.text == "Checks" }) {
+          let next = blocks[(checks + 1)...].firstIndex { $0.tone == .title } ?? blocks.endIndex
+          blocks.removeSubrange(checks..<next)
+        }
+        blocks.insert(LoopBlock(.current, status?.headline ?? task.phase.title), at: 0)
+        if task.phase == .planning {
+          blocks.insert(LoopBlock(.meta, "This is a draft; implementation cannot start yet."), at: 1)
+        }
+        if task.selectedRevision != task.activeRevision {
+          blocks.insert(LoopBlock(.historical, "Viewing plan v\(task.selectedRevision + 1). The adopted plan is v\(task.activeRevision + 1). This page cannot approve anything; decisions stay bound to the adopted plan."), at: 0)
+          blocks.append(LoopBlock(.meta, "A newer version is available."))
+        }
       } else {
         blocks = LoopPresentation.doc(task, display: display)
         if LoopStepProjection.rows(task, display: display).isEmpty == false {
@@ -675,8 +926,26 @@ final class LoopNodeView: NSView {
         }
       }
     case .code:
-      if !isMaximized {
+      if !isMaximized && readingFocus == .overview {
         blocks = LoopPresentation.compactCode(task)
+        if !blocks.contains(where: { $0.text == "Intent" }) {
+          let intent = task.attempt.groups.map(\.intent).filter { !$0.isEmpty }.joined(separator: "\n\n")
+          if !intent.isEmpty {
+            blocks.insert(contentsOf: [LoopBlock(.title, "Intent"), LoopBlock(.body, intent)], at: min(1, blocks.count))
+          }
+        }
+        // The overview describes the change. Source lines have their own reader.
+        if let start = blocks.firstIndex(where: { $0.text == "Diff preview" }),
+          let end = blocks[start...].firstIndex(where: { $0.text == "Checks" }) {
+          blocks.removeSubrange(start..<end)
+        } else if let start = blocks.firstIndex(where: { $0.text == "Diff preview" }) {
+          blocks.removeSubrange(start..<blocks.count)
+        }
+        blocks.removeAll { $0.text == "Open this tile for the full diff." }
+        let judgment = LoopStepProjection.reading(task)
+        blocks.insert(LoopBlock(.current, judgment?.headline ?? task.phase.title), at: 0)
+      } else if !isMaximized && readingFocus == .verification {
+        blocks = LoopPresentation.verification(task, live: nil, display: display)
       } else {
         blocks = LoopPresentation.code(task, display: display)
       }
@@ -703,6 +972,7 @@ final class LoopNodeView: NSView {
   }
 
   private func currentFrame() -> ReadingFrame {
+    if showingConversation || role == .code { return .stack }
     let zones = LoopZoneLayout.split(zoneBlocks)
     guard role == .code, tier != .thumbnail, zones.hasPair else { return .stack }
     switch readingFocus {
@@ -722,6 +992,7 @@ final class LoopNodeView: NSView {
   }
 
   private func applyReadingLayout(_ frame: ReadingFrame) {
+    diffReader.isHidden = true
     if useHTMLReading {
       scroll.isHidden = true
       columnHost.isHidden = true
@@ -732,6 +1003,14 @@ final class LoopNodeView: NSView {
     let showsBody = tier != .thumbnail
     let zones = LoopZoneLayout.split(zoneBlocks)
     syncReadingFocus(zones)
+    if role == .code, readingFocus == .change, !showingConversation, let task = presentedTask() {
+      scroll.isHidden = true
+      columnHost.isHidden = true
+      diffReader.isHidden = tier == .thumbnail
+      let attempt = task.attempts.indices.contains(task.selectedAttempt) ? task.attempts[task.selectedAttempt] : task.attempts.last
+      diffReader.configure(groups: attempt?.groups ?? [], theme: theme)
+      return
+    }
     switch frame {
     case .stack:
       columnHost.isHidden = true
@@ -739,7 +1018,8 @@ final class LoopNodeView: NSView {
       let origin = scroll.contentView.bounds.origin
       let keep = keepDocOffset
       keepDocOffset = false
-      body.textStorage?.setAttributedString(attributed(zoneBlocks))
+      let rendered = attributed(zoneBlocks)
+      if body.attributedString() != rendered { body.textStorage?.setAttributedString(rendered) }
       if keep {
         scroll.contentView.scroll(to: origin)
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -773,7 +1053,7 @@ final class LoopNodeView: NSView {
   }
 
   private func syncReadingFocus(_ zones: LoopZoneLayout) {
-    let show = tier != .thumbnail && role == .code && zones.hasPair
+    let show = tier != .thumbnail && role == .code && !useHTMLReading && !showingConversation
     focusControl.isHidden = !show
     if show {
       switch readingFocus {
@@ -887,20 +1167,19 @@ final class LoopNodeView: NSView {
         font = .systemFont(ofSize: 13)
         color = theme.colors.text
       case .goal:
-        font = NSFont(name: "NewYork-Regular", size: 18)
-          ?? .systemFont(ofSize: 18, weight: .regular)
+        font = .systemFont(ofSize: theme.fontSizeTitle, weight: .medium)
         color = theme.colors.text
       case .raw:
         font = .systemFont(ofSize: 13)
         color = theme.colors.text
       case .path:
-        font = theme.fontMonoCaption
+        font = theme.fontMono
         color = theme.colors.grayText
       case .addition:
-        font = theme.fontMonoCaption
+        font = theme.fontMono
         color = theme.colors.success
       case .deletion:
-        font = theme.fontMonoCaption
+        font = theme.fontMono
         color = theme.colors.danger
       case .meta:
         font = theme.fontMonoCaption
@@ -970,7 +1249,7 @@ final class LoopNodeView: NSView {
   }
 
   private func updateHTMLReading() {
-    guard useHTMLReading, let task,
+    guard useHTMLReading, let task = presentedTask(),
       let doc = LoopHTMLDocument.make(
         task: task, role: role, display: currentDisplay(), includePlan: isMaximized)
     else {
@@ -984,7 +1263,9 @@ final class LoopNodeView: NSView {
       guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
       NSWorkspace.shared.open(url)
     }
-    host.render(html: LoopHTMLRenderer.render(doc, role: role, theme: theme))
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      host.render(html: LoopHTMLRenderer.render(doc, role: role, theme: theme))
+    }
   }
 
   private func showHTMLStepMenu(_ stepID: UUID, at point: NSPoint) {
@@ -1024,6 +1305,7 @@ final class LoopNodeView: NSView {
 
   private func scheduleLiveRead() {
     refreshTask?.cancel()
+    guard !showingConversation else { return }
     guard let task, task.keptStep(forTile: nodeID.rawValue) == nil,
       task.showsVerification, role == .verification || role == .code else { return }
     let directory = task.directory
@@ -1033,15 +1315,19 @@ final class LoopNodeView: NSView {
       let live = await Task.detached(priority: .utility) {
         LoopGit.liveSnapshot(directory: directory)
       }.value
-      guard !Task.isCancelled, let self, let task = self.task else { return }
-      let blocks = readingCode
-        ? (self.isMaximized
-          ? LoopPresentation.code(task, live: live, display: display)
-          : LoopPresentation.compactCode(task))
-        : (self.isMaximized
+      guard !Task.isCancelled, let self, let task = self.task, !self.showingConversation else { return }
+      if readingCode {
+        if self.readingFocus == .verification, !self.isMaximized {
+          self.present(LoopPresentation.verification(task, live: live, display: self.currentDisplay()))
+        } else {
+          self.paint()
+        }
+      } else {
+        let blocks = self.isMaximized
           ? LoopPresentation.verification(task, live: live, display: display)
-          : LoopPresentation.compactVerification(task))
-      self.present(blocks)
+          : LoopPresentation.compactVerification(task)
+        self.present(blocks)
+      }
       self.updateHTMLReading()
     }
   }
@@ -1065,8 +1351,194 @@ final class LoopNodeView: NSView {
     }
     guard focus != readingFocus else { return }
     readingFocus = focus
-    guard !zoneBlocks.isEmpty else { return }
-    present(zoneBlocks)
+    paint()
+  }
+
+  private func feedbackTarget() -> LoopFeedbackContext? {
+    guard let task = presentedTask() else { return nil }
+    var context = LoopFeedbackContext(task: task, tileID: nodeID.rawValue, role: role)
+    if role == .doc, let stepID = binding?.readingStepID { context.stepID = stepID }
+    return context
+  }
+
+  private func configureFeedback() {
+    let shows = tier != .thumbnail && task != nil
+    for control in [feedbackField, feedbackIntent, feedbackSend, feedbackContext, threadButton] {
+      control.isHidden = !shows
+    }
+    feedbackContext.textColor = theme.colors.grayText
+    threadButton.contentTintColor = theme.colors.accent
+    feedbackField.textColor = theme.colors.text
+    feedbackField.backgroundColor = theme.colors.controlSurface
+    guard let task = presentedTask(), let context = feedbackTarget() else { return }
+    let row = LoopStepProjection.rows(task).first { $0.id == context.stepID }
+    let prefix = role == .doc ? "Plan v\(context.viewedRevision + 1)" : "Step \(row?.number ?? 1) · Attempt \(task.selectedAttempt + 1)"
+    let history = self.task?.keptStep(forTile: nodeID.rawValue) != nil
+      || context.viewedRevision != task.activeRevision
+      || task.selectedAttempt != task.attempts.count - 1
+    feedbackContext.stringValue = prefix + (history ? " · Viewing history" : " · Original agent")
+    feedbackContext.toolTip = "Messages stay attached to this step and the version you are reading."
+    feedbackSend.isEnabled = !sendingFeedback
+    feedbackIntent.isEnabled = !sendingFeedback
+    threadButton.title = showingConversation ? "Back to \(role == .doc ? "goal" : "output")" : "Conversation"
+    let observation = role != .doc && !history && canRecordObservation(task)
+    let selectedIntent = feedbackIntent.titleOfSelectedItem
+    let titles = ["Ask", "Refine", "Rewrite"] + ((observation || selectedIntent == "Observation") ? ["Observation"] : [])
+    if feedbackIntent.itemTitles != titles {
+      feedbackIntent.removeAllItems()
+      feedbackIntent.addItems(withTitles: titles)
+      if let selectedIntent, titles.contains(selectedIntent) { feedbackIntent.selectItem(withTitle: selectedIntent) }
+    }
+    feedbackIntent.item(withTitle: "Observation")?.isEnabled = observation
+    if feedbackIntent.titleOfSelectedItem == "Observation", !observation {
+      feedbackSend.isEnabled = false
+      feedbackContext.stringValue = "This report changed. Your observation draft is kept."
+    }
+    if !feedbackField.stringValue.isEmpty, let draftContext = feedbackDraftContext, draftContext != context {
+      feedbackSend.isEnabled = false
+      feedbackContext.stringValue = "This page changed. Return to the draft's version or clear the draft."
+    }
+    // Execution decisions remain separate from sending a message.
+    if role != .doc {
+      promptField.isHidden = true
+      actionButton.isHidden = !observation || !shows
+      if observation {
+        actionButton.title = "Record observation…"
+        actionButton.setAccessibilityLabel("Record observation")
+        actionButton.isEnabled = true
+      }
+    }
+    if role != .doc, history {
+      promptBarHeight?.constant = 28
+      actionButton.isHidden = !shows
+      actionButton.title = "Report problem…"
+      actionButton.setAccessibilityLabel("Report a problem on this step")
+      actionButton.isEnabled = true
+    }
+    if showingConversation {
+      foldButton.isHidden = true
+      pinButton.isHidden = true
+      revisions.isHidden = true
+      attemptsControl.isHidden = true
+      focusControl.isHidden = true
+    } else {
+      foldButton.isHidden = !shows || role != .doc || useHTMLReading
+      pinButton.isHidden = foldButton.isHidden
+      revisions.isHidden = !shows || role != .doc || task.revisions.count <= 1
+      attemptsControl.isHidden = !shows || role == .doc || task.attempts.count <= 1
+        || self.task?.keptStep(forTile: nodeID.rawValue) != nil
+    }
+  }
+
+  private func conversationBlocks(_ task: LoopTask) -> [LoopBlock] {
+    let context = feedbackTarget()
+    let messages = task.feedbackMessages.filter { role == .doc || $0.context.stepID == context?.stepID }
+    var blocks = [LoopBlock(.title, "Conversation")]
+    if messages.isEmpty {
+      blocks.append(LoopBlock(.body, "Ask a question about this step, refine a detail, or request a rewrite. Questions keep the plan and execution position unchanged."))
+    }
+    for message in messages {
+      blocks.append(LoopBlock(.current, "You · \(message.intent.rawValue.capitalized) · Plan v\(message.context.viewedRevision + 1)"))
+      blocks.append(LoopBlock(.raw, message.text))
+      if !message.reply.isEmpty {
+        blocks.append(LoopBlock(.title, "Agent"))
+        blocks.append(LoopBlock(.body, message.reply))
+      } else {
+        blocks.append(LoopBlock(.meta, message.status.rawValue))
+      }
+    }
+    return blocks
+  }
+
+  private func canRecordObservation(_ task: LoopTask) -> Bool {
+    guard task.selectedAttempt == task.attempts.count - 1,
+      let decision = LoopStepProjection.current(task)?.decision else { return false }
+    if case .limitedAccept = decision { return true }
+    return false
+  }
+
+  @objc private func toggleConversation() {
+    showingConversation.toggle()
+    useHTMLReading = isMaximized && !showingConversation
+    titleLabel.isHidden = isMaximized && useHTMLReading
+    updateHTMLTopConstraint()
+    paint()
+    syncSteps()
+    configureFeedback()
+    updateHTMLReading()
+    needsLayout = true
+    refreshStepWires()
+  }
+
+  @objc private func feedbackSubmitted() {
+    guard !sendingFeedback, let context = feedbackTarget() else { return }
+    let text = feedbackField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    guard feedbackDraftContext == nil || feedbackDraftContext == context else {
+      feedbackContext.stringValue = "This page changed. Return to the draft's version or clear the draft."
+      return
+    }
+    feedbackDraftContext = context
+    if feedbackIntent.titleOfSelectedItem == "Observation" {
+      guard let task = presentedTask(), canRecordObservation(task), let onObserve else {
+        feedbackContext.stringValue = "This report changed. Your observation draft is kept."
+        return
+      }
+      guard onObserve(LoopDecisionContext(task), text) else {
+        feedbackContext.stringValue = "This report changed. Your observation draft is kept."
+        return
+      }
+      feedbackField.stringValue = ""
+      feedbackDraftContext = nil
+      feedbackContext.stringValue = "Observation recorded for this attempt"
+      return
+    }
+    guard let onFeedback else {
+      feedbackContext.stringValue = "The original agent is not connected. Your draft is kept."
+      return
+    }
+    let intent: LoopFeedbackIntent = switch feedbackIntent.indexOfSelectedItem {
+    case 1: .refine
+    case 2: .rewrite
+    default: .ask
+    }
+    sendingFeedback = true
+    configureFeedback()
+    Task { [weak self] in
+      do {
+        try await onFeedback(context, intent, text)
+        guard let self else { return }
+        self.sendingFeedback = false
+        if self.nodeID.rawValue == context.tileID {
+          if self.feedbackField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+            self.feedbackField.stringValue = ""
+            self.feedbackDraftContext = nil
+          }
+          if !self.showingConversation { self.toggleConversation() }
+          else { self.paint(); self.configureFeedback() }
+        }
+      } catch {
+        guard let self else { return }
+        self.sendingFeedback = false
+        self.configureFeedback()
+        self.feedbackContext.stringValue = error.localizedDescription
+        self.feedbackContext.toolTip = error.localizedDescription
+      }
+    }
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    guard let field = notification.object as? NSTextField, field === feedbackField else { return }
+    if field.stringValue.isEmpty { feedbackDraftContext = nil }
+    else if feedbackDraftContext == nil { feedbackDraftContext = feedbackTarget() }
+    configureFeedback()
+  }
+
+  @objc private func feedbackIntentChanged() {
+    feedbackField.placeholderString = feedbackIntent.titleOfSelectedItem == "Observation"
+      ? "Describe what you observed in the running feature…"
+      : "Ask about this step, or describe a change…"
+    configureFeedback()
   }
 
   @objc private func foldChanged() {
@@ -1116,6 +1588,16 @@ final class LoopNodeView: NSView {
 
   @objc private func promptSubmitted() {
     guard let task else { return }
+    if role != .doc, actionButton.title == "Record observation…" {
+      feedbackIntent.selectItem(withTitle: "Observation")
+      feedbackField.placeholderString = "Describe what you observed in the running feature…"
+      window?.makeFirstResponder(feedbackField)
+      return
+    }
+    if role != .doc, actionButton.title == "Report problem…", let context = feedbackTarget(), let stepID = context.stepID {
+      onReportIssue?(task.id, stepID)
+      return
+    }
     if role == .doc, task.phase != .legacy {
       if task.repair == nil, task.canStartRepair, let issue = task.unresolvedIssues.first {
         onStartRepair?(task.id, issue.id)

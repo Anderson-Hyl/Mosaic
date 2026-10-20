@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mosaic · Task Loop 视觉与交互设计 · 待确认</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="design-board">
+  <header class="board-heading">
+    <div><p class="eyebrow">MOSAIC / TASK LOOP</p><h1>围绕一个模块，持续讨论与更新</h1></div>
+    <a href="contract.html">阅读完整规范 ↗</a>
+  </header>
+  <p class="board-intro">候选设计 · 每个模块有独立会话，产物随讨论更新；后续内容保留旧版，并提示刷新。下方使用离线数据，不连接仓库或 Agent。</p>
+  <div class="board-controls">
+    <nav id="scene-picker" aria-label="设计场景"></nav>
+    <div class="view-options">
+      <label><span class="sr-only">预览宽度</span><select id="viewport"><option value="wide">宽工作面</option><option value="narrow">窄工作面</option></select></label>
+      <label><span class="sr-only">外观</span><select id="theme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+      <label><span class="sr-only">内容长度</span><select id="density"><option value="normal">两步任务</option><option value="long">长内容样本</option></select></label>
+    </div>
+  </div>
+  <div class="preview-viewport">
+    <section id="workspace" class="workspace" data-width="wide" aria-label="Task Loop 离线交互设计稿"></section>
+  </div>
+  <div class="preview-caption"><p id="scene-description"></p><span id="dimensions">1160 × 780 逻辑尺寸</span></div>
+  <section class="review-note">
+    <h2>建议这样走一遍</h2>
+    <p>打开目标的会话，点击“演示一轮更新”：上限从 24 小时改成 12 小时。观察目标更新和后续刷新提示，再依次刷新步骤计划、重新生成改动、补上验证。每次只处理当前模块。</p>
+    <p>本轮只修改设计稿。完整原话、步骤指令和日志都有明确入口；生产 UI 尚未按此设计实现，也未进行人工视觉验收。</p>
+  </section>
+</main>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="model.js"></script>
+<script src="prototype.js"></script>
+</body>
+</html>

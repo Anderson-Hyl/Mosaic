@@ -39,6 +39,9 @@ public enum ControlCommand {
     "loop.list",
     "loop.permission",
     "loop.sessions",
+    "loop.context",
+    "loop.command",
+    "loop.operation",
     "loop.select",
     "wait.text",
     "camera.to",
@@ -150,6 +153,11 @@ public enum ControlCommand {
     public var decisionError: () -> String
     public var rendered: (_ taskID: UUID) -> [String: Any]
     public var answerPermission: (_ tileID: UUID, _ allowed: Bool) -> Bool
+    /// Read and act on the Task Loop service without depending on a tile's
+    /// rendered state. Commands carry the context version the caller read.
+    public var context: (_ taskID: UUID) -> [String: Any]
+    public var submitCommand: (_ arguments: [String: Any]) -> [String: Any]
+    public var operation: (_ operationID: UUID) -> [String: Any]
 
     public init(
       setArmed: @escaping (_ tileID: UUID, _ enabled: Bool) throws -> Bool,
@@ -174,7 +182,16 @@ public enum ControlCommand {
       sessions: @escaping () -> [[String: Any]],
       decisionError: @escaping () -> String,
       rendered: @escaping (_ taskID: UUID) -> [String: Any],
-      answerPermission: @escaping (_ tileID: UUID, _ allowed: Bool) -> Bool
+      answerPermission: @escaping (_ tileID: UUID, _ allowed: Bool) -> Bool,
+      context: @escaping (_ taskID: UUID) -> [String: Any] = { _ in
+        ["ok": false, "error": "Task Loop context commands are unavailable in this build."]
+      },
+      submitCommand: @escaping (_ arguments: [String: Any]) -> [String: Any] = { _ in
+        ["ok": false, "error": "Task Loop service commands are unavailable in this build."]
+      },
+      operation: @escaping (_ operationID: UUID) -> [String: Any] = { _ in
+        ["ok": false, "error": "Task Loop operation queries are unavailable in this build."]
+      }
     ) {
       self.setArmed = setArmed
       self.advance = advance
@@ -195,6 +212,9 @@ public enum ControlCommand {
       self.decisionError = decisionError
       self.rendered = rendered
       self.answerPermission = answerPermission
+      self.context = context
+      self.submitCommand = submitCommand
+      self.operation = operation
     }
   }
 
@@ -697,6 +717,19 @@ public enum ControlCommand {
     case "loop.sessions":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
       return ["ok": true, "sessions": driver.sessions(), "lastError": driver.decisionError()]
+
+    case "loop.context":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return driver.context(try uuid("task"))
+
+    case "loop.command":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      _ = try string("action")
+      return driver.submitCommand(arguments)
+
+    case "loop.operation":
+      guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }
+      return driver.operation(try uuid("operation"))
 
     case "loop.permission":
       guard let driver = Self.loopDriver else { throw Failure.noLoopDriver }

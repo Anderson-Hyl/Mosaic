@@ -1222,6 +1222,12 @@ public final class MosaicRootViewController: NSViewController {
       }
       catch { self?.showStatusToast(error.localizedDescription, theme: MosaicTheme.standard) }
     }
+    canvas.onLoopFeedback = { [weak self] context, intent, text in
+      guard let server = self?.agentServer else {
+        throw MCPToolFailure("The Task Loop service is not running. Your draft is kept.")
+      }
+      try await server.submitLoopFeedback(context, intent: intent, text: text)
+    }
     canvas.onLoopRetry = { [weak self] taskID, prompt in
       Task { @MainActor in
         do { try await self?.agentServer?.retryLoop(taskID.taskID, prompt: prompt, decision: taskID) }
@@ -3125,6 +3131,47 @@ public final class MosaicRootViewController: NSViewController {
     private var driverLoopLastError = ""
 
     public func driverLoopDecisionError() -> String { driverLoopLastError }
+
+    /// The command surface reads the same task service as the tiles. It does
+    /// not select a tile, alter the viewport, or depend on rendered content.
+    public func driverLoopContext(_ taskID: UUID) -> [String: Any] {
+      driverLoopCommandReply {
+        try $0.loopCommandContext(taskID)
+      }
+    }
+
+    public func driverLoopSubmitCommand(_ arguments: [String: Any]) -> [String: Any] {
+      driverLoopCommandReply { server in
+        let data = try JSONSerialization.data(withJSONObject: arguments)
+        let value = try JSONDecoder().decode(JSONValue.self, from: data)
+        return try server.submitLoopCommand(value)
+      }
+    }
+
+    public func driverLoopOperation(_ operationID: UUID) -> [String: Any] {
+      driverLoopCommandReply {
+        try $0.loopCommandOperation(operationID)
+      }
+    }
+
+    private func driverLoopCommandReply(
+      _ work: (MosaicAgentServer) throws -> JSONValue
+    ) -> [String: Any] {
+      guard let server = agentServer else {
+        return ["ok": false, "error": "The Task Loop service is not running."]
+      }
+      do {
+        let data = try JSONEncoder().encode(work(server))
+        guard var payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+          return ["ok": false, "error": "The Task Loop service returned a non-object response."]
+        }
+        if payload["ok"] == nil { payload["ok"] = true }
+        return payload
+      } catch {
+        let message = (error as? MCPToolFailure)?.message ?? error.localizedDescription
+        return ["ok": false, "error": message]
+      }
+    }
 
     public func driverLoopSetArmed(_ tileID: UUID, enabled: Bool) throws -> Bool {
       guard let server = agentServer else {

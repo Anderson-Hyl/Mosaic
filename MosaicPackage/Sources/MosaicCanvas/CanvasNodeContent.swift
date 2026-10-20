@@ -80,13 +80,14 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   public var onLoopStartRecheck: ((UUID, UUID) -> Void)?
   public var onLoopRepairCancelled: ((UUID) -> Void)?
   public var onLoopAttemptSelected: ((UUID, Int) -> Void)?
+  public var onLoopFeedback: ((LoopFeedbackContext, LoopFeedbackIntent, String) async throws -> Void)?
   public var onLoopRetry: ((LoopDecisionContext, String) -> Void)?
   public var onLoopAbandon: ((UUID, String) -> Void)?
   public var onLoopAdvance: ((LoopDecisionContext) -> Void)?
   public var onLoopLimitedAccept: ((LoopDecisionContext) -> Void)?
   public var onLoopAccept: ((LoopDecisionContext) -> Void)?
   public var onLoopReuseRecord: ((LoopDecisionContext) -> Void)?
-  public var onLoopObserve: ((LoopDecisionContext, String) -> Void)?
+  public var onLoopObserve: ((LoopDecisionContext, String) -> Bool)?
   public var onLoopRestore: ((UUID) -> Void)?
   public var loopArmed: Set<UUID> = []
   public var onLoopArmToggled: ((CanvasNodeID, Bool) -> Void)?
@@ -381,7 +382,39 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
         self?.onWebEndEditing?(node.id)
       }
       return web
-    case .loopDoc, .loopCode, .loopVerification:
+    case .loopDoc:
+      let view = LoopMessageNodeView(node: node, tier: tier, theme: theme)
+      view.onRequestToggleMaximize = { [weak self] in
+        self?.onNodeMaximizeToggleRequested?(node.id)
+      }
+      view.onRequestClose = { [weak self] in
+        self?.onNodeCloseRequested?(node.id)
+      }
+      view.onRequestSettings = { [weak self] in
+        self?.onNodeSettingsRequested?(node.id)
+      }
+      view.onSelectReading = { [weak self] taskID, stepID in
+        self?.onLoopReadingSelected?(taskID, stepID)
+      }
+      view.onOpenNextStep = { [weak self] taskID in
+        self?.onLoopNextStepOpened?(taskID)
+      }
+      view.onReportIssue = { [weak self] taskID, stepID in
+        self?.onLoopIssueReportRequested?(taskID, stepID)
+      }
+      view.onFeedback = { [weak self] context, intent, text in
+        guard let feedback = self?.onLoopFeedback else {
+          throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "The original agent service is not available. Your draft is kept."
+          ])
+        }
+        try await feedback(context, intent, text)
+      }
+      view.onAdvance = { [weak self] taskID in self?.onLoopAdvance?(taskID) }
+      view.onLimitedAccept = { [weak self] taskID in self?.onLoopLimitedAccept?(taskID) }
+      view.onAccept = { [weak self] taskID in self?.onLoopAccept?(taskID) }
+      return view
+    case .loopCode, .loopVerification:
       let view = LoopNodeView(node: node, tier: tier, theme: theme)
       view.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
@@ -434,6 +467,12 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onSelectAttempt = { [weak self] taskID, index in
         self?.onLoopAttemptSelected?(taskID, index)
       }
+      view.onFeedback = { [weak self] context, intent, text in
+        guard let feedback = self?.onLoopFeedback else {
+          throw NSError(domain: "Mosaic.TaskLoop", code: 1, userInfo: [NSLocalizedDescriptionKey: "The original agent service is not available. Your draft is kept."])
+        }
+        try await feedback(context, intent, text)
+      }
       view.onRetry = { [weak self] taskID, prompt in
         self?.onLoopRetry?(taskID, prompt)
       }
@@ -444,7 +483,7 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       view.onLimitedAccept = { [weak self] taskID in self?.onLoopLimitedAccept?(taskID) }
       view.onAccept = { [weak self] taskID in self?.onLoopAccept?(taskID) }
       view.onReuseRecord = { [weak self] taskID in self?.onLoopReuseRecord?(taskID) }
-      view.onObserve = { [weak self] taskID, text in self?.onLoopObserve?(taskID, text) }
+      view.onObserve = { [weak self] taskID, text in self?.onLoopObserve?(taskID, text) ?? false }
       view.onRestore = { [weak self] taskID in
         self?.onLoopRestore?(taskID)
       }
@@ -597,6 +636,18 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return
     }
     if let loop = view as? LoopNodeView {
+      let taskID = LoopTileBinding.parse(content: node.content)?.taskID
+      loop.apply(
+        node: node,
+        tier: tier,
+        theme: theme,
+        task: taskID.flatMap { loopTasks[$0] },
+        isSelected: selection.contains(node.id),
+        isMaximized: node.id == maximizedNodeID
+      )
+      return
+    }
+    if let loop = view as? LoopMessageNodeView {
       let taskID = LoopTileBinding.parse(content: node.content)?.taskID
       loop.apply(
         node: node,
