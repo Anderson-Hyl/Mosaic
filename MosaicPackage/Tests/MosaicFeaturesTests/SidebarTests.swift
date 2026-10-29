@@ -545,7 +545,7 @@ struct SidebarTests {
   }
 
   @Test
-  func overlayCollapsesForAWorkspaceOrTileButNotARoom() {
+  func overlayCollapsesForARoomWorkspaceOrTile() {
     let roomID = UUID(70)
     let workspaceID = UUID(71)
     let tileID = UUID(72)
@@ -560,7 +560,7 @@ struct SidebarTests {
       )
     )
     #expect(
-      !SidebarViewController.collapsesOverlay(
+      SidebarViewController.collapsesOverlay(
         afterSelecting: SidebarID.room(roomID: roomID)
       )
     )
