@@ -48,7 +48,7 @@ public final class SidebarViewController: NSViewController {
   public var onConfirmDeleteTile: ((CanvasNodeID, String, String) -> Void)?
   /// Pin lives on the root (split item ownership); the button only signals.
   public var onToggleSidebarPin: (() -> Void)?
-  /// A workspace or free-tile row: the user picked something on the canvas.
+  /// A room, workspace or free-tile row: the user picked something on the canvas.
   /// The overlay collapses; a pinned column stays.
   public var onChoseCanvasDestination: (() -> Void)?
   /// Session-only pin: when true the pin glyph is filled and the split cannot
@@ -361,6 +361,7 @@ public final class SidebarViewController: NSViewController {
 
   static func collapsesOverlay(afterSelecting id: String) -> Bool {
     SidebarID.workspace(from: id) != nil || SidebarID.tile(from: id) != nil
+      || SidebarID.pureRoomID(from: id) != nil
   }
 
   /// Maps the persistence outline onto generic tree rows.
