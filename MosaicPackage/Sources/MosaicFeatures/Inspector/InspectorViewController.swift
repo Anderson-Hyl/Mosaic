@@ -68,6 +68,9 @@ final class InspectorViewController: NSViewController {
   private let actionSeparator = NSBox()
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
   private var pickerRows: [(caption: NSTextField, row: NSStackView)] = []
+  /// Read-only kind-specific rows for tile subjects, built in loadView.
+  /// Never more than 4; v1 uses at most 2 (one kind row + Shortcut).
+  private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
     self.gitMetadata = gitMetadata
@@ -161,6 +164,28 @@ final class InspectorViewController: NSViewController {
         }
         if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
+    }
+    for index in 0..<4 {
+      let caption = NSTextField(labelWithString: "")
+      caption.alignment = .natural
+      caption.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)-caption")
+      let value = NSTextField(wrappingLabelWithString: "")
+      value.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)")
+      value.maximumNumberOfLines = 0
+      value.alignment = .natural
+      value.isSelectable = true
+      value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let row = NSStackView(views: [caption, value])
+      row.orientation = .vertical
+      row.alignment = .leading
+      row.spacing = theme.spacingXS
+      details.addArrangedSubview(row)
+      NSLayoutConstraint.activate([
+        caption.widthAnchor.constraint(equalTo: row.widthAnchor),
+        value.widthAnchor.constraint(equalTo: row.widthAnchor),
+        row.widthAnchor.constraint(equalTo: details.widthAnchor),
+      ])
+      tilePropertyRows.append((value, caption, row))
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
     directoryLabel.lineBreakMode = .byCharWrapping
@@ -273,10 +298,9 @@ final class InspectorViewController: NSViewController {
     for subject: InspectorSubject,
     status: (CanvasNodeID) -> TileAttentionStatus
   ) -> String {
-    guard case let .workspace(workspace) = subject, !workspace.processMemberIDs.isEmpty else {
-      return ""
-    }
-    let counts = Dictionary(grouping: workspace.processMemberIDs, by: status).mapValues(\.count)
+    let ids = subject.processNodeIDs
+    guard !ids.isEmpty else { return "" }
+    let counts = Dictionary(grouping: ids, by: status).mapValues(\.count)
     let statuses: [TileAttentionStatus] = [.waiting, .running, .failed, .succeeded, .quiet]
     return statuses.compactMap { value in
       guard let count = counts[value], count > 0 else { return nil }
@@ -286,8 +310,7 @@ final class InspectorViewController: NSViewController {
 
   static func memberAttention(for subject: InspectorSubject,
     status: (CanvasNodeID) -> TileAttentionStatus) -> [CanvasNodeID: TileAttentionStatus] {
-    guard case let .workspace(workspace) = subject else { return [:] }
-    return Dictionary(uniqueKeysWithValues: workspace.processMemberIDs.map { ($0, status($0)) })
+    Dictionary(uniqueKeysWithValues: subject.processNodeIDs.map { ($0, status($0)) })
   }
 
   @objc private func fitWorkspace(_ sender: Any?) {
@@ -506,9 +529,15 @@ final class InspectorViewController: NSViewController {
 
   private func updateGitContext() {
     let changed: Bool
-    if case let .workspace(workspace) = subject {
+    switch subject {
+    case let .workspace(workspace):
       changed = gitMetadata.inspectedWorkspaceChanged(id: workspace.value.id, path: workspace.value.directoryPath)
-    } else {
+    case let .tile(tile):
+      // The id may be a tile node id, not a workspace id: the cache is
+      // keyed by UUID + path, and renaming it to a subject-flavored
+      // name is deferred cleanup, not part of this change.
+      changed = gitMetadata.inspectedWorkspaceChanged(id: tile.id.rawValue, path: tile.gitRootPath)
+    case .empty, .unsupportedSelection:
       changed = gitMetadata.inspectedWorkspaceChanged(id: nil, path: nil)
     }
     if changed {
@@ -543,6 +572,20 @@ final class InspectorViewController: NSViewController {
     onWorkspaceFoldChanged?(workspace.value.id, !workspace.value.isFolded)
   }
 
+  private func applyTileProperties(_ properties: [InspectorSubject.Tile.Property]) {
+    for (index, row) in tilePropertyRows.enumerated() {
+      if index < properties.count {
+        row.caption.stringValue = properties[index].caption
+        row.value.stringValue = properties[index].value
+        row.row.isHidden = false
+      } else {
+        row.caption.stringValue = ""
+        row.value.stringValue = ""
+        row.row.isHidden = true
+      }
+    }
+  }
+
   private func render() {
     titleLabel.font = theme.fontRegular
     titleLabel.textColor = theme.colors.grayText
@@ -561,6 +604,16 @@ final class InspectorViewController: NSViewController {
       property.caption.textColor = theme.colors.grayText
       property.row.isHidden = true
     }
+    // The fixed property rows hide via value emptiness at the tail of
+    // render(); the tile pool needs its own explicit hide here, so no
+    // stale row can survive a subject change.
+    for property in tilePropertyRows {
+      property.caption.font = theme.fontCaption
+      property.caption.textColor = theme.colors.grayText
+      property.value.font = theme.fontRegular
+      property.value.textColor = theme.colors.text
+      property.row.isHidden = true
+    }
     var message = "", name = "", summary = "", directory = "", members = "", attention = ""
     titleLabel.stringValue = "Inspector"
     directoryLabel.toolTip = nil
@@ -577,7 +630,7 @@ final class InspectorViewController: NSViewController {
     case .empty:
       message = "Select a workspace to inspect its details."
     case .unsupportedSelection:
-      message = "Tile details are not available in the Inspector yet. Select a workspace."
+      message = "Select a single tile or workspace to inspect its details."
     case let .workspace(workspace):
       for property in pickerRows { property.row.isHidden = false }
       fitButton.isHidden = false
@@ -602,6 +655,13 @@ final class InspectorViewController: NSViewController {
       directoryLabel.toolTip = value.directoryPath
       members = "\(workspace.memberCount) \(workspace.memberCount == 1 ? "tile" : "tiles") · \(value.isFolded ? "Folded" : "Unfolded")"
       attention = statusText
+    case let .tile(tile):
+      titleLabel.stringValue = tile.kind == .windowStream ? "Window" : tile.kind.rawValue.capitalized
+      name = tile.title
+      directory = tile.primaryPath ?? ""
+      directoryLabel.toolTip = tile.primaryPath
+      attention = statusText
+      applyTileProperties(tile.properties)
     }
     for (label, text) in [
       (messageLabel, message), (nameLabel, name), (summaryLabel, summary),
