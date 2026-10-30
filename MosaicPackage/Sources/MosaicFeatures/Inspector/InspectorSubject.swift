@@ -27,15 +27,22 @@ enum InspectorSubject: Equatable {
     /// becomes a pool row is decided in properties(for:), not here.
     var profileName: String?
     /// Kind-specific read-only rows for the property pool, in order:
-    /// attribution, Profile, one kind row, Color (sticky only), Size,
-    /// Shortcut — each omitted when inapplicable. At most 5 in practice
-    /// (an agent member tile with a shortcut); never more than 6;
-    /// exceeding 6 is a programmer error.
+    /// attribution, Profile, one kind row, Color swatch (sticky only,
+    /// visual — no text value), Size, Shortcut — each omitted when
+    /// inapplicable. At most 5 in practice (an agent member tile with
+    /// a shortcut); never more than 6; exceeding 6 is a programmer
+    /// error.
     var properties: [Property]
 
     struct Property: Equatable {
       var caption: String
       var value: String
+      /// When non-nil, the row renders this fill as a swatch instead
+      /// of text: `value` is then empty and the view hides the value
+      /// field. `swatchLabel` is the VoiceOver-only name (never
+      /// displayed as text).
+      var swatch: MosaicRGBA? = nil
+      var swatchLabel: String? = nil
     }
 
     /// - Parameters:
@@ -104,7 +111,8 @@ enum InspectorSubject: Equatable {
     }
 
     /// Kind-specific read-only rows, in order: attribution, Profile, one
-    /// kind row, Color (sticky only), Size, then the Shortcut row.
+    /// kind row, Color swatch (sticky only, visual, no text value),
+    /// Size, then the Shortcut row.
     /// Every value is trimmed; an empty value omits the row.
     /// The Profile row appears only when it adds information: the name
     /// slot already uses profileTitle, so when the tile's own title is
@@ -146,8 +154,11 @@ enum InspectorSubject: Equatable {
         }
       case .sticky:
         // Sticky color IS the tile's body color, so it is defining
-        // information, not decoration. Nil reads as standard.
-        properties.append(Property(caption: "Color", value: (node.stickyColor ?? .standard).title))
+        // information, not decoration. Nil reads as standard. The row
+        // is a visual swatch, not text: the title survives only as
+        // the swatch's VoiceOver label.
+        let color = node.stickyColor ?? .standard
+        properties.append(Property(caption: "Color", value: "", swatch: color.fill, swatchLabel: color.title))
       case .note, .text, .terminal, .web, .image, .code, .rain,
         .drops, .noise, .windowStream, .placeholder:
         break

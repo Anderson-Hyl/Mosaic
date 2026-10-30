@@ -92,7 +92,7 @@ final class InspectorViewController: NSViewController {
   /// Read-only kind-specific rows for tile subjects, built in loadView.
   /// Never more than 6; an agent member tile with a shortcut uses 5
   /// (attribution + Profile + kind + Size + Shortcut).
-  private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
+  private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView, swatch: NSView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
     self.gitMetadata = gitMetadata
@@ -202,7 +202,18 @@ final class InspectorViewController: NSViewController {
       value.alignment = .natural
       value.isSelectable = true
       value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      let row = NSStackView(views: [caption, value])
+      // Read-only color chip, shown only by swatch rows (sticky Color).
+      // Size and corner reuse the app's swatch language
+      // (AccentSwatchButton); it is a plain view, not a button, because
+      // the Inspector row is display-only.
+      let swatch = NSView()
+      swatch.wantsLayer = true
+      swatch.translatesAutoresizingMaskIntoConstraints = false
+      swatch.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)-swatch")
+      swatch.layer?.cornerRadius = 7
+      swatch.layer?.borderWidth = 1
+      swatch.isHidden = true
+      let row = NSStackView(views: [caption, value, swatch])
       row.orientation = .vertical
       row.alignment = .leading
       row.spacing = theme.spacingXS
@@ -211,8 +222,10 @@ final class InspectorViewController: NSViewController {
         caption.widthAnchor.constraint(equalTo: row.widthAnchor),
         value.widthAnchor.constraint(equalTo: row.widthAnchor),
         row.widthAnchor.constraint(equalTo: details.widthAnchor),
+        swatch.widthAnchor.constraint(equalToConstant: AccentSwatchButton.side),
+        swatch.heightAnchor.constraint(equalToConstant: AccentSwatchButton.side),
       ])
-      tilePropertyRows.append((value, caption, row))
+      tilePropertyRows.append((value, caption, row, swatch))
     }
     details.setCustomSpacing(theme.spacingS, after: nameLabel)
     directoryLabel.lineBreakMode = .byCharWrapping
@@ -657,12 +670,26 @@ final class InspectorViewController: NSViewController {
   private func applyTileProperties(_ properties: [InspectorSubject.Tile.Property]) {
     for (index, row) in tilePropertyRows.enumerated() {
       if index < properties.count {
-        row.caption.stringValue = properties[index].caption
-        row.value.stringValue = properties[index].value
+        let property = properties[index]
+        row.caption.stringValue = property.caption
+        row.value.stringValue = property.value
+        if let fill = property.swatch {
+          // Visual row: the color is the chip, not text. The title
+          // survives only as the chip's VoiceOver label.
+          row.value.isHidden = true
+          row.swatch.isHidden = false
+          row.swatch.layer?.backgroundColor = MosaicPalette.color(fill).cgColor
+          row.swatch.layer?.borderColor = NSColor.black.withAlphaComponent(0.2).cgColor
+          row.swatch.setAccessibilityLabel(property.swatchLabel)
+        } else {
+          row.value.isHidden = false
+          row.swatch.isHidden = true
+        }
         row.row.isHidden = false
       } else {
         row.caption.stringValue = ""
         row.value.stringValue = ""
+        row.swatch.isHidden = true
         row.row.isHidden = true
       }
     }
@@ -694,6 +721,7 @@ final class InspectorViewController: NSViewController {
       property.caption.textColor = theme.colors.grayText
       property.value.font = theme.fontRegular
       property.value.textColor = theme.colors.text
+      property.swatch.isHidden = true
       property.row.isHidden = true
     }
     var message = "", name = "", summary = "", directory = "", members = "", attention = ""

@@ -1530,7 +1530,7 @@ struct InspectorTests {
     }
     expectNoDifference(blueTile.properties, [
       .init(caption: "Room", value: "Untitled Room"),
-      .init(caption: "Color", value: "Blue"),
+      .init(caption: "Color", value: "", swatch: StickyColor.blue.fill, swatchLabel: "Blue"),
       .init(caption: "Size", value: "200 × 100"),
     ])
     let plain = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
@@ -1541,9 +1541,33 @@ struct InspectorTests {
     }
     expectNoDifference(plainTile.properties, [
       .init(caption: "Room", value: "Untitled Room"),
-      .init(caption: "Color", value: "Yellow"),
+      .init(caption: "Color", value: "", swatch: StickyColor.standard.fill, swatchLabel: "Yellow"),
       .init(caption: "Size", value: "200 × 100"),
     ])
+  }
+
+  @Test func stickyTileColorRendersAsSwatchNotText() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk",
+      stickyColor: .blue)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "", theme: .standard)
+    // Pool order for a free sticky tile: Room (0), Color (1), Size (2).
+    #expect(label("tile-property-1-caption", in: inspector.view)?.stringValue == "Color")
+    let value = try #require(label("tile-property-1", in: inspector.view))
+    #expect(value.isHidden)
+    #expect(value.stringValue.isEmpty)
+    let swatch = try #require(findView(identifier: "mosaic-inspector-tile-property-1-swatch", in: inspector.view))
+    #expect(!swatch.isHidden)
+    #expect(swatch.accessibilityLabel() == "Blue")
+    // The view fills from MosaicPalette.color(fill), which is the fill's
+    // components as sRGB; rebuild the same color here so this test does
+    // not need a MosaicComponents import this target lacks.
+    let fill = StickyColor.blue.fill
+    let expected = NSColor(srgbRed: CGFloat(fill.red), green: CGFloat(fill.green), blue: CGFloat(fill.blue), alpha: CGFloat(fill.alpha)).cgColor
+    #expect(swatch.layer?.backgroundColor == expected)
   }
 
   @Test func nonStickyTileShowsNoColorRow() {
@@ -2059,6 +2083,13 @@ struct InspectorTests {
       return field
     }
     return view.subviews.lazy.compactMap { label(name, in: $0) }.first
+  }
+
+  private func findView(identifier: String, in view: NSView) -> NSView? {
+    if view.accessibilityIdentifier() == identifier {
+      return view
+    }
+    return view.subviews.lazy.compactMap { findView(identifier: identifier, in: $0) }.first
   }
 
   private func dump(_ view: NSView, name: String, appearance: NSAppearance.Name) throws {
