@@ -22,9 +22,13 @@ enum InspectorSubject: Equatable {
     /// Node ids whose attention status feeds the Activity row. Exactly
     /// [id] when the kind carries a process, else [].
     var processNodeIDs: [CanvasNodeID]
-    /// Kind-specific read-only rows for the property pool. At most 2 in
-    /// v1 (one kind row + Shortcut). Never more than 4; exceeding 4 is
-    /// a programmer error.
+    /// The agent profile's name, when the tile has one. Display-only:
+    /// never instructions, face style, avatar seed, or color. Whether it
+    /// becomes a pool row is decided in properties(for:), not here.
+    var profileName: String?
+    /// Kind-specific read-only rows for the property pool. At most 3 in
+    /// v2 (Profile + one kind row + Shortcut). Never more than 4;
+    /// exceeding 4 is a programmer error.
     var properties: [Property]
 
     struct Property: Equatable {
@@ -41,7 +45,8 @@ enum InspectorSubject: Equatable {
       primaryPath = Self.primaryPath(for: node)
       gitRootPath = Self.gitRootPath(for: node)
       processNodeIDs = node.kind.carriesProcess ? [node.id] : []
-      properties = Self.properties(for: node)
+      profileName = Self.trimmed(node.effectiveProfile?.name)
+      properties = Self.properties(for: node, profileName: profileName)
       assert(properties.count <= 4, "Tile property pool holds at most 4 rows")
     }
 
@@ -85,11 +90,21 @@ enum InspectorSubject: Equatable {
       return trimmed(raw)
     }
 
-    /// Kind-specific read-only rows, in order: one kind row, then the
-    /// Shortcut row. Every value is trimmed; an empty value omits the
-    /// row. No other rows exist in v1.
-    static func properties(for node: CanvasNode) -> [Property] {
+    /// Kind-specific read-only rows, in order: Profile, one kind row,
+    /// then the Shortcut row. Every value is trimmed; an empty value
+    /// omits the row.
+    /// The Profile row appears only when it adds information: the name
+    /// slot already uses profileTitle, so when the tile's own title is
+    /// empty or already is the profile name, the name slot already shows
+    /// it and a Profile row would duplicate it. The rule lives here, in
+    /// the derivation, because render cannot recover the tile's own
+    /// title from the subject (an agent tile's subject title is its
+    /// profileTitle, not its own title).
+    static func properties(for node: CanvasNode, profileName: String?) -> [Property] {
       var properties: [Property] = []
+      if let profileName, !node.title.isEmpty, node.title != profileName {
+        properties.append(Property(caption: "Profile", value: profileName))
+      }
       switch node.kind {
       case .agent:
         if let config = AgentTileConfiguration.parse(content: node.content) {

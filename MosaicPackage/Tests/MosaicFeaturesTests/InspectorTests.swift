@@ -1160,6 +1160,115 @@ struct InspectorTests {
     #expect(!inspector.gitRefreshButton.isEnabled)
   }
 
+  // MARK: - Tile profile row (Inspector v2, A)
+
+  @Test func agentTileWithProfileAndCustomTitleShowsProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      shortcutDigit: 3, profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    expectNoDifference(tile.title, "Atlas · Helper")
+    expectNoDifference(tile.properties, [
+      .init(caption: "Profile", value: "Atlas"),
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Shortcut", value: "⌘3"),
+    ])
+  }
+
+  @Test func agentTileWithProfileAndEmptyTitleShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    expectNoDifference(tile.title, "Atlas")
+    expectNoDifference(tile.properties, [.init(caption: "Tool", value: "Claude")])
+  }
+
+  @Test func agentTileWithProfileNameAsTitleShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Atlas",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas"))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    expectNoDifference(tile.title, "Atlas")
+    expectNoDifference(tile.properties, [.init(caption: "Tool", value: "Claude")])
+  }
+
+  @Test func agentTileWithoutProfileShowsNoProfileRow() {
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    #expect(tile.profileName == nil)
+    expectNoDifference(tile.properties, [.init(caption: "Tool", value: "Claude")])
+  }
+
+  @Test func nonAgentTileShowsNoProfileRow() {
+    let content = FilesTileConfiguration(rootPath: "/tmp/files", selectedPath: "docs/Readme.md").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .files, title: "Files",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    #expect(tile.profileName == nil)
+    expectNoDifference(tile.properties, [.init(caption: "Selected path", value: "docs/Readme.md")])
+  }
+
+  @Test func agentProfileInstructionsNeverEnterSubject() {
+    let marker = "Instructions that must never appear in the pane."
+    let content = AgentTileConfiguration(tool: .claude).contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      profile: AgentProfile(name: "Atlas", instructions: marker))
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.profileName, "Atlas")
+    for field in [tile.title, tile.primaryPath, tile.gitRootPath].compactMap({ $0 })
+      + tile.properties.map(\.value) {
+      #expect(!field.contains(marker))
+    }
+  }
+
+  @Test func agentProfileRowRendersFirstInPool() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content,
+      shortcutDigit: 3, profile: AgentProfile(name: "Atlas"))
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    let caption0 = try #require(label("tile-property-0-caption", in: inspector.view))
+    expectNoDifference(caption0.stringValue, "Profile")
+    let value0 = try #require(label("tile-property-0", in: inspector.view))
+    expectNoDifference(value0.stringValue, "Atlas")
+    let caption1 = try #require(label("tile-property-1-caption", in: inspector.view))
+    expectNoDifference(caption1.stringValue, "Tool")
+    let caption2 = try #require(label("tile-property-2-caption", in: inspector.view))
+    expectNoDifference(caption2.stringValue, "Shortcut")
+    #expect(label("tile-property-3", in: inspector.view)?.superview?.isHidden == true)
+  }
+
   private func state() -> AppFeature.State {
     AppFeature.State(
       phase: .ready,
