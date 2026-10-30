@@ -1063,6 +1063,103 @@ struct InspectorTests {
     }
   }
 
+  @Test func tileSubjectRendersNameDirectoryAndPoolWithoutPickersOrActions() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content, shortcutDigit: 3)
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "1 running", theme: .standard)
+    let name = try #require(label("name", in: inspector.view))
+    expectNoDifference(name.stringValue, "Helper")
+    let directory = try #require(label("directory", in: inspector.view))
+    expectNoDifference(directory.stringValue, "/tmp/agent")
+    let caption0 = try #require(label("tile-property-0-caption", in: inspector.view))
+    expectNoDifference(caption0.stringValue, "Tool")
+    let value0 = try #require(label("tile-property-0", in: inspector.view))
+    expectNoDifference(value0.stringValue, "Claude")
+    let caption1 = try #require(label("tile-property-1-caption", in: inspector.view))
+    expectNoDifference(caption1.stringValue, "Shortcut")
+    let value1 = try #require(label("tile-property-1", in: inspector.view))
+    expectNoDifference(value1.stringValue, "⌘3")
+    #expect(label("tile-property-2", in: inspector.view)?.superview?.isHidden == true)
+    #expect(label("summary", in: inspector.view)?.isHidden == true)
+    #expect(label("members", in: inspector.view)?.isHidden == true)
+    let attention = try #require(label("attention", in: inspector.view))
+    expectNoDifference(attention.stringValue, "1 running")
+    #expect(inspector.fitButton.isHidden && inspector.foldButton.isHidden && inspector.editIdentityButton.isHidden)
+    #expect(inspector.shortcutPicker.superview?.isHidden == true)
+    #expect(inspector.accentPicker.superview?.isHidden == true)
+    expectNoDifference(inspector.memberList.members, [])
+    #expect(inspector.memberList.isHidden)
+  }
+
+  @Test func tileSubjectWithoutPathHidesDirectoryAndActivityAndKeepsCopies() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    #expect(label("directory", in: inspector.view)?.superview?.isHidden == true)
+    #expect(label("attention", in: inspector.view)?.isHidden == true)
+    let message = try #require(label("message", in: inspector.view))
+    inspector.apply(subject: .empty, statusText: "", theme: .standard)
+    expectNoDifference(message.stringValue, "Select a workspace to inspect its details.")
+    inspector.apply(subject: .unsupportedSelection, statusText: "", theme: .standard)
+    expectNoDifference(message.stringValue, "Select a single tile or workspace to inspect its details.")
+  }
+
+  @Test func tileAttentionAggregatesSingleProcessAsCountedStatus() {
+    let terminal = InspectorSubject.tile(.init(node: CanvasNode(id: freeTileID, kind: .terminal,
+      title: "Shell", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))))
+    expectNoDifference(InspectorViewController.memberAttention(for: terminal) { _ in .waiting },
+      [freeTileID: .waiting])
+    expectNoDifference(InspectorViewController.attentionText(for: terminal) { _ in .waiting }, "1 waiting")
+    expectNoDifference(terminal.processNodeIDs, [freeTileID])
+    let note = InspectorSubject.tile(.init(node: CanvasNode(id: freeTileID, kind: .note,
+      title: "Note", frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))))
+    var reads = 0
+    let ignored = InspectorViewController.memberAttention(for: note) { _ in
+      reads += 1
+      return .waiting
+    }
+    #expect(ignored.isEmpty)
+    expectNoDifference(reads, 0)
+    expectNoDifference(InspectorViewController.attentionText(for: note) { _ in .waiting }, "")
+    expectNoDifference(note.processNodeIDs, [])
+    expectNoDifference(InspectorSubject.empty.processNodeIDs, [])
+  }
+
+  @Test func tileGitContextLoadsFromGitRootAndClearsWithoutOne() async throws {
+    _ = NSApplication.shared
+    let model = InspectorGitMetadata { path in
+      expectNoDifference(path, "/tmp/repo")
+      return "main · 2 changed"
+    }
+    let inspector = InspectorViewController(gitMetadata: model)
+    inspector.loadViewIfNeeded()
+    let gitContent = GitTileConfiguration(rootPath: "/tmp/repo", baseRef: "main").contentValue
+    let gitNode = CanvasNode(id: freeTileID, kind: .git, title: "Repo",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: gitContent)
+    inspector.apply(subject: .tile(.init(node: gitNode)), statusText: "", theme: .standard)
+    let git = try #require(label("git", in: inspector.view))
+    expectNoDifference(git.stringValue, "Not loaded")
+    #expect(inspector.gitTask == nil)
+    let action = try #require(inspector.gitRefreshButton.action)
+    _ = NSApp.sendAction(action, to: inspector, from: inspector.gitRefreshButton)
+    let task = try #require(inspector.gitTask)
+    await task.value
+    expectNoDifference(git.stringValue, "main · 2 changed")
+    let noteNode = CanvasNode(id: freeTileID, kind: .note, title: "Note",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: noteNode)), statusText: "", theme: .standard)
+    expectNoDifference(git.stringValue, "")
+    #expect(git.superview?.isHidden == true)
+    #expect(!inspector.gitRefreshButton.isEnabled)
+  }
+
   private func state() -> AppFeature.State {
     AppFeature.State(
       phase: .ready,
