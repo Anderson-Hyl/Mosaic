@@ -90,7 +90,8 @@ final class InspectorViewController: NSViewController {
   private var propertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
   private var pickerRows: [(caption: NSTextField, row: NSStackView)] = []
   /// Read-only kind-specific rows for tile subjects, built in loadView.
-  /// Never more than 4; v1 uses at most 2 (one kind row + Shortcut).
+  /// Never more than 6; an agent member tile with a shortcut uses 5
+  /// (attribution + Profile + kind + Size + Shortcut).
   private var tilePropertyRows: [(value: NSTextField, caption: NSTextField, row: NSStackView)] = []
 
   init(gitMetadata: InspectorGitMetadata = InspectorGitMetadata()) {
@@ -186,7 +187,7 @@ final class InspectorViewController: NSViewController {
         if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
     }
-    for index in 0..<4 {
+    for index in 0..<6 {
       let caption = NSTextField(labelWithString: "")
       caption.alignment = .natural
       caption.setAccessibilityIdentifier("mosaic-inspector-tile-property-\(index)-caption")
