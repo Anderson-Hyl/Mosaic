@@ -1592,6 +1592,50 @@ struct InspectorTests {
     expectNoDifference(after, before)
   }
 
+  // Design §5 items 12–13: pool reposition stack order, asserted here
+  // via arrangedSubviews (not left to Mac check 5 alone).
+
+  @Test func tilePoolRowsSitImmediatelyBelowNameLabel() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content, shortcutDigit: 3)
+    inspector.apply(subject: .tile(.init(node: node, workspaceName: nil, roomName: "Untitled Room")), statusText: "1 running", theme: .standard)
+    let name = try #require(label("name", in: inspector.view))
+    let details = try #require(name.superview as? NSStackView)
+    let arranged = details.arrangedSubviews
+    let nameIndex = try #require(arranged.firstIndex(where: { $0 === name }))
+    // All six pool rows, visible or hidden, sit directly below the name.
+    for poolIndex in 0..<6 {
+      let row = try #require(label("tile-property-\(poolIndex)", in: inspector.view)?.superview)
+      expectNoDifference(arranged.firstIndex(where: { $0 === row }), nameIndex + 1 + poolIndex)
+    }
+    // Directory (and with it Git / Activity) comes after the whole pool.
+    let directory = try #require(label("directory", in: inspector.view))
+    let directoryRow = try #require(directory.superview)
+    expectNoDifference(arranged.firstIndex(where: { $0 === directoryRow }), nameIndex + 7)
+  }
+
+  @Test func nonTileSubjectsHidePoolRows() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    for subject in [InspectorSubject.empty, .unsupportedSelection] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      for poolIndex in 0..<6 {
+        #expect(label("tile-property-\(poolIndex)", in: inspector.view)?.superview?.isHidden == true)
+      }
+    }
+    inspector.apply(subject: .workspace(.init(
+      value: CanvasWorkspace(id: workspaceID, name: "Project"),
+      memberCount: 0, processMemberIDs: [])), statusText: "", theme: .standard)
+    for poolIndex in 0..<6 {
+      #expect(label("tile-property-\(poolIndex)", in: inspector.view)?.superview?.isHidden == true)
+    }
+  }
+
   private func state() -> AppFeature.State {
     AppFeature.State(
       phase: .ready,

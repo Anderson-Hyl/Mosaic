@@ -187,6 +187,11 @@ final class InspectorViewController: NSViewController {
         if label === gitLabel { row.addArrangedSubview(gitRefreshButton) }
       }
     }
+    // Pool rows sit immediately below the name label, before Directory /
+    // Git / Activity, so a thin tile pane reads as designed rather than
+    // as a tall empty scroll area. Hub / empty / unsupported subjects
+    // hide the whole pool, so their layout is unchanged.
+    let nameIndex = details.arrangedSubviews.firstIndex(where: { $0 === nameLabel }) ?? 0
     for index in 0..<6 {
       let caption = NSTextField(labelWithString: "")
       caption.alignment = .natural
@@ -201,7 +206,7 @@ final class InspectorViewController: NSViewController {
       row.orientation = .vertical
       row.alignment = .leading
       row.spacing = theme.spacingXS
-      details.addArrangedSubview(row)
+      details.insertArrangedSubview(row, at: nameIndex + 1 + index)
       NSLayoutConstraint.activate([
         caption.widthAnchor.constraint(equalTo: row.widthAnchor),
         value.widthAnchor.constraint(equalTo: row.widthAnchor),
