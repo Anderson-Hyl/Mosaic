@@ -1613,9 +1613,12 @@ struct InspectorTests {
       expectNoDifference(arranged.firstIndex(where: { $0 === row }), nameIndex + 1 + poolIndex)
     }
     // Directory (and with it Git / Activity) comes after the whole pool.
+    // The +8, not +7, is the summary label: it sits between the pool and
+    // Directory in the stack and still occupies a slot even when hidden
+    // for tile subjects.
     let directory = try #require(label("directory", in: inspector.view))
     let directoryRow = try #require(directory.superview)
-    expectNoDifference(arranged.firstIndex(where: { $0 === directoryRow }), nameIndex + 7)
+    expectNoDifference(arranged.firstIndex(where: { $0 === directoryRow }), nameIndex + 8)
   }
 
   @Test func nonTileSubjectsHidePoolRows() throws {
