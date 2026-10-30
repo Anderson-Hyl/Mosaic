@@ -430,6 +430,11 @@ public final class MosaicRootViewController: NSViewController {
     let memberStatuses = InspectorViewController.memberAttention(for: subject) { [terminalSessions] in
       terminalSessions.attention.status(for: $0)
     }
+    // The tile Fit entry hides while a maximize presentation is up, as
+    // the settings menu hides it. The flag rides into apply()'s change
+    // detection, so a maximize change with an unchanged subject still
+    // re-renders the tile action row.
+    inspectorSplitController.inspector.isPresentingMaximize = store.canvas.isPresentingMaximize
     inspectorSplitController.inspector.apply(
       subject: subject,
       statusText: InspectorViewController.attentionText(for: subject) {
@@ -444,6 +449,32 @@ public final class MosaicRootViewController: NSViewController {
       case let .workspace(subject) = store.inspectorSubject,
       subject.value.id == workspaceID else { return }
     store.send(.workspaceHubNavigationRequested(workspaceID: workspaceID))
+  }
+
+  /// Tile counterparts of fitInspectedWorkspace: each guards on the
+  /// current subject being exactly the tile named, then sends the same
+  /// store action the tile settings menu already uses. The pane itself
+  /// never mutates state, and no second rename editor is built here.
+  func fitInspectedTile(_ tileID: CanvasNodeID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      !store.canvas.isPresentingMaximize,
+      case let .tile(subject) = store.inspectorSubject,
+      subject.id == tileID else { return }
+    store.send(.canvas(.focusTile(tileID, fit: true)))
+  }
+
+  func renameInspectedTile(_ tileID: CanvasNodeID) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .tile(subject) = store.inspectorSubject,
+      subject.id == tileID, !subject.kind.isSelfTitling else { return }
+    store.send(.renameTileTapped(tileID))
+  }
+
+  func cloneInspectedTile(_ tileID: CanvasNodeID, edge: TileCloneEdge) {
+    guard store.overview == nil, !store.isAppLocked, !store.isModalSheetPresented,
+      case let .tile(subject) = store.inspectorSubject,
+      subject.id == tileID else { return }
+    store.send(.canvas(.cloneTile(tileID, edge: edge)))
   }
 
   func moveInspectedWorkspaceToOpenSpace(_ workspaceID: UUID) {
@@ -1272,6 +1303,15 @@ public final class MosaicRootViewController: NSViewController {
     }
     inspectorSplit.inspector.onMemberMove = { [weak self] workspaceID, nodeID, destinationID in
       self?.moveInspectedMember(nodeID, workspaceID: workspaceID, destinationID: destinationID)
+    }
+    inspectorSplit.inspector.onFitTile = { [weak self] id in
+      self?.fitInspectedTile(id)
+    }
+    inspectorSplit.inspector.onRenameTile = { [weak self] id in
+      self?.renameInspectedTile(id)
+    }
+    inspectorSplit.inspector.onCloneTile = { [weak self] id, edge in
+      self?.cloneInspectedTile(id, edge: edge)
     }
     let column = SidebarColumnController()
     let sidebarItem = NSSplitViewItem(viewController: column)

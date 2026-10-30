@@ -1190,7 +1190,10 @@ struct InspectorTests {
       Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
     }
     expectNoDifference(tile.profileName, "Atlas")
-    expectNoDifference(tile.title, "Atlas")
+    // profileTitle falls back to the kind name before applying the
+    // profile title, so an empty title still shows the profile name in
+    // the name slot ("Atlas · Agent") — the Profile row would duplicate it.
+    expectNoDifference(tile.title, "Atlas · Agent")
     expectNoDifference(tile.properties, [.init(caption: "Tool", value: "Claude")])
   }
 
@@ -1267,6 +1270,135 @@ struct InspectorTests {
     let caption2 = try #require(label("tile-property-2-caption", in: inspector.view))
     expectNoDifference(caption2.stringValue, "Shortcut")
     #expect(label("tile-property-3", in: inspector.view)?.superview?.isHidden == true)
+  }
+
+  // MARK: - Tile actions (Inspector v2, B)
+
+  @Test func tileActionRowRendersForTileSubjectsOnly() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+    #expect(!inspector.tileRenameButton.isHidden)
+    #expect(!inspector.tileClonePicker.isHidden)
+    #expect(inspector.fitButton.isHidden && inspector.foldButton.isHidden && inspector.editIdentityButton.isHidden)
+    for subject in [InspectorSubject.empty, .unsupportedSelection, state().inspectorSubject] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      #expect(inspector.tileFitButton.isHidden)
+      #expect(inspector.tileRenameButton.isHidden)
+      #expect(inspector.tileClonePicker.isHidden)
+    }
+  }
+
+  @Test func tileFitHidesWhileMaximizingAndReturnsWhenRestored() {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    let tile = InspectorSubject.tile(.init(node: node))
+    inspector.isPresentingMaximize = true
+    inspector.apply(subject: tile, statusText: "", theme: .standard)
+    #expect(inspector.tileFitButton.isHidden)
+    #expect(!inspector.tileRenameButton.isHidden && !inspector.tileClonePicker.isHidden)
+    // Same subject, only the maximize flag changes: apply() must still
+    // re-render, or the Fit entry would stay stale.
+    inspector.isPresentingMaximize = false
+    inspector.apply(subject: tile, statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+  }
+
+  @Test func selfTitlingTileHidesRenameButShowsFitAndClone() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var renames: [CanvasNodeID] = []
+    inspector.onRenameTile = { renames.append($0) }
+    let node = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk")
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    #expect(!inspector.tileFitButton.isHidden)
+    #expect(inspector.tileRenameButton.isHidden)
+    #expect(!inspector.tileClonePicker.isHidden)
+    let renameAction = try #require(inspector.tileRenameButton.action)
+    _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+    expectNoDifference(renames, [])
+  }
+
+  @Test func tileActionCallbacksFireWithTileIDAndEdge() throws {
+    _ = NSApplication.shared
+    let inspector = InspectorViewController()
+    inspector.loadViewIfNeeded()
+    var fits: [CanvasNodeID] = []
+    var renames: [CanvasNodeID] = []
+    var cloneIDs: [CanvasNodeID] = []
+    var cloneEdges: [TileCloneEdge] = []
+    inspector.onFitTile = { fits.append($0) }
+    inspector.onRenameTile = { renames.append($0) }
+    inspector.onCloneTile = { id, edge in cloneIDs.append(id); cloneEdges.append(edge) }
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    inspector.apply(subject: .tile(.init(node: node)), statusText: "", theme: .standard)
+    expectNoDifference(inspector.tileClonePicker.itemTitles, ["Clone", "Clone right", "Clone below"])
+    let fitAction = try #require(inspector.tileFitButton.action)
+    _ = NSApp.sendAction(fitAction, to: inspector.tileFitButton.target, from: inspector.tileFitButton)
+    let renameAction = try #require(inspector.tileRenameButton.action)
+    _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+    let cloneItems = Array(inspector.tileClonePicker.itemArray.dropFirst())
+    for item in cloneItems {
+      _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+    }
+    expectNoDifference(fits, [freeTileID])
+    expectNoDifference(renames, [freeTileID])
+    expectNoDifference(cloneIDs, [freeTileID, freeTileID])
+    expectNoDifference(cloneEdges, [.right, .bottom])
+    // The same invocations under a workspace subject, then an empty one,
+    // must fire nothing: handlers guard on the .tile subject.
+    for subject in [state().inspectorSubject, InspectorSubject.empty] {
+      inspector.apply(subject: subject, statusText: "", theme: .standard)
+      _ = NSApp.sendAction(fitAction, to: inspector.tileFitButton.target, from: inspector.tileFitButton)
+      _ = NSApp.sendAction(renameAction, to: inspector.tileRenameButton.target, from: inspector.tileRenameButton)
+      for item in cloneItems {
+        _ = NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+      }
+    }
+    expectNoDifference(fits, [freeTileID])
+    expectNoDifference(renames, [freeTileID])
+    expectNoDifference(cloneIDs, [freeTileID, freeTileID])
+    expectNoDifference(cloneEdges, [.right, .bottom])
+  }
+
+  @Test func tileActionRootsRejectStaleAndNonTileSubjects() {
+    let initial = state()
+    let store = Store(initialState: initial) { AppFeature() }
+    let root = MosaicRootViewController(store: store)
+    // state()'s subject is .workspace (expanded hub): tile actions must
+    // not fire for it.
+    root.fitInspectedTile(freeTileID)
+    root.renameInspectedTile(freeTileID)
+    root.cloneInspectedTile(freeTileID, edge: .right)
+    expectNoDifference(store.withState { $0 }, initial)
+    // Tile subject, wrong id: also rejected.
+    let tileNode = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "A body.")
+    let tileInitial = tileState(node: tileNode, selection: [freeTileID], focused: freeTileID)
+    let tileStore = Store(initialState: tileInitial) { AppFeature() }
+    let tileRoot = MosaicRootViewController(store: tileStore)
+    tileRoot.fitInspectedTile(secondTileID)
+    tileRoot.renameInspectedTile(secondTileID)
+    tileRoot.cloneInspectedTile(secondTileID, edge: .bottom)
+    expectNoDifference(tileStore.withState { $0 }, tileInitial)
+    // Self-titling tile: rename rejected at the root too.
+    let stickyNode = CanvasNode(id: freeTileID, kind: .sticky, title: "Shopping",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: "Milk")
+    let stickyInitial = tileState(node: stickyNode, selection: [freeTileID], focused: freeTileID)
+    let stickyStore = Store(initialState: stickyInitial) { AppFeature() }
+    let stickyRoot = MosaicRootViewController(store: stickyStore)
+    stickyRoot.renameInspectedTile(freeTileID)
+    expectNoDifference(stickyStore.withState { $0 }, stickyInitial)
   }
 
   private func state() -> AppFeature.State {
