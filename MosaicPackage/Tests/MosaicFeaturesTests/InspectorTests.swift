@@ -872,6 +872,197 @@ struct InspectorTests {
     expectNoDifference(unsupportedStore.withState { $0 }, unsupported)
   }
 
+  // MARK: - Tile subjects (Inspector for regular tiles)
+
+  private let freeTileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000910")!)
+  private let secondTileID = CanvasNodeID(rawValue: UUID(uuidString: "00000000-0000-4000-8000-000000000911")!)
+
+  private func tileState(
+    node: CanvasNode, expanded: UUID? = nil,
+    selection: Set<CanvasNodeID> = [], focused: CanvasNodeID? = nil
+  ) -> AppFeature.State {
+    var current = state()
+    current.expandedWorkspaceID = expanded
+    current.canvas.nodes = [node]
+    current.canvas.selection = selection
+    current.canvas.focusedNodeID = focused
+    return current
+  }
+
+  @Test func singleFreeNoteTileYieldsTileSubject() {
+    let node = CanvasNode(id: freeTileID, kind: .note, title: "Field notes",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100),
+      content: "A body that must not enter the subject.")
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.id, freeTileID)
+    expectNoDifference(tile.kind, .note)
+    expectNoDifference(tile.title, "Field notes")
+    #expect(tile.primaryPath == nil)
+    #expect(tile.gitRootPath == nil)
+    expectNoDifference(tile.processNodeIDs, [])
+    expectNoDifference(tile.properties, [])
+  }
+
+  @Test func singleFilesTileYieldsTileSubject() {
+    let content = FilesTileConfiguration(rootPath: "/tmp/files", selectedPath: "docs/Readme.md").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .files, title: "Files",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.primaryPath, "/tmp/files")
+    #expect(tile.gitRootPath == nil)
+    expectNoDifference(tile.properties, [.init(caption: "Selected path", value: "docs/Readme.md")])
+  }
+
+  @Test func singleGitTileYieldsTileSubject() {
+    let content = GitTileConfiguration(rootPath: "/tmp/repo", baseRef: "main").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .git, title: "Repo",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.primaryPath, "/tmp/repo")
+    expectNoDifference(tile.gitRootPath, "/tmp/repo")
+    expectNoDifference(tile.properties, [.init(caption: "Base branch", value: "main")])
+  }
+
+  @Test func singleAgentTileYieldsTileSubject() {
+    let content = AgentTileConfiguration(tool: .claude, workingDirectory: "/tmp/agent").contentValue
+    let node = CanvasNode(id: freeTileID, kind: .agent, title: "Helper",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content, shortcutDigit: 3)
+    let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.title, "Helper")
+    expectNoDifference(tile.primaryPath, "/tmp/agent")
+    expectNoDifference(tile.gitRootPath, "/tmp/agent")
+    expectNoDifference(tile.properties, [
+      .init(caption: "Tool", value: "Claude"),
+      .init(caption: "Shortcut", value: "⌘3"),
+    ])
+  }
+
+  @Test func memberClickWhileHubExpandedStillYieldsHub() {
+    var current = state()
+    current.canvas.selection = [tileID]
+    current.canvas.focusedNodeID = tileID
+    guard case let .workspace(workspace) = current.inspectorSubject else {
+      Issue.record("Expected .workspace, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(workspace.memberCount, 1)
+    expectNoDifference(workspace.processMemberIDs, [tileID])
+  }
+
+  @Test func expandedHubWithNoSelectionStillYieldsHub() {
+    guard case let .workspace(workspace) = state().inspectorSubject else {
+      Issue.record("Expected .workspace, got \(state().inspectorSubject)"); return
+    }
+    expectNoDifference(workspace.memberCount, 1)
+  }
+
+  @Test func marqueeSingleNonMemberUnderExpandedHubStaysUnsupported() {
+    var current = state()
+    let free = CanvasNode(id: freeTileID, kind: .note, title: "Free",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))
+    current.canvas.nodes.append(free)
+    // Selection-only change: no focus update, so the hub does not collapse.
+    current.canvas.selection = [freeTileID]
+    current.canvas.focusedNodeID = nil
+    expectNoDifference(current.inspectorSubject, .unsupportedSelection)
+  }
+
+  @Test func tileFocusCollapsesHubThenYieldsTile() {
+    var initial = state()
+    let free = CanvasNode(id: freeTileID, kind: .note, title: "Free",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))
+    initial.canvas.nodes.append(free)
+    let store = Store(initialState: initial) { AppFeature() }
+    store.send(.canvas(.focusNode(freeTileID)))
+    #expect(store.state.expandedWorkspaceID == nil)
+    guard case let .tile(tile) = store.state.inspectorSubject else {
+      Issue.record("Expected .tile, got \(store.state.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.id, freeTileID)
+  }
+
+  @Test func memberOfUnexpandedHubYieldsTileWithoutWorkspaceName() {
+    var current = state()
+    current.expandedWorkspaceID = nil
+    current.canvas.selection = [tileID]
+    current.canvas.focusedNodeID = tileID
+    guard case let .tile(tile) = current.inspectorSubject else {
+      Issue.record("Expected .tile, got \(current.inspectorSubject)"); return
+    }
+    expectNoDifference(tile.id, tileID)
+    expectNoDifference(tile.title, "Shell")
+    expectNoDifference(tile.kind, .terminal)
+    expectNoDifference(tile.processNodeIDs, [tileID])
+    #expect(tile.primaryPath == nil)
+    #expect(tile.gitRootPath == nil)
+    expectNoDifference(tile.properties, [])
+  }
+
+  @Test func multiSelectYieldsUnsupported() {
+    let first = CanvasNode(id: freeTileID, kind: .note, title: "First",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))
+    let second = CanvasNode(id: secondTileID, kind: .note, title: "Second",
+      frame: CanvasRect(x: 300, y: 0, width: 200, height: 100))
+    var current = state()
+    current.expandedWorkspaceID = nil
+    current.canvas.nodes = [first, second]
+    current.canvas.selection = [freeTileID, secondTileID]
+    current.canvas.focusedNodeID = freeTileID
+    expectNoDifference(current.inspectorSubject, .unsupportedSelection)
+  }
+
+  @Test func focusSelectionMismatchYieldsUnsupported() {
+    let first = CanvasNode(id: freeTileID, kind: .note, title: "First",
+      frame: CanvasRect(x: 0, y: 0, width: 200, height: 100))
+    let second = CanvasNode(id: secondTileID, kind: .note, title: "Second",
+      frame: CanvasRect(x: 300, y: 0, width: 200, height: 100))
+    var current = state()
+    current.expandedWorkspaceID = nil
+    current.canvas.nodes = [first, second]
+    current.canvas.selection = [freeTileID]
+    current.canvas.focusedNodeID = secondTileID
+    expectNoDifference(current.inspectorSubject, .unsupportedSelection)
+  }
+
+  @Test func emptySelectionWithNoExpansionYieldsEmpty() {
+    var current = state()
+    current.expandedWorkspaceID = nil
+    current.canvas.nodes = []
+    current.canvas.selection = []
+    current.canvas.focusedNodeID = nil
+    expectNoDifference(current.inspectorSubject, .empty)
+  }
+
+  @Test func unparseableTileContentYieldsTileWithoutPathsOrRows() {
+    let cases: [(CanvasNodeKind, String)] = [
+      (.files, "{{{not json"),
+      (.git, "garbage {{{"),
+      (.agent, "not-a-tool {{{"),
+    ]
+    for (kind, content) in cases {
+      let node = CanvasNode(id: freeTileID, kind: kind, title: "Broken",
+        frame: CanvasRect(x: 0, y: 0, width: 200, height: 100), content: content)
+      let current = tileState(node: node, selection: [freeTileID], focused: freeTileID)
+      guard case let .tile(tile) = current.inspectorSubject else {
+        Issue.record("Expected .tile for \(kind), got \(current.inspectorSubject)"); return
+      }
+      #expect(tile.primaryPath == nil)
+      #expect(tile.gitRootPath == nil)
+      expectNoDifference(tile.properties, [])
+    }
+  }
+
   private func state() -> AppFeature.State {
     AppFeature.State(
       phase: .ready,

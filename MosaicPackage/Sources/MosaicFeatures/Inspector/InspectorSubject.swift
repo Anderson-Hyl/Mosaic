@@ -7,6 +7,128 @@ enum InspectorSubject: Equatable {
   case empty
   case unsupportedSelection
   case workspace(Workspace)
+  case tile(Tile)
+
+  /// Display-only projection of one tile. Deliberately does NOT hold the
+  /// CanvasNode: node content is a plain-text body that can be long, and
+  /// the subject is rebuilt and Equatable-compared on every state change
+  /// in apply(). Every field here is a small display value.
+  struct Tile: Equatable {
+    var id: CanvasNodeID
+    var kind: CanvasNodeKind
+    var title: String
+    var primaryPath: String?
+    var gitRootPath: String?
+    /// Node ids whose attention status feeds the Activity row. Exactly
+    /// [id] when the kind carries a process, else [].
+    var processNodeIDs: [CanvasNodeID]
+    /// Kind-specific read-only rows for the property pool. At most 2 in
+    /// v1 (one kind row + Shortcut). Never more than 4; exceeding 4 is
+    /// a programmer error.
+    var properties: [Property]
+
+    struct Property: Equatable {
+      var caption: String
+      var value: String
+    }
+
+    init(node: CanvasNode) {
+      id = node.id
+      kind = node.kind
+      title = node.kind == .agent
+        ? node.profileTitle
+        : (node.title.isEmpty ? node.kind.rawValue.capitalized : node.title)
+      primaryPath = Self.primaryPath(for: node)
+      gitRootPath = Self.gitRootPath(for: node)
+      processNodeIDs = node.kind.carriesProcess ? [node.id] : []
+      properties = Self.properties(for: node)
+      assert(properties.count <= 4, "Tile property pool holds at most 4 rows")
+    }
+
+    /// The tile's "directory" value. One function, one exhaustive switch,
+    /// no default case: adding a CanvasNodeKind fails to compile until
+    /// it is mapped here. All decoders are the kinds' existing total
+    /// parse entry points (never throw, default on bad input).
+    static func primaryPath(for node: CanvasNode) -> String? {
+      let raw: String?
+      switch node.kind {
+      case .files:
+        raw = FilesTileConfiguration.parse(content: node.content).rootPath
+      case .git:
+        raw = GitTileConfiguration.parse(content: node.content).rootPath
+      case .agent:
+        raw = AgentTileConfiguration.parse(content: node.content)?.workingDirectory
+      case .image, .code, .web:
+        raw = node.content
+      case .note, .sticky, .text, .terminal, .rain, .drops, .noise,
+        .windowStream, .placeholder:
+        raw = nil
+      }
+      return trimmed(raw)
+    }
+
+    /// The directory a git caption may be read from, if any. Deliberately
+    /// narrower than primaryPath: a files root is a directory, not a
+    /// checkout, and captioning it would print "Unavailable" noise for
+    /// an ordinary non-repository directory.
+    static func gitRootPath(for node: CanvasNode) -> String? {
+      let raw: String?
+      switch node.kind {
+      case .git:
+        raw = GitTileConfiguration.parse(content: node.content).rootPath
+      case .agent:
+        raw = AgentTileConfiguration.parse(content: node.content)?.workingDirectory
+      case .note, .sticky, .text, .terminal, .web, .image, .code, .files,
+        .rain, .drops, .noise, .windowStream, .placeholder:
+        raw = nil
+      }
+      return trimmed(raw)
+    }
+
+    /// Kind-specific read-only rows, in order: one kind row, then the
+    /// Shortcut row. Every value is trimmed; an empty value omits the
+    /// row. No other rows exist in v1.
+    static func properties(for node: CanvasNode) -> [Property] {
+      var properties: [Property] = []
+      switch node.kind {
+      case .agent:
+        if let config = AgentTileConfiguration.parse(content: node.content) {
+          properties.append(Property(caption: "Tool", value: config.tool.title))
+        }
+      case .files:
+        if let selected = trimmed(FilesTileConfiguration.parse(content: node.content).selectedPath) {
+          properties.append(Property(caption: "Selected path", value: selected))
+        }
+      case .git:
+        if let base = trimmed(GitTileConfiguration.parse(content: node.content).baseRef) {
+          properties.append(Property(caption: "Base branch", value: base))
+        }
+      case .note, .sticky, .text, .terminal, .web, .image, .code, .rain,
+        .drops, .noise, .windowStream, .placeholder:
+        break
+      }
+      if let digit = node.shortcutDigit {
+        properties.append(Property(caption: "Shortcut", value: "⌘\(digit)"))
+      }
+      return properties
+    }
+
+    private static func trimmed(_ value: String?) -> String? {
+      let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return trimmed.isEmpty ? nil : trimmed
+    }
+  }
+
+  /// Node ids whose attention status feeds the Activity row, for any
+  /// subject. The hub case returns its process members; the tile case
+  /// its single process id; anything else is empty.
+  var processNodeIDs: [CanvasNodeID] {
+    switch self {
+    case let .workspace(workspace): workspace.processMemberIDs
+    case let .tile(tile): tile.processNodeIDs
+    case .empty, .unsupportedSelection: []
+    }
+  }
 
   struct Workspace: Equatable {
     var value: CanvasWorkspace
@@ -39,32 +161,45 @@ extension AppFeature.State {
     else { return .empty }
     // activeWorkspaceID survives Escape and room restoration as directory
     // context. Only the current Hub presentation is an inspected selection.
-    guard let expandedWorkspaceID,
-      let workspace = canvas.workspaceDomains.first(where: { $0.id == expandedWorkspaceID })
-    else { return canvas.selection.isEmpty && canvas.focusedNodeID == nil ? .empty : .unsupportedSelection }
     let selectedIDs = canvas.selection.union(canvas.focusedNodeID.map { [$0] } ?? [])
-    guard selectedIDs.allSatisfy({ canvas.nodes[id: $0]?.workspaceID == workspace.id }) else {
-      return .unsupportedSelection
+    if let expandedWorkspaceID,
+      let workspace = canvas.workspaceDomains.first(where: { $0.id == expandedWorkspaceID }),
+      selectedIDs.allSatisfy({ canvas.nodes[id: $0]?.workspaceID == workspace.id })
+    {
+      let members = canvas.nodes.filter { $0.workspaceID == workspace.id }
+      return .workspace(.init(
+        value: workspace,
+        memberCount: members.count,
+        processMemberIDs: members.filter(\.kind.carriesProcess).map(\.id),
+        members: members.map {
+          .init(id: $0.id, title: $0.title, kind: $0.kind,
+            isHidden: workspace.isFolded && !revealedWorkspaceMemberIDs.contains($0.id))
+        },
+        shortcutOwners: canvas.workspaceDomains.reduce(into: [:]) { result, other in
+          guard other.id != workspace.id, let digit = other.shortcutDigit else { return }
+          result[digit] = other.name.isEmpty ? "Untitled Workspace" : other.name
+        },
+        destinations: canvas.workspaceDomains.filter { $0.id != workspace.id }.map {
+          .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Workspace" : $0.name)
+        },
+        roomDestinations: outline.filter { $0.id != roomID }.map {
+          .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Room" : $0.name)
+        }
+      ))
     }
-    let members = canvas.nodes.filter { $0.workspaceID == workspace.id }
-    return .workspace(.init(
-      value: workspace,
-      memberCount: members.count,
-      processMemberIDs: members.filter(\.kind.carriesProcess).map(\.id),
-      members: members.map {
-        .init(id: $0.id, title: $0.title, kind: $0.kind,
-          isHidden: workspace.isFolded && !revealedWorkspaceMemberIDs.contains($0.id))
-      },
-      shortcutOwners: canvas.workspaceDomains.reduce(into: [:]) { result, other in
-        guard other.id != workspace.id, let digit = other.shortcutDigit else { return }
-        result[digit] = other.name.isEmpty ? "Untitled Workspace" : other.name
-      },
-      destinations: canvas.workspaceDomains.filter { $0.id != workspace.id }.map {
-        .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Workspace" : $0.name)
-      },
-      roomDestinations: outline.filter { $0.id != roomID }.map {
-        .init(id: $0.id, name: $0.name.isEmpty ? "Untitled Room" : $0.name)
-      }
-    ))
+    // A tile subject exists only when no workspace resolves from
+    // expandedWorkspaceID. When a hub does resolve but the selection
+    // fails the hub arm above, the result stays .unsupportedSelection:
+    // a selection-only change does not collapse the hub, so a
+    // marquee-selected non-member tile under an expanded hub is
+    // unsupported until a focus action resolves it.
+    if expandedWorkspaceID == nil
+      || canvas.workspaceDomains.first(where: { $0.id == expandedWorkspaceID }) == nil,
+      selectedIDs.count == 1, let id = selectedIDs.first,
+      let node = canvas.nodes[id: id]
+    {
+      return .tile(.init(node: node))
+    }
+    return canvas.selection.isEmpty && canvas.focusedNodeID == nil ? .empty : .unsupportedSelection
   }
 }
