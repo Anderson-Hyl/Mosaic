@@ -20,7 +20,7 @@ is not modified. Uncommitted files are not included. It then:
 3. Builds the `mosaic` CLI, launches that Debug app, and drives feature ids the diff against `main` maps to in `Documentation/FeatureMap/`.
 4. Writes `.verify/<branch>/<timestamp>/receipt.md` and prints that path.
 
-Dependency clones stay in the main checkout. Verify points `xcodebuild` at that checkout's `SourcePackages`, or at Xcode DerivedData whose `info.plist` `WorkspacePath` is this checkout's `Mosaic.xcodeproj` (a folder named `Mosaic-<hash>` is also accepted; other apps are not). It passes `-skipPackageUpdates`, `-onlyUsePackageVersionsFromResolvedFile`, and `-disableAutomaticPackageResolution`. A cache that already contains SwiftTerm and Sparkle working copies is preferred, so xcodebuild does not create those copies and then fetch their submodules. If that still fails with a submodule update error, verify retries once against another Mosaic `SourcePackages` that already has those checkouts, and does not fall back to the network for that error. A GitHub, TLS, or submodule failure is labeled **network/dependency resolution failed** in the receipt, separate from a compile failure.
+The worktree resolves packages on its own. `xcodebuild build` uses `.build/DerivedData` inside that worktree, and `swift test` / `swift build` use that worktree's `MosaicPackage/.build`. A clone or TLS failure is labeled **network/dependency resolution failed** in the receipt, separate from a compile failure.
 
 Exit 0 when the build, the package tests, and every attempted gesture passed.
 Exit 1 when one of those failed. Exit 2 on the wrong OS, a usage error, or a

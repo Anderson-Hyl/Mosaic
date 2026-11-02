@@ -18,19 +18,7 @@ if [[ ${1:-} == --once ]]; then
     exit 2
   fi
   mkdir -p MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__
-  swift_args=(swift test --package-path MosaicPackage)
-  if [[ -n ${MOSAIC_SWIFT_CACHE_PATH:-} ]]; then
-    print "swift cache: $MOSAIC_SWIFT_CACHE_PATH offline=${MOSAIC_PACKAGE_OFFLINE:-0}"
-    swift_args+=(--cache-path "$MOSAIC_SWIFT_CACHE_PATH")
-  fi
-  if [[ -n ${MOSAIC_SWIFT_SCRATCH_PATH:-} ]]; then
-    print "swift scratch: $MOSAIC_SWIFT_SCRATCH_PATH"
-    swift_args+=(--scratch-path "$MOSAIC_SWIFT_SCRATCH_PATH")
-  fi
-  if [[ ${MOSAIC_PACKAGE_OFFLINE:-} == 1 ]]; then
-    swift_args+=(--disable-automatic-resolution)
-  fi
-  exec "${swift_args[@]}"
+  exec swift test --package-path MosaicPackage
 fi
 
 if [[ -n ${1:-} ]]; then

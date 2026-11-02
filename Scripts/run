@@ -16,8 +16,6 @@ for arg in "$@"; do
       print "  --once       do that a single time and exit"
       print "  --no-launch  with --once, build and do not open the app"
       print "Set MOSAIC_ROOT to build a checkout other than this script's repo."
-      print "MOSAIC_CLONED_SOURCE_PACKAGES_DIR reuses that SourcePackages directory."
-      print "MOSAIC_PACKAGE_OFFLINE=1 skips remote resolution (resolved file + local clones)."
       exit 0
       ;;
     *)
@@ -48,24 +46,11 @@ build_once() {
 
   print
   print "== xcodebuild =="
-  local package_flags=()
-  if [[ -n ${MOSAIC_CLONED_SOURCE_PACKAGES_DIR:-} ]]; then
-    print "packages: $MOSAIC_CLONED_SOURCE_PACKAGES_DIR offline=${MOSAIC_PACKAGE_OFFLINE:-0}"
-    package_flags+=(-clonedSourcePackagesDirPath "$MOSAIC_CLONED_SOURCE_PACKAGES_DIR")
-  fi
-  if [[ ${MOSAIC_PACKAGE_OFFLINE:-} == 1 ]]; then
-    package_flags+=(
-      -skipPackageUpdates
-      -onlyUsePackageVersionsFromResolvedFile
-      -disableAutomaticPackageResolution
-    )
-  fi
   if ! xcodebuild \
     -project Mosaic.xcodeproj \
     -scheme Mosaic \
     -configuration Debug \
     -derivedDataPath "$mosaic_derived" \
-    "${package_flags[@]}" \
     build
   then
     print
