@@ -2,16 +2,19 @@ import Foundation
 
 public enum JumpPaletteActionID: String, Equatable, Sendable, CaseIterable {
   case worktree
+  case newWorkspace
 
   public var title: String {
     switch self {
     case .worktree: "New Worktree…"
+    case .newWorkspace: "New workspace…"
     }
   }
 
   public var systemImage: String {
     switch self {
     case .worktree: "plus.rectangle.on.folder"
+    case .newWorkspace: "folder.badge.plus"
     }
   }
 }
@@ -167,13 +170,14 @@ public enum JumpPaletteCatalog: Sendable {
     loadedWorkspaces: [JumpPaletteSourceWorkspace] = [],
     elsewhereWaiting: [JumpPaletteSourceTile] = [],
     rooms: [JumpPaletteSourceRoom] = [],
-    includeActions: Bool = true
+    includeActions: Bool = true,
+    includeNewWorkspace: Bool = true
   ) -> [JumpPaletteItem] {
     loaded(loadedTiles)
       + workspaces(loadedWorkspaces)
       + elsewhere(elsewhereWaiting)
       + roomItems(rooms)
-      + (includeActions ? actions() : [])
+      + (includeActions ? actions(includeNewWorkspace: includeNewWorkspace) : [])
   }
 
   private static func workspaces(
@@ -277,9 +281,12 @@ public enum JumpPaletteCatalog: Sendable {
     }
   }
 
-  private static func actions() -> [JumpPaletteItem] {
-    JumpPaletteActionID.allCases.map { action in
-      JumpPaletteItem(
+  private static func actions(includeNewWorkspace: Bool) -> [JumpPaletteItem] {
+    JumpPaletteActionID.allCases.compactMap { action in
+      // The canvas create menu withholds New workspace while a tile is
+      // fullscreen — a new region needs the open canvas to land on.
+      if action == .newWorkspace, !includeNewWorkspace { return nil }
+      return JumpPaletteItem(
         id: "action:\(action.rawValue)",
         section: .action,
         title: action.title,

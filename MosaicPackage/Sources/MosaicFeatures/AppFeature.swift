@@ -3811,6 +3811,15 @@ public struct AppFeature {
 
       case .action(.worktree):
         return .send(.worktreeRequested(at: state.canvas.viewport.center))
+
+      case .action(.newWorkspace):
+        // Same sheet the canvas context menu opens: no marquee frame, nothing
+        // created until the editor is submitted. Fullscreen withholds the row
+        // because the open canvas is not on screen.
+        guard let roomID = state.roomID, !state.canvas.isPresentingMaximize else {
+          return .none
+        }
+        return .send(.createWorkspaceTapped(roomID: roomID, frame: nil))
       }
     }
   }

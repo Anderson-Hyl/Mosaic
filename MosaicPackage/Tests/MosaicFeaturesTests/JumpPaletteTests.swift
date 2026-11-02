@@ -3,6 +3,7 @@ import ComposableArchitecture
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import MosaicCanvas
 import MosaicComponents
 import MosaicCore
 import MosaicPersistence
@@ -110,6 +111,64 @@ struct JumpPaletteFeatureTests {
     #expect(store.state.worktreeSheet != nil)
     #expect(store.state.isJumpPalettePresented == false)
     await store.finish()
+  }
+
+  /// ⌘K "New workspace…" sends the same action the canvas context menu does:
+  /// open the editor with no marquee frame, and create nothing yet.
+  @Test
+  func pickNewWorkspaceSendsTheContextMenuAction() async throws {
+    let store = try await readyStore()
+    let roomID = try #require(store.state.roomID)
+    let workspacesBefore = store.state.canvas.workspaces
+    await store.send(.jumpPalette(.opened))
+    await store.send(.jumpPalette(.pick(.action(.newWorkspace))))
+    await store.receive(\.createWorkspaceTapped)
+    #expect(store.state.isJumpPalettePresented == false)
+    #expect(store.state.workspaceEditor?.roomID == roomID)
+    #expect(store.state.workspaceEditor?.frame == nil)
+    #expect(store.state.canvas.workspaces == workspacesBefore)
+    await store.finish()
+  }
+
+  @Test
+  func pickNewWorkspaceDoesNothingWhileFullscreen() async throws {
+    let store = try await readyStore()
+    await store.send(.canvas(.viewSizeChanged(CanvasSize(width: 900, height: 700))))
+    await store.send(.jumpPalette(.opened))
+    await store.send(.jumpPalette(.pick(.tile(first, fullscreen: true))))
+    await store.receive(\.canvas.toggleMaximized)
+    #expect(store.state.canvas.isPresentingMaximize)
+
+    await store.send(.jumpPalette(.opened))
+    await store.send(.jumpPalette(.pick(.action(.newWorkspace))))
+    #expect(store.state.workspaceEditor == nil)
+    #expect(store.state.isJumpPalettePresented == false)
+    await store.finish()
+  }
+
+  @Test
+  func maximizedPaletteOmitsNewWorkspace() {
+    let roomID = UUID()
+    let open = JumpPaletteAssembly.items(
+      nodes: [],
+      loadedRoomID: roomID,
+      outline: [],
+      attention: TileAttentionStore(),
+      elsewhere: [],
+      isPresentingMaximize: false
+    )
+    let fullscreen = JumpPaletteAssembly.items(
+      nodes: [],
+      loadedRoomID: roomID,
+      outline: [],
+      attention: TileAttentionStore(),
+      elsewhere: [],
+      isPresentingMaximize: true
+    )
+    #expect(open.map(\.destination).contains(.action(.newWorkspace)))
+    #expect(open.map(\.destination).contains(.action(.worktree)))
+    #expect(!fullscreen.map(\.destination).contains(.action(.newWorkspace)))
+    #expect(fullscreen.map(\.destination).contains(.action(.worktree)))
   }
 
   @Test

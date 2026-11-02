@@ -1,4 +1,6 @@
+import ComposableArchitecture
 import Foundation
+import MosaicCanvas
 import MosaicCore
 import MosaicPersistence
 import Testing
@@ -12,6 +14,44 @@ struct LobbyQuickStartAssemblyTests {
     #expect(
       LobbyQuickStart.worktreeActionID == CanvasWorkspaceViewController.worktreeItemID
     )
+  }
+
+  @Test
+  func newWorkspaceQuickActionMatchesTheContextMenuItem() {
+    let menuItem = CanvasWorkspaceViewController
+      .newItemEntries(isPresentingMaximize: false)
+      .compactMap(\.item)
+      .first { $0.id == CanvasWorkspaceViewController.newWorkspaceItemID }
+    let action = LobbyQuickStart.actions.first {
+      $0.id == LobbyQuickStart.newWorkspaceActionID
+    }
+    #expect(action?.id == menuItem?.id)
+    #expect(action?.id == CanvasWorkspaceViewController.newWorkspaceItemID)
+    #expect(action?.title == menuItem?.title)
+    #expect(action?.systemImage == menuItem?.systemImage)
+  }
+
+  /// The lobby button and the canvas context-menu row both land on
+  /// `onCreateWorkspace(nil)` — the root turns that into `createWorkspaceTapped`.
+  @Test
+  func newWorkspaceQuickActionUsesTheContextMenuPath() {
+    let store = Store(initialState: CanvasFeature.State()) { CanvasFeature() }
+    let controller = CanvasWorkspaceViewController(
+      store: store,
+      terminalSessions: TerminalSessionStore()
+    )
+    var frames: [CanvasRect?] = []
+    controller.onCreateWorkspace = { frames.append($0) }
+
+    controller.handleQuickStartAction(LobbyQuickStart.newWorkspaceActionID)
+    controller.handleCreateMenuSelection(
+      CanvasWorkspaceViewController.newWorkspaceItemID,
+      at: CanvasPoint(x: 80, y: 40)
+    )
+
+    #expect(frames == [nil, nil])
+    #expect(store.nodes.isEmpty)
+    #expect(store.workspaceDomains.isEmpty)
   }
 
   @Test
