@@ -3,6 +3,7 @@
 .grok/
 __pycache__/
 .build/
+.verify/
 .swiftpm/
 .sparkle-signing/
 xcuserdata/

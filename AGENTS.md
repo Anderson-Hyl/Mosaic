@@ -9,11 +9,25 @@ operations available to agents instead of attempting to mirror every UI action.
 ## Verifying a change
 
 User-facing behavior is mapped in `Documentation/FeatureMap/`: what it does,
-where it lives, how a person reaches it, and how to prove it.
-`Documentation/AgentVerification.md` proposes one command an agent would run
-before handing off, and inventories `Scripts/` and `ci_scripts/`. That command
-is a proposal. Do not assume `Scripts/verify` exists, and do not rewrite those
-scripts as part of ordinary feature work.
+where it lives, how a person reaches it, and how to prove it. The Mac handoff
+command is `Scripts/verify` (`Documentation/AgentVerification.md`).
+
+When a change needs a person to look at the app, put this section in the pull
+request body. `Scripts/verify` copies it into the receipt:
+
+```markdown
+## Manual checks
+
+- [ ] What to confirm on a Mac
+```
+
+A person on a Mac runs `Scripts/verify` with no argument (the commit checked
+out here), a branch name, or a pull-request number when `gh` is available. It
+builds and tests in a separate git worktree and writes
+`.verify/<branch>/<timestamp>/receipt.md`. Linux cannot run it. Do not report
+that receipt as passed unless it was actually produced on a Mac. Do not rewrite
+`Scripts/run`, `Scripts/launch`, or `Scripts/test-watch` for ordinary feature
+work; verify already calls their one-shot flags.
 
 ## Before making changes
 

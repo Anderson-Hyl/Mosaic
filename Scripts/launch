@@ -1,29 +1,58 @@
 #!/bin/zsh -f
 # Open the already-built Debug app without rebuilding.
 # Keeps the same DerivedData / sandbox container across launches.
-cd ${0:A:h:h} || exit 1
+# Scripts/verify does not call this: `open` drops the environment, and verify
+# starts the executable directly so MOSAIC_SKIP_WHATS_NEW reaches the process.
 path+=(/opt/homebrew/bin /usr/local/bin)
 
-derived=.build/DerivedData
-app=$derived/Build/Products/Debug/Mosaic.app
+once=0
+for arg in "$@"; do
+  case $arg in
+    --once) once=1 ;;
+    -h|--help)
+      print "usage: Scripts/launch [--once]"
+      print "  default  open the Debug app, then wait for Return"
+      print "  --once   open once and exit"
+      print "Set MOSAIC_ROOT to launch a checkout other than this script's repo."
+      exit 0
+      ;;
+    *)
+      print "unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+cd ${MOSAIC_ROOT:-${0:A:h:h}} || exit 1
+# shellcheck disable=SC1091
+source ${0:A:h}/debug-product.sh
+
+open_once() {
+  print "== launch (no rebuild) =="
+  print "app: $mosaic_debug_app"
+  print
+  if [[ ! -d $mosaic_debug_app ]]; then
+    print "[launch] Mosaic.app not found."
+    print "Build once with Scripts/run (or xcodebuild), then return here."
+    return 1
+  fi
+  if ! open "$mosaic_debug_app"; then
+    print "[launch] open failed"
+    return 1
+  fi
+  print "opened $mosaic_debug_app"
+  print
+  print "Sandbox / container stays stable until the next rebuild."
+}
+
+if (( once )); then
+  open_once
+  exit $?
+fi
 
 while true; do
   tput clear 2>/dev/null || printf '\e[2J\e[H'
-  print "== launch (no rebuild) =="
-  print "app: $app"
-  print
-
-  if [[ ! -d $app ]]; then
-    print "[launch] Mosaic.app not found."
-    print "Build once with Scripts/run (or xcodebuild), then return here."
-  elif open "$app"; then
-    print "opened $app"
-    print
-    print "Sandbox / container stays stable until the next rebuild."
-  else
-    print "[launch] open failed"
-  fi
-
+  open_once || true
   print
   print -n 'return: launch again  ctrl-c: quit '
   read || exit 0

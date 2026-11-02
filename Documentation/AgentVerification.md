@@ -1,60 +1,55 @@
 # Agent verification
 
-Proposal for one command an agent runs before handing off a user-facing change.
-This document does not add that command. It inventories what `Scripts/` and
-`ci_scripts/` already do, and says what a later change should consolidate.
-
-The feature ids below are the ones in [FeatureMap](FeatureMap/README.md).
-
-## What “verified” should mean
-
-Lauren Tan’s Control Glass approach is a feature map plus a CLI that drives the
-real app and keeps the evidence. Mosaic already has both halves, split across
-tools:
-
-- The map is `Documentation/FeatureMap/`.
-- The real app is `Mosaic.app`. Debug builds open a control socket. The `mosaic`
-  CLI (`MosaicPackage/Sources/mosaic/main.swift`) sends one JSON command and
-  prints one JSON line. `window.shot` writes a PNG of the window’s own pixels
-  and does not ask for Screen Recording (`ControlCommand.swift`).
-- Semantic MCP (`mosaic-mcp`) changes the same `AppFeature` reducer the menus
-  use. It never opens a menu, so it cannot be the proof that a control is on screen.
-
-A handoff command should do four things and then exit:
-
-1. Build the Debug app the way `Scripts/run` does (`xcodegen`, then `xcodebuild` of the `Mosaic` scheme into `.build/DerivedData`).
-2. Launch that exact `.app` (not a copy in `/Applications`).
-3. Drive one feature id with the control socket, and read back `canvas.tiles` or `mosaic_read_canvas` when the feature has a model result.
-4. Write a receipt next to a screenshot: git SHA, feature id, commands, image path, pass or fail.
-
-Suggested shape, not an implementation:
+`Scripts/verify` is the handoff command a person runs on a Mac. A cloud agent
+on Linux cannot run it. The agent’s job is to leave a `## Manual checks`
+section in the pull request body so the receipt can copy that list.
 
 ```sh
-Scripts/verify --feature tile.note
-# receipt: .build/verify/<sha>-tile.note.json
-# proof:   .build/verify/<sha>-tile.note.png
+Scripts/verify                      # commit checked out here
+Scripts/verify cursor/some-branch  # that branch
+Scripts/verify 21                   # that pull request, when gh is installed
+Scripts/verify --help
 ```
 
-Default feature, if the flag is omitted: `shell.window` plus one note created
-through `tile.create` (the menu path, not MCP), a `type`, and a `window.shot`.
-That is enough to show the app launched and a gesture hit the real window.
+The script refreshes a detached git worktree at
+`<repo-parent>/Mosaic-worktrees/<branch>`, so the checkout it was started from
+is not modified. Uncommitted files are not included. It then:
 
-`--feature` recipes should be a table in this file, keyed by feature id, each
-a short list of `mosaic` commands copied from the map. Keep the recipes data,
-not a second tour. Refuse an id that is not in the map.
+1. `Scripts/run --once --no-launch` in that worktree (`xcodegen`, Debug `xcodebuild`).
+2. `Scripts/test-watch --once` (`swift test --package-path MosaicPackage`).
+3. Builds the `mosaic` CLI, launches that Debug app, and drives feature ids the diff against `main` maps to in `Documentation/FeatureMap/`.
+4. Writes `.verify/<branch>/<timestamp>/receipt.md` and prints that path.
 
-Exit codes worth reserving: `0` receipt passed, `1` the app or the gesture
-failed, `2` this machine cannot run the GUI (see below).
+Exit 0 when the build, the package tests, and every attempted gesture passed.
+Exit 1 when one of those failed. Exit 2 on the wrong OS, a usage error, or a
+missing tool. If a Debug Mosaic is already running, it is left alone and
+screenshots are skipped; that skip does not by itself fail the run.
 
-## What must stay out of that command
+## Manual checks in the pull request
 
-- Do not record a film. `Scripts/tour`, `Scripts/tour-cards`, `Scripts/demo-video`, and `Scripts/demo-terminal-codex` are takes. They mutate a named room, wait for Music or an agent CLI, and run for minutes.
-- Do not notarize, staple, or publish. `Scripts/release`, `Scripts/release-build`, and `Scripts/publish-release` are the shipping gate.
-- Do not loop. `Scripts/run`, `Scripts/launch`, `Scripts/xcode`, `Scripts/test-watch`, `Scripts/build-watch`, `Scripts/diff`, `Scripts/diff-watch`, and `Scripts/agent-status` wait on a person or a filesystem poll.
-- Do not send `mosaic_set_camera` along a bezier and call it UI proof. `Scripts/demo-video` already does that, on purpose, for a recording.
-- Do not turn MCP tools into click drivers. `Documentation/Mosaic · Open Issues.md` records click/drag/type as MCP tools as a non-goal. UI automation stays on the Debug socket.
+Agents that open a pull request for user-facing work add this section to the
+body. `Scripts/verify` copies it into the receipt unchanged:
 
-Full `swift test` can be a separate flag later (`--tests`, implemented by calling `Scripts/release-tests`). It is the regression net. It is not a substitute for a screenshot of the feature the agent just edited.
+```markdown
+## Manual checks
+
+- [ ] What a person should look at on a Mac
+- [ ] One box per thing the script cannot drive
+```
+
+The heading is exactly `## Manual checks`. Touch ID, Screen Recording, and
+Apple Music are never driven. The receipt adds those itself when the diff
+touches lock, window stream, soundtrack, or white noise.
+
+## What the command will not do
+
+- It does not record a film. `Scripts/tour` and the demo scripts stay takes.
+- It does not notarize or publish.
+- It does not call `Scripts/release-tests`. That archive gate is `xcodebuild test` of the shared scheme. The handoff runs the package suite `test-watch` already uses.
+- It does not send UI events through MCP. Gestures go through the Debug control socket. MCP still does not open a menu.
+- It does not run on Linux. `Package.swift` is macOS 15 only.
+
+Feature recipes live in `Scripts/verify` (`features_for_path`, `drive_feature`, `manual_reason`). `Scripts/verify --self-test` checks the mapper and the checklist parser without Xcode.
 
 ## Inventory
 
@@ -62,16 +57,16 @@ Full `swift test` can be a separate flag later (`--tests`, implemented by callin
 
 | Script | What it does |
 | --- | --- |
-| `Scripts/run` | `xcodegen generate`, Debug `xcodebuild` into `.build/DerivedData`, `open` the built `Mosaic.app`, then waits for Return to rebuild. |
-| `Scripts/launch` | Opens that same Debug app with no build. Refuses if the `.app` is missing. Waits for Return. |
+| `Scripts/run` | `xcodegen generate`, Debug `xcodebuild` into `.build/DerivedData`, `open` the built `Mosaic.app`, then waits for Return. `--once` does a single pass and exits. `--once --no-launch` is what `Scripts/verify` calls. `MOSAIC_ROOT` selects another checkout. |
+| `Scripts/launch` | Opens that same Debug app with no build. `--once` opens once and exits. Verify does not call it: `open` drops the environment, and verify starts the executable so `MOSAIC_SKIP_WHATS_NEW=1` is inherited. |
 | `Scripts/xcode` | `xcodegen generate` and `open Mosaic.xcodeproj`, then waits. |
 | `Scripts/build-watch` | `swift build --package-path MosaicPackage` whenever sources, tests, `Package.swift`, or `project.yml` change. |
-| `Scripts/test-watch` | Same watch, running `swift test --package-path MosaicPackage`. |
+| `Scripts/test-watch` | `swift test --package-path MosaicPackage` whenever sources, tests, `Package.swift`, or `project.yml` change. `--once` runs that test once and exits. |
 | `Scripts/diff` | `git status` and `git diff HEAD`, refresh on Return. |
 | `Scripts/diff-watch` | Same diff, refresh when the output changes. |
 | `Scripts/agent-status` | Polls `.agent/current` and `git status`. |
 
-`run` is the right build-and-launch sequence for `Scripts/verify` to call once, without the `read` loop. The app it opens is the DerivedData Debug product. `Scripts/tour` does not use that product: it launches `/Applications/Mosaic Debug.app` or `/Applications/Mosaic.app` and checks the control socket’s peer PID so a different Debug copy cannot be driven by mistake.
+`run --once` is the Debug build `Scripts/verify` uses. The app it builds is the DerivedData product inside the worktree. `Scripts/tour` does not use that product: it launches `/Applications/Mosaic Debug.app` or `/Applications/Mosaic.app`.
 
 ### Package tests and release
 
@@ -127,7 +122,7 @@ On a Linux VM, including the usual cloud-agent machine:
 | `mosaic ping`, `window.shot` | Nothing is listening. The socket is created by the running Mac app. |
 | Screen Recording, Touch ID, MusicKit playback, Sparkle install | Need a signed Mac, a window server, and usually a logged-in user. |
 
-`Scripts/verify` should detect `uname` (and `xcodebuild`) first and exit `2` with that table in the receipt, rather than starting a build that cannot succeed. Do not weaken `Package.swift` platforms just so a Linux agent can compile `MosaicCore`. That is a separate decision (`Documentation/Mosaic · WriteField.md` keeps Mosaic.app macOS-only).
+`Scripts/verify` exits 2 on Linux before it creates a worktree. Do not weaken `Package.swift` platforms so a Linux agent can compile `MosaicCore`. That is a separate decision (`Documentation/Mosaic · WriteField.md` keeps Mosaic.app macOS-only).
 
 A Linux agent can still do this much, and should say so in the handoff:
 
@@ -135,36 +130,26 @@ A Linux agent can still do this much, and should say so in the handoff:
 - Run Linux-side checks that are not the app (Python `Scripts/tests/test_release_pipeline.py` is one example; it does not launch Mosaic).
 - Leave UI proof as “not run: no macOS”.
 
-## Consolidation
+## How the pieces fit
 
-Keep the scripts. Point the new command at them.
-
-| Keep as its own entry | `Scripts/verify` should |
+| Piece | Role next to `Scripts/verify` |
 | --- | --- |
-| `Scripts/run` | Call the same `xcodegen` + Debug `xcodebuild` + `open` once. Delete the `read` loop from the verification path only. |
-| `MosaicPackage/.build/debug/mosaic` | Build with `swift build --package-path MosaicPackage --product mosaic` and use it as the only client. |
-| `Scripts/release-tests` | Optional `--tests`. Default off, so a one-feature handoff is not a full suite. |
-| `Scripts/tour` and the demo scripts | Leave them. A feature recipe must not import a story, a countdown, or a soundtrack match. |
-| `Scripts/release*` and `ci_scripts/` | Leave them. CI already runs the suite on archive. Verification receipts are local evidence for a PR, not a notarized build. |
-| `Scripts/marketing-assets verify` | Leave the name collision alone by calling the new command `Scripts/verify`, and by writing its receipt under `.build/verify/` so it cannot be mistaken for marketing snapshots. |
+| `Scripts/run --once --no-launch` | The Debug build. The interactive `read` loop stays the desk workflow. |
+| `Scripts/test-watch --once` | The package tests. |
+| `swift build --package-path MosaicPackage --product mosaic` | The control-socket client. |
+| `Scripts/debug-product.sh` | The DerivedData `Mosaic.app` path shared with `run` and `launch`. |
+| `Scripts/release-tests` | Archive gate. Not invoked here. |
+| `Scripts/tour` and the demo scripts | Left as takes. Verify does not import a story. |
+| `Scripts/release*` and `ci_scripts/` | Left as the shipping pipeline. |
 
-First recipes worth writing, because the control socket can finish them without Touch ID, Screen Recording, or a Music library:
+The receipt directory is `.verify/`, gitignored, so it is not the marketing snapshot tree and not `.build/`.
 
-| id | Gesture |
-| --- | --- |
-| `shell.window` | `ping`, `window.size`, `window.shot` |
-| `tile.note` | `tile.create kind=note`, `tile.edit`, `type`, `tile.text`, `window.shot` |
-| `shell.jump` | ⌘K via the menu or the canvas button, `sheet.info`, `window.shot` |
-| `shell.inspector` | `inspector.show presented=true`, `window.shot` |
-| `canvas.drop` | `file.drop` of a fixture file, `canvas.tiles` |
-| `attention.pill` | MCP `mosaic_set_tile_status` to create a waiter, `control.click id=waiting`, `window.shot` |
+Gestures the script will attempt when the diff maps to them: launch baseline (`ping`, `window.size`, `window.shot`), inspector, sidebar, jump palette, lobby, overview, camera info, a file drop, and creating note, sticky, text, placeholder, digital rain, and particle rain. Everything else it recognizes (lock, Sparkle, window stream, soundtrack, white noise, terminal, web, files, git, image, agent, waiting pill, profiles, workspace and room sheets) is listed for a person.
 
-Recipes that should be listed as manual until a Mac harness exists: `shell.lock` (Touch ID), `shell.updates` (Sparkle UI), `tile.windowStream` (Screen Recording plus a second app), `soundtrack` playback (MusicKit authorization). Their model calls (`mosaic_lock`, `mosaic_set_soundtrack`) can still be smoke-tested when those daemons are available; a passing tool call is not a picture of the sheet.
+## Gaps that remain
 
-## Gaps that block an agent from doing this today
+1. **The GUI only exists on macOS.** A Debug `Mosaic.app` has to be built with Xcode and launched in a window session before `mosaic ping` or `window.shot` can succeed. The Swift package is macOS 15 only, so a Linux VM cannot compile the tests either. `Scripts/verify` exits 2 there.
 
-1. **The GUI only exists on macOS.** A Debug `Mosaic.app` has to be built with Xcode and launched in a window session before `mosaic ping` or `window.shot` can succeed. The Swift package is macOS 15 only, so the Linux VM used by many cloud agents cannot compile the tests either.
+2. **Addressed on a Mac by `Scripts/verify`.** One command builds, tests, launches, screenshots mapped features, and writes a receipt. It still does not replace `Scripts/release-tests` or a tour take.
 
-2. **Nothing is one command.** Build, launch, gesture, and screenshot are four different habits: an interactive `Scripts/run`, an installed-app `Scripts/tour`, and a `mosaic` CLI that assumes the app is already up. No script writes a receipt a reviewer can open.
-
-3. **The driver that can take the picture is Debug-only and only partly addressable.** Release builds do not listen on `control.sock`. MCP will create a note without ever showing the New sheet, so a green tool call does not prove the control. Synthesized keys miss the local monitor that implements ⌥O, ⌥Tab, and ⌥\`. Chord-driver commands cover only overview, focus bounce, workspace digits, inspector, and the undo toast. The waiting pill, minimap, and toolbar items are found by accessibility-label substring (`UIDriver.controlAliases`), not by a stable identifier. `tile.rain` only hits particle-rain tiles. Touch ID, Screen Recording, and Music playback still need a person on that Mac.
+3. **The driver is Debug-only and only partly addressable.** Release builds do not listen on `control.sock`. MCP will create a note without ever showing the New sheet. Synthesized keys miss the local monitor that implements ⌥O, ⌥Tab, and ⌥\`. Chord-driver commands cover overview, focus bounce, workspace digits, inspector, and the undo toast. The waiting pill and the minimap are not given stable identifiers. `tile.rain` only hits particle-rain tiles. Touch ID, Screen Recording, and Music playback still need a person on that Mac. Launching the executable directly, moving `~/Library/Application Support/Mosaic Debug` aside for the run, and `ps -axww` matching the Debug binary were not executed on a Mac while this script was written.

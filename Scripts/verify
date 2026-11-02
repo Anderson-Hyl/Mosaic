@@ -1,0 +1,928 @@
+#!/usr/bin/env bash
+# One-command handoff check for a Mac.
+#
+#   Scripts/verify                  # current checkout's commit
+#   Scripts/verify <branch>         # that branch
+#   Scripts/verify <pr-number>      # needs gh
+#   Scripts/verify --help
+#   Scripts/verify --self-test      # parsers only; safe on Linux
+#
+# Builds and tests in a detached git worktree next to the main repo
+# (../Mosaic-worktrees/<branch> from the repo root) so the checkout you
+# invoked this from is not modified. Writes:
+#
+#   .verify/<branch>/<timestamp>/receipt.md
+#
+# Exit 0 when the Debug build and package tests passed. UI gestures that
+# fail also exit 1. Exit 2 for usage, a non-Mac, or a missing tool.
+# A Debug Mosaic that is already running is left alone: screenshots are
+# skipped and the receipt says so. That skip does not by itself fail the run.
+#
+# This file is bash 3.2 compatible (the bash macOS ships).
+set -uo pipefail
+
+# Feature ids come from Documentation/FeatureMap/. One path maps to the
+# drivable or manual feature that owns it. First match wins.
+
+features_for_path() {
+  case $1 in
+    Mosaic/AppUpdater.swift)
+      printf '%s' "shell.updates" ;;
+    Mosaic/MosaicWindowController.swift|Mosaic/MosaicApplication.swift|Mosaic/MosaicApplicationDelegate.swift)
+      printf '%s' "shell.window" ;;
+    Mosaic/WhatsNew.swift|MosaicPackage/Sources/MosaicComponents/MosaicTour.swift|MosaicPackage/Sources/MosaicCore/WhatsNewRecord.swift)
+      printf '%s' "shell.whats-new" ;;
+    MosaicPackage/Sources/MosaicFeatures/MosaicLockOverlay.swift|MosaicPackage/Sources/MosaicCore/MosaicLockFlag.swift)
+      printf '%s' "shell.lock" ;;
+    MosaicPackage/Sources/MosaicFeatures/NewItemSheetViewController.swift)
+      printf '%s' "shell.new" ;;
+    MosaicPackage/Sources/MosaicFeatures/SidebarViewController.swift)
+      printf '%s' "shell.sidebar" ;;
+    MosaicPackage/Sources/MosaicFeatures/JumpPalette.swift|MosaicPackage/Sources/MosaicFeatures/JumpPaletteViewController.swift|MosaicPackage/Sources/MosaicCore/JumpPalette.swift)
+      printf '%s' "shell.jump" ;;
+    MosaicPackage/Sources/MosaicFeatures/LobbyQuickStart.swift|MosaicPackage/Sources/MosaicCanvas/LobbyQuickStartView.swift|MosaicPackage/Sources/MosaicCore/LobbyQuickStart.swift)
+      printf '%s' "shell.lobby" ;;
+    MosaicPackage/Sources/MosaicFeatures/Inspector/*)
+      printf '%s' "shell.inspector" ;;
+    MosaicPackage/Sources/MosaicFeatures/MosaicRootViewController.swift)
+      printf '%s' "shell.window shell.inspector shell.jump shell.lobby canvas.overview" ;;
+    MosaicPackage/Sources/MosaicControl/*|MosaicPackage/Sources/MosaicControlClient/*|MosaicPackage/Sources/mosaic/*)
+      printf '%s' "shell.window" ;;
+    *Soundtrack*|*MusicAppPlayback.swift|*AppleMusic*)
+      printf '%s' "soundtrack" ;;
+    *WindowStream*|*WindowRuntimeClient.swift)
+      printf '%s' "tile.windowStream" ;;
+    *AttentionPill*|*TileAttention*|*FocusMRU.swift)
+      printf '%s' "attention.pill" ;;
+    *PathFocus*)
+      printf '%s' "attention.path-focus" ;;
+    *AgentIdentity*|*AgentProfile.swift|*AgentAvatar*|*RobotAvatar*)
+      printf '%s' "profiles" ;;
+    *NoteNodeView.swift)
+      printf '%s' "tile.note" ;;
+    *StickyNodeView.swift|*StickyColor.swift)
+      printf '%s' "tile.sticky" ;;
+    *TextNodeView.swift|*TextTile.swift)
+      printf '%s' "tile.text" ;;
+    *TerminalNodeView.swift|*TerminalSessionStore.swift|*TerminalRuntimeClient.swift|*TerminalKeyEncoding.swift)
+      printf '%s' "tile.terminal" ;;
+    *WebNodeView.swift|*WebSessionStore.swift|MosaicPackage/Sources/MosaicCore/Web.swift)
+      printf '%s' "tile.web" ;;
+    *FilesNodeView.swift|*FilesTile.swift)
+      printf '%s' "tile.files" ;;
+    *GitNodeView.swift|MosaicPackage/Sources/MosaicCore/GitTile.swift|MosaicPackage/Sources/MosaicFeatures/GitWorktree.swift)
+      printf '%s' "tile.git" ;;
+    *ImageNodeView.swift)
+      printf '%s' "tile.image" ;;
+    *CodeNodeView.swift)
+      printf '%s' "tile.code" ;;
+    *RainNodeView.swift|MosaicPackage/Sources/MosaicCore/RainNoise.swift)
+      printf '%s' "tile.rain" ;;
+    *ParticleNodeView.swift|*WeatherRain*|*RainIntensity.swift)
+      printf '%s' "tile.drops" ;;
+    *NoiseNodeView.swift|MosaicPackage/Sources/MosaicCore/WhiteNoise.swift)
+      printf '%s' "tile.noise" ;;
+    *CanvasFileDrop.swift)
+      printf '%s' "canvas.drop tile.code" ;;
+    *AlignmentGuides.swift)
+      printf '%s' "canvas.align" ;;
+    *CanvasMinimapView.swift)
+      printf '%s' "canvas.minimap" ;;
+    *WorkspaceOpenSpace.swift)
+      printf '%s' "canvas.open-space" ;;
+    *RoomEditorViewController.swift)
+      printf '%s' "canvas.room-sheet" ;;
+    *WorkspaceEditorViewController.swift|*WorkspaceCircle*|*WorkspaceHarness*)
+      printf '%s' "canvas.hubs" ;;
+    MosaicPackage/Sources/MosaicFeatures/Canvas/CanvasWorkspaceViewController.swift)
+      printf '%s' "tile.note canvas.hubs" ;;
+    *InfiniteCanvasNSView.swift|*CanvasChromeView.swift|*CanvasControlsPopover.swift)
+      printf '%s' "canvas.camera" ;;
+    *)
+      printf '%s' "" ;;
+  esac
+}
+
+# Printed into the receipt. Empty means the feature has a gesture below.
+manual_reason() {
+  case $1 in
+    shell.lock)
+      printf '%s\n' "Touch ID or password. Not attempted." ;;
+    shell.updates)
+      printf '%s\n' "Check for Updates is a Release Sparkle sheet. Not attempted." ;;
+    shell.whats-new)
+      printf '%s\n' "Launch sets MOSAIC_SKIP_WHATS_NEW=1 so the tour does not cover the canvas. Open Help → What's New in Mosaic." ;;
+    shell.feedback)
+      printf '%s\n' "Opens Mail. Not attempted." ;;
+    shell.new)
+      printf '%s\n' "The ⌘N sheet has no control-socket command. Not attempted." ;;
+    tile.windowStream)
+      printf '%s\n' "Needs Screen Recording and another app's window. Not attempted." ;;
+    soundtrack)
+      printf '%s\n' "Needs an Apple Music library and MusicKit authorization. Not attempted." ;;
+    tile.noise)
+      printf '%s\n' "White noise plays through the speakers. Not attempted." ;;
+    tile.terminal)
+      printf '%s\n' "A live shell makes Quit ask for confirmation. Not attempted." ;;
+    tile.web)
+      printf '%s\n' "Web… opens an address sheet. Not attempted." ;;
+    tile.files)
+      printf '%s\n' "Needs a directory on disk. Not attempted." ;;
+    tile.git)
+      printf '%s\n' "Needs a git checkout. Not attempted." ;;
+    tile.image)
+      printf '%s\n' "Needs an image drop. Not attempted." ;;
+    tile.agent)
+      printf '%s\n' "Needs Claude, Codex, or Grok on PATH. Not attempted." ;;
+    attention.pill)
+      printf '%s\n' "Waiting needs a BEL or mosaic_set_tile_status. Not attempted." ;;
+    attention.path-focus)
+      printf '%s\n' "Needs a Files or Git row selection. Not attempted." ;;
+    profiles)
+      printf '%s\n' "Profile… is a sheet with no scripted submit. Not attempted." ;;
+    canvas.hubs)
+      printf '%s\n' "New workspace opens a sheet. Not attempted." ;;
+    canvas.room-sheet)
+      printf '%s\n' "New room opens a sheet. Not attempted." ;;
+    canvas.minimap)
+      printf '%s\n' "The minimap has no accessibility identifier. It is in the window shot; the click was not scripted." ;;
+    canvas.align)
+      printf '%s\n' "Guides appear while a tile is dragged. Not attempted." ;;
+    canvas.open-space)
+      printf '%s\n' "Move to open space is a layout change with no short recipe here. Not attempted." ;;
+    *)
+      return 1 ;;
+  esac
+}
+
+drivable_feature() {
+  case $1 in
+    shell.inspector|shell.sidebar|shell.jump|shell.lobby|canvas.camera|canvas.overview|canvas.drop|tile.note|tile.sticky|tile.text|tile.placeholder|tile.rain|tile.drops|tile.code)
+      return 0 ;;
+  esac
+  return 1
+}
+
+valid_branch_name() {
+  case $1 in
+    ""|-*|*..*|/*|*[[:space:]]*)
+      return 1 ;;
+  esac
+  return 0
+}
+
+extract_manual_checks() {
+  awk '
+    /^## Manual checks[[:space:]]*$/ { on = 1; next }
+    on && /^## / { exit }
+    on { print }
+  '
+}
+
+usage() {
+  cat <<'EOF'
+usage: Scripts/verify [<branch> | <pr-number>]
+       Scripts/verify --help
+       Scripts/verify --self-test
+
+On a Mac, refresh a git worktree outside this checkout, build Debug, run
+package tests, launch that app, and screenshot features the diff touches.
+Prints the receipt path. Exit 0 when build and tests passed and every
+attempted gesture succeeded.
+
+  (no argument)   the commit checked out here (uncommitted files are not included)
+  <branch>        that local or origin branch
+  <pr-number>     the pull request's head, when gh is installed
+
+The worktree is <repo-parent>/Mosaic-worktrees/<branch>, detached, and reset
+on every run. The receipt is .verify/<branch>/<timestamp>/receipt.md in the
+checkout that contains this script.
+
+Put a checklist in the PR body so it is copied into the receipt:
+
+  ## Manual checks
+
+  - [ ] What a person should confirm on a Mac
+EOF
+}
+
+assert_eq() {
+  if [[ $1 != "$2" ]]; then
+    printf 'self-test failed\n expected: [%s]\n got:      [%s]\n' "$2" "$1" >&2
+    exit 1
+  fi
+}
+
+self_test() {
+  assert_eq "$(features_for_path "MosaicPackage/Sources/MosaicCanvas/NoteNodeView.swift")" "tile.note"
+  assert_eq "$(features_for_path "Mosaic/AppUpdater.swift")" "shell.updates"
+  assert_eq "$(features_for_path "MosaicPackage/Sources/MosaicFeatures/Inspector/InspectorViewController.swift")" "shell.inspector"
+  assert_eq "$(features_for_path "MosaicPackage/Sources/MosaicCanvas/CanvasFileDrop.swift")" "canvas.drop tile.code"
+  assert_eq "$(features_for_path "Documentation/FeatureMap/README.md")" ""
+  valid_branch_name "cursor/agent-verification-map-ee13"
+  if valid_branch_name "../etc"; then
+    printf 'self-test failed: accepted a branch with ..\n' >&2
+    exit 1
+  fi
+  if valid_branch_name "/tmp/x"; then
+    printf 'self-test failed: accepted an absolute branch\n' >&2
+    exit 1
+  fi
+  manual_reason "shell.lock" >/dev/null
+  if manual_reason "tile.note" >/dev/null; then
+    printf 'self-test failed: tile.note was classified manual\n' >&2
+    exit 1
+  fi
+  drivable_feature "tile.note"
+  if drivable_feature "soundtrack"; then
+    printf 'self-test failed: soundtrack was classified drivable\n' >&2
+    exit 1
+  fi
+  local extracted
+  extracted=$(extract_manual_checks <<'EOF'
+# PR
+
+## Manual checks
+
+- [ ] Confirm the sidebar
+
+## Notes
+
+ignore
+EOF
+)
+  assert_eq "$extracted" "$(printf '%s\n' "" "- [ ] Confirm the sidebar" "")"
+  printf 'self-test passed\n'
+}
+
+add_feature() {
+  local id=$1
+  [[ -z $id ]] && return 0
+  case " $feature_list " in
+    *" $id "*) return 0 ;;
+  esac
+  feature_list="$feature_list $id"
+}
+
+note() {
+  printf 'verify: %s\n' "$1"
+}
+
+die() {
+  printf 'verify: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+invocation_root() {
+  local here
+  here=$(cd "$(dirname "$0")" && pwd)
+  cd "$here/.." && pwd
+}
+
+main_repo_root() {
+  local start=$1 common
+  common=$(git -C "$start" rev-parse --git-common-dir)
+  case $common in
+    /*) ;;
+    *) common=$start/$common ;;
+  esac
+  cd "$(dirname "$common")" && pwd
+}
+
+another_debug_mosaic_running() {
+  local line found=1
+  while IFS= read -r line; do
+    case $line in
+      *"Mosaic Debug.app/Contents/MacOS/Mosaic"*|*"Products/Debug/Mosaic.app/Contents/MacOS/Mosaic"*)
+        found=0
+        ;;
+    esac
+  done <<EOF
+$(ps -axww -o command= 2>/dev/null || true)
+EOF
+  return "$found"
+}
+
+# shellcheck disable=SC2317
+kill_our_app() {
+  local signal=${1:-TERM}
+  local line pid command
+  [[ -z ${mosaic_debug_app:-} ]] && return 0
+  while IFS= read -r line; do
+    line=${line#"${line%%[![:space:]]*}"}
+    [[ -z $line ]] && continue
+    pid=${line%%[[:space:]]*}
+    command=${line#"$pid"}
+    command=${command#"${command%%[![:space:]]*}"}
+    case $command in
+      "$mosaic_debug_app/Contents/MacOS/Mosaic"*)
+        kill "-$signal" "$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+        ;;
+    esac
+  done <<EOF
+$(ps -axww -o pid=,command= 2>/dev/null || true)
+EOF
+}
+
+# shellcheck disable=SC2317
+restore_support() {
+  [[ ${support_isolated:-0} == 1 ]] || return 0
+  support_isolated=0
+  kill_our_app TERM
+  sleep 1
+  kill_our_app KILL
+  if [[ -d $support_dir ]]; then
+    rm -rf "$support_dir"
+  fi
+  if [[ ${support_moved:-0} == 1 && -d $support_aside ]]; then
+    if ! mv "$support_aside" "$support_dir"; then
+      printf 'verify: could not restore %s — your Debug library is still at that path\n' "$support_aside" >&2
+    fi
+    support_moved=0
+  fi
+}
+
+# shellcheck disable=SC2317
+on_exit() {
+  local status=$?
+  restore_support
+  if [[ -n ${receipt:-} && ! -f ${receipt:-} && -d ${receipt_dir:-} ]]; then
+    printf '# Verify receipt\n\nStopped before the full receipt was written (exit %s).\n' "$status" >"$receipt"
+  fi
+  if [[ -n ${receipt:-} && -f ${receipt:-} ]]; then
+    printf 'receipt: %s\n' "$receipt"
+  fi
+  exit "$status"
+}
+
+excerpt_stdout() {
+  local log=$1
+  printf '%s\n' '```'
+  if [[ -f $log ]]; then
+    grep -E 'error:|fatal error:|TEST FAILED|✘|with [0-9]+ failure' "$log" | head -n 40 || true
+    printf '\n%s\n' '--- tail ---'
+    tail -n 25 "$log"
+  else
+    printf '%s\n' '(no log)'
+  fi
+  printf '%s\n' '```'
+}
+
+mosaic_call() {
+  local output status
+  {
+    printf '\n$ mosaic'
+    printf ' %q' "$@"
+    printf '\n'
+  } >>"$drive_log"
+  output=$("$mosaic_bin" "$@" 2>&1) || status=$?
+  status=${status:-0}
+  printf '%s\n' "$output" >>"$drive_log"
+  if [[ $status -ne 0 ]]; then
+    return 1
+  fi
+  case $output in
+    *'"ok":false'*|*'\"ok\" : false'*)
+      return 1 ;;
+  esac
+  case $output in
+    *'"found":false'*)
+      return 1 ;;
+  esac
+  return 0
+}
+
+drive_baseline() {
+  mosaic_call ping || return 1
+  mosaic_call window.size width=1280 height=800 || return 1
+  mosaic_call window.shot "path=$shot_dir/shell-window.png" || return 1
+  mosaic_call canvas.info || return 1
+}
+
+drive_inspector() {
+  mosaic_call inspector.show presented=true || return 1
+  mosaic_call window.shot "path=$shot_dir/shell-inspector.png" || return 1
+  mosaic_call inspector.show presented=false || return 1
+}
+
+drive_click_shot() {
+  local id=$1 shot=$2
+  mosaic_call control.click "id=$id" || return 1
+  mosaic_call wait seconds=0.8 || return 1
+  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+}
+
+drive_overview() {
+  mosaic_call overview.toggle || return 1
+  mosaic_call window.shot "path=$shot_dir/canvas-overview.png" || return 1
+  mosaic_call overview.toggle || return 1
+}
+
+drive_camera() {
+  mosaic_call camera.info || return 1
+  mosaic_call window.shot "path=$shot_dir/canvas-camera.png" || return 1
+}
+
+drive_drop() {
+  [[ ${drop_driven:-0} == 1 ]] && return 0
+  drop_driven=1
+  local fixture=$receipt_dir/fixture.swift
+  printf '%s\n' 'func mosaicVerify() {}' >"$fixture"
+  mosaic_call file.drop "path=$fixture" x=220 y=220 || return 1
+  mosaic_call wait seconds=0.6 || return 1
+  mosaic_call canvas.tiles || return 1
+  mosaic_call window.shot "path=$shot_dir/canvas-drop.png" || return 1
+}
+
+drive_typed_tile() {
+  local kind=$1 title=$2 shot=$3
+  mosaic_call tile.create "kind=$kind" "x=$create_x" y=360 || return 1
+  create_x=$((create_x + 40))
+  mosaic_call wait seconds=0.5 || return 1
+  mosaic_call tile.edit "title=$title" || return 1
+  mosaic_call type text=MosaicVerify || return 1
+  mosaic_call wait.text text=MosaicVerify seconds=5 || return 1
+  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+}
+
+drive_created_tile() {
+  local kind=$1 shot=$2
+  mosaic_call tile.create "kind=$kind" "x=$create_x" y=360 || return 1
+  create_x=$((create_x + 40))
+  mosaic_call wait seconds=0.5 || return 1
+  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+}
+
+drive_feature() {
+  case $1 in
+    shell.inspector) drive_inspector ;;
+    shell.sidebar) drive_click_shot sidebar shell-sidebar.png ;;
+    shell.jump)
+      drive_click_shot "Jump to" shell-jump.png || return 1
+      mosaic_call key name=escape || return 1
+      ;;
+    shell.lobby) drive_click_shot "Go to Lobby" shell-lobby.png ;;
+    canvas.camera) drive_camera ;;
+    canvas.overview) drive_overview ;;
+    canvas.drop|tile.code) drive_drop ;;
+    tile.note) drive_typed_tile note Note tile-note.png ;;
+    tile.sticky) drive_typed_tile sticky Sticky tile-sticky.png ;;
+    tile.text) drive_typed_tile text Text tile-text.png ;;
+    tile.placeholder) drive_created_tile placeholder tile-placeholder.png ;;
+    tile.rain) drive_created_tile rain tile-rain.png ;;
+    tile.drops)
+      drive_created_tile drops tile-drops.png || return 1
+      mosaic_call tile.rain id=heavy || return 1
+      mosaic_call wait seconds=0.4 || return 1
+      mosaic_call window.shot "path=$shot_dir/tile-drops-heavy.png" || return 1
+      ;;
+    *)
+      return 0 ;;
+  esac
+}
+
+resolve_target() {
+  local arg=${1:-}
+  pr_number=""
+  pr_url=""
+  pr_body_file=$receipt_dir/pr-body.md
+  : >"$pr_body_file"
+  if [[ -z $arg ]]; then
+    branch=$(git -C "$invocation" rev-parse --abbrev-ref HEAD)
+    if [[ $branch == HEAD ]]; then
+      branch=detached
+    fi
+    sha=$(git -C "$invocation" rev-parse HEAD)
+    target_note="current checkout HEAD (uncommitted files are not included)"
+    return 0
+  fi
+  if valid_branch_name "$arg" && [[ $arg != *[!0-9]* ]]; then
+    command -v gh >/dev/null 2>&1 || die "pr number needs gh; pass a branch name instead" 2
+    pr_number=$arg
+    branch=$(gh pr view "$pr_number" --json headRefName --jq .headRefName) || die "gh pr view $pr_number failed" 2
+    valid_branch_name "$branch" || die "pull request head is not a usable branch name: $branch" 2
+    pr_url=$(gh pr view "$pr_number" --json url --jq .url)
+    gh pr view "$pr_number" --json body --jq .body >"$pr_body_file" || true
+    if ! git -C "$main_root" fetch --quiet origin "pull/$pr_number/head:refs/verify/pr-$pr_number"; then
+      die "could not fetch pull/$pr_number/head" 1
+    fi
+    sha=$(git -C "$main_root" rev-parse "refs/verify/pr-$pr_number")
+    target_note="pull request #$pr_number"
+    return 0
+  fi
+  valid_branch_name "$arg" || die "not a branch name or pull-request number: $arg" 2
+  branch=$arg
+  if ! git -C "$main_root" fetch --quiet origin "$branch"; then
+    note "fetch of origin/$branch failed; using a local ref if one exists"
+  fi
+  if git -C "$main_root" rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+    sha=$(git -C "$main_root" rev-parse "refs/remotes/origin/$branch")
+    target_note="origin/$branch"
+  elif git -C "$main_root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then
+    sha=$(git -C "$main_root" rev-parse "refs/heads/$branch")
+    target_note="local branch $branch"
+  else
+    die "no local or origin ref named $branch" 1
+  fi
+}
+
+capture_pr_body_for_branch() {
+  [[ -n $pr_number ]] && return 0
+  command -v gh >/dev/null 2>&1 || return 0
+  local number
+  number=$(gh pr view "$branch" --json number --jq .number 2>/dev/null) || return 0
+  [[ -z $number || $number == null ]] && return 0
+  pr_number=$number
+  pr_url=$(gh pr view "$branch" --json url --jq .url 2>/dev/null || true)
+  gh pr view "$branch" --json body --jq .body >"$pr_body_file" 2>/dev/null || true
+}
+
+prepare_worktree() {
+  local parent base
+  parent=$(dirname "$main_root")
+  worktree=$parent/Mosaic-worktrees/$branch
+  mkdir -p "$(dirname "$worktree")"
+  if git -C "$main_root" worktree list --porcelain | grep -F -q "worktree $worktree"; then
+    note "refreshing worktree $worktree"
+    git -C "$worktree" reset --hard "$sha" || die "could not reset $worktree" 1
+    git -C "$worktree" clean -fd -e .build -e MosaicPackage/.build -e .verify || die "could not clean $worktree" 1
+  elif [[ -e $worktree ]]; then
+    die "$worktree exists and is not a worktree of this repo" 1
+  else
+    note "adding worktree $worktree"
+    git -C "$main_root" worktree add --detach "$worktree" "$sha" || die "could not add worktree $worktree" 1
+  fi
+  if git -C "$main_root" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+    base=origin/main
+  elif git -C "$main_root" rev-parse --verify --quiet refs/heads/main >/dev/null; then
+    base=main
+  else
+    base=""
+  fi
+  diff_base=$base
+  : >"$changed_file"
+  if [[ -n $base ]]; then
+    git -C "$worktree" diff --name-only "$base...HEAD" >"$changed_file" || git -C "$worktree" diff --name-only "$base" HEAD >"$changed_file" || true
+  fi
+}
+
+collect_features() {
+  local path mapped feature
+  feature_list=""
+  unmapped=""
+  while IFS= read -r path; do
+    [[ -z $path ]] && continue
+    mapped=$(features_for_path "$path")
+    if [[ -z $mapped ]]; then
+      case $path in
+        *.swift) unmapped="$unmapped $path" ;;
+      esac
+    else
+      for feature in $mapped; do
+        add_feature "$feature"
+      done
+    fi
+  done <"$changed_file"
+}
+
+isolate_support_and_launch() {
+  support_dir=$HOME/Library/Application\ Support/Mosaic\ Debug
+  support_aside=$HOME/Library/Application\ Support/Mosaic\ Debug.verify-aside
+  if another_debug_mosaic_running; then
+    drive_skip="A Debug Mosaic is already running. It was left open, and screenshots were not taken. Quit it and run Scripts/verify again to capture them."
+    return 0
+  fi
+  if [[ -x $mosaic_bin ]] && "$mosaic_bin" ping >/dev/null 2>&1; then
+    drive_skip="Something is already answering the Debug control socket. Screenshots were not taken."
+    return 0
+  fi
+  if [[ -e $support_aside ]]; then
+    drive_status=1
+    drive_skip="Refusing to move the Debug library aside because $support_aside already exists. Move it back to \"$support_dir\" if a previous run was interrupted, then rerun."
+    return 0
+  fi
+  if [[ -d $support_dir ]]; then
+    mv "$support_dir" "$support_aside"
+    support_moved=1
+  fi
+  support_isolated=1
+  local bin=$mosaic_debug_app/Contents/MacOS/Mosaic
+  if [[ ! -x $bin ]]; then
+    drive_status=1
+    drive_skip="Debug executable is missing at $bin"
+    return 0
+  fi
+  note "launching $bin"
+  MOSAIC_SKIP_WHATS_NEW=1 "$bin" </dev/null >>"$receipt_dir/app.log" 2>&1 &
+  local i=0
+  while [[ $i -lt 90 ]]; do
+    if "$mosaic_bin" ping >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  drive_status=1
+  drive_skip="The Debug app did not answer mosaic ping within 90s. See app.log."
+  return 0
+}
+
+run_drives() {
+  local id
+  drive_baseline || drive_status=1
+  drop_driven=0
+  create_x=460
+  for id in $feature_list; do
+    if drivable_feature "$id"; then
+      note "driving $id"
+      if ! drive_feature "$id"; then
+        drive_status=1
+        printf '%s\n' "$id" >>"$receipt_dir/drive-failures.txt"
+      fi
+    fi
+  done
+}
+
+write_generated_manual() {
+  local id reason
+  : >"$receipt_dir/manual-generated.md"
+  for id in $feature_list; do
+    if drivable_feature "$id"; then
+      continue
+    fi
+    if reason=$(manual_reason "$id"); then
+      printf -- '- [ ] %s — %s\n' "$id" "$reason" >>"$receipt_dir/manual-generated.md"
+    fi
+  done
+}
+
+write_receipt() {
+  local checks result_word
+  {
+    echo "# Verify receipt"
+    echo
+    echo "- Branch: \`$branch\`"
+    echo "- Commit: \`$sha\`"
+    echo "- Target: $target_note"
+    echo "- Worktree: \`$worktree\`"
+    echo "- Diff base: \`${diff_base:-none}\`"
+    if [[ -n $pr_url ]]; then
+      echo "- Pull request: $pr_url"
+    fi
+    echo "- Invocation checkout dirty: $invocation_dirty"
+    echo
+    echo "Package tests are \`swift test --package-path MosaicPackage\` (\`Scripts/test-watch --once\`), the same suite the desk loop runs. \`Scripts/release-tests\` (xcodebuild test, used on archive) is not part of this command."
+    echo
+    echo "UI gestures run against a temporary Debug library. An existing \`Mosaic Debug\` Application Support folder is moved aside for the run and put back afterwards. Touch ID, Screen Recording, and Apple Music are not attempted."
+    echo
+    echo "## Build"
+    echo
+    if [[ $build_status -eq 0 ]]; then
+      echo "Passed. Log: \`build.log\`."
+    else
+      echo "Failed. Log: \`build.log\`."
+      echo
+      excerpt_stdout "$receipt_dir/build.log"
+    fi
+    echo
+    echo "## Tests"
+    echo
+    if [[ $test_status -eq 0 ]]; then
+      echo "Passed. Log: \`test.log\`."
+    else
+      echo "Failed (exit $test_status). Log: \`test.log\`."
+    fi
+    echo
+    if [[ -f $receipt_dir/test.log ]]; then
+      echo '```'
+      grep -E 'Test run with|Executed [0-9]+ test' "$receipt_dir/test.log" | tail -n 20 || true
+      echo '```'
+      if [[ $test_status -ne 0 ]]; then
+        echo
+        excerpt_stdout "$receipt_dir/test.log"
+      fi
+    fi
+    echo
+    echo "## Diff"
+    echo
+    if [[ ! -s $changed_file ]]; then
+      echo "No files differ from \`${diff_base:-the base}\`."
+    else
+      echo '```'
+      head -n 200 "$changed_file"
+      echo '```'
+    fi
+    echo
+    echo "## Features"
+    echo
+    if [[ -z ${feature_list# } ]]; then
+      echo "No mapped product files in the diff. The window shot, when present, is only a launch baseline."
+    else
+      for id in $feature_list; do
+        if drivable_feature "$id"; then
+          echo "- \`$id\` — driven when the app launched"
+        else
+          echo "- \`$id\` — manual"
+        fi
+      done
+    fi
+    if [[ -n ${unmapped# } ]]; then
+      echo
+      echo "Swift files with no feature-map entry:"
+      echo
+      echo '```'
+      for id in $unmapped; do
+        echo "$id"
+      done
+      echo '```'
+    fi
+    echo
+    echo "## Screenshots"
+    echo
+    if [[ -n $drive_skip ]]; then
+      echo "$drive_skip"
+    elif [[ $drive_status -ne 0 ]]; then
+      echo "One or more gestures failed. See \`drive.log\`."
+      if [[ -f $receipt_dir/drive-failures.txt ]]; then
+        echo
+        echo '```'
+        cat "$receipt_dir/drive-failures.txt"
+        echo '```'
+      fi
+    else
+      echo "Gestures that ran are in \`drive.log\`."
+    fi
+    echo
+    if [[ -d $shot_dir ]]; then
+      local shot
+      for shot in "$shot_dir"/*.png; do
+        [[ -e $shot ]] || continue
+        echo "![$(basename "$shot")](shots/$(basename "$shot"))"
+        echo
+      done
+    fi
+    echo "## Manual checks"
+    echo
+    echo "### From the PR body"
+    echo
+    checks=$(extract_manual_checks <"$pr_body_file" || true)
+    if [[ -z $checks ]]; then
+      echo "No \`## Manual checks\` section. Agents should add that heading and a \`- [ ]\` list to the pull request."
+    else
+      printf '%s\n' "$checks"
+    fi
+    echo
+    echo "### From the diff"
+    echo
+    if [[ -s $receipt_dir/manual-generated.md ]]; then
+      cat "$receipt_dir/manual-generated.md"
+    else
+      echo "None. Touched features were either driven or not mapped."
+    fi
+    echo
+    if [[ $build_status -eq 0 && $test_status -eq 0 && $drive_status -eq 0 ]]; then
+      result_word=passed
+    else
+      result_word=failed
+    fi
+    echo "## Result"
+    echo
+    echo "$result_word (build $build_status, tests $test_status, drive $drive_status)."
+  } >"$receipt"
+}
+
+main() {
+  local arg=${1:-}
+  if [[ $# -gt 1 ]]; then
+    die "too many arguments" 2
+  fi
+  case $arg in
+    -h|--help|help)
+      usage
+      exit 0
+      ;;
+    --self-test)
+      self_test
+      exit 0
+      ;;
+  esac
+
+  case $(uname -s) in
+    Darwin) ;;
+    *)
+      die "Mosaic builds and launches on macOS only. This machine is $(uname -s). Nothing was built." 2
+      ;;
+  esac
+
+  export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+  command -v git >/dev/null 2>&1 || die "git is required" 2
+  command -v xcodegen >/dev/null 2>&1 || die "xcodegen is required (brew install xcodegen)" 2
+  command -v xcodebuild >/dev/null 2>&1 || die "xcodebuild is required" 2
+  command -v swift >/dev/null 2>&1 || die "swift is required" 2
+
+  invocation=$(invocation_root)
+  main_root=$(main_repo_root "$invocation")
+  scripts=$invocation/Scripts
+  [[ -x $scripts/run && -x $scripts/test-watch ]] || die "Scripts/run and Scripts/test-watch must be executable next to this script" 2
+
+  local stamp
+  stamp=$(date +%Y%m%d-%H%M%S)
+  # receipt_dir is created after the branch name is known. resolve_target
+  # writes the PR body there, so create a placeholder first and move it.
+  local staging
+  staging=$(mktemp -d "${TMPDIR:-/tmp}/mosaic-verify.XXXXXX")
+  receipt_dir=$staging
+  pr_body_file=$staging/pr-body.md
+  changed_file=$staging/changed.txt
+  resolve_target "$arg"
+  capture_pr_body_for_branch
+
+  receipt_dir=$invocation/.verify/$branch/$stamp
+  mkdir -p "$receipt_dir/shots" || die "could not create $receipt_dir" 1
+  shot_dir=$receipt_dir/shots
+  receipt=$receipt_dir/receipt.md
+  mv "$pr_body_file" "$receipt_dir/pr-body.md"
+  pr_body_file=$receipt_dir/pr-body.md
+  mv "$changed_file" "$receipt_dir/changed.txt" 2>/dev/null || : >"$receipt_dir/changed.txt"
+  changed_file=$receipt_dir/changed.txt
+  rm -rf "$staging"
+  drive_log=$receipt_dir/drive.log
+  : >"$drive_log"
+
+  if [[ -n $(git -C "$invocation" status --porcelain) ]]; then
+    invocation_dirty=yes
+  else
+    invocation_dirty=no
+  fi
+
+  support_dir="$HOME/Library/Application Support/Mosaic Debug"
+  support_aside="$HOME/Library/Application Support/Mosaic Debug.verify-aside"
+  support_isolated=0
+  support_moved=0
+  build_status=1
+  test_status=1
+  drive_status=0
+  drive_skip=""
+  feature_list=""
+  unmapped=""
+  worktree=""
+  diff_base=""
+  trap on_exit EXIT
+
+  prepare_worktree
+  # shellcheck disable=SC1091
+  MOSAIC_ROOT=$worktree
+  export MOSAIC_ROOT
+  # shellcheck disable=SC1091
+  source "$scripts/debug-product.sh"
+
+  note "building Debug in $worktree"
+  if MOSAIC_ROOT="$worktree" "$scripts/run" --once --no-launch >"$receipt_dir/build.log" 2>&1; then
+    build_status=0
+  else
+    build_status=1
+  fi
+
+  note "testing MosaicPackage"
+  if MOSAIC_ROOT="$worktree" "$scripts/test-watch" --once >"$receipt_dir/test.log" 2>&1; then
+    test_status=0
+  else
+    test_status=1
+  fi
+
+  collect_features
+  write_generated_manual
+
+  if [[ $build_status -ne 0 || ! -d $mosaic_debug_app ]]; then
+    drive_skip="Debug app was not built, so it was not launched."
+    drive_status=0
+  else
+    note "building mosaic CLI"
+    if swift build --package-path "$worktree/MosaicPackage" --product mosaic >"$receipt_dir/mosaic-cli.log" 2>&1; then
+      mosaic_bin=$worktree/MosaicPackage/.build/debug/mosaic
+      isolate_support_and_launch
+      if [[ -z $drive_skip ]]; then
+        run_drives || drive_status=1
+      fi
+    else
+      drive_status=1
+      drive_skip="swift build --product mosaic failed. See mosaic-cli.log."
+    fi
+  fi
+
+  write_receipt
+  if [[ $build_status -ne 0 || $test_status -ne 0 || $drive_status -ne 0 ]]; then
+    exit 1
+  fi
+  exit 0
+}
+
+if [[ ${1:-} == --self-test ]]; then
+  self_test
+  exit 0
+fi
+if [[ ${1:-} == -h || ${1:-} == --help || ${1:-} == help ]]; then
+  usage
+  exit 0
+fi
+main "$@"

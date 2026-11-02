@@ -1,5 +1,30 @@
 #!/bin/zsh -f
-cd ${0:A:h:h} || exit 1
+# Package tests. The loop is the desk workflow; --once is what Scripts/verify runs.
+path+=(/opt/homebrew/bin /usr/local/bin)
+
+if [[ ${1:-} == -h || ${1:-} == --help ]]; then
+  print "usage: Scripts/test-watch [--once]"
+  print "  default  swift test, then wait for source changes and repeat"
+  print "  --once   swift test once and exit"
+  print "Set MOSAIC_ROOT to test a checkout other than this script's repo."
+  exit 0
+fi
+
+cd ${MOSAIC_ROOT:-${0:A:h:h}} || exit 1
+
+if [[ ${1:-} == --once ]]; then
+  if [[ -n ${2:-} ]]; then
+    print "unknown argument: $2" >&2
+    exit 2
+  fi
+  exec swift test --package-path MosaicPackage
+fi
+
+if [[ -n ${1:-} ]]; then
+  print "unknown argument: $1" >&2
+  exit 2
+fi
+
 stamp=$(mktemp)
 trap 'rm -f -- $stamp' EXIT
 trap 'rm -f -- $stamp; exit' INT TERM
