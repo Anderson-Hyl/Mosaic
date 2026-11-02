@@ -6,6 +6,15 @@ Build a native macOS spatial development workspace inspired by Campus, using
 AppKit + SwiftUI. Treat the project as local-first and make structured data-layer
 operations available to agents instead of attempting to mirror every UI action.
 
+## Verifying a change
+
+User-facing behavior is mapped in `Documentation/FeatureMap/`: what it does,
+where it lives, how a person reaches it, and how to prove it.
+`Documentation/AgentVerification.md` proposes one command an agent would run
+before handing off, and inventories `Scripts/` and `ci_scripts/`. That command
+is a proposal. Do not assume `Scripts/verify` exists, and do not rewrite those
+scripts as part of ordinary feature work.
+
 ## Before making changes
 
 Read these documents in order:
