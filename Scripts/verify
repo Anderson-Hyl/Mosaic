@@ -179,6 +179,108 @@ extract_manual_checks() {
   '
 }
 
+dir_has_children() {
+  local child
+  [[ -d $1 ]] || return 1
+  for child in "$1"/*; do
+    [[ -e $child ]] && return 0
+  done
+  return 1
+}
+
+# First populated Xcode SourcePackages directory (workspace-state.json plus
+# at least one checkout). Roots are searched before Xcode's global DerivedData.
+find_xcode_source_packages() {
+  local root candidate found path
+  for root in "$@"; do
+    [[ -n $root ]] || continue
+    for candidate in \
+      "$root/.build/DerivedData/SourcePackages" \
+      "$root/.build/DerivedDataReleaseTests/SourcePackages" \
+      "$root/.build/DerivedDataRelease/SourcePackages"
+    do
+      if [[ -f $candidate/workspace-state.json ]] && dir_has_children "$candidate/checkouts"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  done
+  if [[ -d ${HOME:-}/Library/Developer/Xcode/DerivedData ]]; then
+    found=""
+    while IFS= read -r path; do
+      found=$path
+      break
+    done <<EOF
+$(find "${HOME}/Library/Developer/Xcode/DerivedData" -maxdepth 4 -type f -name workspace-state.json -path '*/SourcePackages/workspace-state.json' 2>/dev/null || true)
+EOF
+    if [[ -n $found ]]; then
+      candidate=$(dirname "$found")
+      if dir_has_children "$candidate/checkouts"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+# A SwiftPM repository cache: a directory whose repositories/ subdirectory
+# already contains clones. SourcePackages is accepted because Xcode stores
+# the same bare repositories there.
+find_swift_package_cache() {
+  local root candidate
+  for root in "$@"; do
+    [[ -n $root ]] || continue
+    for candidate in \
+      "$root/MosaicPackage/.build" \
+      "$root/.build/DerivedData/SourcePackages" \
+      "$root/.build/DerivedDataReleaseTests/SourcePackages" \
+      "$root/.build/DerivedDataRelease/SourcePackages" \
+      "$root"
+    do
+      if dir_has_children "$candidate/repositories"; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  done
+  if dir_has_children "${HOME:-}/Library/Caches/org.swift.swiftpm/repositories"; then
+    printf '%s\n' "${HOME}/Library/Caches/org.swift.swiftpm"
+    return 0
+  fi
+  return 1
+}
+
+log_is_network_failure() {
+  [[ -f $1 ]] || return 1
+  grep -E -q \
+    'SSL_ERROR|SSL connection|LibreSSL|unable to access|Could not resolve package|Failed to clone|Cloning into|Could not clone|Could not connect|timed out|The Internet connection appears to be offline|network is unreachable|fatal: the remote end hung up' \
+    "$1"
+}
+
+log_needs_network_resolution() {
+  [[ -f $1 ]] || return 1
+  log_is_network_failure "$1" && return 1
+  grep -E -q \
+    'does not match the requirement|no versions matching|Dependencies could not be resolved|Unable to find package|missing a dependency|package dependency resolution' \
+    "$1"
+}
+
+seed_checkout_dir() {
+  local src=$1 dest=$2 dir name
+  [[ -d $src ]] || return 0
+  mkdir -p "$dest"
+  for dir in "$src"/*; do
+    [[ -d $dir ]] || continue
+    name=$(basename "$dir")
+    [[ -e $dest/$name || -L $dest/$name ]] && continue
+    if [[ $(uname -s) == Darwin ]] && cp -cR "$dir" "$dest/$name"; then
+      continue
+    fi
+    ln -s "$dir" "$dest/$name"
+  done
+}
+
 usage() {
   cat <<'EOF'
 usage: Scripts/verify [<branch> | <pr-number>]
@@ -252,6 +354,29 @@ ignore
 EOF
 )
   assert_eq "$extracted" "$(printf '%s\n' "" "- [ ] Confirm the sidebar" "")"
+  local root found
+  root=$(mktemp -d "${TMPDIR:-/tmp}/mosaic-verify-cache.XXXXXX")
+  mkdir -p "$root/.build/DerivedData/SourcePackages/checkouts/GRDB.swift"
+  printf '%s\n' '{}' >"$root/.build/DerivedData/SourcePackages/workspace-state.json"
+  found=$(find_xcode_source_packages "$root")
+  assert_eq "$found" "$root/.build/DerivedData/SourcePackages"
+  mkdir -p "$root/MosaicPackage/.build/repositories/GRDB.swift"
+  found=$(find_swift_package_cache "$root")
+  assert_eq "$found" "$root/MosaicPackage/.build"
+  printf '%s\n' 'LibreSSL SSL_connect: SSL_ERROR_SYSCALL' >"$root/net.log"
+  log_is_network_failure "$root/net.log"
+  printf '%s\n' 'error: cannot find type X in scope' >"$root/compile.log"
+  if log_is_network_failure "$root/compile.log"; then
+    printf 'self-test failed: compile log classified as network\n' >&2
+    exit 1
+  fi
+  local seeded=$root/seeded
+  seed_checkout_dir "$root/.build/DerivedData/SourcePackages/checkouts" "$seeded"
+  [[ -e $seeded/GRDB.swift ]] || {
+    printf 'self-test failed: checkout was not seeded\n' >&2
+    exit 1
+  }
+  rm -rf "$root"
   printf 'self-test passed\n'
 }
 
@@ -670,8 +795,9 @@ write_receipt() {
       echo "- Pull request: $pr_url"
     fi
     echo "- Invocation checkout dirty: $invocation_dirty"
+    echo "- Package cache: ${package_note:-none}"
     echo
-    echo "Package tests are \`swift test --package-path MosaicPackage\` (\`Scripts/test-watch --once\`), the same suite the desk loop runs. \`Scripts/release-tests\` (xcodebuild test, used on archive) is not part of this command."
+    echo "Package tests are \`swift test --package-path MosaicPackage\` (\`Scripts/test-watch --once\`), the same suite the desk loop runs. \`Scripts/release-tests\` (xcodebuild test, used on archive) is not part of this command. When the main checkout already has SourcePackages or a SwiftPM repository cache, verify reuses it and does not clone from GitHub."
     echo
     echo "UI gestures run against a temporary Debug library. An existing \`Mosaic Debug\` Application Support folder is moved aside for the run and put back afterwards. Touch ID, Screen Recording, and Apple Music are not attempted."
     echo
@@ -679,8 +805,14 @@ write_receipt() {
     echo
     if [[ $build_status -eq 0 ]]; then
       echo "Passed. Log: \`build.log\`."
+    elif [[ $build_kind == network ]]; then
+      echo "**network/dependency resolution failed**"
+      echo
+      echo "GitHub or Swift package resolution failed before compile. Log: \`build.log\`."
+      echo
+      excerpt_stdout "$receipt_dir/build.log"
     else
-      echo "Failed. Log: \`build.log\`."
+      echo "Failed while compiling. Log: \`build.log\`."
       echo
       excerpt_stdout "$receipt_dir/build.log"
     fi
@@ -689,8 +821,12 @@ write_receipt() {
     echo
     if [[ $test_status -eq 0 ]]; then
       echo "Passed. Log: \`test.log\`."
+    elif [[ $test_kind == network ]]; then
+      echo "**network/dependency resolution failed**"
+      echo
+      echo "GitHub or Swift package resolution failed before the tests compiled (exit $test_status). Log: \`test.log\`."
     else
-      echo "Failed (exit $test_status). Log: \`test.log\`."
+      echo "Failed while testing (exit $test_status). Log: \`test.log\`."
     fi
     echo
     if [[ -f $receipt_dir/test.log ]]; then
@@ -861,6 +997,8 @@ main() {
   support_moved=0
   build_status=1
   test_status=1
+  build_kind=compile
+  test_kind=compile
   drive_status=0
   drive_skip=""
   feature_list=""
@@ -870,24 +1008,112 @@ main() {
   trap on_exit EXIT
 
   prepare_worktree
+  mkdir -p "$worktree/MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__"
   # shellcheck disable=SC1091
   MOSAIC_ROOT=$worktree
   export MOSAIC_ROOT
   # shellcheck disable=SC1091
   source "$scripts/debug-product.sh"
 
+  package_cache=$(find_xcode_source_packages "$invocation" "$main_root" || true)
+  swift_cache=$(find_swift_package_cache "$invocation" "$main_root" ${package_cache:+"$package_cache"} || true)
+  swift_scratch=""
+  checkout_source=""
+  if dir_has_children "$invocation/MosaicPackage/.build/checkouts"; then
+    swift_scratch=$invocation/MosaicPackage/.build
+  elif dir_has_children "$main_root/MosaicPackage/.build/checkouts"; then
+    swift_scratch=$main_root/MosaicPackage/.build
+  fi
+  if [[ -n $package_cache ]] && dir_has_children "$package_cache/checkouts"; then
+    checkout_source=$package_cache/checkouts
+  fi
+  if [[ -z $package_cache ]]; then
+    package_cache=$main_root/.build/DerivedData/SourcePackages
+    mkdir -p "$package_cache"
+  fi
+  package_offline=0
+  if [[ -n $swift_cache || -n $swift_scratch || -n $checkout_source ]]; then
+    package_offline=1
+    package_note="Reusing local package clones with remote resolution disabled."
+    [[ -n $package_cache ]] && package_note="$package_note Xcode SourcePackages: \`$package_cache\`."
+    [[ -n $swift_cache ]] && package_note="$package_note SwiftPM cache: \`$swift_cache\`."
+    [[ -n $swift_scratch ]] && package_note="$package_note Swift scratch: \`$swift_scratch\`."
+  else
+    package_note="No populated package cache. Resolving from the network into \`$package_cache\`."
+  fi
+  # A Swift scratch already holds checkouts SwiftPM created. Otherwise copy
+  # Xcode's checkouts into the worktree so swift test does not clone them.
+  if [[ -z $swift_scratch && -n $checkout_source ]]; then
+    note "seeding package checkouts from $checkout_source"
+    seed_checkout_dir "$checkout_source" "$worktree/MosaicPackage/.build/checkouts"
+  fi
+  note "$package_note"
+
+  run_package_build() {
+    local offline=$1
+    MOSAIC_ROOT="$worktree" \
+      MOSAIC_CLONED_SOURCE_PACKAGES_DIR="$package_cache" \
+      MOSAIC_PACKAGE_OFFLINE="$offline" \
+      "$scripts/run" --once --no-launch
+  }
+
   note "building Debug in $worktree"
-  if MOSAIC_ROOT="$worktree" "$scripts/run" --once --no-launch >"$receipt_dir/build.log" 2>&1; then
+  if run_package_build "$package_offline" >"$receipt_dir/build.log" 2>&1; then
     build_status=0
+    build_kind=ok
   else
     build_status=1
+    build_kind=compile
+    if log_is_network_failure "$receipt_dir/build.log"; then
+      build_kind=network
+    elif [[ $package_offline == 1 ]] && log_needs_network_resolution "$receipt_dir/build.log"; then
+      note "shared cache is missing a pinned revision; resolving from the network"
+      {
+        printf '\n%s\n' '== network fallback =='
+        run_package_build 0
+      } >>"$receipt_dir/build.log" 2>&1 && build_status=0 || build_status=1
+      if [[ $build_status -eq 0 ]]; then
+        build_kind=ok
+      elif log_is_network_failure "$receipt_dir/build.log"; then
+        build_kind=network
+      fi
+    fi
   fi
 
+  run_package_tests() {
+    local offline=$1
+    MOSAIC_ROOT="$worktree" \
+      MOSAIC_SWIFT_CACHE_PATH="${swift_cache:-}" \
+      MOSAIC_SWIFT_SCRATCH_PATH="${swift_scratch:-}" \
+      MOSAIC_PACKAGE_OFFLINE="$offline" \
+      "$scripts/test-watch" --once
+  }
+
   note "testing MosaicPackage"
-  if MOSAIC_ROOT="$worktree" "$scripts/test-watch" --once >"$receipt_dir/test.log" 2>&1; then
+  if run_package_tests "$package_offline" >"$receipt_dir/test.log" 2>&1; then
     test_status=0
+    test_kind=ok
   else
     test_status=1
+    test_kind=compile
+    if grep -E -q 'Unknown option|Unknown argument|unrecognized option' "$receipt_dir/test.log"; then
+      note "this Swift does not accept --disable-automatic-resolution; retrying without it"
+      {
+        printf '\n%s\n' '== retry without --disable-automatic-resolution =='
+        run_package_tests 0
+      } >>"$receipt_dir/test.log" 2>&1 && test_status=0 || test_status=1
+    elif [[ $package_offline == 1 ]] && log_needs_network_resolution "$receipt_dir/test.log"; then
+      note "shared cache is missing a pinned revision; resolving tests from the network"
+      {
+        printf '\n%s\n' '== network fallback =='
+        run_package_tests 0
+      } >>"$receipt_dir/test.log" 2>&1 && test_status=0 || test_status=1
+    fi
+    if [[ $test_status -eq 0 ]]; then
+      test_kind=ok
+    elif log_is_network_failure "$receipt_dir/test.log"; then
+      test_kind=network
+    fi
   fi
 
   collect_features
@@ -898,8 +1124,18 @@ main() {
     drive_status=0
   else
     note "building mosaic CLI"
-    if swift build --package-path "$worktree/MosaicPackage" --product mosaic >"$receipt_dir/mosaic-cli.log" 2>&1; then
-      mosaic_bin=$worktree/MosaicPackage/.build/debug/mosaic
+    local swift_args=(swift build --package-path "$worktree/MosaicPackage" --product mosaic)
+    [[ -n ${swift_cache:-} ]] && swift_args+=(--cache-path "$swift_cache")
+    [[ -n ${swift_scratch:-} ]] && swift_args+=(--scratch-path "$swift_scratch")
+    if [[ $package_offline == 1 ]] && ! grep -E -q 'Unknown option|Unknown argument|unrecognized option' "$receipt_dir/test.log"; then
+      swift_args+=(--disable-automatic-resolution)
+    fi
+    if "${swift_args[@]}" >"$receipt_dir/mosaic-cli.log" 2>&1; then
+      if [[ -n ${swift_scratch:-} ]]; then
+        mosaic_bin=$swift_scratch/debug/mosaic
+      else
+        mosaic_bin=$worktree/MosaicPackage/.build/debug/mosaic
+      fi
       isolate_support_and_launch
       if [[ -z $drive_skip ]]; then
         run_drives || drive_status=1

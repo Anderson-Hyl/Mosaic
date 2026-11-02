@@ -20,6 +20,8 @@ is not modified. Uncommitted files are not included. It then:
 3. Builds the `mosaic` CLI, launches that Debug app, and drives feature ids the diff against `main` maps to in `Documentation/FeatureMap/`.
 4. Writes `.verify/<branch>/<timestamp>/receipt.md` and prints that path.
 
+Dependency clones stay in the main checkout. Verify points `xcodebuild` at that checkout's `SourcePackages` (`-clonedSourcePackagesDirPath`, `-skipPackageUpdates`, `-onlyUsePackageVersionsFromResolvedFile`, `-disableAutomaticPackageResolution`) and points `swift test` at the same SwiftPM repository cache or scratch when those directories already contain clones. It resolves from the network only when no local cache exists, or when the cache is missing a pinned revision. A GitHub/TLS failure is labeled **network/dependency resolution failed** in the receipt, separate from a compile failure.
+
 Exit 0 when the build, the package tests, and every attempted gesture passed.
 Exit 1 when one of those failed. Exit 2 on the wrong OS, a usage error, or a
 missing tool. If a Debug Mosaic is already running, it is left alone and
