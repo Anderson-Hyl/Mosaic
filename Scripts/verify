@@ -189,18 +189,21 @@ log_is_network_failure() {
 
 usage() {
   cat <<'EOF'
-usage: Scripts/verify [<branch> | <pr-number>]
+usage: Scripts/verify [<branch> | <pr-number>] [--pr-evidence]
        Scripts/verify --help
        Scripts/verify --self-test
 
 On a Mac, refresh a git worktree outside this checkout, build Debug, run
-package tests, launch that app, and screenshot features the diff touches.
-Prints the receipt path. Exit 0 when build and tests passed and every
-attempted gesture succeeded.
+package tests, launch that app, and screenshot the launch plus every screen
+the diff touches that the mosaic CLI can drive. Screenshots are required:
+a run that built the app and did not capture them fails. Prints the receipt
+path. Exit 0 when build, tests, gestures, and required screenshots succeeded.
 
   (no argument)   the commit checked out here (uncommitted files are not included)
   <branch>        that local or origin branch
   <pr-number>     the pull request's head, when gh is installed
+  --pr-evidence   post a pull-request comment with the summary and screenshots
+                  (needs gh; image upload uses gh pr comment --attach)
 
 The worktree is <repo-parent>/Mosaic-worktrees/<branch>, detached, and reset
 on every run. The receipt is .verify/<branch>/<timestamp>/receipt.md in the
@@ -270,6 +273,9 @@ EOF
     exit 1
   fi
   rm -rf "$root"
+  assert_eq "$(shot_for_feature shell.inspector)" "shell-inspector.png"
+  assert_eq "$(shot_for_feature tile.code)" "canvas-drop.png"
+  assert_eq "$(shot_for_feature tile.drops)" "tile-drops-heavy.png"
   printf 'self-test passed\n'
 }
 
@@ -410,16 +416,69 @@ mosaic_call() {
   return 0
 }
 
+ensure_window_id_tool() {
+  window_id_bin=$receipt_dir/window-id
+  [[ -x $window_id_bin ]] && return 0
+  local src=$receipt_dir/WindowID.swift
+  cat >"$src" <<'EOF'
+import CoreGraphics
+import Foundation
+let wanted = Set(CommandLine.arguments.dropFirst())
+let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+for window in info {
+  let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+  guard wanted.contains(owner) else { continue }
+  let layer = window[kCGWindowLayer as String] as? Int ?? 0
+  guard layer == 0 else { continue }
+  if let number = window[kCGWindowNumber as String] as? Int, number > 0 {
+    print(number)
+    exit(0)
+  }
+}
+fputs("Mosaic window not found\n", stderr)
+exit(1)
+EOF
+  swiftc -O -o "$window_id_bin" "$src"
+}
+
+# Evidence is a screencapture of the Mosaic Debug window, after the mosaic
+# CLI has driven the screen. A missing or empty file fails the run.
+capture_app_window() {
+  local dest=$1 id
+  ensure_window_id_tool || return 1
+  id=$("$window_id_bin" "Mosaic Debug" "Mosaic") || return 1
+  screencapture -x -o -l "$id" "$dest" || return 1
+  [[ -s $dest ]]
+}
+
+shot_for_feature() {
+  case $1 in
+    shell.inspector) printf '%s\n' shell-inspector.png ;;
+    shell.sidebar) printf '%s\n' shell-sidebar.png ;;
+    shell.jump) printf '%s\n' shell-jump.png ;;
+    shell.lobby) printf '%s\n' shell-lobby.png ;;
+    canvas.camera) printf '%s\n' canvas-camera.png ;;
+    canvas.overview) printf '%s\n' canvas-overview.png ;;
+    canvas.drop|tile.code) printf '%s\n' canvas-drop.png ;;
+    tile.note) printf '%s\n' tile-note.png ;;
+    tile.sticky) printf '%s\n' tile-sticky.png ;;
+    tile.text) printf '%s\n' tile-text.png ;;
+    tile.placeholder) printf '%s\n' tile-placeholder.png ;;
+    tile.rain) printf '%s\n' tile-rain.png ;;
+    tile.drops) printf '%s\n' tile-drops-heavy.png ;;
+  esac
+}
+
 drive_baseline() {
   mosaic_call ping || return 1
   mosaic_call window.size width=1280 height=800 || return 1
-  mosaic_call window.shot "path=$shot_dir/shell-window.png" || return 1
+  capture_app_window "$shot_dir/shell-window.png" || return 1
   mosaic_call canvas.info || return 1
 }
 
 drive_inspector() {
   mosaic_call inspector.show presented=true || return 1
-  mosaic_call window.shot "path=$shot_dir/shell-inspector.png" || return 1
+  capture_app_window "$shot_dir/shell-inspector.png" || return 1
   mosaic_call inspector.show presented=false || return 1
 }
 
@@ -427,18 +486,18 @@ drive_click_shot() {
   local id=$1 shot=$2
   mosaic_call control.click "id=$id" || return 1
   mosaic_call wait seconds=0.8 || return 1
-  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+  capture_app_window "$shot_dir/$shot" || return 1
 }
 
 drive_overview() {
   mosaic_call overview.toggle || return 1
-  mosaic_call window.shot "path=$shot_dir/canvas-overview.png" || return 1
+  capture_app_window "$shot_dir/canvas-overview.png" || return 1
   mosaic_call overview.toggle || return 1
 }
 
 drive_camera() {
   mosaic_call camera.info || return 1
-  mosaic_call window.shot "path=$shot_dir/canvas-camera.png" || return 1
+  capture_app_window "$shot_dir/canvas-camera.png" || return 1
 }
 
 drive_drop() {
@@ -449,7 +508,7 @@ drive_drop() {
   mosaic_call file.drop "path=$fixture" x=220 y=220 || return 1
   mosaic_call wait seconds=0.6 || return 1
   mosaic_call canvas.tiles || return 1
-  mosaic_call window.shot "path=$shot_dir/canvas-drop.png" || return 1
+  capture_app_window "$shot_dir/canvas-drop.png" || return 1
 }
 
 drive_typed_tile() {
@@ -460,7 +519,7 @@ drive_typed_tile() {
   mosaic_call tile.edit "title=$title" || return 1
   mosaic_call type text=MosaicVerify || return 1
   mosaic_call wait.text text=MosaicVerify seconds=5 || return 1
-  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+  capture_app_window "$shot_dir/$shot" || return 1
 }
 
 drive_created_tile() {
@@ -468,7 +527,7 @@ drive_created_tile() {
   mosaic_call tile.create "kind=$kind" "x=$create_x" y=360 || return 1
   create_x=$((create_x + 40))
   mosaic_call wait seconds=0.5 || return 1
-  mosaic_call window.shot "path=$shot_dir/$shot" || return 1
+  capture_app_window "$shot_dir/$shot" || return 1
 }
 
 drive_feature() {
@@ -492,7 +551,7 @@ drive_feature() {
       drive_created_tile drops tile-drops.png || return 1
       mosaic_call tile.rain id=heavy || return 1
       mosaic_call wait seconds=0.4 || return 1
-      mosaic_call window.shot "path=$shot_dir/tile-drops-heavy.png" || return 1
+      capture_app_window "$shot_dir/tile-drops-heavy.png" || return 1
       ;;
     *)
       return 0 ;;
@@ -607,11 +666,13 @@ isolate_support_and_launch() {
   support_dir=$HOME/Library/Application\ Support/Mosaic\ Debug
   support_aside=$HOME/Library/Application\ Support/Mosaic\ Debug.verify-aside
   if another_debug_mosaic_running; then
-    drive_skip="A Debug Mosaic is already running. It was left open, and screenshots were not taken. Quit it and run Scripts/verify again to capture them."
+    drive_status=1
+    drive_skip="A Debug Mosaic is already running, so the built app was not launched and screenshots were not taken. Quit it and run Scripts/verify again."
     return 0
   fi
   if [[ -x $mosaic_bin ]] && "$mosaic_bin" ping >/dev/null 2>&1; then
-    drive_skip="Something is already answering the Debug control socket. Screenshots were not taken."
+    drive_status=1
+    drive_skip="Something is already answering the Debug control socket, so screenshots were not taken."
     return 0
   fi
   if [[ -e $support_aside ]]; then
@@ -674,6 +735,73 @@ write_generated_manual() {
   done
 }
 
+require_screenshots() {
+  local name id missing=""
+  missing_shots=""
+  [[ -s $shot_dir/shell-window.png ]] || missing="$missing shell-window.png"
+  for id in $feature_list; do
+    drivable_feature "$id" || continue
+    name=$(shot_for_feature "$id")
+    [[ -n $name ]] || continue
+    [[ -s $shot_dir/$name ]] || missing="$missing $name"
+  done
+  missing_shots=${missing# }
+  if [[ -n $missing_shots ]]; then
+    evidence_status=1
+    note "missing required screenshots: $missing_shots"
+    return 1
+  fi
+  evidence_status=0
+  return 0
+}
+
+post_pr_evidence() {
+  local number body shot any=0 shot_rel
+  local args=()
+  command -v gh >/dev/null 2>&1 || die "--pr-evidence needs gh" 1
+  if ! gh pr comment --help 2>&1 | grep -q -- '--attach'; then
+    die "--pr-evidence needs a gh that supports pr comment --attach" 1
+  fi
+  number=${pr_number:-}
+  if [[ -z $number || $number == null ]]; then
+    number=$(cd "$invocation" && gh pr view "$branch" --json number --jq .number) || die "no pull request for $branch" 1
+  fi
+  body=$receipt_dir/pr-comment.md
+  {
+    echo "## Verify evidence"
+    echo
+    echo "- Branch: \`$branch\`"
+    echo "- Commit: \`$sha\`"
+    echo "- Result: build $build_status, tests $test_status, drive $drive_status, evidence ${evidence_status:-0}"
+    echo
+    echo "Screenshots are \`screencapture\` of the Mosaic Debug window after the mosaic CLI drove it."
+    echo
+    for shot in "$shot_dir"/*.png; do
+      [[ -e $shot ]] || continue
+      any=1
+      echo "![](./shots/$(basename "$shot"))"
+      echo
+    done
+    if [[ $any -eq 0 ]]; then
+      echo "No screenshot files were captured."
+      echo
+    fi
+    if [[ -n ${missing_shots:-} ]]; then
+      echo "Missing required screenshots: \`$missing_shots\`"
+      echo
+    fi
+  } >"$body"
+  for shot in "$shot_dir"/*.png; do
+    [[ -e $shot ]] || continue
+    shot_rel=shots/$(basename "$shot")
+    args+=(--attach "$shot_rel")
+  done
+  (
+    cd "$receipt_dir" || exit 1
+    gh pr comment "$number" --body-file pr-comment.md "${args[@]}"
+  )
+}
+
 write_receipt() {
   local checks result_word
   {
@@ -689,9 +817,9 @@ write_receipt() {
     fi
     echo "- Invocation checkout dirty: $invocation_dirty"
     echo
-    echo "The worktree resolves packages itself: \`xcodebuild build\` uses \`.build/DerivedData\` inside the worktree, and \`swift test\` / \`swift build\` use that worktree's \`MosaicPackage/.build\`. Package tests are \`swift test --package-path MosaicPackage\` (\`Scripts/test-watch --once\`). \`Scripts/release-tests\` (xcodebuild test, used on archive) is not part of this command."
+    echo "The worktree resolves packages itself: \`xcodebuild build\` uses \`.build/DerivedData\` inside the worktree, and \`swift test\` / \`swift build\` use that worktree's \`MosaicPackage/.build\`. Package tests are \`swift test --package-path MosaicPackage\` (\`Scripts/test-watch --once\`). \`Scripts/release-tests\` is not part of this command."
     echo
-    echo "UI gestures run against a temporary Debug library. An existing \`Mosaic Debug\` Application Support folder is moved aside for the run and put back afterwards. Touch ID, Screen Recording, and Apple Music are not attempted."
+    echo "Screenshot evidence is required whenever the app builds. \`screencapture\` records the Mosaic Debug window after the mosaic CLI drives it. Touch ID, in-tile window capture, and Apple Music are not attempted. \`screencapture\` needs Screen Recording permission for this script."
     echo
     echo "## Build"
     echo
@@ -744,11 +872,11 @@ write_receipt() {
     echo "## Features"
     echo
     if [[ -z ${feature_list# } ]]; then
-      echo "No mapped product files in the diff. The window shot, when present, is only a launch baseline."
+      echo "No mapped product files in the diff. The launch baseline screenshot is still required."
     else
       for id in $feature_list; do
         if drivable_feature "$id"; then
-          echo "- \`$id\` — driven when the app launched"
+          echo "- \`$id\` — screenshot required"
         else
           echo "- \`$id\` — manual"
         fi
@@ -767,8 +895,19 @@ write_receipt() {
     echo
     echo "## Screenshots"
     echo
+    echo "Required: a launch baseline, plus one \`screencapture\` for each driven feature."
+    echo
+    if [[ -n ${missing_shots:-} ]]; then
+      echo "Missing required screenshots:"
+      echo
+      for shot in $missing_shots; do
+        echo "- \`$shot\`"
+      done
+      echo
+    fi
     if [[ -n $drive_skip ]]; then
       echo "$drive_skip"
+      echo
     elif [[ $drive_status -ne 0 ]]; then
       echo "One or more gestures failed. See \`drive.log\`."
       if [[ -f $receipt_dir/drive-failures.txt ]]; then
@@ -777,10 +916,11 @@ write_receipt() {
         cat "$receipt_dir/drive-failures.txt"
         echo '```'
       fi
+      echo
     else
       echo "Gestures that ran are in \`drive.log\`."
+      echo
     fi
-    echo
     if [[ -d $shot_dir ]]; then
       local shot
       for shot in "$shot_dir"/*.png; do
@@ -808,32 +948,46 @@ write_receipt() {
       echo "None. Touched features were either driven or not mapped."
     fi
     echo
-    if [[ $build_status -eq 0 && $test_status -eq 0 && $drive_status -eq 0 ]]; then
+    if [[ $build_status -eq 0 && $test_status -eq 0 && $drive_status -eq 0 && ${evidence_status:-0} -eq 0 ]]; then
       result_word=passed
     else
       result_word=failed
     fi
     echo "## Result"
     echo
-    echo "$result_word (build $build_status, tests $test_status, drive $drive_status)."
+    echo "$result_word (build $build_status, tests $test_status, drive $drive_status, evidence ${evidence_status:-0})."
   } >"$receipt"
 }
 
 main() {
-  local arg=${1:-}
-  if [[ $# -gt 1 ]]; then
+  pr_evidence=0
+  local positional=()
+  local a
+  for a in "$@"; do
+    case $a in
+      --pr-evidence) pr_evidence=1 ;;
+      -h|--help|help)
+        usage
+        exit 0
+        ;;
+      --self-test)
+        self_test
+        exit 0
+        ;;
+      --)
+        ;;
+      -*)
+        die "unknown option: $a" 2
+        ;;
+      *)
+        positional+=("$a")
+        ;;
+    esac
+  done
+  if [[ ${#positional[@]} -gt 1 ]]; then
     die "too many arguments" 2
   fi
-  case $arg in
-    -h|--help|help)
-      usage
-      exit 0
-      ;;
-    --self-test)
-      self_test
-      exit 0
-      ;;
-  esac
+  local arg=${positional[0]:-}
 
   case $(uname -s) in
     Darwin) ;;
@@ -892,6 +1046,8 @@ main() {
   build_kind=compile
   test_kind=compile
   drive_status=0
+  evidence_status=0
+  missing_shots=""
   drive_skip=""
   feature_list=""
   unmapped=""
@@ -957,8 +1113,15 @@ main() {
     fi
   fi
 
+  if [[ $build_status -eq 0 ]]; then
+    require_screenshots || true
+  fi
+
   write_receipt
-  if [[ $build_status -ne 0 || $test_status -ne 0 || $drive_status -ne 0 ]]; then
+  if [[ $pr_evidence == 1 ]]; then
+    post_pr_evidence || evidence_status=1
+  fi
+  if [[ $build_status -ne 0 || $test_status -ne 0 || $drive_status -ne 0 || $evidence_status -ne 0 ]]; then
     exit 1
   fi
   exit 0

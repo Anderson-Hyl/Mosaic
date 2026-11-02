@@ -20,7 +20,7 @@ is not modified. Uncommitted files are not included. It then:
 3. Builds the `mosaic` CLI, launches that Debug app, and drives feature ids the diff against `main` maps to in `Documentation/FeatureMap/`.
 4. Writes `.verify/<branch>/<timestamp>/receipt.md` and prints that path.
 
-The worktree resolves packages on its own. `xcodebuild build` uses `.build/DerivedData` inside that worktree, and `swift test` / `swift build` use that worktree's `MosaicPackage/.build`. A clone or TLS failure is labeled **network/dependency resolution failed** in the receipt, separate from a compile failure.
+The worktree resolves packages on its own. `xcodebuild build` uses `.build/DerivedData` inside that worktree, and `swift test` / `swift build` use that worktree's `MosaicPackage/.build`. A passing run must launch the built app and embed `screencapture` evidence: a launch baseline, and one shot for each screen the diff touches that the mosaic CLI can drive. `Scripts/verify --pr-evidence` posts that summary and the screenshots on the pull request when `gh` is available. A clone or TLS failure is labeled **network/dependency resolution failed** in the receipt, separate from a compile failure.
 
 Exit 0 when the build, the package tests, and every attempted gesture passed.
 Exit 1 when one of those failed. Exit 2 on the wrong OS, a usage error, or a

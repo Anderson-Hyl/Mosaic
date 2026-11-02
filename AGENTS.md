@@ -22,10 +22,17 @@ request body. `Scripts/verify` copies it into the receipt:
 ```
 
 A person on a Mac runs `Scripts/verify` with no argument (the commit checked
-out here), a branch name, or a pull-request number when `gh` is available. It
-builds and tests in a separate git worktree and writes
-`.verify/<branch>/<timestamp>/receipt.md`. Linux cannot run it. Do not report
-that receipt as passed unless it was actually produced on a Mac. Do not rewrite
+out here), a branch name, or a pull-request number when `gh` is available.
+Pass `--pr-evidence` to post the summary and screenshots on the pull request.
+It builds and tests in a separate git worktree and writes
+`.verify/<branch>/<timestamp>/receipt.md`.
+
+Every feature pull request's verify run must produce screenshot evidence of
+the implemented behavior: a launch baseline, and a `screencapture` of each
+screen the diff touches that the mosaic CLI can drive. Those PNGs are embedded
+in the receipt. A run that built the app and did not capture them does not
+pass. Linux cannot run it. Do not report that receipt as passed unless it was
+actually produced on a Mac and contains those screenshots. Do not rewrite
 `Scripts/run`, `Scripts/launch`, or `Scripts/test-watch` for ordinary feature
 work; verify already calls their one-shot flags.
 
