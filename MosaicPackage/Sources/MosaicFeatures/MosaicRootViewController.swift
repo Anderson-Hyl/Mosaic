@@ -136,6 +136,12 @@ public final class MosaicRootViewController: NSViewController {
     )
   }
 
+  /// The dependencies in effect when this controller was made. Observation
+  /// callbacks and AppKit actions run outside any dependency scope, so app
+  /// settings reads and writes go through this (a test's database, not the
+  /// default one).
+  private let settingsDependencies = withEscapedDependencies { $0 }
+
   public init(store: StoreOf<AppFeature>) {
     self.store = store
     super.init(nibName: nil, bundle: nil)
@@ -1203,7 +1209,7 @@ public final class MosaicRootViewController: NSViewController {
       return
     }
 
-    isSidebarPinned = (try? AppSettingsStore.loadSidebarPinned()) ?? false
+    isSidebarPinned = settingsDependencies.yield { (try? AppSettingsStore.loadSidebarPinned()) ?? false }
     isSidebarOverlayExpanded = false
 
     let sidebar = SidebarViewController(store: store, theme: theme)
@@ -2515,14 +2521,14 @@ public final class MosaicRootViewController: NSViewController {
   @objc public func toggleSidebarPin(_ sender: Any? = nil) {
     if isSidebarPinned {
       isSidebarPinned = false
-      try? AppSettingsStore.setSidebarPinned(false)
+      settingsDependencies.yield { try? AppSettingsStore.setSidebarPinned(false) }
       detachSidebarFromColumn()
       applySidebarPinToSplit()
       setSidebarOverlayExpanded(true, animated: false)
     } else {
       setSidebarOverlayExpanded(false, animated: false)
       isSidebarPinned = true
-      try? AppSettingsStore.setSidebarPinned(true)
+      settingsDependencies.yield { try? AppSettingsStore.setSidebarPinned(true) }
       embedSidebarInColumn()
       applySidebarPinToSplit()
     }
