@@ -255,7 +255,8 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 
 - `swift test`: all suites pass, including `GrokTaskSessionTests`, `GrokTaskRuntimeTests`, `ClaudeTaskSessionTests`, `ClaudeTaskRuntimeTests`; `node --test Scripts/tests/*.mjs` passes (bridge tests cover both providers).
 - Live, with real agents and a mocked Mosaic socket: Grok loaded the project block, passed the launch-file env var to the bridge and called the tool with `summary.json` already present. Claude (through DeepSeek) ran the real `mcp.mjs`: bind with `config_dir`, a 4 s blocking review, delivery with SHA-256, and the approval text returned in the same session.
-- Not yet run: a full Task in the Mosaic app for Grok or Claude, Esc / agent-exit marking review tiles unavailable for these two, and `xcodebuild`.
+- Debug app build (`xcodebuild`, scheme Mosaic) succeeded with `CodexTask/mcp.mjs` in the features bundle.
+- Manual app pass (2026-11-16, user): Grok and Claude Tasks were created from Start Task and run through review in the app; the user reported it works overall. The individual paths (feedback loop, Esc, agent exit, Reconnect after restart) were not itemized, so treat them as not separately proven for these two providers.
 
 ### Known gaps
 
@@ -263,3 +264,11 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 - Grok trust is checked, not requested; the user must trust the folder in Grok first.
 - Delivery to the model is "written to the MCP transport", as for Codex.
 - Prime is still paused (see above).
+
+### Many Mosaic copies and "disconnected" (2026-11-16)
+
+During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task session is disconnected**. Cause: a leftover Grok plugin, `mosaic-task-loop-debug` (`~/.grok/plugins`), ran the Debug `Mosaic.app/Contents/MacOS/Mosaic --mosaic-loop-mcp|--mosaic-loop-hook` on every Grok start and tool call. That code was never merged, so each run started a full app. Several copies shared one database and MCP socket; the Task owner ran in one copy and showed as disconnected in another. The plugin is now disabled (`grok plugin disable`, not uninstalled).
+
+Fix in the app: `MosaicInstanceLock` (MosaicCore) takes an exclusive `flock` on `<support folder>/instance.lock` in `MosaicApplication.main` before the database opens. A second copy of the same build activates the running one and exits. The kernel drops the lock on exit or crash. Debug and Release use different folders and bundle ids, so they still run side by side. Tests: `MosaicInstanceLockTests`; checked by hand that a second launch (`open -n`, direct exec) exits and that a relaunch after `kill -9` works.
+
+A fresh Task whose owner never bound cannot be reconnected (recovery needs a validated session file). Delete it and start a new one.
