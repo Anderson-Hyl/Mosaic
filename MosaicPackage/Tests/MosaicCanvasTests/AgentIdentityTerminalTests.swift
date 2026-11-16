@@ -51,7 +51,9 @@ import Testing
       workingDirectory: directory.path))
     defer { sessions.closeAll() }
     // Capture the agent arguments locally; never start a real model in a test.
-    let stub = "claude() { printf '%s\\0' \"$@\" > \(AgentLaunch.shellQuoted(output.path)!); }; "
+    // Write then rename, so the file never exists half-written.
+    let partial = AgentLaunch.shellQuoted(output.path + ".partial")!
+    let stub = "claude() { printf '%s\\0' \"$@\" > \(partial) && mv \(partial) \(AgentLaunch.shellQuoted(output.path)!); }; "
     sessions.startOrReuse(for: node.id, startupCommand: stub + plan.command)
     let deadline = Date().addingTimeInterval(8)
     while !FileManager.default.fileExists(atPath: output.path), Date() < deadline {
