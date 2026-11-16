@@ -148,6 +148,14 @@ public enum TaskStore {
     try await createOwned(task, roomID: roomID, owner: owner, tool: .codex)
   }
 
+  /// A fresh Claude owner already has the id Mosaic chose with `--session-id`;
+  /// its transcript path is recorded when the bridge confirms the launch.
+  public static func createClaude(
+    _ task: MosaicTask, roomID: UUID, owner: CanvasNode
+  ) async throws {
+    try await createOwned(task, roomID: roomID, owner: owner, tool: .claude)
+  }
+
   private static func createOwned(
     _ task: MosaicTask, roomID: UUID, owner: CanvasNode, tool: AgentTool
   ) async throws {

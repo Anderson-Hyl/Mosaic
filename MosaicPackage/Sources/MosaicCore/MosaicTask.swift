@@ -55,8 +55,8 @@ public enum TaskSessionBinding {
     return configuration
   }
 
-  /// Pi (review bridge), Codex and Grok (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
-  /// Do not offer a Claude conversation that would enter Task
+  /// Pi (review bridge), Codex, Grok and Claude (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
+  /// Do not offer a conversation that would enter Task
   /// without a way to open a review. A Prime conversation is offered only with
   /// an explicit durable ID and a session file that validates for that ID.
   public static func availableOwners(in nodes: [CanvasNode], tasks: [MosaicTask]) -> [CanvasNode] {
@@ -69,6 +69,7 @@ public enum TaskSessionBinding {
       case .prime: return primeReference(for: configuration) != nil
       case .codex: return codexReference(for: configuration) != nil
       case .grok: return grokReference(for: configuration) != nil
+      case .claude: return claudeReference(for: configuration) != nil
       default: return false
       }
     }
@@ -92,6 +93,16 @@ public enum TaskSessionBinding {
       let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
     else { return nil }
     return try? GrokTaskSessionReference(
+      sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
+  }
+
+  /// The exact Claude transcript named by a configuration: the id Mosaic chose
+  /// and the `<id>.jsonl` that validates for it. Never a folder or recency guess.
+  public static func claudeReference(for configuration: AgentTileConfiguration) -> ClaudeTaskSessionReference? {
+    guard configuration.tool == .claude, let sessionID = configuration.sessionID,
+      let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
+    else { return nil }
+    return try? ClaudeTaskSessionReference(
       sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
   }
 

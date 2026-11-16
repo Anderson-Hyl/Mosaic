@@ -2,9 +2,10 @@
 // Mosaic Task bridge: a per-launch stdio MCP server. Codex starts it with
 // `-c mcp_servers.mosaic.*` and the bridge adopts the exact thread id from its
 // own tool-call metadata. Grok starts it from a managed block in the project's
-// `.grok/config.toml` (launch.provider === "grok") and the id is the one
-// Mosaic chose with `grok -s`. Either way it runs one blocking Plannotator
-// review per call.
+// `.grok/config.toml` (launch.provider === "grok"); Claude Code starts it from
+// a per-launch `--mcp-config` file (launch.provider === "claude"). For both the
+// id is the one Mosaic chose at launch. Every provider runs one blocking
+// Plannotator review per call.
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -55,8 +56,9 @@ function reviewEnvironment(inherited, returned) {
 }
 
 export function createBridge(launch, deps = {}) {
-  const grok = launch.provider === "grok";
-  const label = grok ? "Grok" : "Codex";
+  // Grok and Claude cannot report their id in tool metadata; Mosaic chose it.
+  const grok = launch.provider === "grok" || launch.provider === "claude";
+  const label = { grok: "Grok", claude: "Claude" }[launch.provider] ?? "Codex";
   const TOOLS = toolsFor(label);
   const spawnProcess = deps.spawn ?? spawn;
   const nativeCall = deps.callMosaic ?? callMosaic;
@@ -83,6 +85,8 @@ export function createBridge(launch, deps = {}) {
     if (sessionID === id && sessionFile) return;
     const reply = await nativeCall(launch.socketPath, "mosaic_codex_task_bind", {
       task_id: launch.taskID, capability: launch.capability, session_id: id,
+      // Claude keeps transcripts under its own config dir, which the app may not share.
+      ...(launch.provider === "claude" && environment.CLAUDE_CONFIG_DIR ? { config_dir: environment.CLAUDE_CONFIG_DIR } : {}),
     });
     if (typeof reply?.session_file !== "string" || !reply.session_file) throw new Error("Mosaic returned no session file.");
     sessionID = id;
@@ -223,7 +227,7 @@ export function createBridge(launch, deps = {}) {
       const { id, method, params } = message;
       if (method === "initialize") {
         return { id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} },
-          serverInfo: { name: grok ? "mosaic-grok-task" : "mosaic-codex-task", version: "1" } } };
+          serverInfo: { name: `mosaic-${label.toLowerCase()}-task`, version: "1" } } };
       }
       if (method === "ping") return { id, result: {} };
       if (method === "tools/list") return { id, result: { tools: TOOLS } };

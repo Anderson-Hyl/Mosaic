@@ -12,6 +12,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
   private let onStartPi: (String, String, String) -> Void
   private let onStartCodex: ((String, String, String) -> Void)?
   private let onStartGrok: ((String, String, String) -> Void)?
+  private let onStartClaude: ((String, String, String) -> Void)?
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private let owners: [CanvasNode]
   private let onSubmit: (String, String, CanvasNodeID, AgentTileConfiguration) -> Void
@@ -22,6 +23,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     workingDirectory: String?, onStartPi: @escaping (String, String, String) -> Void,
     onStartCodex: ((String, String, String) -> Void)? = nil,
     onStartGrok: ((String, String, String) -> Void)? = nil,
+    onStartClaude: ((String, String, String) -> Void)? = nil,
     onSubmit: @escaping (String, String, CanvasNodeID, AgentTileConfiguration) -> Void,
     onCancel: @escaping () -> Void
   ) {
@@ -29,6 +31,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     self.onStartPi = onStartPi
     self.onStartCodex = onStartCodex
     self.onStartGrok = onStartGrok
+    self.onStartClaude = onStartClaude
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
@@ -41,6 +44,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     sessions.addItem(withTitle: "New Pi conversation")
     if onStartCodex != nil { sessions.addItem(withTitle: "New Codex conversation") }
     if onStartGrok != nil { sessions.addItem(withTitle: "New Grok conversation") }
+    if onStartClaude != nil { sessions.addItem(withTitle: "New Claude conversation") }
     sessions.addItems(withTitles: owners.map { owner in
       let id = owner.agentConfiguration?.sessionID?.uuidString.prefix(8) ?? ""
       return "\(owner.title) · \(id)"
@@ -171,6 +175,14 @@ public final class TaskStartViewController: MosaicSheetViewController {
       if sessions.indexOfSelectedItem == next {
         confirmButton?.isEnabled = false
         onStartGrok(titleField.text, goalField.text, directoryField.text)
+        return
+      }
+      next += 1
+    }
+    if let onStartClaude {
+      if sessions.indexOfSelectedItem == next {
+        confirmButton?.isEnabled = false
+        onStartClaude(titleField.text, goalField.text, directoryField.text)
         return
       }
       next += 1

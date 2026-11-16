@@ -32,7 +32,7 @@ async function fixture(extra = {}) {
     sessionID: THREAD, ...extra,
   };
   const bridge = createBridge(launch, {
-    env: {},
+    env: extra.env ?? {},
     spawn: () => { const child = new FakeChild(); children.push(child); return child; },
     callMosaic: async (_socket, name, args) => {
       calls.push({ name, args });
@@ -141,5 +141,18 @@ test("a Grok launch binds to the id Mosaic chose and ignores tool metadata", asy
     await reply;
     const bind = f.calls.find((call) => call.name === "mosaic_codex_task_bind");
     assert.equal(bind.args.session_id, THREAD);
+  } finally { await f.cleanup(); }
+});
+
+test("a Claude launch binds to the chosen id and reports its config directory", async () => {
+  const f = await fixture({ provider: "claude", env: { CLAUDE_CONFIG_DIR: "/shell/claude" } });
+  try {
+    const tools = await f.bridge.handle({ id: 1, method: "tools/list" });
+    assert.match(tools.result.tools[0].description, /Claude/);
+    const reply = await f.bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {} } });
+    assert.equal(reply.result.isError, false);
+    const bind = f.calls.find((call) => call.name === "mosaic_codex_task_bind");
+    assert.equal(bind.args.session_id, THREAD);
+    assert.equal(bind.args.config_dir, "/shell/claude");
   } finally { await f.cleanup(); }
 });

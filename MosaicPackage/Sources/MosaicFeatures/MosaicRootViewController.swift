@@ -69,6 +69,10 @@ public final class MosaicRootViewController: NSViewController {
     terminals: terminalSessions,
     supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
   )
+  private lazy var claudeTasks = ClaudeTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
   private lazy var grokTasks = GrokTaskRuntime(
     terminals: terminalSessions,
     supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
@@ -256,7 +260,7 @@ public final class MosaicRootViewController: NSViewController {
     // Plannotator page is dead, so mark it ended. The binding stays.
     terminalSessions.onProcessEnded = { [weak self] id in
       guard let self, let task = self.store.tasks.first(where: { $0.sessionTileID == id }) else { return }
-      for tool in [AgentTool.codex, .grok] {
+      for tool in [AgentTool.codex, .grok, .claude] {
         for tileID in self.taskReviewRouter.abandonOpenReviews(taskID: task.id, tool: tool) {
           self.webSessions.markReviewUnavailable(tileID)
         }
@@ -380,6 +384,7 @@ public final class MosaicRootViewController: NSViewController {
         case .pi: try self.piTasks.requireConfirmed(task: task, owner: owner, capability: capability)
         case .codex: try self.codexTasks.requireBound(task: task, owner: owner, capability: capability)
         case .grok: try self.grokTasks.requireBound(task: task, owner: owner, capability: capability)
+        case .claude: try self.claudeTasks.requireBound(task: task, owner: owner, capability: capability)
         default: throw TaskReviewRouter.RouteError.unsupportedSession(configuration.tool)
         }
         return try self.taskReviewRouter.prepare(task: task, owner: owner)
@@ -417,7 +422,7 @@ public final class MosaicRootViewController: NSViewController {
         await self.store.send(.taskReviewDelivered(completion)).finish()
         self.webSessions.close(completion.reviewTileID)
       }
-      agentServer.bindCodexTask = { [weak self] taskID, capability, sessionID in
+      agentServer.bindCodexTask = { [weak self] taskID, capability, sessionID, configDirectory in
         guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
           throw TaskReviewRouter.RouteError.invalidSource
         }
@@ -428,13 +433,16 @@ public final class MosaicRootViewController: NSViewController {
           owner = try await TaskStore.sessionOwner(taskID: task.id)
         }
         guard let ownerConfiguration = owner?.agentConfiguration,
-          ownerConfiguration.tool == .codex || ownerConfiguration.tool == .grok,
+          [.codex, .grok, .claude].contains(ownerConfiguration.tool),
           let directory = ownerConfiguration.workingDirectory,
           ownerConfiguration.sessionID == nil || ownerConfiguration.sessionID == sessionID
         else { throw TaskSessionError.sessionUnavailable }
         let sessionFile: String
         if ownerConfiguration.tool == .grok {
           sessionFile = try self.grokTasks.bind(task: task, capability: capability, sessionID: sessionID).sessionFile
+        } else if ownerConfiguration.tool == .claude {
+          sessionFile = try self.claudeTasks.bind(
+            task: task, capability: capability, sessionID: sessionID, configDirectory: configDirectory).sessionFile
         } else {
           sessionFile = try self.codexTasks.bind(task: task, capability: capability, sessionID: sessionID).sessionFile
         }
@@ -457,11 +465,18 @@ public final class MosaicRootViewController: NSViewController {
         } else {
           owner = try await TaskStore.sessionOwner(taskID: task.id)
         }
-        let receipt = owner?.agentTool == .grok
-          ? try self.grokTasks.requireReviewDelivery(
+        let receipt: TaskReviewReceipt
+        switch owner?.agentTool {
+        case .grok:
+          receipt = try self.grokTasks.requireReviewDelivery(
             task: task, owner: owner, capability: sessionCapability, delivery: delivery)
-          : try self.codexTasks.requireReviewDelivery(
+        case .claude:
+          receipt = try self.claudeTasks.requireReviewDelivery(
             task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        default:
+          receipt = try self.codexTasks.requireReviewDelivery(
+            task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        }
         let completion = try self.taskReviewRouter.complete(
           handoff: delivery.handoff, capability: reviewCapability, task: task, owner: owner, receipt: receipt)
         await self.store.send(.taskReviewDelivered(completion)).finish()
@@ -479,6 +494,8 @@ public final class MosaicRootViewController: NSViewController {
         }
         if owner?.agentTool == .grok {
           try self.grokTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
+        } else if owner?.agentTool == .claude {
+          try self.claudeTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
         } else {
           try self.codexTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
         }
@@ -499,6 +516,8 @@ public final class MosaicRootViewController: NSViewController {
         codexTasks.browser = helper.path
         grokTasks.endpoint = endpoint
         grokTasks.browser = helper.path
+        claudeTasks.endpoint = endpoint
+        claudeTasks.browser = helper.path
       }
       self.agentServer = agentServer
     }
@@ -1237,6 +1256,8 @@ public final class MosaicRootViewController: NSViewController {
           try self.codexTasks.start(task: task, owner: owner, recovering: true)
         } else if owner.agentTool == .grok {
           try self.grokTasks.start(task: task, owner: owner, recovering: true)
+        } else if owner.agentTool == .claude {
+          try self.claudeTasks.start(task: task, owner: owner, recovering: true)
         } else {
           try self.piTasks.start(task: task, owner: owner, recovering: true)
         }
@@ -1617,6 +1638,8 @@ public final class MosaicRootViewController: NSViewController {
       try self.codexTasks.requireActive(task: task, owner: owner)
     } else if owner?.agentTool == .grok {
       try self.grokTasks.requireActive(task: task, owner: owner)
+    } else if owner?.agentTool == .claude {
+      try self.claudeTasks.requireActive(task: task, owner: owner)
     }
     let resolved = try self.taskReviewRouter.resolve(
       id: id, capability: capability, task: task, owner: owner, url: url
@@ -1694,6 +1717,8 @@ public final class MosaicRootViewController: NSViewController {
         try codexTasks.start(task: task, owner: owner, recovering: false)
       } else if owner.agentTool == .grok {
         try grokTasks.start(task: task, owner: owner, recovering: false)
+      } else if owner.agentTool == .claude {
+        try claudeTasks.start(task: task, owner: owner, recovering: false)
       } else {
         try piTasks.start(task: task, owner: owner, recovering: false)
       }
@@ -1885,6 +1910,15 @@ public final class MosaicRootViewController: NSViewController {
             let resolved = try PiTaskRuntime.projectDirectory(directory)
             try self.grokTasks.checkDependencies(directory: resolved)
             self.store.send(.taskGrokSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onStartClaude: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.claudeTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.claudeTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskClaudeSubmitted(title: title, goal: goal, workingDirectory: resolved))
           } catch { self.taskStartSheet?.showError(error.localizedDescription) }
         },
         onSubmit: { [weak self] title, goal, ownerID, configuration in
@@ -2640,6 +2674,7 @@ public final class MosaicRootViewController: NSViewController {
     piTasks.removeLaunchFiles()
     codexTasks.removeLaunchFiles()
     grokTasks.removeLaunchFiles()
+    claudeTasks.removeLaunchFiles()
     primeReviews.cancelAll()
     taskReviewRouter.disable()
     terminalSessions.closeAll()

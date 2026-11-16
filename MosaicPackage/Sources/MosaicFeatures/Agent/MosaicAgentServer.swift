@@ -46,7 +46,7 @@ public final class MosaicAgentServer {
   public var reconnectPiTask: ((UUID) throws -> Void)?
   public var openTaskReview: ((UUID, String, PlannotatorReviewURL) async throws -> CanvasNodeID)?
   public var completeTaskReview: ((TaskReviewHandoff, String, String) async throws -> Void)?
-  public var bindCodexTask: ((UUID, String, UUID) async throws -> String)?
+  public var bindCodexTask: ((UUID, String, UUID, String?) async throws -> String)?
   public var completeCodexReview: ((CodexReviewDelivery, String, String) async throws -> Void)?
   public var abandonCodexReview: ((UUID, UUID, String, String) async throws -> Void)?
 
@@ -1931,6 +1931,7 @@ public final class MosaicAgentServer {
       inputSchema: objectSchema(properties: [
         "task_id": stringProperty("Mosaic Task id."), "capability": stringProperty("Private launch grant."),
         "session_id": stringProperty("Codex thread id from the tool call metadata."),
+        "config_dir": stringProperty("Optional absolute Claude config directory the launched Claude uses."),
       ], required: ["task_id", "capability", "session_id"])
     ) { @MainActor [weak self] arguments in
       guard let bind = self?.bindCodexTask, let capability = arguments["capability"]?.stringValue else {
@@ -1938,7 +1939,7 @@ public final class MosaicAgentServer {
       }
       let file = try await bind(
         try parseUUID(arguments["task_id"], field: "task_id"), capability,
-        try parseUUID(arguments["session_id"], field: "session_id"))
+        try parseUUID(arguments["session_id"], field: "session_id"), arguments["config_dir"]?.stringValue)
       return .object(["confirmed": .bool(true), "session_file": .string(file)])
     }
   }

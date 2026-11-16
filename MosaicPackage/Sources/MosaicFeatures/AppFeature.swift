@@ -778,6 +778,7 @@ public struct AppFeature {
     case taskPiSubmitted(title: String, goal: String, workingDirectory: String)
     case taskCodexSubmitted(title: String, goal: String, workingDirectory: String)
     case taskGrokSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskClaudeSubmitted(title: String, goal: String, workingDirectory: String)
     case taskLaunchConsumed
     case taskSessionConfirmed(ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
     case taskSubmitted(
@@ -3181,6 +3182,9 @@ public struct AppFeature {
       case let .taskGrokSubmitted(title, goal, workingDirectory):
         return Self.newConversationTask(state: &state, tool: .grok, title: title, goal: goal, workingDirectory: workingDirectory)
 
+      case let .taskClaudeSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .claude, title: title, goal: goal, workingDirectory: workingDirectory)
+
       case .taskLaunchConsumed:
         state.taskLaunchRequested = nil
         return .none
@@ -3231,6 +3235,11 @@ public struct AppFeature {
           }
           if expectedConfiguration.tool == .codex, state.newTaskSessionOwner != ownerID,
             TaskSessionBinding.codexReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
+          if expectedConfiguration.tool == .claude, state.newTaskSessionOwner != ownerID,
+            TaskSessionBinding.claudeReference(for: expectedConfiguration) == nil
           {
             throw TaskSessionError.unconfirmedSession
           }
@@ -3285,6 +3294,8 @@ public struct AppFeature {
                 try await TaskStore.createCodex(task, roomID: roomID, owner: newOwner)
               } else if newOwner.agentConfiguration?.tool == .grok {
                 try await TaskStore.createGrok(task, roomID: roomID, owner: newOwner)
+              } else if newOwner.agentConfiguration?.tool == .claude {
+                try await TaskStore.createClaude(task, roomID: roomID, owner: newOwner)
               } else {
                 try await TaskStore.createPi(task, roomID: roomID, owner: newOwner)
               }

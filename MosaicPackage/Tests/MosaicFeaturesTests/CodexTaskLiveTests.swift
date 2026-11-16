@@ -72,7 +72,7 @@ struct CodexTaskLiveTests {
     let agent = MosaicAgentServer(store: store)
     defer { agent.stop() }
     let dependencies = withEscapedDependencies { $0 }
-    agent.bindCodexTask = { taskID, capability, sessionID in
+    agent.bindCodexTask = { taskID, capability, sessionID, _ in
       try await dependencies.yield {
         guard taskID == task.id else { throw TaskReviewRouter.RouteError.invalidSource }
         let current = store.canvas.nodes[id: task.sessionTileID]
