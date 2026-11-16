@@ -18,6 +18,22 @@ struct AgentMenuTests {
       .compactMap(\.item)
   }
 
+  @Test func canvasTaskEntryUsesTheClickedPointWithoutMakingAnAgentTile() throws {
+    let row = try #require(topLevel().first { $0.id == "task.start" })
+    let fullscreen = CanvasWorkspaceViewController.createMenuEntries(region: nil, isPresentingMaximize: true)
+    #expect(!fullscreen.compactMap(\.item).contains { $0.id == row.id })
+    let store = Store(initialState: CanvasFeature.State(nodes: [])) { CanvasFeature() }
+    let controller = CanvasWorkspaceViewController(store: store, terminalSessions: TerminalSessionStore())
+    let point = CanvasPoint(x: 450, y: -260)
+    var requestedPoint: CanvasPoint?
+    var requestedViewport: CanvasViewport?
+    controller.onStartTaskAtPoint = { requestedPoint = $0; requestedViewport = $1 }
+    controller.handleCreateMenuSelection(row.id, at: point)
+    #expect(requestedPoint == point)
+    #expect(requestedViewport == store.viewport)
+    #expect(store.nodes.isEmpty)
+  }
+
   @Test func promotedAgentsSitAtTheTopLevel() {
     let titles = topLevel().map(\.title)
     #expect(titles.contains("Claude"))
@@ -32,7 +48,7 @@ struct AgentMenuTests {
   @Test func theAgentRowOpensAllOfThem() throws {
     let agentRow = try #require(topLevel().first { $0.id == CanvasWorkspaceViewController.agentMenuID })
     #expect(agentRow.accessory == .chevron, "a row with a submenu shows where it leads")
-    #expect(agentRow.submenu.compactMap(\.item).map(\.title) == ["Claude", "Codex", "Grok"])
+    #expect(agentRow.submenu.compactMap(\.item).map(\.title) == AgentTool.allCases.map(\.title))
   }
 
   @Test func everyAgentRowCarriesItsTool() {

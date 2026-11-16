@@ -5,7 +5,9 @@ import IdentifiedCollections
 import MosaicCanvas
 import MosaicComponents
 import MosaicCore
+import MosaicMCP
 import MosaicPersistence
+import UniformTypeIdentifiers
 
 @MainActor
 public final class MosaicRootViewController: NSViewController {
@@ -28,6 +30,8 @@ public final class MosaicRootViewController: NSViewController {
   private var soundtrackPicker: SoundtrackPickerViewController?
   private var windowPicker: WindowPickerViewController?
   private var webAddressSheet: WebAddressSheetViewController?
+  private var taskStartSheet: TaskStartViewController?
+  private var taskChromeOrigin: (inspector: Bool, sidebarOverlay: Bool)?
   private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
   private var newItemSheet: NewItemSheetViewController?
@@ -55,6 +59,42 @@ public final class MosaicRootViewController: NSViewController {
   /// Web pages, owned here so a canvas rebuild does not drop scroll position,
   /// form text, or a half-finished login.
   private let webSessions = WebSessionStore()
+  private let taskReviewRouter = TaskReviewRouter()
+  private var pendingTaskReviewOpens: [UUID: (url: PlannotatorReviewURL, task: Task<CanvasNodeID, Error>)] = [:]
+  private lazy var piTasks = PiTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
+  private lazy var codexTasks = CodexTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
+  private lazy var claudeTasks = ClaudeTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
+  private lazy var grokTasks = GrokTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
+  private lazy var primeReviews: PrimeTaskReviewCoordinator = {
+    let coordinator = PrimeTaskReviewCoordinator(
+      router: taskReviewRouter,
+      resultDirectory: URL(fileURLWithPath: MosaicSupport.path(of: "PrimeReviews")),
+      host: { [weak self] id, capability, url in
+        guard let self else { throw TaskReviewRouter.RouteError.unavailable }
+        return try await self.openTaskReview(id: id, capability: capability, url: url)
+      },
+      delivery: PrimeAgentSendDelivery(
+        runner: SystemPrimeAgentSendRunner(),
+        ledger: PrimeDeliveryLedger(
+          url: URL(fileURLWithPath: MosaicSupport.path(of: "PrimeReviews/delivered.json"))))
+    )
+    coordinator.onReceipt = { [weak self] receipt in
+      self?.store.send(.taskPrimeReviewReceipt(taskID: receipt.taskID, summary: receipt.summary))
+    }
+    return coordinator
+  }()
   /// Files-tile expansion state, owned here for the same reason.
   private let filesSessions = FilesSessionStore()
   /// White noise outlives the canvas: it keeps playing in another room or
@@ -128,11 +168,18 @@ public final class MosaicRootViewController: NSViewController {
       // newly built git / files tile does not probe $HOME on first paint.
       self.terminalSessions.useWorkingDirectory(self.store.roomDirectory)
       self.filesSessions.defaultDirectory = self.store.roomDirectory
+      if self.store.canvas.taskImmersion != nil, self.taskChromeOrigin == nil {
+        self.taskChromeOrigin = (
+          inspector: self.inspectorSplitController?.isInspectorPresented == true,
+          sidebarOverlay: self.isSidebarOverlayExpanded
+        )
+      }
       self.render(phase: self.store.phase, tint: self.store.tint)
       // Which region draws the "selected" title band — app-level context the
       // canvas does not track on its own.
       self.canvasController?.activeWorkspaceID = self.store.activeWorkspaceID
       self.applyWorkspaceHubPresentation()
+      self.refreshTaskChrome()
       self.refreshInspector()
       self.refreshToolbarContents()
       self.presentPendingContextNoticesIfNeeded()
@@ -202,8 +249,23 @@ public final class MosaicRootViewController: NSViewController {
       guard let self else { return [] }
       return Set(self.store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
     }
+    terminalSessions.needsPrimeSession = { [weak self] id in
+      guard let configuration = self?.store.canvas.nodes[id: id]?.agentConfiguration else { return false }
+      return configuration.tool == .prime && configuration.sessionFile == nil
+    }
     terminalSessions.onHostedAgent = { [weak self] id, configuration in
       self?.store.send(.canvas(.bindHostedAgent(id, configuration)))
+    }
+    // A Codex Task owner that exits takes its blocking review with it: the
+    // Plannotator page is dead, so mark it ended. The binding stays.
+    terminalSessions.onProcessEnded = { [weak self] id in
+      guard let self, let task = self.store.tasks.first(where: { $0.sessionTileID == id }) else { return }
+      for tool in [AgentTool.codex, .grok, .claude] {
+        for tileID in self.taskReviewRouter.abandonOpenReviews(taskID: task.id, tool: tool) {
+          self.webSessions.markReviewUnavailable(tileID)
+        }
+      }
+      self.grokTasks.release(taskID: task.id)
     }
 
     store.send(.viewAppeared)
@@ -258,7 +320,205 @@ public final class MosaicRootViewController: NSViewController {
           ) ?? false
         }
       #endif
-      agentServer.start()
+      agentServer.startPiTask = { [weak self] sourceID, title, goal, directory in
+        guard let self else { throw TaskReviewRouter.RouteError.unavailable }
+        guard let source = self.store.canvas.nodes[id: sourceID],
+          source.kind == .terminal || source.kind == .agent,
+          self.store.taskStart == nil, self.store.pendingTaskOwner == nil
+        else { throw TaskSessionError.sessionUnavailable }
+        try self.piTasks.checkDependencies(directory: directory)
+        let directory = try PiTaskRuntime.projectDirectory(directory)
+        let existing = Set(self.store.tasks.map(\.id))
+        self.store.send(.taskStartRequested(sourceID))
+        await self.store.send(.taskPiSubmitted(title: title, goal: goal, workingDirectory: directory)).finish()
+        guard let task = self.store.tasks.first(where: { !existing.contains($0.id) && $0.sourceTileID == sourceID })
+        else { throw TaskSessionError.sessionUnavailable }
+        self.launchPendingPiTask()
+        return task.id
+      }
+      agentServer.reconnectPiTask = { [weak self] taskID in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }),
+          let owner = self.store.canvas.nodes[id: task.sessionTileID]
+        else { throw TaskSessionError.sessionUnavailable }
+        try self.piTasks.start(task: task, owner: owner, recovering: true)
+        self.canvasController?.refreshTerminalSession(for: owner.id)
+      }
+      agentServer.confirmTaskSession = { [weak self] taskID, capability, sessionID, file, directory, durable in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        let ownerConfiguration = try TaskSessionBinding.configuration(for: owner)
+        guard ownerConfiguration.tool == .pi, ownerConfiguration.sessionID == sessionID,
+          ownerConfiguration.workingDirectory == directory,
+          ownerConfiguration.sessionFile == nil || ownerConfiguration.sessionFile == file
+        else { throw TaskSessionError.sessionUnavailable }
+        try self.piTasks.confirm(
+          task: task, capability: capability, sessionID: sessionID,
+          sessionFile: file, directory: directory, durable: durable
+        )
+        if durable {
+          let configuration = try await TaskStore.confirmSession(
+            taskID: taskID, sessionID: sessionID, sessionFile: file, workingDirectory: directory
+          )
+          self.store.send(.taskSessionConfirmed(ownerID: task.sessionTileID, configuration: configuration))
+        }
+      }
+      agentServer.prepareTaskReview = { [weak self] taskID, capability in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        let configuration = try TaskSessionBinding.configuration(for: owner)
+        switch configuration.tool {
+        case .pi: try self.piTasks.requireConfirmed(task: task, owner: owner, capability: capability)
+        case .codex: try self.codexTasks.requireBound(task: task, owner: owner, capability: capability)
+        case .grok: try self.grokTasks.requireBound(task: task, owner: owner, capability: capability)
+        case .claude: try self.claudeTasks.requireBound(task: task, owner: owner, capability: capability)
+        default: throw TaskReviewRouter.RouteError.unsupportedSession(configuration.tool)
+        }
+        return try self.taskReviewRouter.prepare(task: task, owner: owner)
+      }
+      agentServer.openTaskReview = { [weak self] id, capability, url in
+        guard let self else { throw TaskReviewRouter.RouteError.invalidSource }
+        guard self.taskReviewRouter.taskID(for: id, capability: capability) != nil else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        if let pending = self.pendingTaskReviewOpens[id] {
+          guard pending.url == url else { throw TaskReviewRouter.RouteError.conflict }
+          return try await pending.task.value
+        }
+        let pending = Task { @MainActor in try await self.openTaskReview(id: id, capability: capability, url: url) }
+        self.pendingTaskReviewOpens[id] = (url, pending)
+        defer { self.pendingTaskReviewOpens.removeValue(forKey: id) }
+        return try await pending.value
+      }
+      agentServer.completeTaskReview = { [weak self] handoff, sessionCapability, reviewCapability in
+        guard let self,
+          let task = self.store.tasks.first(where: { $0.id == handoff.taskID })
+        else { throw TaskReviewRouter.RouteError.invalidSource }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        let receipt = try self.piTasks.requireReviewHandoff(
+          task: task, owner: owner, capability: sessionCapability, handoff: handoff
+        )
+        let completion = try self.taskReviewRouter.complete(
+          handoff: handoff, capability: reviewCapability, task: task, owner: owner, receipt: receipt
+        )
+        await self.store.send(.taskReviewDelivered(completion)).finish()
+        self.webSessions.close(completion.reviewTileID)
+      }
+      agentServer.bindCodexTask = { [weak self] taskID, capability, sessionID, configDirectory in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        guard let ownerConfiguration = owner?.agentConfiguration,
+          [.codex, .grok, .claude].contains(ownerConfiguration.tool),
+          let directory = ownerConfiguration.workingDirectory,
+          ownerConfiguration.sessionID == nil || ownerConfiguration.sessionID == sessionID
+        else { throw TaskSessionError.sessionUnavailable }
+        let sessionFile: String
+        if ownerConfiguration.tool == .grok {
+          sessionFile = try self.grokTasks.bind(task: task, capability: capability, sessionID: sessionID).sessionFile
+        } else if ownerConfiguration.tool == .claude {
+          sessionFile = try self.claudeTasks.bind(
+            task: task, capability: capability, sessionID: sessionID, configDirectory: configDirectory).sessionFile
+        } else {
+          sessionFile = try self.codexTasks.bind(task: task, capability: capability, sessionID: sessionID).sessionFile
+        }
+        if ownerConfiguration.sessionFile != sessionFile {
+          let configuration = try await TaskStore.bindBridgeSession(
+            tool: ownerConfiguration.tool, taskID: taskID, sessionID: sessionID,
+            sessionFile: sessionFile, workingDirectory: directory
+          )
+          self.store.send(.taskSessionConfirmed(ownerID: task.sessionTileID, configuration: configuration))
+        }
+        return sessionFile
+      }
+      agentServer.completeCodexReview = { [weak self] delivery, sessionCapability, reviewCapability in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == delivery.handoff.taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        let receipt: TaskReviewReceipt
+        switch owner?.agentTool {
+        case .grok:
+          receipt = try self.grokTasks.requireReviewDelivery(
+            task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        case .claude:
+          receipt = try self.claudeTasks.requireReviewDelivery(
+            task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        default:
+          receipt = try self.codexTasks.requireReviewDelivery(
+            task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        }
+        let completion = try self.taskReviewRouter.complete(
+          handoff: delivery.handoff, capability: reviewCapability, task: task, owner: owner, receipt: receipt)
+        await self.store.send(.taskReviewDelivered(completion)).finish()
+        self.webSessions.close(completion.reviewTileID)
+      }
+      agentServer.abandonCodexReview = { [weak self] taskID, reviewID, sessionCapability, reviewCapability in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        if owner?.agentTool == .grok {
+          try self.grokTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
+        } else if owner?.agentTool == .claude {
+          try self.claudeTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
+        } else {
+          try self.codexTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
+        }
+        if let tileID = try self.taskReviewRouter.abandon(
+          id: reviewID, capability: reviewCapability, task: task, owner: owner) {
+          self.webSessions.markReviewUnavailable(tileID)
+        }
+      }
+      let endpoint = MCPEndpoint.socketPath()
+      if agentServer.start(socketPath: endpoint),
+        let helper = Bundle.main.url(forAuxiliaryExecutable: "mosaic-plannotator-browser"),
+        FileManager.default.isExecutableFile(atPath: helper.path)
+      {
+        taskReviewRouter.enable(endpoint: endpoint, browser: helper.path)
+        piTasks.endpoint = endpoint
+        piTasks.browser = helper.path
+        codexTasks.endpoint = endpoint
+        codexTasks.browser = helper.path
+        grokTasks.endpoint = endpoint
+        grokTasks.browser = helper.path
+        claudeTasks.endpoint = endpoint
+        claudeTasks.browser = helper.path
+      }
       self.agentServer = agentServer
     }
   }
@@ -687,7 +947,7 @@ public final class MosaicRootViewController: NSViewController {
   /// ⇧⌘E: carry the selected tiles — or, with nothing selected, the active
   /// workspace — to the nearest open ground, with the declutter choreography.
   private func performMoveToOpenSpaceFromKeyboard() {
-    guard !store.canvas.isPresentingMaximize else { return }
+    guard !store.canvas.isPresentingMaximize, !store.canvas.isPresentingTask else { return }
     if !store.canvas.selection.isEmpty {
       canvasController?.performMoveToOpenSpace(.nodes(store.canvas.selection))
       return
@@ -700,7 +960,7 @@ public final class MosaicRootViewController: NSViewController {
   /// ⌘0: fit the selected tiles — or, with nothing selected, the active
   /// workspace — into the view. Same subject as keyboard zoom.
   private func performFitFromKeyboard() {
-    guard !store.canvas.isPresentingMaximize else { return }
+    guard !store.canvas.isPresentingMaximize, !store.canvas.isPresentingTask else { return }
     guard let frame = keyboardZoomSubject() else { return }
     let start = canvasController?.cameraViewport ?? store.canvas.viewport
     let target = CanvasViewport(
@@ -801,6 +1061,10 @@ public final class MosaicRootViewController: NSViewController {
   /// Matches title-bar maximize: restore if already presenting; otherwise
   /// maximize the focused/selected tile, or the active workspace region.
   private func toggleMaximizeFromKeyboard() {
+    if store.canvas.taskImmersion != nil {
+      store.send(.canvas(.taskImmersionExited))
+      return
+    }
     if let nodeID = store.canvas.maximizedNodeID {
       store.send(.canvas(.toggleMaximized(nodeID)))
       return
@@ -974,6 +1238,33 @@ public final class MosaicRootViewController: NSViewController {
       noiseSessions: noiseSessions
     )
     canvas.loadViewIfNeeded()
+    canvas.onStartTask = { [weak self] id in
+      self?.store.send(.taskStartRequested(id))
+    }
+    canvas.onStartTaskAtPoint = { [weak self] point, viewport in
+      self?.store.send(.taskStartAtPointRequested(point, viewport: viewport))
+    }
+    canvas.onEnterTask = { [weak self] ownerID, viewport in
+      self?.store.send(.taskImmersionRequested(ownerID: ownerID, viewport: viewport))
+    }
+    canvas.onReconnectTask = { [weak self] ownerID in
+      guard let self, let task = self.store.tasks.first(where: { $0.sessionTileID == ownerID }),
+        let owner = self.store.canvas.nodes[id: ownerID]
+      else { return }
+      do {
+        if owner.agentTool == .codex {
+          try self.codexTasks.start(task: task, owner: owner, recovering: true)
+        } else if owner.agentTool == .grok {
+          try self.grokTasks.start(task: task, owner: owner, recovering: true)
+        } else if owner.agentTool == .claude {
+          try self.claudeTasks.start(task: task, owner: owner, recovering: true)
+        } else {
+          try self.piTasks.start(task: task, owner: owner, recovering: true)
+        }
+        self.canvasController?.refreshTerminalSession(for: ownerID)
+      } catch { self.showStatusToast(error.localizedDescription, theme: MosaicTheme(tint: self.store.tint)) }
+    }
+    canvas.onReviewPrimeTask = { [weak self] ownerID in self?.chooseMarkdownForPrimeReview(ownerID) }
     canvas.onStatusMessage = { [weak self] message in
       guard let self else { return }
       self.showStatusToast(message, theme: MosaicTheme(tint: self.store.tint))
@@ -1018,6 +1309,20 @@ public final class MosaicRootViewController: NSViewController {
     }
     canvas.onChooseAgentIdentity = { [weak self] point in
       self?.store.send(.agentIdentityRequested(at: point))
+    }
+    canvas.onBindPrimeSession = { [weak self] id, session in
+      guard let self else { return }
+      let owners = Set(self.store.tasks.map(\.sessionTileID))
+      if case let .failure(failure) = PrimeManualBinding.validate(
+        tileID: id, session: session, nodes: Array(self.store.canvas.nodes), taskOwners: owners)
+      {
+        self.showStatusToast(failure.localizedDescription, theme: MosaicTheme(tint: self.store.tint))
+        return
+      }
+      self.store.send(.primeSessionBindRequested(id, session))
+    }
+    canvas.onClearPrimeSession = { [weak self] id in
+      self?.store.send(.primeSessionCleared(id))
     }
     canvas.onChooseTileProfile = { [weak self] id in
       self?.store.send(.tileProfileRequested(id))
@@ -1317,6 +1622,113 @@ public final class MosaicRootViewController: NSViewController {
 
   /// Presents sheets as child controllers covering the split, so they dim the
   /// whole window rather than sliding out of the title bar.
+  private func openTaskReview(id: UUID, capability: String, url: PlannotatorReviewURL) async throws -> CanvasNodeID {
+    guard let taskID = self.taskReviewRouter.taskID(for: id, capability: capability),
+      let task = self.store.tasks.first(where: { $0.id == taskID })
+    else { throw TaskReviewRouter.RouteError.invalidSource }
+    let owner: CanvasNode?
+    if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+      owner = loaded
+    } else {
+      owner = try await TaskStore.sessionOwner(taskID: task.id)
+    }
+    if owner?.agentTool == .pi {
+      try self.piTasks.requireActive(task: task, owner: owner)
+    } else if owner?.agentTool == .codex {
+      try self.codexTasks.requireActive(task: task, owner: owner)
+    } else if owner?.agentTool == .grok {
+      try self.grokTasks.requireActive(task: task, owner: owner)
+    } else if owner?.agentTool == .claude {
+      try self.claudeTasks.requireActive(task: task, owner: owner)
+    }
+    let resolved = try self.taskReviewRouter.resolve(
+      id: id, capability: capability, task: task, owner: owner, url: url
+    )
+    if let tileID = resolved.tileID {
+      let matches: Bool
+      if let loaded = self.store.canvas.nodes[id: tileID] {
+        matches = loaded.taskReview?.taskID == taskID
+      } else {
+        matches = try await TaskStore.isReview(tileID, taskID: taskID)
+      }
+      guard matches else { throw TaskReviewRouter.RouteError.invalidSource }
+      return tileID
+    }
+    let tileID = CanvasNodeID()
+    if self.store.canvas.nodes[id: task.sessionTileID] != nil {
+      self.store.send(.taskReviewReceived(id: tileID, taskID: taskID))
+      guard self.store.canvas.nodes[id: tileID]?.taskReview?.taskID == taskID else {
+        throw TaskReviewRouter.RouteError.invalidSource
+      }
+    } else {
+      let context = try await TaskStore.reviewContext(taskID: taskID)
+      guard let frame = TaskReviewPlacement.frame(
+        nextTo: context.owner.frame, avoiding: context.nodes.map(\.frame)
+      ) else { throw TaskSessionError.sessionUnavailable }
+      let review = CanvasNode(id: tileID, kind: .web, title: "Review · " + task.title, frame: frame,
+        workspaceID: context.owner.workspaceID, taskReview: TaskReviewBinding(taskID: task.id))
+      try await TaskStore.insertReview(review, task: task, expectedOwner: context.owner)
+      if self.store.canvas.nodes[id: task.sessionTileID] != nil {
+        self.store.send(.taskReviewReceived(id: tileID, taskID: taskID))
+      }
+    }
+    try self.webSessions.openReview(tileID, url: url)
+    self.taskReviewRouter.commit(id: id, tileID: tileID, url: url)
+    return tileID
+  }
+
+  /// Prime has no agent-side tool that names the plan, so the user picks the
+  /// Markdown file. `plannotator-prime` then opens it against the Task's exact session.
+  private func chooseMarkdownForPrimeReview(_ ownerID: CanvasNodeID) {
+    guard let task = store.tasks.first(where: { $0.sessionTileID == ownerID }),
+      let window = view.window
+    else { return }
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+    panel.prompt = "Review"
+    if let directory = store.canvas.nodes[id: ownerID]?.agentConfiguration?.workingDirectory {
+      panel.directoryURL = URL(fileURLWithPath: directory)
+    }
+    panel.beginSheetModal(for: window) { [weak self] response in
+      guard response == .OK, let url = panel.url else { return }
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        do {
+          try self.primeReviews.startReview(
+            task: task, owner: self.store.canvas.nodes[id: ownerID], planPath: url.path)
+        } catch {
+          self.showStatusToast(error.localizedDescription, theme: MosaicTheme(tint: self.store.tint))
+        }
+      }
+    }
+  }
+
+  private func launchPendingPiTask() {
+    guard let id = store.taskLaunchRequested else { return }
+    store.send(.taskLaunchConsumed)
+    guard let task = store.tasks.first(where: { $0.id == id }),
+      let owner = store.canvas.nodes[id: task.sessionTileID]
+    else { return }
+    do {
+      if owner.agentTool == .codex {
+        try codexTasks.start(task: task, owner: owner, recovering: false)
+      } else if owner.agentTool == .grok {
+        try grokTasks.start(task: task, owner: owner, recovering: false)
+      } else if owner.agentTool == .claude {
+        try claudeTasks.start(task: task, owner: owner, recovering: false)
+      } else {
+        try piTasks.start(task: task, owner: owner, recovering: false)
+      }
+      canvasController?.refreshTerminalSession(for: owner.id)
+    } catch {
+      terminalSessions.attention.report(.failed, for: owner.id, note: error.localizedDescription)
+      showActionStatusToast(message: error.localizedDescription, actionTitle: "OK", theme: MosaicTheme(tint: store.tint)) {}
+    }
+  }
+
   private func presentWorkspaceEditorIfNeeded() {
     // Opening a sheet takes the "create controller" branch and never reads
     // the error field. Touch them every pass so Perception re-runs when git
@@ -1461,6 +1873,69 @@ public final class MosaicRootViewController: NSViewController {
       dismiss(sheet: picker)
       windowPicker = nil
     }
+
+    if let target = store.taskStart, taskStartSheet == nil {
+      let availableOwners = TaskSessionBinding.availableOwners(
+        in: Array(store.canvas.nodes), tasks: store.tasks
+      )
+      let sheet = TaskStartViewController(
+        theme: MosaicTheme(tint: store.tint), owners: Array(availableOwners),
+        sourceID: target.sourceTileID,
+        workingDirectory: target.sourceTileID.flatMap { store.canvas.nodes[id: $0] }.flatMap {
+          TileDirectory.resolvedLaunch(node: $0, workspaces: store.canvas.workspaceDomains, room: store.roomDirectory)
+        } ?? TileDirectory.inherited(workspace: nil, room: store.roomDirectory)
+          ?? FileManager.default.homeDirectoryForCurrentUser.path,
+        onStartPi: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.piTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.piTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskPiSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onStartCodex: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.codexTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.codexTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskCodexSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onStartGrok: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.grokTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.grokTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskGrokSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onStartClaude: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.claudeTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.claudeTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskClaudeSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onSubmit: { [weak self] title, goal, ownerID, configuration in
+          self?.store.send(.taskSubmitted(
+            title: title, goal: goal, sessionTileID: ownerID, displayedConfiguration: configuration
+          ))
+        },
+        onCancel: { [weak self] in self?.store.send(.taskStartCancelled) }
+      )
+      install(sheet: sheet)
+      taskStartSheet = sheet
+    } else if store.taskStart == nil, let sheet = taskStartSheet {
+      dismiss(sheet: sheet)
+      taskStartSheet = nil
+    }
+    taskStartSheet?.showError(store.taskError)
+    launchPendingPiTask()
 
     if let target = store.webAddressSheet, webAddressSheet == nil {
       let sheet = WebAddressSheetViewController(
@@ -1766,6 +2241,7 @@ public final class MosaicRootViewController: NSViewController {
       workspaceDeleteConfirm,
       windowPicker,
       webAddressSheet,
+      taskStartSheet,
       worktreeSheet,
       soundtrackPicker,
       roomSettingsEditor,
@@ -1908,10 +2384,10 @@ public final class MosaicRootViewController: NSViewController {
     case #selector(toggleMosaicSidebar(_:)):
       // TODO: localize once a String Catalog is in place.
       menuItem.title = isSidebarPinned ? "Sidebar Pinned" : "Toggle Sidebar"
-      return !isSidebarPinned
+      return !isSidebarPinned && !store.canvas.isPresentingTask
     case #selector(mosaicZoomIn(_:)), #selector(mosaicZoomOut(_:)),
       #selector(mosaicMoveToOpenSpace(_:)), #selector(mosaicFit(_:)):
-      return !store.canvas.isPresentingMaximize
+      return !store.canvas.isPresentingMaximize && !store.canvas.isPresentingTask
     case #selector(mosaicToggleMaximize(_:)):
       return true
     case #selector(mosaicNew(_:)):
@@ -1945,7 +2421,7 @@ public final class MosaicRootViewController: NSViewController {
   private var canToggleInspector: Bool {
     store.phase == .ready && !store.isAppLocked
       && !store.isModalSheetPresented && !store.canvas.isPresentingMaximize
-      && store.overview == nil
+      && !store.canvas.isPresentingTask && store.overview == nil
   }
 
   @objc public func toggleMosaicInspector(_ sender: Any?) {
@@ -1981,7 +2457,7 @@ public final class MosaicRootViewController: NSViewController {
   private var canShowCanvasControls: Bool {
     store.phase == .ready && store.roomID != nil && !store.isAppLocked
       && !store.isModalSheetPresented
-      && !store.canvas.isPresentingMaximize && store.overview == nil
+      && !store.canvas.isPresentingMaximize && !store.canvas.isPresentingTask && store.overview == nil
   }
 
   @objc public func mosaicRoomInfo(_ sender: Any?) {
@@ -2195,6 +2671,12 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   public func tearDownSessions() {
+    piTasks.removeLaunchFiles()
+    codexTasks.removeLaunchFiles()
+    grokTasks.removeLaunchFiles()
+    claudeTasks.removeLaunchFiles()
+    primeReviews.cancelAll()
+    taskReviewRouter.disable()
     terminalSessions.closeAll()
     windowStreams.closeAll()
     webSessions.closeAll()
@@ -2205,6 +2687,7 @@ public final class MosaicRootViewController: NSViewController {
     var bound = Set(store.canvas.nodes.compactMap(\.agentConfiguration?.sessionID))
     for node in store.canvas.nodes {
       if node.kind != .terminal && node.kind != .agent { continue }
+      if node.agentConfiguration?.requiresExplicitResume == true { continue }
       var excluding = bound
       if let owned = node.agentConfiguration?.sessionID {
         excluding.remove(owned)
@@ -2244,7 +2727,7 @@ public final class MosaicRootViewController: NSViewController {
           workingDirectory: directory,
           excluding: bound
         )
-      case .claude:
+      case .claude, .pi, .prime:
         found = nil
       }
       if let found {
@@ -2506,7 +2989,7 @@ public final class MosaicRootViewController: NSViewController {
   }
 
   private func glideToTile(_ id: CanvasNodeID) {
-    guard !store.canvas.isPresentingMaximize else { return }
+    guard !store.canvas.isPresentingMaximize, !store.canvas.isPresentingTask else { return }
     guard let node = store.canvas.nodes[id: id] else { return }
     let start = canvasController?.cameraViewport ?? store.canvas.viewport
     let target = CanvasViewport(center: node.frame.center, zoom: start.zoom).clamped()
@@ -3031,7 +3514,29 @@ public final class MosaicRootViewController: NSViewController {
     applySidebarPinToSplit()
   }
 
+  private func refreshTaskChrome() {
+    let presenting = store.canvas.taskImmersion != nil
+    if presenting {
+      setSidebarOverlayExpanded(false, animated: false)
+      inspectorSplitController?.setInspectorPresented(false)
+      canvasControlsPopover.close()
+      soundtrackPopover.close()
+    } else if !presenting, let origin = taskChromeOrigin {
+      taskChromeOrigin = nil
+      inspectorSplitController?.setInspectorPresented(origin.inspector)
+      if origin.sidebarOverlay { setSidebarOverlayExpanded(true, animated: false) }
+    }
+    applySidebarPinToSplit()
+  }
+
   private func applySidebarPinToSplit() {
+    if store.canvas.taskImmersion != nil, let item = splitController?.splitViewItems.first {
+      item.minimumThickness = 0
+      item.canCollapse = true
+      item.isCollapsed = true
+      item.viewController.view.isHidden = true
+      return
+    }
     guard let item = splitController?.splitViewItems.first else { return }
     if isSidebarPinned {
       item.minimumThickness = 200

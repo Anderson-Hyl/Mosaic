@@ -1,0 +1,274 @@
+# Handoff · Task immersion
+
+## Scope
+
+User-approved Task-only immersion. Ordinary Tile maximize and Hub behavior remain separate.
+
+- Enter Task is shown only on a session tile bound to a MosaicTask, also in its settings menu.
+- Same window/canvas projection, not a new Task/Room/Hub/terminal.
+- Stable Task header, Back to Canvas, Session, explicit Review selection, Jump and compact global waiting.
+- Review arrival never switches the current surface or focuses its page.
+- Returning to Session/Canvas keeps the exact Terminal/WKWebView runtime instances. No session restart, page reload or world geometry change.
+- Exit restores the captured live viewport, surviving selection and focus. Closed reviews are excluded from undo restoration.
+- Overview/MRU/Jump preview cancel returns to the current Task surface. Committed external navigation leaves Task without an intermediate origin-camera restore.
+- Jump, MRU, modal and lock state suspend editor focus handoff; cancellation resumes the current surface, not a closed Review.
+
+## Usage fixes
+
+### Start directly from the canvas
+
+The empty-canvas secondary-click menu offers **Start Task…**. The same action is in ⌘N → Run. It opens the existing Task form without creating a prerequisite Agent/Terminal tile. Cancel leaves no tile or Task. For a new Pi conversation, Start creates one owner and Task in the same transaction, then enters Task immersion only while the same request and room are still current. The new owner is placed near the clicked point without moving other tiles, with no inferred Workspace membership; Project folder defaults to the Room directory, then Home, and stays editable with Browse.
+
+A direct Task uses its real session owner as `sourceTileID` and `sessionTileID`; there is no placeholder or schema change. Existing tile-origin Start Task still keeps its source tile and viewport unchanged and does not automatically enter immersion. Both paths retain the exact session-binding and explicit recovery rules. A late success after cancellation/navigation is removed atomically: a fresh owner and its Task are deleted, and an existing owner's pre-Task conversation is restored. A late failure restores only its own owner in the original room; a canceled failure shows no error. The request carries an ID, so a completion that no longer matches the open form cannot enter, launch, or clear a newer form.
+
+### Goal is a discussion starting point
+
+Fresh Pi launches prepend initial guidance: creation is not permission to explore or edit. Clarify vague intent first; obey concrete exploration/action requests in normal conversation. Natural plan/review stops remain, with no stages or Start Exploration button. Existing/reconnected sessions are not re-prompted. This is agent guidance, not a new filesystem sandbox.
+
+### Ended review tiles are recalled on exact durable receipt
+
+Pi emits its result into the same conversation. Native acknowledgement requires runtime and review grants, exact task/review/session IDs, exact session file/directory, an actual persisted custom-message entry and matching reviewed-text SHA-256. Only that review tile is removed. The user returns to Session only if still viewing that review. Newer reviews, external navigation and the owner process survive.
+
+The native private tool is `mosaic_task_review_delivered`; it cannot decide approval. Browser window.close, elapsed time, process exit, API return or a missing connection do not mean success. Unconfirmed delivery leaves the review and a visible Pi warning; the decision is not blindly resent.
+
+A compact last receipt is runtime-only in the Task header. Full durable approval text/hash/feedback lives in the existing Pi transcript; no second history database.
+
+### Onboarding/display preferences survive new review ports
+
+Installed Plannotator Pi 0.28.55 stores these settings in cookies, not localStorage. Each review keeps its own nonpersistent WKWebsiteDataStore. A main-frame document-start bridge restores only vetted onboarding/display cookie keys. Native writes require the same WKWebView and exact bound localhost origin. Private cookies, localStorage, sessionStorage, drafts, comments, conversations, paths, provider/permission state and auto-close settings are not shared.
+
+Defaults key: `mosaic.taskReview.preferences.v1`. See `TaskReviewPreferences.swift` for the exact allowlist and value validation. No gates are pre-marked complete: only actual choices/dismissals are remembered. Imported preferences retain Plannotator's one-year cookie lifetime.
+
+## Implementation
+
+- `MosaicCore/TaskImmersion.swift`: runtime Task presentation and return origin.
+- `CanvasFeature` / `AppFeature`: Task entry/surface/exit, exact completion, navigation and focus-suspension projection.
+- `InfiniteCanvasNSView` / `TaskImmersionHeaderView`: Task-only 1:1 content projection over unchanged world geometry.
+- `CanvasNodeHostView`: explicit borrowed terminal/page detach on host removal; session stores retain identity and content.
+- `CanvasWorkspaceNSView` / root: temporary chrome suppression, restore user sidebar/Inspector state, keep global waiting.
+- `PiTaskRuntime` / `TaskReviewRouter` / `TaskReviewLifecycle`: exact disk receipt verification and idempotent per-launch close.
+- `TaskStore`: exact owner/review data operations for background rooms, no directory/latest discovery or navigation.
+- `CanvasSaveSequence` / `RoomStore`: completed-review identity filtering at write time prevents queued snapshots from reviving a closed review without discarding unrelated edits.
+
+## Constants and deliberate limits
+
+- Task header 88pt; second-row waiting reserve 180pt. In Task the existing waiting pill omits the optional avatar/name to stay compact, retaining count, tooltip and jump semantics.
+- Entrance 560ms / exit 420ms boundary outline. System Reduce Motion skips motion. No background particles, audio, new palette or fonts. Native motion is more restrained than the offline prototype; it does not animate continuous canvas depth.
+- Review menu shows independent launch identities, not invented revision order. No draft migration across reviews.
+- Existing review layout remains 880×620 with 28pt gap. No tile geometry or Workspace membership changes for immersion.
+- No dependency upgrade, global Pi config change, new app target, Tile kind or general immersion framework.
+- Model behavior is not enforced by a sandbox. Initial clarification guidance is tested for fresh-only injection; a model-driven behavior retest was not run for this change.
+- Runtime Task state/receipt/preferences do not recreate pending review URLs after app restart. Existing exact session recovery remains explicit.
+
+## Validation
+
+- Native related regression: **175 tests passed**, exit 0 (`/tmp/mosaic-task-immersion-native-regression.log`). Includes Task reducer/navigation/lifecycle, exact session runtime, persistence/queued saves, native terminal/web identity, focus, ordinary maximize/titlebar, MRU/Overview/Jump and preferences.
+- Native renderer proof: **10 tests passed**, exit 0 with `MOSAIC_DUMP_TASK_IMMERSION=/tmp/mosaic-task-immersion-native-proof` (`/tmp/mosaic-task-immersion-render-validation.log`). Dark/light, 900/560pt screenshots inspected. Session proof is explicitly disconnected and never starts a shell; Review proof uses labeled fixture content, not a model.
+- Preference tests: **6 passed**, including actual WKWebView on separate loopback ports. First inline script sees only saved preferences; private cookie/localStorage/sessionStorage do not cross reviews; a real foreign iframe handler attempt is rejected.
+- Pi bridge: **27 Node tests passed** (`/tmp/mosaic-task-immersion-final-node.log`). Installed Pi 1.5.1 SDK temp custom-message smoke persisted the exact receipt with zero agent starts/provider calls; this is not a new model-driven end-to-end review run.
+- `git diff --check` exit 0 before final documentation update. No user app/session stop/restart, PTY injection, global dependency upgrade or install.
+- Debug app build: **BUILD SUCCEEDED**, exit 0 (`/tmp/mosaic-task-immersion-debug-build.log`). Product: `.build/TaskImmersionValidation/Build/Products/Debug/Mosaic.app`. The first concurrent attempt refused a temporary package-only lock without app-only Sparkle; restored exact original lock and reran with cached sources, no dependency versions changed. Final app/resources/helper code signing preserved; `codesign --verify --deep --strict --verbose=2` exit 0. The current Mosaic app was not launched, replaced or restarted; switch builds only after the user has safely finished their active sessions.
+
+### Direct canvas entry follow-up (2026-11-14)
+
+- Empty-canvas Start Task and shared ⌘N Run entry implemented; no prerequisite tile, no schema change. Existing tile-origin flow remains passive.
+- Final related native regression: **244 tests passed**, exit 0 (`/tmp/mosaic-canvas-task-final-regression.log`). Includes source-less cancel/success/entry+exit restoration, exact stale request/room rejection, failed cancelled owner cleanup, transaction rollback and existing menu/sheet navigation tests.
+- Independent source review: sole failed-new-owner cleanup finding fixed and rechecked; no actionable findings remain (`/tmp/mosaic-canvas-task-review.md`).
+- New Debug build **BUILD SUCCEEDED**, exit 0 (`/tmp/mosaic-canvas-task-debug-build.log`); product `.build/CanvasTaskEntryValidation/Build/Products/Debug/Mosaic.app`. Deep strict code-sign verification and `git diff --check` exit 0. Package lock restored byte-for-byte to original after SwiftPM; no dependency version changes.
+- Running `.build/TaskImmersionValidation` app/session was not restarted, written into, or UI-driven. The new menu is available only after an explicitly authorized later build switch. No model/provider test or live-session trial was performed for this entry change.
+
+### Atomic cancel follow-up (2026-11-15)
+
+User decision: cancel means cancel. A Start Task request now carries a request ID. Canceling the form or leaving the room while the owner/Task transaction is in flight removes the late result: a fresh Pi owner and its Task are deleted; an existing owner is restored to its pre-Task conversation. A late failure restores the owner in its original room and stays silent when the form is gone. A completion that no longer matches the open form cannot enter, launch, or clear a newer form.
+
+- Native Task feature tests: **19 passed** (`/tmp/mosaic-task-p2-tests5.log`).
+- Related native regression: **249 tests passed**, exit 0 (`/tmp/mosaic-task-p2-regression3.log`).
+- New Debug build **BUILD SUCCEEDED**, exit 0 (`/tmp/mosaic-task-cancel-build2.log`); product `.build/TaskCancellationValidation/Build/Products/Debug/Mosaic.app`. Deep strict code-sign verification exit 0.
+- App termination during the in-flight owner/Task transaction is outside this runtime cleanup; relaunch cannot prove the Task was never started. A persisted cancel marker would be needed for that narrow window.
+- The running `.build/TaskImmersionValidation` app/session was not restarted, written into, or UI-driven. No model or live-session trial was performed for this change.
+
+### Reusable Markdown review follow-up (2026-11-15)
+
+The exposed review tool now names Plannotator in its description and prompt snippet, says it stays available after every review, and accepts an implementation plan, explanation, exercises, or learning notes. The approval follow-up no longer unconditionally says "Implement only this exact reviewed snapshot"; approval applies only to the reviewed text, and implementation is authorized only when that text is the agreed implementation plan. Native receipt copy says "Approved" instead of "Plan approved". Tool errors and return copy say Markdown/review rather than plan.
+
+- Node bridge tests: **28 passed** (`/tmp/mosaic-task-review-wording-node3.log`), including clean approval -> later learning Markdown -> fresh review ID on the same session. Existing deny -> revised review and stale-approval tests still pass.
+- Native related regression: **249 tests passed**, exit 0 (`/tmp/mosaic-task-wording-native-regression.log`).
+- Debug build **BUILD SUCCEEDED**, exit 0 (`/tmp/mosaic-task-wording-build3.log`); product `.build/TaskCancellationValidation/Build/Products/Debug/Mosaic.app`. SwiftPM's resource copy landed after the incremental app signature, so the app was re-signed with the same Apple Development identity and entitlements; deep strict verification now exits 0.
+- No model-driven retest; this is copy/guidance and a no-model repeat-review regression.
+
+### Pi-only owner list follow-up (2026-11-15)
+
+Start Task's Conversation menu now lists only explicit, unbound Pi conversations. Codex/Grok/Claude owners were not offered until their review adapter existed (they now are, see below); a non-Pi source tile can still start a new Pi conversation. The filter lives in `TaskSessionBinding.availableOwners`.
+
+- Core test: `taskStartOffersOnlyUnboundPiConversations`.
+- Related native regression: **250 tests passed**, exit 0 (`/tmp/mosaic-task-owner-filter-regression.log`).
+- Debug build **BUILD SUCCEEDED**, exit 0 (`/tmp/mosaic-task-owner-filter-build.log`); `.build/TaskCancellationValidation/Build/Products/Debug/Mosaic.app` deep strict code-sign verification exit 0.
+- The running app/session was not restarted or UI-driven.
+
+## Prime (2026-11-15)
+
+Prime conversations can be Task owners and get a Plannotator review. Pi's path is unchanged.
+
+### AgentTool.prime and resume
+
+- `AgentTool.prime` launches `prime-agent`. Fresh start has no way to pass a session ID, so the tile starts unbound.
+- A tile resumes only by exact durable ID: `prime-agent --resume <sessionFile>` (quoted path) when it has a validated session ID and `sessionFile`. Never "continue latest", never fork.
+- `PrimeTaskSessionReference` is the single validator: file name is `<lowercase uuid>.jsonl`, header id and cwd match.
+
+### Session discovery by pid-tree
+
+`PrimeSessionDiscovery` reads read-only `prime-agent list --json`. A listed session counts only if it is live, has attached clients, is not a child/RLM session, and its `workerPid` is in the tile's PTY process tree. More than one distinct match is ambiguous and binds nothing. cwd must equal the tile's directory when known. Recency and name similarity are never evidence. Limit (confirmed by the live canary below): `list` has no client pid and workers hang off the shared daemon, so fresh starts stay unbound rather than guessed. Automatic binding needs a Prime-side client pid or attach token; until then use the manual binding entry.
+
+### Owner offering
+
+`TaskSessionBinding.availableOwners` offers unbound Pi conversations and Prime conversations with an explicit, valid session ID, file and cwd. Codex, Grok and Claude are offered once they have their own validated session file (see their sections). Start Task cannot create a new Prime conversation (out of scope, not decided by the user).
+
+### Review launch and URL hosting
+
+Task-owner menu **Review Markdown…** (Prime Task sessions only) picks a `.md` file and calls `PrimeTaskReviewCoordinator.startReview`. It runs `plannotator-prime --session <uuid> annotate <plan.md> --result-file <new file under PrimeReviews/>` without a shell, with Prime's private `PRIME_AGENT_*` variables stripped. The first printed loopback URL (JSON lines ignored) is hosted through `TaskReviewRouter` and `openTaskReview`, so placement, Task binding and the no-focus-on-arrival rule are Pi's. One open review per Task. The review page terminal attaches to the same durable session.
+
+### Result file and never-approval cases
+
+Approval needs all of: exit 0, a parsed `approved` result whose snapshot path and `sha256:` hash match, a plan file still byte-equal to the approved text, and a page that was actually hosted. Everything else is `notApproved`: missing, malformed or partial result, hash/path mismatch, stale plan, signal/lost/exit >= 128/cancel, exit 2, other exit codes, exit and result disagreeing, hosting failure, or no URL ever printed. Exit 1 maps to feedback or dismissed. Dismissed and failures are never delivered. The receipt is runtime-only in the Task header; the review tile is not auto-closed.
+
+### Why Pi's MCP-extension path was not reused
+
+Pi works because Mosaic's own extension runs inside the agent: the agent calls a tool, the extension starts Plannotator with a browser helper that reports the URL over MCP, and the decision returns through the transcript. Prime has no extension point Mosaic controls. `plannotator-prime` is a standalone launcher with a fixed contract (session, plan, result file, printed URL, strict decision JSON, exit codes 0/1/2), so Mosaic owns the child directly and verifies exit status, result file and plan bytes itself. Only the hosting step is shared.
+
+### Delivery decision
+
+User decision: Mosaic sends the result to the bound Prime conversation with `prime-agent send --follow-up <agent> <message>`.
+
+- `PrimeAgentSendDelivery` fills the `PrimeReviewResultDelivery` seam. Only an approval of the current snapshot or feedback is sent.
+- The message is built from `PrimeReviewResult` only: approved snapshot path and hash (plus reviewer notes), or the feedback text. The plan body is not included.
+- `<agent>` is the live id from `list --json`, resolved by exact session ID and session file, live and not a child. Zero or several matches means no send. Arguments go straight to `Process`, no shell.
+- Exactly once: the key is `sha256(sessionID | approved snapshot hash)` for approvals, and session + this review's unique result file + text for feedback. `PrimeReviews/delivered.json` records `sending` before the process starts, then `delivered` or `failed`. A key that exists is never sent again, including after relaunch.
+- Exit 0 is `delivered`. Non-zero or launch failure is `failed`. A timeout, or an earlier `sending` with no recorded result, is `unconfirmed`. The receipt reads "Not sent: …" or "Send unconfirmed: …". Nothing is retried blindly and nothing unconfirmed counts as delivered; a new review produces a new key.
+- If the claim cannot be written to disk, nothing is sent.
+
+### Live canary (2026-11-15, run)
+
+Authorized and run against a throwaway Prime session; the Mosaic app, its DB and sockets were not touched. Full record: `.agents/tasks/prime-canary-2026-11-15/canary.md`.
+
+1. **Fresh start, pid-tree discovery: does not work.** `prime-agent list --json` listed the new session (`live`, `attachedClients: 1`), but its `workerPid` has the shared daemon as parent, not the `prime-agent` client in the tile's PTY. `match` returned `unbound` for the real tree and `bound` once the worker pid was added by hand, so the matcher is right and the pid is never in the tile's tree. Fresh starts stay unbound, as the limitation above says.
+2. **`prime-agent --resume <sessionFile>`: proven.** Same session, same agent id, no new session file.
+3. **Review page terminal is the same conversation: mechanism proven, page not observed.** `/api/plan` reports the session UUID, the sidecar runs `prime-agent attach <uuid>`, and running that command showed the same conversation. The page's own terminal output was not captured.
+4. **Approve writes a valid result file: proven.** `decision: approved` with a snapshot whose path and hash pass `PrimeReviewResult`; `evaluate` returned `approved`.
+5. **`prime-agent send --follow-up`: defect.** Prime 0.10.0 rejects `--follow-up` (and `--steer`) with "Unknown option for send", although its help lists them. As shipped, delivery is recorded `failed` and nothing reaches the conversation. With the flag removed, the same delivery code and ledger delivered once, and a second attempt on a new ledger object sent nothing. **Open decision for the user:** drop the flag (a plain send; behavior on a busy agent not tested) or require a Prime build that accepts it. This step did not change the delivery code.
+
+### Manual binding of an unbound Prime tile
+
+Because (1) is disproven, an unbound Prime tile needs a way to be bound that does not depend on the process tree. Tile settings menu (gear) shows **Bind Prime Session…** on a Prime Agent tile that has no session file, and **Unbind Prime Session** on one that has.
+
+- The picker runs the read-only `prime-agent list --json` off the main thread (`PrimeSessionLister`, now public) and shows live, non-child sessions as rows: first message, folder name and the first 8 characters of the UUID; the full cwd and UUID are in the row's help text. Nothing is preselected.
+- The pick is the only evidence. There is no recency, cwd or name guessing. `PrimeManualBinding.validate` (MosaicCore) runs in the menu callback for a toast and again in the reducer (`AppFeature.primeSessionBindRequested`), so a stale picker row cannot bind something the canvas now refuses.
+- Refused: a tile that is not an unbound Prime Agent tile, a Task owner tile, a session that is not `live`, a child/RLM session, a session already held by any other tile (`alreadyBoundToTile`) or by a Task's owner (`alreadyBoundToTask`), and anything `PrimeTaskSessionReference` rejects (file name not `<lowercase uuid>.jsonl`, header id or cwd mismatch). Rows held by another tile are shown disabled with "(in use)".
+- Binding writes the same durable configuration as discovery (`bindingPrimeSession`, so session ID, file and cwd; the tile keeps its profile as in `bindHostedAgent`). It does not start, attach to or restart anything; a running process in the tile is untouched, and the next start resumes the bound conversation.
+- `primeSessionBindRequested` and `primeSessionCleared` are in the undoable edit list, so Undo/Redo step over them. Unbind keeps the tool and profile and forgets the session; it is refused for a Task owner tile. Both persist through `persistCanvasEffect`.
+- No new tile kind, no new palette; the menu rows use `MosaicContextMenu` and existing tokens.
+
+**Open point (not decided):** whether the picker should also offer saved (non-live) Prime sessions. Today only `live` rows are offered, because `list --json` is the only source and the matching rule was written for live sessions. Offering saved ones needs a source of saved sessions (the `~/.prime/agent/sessions` files) and would reuse `PrimeTaskSessionReference` the same way.
+
+Not run in the real app: the picker menu itself was not driven (the user's running app was left alone). Covered by `PrimeManualBindingTests` and `PrimeManualBindingFeatureTests` (reducer bind/undo/redo/clear, refusals, menu entries, picker rows).
+
+### Validation
+
+Fake processes and fake `prime-agent` only (`PrimeAgentSendDeliveryTests`, `PrimeTaskReviewCoordinatorTests`, `PrimeSessionDiscoveryTests`, `PrimeTaskOwnerTests`). No real Prime session, model call, app launch or live send was made. Details: `.agents/tasks/prime-adapter-2026-11-15/final-results.md`.
+
+## Codex (2026-11-16)
+
+Codex conversations can own a Task and get a blocking Plannotator review in the same session. Design: `.agents/tasks/codex-task-2026-11-15/approved-design.md` (user-approved; evidence in `spike.md`). Pi's path is unchanged and Prime is untouched.
+
+### Provider capability
+
+`TaskProviderCapability` (MosaicCore) is a plain `switch` on `AgentTool`: Pi is `chosenAtLaunch` + `piExtension`, Codex is `adoptedFromFirstToolCall` + `blockingMCP`, everything else is nil. It is not a registry. `TaskReviewRouter.complete` accepts any tool with a capability. Grok and Claude were added afterwards, see below.
+
+### Launch (no config writes)
+
+**New Codex conversation** in Start Task creates an unbound Codex owner (`sessionID` nil, `requiresExplicitResume`). `CodexTaskRuntime` writes a 0600 launch JSON and a 0700 script under `TaskLaunches/` and types `exec /bin/sh <script>` into the owner PTY. The script runs:
+
+```
+codex -c 'mcp_servers.mosaic.command="node"' \
+      -c 'mcp_servers.mosaic.args=["<bundle>/CodexTask/mcp.mjs"]' \
+      -c 'mcp_servers.mosaic.env_vars=["MOSAIC_TASK_LAUNCH_FILE"]' \
+      -c 'mcp_servers.mosaic.tool_timeout_sec=86400' '<task prompt>'
+```
+
+Recovery uses `codex resume <uuid>` with the same flags. No hooks, no `--dangerously-bypass-hook-trust`, no `features.hooks`, no `CODEX_HOME`, no `codex mcp add`, no repo `.codex`. `~/.codex/config.toml` and `hooks.json` are never written. The user's global plannotator Stop hook is left as the user configured it.
+
+### Exact id binding
+
+Codex cannot be given an id. The prompt asks the model to call `mosaic_task_bind` first. The bridge reads `_meta.threadId`, and Mosaic (`mosaic_codex_task_bind`) accepts it only with this launch's capability, while the owner PTY runs, and only if exactly one `rollout-*-<uuid>.jsonl` under `~/.codex/sessions` has a `session_meta` header with that id and the owner's cwd (`CodexTaskSessionReference`). The first id wins; a different id is refused. `TaskStore.bindCodexSession` records `sessionID` and `sessionFile`. Until then the Task header reads **Session id not confirmed yet**, the owner is not offered by `availableOwners`, cannot be resumed, and `AgentSessionLocator` adoption skips it. Nothing is guessed from folder or recency. If the model never binds, the Task stays unconfirmed.
+
+### Review and receipt
+
+`mosaic_submit_plan(markdown)` checks the call's thread id against the bound id, writes the Markdown to a 0400 file in the launch's private plan folder, hashes the bytes it read back, prepares a review through the same `mosaic_prepare_task_review` Pi uses, and runs `plannotator annotate <file> --gate --json` with the Mosaic browser helper, so the page lands in the existing Task review web tile (same placement and no-focus rules). The decision JSON goes back as the tool result. Then `mosaic_codex_review_delivered` sends the handoff plus SHA-256; Mosaic re-reads the file inside the plan folder, recomputes the hash, checks task, review, session id, rollout path and cwd, and closes the review tile. Approval evidence is Mosaic's own hash of the shown bytes (Plannotator's Codex path has no snapshot). "Delivered" means written to the MCP transport, not that the model read it.
+
+Cancellation (Esc, `notifications/cancelled`) kills the Plannotator child and returns "cancelled, nothing approved". A Plannotator exit without an explicit decision returns an error; a denial without feedback text is not treated as feedback. Codex exiting closes the bridge's stdin, which kills the child. The binding and the owner tile stay.
+
+In each of those three paths the review tile is marked **unavailable** in place: no new tile kind, same web tile, and the existing review placeholder in MosaicTheme reads "Review ended without a decision. Nothing was approved. Start a new review from the task session." The page no longer renders or reloads. Two signals cover it:
+
+- The bridge calls `mosaic_codex_review_unavailable` (both grants) on Esc/cancel, on a Plannotator exit without a decision, and when Codex closes its transport. On transport close the bridge waits up to 3 s for that call before exiting.
+- Mosaic also watches the owner PTY. `TerminalSessionStore.onProcessEnded` (fired by the exit callback and again when a finished session is reaped, since SwiftTerm can lose the exit event) runs `TaskReviewRouter.abandonOpenReviews(taskID:tool: .codex)`. So a hard Codex kill still marks the tile.
+
+`TaskReviewRouter.abandon` marks a review at most once. It never marks one that was not opened or that was already delivered, and it never approves anything. The tile stays in the room, the owner binding stays, and Pi's path is unchanged (Pi never calls the new tool, and the owner-exit hook only touches `.codex` launches).
+
+### Limits
+
+- Blocking: the Codex turn is held while the page is open. No "Ask this session", no pushed turn.
+- Binding depends on the model calling `mosaic_task_bind`.
+- One review at a time per session.
+
+### Validation (2026-11-16)
+
+`swift test --scratch-path .build/PrimeAdapterValidation`: only the 8 known `tiles.taskReviewRaw` failures; `CodexTaskSessionTests`, `CodexTaskRuntimeTests`, `newCodexTaskCreatesAnUnboundOwnerAndNeverAdoptsASession` and `headerSaysWhenACodexOwnerHasNotConfirmedItsSessionID` pass. Debug app build succeeded with `CodexTask/mcp.mjs` in the features bundle. The live Codex canary was run on 2026-11-16 against real codex-cli 0.166.0 and plannotator 0.28.65: bind, feedback to the same session, approval with a matching Mosaic-side SHA-256, `codex resume <uuid>` with the `-c` flags, Esc during review and Codex exit during review are all proven. Evidence is in `.agents/tasks/codex-task-2026-11-15/canary.md`; the opt-in harness is `CodexTaskLiveTests` (`MOSAIC_CODEX_LIVE_DIR`). The final `swift test` again shows only the 8 known `tiles.taskReviewRaw` failures, and the Debug app build succeeded.
+
+### Review-unavailable follow-up (2026-11-16)
+
+Final review asked for an unavailable state after Esc, a Plannotator exit without a decision, and Codex exit. That state is now implemented as described above. Tests: `Scripts/tests/codex-task-bridge.test.mjs` (node --test, 5 pass: Esc, no-decision exit, no explicit decision, transport close, and a decision that is never marked), `CodexTaskRuntimeTests.routerMarksOpenCodexReviewsEndedWithoutApprovingAndKeepsThemOtherwise`, `ownerProcessEndHookFiresForTheEndedTile`, `TaskReviewWebTests.endedReviewIsStickilyUnavailableAndKeepsItsTile`, and `TaskReviewHandoffToolTests.codexUnavailableToolPassesIdentityAndRequiresBothGrants`. Live canary run4 (`.agents/tasks/codex-task-2026-11-15/canary.md`): after Esc the bridge marked the tile, and after `kill -TERM` of Codex the owner-exit hook marked it (`status=failed("Review ended")`, `mayRender=false`). Both tiles stayed in the room with the binding intact.
+
+### Known gaps
+
+- A Codex tile with a session id but no validated rollout can no longer start a Task. One pinning test now uses Pi for that case.
+- Codex shows its "Hooks need review" screen at every launch while the user's global plannotator Stop hook is untrusted. Mosaic does not answer it.
+
+## Grok and Claude Code (2026-11-16)
+
+Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tool names stay `mosaic_codex_*`; Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
+
+### Grok
+
+- **Launch:** `grok -s <uuid> <prompt>`; recovery `grok -r <uuid> <prompt>`. Script and launch JSON are written like Codex's (`GrokTaskRuntime`).
+- **MCP injection needs a file write.** Grok has no per-launch MCP flag, and its `GROK_CONFIG` overlay drops `mcp_servers`. `GrokProjectConfig` adds a marked `[mcp_servers.mosaic]` block to the task folder's `.grok/config.toml` (command, args, `env = { MOSAIC_TASK_LAUNCH_FILE = "${MOSAIC_TASK_LAUNCH_FILE}" }`, `tool_timeout_sec = 86400`). Text outside the markers is never touched. An existing `mosaic` server definition makes the start fail instead of being overwritten. The block holds no capability. It is removed when the last Task using that folder has its Grok exit (`onProcessEnded` → `release`) and at `tearDownSessions`. A crash leaves the block; the next start replaces it. While it exists the folder shows an untracked (or, if the file was tracked, modified) `.grok/config.toml`.
+- **Folder trust is required.** Grok does not start project MCP servers in an untrusted folder. `GrokTrustedFolders` reads `~/.grok/trusted_folders.toml` (exact folder or an ancestor) and `checkDependencies` refuses before anything is written.
+- **Session validation:** `GrokTaskSessionReference` is `~/.grok/sessions/<encoded cwd>/<id>/summary.json`, whose `info.id` and `info.cwd` must match. `sessionFile` is that path. It exists by the first tool call (checked live).
+- **Tool names:** the model reaches the tools as `mosaic__mosaic_task_bind` and `mosaic__mosaic_submit_plan` (through `search_tool`/`use_tool`); the prompt says so. Grok asks permission per MCP call; Mosaic does not pre-approve.
+
+### Claude Code
+
+- **Launch (no config writes):** `claude '<prompt>' --session-id <uuid> --mcp-config <file> --allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan'`; recovery uses `--resume <uuid>`. The prompt comes first because `--mcp-config` and `--allowedTools` take several values. The script sets `MCP_TOOL_TIMEOUT=86400000`. `--strict-mcp-config` is not used, so the user's other MCP servers stay. Only the two Mosaic tools are pre-allowed.
+- **Transcript:** `<config dir>/projects/<slug>/<id>.jsonl`. `ClaudeTaskSessionReference` requires every record that names a session to name this id and the first record with a `cwd` to match the task folder. The first user record carries the `cwd`; the transcript exists when the first prompt is queued.
+- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_codex_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
+- **Auth:** the Claude in the tile shell must already be authenticated (for this user, `use-deepseek` has to be active there). Otherwise the owner shows Claude's own API error.
+
+### Validation
+
+- `swift test`: all suites pass, including `GrokTaskSessionTests`, `GrokTaskRuntimeTests`, `ClaudeTaskSessionTests`, `ClaudeTaskRuntimeTests`; `node --test Scripts/tests/*.mjs` passes (bridge tests cover both providers).
+- Live, with real agents and a mocked Mosaic socket: Grok loaded the project block, passed the launch-file env var to the bridge and called the tool with `summary.json` already present. Claude (through DeepSeek) ran the real `mcp.mjs`: bind with `config_dir`, a 4 s blocking review, delivery with SHA-256, and the approval text returned in the same session.
+- Debug app build (`xcodebuild`, scheme Mosaic) succeeded with `CodexTask/mcp.mjs` in the features bundle.
+- Manual app pass (2026-11-16, user): Grok and Claude Tasks were created from Start Task and run through review in the app; the user reported it works overall. The individual paths (feedback loop, Esc, agent exit, Reconnect after restart) were not itemized, so treat them as not separately proven for these two providers.
+
+### Known gaps
+
+- Grok's block is a repo-visible file for the life of the Task; a user-defined `[mcp_servers.mosaic]` blocks Grok Tasks in that folder.
+- Grok trust is checked, not requested; the user must trust the folder in Grok first.
+- Delivery to the model is "written to the MCP transport", as for Codex.
+- Prime is still paused (see above).
+
+### Many Mosaic copies and "disconnected" (2026-11-16)
+
+During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task session is disconnected**. Cause: a leftover Grok plugin, `mosaic-task-loop-debug` (`~/.grok/plugins`), ran the Debug `Mosaic.app/Contents/MacOS/Mosaic --mosaic-loop-mcp|--mosaic-loop-hook` on every Grok start and tool call. That code was never merged, so each run started a full app. Several copies shared one database and MCP socket; the Task owner ran in one copy and showed as disconnected in another. The plugin is now disabled (`grok plugin disable`, not uninstalled).
+
+Fix in the app: `MosaicInstanceLock` (MosaicCore) takes an exclusive `flock` on `<support folder>/instance.lock` in `MosaicApplication.main` before the database opens. A second copy of the same build activates the running one and exits. The kernel drops the lock on exit or crash. Debug and Release use different folders and bundle ids, so they still run side by side. Tests: `MosaicInstanceLockTests`; checked by hand that a second launch (`open -n`, direct exec) exits and that a relaunch after `kill -9` works.
+
+A fresh Task whose owner never bound cannot be reconnected (recovery needs a validated session file). Delete it and start a new one.

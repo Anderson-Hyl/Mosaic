@@ -95,7 +95,10 @@ struct WorkspaceMembershipFeatureTests {
     } else {
       let editor = try #require(store.state.workspaceEditor)
       expectNoDifference(Set(editor.memberIDs), ids)
-      expectNoDifference(store.state.canvas, before.canvas)
+      // The open editor is modal, which only suspends Task input focus.
+      var expectedCanvas = before.canvas
+      expectedCanvas.suspendsTaskInputFocus = true
+      expectNoDifference(store.state.canvas, expectedCanvas)
       expectNoDifference(store.state.undoStack, before.undoStack)
       expectNoDifference(store.state.workspaceCameraRequest, before.workspaceCameraRequest)
       if kind == "mixed" {

@@ -123,6 +123,7 @@ public enum RoomStore {
     let clamped = viewport.clamped()
     try await database.write { db in
       guard saveToken?.isCurrent(for: roomID) != false else { return }
+      let nodes = nodes.filter { saveToken?.isCompletedTaskReview($0) != true }
       guard let existingRoom = try Room.find(roomID).fetchOne(db) else {
         throw CanvasPersistenceError.missingRoom(roomID)
       }
@@ -247,7 +248,19 @@ public enum RoomStore {
       let existingByID = Dictionary(uniqueKeysWithValues: existingTiles.map { ($0.id, $0) })
       let nodeIDs = Set(nodes.map(\.id.rawValue))
 
-      for (index, node) in nodes.enumerated() {
+      let taskOwnerIDs = Set(try MosaicTaskRecord.fetchAll(db).map(\.sessionTileID))
+      for (index, suppliedNode) in nodes.enumerated() {
+        var node = suppliedNode
+        if taskOwnerIDs.contains(node.id.rawValue) {
+          var configuration = existingByID[node.id.rawValue]?.canvasNode.agentConfiguration
+            ?? node.agentConfiguration
+          if configuration != nil {
+            configuration?.requiresExplicitResume = true
+            if node.profile != nil { configuration?.profile = nil }
+            node.kind = .agent
+            node.content = configuration!.contentValue
+          }
+        }
         // Membership is an explicit model field. Moving a tile's frame never
         // changes it, and a tile outside its legacy region stays a member.
         if var tile = existingByID[node.id.rawValue] {
@@ -259,6 +272,7 @@ public enum RoomStore {
           tile.zIndex = index
           tile.shortcutDigit = node.shortcutDigit
           tile.stickyColor = node.stickyColor
+          tile.taskReview = node.taskReview
           tile.profileRaw = try node.profile.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
           tile.updatedAt = now
           try Tile.upsert { tile }.execute(db)

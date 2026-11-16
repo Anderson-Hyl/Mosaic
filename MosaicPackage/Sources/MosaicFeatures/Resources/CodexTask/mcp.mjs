@@ -1,0 +1,265 @@
+#!/usr/bin/env node
+// Mosaic Task bridge: a per-launch stdio MCP server. Codex starts it with
+// `-c mcp_servers.mosaic.*` and the bridge adopts the exact thread id from its
+// own tool-call metadata. Grok starts it from a managed block in the project's
+// `.grok/config.toml` (launch.provider === "grok"); Claude Code starts it from
+// a per-launch `--mcp-config` file (launch.provider === "claude"). For both the
+// id is the one Mosaic chose at launch. Every provider runs one blocking
+// Plannotator review per call.
+import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { callMosaic } from "./native-client.mjs";
+
+export const MAX_PLAN_BYTES = 2 * 1024 * 1024;
+const LAUNCH_ENV = "MOSAIC_TASK_LAUNCH_FILE";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+
+const toolsFor = (label) => [
+  {
+    name: "mosaic_task_bind",
+    description: `Confirm this exact ${label} conversation to its Mosaic Task. Call it first, once. Takes no arguments.`,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "mosaic_submit_plan",
+    description: "Open Markdown (an implementation plan, explanation, exercises or learning notes) in Plannotator inside Mosaic and wait for the reviewer. Returns the decision in this conversation. Stays available after every review. Approval applies only to the exact reviewed text.",
+    inputSchema: {
+      type: "object",
+      properties: { markdown: { type: "string", description: "The complete Markdown to review." } },
+      required: ["markdown"],
+      additionalProperties: false,
+    },
+  },
+];
+
+export function parseDecision(output) {
+  const record = JSON.parse(output.trim());
+  if (record?.decision === "approved") return { approved: true, feedback: "" };
+  if (typeof record?.decision === "string" && typeof record.feedback === "string" && record.feedback.trim()) {
+    return { approved: false, feedback: record.feedback };
+  }
+  throw new Error("Plannotator returned no explicit approval or feedback.");
+}
+
+function reviewEnvironment(inherited, returned) {
+  const env = { ...inherited };
+  for (const name of Object.keys(env)) {
+    if (name === LAUNCH_ENV || name.startsWith("PLANNOTATOR_SESSION_BRIDGE_") ||
+        name.startsWith("PLANNOTATOR_HOST_") || name === "PLANNOTATOR_READY_FILE") delete env[name];
+  }
+  return { ...env, ...returned };
+}
+
+export function createBridge(launch, deps = {}) {
+  // Grok and Claude cannot report their id in tool metadata; Mosaic chose it.
+  const grok = launch.provider === "grok" || launch.provider === "claude";
+  const label = { grok: "Grok", claude: "Claude" }[launch.provider] ?? "Codex";
+  const TOOLS = toolsFor(label);
+  const spawnProcess = deps.spawn ?? spawn;
+  const nativeCall = deps.callMosaic ?? callMosaic;
+  const environment = deps.env ?? process.env;
+  let sessionID = null;
+  let sessionFile = null;
+  let review = null;
+  const active = new Map();
+  const inflight = new Set();
+
+  const text = (value, isError = false) => ({ content: [{ type: "text", text: value }], isError });
+
+  async function bind(meta) {
+    // Grok cannot report its id in tool metadata; Mosaic chose it at launch.
+    const thread = grok ? launch.sessionID : meta?.threadId;
+    if (typeof thread !== "string" || !UUID.test(thread)) {
+      throw new Error(`${label} did not report a thread id for this call.`);
+    }
+    const id = thread.toLowerCase();
+    if (sessionID && sessionID !== id) throw new Error(`${label} reported a different session id for this launch.`);
+    if (launch.sessionID && launch.sessionID.toLowerCase() !== id) {
+      throw new Error(`This launch resumes a different ${label} session.`);
+    }
+    if (sessionID === id && sessionFile) return;
+    const reply = await nativeCall(launch.socketPath, "mosaic_codex_task_bind", {
+      task_id: launch.taskID, capability: launch.capability, session_id: id,
+      // Claude keeps transcripts under its own config dir, which the app may not share.
+      ...(launch.provider === "claude" && environment.CLAUDE_CONFIG_DIR ? { config_dir: environment.CLAUDE_CONFIG_DIR } : {}),
+    });
+    if (typeof reply?.session_file !== "string" || !reply.session_file) throw new Error("Mosaic returned no session file.");
+    sessionID = id;
+    sessionFile = reply.session_file;
+  }
+
+  async function submitPlan(args, meta, requestID) {
+    // A resumed launch already names its session, so it may bind implicitly.
+    // A fresh launch must have called mosaic_task_bind first.
+    if (!sessionID) {
+      if (!launch.sessionID) throw new Error("Call mosaic_task_bind first.");
+      await bind(meta);
+    } else if (!grok && meta?.threadId?.toLowerCase?.() !== sessionID) {
+      throw new Error(`This call does not belong to the bound ${label} session.`);
+    }
+    const markdown = args?.markdown;
+    if (typeof markdown !== "string" || !markdown.trim()) throw new Error("markdown must be non-empty text.");
+    const bytes = Buffer.from(markdown, "utf8");
+    if (bytes.length > MAX_PLAN_BYTES) throw new Error("The Markdown is larger than 2 MiB.");
+    if (review) throw new Error("A review is already open for this session.");
+    review = { requestID };
+    try {
+      await mkdir(launch.planDirectory, { recursive: true, mode: 0o700 });
+      const file = join(launch.planDirectory, `plan-${randomUUID()}.md`);
+      await writeFile(file, bytes, { mode: 0o600, flag: "wx" });
+      const shown = await readFile(file);
+      const hash = sha256(shown);
+      await chmod(file, 0o400);
+      const prepared = await nativeCall(launch.socketPath, "mosaic_prepare_task_review", {
+        task_id: launch.taskID, session_capability: launch.capability,
+      });
+      if (!UUID.test(prepared?.review_id ?? "") || typeof prepared.environment !== "object") {
+        throw new Error("Mosaic returned no review launch.");
+      }
+      // The page is hosted by a child that ends without a decision on Esc, on
+      // cancellation, on its own failure, and when the agent exits. In each case
+      // Mosaic is told so the tile shows the review ended. Best effort: Mosaic
+      // also notices the owner process exiting on its own side.
+      const unavailable = () => nativeCall(launch.socketPath, "mosaic_codex_review_unavailable", {
+        task_id: launch.taskID, review_id: prepared.review_id, session_capability: launch.capability,
+        review_capability: prepared.environment.MOSAIC_TASK_REVIEW_CAPABILITY,
+      }).catch(() => {});
+      let outcome;
+      try {
+        outcome = await runPlannotator(file, prepared.environment, requestID);
+      } catch (error) {
+        await unavailable();
+        throw error;
+      }
+      if (outcome.cancelled) {
+        await unavailable();
+        return text("The review was cancelled before a decision. Nothing was approved.", true);
+      }
+      let decision;
+      try {
+        if (outcome.code !== 0) throw new Error(`Plannotator exited with ${outcome.code ?? outcome.signal}.`);
+        decision = parseDecision(outcome.stdout);
+      } catch (error) {
+        await unavailable();
+        return text(`Plannotator ended without a decision (${error.message}). Nothing was approved; submit again to reopen the review.`, true);
+      }
+      let note = "";
+      try {
+        await nativeCall(launch.socketPath, "mosaic_codex_review_delivered", {
+          task_id: launch.taskID, review_id: prepared.review_id, session_capability: launch.capability,
+          review_capability: prepared.environment.MOSAIC_TASK_REVIEW_CAPABILITY,
+          session_id: sessionID, session_file: sessionFile, working_directory: launch.workingDirectory,
+          plan_path: file, sha256: hash, decision: decision.approved ? "approved" : "changes_requested",
+          feedback: decision.feedback,
+        });
+      } catch (error) {
+        note = ` Mosaic could not record this review (${error.message}); its page was left open.`;
+      }
+      if (decision.approved) {
+        return text(`Plannotator: approved. This approval applies only to the exact reviewed text (SHA-256 ${hash}), not to later edits, and does not by itself authorize implementation unless that text is the agreed implementation plan.${note}`);
+      }
+      return text(`Plannotator: the reviewer requested changes. Revise and resubmit with mosaic_submit_plan.\n\n${decision.feedback}${note}`);
+    } finally {
+      review = null;
+    }
+  }
+
+  function runPlannotator(file, returned, requestID) {
+    const env = reviewEnvironment(environment, returned);
+    const child = spawnProcess(launch.plannotator, ["annotate", file, "--gate", "--json"], {
+      env, cwd: launch.workingDirectory, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let cancelled = false;
+    child.stdout?.setEncoding?.("utf8");
+    child.stdout?.on("data", (chunk) => { stdout += chunk; });
+    child.stderr?.on?.("data", () => {});
+    active.set(requestID, { child, cancel: () => { cancelled = true; child.kill("SIGTERM"); } });
+    return new Promise((resolve, reject) => {
+      child.once("error", (error) => { active.delete(requestID); reject(error); });
+      child.once("close", (code, signal) => {
+        active.delete(requestID);
+        resolve({ code, signal, stdout, cancelled });
+      });
+    });
+  }
+
+  async function callTool(params, requestID) {
+    const meta = params?._meta;
+    try {
+      if (params?.name === "mosaic_task_bind") {
+        await bind(meta);
+        return text(`Bound to Mosaic Task ${launch.taskID}. Session ${sessionID}.`);
+      }
+      if (params?.name === "mosaic_submit_plan") {
+        const call = submitPlan(params.arguments, meta, requestID);
+        const settled = call.catch(() => {});
+        inflight.add(settled);
+        try { return await call; } finally { inflight.delete(settled); }
+      }
+      return text(`Unknown tool ${params?.name}.`, true);
+    } catch (error) {
+      return text(error.message ?? String(error), true);
+    }
+  }
+
+  return {
+    callTool,
+    cancel(requestID) { active.get(requestID)?.cancel(); },
+    /// The agent closed the transport: end the review child, then give Mosaic a
+    /// moment to hear that the review ended before the process exits.
+    async shutdown(graceMs = 3000) {
+      for (const entry of active.values()) entry.child.kill("SIGTERM");
+      if (inflight.size === 0) return;
+      let timer;
+      await Promise.race([
+        Promise.all([...inflight]),
+        new Promise((resolve) => { timer = setTimeout(resolve, graceMs); }),
+      ]);
+      clearTimeout(timer);
+    },
+    async handle(message) {
+      const { id, method, params } = message;
+      if (method === "initialize") {
+        return { id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} },
+          serverInfo: { name: `mosaic-${label.toLowerCase()}-task`, version: "1" } } };
+      }
+      if (method === "ping") return { id, result: {} };
+      if (method === "tools/list") return { id, result: { tools: TOOLS } };
+      if (method === "tools/call") return { id, result: await callTool(params, id) };
+      if (id === undefined) return null;
+      return { id, error: { code: -32601, message: `Method not found: ${method}` } };
+    },
+  };
+}
+
+export async function main(env = process.env) {
+  const file = env[LAUNCH_ENV];
+  if (!file) throw new Error(`${LAUNCH_ENV} is not set.`);
+  const launch = JSON.parse(await readFile(file, "utf8"));
+  const bridge = createBridge(launch, { env });
+  const lines = createInterface({ input: process.stdin });
+  const write = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  lines.on("line", (line) => {
+    if (!line.trim()) return;
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message.method === "notifications/cancelled") {
+      bridge.cancel(message.params?.requestId);
+      return;
+    }
+    bridge.handle(message).then((reply) => { if (reply) write(reply); },
+      (error) => { if (message.id !== undefined) write({ id: message.id, error: { code: -32603, message: String(error.message ?? error) } }); });
+  });
+  process.stdout.on("error", () => {});
+  lines.on("close", () => { bridge.shutdown().finally(() => process.exit(0)); });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exit(1); });
+}

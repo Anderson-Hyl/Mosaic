@@ -134,8 +134,19 @@ public final class TerminalSessionStore {
   private var hostedBindings: [CanvasNodeID: AgentTileConfiguration] = [:]
   /// Session ids already stored on tiles, so a probe does not steal one.
   public var boundAgentSessionIDs: () -> Set<UUID> = { [] }
+  /// True for a Prime tile that has not recorded its session file yet.
+  public var needsPrimeSession: (CanvasNodeID) -> Bool = { _ in false }
+  private var primeListInFlight: Set<CanvasNodeID> = []
+  private var primeAttempts: [CanvasNodeID: Int] = [:]
+  private var primeNextAttempt: [CanvasNodeID: Date] = [:]
+  private static let primeRetryInterval: TimeInterval = 3
+  private static let primeMaxAttempts = 30
   /// A shell's process tree is running an agent Mosaic did not launch itself.
   public var onHostedAgent: ((CanvasNodeID, AgentTileConfiguration) -> Void)?
+  /// Called when a tile's shell process ends (delegate callback, or when the
+  /// finished session is reaped, because SwiftTerm can lose the exit event).
+  /// May fire twice for one exit; handlers must be idempotent.
+  public var onProcessEnded: ((CanvasNodeID) -> Void)?
   /// Rewrites Shift+Enter for every live session. SwiftTerm cannot be
   /// subclassed for `keyDown`/`doCommand` from outside its module (`public`
   /// overrides, not `open`), so a local event monitor is the seam.
@@ -381,6 +392,7 @@ public final class TerminalSessionStore {
     sessionStartedAt.removeValue(forKey: id)
     hostedBindings.removeValue(forKey: id)
     lastOutputAt.removeValue(forKey: id)
+    onProcessEnded?(id)
     return true
   }
 
@@ -417,6 +429,7 @@ public final class TerminalSessionStore {
     }
     view.onProcessTerminated = { [weak self] code in
       self?.attention.processExited(for: id, exitCode: code)
+      self?.onProcessEnded?(id)
     }
     view.onOutput = { [weak self] in
       self?.noteOutput(for: id)
@@ -497,6 +510,53 @@ public final class TerminalSessionStore {
     )
   }
 
+  /// Prime cannot be given a session id, so a fresh start is unbound until its
+  /// process tree shows up in `prime-agent list --json`. Runs off the main
+  /// thread, at most one list per tile in flight, and only for tiles that ask.
+  private func discoverPrimeSession(for id: CanvasNodeID, view: MosaicTerminalView, table: ProcessTable.Image) {
+    guard needsPrimeSession(id), !primeListInFlight.contains(id) else {
+      primeAttempts[id] = nil
+      return
+    }
+    let shellPid = view.process.shellPid
+    guard shellPid > 0 else { return }
+    let pids = table.relatedPids(
+      shellPid: shellPid,
+      foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd))
+    guard table.snapshots(in: pids).contains(where: { AgentTool.hosted(in: $0) == .prime }) else {
+      primeAttempts[id] = nil
+      return
+    }
+    let now = Date()
+    if let next = primeNextAttempt[id], next > now { return }
+    let attempts = primeAttempts[id, default: 0]
+    guard attempts < Self.primeMaxAttempts else { return }
+    primeAttempts[id] = attempts + 1
+    primeNextAttempt[id] = now.addingTimeInterval(Self.primeRetryInterval)
+    primeListInFlight.insert(id)
+    let directory = sessionDirectories[id]
+    let bound = boundAgentSessionIDs()
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      let listed = PrimeSessionLister.list()
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.primeListInFlight.remove(id)
+        guard let listed, self.needsPrimeSession(id) else { return }
+        // Re-read the tree: the list is a moment old and the tile may have moved on.
+        guard let view = self.sessions[id], view.process.running, view.process.shellPid > 0 else { return }
+        let fresh = ProcessTable.load().relatedPids(
+          shellPid: view.process.shellPid,
+          foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd))
+        guard case let .bound(reference) = PrimeSessionDiscovery.match(
+          treePids: fresh, sessions: listed, tileWorkingDirectory: directory,
+          boundElsewhere: bound.union(self.boundAgentSessionIDs()))
+        else { return }
+        self.primeAttempts[id] = nil
+        self.onHostedAgent?(id, AgentTileConfiguration(tool: .prime).bindingPrimeSession(reference))
+      }
+    }
+  }
+
   private func probeForeground() {
     let discoverHosts = onHostedAgent != nil && !sessions.isEmpty
     let table = discoverHosts ? ProcessTable.load() : nil
@@ -512,6 +572,7 @@ public final class TerminalSessionStore {
         for: id
       )
       if let table, let locator {
+        discoverPrimeSession(for: id, view: view, table: table)
         guard
           let hosted = hostedAgent(
             for: id,

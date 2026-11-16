@@ -142,6 +142,19 @@ public final class CanvasWorkspaceViewController: NSViewController {
   public var onWebAddressSubmitted: ((CanvasNodeID, WebAddress) -> Void)?
   /// Create-menu Web… / Window…: the sheet lives above this controller.
   public var onBindSurfaceRequested: ((CanvasNodeKind, CanvasPoint) -> Void)?
+  public var onStartTask: ((CanvasNodeID) -> Void)?
+  public var onStartTaskAtPoint: ((CanvasPoint, CanvasViewport) -> Void)?
+  public var onEnterTask: ((CanvasNodeID, CanvasViewport) -> Void)?
+  public var onReconnectTask: ((CanvasNodeID) -> Void)?
+  public var onReviewPrimeTask: ((CanvasNodeID) -> Void)?
+  /// A session the user picked for an unbound Prime tile; the app feature
+  /// validates and records it.
+  public var onBindPrimeSession: ((CanvasNodeID, PrimeSessionDiscovery.ListedSession) -> Void)?
+  public var onClearPrimeSession: ((CanvasNodeID) -> Void)?
+  /// Test seam for the picker's session source. Blocking; runs off the main thread.
+  public var primeSessionSource: @Sendable () -> [PrimeSessionDiscovery.ListedSession]? = {
+    PrimeSessionLister.list()
+  }
   /// A page dragged onto the canvas — bind it as a web tile.
   public var onPagesDropped: (([WebAddress], CanvasPoint) -> Void)?
   /// Create-menu Worktree…: the sheet lives above this controller.
@@ -434,6 +447,19 @@ public final class CanvasWorkspaceViewController: NSViewController {
     // `workspaceMembershipChanged` is intentionally left as the canvas-only
     // compatibility callback. AppFeature receives the richer production route
     // above, which also includes any fill-layout projection.
+    workspace.canvasView.callbacks.taskImmersionRequested = { [weak self] id in
+      guard let self else { return }
+      self.onEnterTask?(id, self.cameraViewport ?? self.store.viewport)
+    }
+    workspace.canvasView.callbacks.taskImmersionExitRequested = { [weak self] in
+      self?.store.send(.taskImmersionExited)
+    }
+    workspace.canvasView.callbacks.taskImmersionSurfaceRequested = { [weak self] id in
+      self?.store.send(.taskImmersionSurfaceRequested(id))
+    }
+    workspace.canvasView.callbacks.taskImmersionJumpRequested = { [weak self] in
+      self?.onJumpPalette?()
+    }
     workspace.canvasView.callbacks.pathFocused = { [weak self] id, path in
       self?.onPathFocused?(id, path)
     }
@@ -690,7 +716,14 @@ public final class CanvasWorkspaceViewController: NSViewController {
     let host = maximizeHostWindow
     maximizeHostWindow = nil
     host?.makeKeyAndOrderFront(nil)
+    if let immersion = store.taskImmersion, store.focusedNodeID == immersion.presentedNodeID {
+      workspaceView.canvasView.beginEditing(immersion.presentedNodeID)
+    }
     onMaximizePresentationChanged?()
+  }
+
+  public func refreshTerminalSession(for id: CanvasNodeID) {
+    workspaceView?.canvasView.refreshTerminalSession(for: id)
   }
 
   public func apply(theme: MosaicTheme) {
@@ -780,7 +813,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public func performSteppedZoom(direction: CanvasFeature.ZoomStepDirection) {
-    guard !store.isPresentingMaximize else { return }
+    guard !store.isPresentingMaximize, !store.isPresentingTask else { return }
     let start = cameraViewport ?? store.viewport
     let target = CanvasFeature.viewportBySettingZoom(
       current: start,
@@ -792,7 +825,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public func performResetZoom() {
-    guard !store.isPresentingMaximize else { return }
+    guard !store.isPresentingMaximize, !store.isPresentingTask else { return }
     let start = cameraViewport ?? store.viewport
     let target = CanvasFeature.viewportBySettingZoom(current: start, zoom: 1, subject: nil)
     guard target != start else { return }
@@ -800,7 +833,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public func performFitAllTiles() {
-    guard !store.isPresentingMaximize else { return }
+    guard !store.isPresentingMaximize, !store.isPresentingTask else { return }
     guard let frame = CanvasFeature.nodesFrame(nodes: store.nodes) else { return }
     let start = cameraViewport ?? store.viewport
     let target = CanvasViewport(
@@ -839,7 +872,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   }
 
   public func performMoveToOpenSpace(_ requestedTarget: OpenSpaceTarget) {
-    guard !store.isPresentingMaximize else { return }
+    guard !store.isPresentingMaximize, !store.isPresentingTask else { return }
     let target = Self.openSpaceTarget(requestedTarget)
     if CanvasFeature.isAlreadyInOpenSpace(
       nodes: store.nodes,
@@ -1176,6 +1209,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onCreateWorktree?(worldPoint)
       return
     }
+    if id == "task.start" {
+      onStartTaskAtPoint?(worldPoint, cameraViewport ?? store.viewport)
+      return
+    }
     if id == Self.fitWorkspaceItemID {
       if let regionID = contextRegionID,
         let region = store.workspaces.first(where: { $0.id == regionID })
@@ -1279,6 +1316,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
       ),
       .separator,
     ]
+    if !isPresentingMaximize {
+      entries.append(.item(MosaicContextMenuItem(
+        id: "task.start", title: "Start Task…", systemImage: "checklist"
+      )))
+    }
     entries.append(contentsOf: AgentTool.promoted.map { .item(agentItem($0)) })
     entries.append(
       .item(
@@ -1406,7 +1448,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
             title: "Terminal",
             systemImage: "terminal"
           ),
-        ] + AgentTool.allCases.map(agentItem)
+        ] + (isPresentingMaximize ? [] : [MosaicContextMenuItem(
+          id: "task.start", title: "Start Task…", systemImage: "checklist"
+        )]) + AgentTool.allCases.map(agentItem)
       ),
       NewItemSheetSection(
         title: "Project",
@@ -1574,6 +1618,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
     usedDigits: Set<Int>,
     windowStream: WindowStreamMenuState? = nil,
     web: WebMenuState? = nil,
+    isPiTaskSession: Bool = false,
+    isPrimeTaskSession: Bool = false,
+    canBindPrimeSession: Bool = false,
+    canClearPrimeSession: Bool = false,
+    isTaskSession: Bool = false,
     isPresentingMaximize: Bool = false,
     destinations: [(id: UUID, name: String)] = [],
     workspaceMembership: UUID? = nil,
@@ -1581,6 +1630,38 @@ public final class CanvasWorkspaceViewController: NSViewController {
   ) -> [MosaicContextMenuEntry] {
     var entries: [MosaicContextMenuEntry] = []
     entries.append(.section("Tile"))
+    if kind == .terminal || kind == .agent {
+      if isTaskSession {
+        entries.append(.item(MosaicContextMenuItem(
+          id: "task.enter", title: "Enter Task", systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
+        )))
+      } else {
+        entries.append(.item(MosaicContextMenuItem(
+          id: "task.start", title: "Start Task…", systemImage: "checklist"
+        )))
+      }
+      if isPiTaskSession {
+        entries.append(.item(MosaicContextMenuItem(
+          id: "task.reconnect", title: "Reconnect Task", systemImage: "arrow.clockwise"
+        )))
+      }
+      if isPrimeTaskSession {
+        entries.append(.item(MosaicContextMenuItem(
+          id: "task.review.prime", title: "Review Markdown…", systemImage: "doc.text.magnifyingglass"
+        )))
+      }
+      if canBindPrimeSession {
+        entries.append(.item(MosaicContextMenuItem(
+          id: Self.primeBindItemID, title: "Bind Prime Session…", systemImage: "link",
+          accessibilityHelp: "Choose a live Prime session for this tile. Nothing is picked automatically."
+        )))
+      }
+      if canClearPrimeSession {
+        entries.append(.item(MosaicContextMenuItem(
+          id: Self.primeClearItemID, title: "Unbind Prime Session", systemImage: "link.badge.minus"
+        )))
+      }
+    }
     // A menu row speaks its neighbours' glyph language. The face itself is the
     // content where a profile *is* the subject — the tile's title chrome, the
     // picker's lineup and its header mark — not in a list of commands.
@@ -1824,6 +1905,11 @@ public final class CanvasWorkspaceViewController: NSViewController {
         usedDigits: usedByOthers,
         windowStream: windowStream,
         web: web,
+        isPiTaskSession: node.agentTool?.taskCapability != nil && node.agentConfiguration?.requiresExplicitResume == true,
+        isPrimeTaskSession: node.agentTool == .prime && store.taskSessionTileIDs.contains(node.id),
+        canBindPrimeSession: PrimeManualBinding.isBindable(node, taskOwners: store.taskSessionTileIDs),
+        canClearPrimeSession: PrimeManualBinding.isClearable(node, taskOwners: store.taskSessionTileIDs),
+        isTaskSession: store.taskSessionTileIDs.contains(node.id),
         isPresentingMaximize: store.isPresentingMaximize,
         destinations: moveDestinations,
         workspaceMembership: node.workspaceID,
@@ -1836,6 +1922,23 @@ public final class CanvasWorkspaceViewController: NSViewController {
       onSelect: { [weak self] selected in
         guard let self else { return }
         switch selected {
+        case "task.enter":
+          self.onEnterTask?(id, self.cameraViewport ?? self.store.viewport)
+        case "task.start":
+          self.onStartTask?(id)
+          return
+        case "task.reconnect":
+          self.onReconnectTask?(id)
+          return
+        case "task.review.prime":
+          self.onReviewPrimeTask?(id)
+          return
+        case Self.primeBindItemID:
+          self.presentPrimeSessionPicker(for: id, event: event)
+          return
+        case Self.primeClearItemID:
+          self.onClearPrimeSession?(id)
+          return
         case Self.chooseWindowItemID:
           self.onChooseWindow?(id)
           return
@@ -1900,6 +2003,61 @@ public final class CanvasWorkspaceViewController: NSViewController {
         }
       }
     )
+  }
+
+  /// Lists live Prime sessions (read-only `prime-agent list --json`) and lets
+  /// the user pick one. Rows held by another tile or a task are shown disabled.
+  private func presentPrimeSessionPicker(for nodeID: CanvasNodeID, event: NSEvent) {
+    let source = primeSessionSource
+    Task { [weak self] in
+      let listed = await Task.detached(priority: .userInitiated) { source() }.value
+      guard let self, store.nodes[id: nodeID] != nil, let anchor = workspaceView?.canvasView else { return }
+      guard let listed else {
+        onStatusMessage?("Could not read Prime sessions. Is prime-agent installed?")
+        return
+      }
+      let sessions = listed.filter { !$0.isChild && $0.lifecycle == "live" }
+      guard !sessions.isEmpty else {
+        onStatusMessage?("No live Prime sessions to bind.")
+        return
+      }
+      let entries = Self.primeSessionPickerEntries(
+        sessions: sessions, tileID: nodeID, nodes: Array(store.nodes), taskOwners: store.taskSessionTileIDs)
+      MosaicContextMenu.present(
+        entries: entries, showsSearch: sessions.count > 8, theme: theme,
+        relativeTo: anchor, event: event,
+        onSelect: { [weak self] selected in
+          guard selected.hasPrefix(Self.primePickPrefix),
+            let uuid = UUID(uuidString: String(selected.dropFirst(Self.primePickPrefix.count))),
+            let session = sessions.first(where: { $0.sessionID == uuid })
+          else { return }
+          self?.onBindPrimeSession?(nodeID, session)
+        })
+    }
+  }
+
+  static func primeSessionPickerEntries(
+    sessions: [PrimeSessionDiscovery.ListedSession], tileID: CanvasNodeID,
+    nodes: [CanvasNode], taskOwners: Set<CanvasNodeID>
+  ) -> [MosaicContextMenuEntry] {
+    var entries: [MosaicContextMenuEntry] = [.section("Live Prime sessions")]
+    for session in sessions {
+      let held = PrimeManualBinding.holder(
+        of: session.sessionID, excluding: tileID, nodes: nodes, taskOwners: taskOwners)
+      let message = (session.firstMessage ?? "(no message)")
+        .split(whereSeparator: \.isNewline).first.map(String.init) ?? "(no message)"
+      let shortMessage = message.count > 48 ? String(message.prefix(48)) + "…" : message
+      let folder = URL(fileURLWithPath: session.workingDirectory).lastPathComponent
+      let heldNote = held == nil ? "" : " (in use)"
+      entries.append(.item(MosaicContextMenuItem(
+        id: primePickPrefix + session.sessionID.uuidString.lowercased(),
+        title: "\(shortMessage) · \(folder) · \(session.sessionID.uuidString.lowercased().prefix(8))\(heldNote)",
+        systemImage: "terminal",
+        isEnabled: held == nil,
+        accessibilityHelp: "\(session.workingDirectory)\n\(session.sessionID.uuidString.lowercased())"
+      )))
+    }
+    return entries
   }
 
   private func presentGitDirectoryPicker(for nodeID: CanvasNodeID) {
@@ -2284,6 +2442,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
   static let cloneBottomItemID = "mosaic.clone.bottom"
   static let renameTileItemID = "mosaic.tile.rename"
   static let profileTileItemID = "mosaic.tile.profile"
+  static let primeBindItemID = "mosaic.tile.prime.bind"
+  static let primeClearItemID = "mosaic.tile.prime.clear"
+  static let primePickPrefix = "mosaic.tile.prime.pick."
   static let fitTileItemID = "mosaic.fit-tile"
   static let openSpaceTileItemID = "mosaic.tile.open-space"
   static let openSpaceWorkspaceItemID = "mosaic.open-space-workspace"

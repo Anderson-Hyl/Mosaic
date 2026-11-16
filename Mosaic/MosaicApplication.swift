@@ -1,12 +1,23 @@
 import AppKit
 import Dependencies
+import MosaicCore
 import MosaicFeatures
 import MosaicPersistence
 
 @main
 @MainActor
 enum MosaicApplication {
+  /// Held for the life of the process; see `MosaicInstanceLock`.
+  private static var instanceLock: MosaicInstanceLock?
+
   static func main() {
+    // Before the database opens: a second copy hands off to the first and exits.
+    guard let lock = MosaicInstanceLock.acquire(at: MosaicInstanceLock.defaultFile) else {
+      activateRunningCopy()
+      exit(0)
+    }
+    instanceLock = lock
+
     prepareDependencies {
       try! $0.bootstrapDatabase()
     }
@@ -17,6 +28,16 @@ enum MosaicApplication {
     application.setActivationPolicy(.regular)
     application.mainMenu = buildMainMenu(delegate: applicationDelegate)
     application.run()
+  }
+
+  /// Brings the copy that holds the lock forward. Same bundle id means same
+  /// build flavour, so Debug and Release never pick each other.
+  private static func activateRunningCopy() {
+    guard let identifier = Bundle.main.bundleIdentifier else { return }
+    let me = ProcessInfo.processInfo.processIdentifier
+    NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+      .first { $0.processIdentifier != me }?
+      .activate()
   }
 
   /// Minimal main menu. Without one, none of the standard key equivalents

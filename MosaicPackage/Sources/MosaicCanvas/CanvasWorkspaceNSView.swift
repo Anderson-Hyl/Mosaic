@@ -152,6 +152,7 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private var isPresentingMaximize = false
+  private var isPresentingTask = false
   private var isOverviewing = false
   private var nodeCount = 0
   private var workspaceCount = 0
@@ -169,6 +170,7 @@ public final class CanvasWorkspaceNSView: NSView {
   private var attentionNextProfile: AgentProfile?
   private var attentionNextTitle: String?
   private var attentionToSoundtrack: NSLayoutConstraint?
+  private var attentionTop: NSLayoutConstraint?
   private lazy var attentionAtTrailing = attentionPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
   private var pathFocus: RoomPathFocus?
 
@@ -266,6 +268,8 @@ public final class CanvasWorkspaceNSView: NSView {
     roomAfterLobby = roomPill.leadingAnchor.constraint(equalTo: lobbyButton.trailingAnchor, constant: 8)
     roomAtLeading = roomPill.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12)
 
+    attentionTop = attentionPill.topAnchor.constraint(equalTo: topAnchor, constant: 12)
+    attentionTop?.isActive = true
     NSLayoutConstraint.activate([
       canvasView.leadingAnchor.constraint(equalTo: leadingAnchor),
       canvasView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -289,8 +293,6 @@ public final class CanvasWorkspaceNSView: NSView {
       roomButton.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       soundtrackTransport.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-
-      attentionPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
 
       pathFocusPill.trailingAnchor.constraint(equalTo: attentionPill.leadingAnchor, constant: -8),
       pathFocusPill.topAnchor.constraint(equalTo: topAnchor, constant: 12),
@@ -614,16 +616,17 @@ public final class CanvasWorkspaceNSView: NSView {
 
   public func apply(snapshot: CanvasSceneSnapshot, forceViewport: Bool = false) {
     canvasView.apply(snapshot: snapshot, forceViewport: forceViewport)
-    isPresentingMaximize = snapshot.isPresentingMaximize
-    if snapshot.isPresentingMaximize {
+    isPresentingTask = snapshot.isPresentingTask
+    isPresentingMaximize = snapshot.isPresentingMaximize || isPresentingTask
+    if isPresentingMaximize {
       onDismissSidebarOverlay?()
     }
-    chromeView.isHidden = snapshot.isPresentingMaximize || navigationIsInWindowToolbar
-    minimapView.isHidden = snapshot.isPresentingMaximize
+    chromeView.isHidden = isPresentingMaximize || navigationIsInWindowToolbar
+    minimapView.isHidden = isPresentingMaximize
     refreshRoomInfoChrome()
     refreshNavigationChrome()
     sidebarButton.isHidden = true
-    if snapshot.isPresentingMaximize {
+    if isPresentingMaximize {
       roomPill.isHidden = true
     } else {
       refreshSidebarChrome()
@@ -681,16 +684,17 @@ public final class CanvasWorkspaceNSView: NSView {
   }
 
   private func renderAttentionPill() {
-    attentionToSoundtrack?.isActive = !navigationIsInWindowToolbar
-    attentionAtTrailing.isActive = navigationIsInWindowToolbar
-    if isPresentingMaximize {
+    attentionToSoundtrack?.isActive = !navigationIsInWindowToolbar && !isPresentingTask
+    attentionAtTrailing.isActive = navigationIsInWindowToolbar || isPresentingTask
+    attentionTop?.constant = isPresentingTask ? 52 : 12
+    if isPresentingMaximize && !isPresentingTask {
       attentionPill.isHidden = true
       pathFocusPill.isHidden = true
       attentionToSoundtrack?.constant = 0
       return
     }
     attentionPill.apply(count: attentionCount, titles: attentionTitles, theme: theme,
-      nextProfile: attentionNextProfile, nextTitle: attentionNextTitle)
+      nextProfile: isPresentingTask ? nil : attentionNextProfile, nextTitle: attentionNextTitle)
     attentionToSoundtrack?.constant = attentionCount > 0 ? -8 : 0
   }
 

@@ -379,6 +379,9 @@ struct WorkspaceMembershipPersistenceTests {
     migrator.registerMigration("v13 fixture") { db in
       try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"profileRaw\" TEXT").execute(db)
     }
+    migrator.registerMigration("v14 fixture") { db in
+      try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"taskReviewRaw\" TEXT").execute(db)
+    }
     try migrator.migrate(database)
 
     try database.read { db in

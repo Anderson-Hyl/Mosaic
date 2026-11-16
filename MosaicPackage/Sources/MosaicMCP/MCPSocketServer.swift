@@ -19,6 +19,7 @@ public final class MCPSocketServer: @unchecked Sendable {
   /// Guards listener and connection state; every source handler runs here.
   private let queue = DispatchQueue(label: "com.stareraadaspace.mosaic.mcp")
   private var listener: DispatchSourceRead?
+  private var socketIdentity: SocketFileIdentity?
   private var connections: [Int32: Connection] = [:]
 
   public init(socketPath: String, info: MCPServerInfo, tools: [MCPTool]) {
@@ -30,57 +31,69 @@ public final class MCPSocketServer: @unchecked Sendable {
   public func start() throws {
     try queue.sync {
       guard listener == nil else { return }
-      let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-      guard fd >= 0 else { throw MCPSocketError.posix(operation: "socket", errno: errno) }
-
-      // A previous run's socket file would make bind fail; it is dead weight
-      // once no process listens on it.
-      unlink(socketPath)
-
       var address = sockaddr_un()
       address.sun_family = sa_family_t(AF_UNIX)
       let capacity = MemoryLayout.size(ofValue: address.sun_path) - 1
       let pathBytes = Array(socketPath.utf8)
       guard pathBytes.count <= capacity else {
-        close(fd)
         throw MCPSocketError.pathTooLong(socketPath)
       }
       withUnsafeMutableBytes(of: &address.sun_path) { raw in
         raw.copyBytes(from: pathBytes)
       }
 
-      let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-      let bound = withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-          Darwin.bind(fd, $0, size)
+      let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard fd >= 0 else { throw MCPSocketError.posix(operation: "socket", errno: errno) }
+      var identity: SocketFileIdentity?
+      var started = false
+      defer {
+        if !started {
+          identity?.remove(at: socketPath)
+          close(fd)
         }
       }
-      guard bound == 0 else {
-        let code = errno
-        close(fd)
-        throw MCPSocketError.posix(operation: "bind", errno: code)
+
+      let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+      func bindSocket() -> Int32 {
+        withUnsafePointer(to: &address) {
+          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(fd, $0, size)
+          }
+        }
       }
+      var bound = bindSocket()
+      if bound != 0, errno == EADDRINUSE {
+        try removeStaleSocket(address: &address)
+        bound = bindSocket()
+      }
+      guard bound == 0 else {
+        throw MCPSocketError.posix(operation: "bind", errno: errno)
+      }
+      guard let boundIdentity = SocketFileIdentity(at: socketPath) else {
+        throw MCPSocketError.posix(operation: "bind", errno: EADDRINUSE)
+      }
+      identity = boundIdentity
       // The socket accepts semantic commands from any process that can open
       // it; keep it owner-only, like a private file.
-      chmod(socketPath, 0o600)
+      guard chmod(socketPath, 0o600) == 0 else {
+        throw MCPSocketError.posix(operation: "chmod", errno: errno)
+      }
       guard Darwin.listen(fd, 8) == 0 else {
-        let code = errno
-        close(fd)
-        throw MCPSocketError.posix(operation: "listen", errno: code)
+        throw MCPSocketError.posix(operation: "listen", errno: errno)
       }
       _ = fcntl(fd, F_SETFL, O_NONBLOCK)
 
-      let path = socketPath
       let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
       source.setEventHandler { [weak self] in
         self?.acceptPending(listenerFD: fd)
       }
       source.setCancelHandler {
         close(fd)
-        unlink(path)
       }
       source.resume()
       listener = source
+      socketIdentity = boundIdentity
+      started = true
     }
   }
 
@@ -88,14 +101,42 @@ public final class MCPSocketServer: @unchecked Sendable {
     queue.sync {
       listener?.cancel()
       listener = nil
-      // The cancel handler unlinks too, but asynchronously; a caller that
-      // stops and immediately restarts must not race the old socket file.
-      unlink(socketPath)
+      // Unlink synchronously; an old source's delayed cancellation must not
+      // remove a listener created by an immediate restart.
+      socketIdentity?.remove(at: socketPath)
+      socketIdentity = nil
       let open = connections
       connections.removeAll()
       for connection in open.values {
         connection.close()
       }
+    }
+  }
+
+  private func removeStaleSocket(address: inout sockaddr_un) throws {
+    guard let identity = SocketFileIdentity(at: socketPath) else {
+      throw MCPSocketError.posix(operation: "bind", errno: EADDRINUSE)
+    }
+    let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard probe >= 0 else { throw MCPSocketError.posix(operation: "socket", errno: errno) }
+    defer { close(probe) }
+    guard fcntl(probe, F_SETFL, O_NONBLOCK) == 0 else {
+      throw MCPSocketError.posix(operation: "fcntl", errno: errno)
+    }
+    let connected = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(probe, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    // Only an explicit refusal proves a socket stale. Success, a full
+    // backlog, or any other error leaves the existing path untouched.
+    guard connected != 0, errno == ECONNREFUSED,
+      SocketFileIdentity(at: socketPath) == identity
+    else {
+      throw MCPSocketError.posix(operation: "bind", errno: EADDRINUSE)
+    }
+    guard unlink(socketPath) == 0 else {
+      throw MCPSocketError.posix(operation: "unlink", errno: errno)
     }
   }
 
@@ -121,6 +162,25 @@ public final class MCPSocketServer: @unchecked Sendable {
       connections[clientFD] = connection
       connection.activate()
     }
+  }
+}
+
+private struct SocketFileIdentity: Equatable {
+  let device: dev_t
+  let inode: ino_t
+
+  init?(at path: String) {
+    var status = stat()
+    guard lstat(path, &status) == 0,
+      status.st_mode & S_IFMT == S_IFSOCK
+    else { return nil }
+    device = status.st_dev
+    inode = status.st_ino
+  }
+
+  func remove(at path: String) {
+    guard Self(at: path) == self else { return }
+    unlink(path)
   }
 }
 

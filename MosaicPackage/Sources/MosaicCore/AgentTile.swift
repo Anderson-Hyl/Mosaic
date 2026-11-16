@@ -13,13 +13,17 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   /// room/workspace path when the session was started after `cd` or relocated.
   public var workingDirectory: String?
   public var profile: AgentProfile?
+  public var requiresExplicitResume: Bool?
+  public var sessionFile: String?
 
   public init(tool: AgentTool, sessionID: UUID? = nil, workingDirectory: String? = nil,
-    profile: AgentProfile? = nil) {
+    profile: AgentProfile? = nil, requiresExplicitResume: Bool? = nil, sessionFile: String? = nil) {
     self.tool = tool
     self.sessionID = sessionID
     self.workingDirectory = AgentSessionLocator.trimmedPath(workingDirectory)
     self.profile = profile
+    self.requiresExplicitResume = requiresExplicitResume == true ? true : nil
+    self.sessionFile = sessionFile
   }
 
   public static func parse(content: String) -> AgentTileConfiguration? {
@@ -35,12 +39,15 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
       tool: configuration.tool,
       sessionID: configuration.sessionID,
       workingDirectory: configuration.workingDirectory,
-      profile: configuration.profile
+      profile: configuration.profile,
+      requiresExplicitResume: configuration.requiresExplicitResume,
+      sessionFile: configuration.sessionFile
     )
   }
 
   public var contentValue: String {
-    guard sessionID != nil || workingDirectory != nil || profile != nil else { return tool.rawValue }
+    guard sessionID != nil || sessionFile != nil || workingDirectory != nil || profile != nil
+      || requiresExplicitResume == true else { return tool.rawValue }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let data = try? encoder.encode(self) else { return tool.rawValue }
@@ -62,6 +69,8 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     case sessionID
     case workingDirectory
     case profile
+    case requiresExplicitResume
+    case sessionFile
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -70,6 +79,8 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     try container.encodeIfPresent(sessionID, forKey: .sessionID)
     try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
     try container.encodeIfPresent(profile, forKey: .profile)
+    try container.encodeIfPresent(requiresExplicitResume, forKey: .requiresExplicitResume)
+    try container.encodeIfPresent(sessionFile, forKey: .sessionFile)
   }
 }
 
@@ -79,11 +90,13 @@ extension AgentTool {
   /// Claude accepts a predetermined UUID. Grok assigns its own id, so a first
   /// start is just `grok` (with `--cwd` so the transcript lands where we look)
   /// and a later start is `--resume`. Codex is the same shape without `--cwd`.
+  /// Pi recovery needs its exact file; missing or mismatched references return nil.
   public func startupCommand(
     sessionID: UUID,
     resuming: Bool,
-    workingDirectory: String? = nil
-  ) -> String {
+    workingDirectory: String? = nil,
+    sessionFile: String? = nil
+  ) -> String? {
     let id = sessionID.uuidString.lowercased()
     switch self {
     case .claude:
@@ -93,6 +106,26 @@ extension AgentTool {
       return resuming ? "\(launch) --resume \(id)" : launch
     case .codex:
       return resuming ? "codex resume \(id)" : "codex"
+    case .pi:
+      guard resuming else { return "pi --session-id \(id)" }
+      guard let sessionFile, let workingDirectory,
+        (try? PiTaskSessionReference(
+          sessionID: sessionID, sessionFile: sessionFile, workingDirectory: workingDirectory
+        )) != nil,
+        let quoted = AgentLaunch.terminalQuoted(sessionFile)
+      else { return nil }
+      return "pi --session \(quoted)"
+    case .prime:
+      // Prime cannot be given a session id on first start. A later start must
+      // name the exact saved session file, never "latest" or `--continue`.
+      guard resuming else { return "prime-agent" }
+      guard let sessionFile, let workingDirectory,
+        (try? PrimeTaskSessionReference(
+          sessionID: sessionID, sessionFile: sessionFile, workingDirectory: workingDirectory
+        )) != nil,
+        let quoted = AgentLaunch.terminalQuoted(sessionFile)
+      else { return nil }
+      return "prime-agent --resume \(quoted)"
     }
   }
 
@@ -131,6 +164,8 @@ public struct AgentSessionLocator: Equatable, Sendable {
       return grokTranscriptExists(sessionID: id, workingDirectory: cwd)
     case .codex:
       return codexTranscriptExists(sessionID: id)
+    case .pi, .prime:
+      return false
     }
   }
 
@@ -508,6 +543,12 @@ public enum AgentLaunch {
     locator: AgentSessionLocator = AgentSessionLocator()
   ) -> AgentLaunchPlan? {
     guard var configuration = node.agentConfiguration else { return nil }
+    guard configuration.requiresExplicitResume != true else { return nil }
+    if configuration.tool == .pi,
+      configuration.sessionID != nil || configuration.sessionFile != nil
+    {
+      return nil
+    }
     let implicitID = node.id.rawValue
     let sessionID: UUID
     var content: String
@@ -552,9 +593,10 @@ public enum AgentLaunch {
         sessionID: sessionID,
         workingDirectory: directory
       )
-    var command = configuration.tool.startupCommand(
-      sessionID: sessionID, resuming: resuming, workingDirectory: directory
-    )
+    guard var command = configuration.tool.startupCommand(
+      sessionID: sessionID, resuming: resuming, workingDirectory: directory,
+      sessionFile: configuration.sessionFile
+    ) else { return nil }
     if configuration.tool == .claude, let profile = configuration.profile,
       let quoted = terminalQuoted(profile.launchInstructions)
     {
@@ -614,7 +656,7 @@ public enum AgentLaunch {
         workingDirectory: workingDirectory,
         excluding: excluding
       )
-    case .claude:
+    case .claude, .pi, .prime:
       nil
     }
   }

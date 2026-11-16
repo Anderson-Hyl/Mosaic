@@ -40,6 +40,15 @@ public final class MosaicAgentServer {
   /// through the reducer as before.
   public var performCanvasUndoRedo: ((AppFeature.Action) -> Void)?
   public var closeRoomSessions: (@MainActor (UUID) async -> Void)?
+  public var prepareTaskReview: ((UUID, String?) async throws -> TaskReviewRouter.PreparedReview)?
+  public var confirmTaskSession: ((UUID, String, UUID, String, String, Bool) async throws -> Void)?
+  public var startPiTask: ((CanvasNodeID, String, String, String) async throws -> UUID)?
+  public var reconnectPiTask: ((UUID) throws -> Void)?
+  public var openTaskReview: ((UUID, String, PlannotatorReviewURL) async throws -> CanvasNodeID)?
+  public var completeTaskReview: ((TaskReviewHandoff, String, String) async throws -> Void)?
+  public var bindCodexTask: ((UUID, String, UUID, String?) async throws -> String)?
+  public var completeCodexReview: ((CodexReviewDelivery, String, String) async throws -> Void)?
+  public var abandonCodexReview: ((UUID, UUID, String, String) async throws -> Void)?
 
   public init(
     store: StoreOf<AppFeature>,
@@ -57,8 +66,9 @@ public final class MosaicAgentServer {
     self.attention = attention
   }
 
-  public func start(socketPath: String = MCPEndpoint.socketPath()) {
-    guard server == nil else { return }
+  @discardableResult
+  public func start(socketPath: String = MCPEndpoint.socketPath()) -> Bool {
+    guard server == nil else { return true }
     let server = MCPSocketServer(
       socketPath: socketPath,
       info: MCPServerInfo(
@@ -74,8 +84,10 @@ public final class MosaicAgentServer {
       )
       try server.start()
       self.server = server
+      return true
     } catch {
       reportIssue("MCP server failed to start on \(socketPath): \(error)")
+      return false
     }
   }
 
@@ -139,6 +151,15 @@ public final class MosaicAgentServer {
       focusWindowSourceTool(),
       unbindWindowTool(),
       setWebAddressTool(),
+      startPiTaskTool(),
+      reconnectPiTaskTool(),
+      confirmTaskSessionTool(),
+      prepareTaskReviewTool(),
+      openTaskReviewTool(),
+      taskReviewDeliveredTool(),
+      bindCodexTaskTool(),
+      codexReviewDeliveredTool(),
+      codexReviewUnavailableTool(),
     ]
     #if DEBUG
       tools.append(contentsOf: [
@@ -248,6 +269,14 @@ public final class MosaicAgentServer {
             "directory": state.roomDirectory.map(JSONValue.string) ?? .null,
           ]),
           "soundtrack": state.soundtrack.map(soundtrackJSON) ?? .null,
+          "tasks": .array(state.tasks.map { task in
+            .object([
+              "id": .string(task.id.uuidString), "title": .string(task.title),
+              "goal": .string(task.goal),
+              "source_tile_id": .string(task.sourceTileID.rawValue.uuidString),
+              "session_tile_id": .string(task.sessionTileID.rawValue.uuidString),
+            ])
+          }),
           "active_workspace_id": state.activeWorkspaceID.map { .string($0.uuidString) } ?? .null,
           "viewport": .object([
             "center_x": .number(state.canvas.viewport.center.x),
@@ -302,11 +331,15 @@ public final class MosaicAgentServer {
                 "content": .string(node.content),
                 "shortcut_digit": node.shortcutDigit.map { .number(Double($0)) } ?? .null,
               ]
+              if let review = node.taskReview {
+                tile["task_review"] = .object(["task_id": .string(review.taskID.uuidString)])
+              }
               if node.kind == .agent {
                 // Readable back under the name it was written with, rather
                 // than as a raw string in `content`.
                 tile["agent"] = node.agentTool.map { .string($0.rawValue) } ?? .null
                 tile["session_id"] = node.agentSessionID.map { .string($0.uuidString) } ?? .null
+                tile["session_file"] = node.agentConfiguration?.sessionFile.map(JSONValue.string) ?? .null
               }
               if node.kind == .windowStream {
                 // The binding is stored in `content` as JSON; spelling it out
@@ -1749,6 +1782,232 @@ public final class MosaicAgentServer {
     }
   }
 
+  private func startPiTaskTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_start_task",
+      description: "Start a new Pi Task conversation from a source terminal or agent tile. Pi receives the goal and writes a plan for explicit review. Uses installed Pi and Plannotator and existing Pi model authorization; can read and edit the project. Never replaces the source session or installs dependencies.",
+      inputSchema: objectSchema(properties: [
+        "source_tile_id": stringProperty("Source terminal or agent tile on the loaded canvas."),
+        "title": stringProperty("Task title."), "goal": stringProperty("Goal and constraints."),
+        "working_directory": stringProperty("Existing absolute project folder."),
+      ], required: ["source_tile_id", "title", "goal", "working_directory"])
+    ) { @MainActor [weak self] arguments in
+      guard let start = self?.startPiTask,
+        let title = arguments["title"]?.stringValue,
+        let goal = arguments["goal"]?.stringValue,
+        let directory = arguments["working_directory"]?.stringValue
+      else { throw MCPToolFailure("Pi Task creation is unavailable.") }
+      let source = CanvasNodeID(rawValue: try parseUUID(arguments["source_tile_id"], field: "source_tile_id"))
+      let id = try await start(source, title, goal, directory)
+      return .object(["task_id": .string(id.uuidString)])
+    }
+  }
+
+  private func reconnectPiTaskTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_reconnect_task",
+      description: "Explicitly reconnect a disconnected Pi Task using its exact saved session file and UUID. Refuses while its owner is running or if its transcript is missing; never creates a replacement conversation.",
+      inputSchema: objectSchema(properties: ["task_id": stringProperty("Mosaic Task id.")], required: ["task_id"])
+    ) { @MainActor [weak self] arguments in
+      guard let reconnect = self?.reconnectPiTask else { throw MCPToolFailure("Task recovery is unavailable.") }
+      try reconnect(parseUUID(arguments["task_id"], field: "task_id"))
+      return .object(["started": .bool(true), "identity_confirmation_pending": .bool(true)])
+    }
+  }
+
+  private func confirmTaskSessionTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_task_session_ready",
+      description: "Acknowledge the exact Pi session for a Mosaic-owned Task launch. Requires the private runtime grant; never discovers or replaces a conversation.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."), "capability": stringProperty("Private launch grant."),
+        "session_id": stringProperty("Actual Pi session UUID."),
+        "session_file": stringProperty("Exact absolute Pi session file."),
+        "working_directory": stringProperty("Actual Pi working directory."),
+        "durable": booleanProperty("True only after the session header exists on disk."),
+      ], required: ["task_id", "capability", "session_id", "session_file", "working_directory", "durable"])
+    ) { @MainActor [weak self] arguments in
+      guard let confirm = self?.confirmTaskSession,
+        let capability = arguments["capability"]?.stringValue,
+        let file = arguments["session_file"]?.stringValue,
+        let directory = arguments["working_directory"]?.stringValue,
+        let durable = arguments["durable"]?.boolValue
+      else { throw MCPToolFailure("The Task session cannot be confirmed.") }
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      let sessionID = try parseUUID(arguments["session_id"], field: "session_id")
+      try await confirm(taskID, capability, sessionID, file, directory, durable)
+      return .object(["confirmed": .bool(true)])
+    }
+  }
+
+  private func prepareTaskReviewTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_prepare_task_review",
+      description: "Prepare one Plannotator review launch for an existing Mosaic Task. Returns per-launch environment for a new process; it does not start a review, type into a terminal, or alter a running agent.",
+      inputSchema: objectSchema(
+        properties: [
+          "task_id": stringProperty("Stable Mosaic Task id."),
+          "session_capability": stringProperty("Runtime grant held by the connected Task session."),
+        ], required: ["task_id"]
+      )
+    ) { @MainActor [weak self] arguments in
+      guard let self, let prepare = self.prepareTaskReview else {
+        throw MCPToolFailure("Task review routing is unavailable.")
+      }
+      let taskID = try parseUUID(arguments["task_id"], field: "task_id")
+      let launch = try await prepare(taskID, arguments["session_capability"]?.stringValue)
+      return .object([
+        "review_id": .string(launch.id.uuidString),
+        "environment": .object(launch.environment.mapValues(JSONValue.string)),
+      ])
+    }
+  }
+
+  private func openTaskReviewTool() -> MCPTool {
+    MCPTool(
+      name: TaskReviewRoute.toolName,
+      description: "Receive a localhost Plannotator page from a prepared Mosaic Task review launch. Runtime URL only; never changes a web homepage or the current camera. Requires the launch capability.",
+      inputSchema: objectSchema(
+        properties: [
+          "review_id": stringProperty("Id returned by mosaic_prepare_task_review."),
+          "capability": stringProperty("Runtime launch capability."),
+          "url": stringProperty("Exact local Plannotator URL."),
+        ], required: ["review_id", "capability", "url"]
+      )
+    ) { @MainActor [weak self] arguments in
+      guard let self, let open = self.openTaskReview else {
+        throw MCPToolFailure("Task review routing is unavailable.")
+      }
+      let id = try parseUUID(arguments["review_id"], field: "review_id")
+      guard let capability = arguments["capability"]?.stringValue,
+        let rawURL = arguments["url"]?.stringValue,
+        let url = PlannotatorReviewURL(rawURL)
+      else { throw MCPToolFailure("A valid local review URL and capability are required.") }
+      let tileID = try await open(id, capability, url)
+      return .object(["tile_id": .string(tileID.rawValue.uuidString)])
+    }
+  }
+
+  private func taskReviewDeliveredTool() -> MCPTool {
+    MCPTool(
+      name: TaskReviewReceipt.handoffToolName,
+      description: "Confirm a prepared Task review result persisted in its exact bound Pi session. Requires both private grants and the durable receipt entry. Never approves a plan or changes another review.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."),
+        "review_id": stringProperty("Exact prepared review id."),
+        "session_capability": stringProperty("Private session launch grant."),
+        "review_capability": stringProperty("Private review launch grant."),
+        "session_id": stringProperty("Exact Pi session UUID."),
+        "session_file": stringProperty("Exact absolute session file."),
+        "working_directory": stringProperty("Bound project directory."),
+        "receipt_entry_id": stringProperty("Persisted custom-message entry id."),
+      ], required: [
+        "task_id", "review_id", "session_capability", "review_capability",
+        "session_id", "session_file", "working_directory", "receipt_entry_id",
+      ])
+    ) { @MainActor [weak self] arguments in
+      guard let complete = self?.completeTaskReview,
+        let sessionCapability = arguments["session_capability"]?.stringValue,
+        let reviewCapability = arguments["review_capability"]?.stringValue,
+        let file = arguments["session_file"]?.stringValue,
+        let directory = arguments["working_directory"]?.stringValue,
+        let entryID = arguments["receipt_entry_id"]?.stringValue, !entryID.isEmpty
+      else { throw MCPToolFailure("The Task review delivery cannot be confirmed.") }
+      let handoff = TaskReviewHandoff(
+        taskID: try parseUUID(arguments["task_id"], field: "task_id"),
+        reviewID: try parseUUID(arguments["review_id"], field: "review_id"),
+        sessionID: try parseUUID(arguments["session_id"], field: "session_id"),
+        sessionFile: file, workingDirectory: directory, receiptEntryID: entryID
+      )
+      try await complete(handoff, sessionCapability, reviewCapability)
+      return .object(["confirmed": .bool(true)])
+    }
+  }
+
+  private func bindCodexTaskTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_codex_task_bind",
+      description: "Adopt the exact Codex session id reported by the Codex process Mosaic launched for a Task. Requires the private launch grant. Never discovers a conversation by folder or recency; a different id for the same launch is refused.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."), "capability": stringProperty("Private launch grant."),
+        "session_id": stringProperty("Codex thread id from the tool call metadata."),
+        "config_dir": stringProperty("Optional absolute Claude config directory the launched Claude uses."),
+      ], required: ["task_id", "capability", "session_id"])
+    ) { @MainActor [weak self] arguments in
+      guard let bind = self?.bindCodexTask, let capability = arguments["capability"]?.stringValue else {
+        throw MCPToolFailure("The Codex Task session cannot be confirmed.")
+      }
+      let file = try await bind(
+        try parseUUID(arguments["task_id"], field: "task_id"), capability,
+        try parseUUID(arguments["session_id"], field: "session_id"), arguments["config_dir"]?.stringValue)
+      return .object(["confirmed": .bool(true), "session_file": .string(file)])
+    }
+  }
+
+  private func codexReviewDeliveredTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_codex_review_delivered",
+      description: "Record that a blocking Plannotator review for a bound Codex Task returned its decision. Mosaic re-reads the reviewed file and checks its SHA-256 against the reported one. Requires both private grants. Never approves anything itself.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."), "review_id": stringProperty("Exact prepared review id."),
+        "session_capability": stringProperty("Private session launch grant."),
+        "review_capability": stringProperty("Private review launch grant."),
+        "session_id": stringProperty("Exact Codex session UUID."),
+        "session_file": stringProperty("Exact absolute rollout file."),
+        "working_directory": stringProperty("Bound project directory."),
+        "plan_path": stringProperty("Exact reviewed Markdown file."),
+        "sha256": stringProperty("SHA-256 of the exact reviewed bytes."),
+        "decision": stringProperty("approved or changes_requested."),
+        "feedback": stringProperty("Reviewer feedback; empty on approval."),
+      ], required: [
+        "task_id", "review_id", "session_capability", "review_capability", "session_id",
+        "session_file", "working_directory", "plan_path", "sha256", "decision",
+      ])
+    ) { @MainActor [weak self] arguments in
+      guard let complete = self?.completeCodexReview,
+        let sessionCapability = arguments["session_capability"]?.stringValue,
+        let reviewCapability = arguments["review_capability"]?.stringValue,
+        let file = arguments["session_file"]?.stringValue,
+        let directory = arguments["working_directory"]?.stringValue,
+        let path = arguments["plan_path"]?.stringValue, let sha = arguments["sha256"]?.stringValue,
+        let raw = arguments["decision"]?.stringValue,
+        let decision = ["approved": TaskReviewDecision.approved, "changes_requested": .changesRequested][raw]
+      else { throw MCPToolFailure("The Codex review delivery cannot be confirmed.") }
+      let handoff = TaskReviewHandoff(
+        taskID: try parseUUID(arguments["task_id"], field: "task_id"),
+        reviewID: try parseUUID(arguments["review_id"], field: "review_id"),
+        sessionID: try parseUUID(arguments["session_id"], field: "session_id"),
+        sessionFile: file, workingDirectory: directory, receiptEntryID: "sha256:" + sha
+      )
+      try await complete(
+        CodexReviewDelivery(handoff: handoff, decision: decision, planPath: path, sha256: sha,
+          feedback: arguments["feedback"]?.stringValue ?? ""),
+        sessionCapability, reviewCapability)
+      return .object(["confirmed": .bool(true)])
+    }
+  }
+
+  private func codexReviewUnavailableTool() -> MCPTool {
+    MCPTool(
+      name: "mosaic_codex_review_unavailable",
+      description: "Record that a blocking Plannotator review for a bound Codex Task ended without a decision (Esc, cancelled, or Plannotator exited). The review tile stays and shows that the review ended; the binding is kept and nothing is approved. Requires both private grants.",
+      inputSchema: objectSchema(properties: [
+        "task_id": stringProperty("Mosaic Task id."), "review_id": stringProperty("Exact prepared review id."),
+        "session_capability": stringProperty("Private session launch grant."),
+        "review_capability": stringProperty("Private review launch grant."),
+      ], required: ["task_id", "review_id", "session_capability", "review_capability"])
+    ) { @MainActor [weak self] arguments in
+      guard let abandon = self?.abandonCodexReview,
+        let sessionCapability = arguments["session_capability"]?.stringValue,
+        let reviewCapability = arguments["review_capability"]?.stringValue
+      else { throw MCPToolFailure("The Codex review state cannot be confirmed.") }
+      try await abandon(
+        try parseUUID(arguments["task_id"], field: "task_id"),
+        try parseUUID(arguments["review_id"], field: "review_id"), sessionCapability, reviewCapability)
+      return .object(["confirmed": .bool(true)])
+    }
+  }
+
   // MARK: Terminal runtime
 
   private func startTerminalTool() -> MCPTool {
@@ -1777,6 +2036,9 @@ public final class MosaicAgentServer {
       let id = CanvasNodeID(rawValue: try parseUUID(arguments["tile_id"], field: "tile_id"))
       let node = try requireTerminalNode(id: id, store: store)
       let focus = arguments["focus"]?.boolValue ?? true
+      if node.agentConfiguration?.requiresExplicitResume == true, !terminalRuntime.isRunning(id) {
+        throw MCPToolFailure("Task session is disconnected. Automatic resume is disabled; reconnect the exact conversation first.")
+      }
 
       let directory = workingDirectory(for: node, store: store)
       let bound = Set(
@@ -2119,6 +2381,9 @@ public final class MosaicAgentServer {
           "Tile \(id.rawValue.uuidString) is a \(node.kind.rawValue) tile; only a web "
             + "tile has a homepage."
         )
+      }
+      guard node.taskReview == nil else {
+        throw MCPToolFailure("A task review has a runtime page, not an editable homepage.")
       }
       let address = try parseWebAddress(arguments["url"])
       store.send(.webAddressSubmitted(nodeID: id, address: address))

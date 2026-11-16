@@ -278,6 +278,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   /// Sticky tiles only, `StickyColor` raw value; nil elsewhere.
   public var stickyColorRaw: String?
   public var profileRaw: String?
+  public var taskReviewRaw: String?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -296,6 +297,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     shortcutDigit: Int? = nil,
     stickyColorRaw: String? = nil,
     profileRaw: String? = nil,
+    taskReviewRaw: String? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -313,6 +315,7 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
     self.shortcutDigit = shortcutDigit
     self.stickyColorRaw = stickyColorRaw
     self.profileRaw = profileRaw
+    self.taskReviewRaw = taskReviewRaw
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -325,6 +328,17 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
   public var stickyColor: StickyColor? {
     get { stickyColorRaw.flatMap(StickyColor.init(rawValue:)) }
     set { stickyColorRaw = newValue?.rawValue }
+  }
+
+  public var taskReview: TaskReviewBinding? {
+    get {
+      taskReviewRaw.flatMap { try? JSONDecoder().decode(TaskReviewBinding.self, from: Data($0.utf8)) }
+    }
+    set {
+      taskReviewRaw = newValue.map {
+        String(decoding: try! JSONEncoder().encode($0), as: UTF8.self)
+      }
+    }
   }
 
   public var frame: CanvasRect {
@@ -349,7 +363,8 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       workspaceID: workspaceID,
       shortcutDigit: shortcutDigit,
       stickyColor: stickyColor,
-      profile: profileRaw.flatMap { try? JSONDecoder().decode(AgentProfile.self, from: Data($0.utf8)) }
+      profile: profileRaw.flatMap { try? JSONDecoder().decode(AgentProfile.self, from: Data($0.utf8)) },
+      taskReview: taskReview
     )
   }
 
@@ -375,8 +390,40 @@ public nonisolated struct Tile: Hashable, Identifiable, Sendable {
       shortcutDigit: node.shortcutDigit,
       stickyColorRaw: node.stickyColor?.rawValue,
       profileRaw: node.profile.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) },
+      taskReviewRaw: node.taskReview.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) },
       createdAt: createdAt,
       updatedAt: updatedAt
+    )
+  }
+}
+
+/// References survive tile deletion so a missing source or owner stays explicit.
+@Table("mosaicTasks")
+public nonisolated struct MosaicTaskRecord: Hashable, Identifiable, Sendable {
+  public let id: UUID
+  public var title: String
+  public var goal: String
+  public var sourceTileID: UUID
+  public var sessionTileID: UUID
+  public var createdAt: Date
+
+  public init(task: MosaicTask) {
+    id = task.id
+    title = task.title
+    goal = task.goal
+    sourceTileID = task.sourceTileID.rawValue
+    sessionTileID = task.sessionTileID.rawValue
+    createdAt = task.createdAt
+  }
+
+  public var mosaicTask: MosaicTask {
+    MosaicTask(
+      id: id,
+      title: title,
+      goal: goal,
+      sourceTileID: CanvasNodeID(rawValue: sourceTileID),
+      sessionTileID: CanvasNodeID(rawValue: sessionTileID),
+      createdAt: createdAt
     )
   }
 }

@@ -20,6 +20,7 @@ let package = Package(
     // stdio shim onto the in-process semantic MCP server an agent talks to.
     .executable(name: "mosaic", targets: ["mosaic"]),
     .executable(name: "mosaic-mcp", targets: ["MosaicMCPShim"]),
+    .executable(name: "mosaic-plannotator-browser", targets: ["MosaicPlannotatorBrowser"]),
   ],
   dependencies: [
     .package(
@@ -93,6 +94,7 @@ let package = Package(
           package: "swift-composable-architecture"
         ),
       ],
+      resources: [.copy("Resources/PiTask"), .copy("Resources/CodexTask")],
       linkerSettings: [
         .linkedFramework("ApplicationServices"),
         .linkedFramework("MediaPlayer"),
@@ -104,6 +106,10 @@ let package = Package(
     .executableTarget(
       name: "MosaicMCPShim",
       dependencies: ["MosaicMCP"]
+    ),
+    .executableTarget(
+      name: "MosaicPlannotatorBrowser",
+      dependencies: ["MosaicMCP", "MosaicCore"]
     ),
     .target(
       name: "MosaicPersistence",
@@ -171,7 +177,7 @@ let package = Package(
     ),
     .testTarget(
       name: "MosaicMCPTests",
-      dependencies: ["MosaicMCP"]
+      dependencies: ["MosaicMCP", "MosaicCore"]
     ),
     .testTarget(
       name: "MosaicPersistenceTests",

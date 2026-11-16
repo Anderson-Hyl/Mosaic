@@ -69,6 +69,29 @@ struct AgentTileTests {
     return condition()
   }
 
+  @Test func explicitTaskReconnectAttachesTheReplacementWithoutStartingAnotherSession() throws {
+    let sessions = TerminalSessionStore(configuration: echoingChild)
+    var node = agentNode(.pi)
+    node.content = AgentTileConfiguration(tool: .pi, sessionID: UUID(), requiresExplicitResume: true).contentValue
+    let view = TerminalNodeView(node: node, tier: .live, theme: .standard, sessions: sessions)
+    view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+    defer { sessions.closeAll() }
+    #expect(!sessions.hasSession(for: node.id))
+    _ = sessions.startOrReuse(for: node.id)
+    view.refreshSession()
+    view.layoutSubtreeIfNeeded()
+    let original = try #require(sessions.session(for: node.id))
+    sessions.closeSession(for: node.id)
+    view.processTerminated(source: original, exitCode: 0)
+    _ = sessions.startOrReuse(for: node.id)
+    let replacement = try #require(sessions.session(for: node.id))
+    #expect(replacement !== original)
+    view.refreshSession()
+    view.layoutSubtreeIfNeeded()
+    #expect(replacement.superview != nil)
+    #expect(sessions.session(for: node.id) === replacement)
+  }
+
   @Test func toolIsCarriedByTheNodeItself() {
     #expect(agentNode(.claude).agentTool == .claude)
     #expect(agentNode(.grok).agentTool?.command == "grok")
