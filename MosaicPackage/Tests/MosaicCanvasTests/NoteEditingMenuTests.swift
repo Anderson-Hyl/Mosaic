@@ -127,16 +127,27 @@ struct NoteEditingMenuTests {
       textView.menu(for: rightClick(in: window, at: NSPoint(x: 400, y: 300))),
       "right-click inside an editing note must offer the text menu"
     )
+    // Match on actions, not titles: the menu is localized to the system
+    // language (a Chinese system shows 剪切 / 拷贝 / 粘贴).
     let titles = menu.items.map(\.title)
-    for expected in ["Cut", "Copy", "Paste"] {
-      #expect(titles.contains(expected), "text menu is missing \(expected): \(titles)")
+    let actions = Set(menu.items.compactMap(\.action))
+    for (name, expected) in [
+      ("Cut", #selector(NSText.cut(_:))), ("Copy", #selector(NSText.copy(_:))),
+      ("Paste", #selector(NSText.paste(_:))),
+    ] {
+      #expect(actions.contains(expected), "text menu is missing \(name): \(titles)")
     }
     // Deliberately not asserting the Font submenu: AppKit includes it based
     // on process-level font-panel state that varies between test runs. The
     // view opts in (`usesFontPanel = true`); which extras the system offers
     // around that is its business, not this test's.
-    for expected in ["Spelling and Grammar", "Substitutions", "Transformations"] {
-      #expect(titles.contains(expected), "text menu is missing the \(expected) submenu: \(titles)")
+    let submenuActions = menu.items.compactMap(\.submenu).map { Set($0.items.compactMap(\.action)) }
+    for (name, expected) in [
+      ("Spelling and Grammar", #selector(NSTextView.toggleContinuousSpellChecking(_:))),
+      ("Substitutions", #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:))),
+      ("Transformations", #selector(NSResponder.uppercaseWord(_:))),
+    ] {
+      #expect(submenuActions.contains { $0.contains(expected) }, "text menu is missing the \(name) submenu: \(titles)")
     }
   }
 

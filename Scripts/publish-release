@@ -80,7 +80,7 @@ def update_download_page(source, url, version, preview=False):
     label = f"Download Mosaic {html.escape(version)}"
     if preview:
         label += " preview"
-    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl" href="{html.escape(url, quote=True)}">{label}</a>'
+    link = f'<a id="mosaic-download-link" class="btn btn-lg btn-xl mosaic-download-link" href="{html.escape(url, quote=True)}">{label}</a>'
     pattern = r'<a\b[^>]*\bid="mosaic-download-link"[^>]*>.*?</a>|<span\b[^>]*aria-disabled="true"[^>]*>Download coming soon</span>'
     output, count = re.subn(pattern, lambda _: link, source, flags=re.DOTALL)
     if count == 0:
@@ -90,13 +90,13 @@ def update_download_page(source, url, version, preview=False):
             "macOS 15+ · Apple silicon<br>"
             "Preview: Developer ID signed, not notarized. First open may need "
             "System Settings ▸ Privacy &amp; Security ▸ Open Anyway."
-            if preview else "macOS 15+<br>Local-first. No account."
+            if preview else "macOS 15+ · Apple silicon<br>Local-first. No account."
         ),
         "mosaic-download-disclaimer": (
             "Preview: Developer ID signed, not notarized. First open may need "
             "System Settings ▸ Privacy &amp; Security ▸ Open Anyway. "
             "Requires macOS 15+ on Apple silicon. No account, no sync."
-            if preview else "Requires macOS 15+. No account, no sync."
+            if preview else "Requires macOS 15+ on Apple silicon. No account, no sync."
         ),
     }
     for element_id, inner in notes.items():

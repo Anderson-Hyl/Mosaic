@@ -251,6 +251,9 @@ class PublicationTests(unittest.TestCase):
         self.assertNotIn("preview", released)
         self.assertNotIn("not notarized", released)
         self.assertIn("Local-first. No account.", released)
+        # The build is arm64-only; a released page must still say so.
+        self.assertEqual(released.count("Apple silicon"), 2)
+        self.assertEqual(released.count('class="btn btn-lg btn-xl mosaic-download-link"'), 2)
 
     def test_preview_without_download_notes_stops_publication(self):
         source = '<span class="btn btn-disabled" aria-disabled="true">Download coming soon</span>'
