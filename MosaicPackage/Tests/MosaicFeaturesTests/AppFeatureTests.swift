@@ -36,6 +36,7 @@ struct AppFeatureTests {
       $0.canvas.backgroundStyle = .grid
     }
     await store.receive(\.soundtrackLoaded)
+    await store.receive(\.tasksLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = [
         RoomOutline(
@@ -68,6 +69,7 @@ struct AppFeatureTests {
       $0.roomDirectory = seededDirectory
     }
     await store.receive(\.soundtrackLoaded)
+    await store.receive(\.tasksLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = seededOutline(includingLobby: true)
     }
@@ -117,6 +119,7 @@ struct AppFeatureTests {
       $0.canvas.backgroundStyle = .grid
     }
     await store.receive(\.soundtrackLoaded)
+    await store.receive(\.tasksLoaded)
     await store.receive(\.outlineLoaded) {
       $0.outline = [
         RoomOutline(

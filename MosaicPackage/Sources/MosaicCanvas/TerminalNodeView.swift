@@ -14,6 +14,7 @@ final class TerminalNodeView: NSView {
   var onRequestToggleMaximize: (() -> Void)?
   var onRequestClose: (() -> Void)?
   var onRequestSettings: (() -> Void)?
+  var onRequestEnterTask: (() -> Void)?
   /// An agent tile remembered a session id Mosaic did not choose (Codex).
   var onSessionBound: ((String) -> Void)?
   /// Session ids already stored on other agent tiles, so Codex adoption
@@ -25,6 +26,8 @@ final class TerminalNodeView: NSView {
   private var theme: MosaicTheme
   private var isSelected = false
   private var isMaximized = false
+  private var isTaskSession = false
+  private var isTaskImmersed = false
   private var paintedTheme: MosaicTheme?
   private var paintedTier: NodeRenderTier?
   private var paintedSelected: Bool?
@@ -35,6 +38,12 @@ final class TerminalNodeView: NSView {
   private let avatarView = AgentAvatarView(frame: .zero)
   private var titleLeadingConstraint: NSLayoutConstraint?
   private let emptyState = TileEmptyState()
+  private let enterTaskButton = TileTitleBarButton(
+    systemImage: "rectangle.inset.filled",
+    accessibilityLabel: "Enter Task"
+  )
+  private var badgeToSettingsConstraint: NSLayoutConstraint?
+  private var badgeToTaskConstraint: NSLayoutConstraint?
   private let settingsButton = TileTitleBarButton(
     systemImage: "gearshape",
     accessibilityLabel: "Tile Settings"
@@ -74,6 +83,7 @@ final class TerminalNodeView: NSView {
   private var lastExitCode: Int32?
   private var appliedNode: CanvasNode?
   private var sessionBindTask: Task<Void, Never>?
+  private var isObservingAttention = false
 
   private let padding: CGFloat = 12
   private let titleToBody: CGFloat = 6
@@ -108,6 +118,8 @@ final class TerminalNodeView: NSView {
     emptyState.onAction = { [weak self] in self?.startFreshSession() }
     addSubview(emptyState)
 
+    enterTaskButton.translatesAutoresizingMaskIntoConstraints = false
+    enterTaskButton.isHidden = true
     settingsButton.translatesAutoresizingMaskIntoConstraints = false
     maximizeButton.translatesAutoresizingMaskIntoConstraints = false
     closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -115,12 +127,14 @@ final class TerminalNodeView: NSView {
     shortcutBadge.translatesAutoresizingMaskIntoConstraints = false
     attentionDot.translatesAutoresizingMaskIntoConstraints = false
     attentionTag.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(enterTaskButton)
     addSubview(settingsButton)
     addSubview(maximizeButton)
     addSubview(closeButton)
     addSubview(shortcutBadge)
     addSubview(attentionDot)
     addSubview(attentionTag)
+    enterTaskButton.onActivate = { [weak self] in self?.onRequestEnterTask?() }
     settingsButton.onActivate = { [weak self] in self?.onRequestSettings?() }
     maximizeButton.onActivate = { [weak self] in self?.onRequestToggleMaximize?() }
     closeButton.onActivate = { [weak self] in self?.onRequestClose?() }
@@ -144,6 +158,12 @@ final class TerminalNodeView: NSView {
     )
     titleLeadingConstraint = titleLabel.leadingAnchor.constraint(
       equalTo: attentionDot.trailingAnchor, constant: 7)
+    badgeToSettingsConstraint = shortcutBadge.trailingAnchor.constraint(
+      lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -8
+    )
+    badgeToTaskConstraint = shortcutBadge.trailingAnchor.constraint(
+      lessThanOrEqualTo: enterTaskButton.leadingAnchor, constant: -8
+    )
     NSLayoutConstraint.activate([
       attentionDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       attentionDot.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -161,10 +181,7 @@ final class TerminalNodeView: NSView {
       attentionTag.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
       shortcutBadge.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
-      shortcutBadge.trailingAnchor.constraint(
-        lessThanOrEqualTo: settingsButton.leadingAnchor,
-        constant: -8
-      ),
+      badgeToSettingsConstraint!,
 
       emptyState.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
       emptyState.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -padding),
@@ -179,6 +196,8 @@ final class TerminalNodeView: NSView {
 
       settingsButton.trailingAnchor.constraint(equalTo: maximizeButton.leadingAnchor, constant: -2),
       settingsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+      enterTaskButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -2),
+      enterTaskButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
     ])
 
     observeAttention(for: node.id)
@@ -197,7 +216,7 @@ final class TerminalNodeView: NSView {
   deinit {
     MainActor.assumeIsolated {
       sessionBindTask?.cancel()
-      sessions.attention.unobserve(nodeID)
+      if isObservingAttention { sessions.attention.unobserve(nodeID) }
       detachTerminal()
     }
   }
@@ -240,6 +259,7 @@ final class TerminalNodeView: NSView {
     settingsButton.isHidden = tier == .thumbnail
     maximizeButton.isHidden = tier == .thumbnail
     closeButton.isHidden = tier == .thumbnail
+    updateTaskChrome()
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
     shortcutBadge.isHidden = tier == .thumbnail
     // The attention mark is the selected-stroke exception: thumbnail hides
@@ -263,6 +283,10 @@ final class TerminalNodeView: NSView {
       lastExitCode = sessions.attention.record(for: node.id)?.exitCode
       attachedTerminal = nil
     }
+    if shellDidExit, sessions.isRunning(node.id) {
+      shellDidExit = false
+      lastExitCode = nil
+    }
     updateStatusText()
 
     switch tier {
@@ -284,7 +308,12 @@ final class TerminalNodeView: NSView {
       }
 
     case .live:
-      if shellDidExit {
+      if node.agentConfiguration?.requiresExplicitResume == true, !sessions.hasSession(for: node.id) {
+        wantsTerminal = false
+        mayStartSession = false
+        detachTerminal()
+        emptyState.isHidden = false
+      } else if shellDidExit {
         wantsTerminal = false
         mayStartSession = false
         detachTerminal()
@@ -301,7 +330,28 @@ final class TerminalNodeView: NSView {
     restoreFirstResponderIfNeeded()
   }
 
+  func setTaskPresentation(isTaskSession: Bool, isImmersed: Bool) {
+    self.isTaskSession = isTaskSession
+    self.isTaskImmersed = isImmersed
+    updateTaskChrome()
+  }
+
+  private func updateTaskChrome() {
+    let showsEntry = isTaskSession && !isTaskImmersed && tier != .thumbnail
+    enterTaskButton.isHidden = !showsEntry
+    badgeToSettingsConstraint?.isActive = !showsEntry
+    badgeToTaskConstraint?.isActive = showsEntry
+    enterTaskButton.setProminent(isMaximized)
+    enterTaskButton.apply(tint: theme.colors.grayText)
+  }
+
+  func refreshSession() {
+    guard let node = appliedNode else { return }
+    apply(node: node, tier: tier, theme: theme, isSelected: isSelected, isMaximized: isMaximized)
+  }
+
   private func observeAttention(for id: CanvasNodeID) {
+    isObservingAttention = true
     sessions.attention.observe(id) { [weak self] in
       self?.applyAttention()
     }
@@ -366,8 +416,11 @@ final class TerminalNodeView: NSView {
   private func updateStatusText() {
     let subject = launchSubject ?? "shell"
     let message: String
-    let action: String
-    if let lastExitCode {
+    let action: String?
+    if appliedNode?.agentConfiguration?.requiresExplicitResume == true, !sessions.isRunning(nodeID) {
+      message = "Task session is disconnected. Reconnect its exact conversation before continuing."
+      action = nil
+    } else if let lastExitCode {
       message = "\(subject) exited (\(lastExitCode))"
       action = "Restart"
     } else if shellDidExit {
@@ -395,6 +448,7 @@ final class TerminalNodeView: NSView {
   /// Starts a shell on a tile that has none — after `exit`, or on a tile that
   /// was never opened.
   func startFreshSession() {
+    guard appliedNode?.agentConfiguration?.requiresExplicitResume != true else { return }
     refreshLaunchPlan()
     shellDidExit = false
     lastExitCode = nil
@@ -423,7 +477,8 @@ final class TerminalNodeView: NSView {
   /// everything to the shell, including scroll wheel and the scroller.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
-    if settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
+    if (!enterTaskButton.isHidden && enterTaskButton.frame.contains(local))
+      || settingsButton.frame.contains(local) || maximizeButton.frame.contains(local)
       || closeButton.frame.contains(local)
     {
       return super.hitTest(point)
@@ -435,7 +490,7 @@ final class TerminalNodeView: NSView {
     // A maximized tile's own frame is a rendering fiction — the canvas's resize
     // handle would be grabbing geometry the tile is not actually laid out at, so
     // the corner belongs to the content instead while maximized.
-    if !isMaximized, resizeHandleRect.contains(local) { return nil }
+    if !isMaximized, !isTaskImmersed, resizeHandleRect.contains(local) { return nil }
     guard tier == .live else { return nil }
     // No shell to hand the click to. Take it here rather than letting the
     // status label swallow it, so a click can start one.
@@ -488,7 +543,7 @@ final class TerminalNodeView: NSView {
   private func restoreFirstResponderIfNeeded() {
     guard let window, let attachedTerminal else { return }
     if tier == .live {
-      guard attachedTerminal.window === window,
+      guard !isTaskImmersed, attachedTerminal.window === window,
         window.firstResponder !== attachedTerminal
       else { return }
       window.makeFirstResponder(attachedTerminal)
@@ -566,6 +621,18 @@ final class TerminalNodeView: NSView {
     )
   }
 
+  func detachBorrowedSession() {
+    wantsTerminal = false
+    mayStartSession = false
+    sessionBindTask?.cancel()
+    sessionBindTask = nil
+    if isObservingAttention {
+      sessions.attention.unobserve(nodeID)
+      isObservingAttention = false
+    }
+    detachTerminal()
+  }
+
   private func detachTerminal() {
     guard let attachedTerminal, attachedTerminal.superview === self else {
       self.attachedTerminal = nil
@@ -617,6 +684,7 @@ final class TerminalNodeView: NSView {
     titleLabel.textColor = theme.colors.text
     emptyState.applyColors()
     shortcutBadge.textColor = theme.colors.tertiaryText
+    enterTaskButton.apply(tint: theme.colors.grayText)
     settingsButton.apply(tint: theme.colors.grayText)
     maximizeButton.apply(tint: theme.colors.grayText)
     closeButton.apply(tint: theme.colors.grayText)

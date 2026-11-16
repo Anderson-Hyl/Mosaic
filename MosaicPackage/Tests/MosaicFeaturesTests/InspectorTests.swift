@@ -129,6 +129,7 @@ struct InspectorTests {
       root.requestInspectedWorkspaceDeletion(workspaceID)
     } changes: {
       $0.workspaceDelete = WorkspaceDeleteTarget(workspaceID: workspaceID, name: "Project", tileCount: 1)
+      $0.canvas.suspendsTaskInputFocus = true
     }
     let confirming = store.state
     root.requestInspectedWorkspaceDeletion(workspaceID)
@@ -562,7 +563,10 @@ struct InspectorTests {
     let opened = store.withState { $0 }
     expectNoDifference(opened.workspaceRename?.workspaceID, workspaceID)
     expectNoDifference(opened.workspaceRename?.name, initial.canvas.workspaceDomains[0].name)
-    expectNoDifference(opened.canvas, initial.canvas)
+    // The rename sheet is modal, which only suspends Task input focus.
+    var expectedCanvas = initial.canvas
+    expectedCanvas.suspendsTaskInputFocus = true
+    expectNoDifference(opened.canvas, expectedCanvas)
     root.editInspectedWorkspaceIdentity(workspaceID)
     expectNoDifference(store.withState { $0 }, opened)
     store.send(.workspaceRenameCancelled)

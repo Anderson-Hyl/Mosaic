@@ -116,9 +116,12 @@ struct NewItemSheetTests {
     #expect(
       byTitle["Run"] == [
         CanvasNodeKind.terminal.rawValue,
+        "task.start",
         "mosaic.agent.claude",
         "mosaic.agent.codex",
         "mosaic.agent.grok",
+        "mosaic.agent.pi",
+        "mosaic.agent.prime",
       ]
     )
     #expect(
@@ -259,6 +262,9 @@ struct NewItemSheetTests {
 
     sheet.moveHighlightForTesting(dRow: 1, dCol: 0)
     #expect(sheet.highlightedIDForTesting() == CanvasNodeKind.terminal.rawValue)
+
+    sheet.moveHighlightForTesting(dRow: 1, dCol: 0)
+    #expect(sheet.highlightedIDForTesting() == "mosaic.agent.pi")
 
     sheet.moveHighlightForTesting(dRow: 1, dCol: 0)
     #expect(sheet.highlightedIDForTesting() == CanvasNodeKind.files.rawValue)

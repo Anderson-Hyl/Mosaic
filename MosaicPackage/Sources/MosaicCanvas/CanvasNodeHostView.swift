@@ -31,6 +31,8 @@ final class CanvasNodeHostView: NSView {
   }
 
   func prepareForRemoval() {
+    (contentView as? TerminalNodeView)?.detachBorrowedSession()
+    (contentView as? WebNodeView)?.detachBorrowedPage()
     (contentView as? GitNodeView)?.detachOutline()
     (contentView as? FilesNodeView)?.detachOutline()
   }

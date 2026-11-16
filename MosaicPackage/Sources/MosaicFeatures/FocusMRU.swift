@@ -32,6 +32,13 @@ extension AppFeature.State {
   /// layer glides, the way keyboard zoom does.
   mutating func adoptFocusedTile(_ id: CanvasNodeID) {
     guard canvas.nodes[id: id] != nil else { return }
+    if let immersion = canvas.taskImmersion {
+      if id == immersion.sessionTileID {
+        canvas.showTaskSurface(nil)
+        return
+      }
+      canvas.exitTaskImmersion(restoringOrigin: false)
+    }
     canvas.focusedNodeID = id
     canvas.selection = [id]
     if canvas.isPresentingMaximize {

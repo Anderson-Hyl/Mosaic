@@ -16,6 +16,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
   public var maximizedRegionID: UUID?
   public var backgroundStyle: CanvasBackgroundStyle
   public var isOverviewing: Bool
+  public var taskImmersion: TaskImmersion?
+  public var taskSessionTileIDs: Set<CanvasNodeID>
+  public var suspendsTaskInputFocus: Bool
 
   public init(
     workspaces: [CanvasWorkspaceRegion] = [],
@@ -26,7 +29,10 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     maximizedNodeID: CanvasNodeID? = nil,
     maximizedRegionID: UUID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid,
-    isOverviewing: Bool = false
+    isOverviewing: Bool = false,
+    taskImmersion: TaskImmersion? = nil,
+    taskSessionTileIDs: Set<CanvasNodeID> = [],
+    suspendsTaskInputFocus: Bool = false
   ) {
     self.workspaces = workspaces
     self.nodes = nodes
@@ -37,6 +43,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
     self.isOverviewing = isOverviewing
+    self.taskImmersion = taskImmersion
+    self.taskSessionTileIDs = taskSessionTileIDs
+    self.suspendsTaskInputFocus = suspendsTaskInputFocus
   }
 
   /// Feature-facing initializer. Durable workspace values and compatibility
@@ -52,7 +61,10 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     maximizedNodeID: CanvasNodeID? = nil,
     maximizedRegionID: UUID? = nil,
     backgroundStyle: CanvasBackgroundStyle = .grid,
-    isOverviewing: Bool = false
+    isOverviewing: Bool = false,
+    taskImmersion: TaskImmersion? = nil,
+    taskSessionTileIDs: Set<CanvasNodeID> = [],
+    suspendsTaskInputFocus: Bool = false
   ) {
     self.workspaces = workspaceDomains.map { workspace in
       let presentation = workspacePresentations.first { $0.id == workspace.id }
@@ -69,6 +81,9 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
     self.maximizedRegionID = maximizedRegionID
     self.backgroundStyle = backgroundStyle
     self.isOverviewing = isOverviewing
+    self.taskImmersion = taskImmersion
+    self.taskSessionTileIDs = taskSessionTileIDs
+    self.suspendsTaskInputFocus = suspendsTaskInputFocus
   }
 
   public func node(id: CanvasNodeID) -> CanvasNode? {
@@ -89,6 +104,8 @@ public struct CanvasSceneSnapshot: Equatable, Sendable {
       $0.id == maximizedRegionID && $0.frame.width > 0 && $0.frame.height > 0
     }
   }
+
+  public var isPresentingTask: Bool { taskImmersion != nil && !isOverviewing }
 
   /// True while a tile or a region takes over the viewport.
   public var isPresentingMaximize: Bool {
@@ -200,6 +217,10 @@ public struct CanvasSceneCallbacks: Sendable {
   /// Harness-only workspace chrome callbacks. They carry semantic identities
   /// or the one completed anchor edit; feature state remains the sole owner of
   /// focus, fold, reveal, and persistence decisions.
+  public var taskImmersionRequested: @MainActor @Sendable (CanvasNodeID) -> Void = { _ in }
+  public var taskImmersionExitRequested: @MainActor @Sendable () -> Void = {}
+  public var taskImmersionSurfaceRequested: @MainActor @Sendable (CanvasNodeID?) -> Void = { _ in }
+  public var taskImmersionJumpRequested: @MainActor @Sendable () -> Void = {}
   public var workspaceHubSelected: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceHubNavigationRequested: @MainActor @Sendable (UUID) -> Void = { _ in }
   public var workspaceHubAnchorCommitted:

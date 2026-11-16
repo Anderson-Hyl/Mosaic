@@ -30,6 +30,30 @@ packages:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.9.6
 targets:
+  MosaicPlannotatorBrowser:
+    type: tool
+    productName: mosaic-plannotator-browser
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: MosaicPackage/Sources/MosaicPlannotatorBrowser
+    settings:
+      base:
+        PRODUCT_NAME: mosaic-plannotator-browser
+        PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic.plannotator-browser
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: J24ZKG6Q2X
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Release:
+          ARCHS: arm64
+          EXCLUDED_ARCHS: x86_64
+    dependencies:
+      - package: MosaicPackage
+        product: MosaicMCP
+      - package: MosaicPackage
+        product: MosaicCore
   Mosaic:
     type: application
     platform: macOS
@@ -99,6 +123,12 @@ targets:
           EXCLUDED_ARCHS: x86_64
           INFOPLIST_FILE: .build/Generated/Mosaic.Release-Info.plist
     dependencies:
+      - target: MosaicPlannotatorBrowser
+        embed: true
+        link: false
+        codeSign: true
+        copy:
+          destination: executables
       - package: Sparkle
         product: Sparkle
       - package: MosaicPackage

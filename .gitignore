@@ -23,3 +23,6 @@ MosaicPackage/Tests/MosaicCanvasTests/__Snapshots__/
 Design/Icons/blender/png/
 # Blender's own backup of the last saved .blend
 *.blend1
+
+# Workflow/agent run artifacts (canary logs, reviews, backups)
+.agents/

@@ -39,6 +39,9 @@ public struct CanvasFeature {
     /// Room overview: tiles draw as glance cards and the camera may sit
     /// below the 0.36 thumbnail floor. Runtime-only, like maximize.
     public var isOverviewing: Bool
+    public var taskImmersion: TaskImmersion?
+    public var taskSessionTileIDs: Set<CanvasNodeID> = []
+    public var suspendsTaskInputFocus = false
 
     public init(
       nodes: IdentifiedArrayOf<CanvasNode> = [],
@@ -52,7 +55,8 @@ public struct CanvasFeature {
       maximizedRegionID: UUID? = nil,
       backgroundStyle: CanvasBackgroundStyle = .grid,
       viewSize: CanvasSize = .zero,
-      isOverviewing: Bool = false
+      isOverviewing: Bool = false,
+      taskImmersion: TaskImmersion? = nil
     ) {
       self.nodes = nodes
       let presentations = workspacePresentations ?? workspaces
@@ -75,6 +79,7 @@ public struct CanvasFeature {
       self.backgroundStyle = backgroundStyle
       self.viewSize = viewSize
       self.isOverviewing = isOverviewing
+      self.taskImmersion = taskImmersion
     }
 
     public var sceneSnapshot: CanvasSceneSnapshot {
@@ -88,7 +93,10 @@ public struct CanvasFeature {
         maximizedNodeID: maximizedNodeID,
         maximizedRegionID: maximizedRegionID,
         backgroundStyle: backgroundStyle,
-        isOverviewing: isOverviewing
+        isOverviewing: isOverviewing,
+        taskImmersion: taskImmersion,
+        taskSessionTileIDs: taskSessionTileIDs,
+        suspendsTaskInputFocus: suspendsTaskInputFocus
       )
     }
 
@@ -96,6 +104,8 @@ public struct CanvasFeature {
     /// the window layer uses to move the canvas into its dedicated
     /// screen-sized window. Ids that no longer resolve (a deleted tile, an
     /// unplaced region) present nothing.
+    public var isPresentingTask: Bool { taskImmersion != nil && !isOverviewing }
+
     public var isPresentingMaximize: Bool {
       if let id = maximizedNodeID, nodes[id: id] != nil { return true }
       if let id = maximizedRegionID,
@@ -115,6 +125,8 @@ public struct CanvasFeature {
     case selectionChanged(Set<CanvasNodeID>)
     case nodesMoved([CanvasNodeFrameUpdate])
     case focusNode(CanvasNodeID?)
+    case taskImmersionSurfaceRequested(CanvasNodeID?)
+    case taskImmersionExited
     /// Centers the viewport on a workspace region. With `fit`, also zooms so
     /// the whole region fills the view — the sidebar's and the settings
     /// menu's "go to this workspace" gesture.
@@ -697,7 +709,22 @@ public struct CanvasFeature {
         state.viewSize = size
         return .none
 
+      case let .taskImmersionSurfaceRequested(id):
+        state.showTaskSurface(id)
+        return .none
+
+      case .taskImmersionExited:
+        state.exitTaskImmersion(restoringOrigin: true)
+        return .none
+
       case let .focusNode(id):
+        if let immersion = state.taskImmersion {
+          if id == immersion.sessionTileID {
+            state.showTaskSurface(nil)
+          } else if let id, id != immersion.reviewTileID {
+            state.exitTaskImmersion(restoringOrigin: false)
+          }
+        }
         state.focusedNodeID = id
         if let id {
           state.selection = [id]
@@ -712,6 +739,15 @@ public struct CanvasFeature {
 
       case let .nodeContentChanged(id, content):
         guard var node = state.nodes[id: id], node.content != content else { return .none }
+        if node.agentConfiguration?.requiresExplicitResume == true {
+          guard let updated = AgentTileConfiguration.parse(content: content),
+            updated.requiresExplicitResume == true,
+            updated.tool == node.agentTool,
+            updated.sessionID == node.agentConfiguration?.sessionID,
+            updated.workingDirectory == node.agentConfiguration?.workingDirectory
+          else { return .none }
+        }
+        guard node.taskReview == nil else { return .none }
         node.content = content
         if node.kind.isSelfTitling {
           node.title = Self.noteTitle(for: content, kind: node.kind)
@@ -728,6 +764,7 @@ public struct CanvasFeature {
       case let .bindHostedAgent(id, configuration):
         guard configuration.sessionID != nil else { return .none }
         guard var node = state.nodes[id: id] else { return .none }
+        guard node.agentConfiguration?.requiresExplicitResume != true else { return .none }
         guard node.kind == .terminal || node.kind == .agent else { return .none }
         if node.kind == .agent, let existing = node.agentTool, existing != configuration.tool {
           return .none
@@ -813,6 +850,7 @@ public struct CanvasFeature {
         clone.frame = CanvasRect(origin: origin, size: source.frame.size)
         // A clone is a new tile: it does not inherit the camera chord.
         clone.shortcutDigit = nil
+        clone.taskReview = nil
         if clone.kind == .agent, let configuration = clone.agentConfiguration {
           var fresh = configuration.forgettingSession()
           if clone.profile != nil { fresh.profile = nil }
@@ -856,6 +894,13 @@ public struct CanvasFeature {
       case .deleteSelection:
         guard !state.selection.isEmpty else { return .none }
         let removing = state.selection
+        if let immersion = state.taskImmersion {
+          if removing.contains(immersion.sessionTileID) {
+            state.exitTaskImmersion(restoringOrigin: true)
+          } else if let reviewID = immersion.reviewTileID, removing.contains(reviewID) {
+            state.showTaskSurface(nil)
+          }
+        }
         state.nodes.removeAll { removing.contains($0.id) }
         state.selection = []
         state.focusedNodeID = nil
@@ -865,6 +910,10 @@ public struct CanvasFeature {
         return .none
 
       case let .toggleMaximized(id):
+        if state.taskImmersion != nil {
+          state.exitTaskImmersion(restoringOrigin: true)
+          return .none
+        }
         if state.maximizedNodeID == id {
           // Back out one level: a tile maximized from inside a fullscreen
           // workspace restores to that workspace, still fullscreen.
@@ -877,6 +926,7 @@ public struct CanvasFeature {
         return .none
 
       case let .toggleRegionMaximized(id):
+        state.exitTaskImmersion(restoringOrigin: false)
         if state.maximizedRegionID == id {
           state.maximizedRegionID = nil
         } else {
@@ -888,11 +938,17 @@ public struct CanvasFeature {
         return .none
 
       case .exitMaximized:
+        if state.taskImmersion != nil { return .none }
         state.maximizedNodeID = nil
         state.maximizedRegionID = nil
         return .none
 
       case let .closeNode(id):
+        if state.taskImmersion?.sessionTileID == id {
+          state.exitTaskImmersion(restoringOrigin: true)
+        } else if state.taskImmersion?.reviewTileID == id {
+          state.showTaskSurface(nil)
+        }
         state.nodes.remove(id: id)
         state.selection.remove(id)
         if state.focusedNodeID == id { state.focusedNodeID = nil }
@@ -904,7 +960,7 @@ public struct CanvasFeature {
         return .none
 
       case let .zoomBy(factor, subject):
-        guard !state.isPresentingMaximize, factor > 0, factor != 1 else { return .none }
+        guard !state.isPresentingMaximize, !state.isPresentingTask, factor > 0, factor != 1 else { return .none }
         state.viewport = Self.viewportAfterKeyboardZoom(
           current: state.viewport,
           factor: factor,
@@ -960,6 +1016,29 @@ extension CanvasFeature.State {
   ///
   /// Shared by the tile settings menu and the agent surface so the room-unique
   /// rule has exactly one implementation.
+  mutating func showTaskSurface(_ reviewID: CanvasNodeID?) {
+    guard var immersion = taskImmersion else { return }
+    if let reviewID {
+      guard nodes[id: reviewID]?.taskReview?.taskID == immersion.taskID else { return }
+    }
+    immersion.reviewTileID = reviewID
+    taskImmersion = immersion
+    if !isOverviewing {
+      focusedNodeID = immersion.presentedNodeID
+      selection = [immersion.presentedNodeID]
+    }
+  }
+
+  mutating func exitTaskImmersion(restoringOrigin: Bool) {
+    guard let immersion = taskImmersion else { return }
+    taskImmersion = nil
+    guard restoringOrigin else { return }
+    viewport = immersion.originViewport
+    let survivingIDs = Set(nodes.map(\.id))
+    selection = immersion.originSelection.intersection(survivingIDs)
+    focusedNodeID = immersion.originFocusedNodeID.flatMap { survivingIDs.contains($0) ? $0 : nil }
+  }
+
   mutating func setShortcut(_ digit: Int?, forNode id: CanvasNodeID) {
     guard nodes[id: id] != nil else { return }
     if let digit {
@@ -979,6 +1058,13 @@ extension CanvasFeature.State {
   ///   fits a workspace. An agent asking for focus keeps the user's zoom.
   mutating func focusTile(_ id: CanvasNodeID, fit: Bool = false) {
     guard let node = nodes[id: id] else { return }
+    if let immersion = taskImmersion {
+      if id == immersion.sessionTileID {
+        showTaskSurface(nil)
+        return
+      }
+      exitTaskImmersion(restoringOrigin: false)
+    }
     // Either way the tile becomes the one being used — same as clicking it.
     selection = [node.id]
     focusedNodeID = node.id

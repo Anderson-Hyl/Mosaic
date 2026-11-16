@@ -35,6 +35,9 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
   /// The tile currently shown large. Threaded through like `selection`, so a
   /// content view can swap its maximize button for a restore one.
   public var maximizedNodeID: CanvasNodeID?
+  public var taskSessionTileIDs: Set<CanvasNodeID> = []
+  public var taskImmersionNodeID: CanvasNodeID?
+  public var onTaskImmersionRequested: ((CanvasNodeID) -> Void)?
   public var onNodeMaximizeToggleRequested: ((CanvasNodeID) -> Void)?
   public var onNodeCloseRequested: ((CanvasNodeID) -> Void)?
   /// The gear on a tile's title bar: opens the tile-settings menu.
@@ -241,6 +244,13 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       terminal.onSessionBound = { [weak self] content in
         self?.onFilesStateChange?(node.id, content)
       }
+      terminal.setTaskPresentation(
+        isTaskSession: taskSessionTileIDs.contains(node.id),
+        isImmersed: taskImmersionNodeID == node.id
+      )
+      terminal.onRequestEnterTask = { [weak self] in
+        self?.onTaskImmersionRequested?(node.id)
+      }
       terminal.onRequestToggleMaximize = { [weak self] in
         self?.onNodeMaximizeToggleRequested?(node.id)
       }
@@ -414,6 +424,10 @@ public final class DefaultCanvasNodeContentFactory: CanvasNodeContentFactory {
       return
     }
     if let terminal = view as? TerminalNodeView {
+      terminal.setTaskPresentation(
+        isTaskSession: taskSessionTileIDs.contains(node.id),
+        isImmersed: taskImmersionNodeID == node.id
+      )
       terminal.apply(
         node: node,
         tier: tier,

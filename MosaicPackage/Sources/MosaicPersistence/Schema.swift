@@ -299,6 +299,34 @@ internal func makeMosaicMigrator() -> DatabaseMigrator {
     try #sql("ALTER TABLE \"tiles\" ADD COLUMN \"profileRaw\" TEXT").execute(db)
   }
 
+  migrator.registerMigration("Add durable tasks and review bindings v14") { db in
+    try #sql(
+      """
+      CREATE TABLE "mosaicTasks" (
+        "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+        "title" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+        "goal" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT '',
+        "sourceTileID" TEXT NOT NULL,
+        "sessionTileID" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL ON CONFLICT REPLACE DEFAULT CURRENT_TIMESTAMP
+      ) STRICT
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      CREATE INDEX "index_mosaicTasks_on_sessionTileID" ON "mosaicTasks"("sessionTileID")
+      """
+    )
+    .execute(db)
+    try #sql(
+      """
+      ALTER TABLE "tiles" ADD COLUMN "taskReviewRaw" TEXT
+      """
+    )
+    .execute(db)
+  }
+
   return migrator
 }
 

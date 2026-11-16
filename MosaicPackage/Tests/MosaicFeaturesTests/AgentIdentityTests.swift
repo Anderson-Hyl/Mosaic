@@ -12,10 +12,16 @@ import Testing
     var state = AppFeature.State()
     state.roomID = UUID()
     let store = TestStore(initialState: state) { AppFeature() }
-    await store.send(.agentIdentityRequested(at: .zero)) { $0.agentIdentityPlacement = .zero }
+    await store.send(.agentIdentityRequested(at: .zero)) {
+      $0.agentIdentityPlacement = .zero
+      $0.canvas.suspendsTaskInputFocus = true
+    }
     #expect(store.state.isModalSheetPresented)
     await store.send(.newItemTapped(at: .zero))
-    await store.send(.agentIdentityCancelled) { $0.agentIdentityPlacement = nil }
+    await store.send(.agentIdentityCancelled) {
+      $0.agentIdentityPlacement = nil
+      $0.canvas.suspendsTaskInputFocus = false
+    }
     #expect(!store.state.isModalSheetPresented)
   }
 

@@ -195,6 +195,8 @@ public final class InfiniteCanvasNSView: NSView {
   /// Chrome shown only while a maximize presentation is up. Always in the view
   /// tree, hidden when inactive, and kept above every tile host.
   private let maximizeHeader = MaximizeHeaderView(frame: .zero)
+  private let taskHeader = TaskImmersionHeaderView(frame: .zero)
+  private let taskBoundaryLayer = CAShapeLayer()
 
   /// The tile whose resize handle contains `worldPoint`, topmost first.
   private func hitTestResizeHandle(at worldPoint: CanvasPoint) -> CanvasNode? {
@@ -309,6 +311,25 @@ public final class InfiniteCanvasNSView: NSView {
 
     maximizeHeader.isHidden = true
     addSubview(maximizeHeader)
+    taskHeader.isHidden = true
+    taskHeader.onExit = { [weak self] in self?.callbacks.taskImmersionExitRequested() }
+    taskHeader.onSurfaceRequested = { [weak self] id in
+      self?.callbacks.taskImmersionSurfaceRequested(id)
+    }
+    taskHeader.onJump = { [weak self] in self?.callbacks.taskImmersionJumpRequested() }
+    taskHeader.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(taskHeader)
+    NSLayoutConstraint.activate([
+      taskHeader.leadingAnchor.constraint(equalTo: leadingAnchor),
+      taskHeader.trailingAnchor.constraint(equalTo: trailingAnchor),
+      taskHeader.topAnchor.constraint(equalTo: topAnchor),
+      taskHeader.heightAnchor.constraint(equalToConstant: TaskImmersionHeaderView.height),
+    ])
+    taskBoundaryLayer.fillColor = NSColor.clear.cgColor
+    taskBoundaryLayer.lineWidth = 2
+    taskBoundaryLayer.opacity = 0
+    taskBoundaryLayer.zPosition = 4
+    layer?.addSublayer(taskBoundaryLayer)
 
     allowedTouchTypes = [.indirect]
     registerForDraggedTypes(CanvasFileDrop.acceptedTypes)
@@ -392,6 +413,11 @@ public final class InfiniteCanvasNSView: NSView {
     guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
     factory.theme = theme
     factory.selection = snapshot.selection
+    factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
+    factory.taskImmersionNodeID = snapshot.taskImmersion?.sessionTileID
+    factory.onTaskImmersionRequested = { [weak self] id in
+      self?.callbacks.taskImmersionRequested(id)
+    }
     factory.onNoteContentChange = { [weak self] id, content in
       guard let self else { return }
       // Keep the local snapshot in step so a later re-render doesn't resurrect
@@ -495,7 +521,8 @@ public final class InfiniteCanvasNSView: NSView {
     // Esc from a focused WKWebView is swallowed by WebKit; the store's local
     // monitor surfaces it here so fullscreen and focus exit still work.
     factory.webSessions.onEscape = { [weak self] id in
-      guard let self, self.snapshot.focusedNodeID == id else { return }
+      guard let self, self.snapshot.taskImmersion == nil,
+        self.snapshot.focusedNodeID == id else { return }
       self.endEditing()
     }
   }
@@ -642,6 +669,10 @@ public final class InfiniteCanvasNSView: NSView {
   private func refreshSuppressedWorkspaceMembers() {
     let previouslyAggregatedIDs = zoomAggregatedWorkspaceIDs
     zoomAggregatedWorkspaceIDs = []
+    if !snapshot.isOverviewing, let immersion = snapshot.taskImmersion {
+      suppressedNodeIDs = Set(snapshot.nodes.map(\.id)).subtracting([immersion.presentedNodeID])
+      return
+    }
     if snapshot.isOverviewing {
       let workspaceIDs = Set(snapshot.workspaces.map(\.id))
       suppressedNodeIDs = Set(snapshot.nodes.compactMap { node in
@@ -680,7 +711,7 @@ public final class InfiniteCanvasNSView: NSView {
 
 
   private func releaseNewlySuppressedNodePresentation() {
-    guard !snapshot.isOverviewing else { return }
+    guard !snapshot.isOverviewing, snapshot.taskImmersion == nil else { return }
     // Camera aggregation preserves selection; only explicit folding releases it.
     let hidden = WorkspaceHubProjection.hiddenMemberIDs(workspaces: snapshot.workspaces.map(\.workspace),
       nodes: snapshot.nodes, revealedIDs: workspaceHubPresentation.revealedMemberIDs)
@@ -734,6 +765,10 @@ public final class InfiniteCanvasNSView: NSView {
     super.layout()
     transform.viewSize = CanvasSize(width: bounds.width, height: bounds.height)
     cameraHostContainer.frame = bounds
+    if taskBoundaryLayer.frame != bounds {
+      taskBoundaryLayer.removeAllAnimations()
+      taskBoundaryLayer.frame = bounds
+    }
     soundtrackPosterLayer.frame = bounds
     backgroundLayer.frame = bounds
     guideLayer.frame = bounds
@@ -954,6 +989,17 @@ public final class InfiniteCanvasNSView: NSView {
     // pointer: the store is one step behind until the drag ends, so taking its
     // copy would snap that back to where it started. Everything *else* is still
     // adopted — a tile created while a drag is somehow live must still appear.
+    let previousImmersion = self.snapshot.taskImmersion
+    let resumingTaskInputFocus = self.snapshot.suspendsTaskInputFocus && !snapshot.suspendsTaskInputFocus
+    let immersionChanged = snapshot.taskImmersion != previousImmersion
+    let taskSessionsChanged = snapshot.taskSessionTileIDs != self.snapshot.taskSessionTileIDs
+    let immersionBoundaryChanged = snapshot.taskImmersion?.taskID != previousImmersion?.taskID
+    if snapshot.taskImmersion?.presentedNodeID != previousImmersion?.presentedNodeID {
+      taskBoundaryLayer.removeAllAnimations()
+    }
+    let boundarySource = snapshot.taskImmersion.flatMap { immersion in
+      previousImmersion == nil ? taskOwnerFrame(immersion.sessionTileID) : nil
+    }
     let incomingNodes = adoptingHeldGeometry(from: snapshot.nodes)
     let incomingRegions = snapshot.workspaces
     let isDraggingGeometry =
@@ -989,7 +1035,19 @@ public final class InfiniteCanvasNSView: NSView {
     self.snapshot.maximizedNodeID = snapshot.maximizedNodeID
     self.snapshot.maximizedRegionID = snapshot.maximizedRegionID
     self.snapshot.backgroundStyle = snapshot.backgroundStyle
+    self.snapshot.taskImmersion = snapshot.taskImmersion
+    self.snapshot.taskSessionTileIDs = snapshot.taskSessionTileIDs
+    self.snapshot.suspendsTaskInputFocus = snapshot.suspendsTaskInputFocus
+    if immersionBoundaryChanged {
+      cameraAnimation?.invalidate()
+      cameraAnimation = nil
+      viewportSettleWorkItem?.cancel()
+      viewportSettleWorkItem = nil
+      cameraGestureStartZoom = nil
+      isInteracting = false
+    }
     let overviewChanged = snapshot.isOverviewing != self.snapshot.isOverviewing
+    let returningFromOverview = self.snapshot.isOverviewing && !snapshot.isOverviewing
     self.snapshot.isOverviewing = snapshot.isOverviewing
 
     if nodesChanged {
@@ -1028,6 +1086,8 @@ public final class InfiniteCanvasNSView: NSView {
       && !isInteracting
       && !isDraggingGeometry
       && !maximizedChanged
+      && !immersionChanged
+      && snapshot.taskImmersion == nil
       && !prefersReducedMotion
       && !isFullSceneReplace
       && sceneAnimationDuration > 0
@@ -1036,8 +1096,11 @@ public final class InfiniteCanvasNSView: NSView {
     // Do not sync on every idle apply. Typing already wrote the body locally;
     // rebuilding every host restyles every editor.
     if nodesChanged || selectionChanged || focusChanged || regionsChanged || maximizedChanged
-      || overviewChanged || forceViewport || viewportChanged
+      || overviewChanged || forceViewport || viewportChanged || immersionChanged || taskSessionsChanged
     {
+      if taskSessionsChanged || immersionBoundaryChanged {
+        refreshTaskTerminalChrome()
+      }
       syncHostViews(diff: shouldAnimate ? sceneDiff : nil)
       redrawBackground()
       needsDisplay = true
@@ -1047,8 +1110,37 @@ public final class InfiniteCanvasNSView: NSView {
     }
 
     syncWorkspaceHarnessProjection()
+    if let immersion = snapshot.taskImmersion, !snapshot.isOverviewing,
+      !snapshot.suspendsTaskInputFocus,
+      previousImmersion?.presentedNodeID != immersion.presentedNodeID
+        || returningFromOverview || resumingTaskInputFocus,
+      snapshot.focusedNodeID == immersion.presentedNodeID,
+      let content = hostViews[immersion.presentedNodeID]?.contentView,
+      let factory = contentFactory as? DefaultCanvasNodeContentFactory
+    {
+      factory.beginEditing(content)
+    }
+    if snapshot.taskImmersion == nil, !snapshot.suspendsTaskInputFocus, let previousImmersion,
+      let originFocused = previousImmersion.originFocusedNodeID,
+      snapshot.focusedNodeID == originFocused,
+      let content = hostViews[originFocused]?.contentView,
+      let factory = contentFactory as? DefaultCanvasNodeContentFactory
+    {
+      factory.beginEditing(content)
+    }
+    if immersionBoundaryChanged {
+      let ownerID = snapshot.taskImmersion?.sessionTileID ?? previousImmersion?.sessionTileID
+      animateTaskBoundary(
+        entering: snapshot.taskImmersion != nil,
+        ownerFrame: boundarySource ?? ownerID.flatMap(taskOwnerFrame)
+      )
+    }
 
     onSceneUpdated?(currentSnapshot)
+  }
+
+  public func refreshTerminalSession(for id: CanvasNodeID) {
+    (hostViews[id]?.contentView as? TerminalNodeView)?.refreshSession()
   }
 
   public var currentSnapshot: CanvasSceneSnapshot {
@@ -1071,6 +1163,11 @@ public final class InfiniteCanvasNSView: NSView {
       for host in hostViews.values {
         if let button = firstChromeButton(matching: needles, in: host) { return button }
       }
+    }
+    if !taskHeader.isHidden,
+      let button = firstChromeButton(matching: needles, in: taskHeader)
+    {
+      return button
     }
     if !maximizeHeader.isHidden,
       let button = firstChromeButton(matching: needles, in: maximizeHeader)
@@ -1125,7 +1222,7 @@ public final class InfiniteCanvasNSView: NSView {
       let content = host.contentView
     {
       let buttonWorld = view.convert(view.bounds, to: content)
-      let zoom = transform.viewport.zoom
+      let zoom = maximizePresentation() == nil ? transform.viewport.zoom : 1
       let local = NSPoint(
         x: host.frame.minX + buttonWorld.midX * zoom,
         y: host.frame.minY + buttonWorld.midY * zoom
@@ -1166,6 +1263,11 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func firstChromeButton(matching needles: [String], in view: NSView) -> NSView? {
+    if let button = view as? MosaicButton, !button.isHiddenOrHasHiddenAncestor,
+      needles.contains(where: { button.title.lowercased().contains($0) })
+    {
+      return button
+    }
     if let button = view as? TileTitleBarButton, !button.isHiddenOrHasHiddenAncestor {
       let label = (button.accessibilityLabel() ?? "").lowercased()
       if needles.contains(where: { label.contains($0) }) { return button }
@@ -1552,6 +1654,14 @@ public final class InfiniteCanvasNSView: NSView {
   private func maximizePresentation() -> MaximizePresentation? {
     guard bounds.width > 0, bounds.height > 0 else { return nil }
     guard !snapshot.isOverviewing else { return nil }
+    if let immersion = snapshot.taskImmersion {
+      let content = CGRect(
+        x: 0, y: TaskImmersionHeaderView.height, width: bounds.width,
+        height: max(0, bounds.height - TaskImmersionHeaderView.height)
+      )
+      let tiles = snapshot.node(id: immersion.presentedNodeID).map { [($0, content)] } ?? []
+      return MaximizePresentation(tiles: tiles)
+    }
 
     guard let node = snapshot.maximizedNode, isNodePresented(node.id) else { return nil }
     let content = CGRect(
@@ -1570,7 +1680,7 @@ public final class InfiniteCanvasNSView: NSView {
   ) {
     guard let node = presentation.hitTile(at: viewPoint) else { return }
     mouseDownWasTitleBar = isTitleBarClick(node, at: viewPoint)
-    if event.clickCount >= 2, mouseDownWasTitleBar {
+    if event.clickCount >= 2, mouseDownWasTitleBar, snapshot.taskImmersion == nil {
       callbacks.maximizeToggleRequested(node.id)
       return
     }
@@ -1585,6 +1695,12 @@ public final class InfiniteCanvasNSView: NSView {
   }
 
   private func syncMaximizeOverlays(_ presentation: MaximizePresentation?) {
+    taskHeader.isHidden = snapshot.taskImmersion == nil || snapshot.isOverviewing
+    if !snapshot.isOverviewing, let immersion = snapshot.taskImmersion {
+      maximizeHeader.isHidden = true
+      taskHeader.apply(immersion: immersion, nodes: snapshot.nodes, theme: theme)
+      return
+    }
     guard let presentation else {
       maximizeHeader.isHidden = true
       return
@@ -1615,6 +1731,67 @@ public final class InfiniteCanvasNSView: NSView {
       maximizeHeader.removeFromSuperview()
       addSubview(maximizeHeader)
     }
+  }
+
+  private func refreshTaskTerminalChrome() {
+    guard let factory = contentFactory as? DefaultCanvasNodeContentFactory else { return }
+    factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
+    factory.taskImmersionNodeID = snapshot.taskImmersion?.sessionTileID
+    for (id, host) in hostViews {
+      (host.contentView as? TerminalNodeView)?.setTaskPresentation(
+        isTaskSession: snapshot.taskSessionTileIDs.contains(id),
+        isImmersed: snapshot.taskImmersion?.sessionTileID == id
+      )
+    }
+  }
+
+  private func taskOwnerFrame(_ id: CanvasNodeID) -> CGRect? {
+    if let host = hostViews[id] { return host.convert(host.bounds, to: self) }
+    guard let node = snapshot.node(id: id) else { return nil }
+    return transform.viewRect(for: node.frame)
+  }
+
+  private func animateTaskBoundary(entering: Bool, ownerFrame: CGRect?) {
+    taskBoundaryLayer.removeAllAnimations()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    taskBoundaryLayer.frame = bounds
+    taskBoundaryLayer.opacity = 0
+    withEffectiveAppearance {
+      taskBoundaryLayer.strokeColor = theme.colors.accentMuted.cgColor
+    }
+    CATransaction.commit()
+    guard sceneAnimationDuration > 0,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      let ownerFrame, !ownerFrame.isEmpty, ownerFrame.intersects(bounds)
+    else { return }
+
+    let owner = ownerFrame.insetBy(dx: 1, dy: 1)
+    let expanded = bounds.insetBy(dx: 1, dy: 1)
+    let ownerPath = CGPath(
+      roundedRect: owner,
+      cornerWidth: theme.cornerRadiusMedium, cornerHeight: theme.cornerRadiusMedium,
+      transform: nil
+    )
+    let expandedPath = CGPath(
+      roundedRect: expanded,
+      cornerWidth: theme.cornerRadiusLarge, cornerHeight: theme.cornerRadiusLarge,
+      transform: nil
+    )
+    let duration = entering ? 0.56 : 0.42
+    let movement = CABasicAnimation(keyPath: "path")
+    movement.duration = duration
+    movement.fromValue = entering ? ownerPath : expandedPath
+    movement.toValue = entering ? expandedPath : ownerPath
+    movement.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.duration = duration
+    fade.values = [0, 1, 0]
+    fade.keyTimes = [0, 0.2, 1]
+    let group = CAAnimationGroup()
+    group.animations = [movement, fade]
+    group.duration = duration
+    taskBoundaryLayer.add(group, forKey: "taskBoundary")
   }
 
   // MARK: - Editing
@@ -2154,6 +2331,7 @@ public final class InfiniteCanvasNSView: NSView {
       if workspaceHarness.cancelActiveHubDrag() {
         return
       }
+      if snapshot.taskImmersion != nil { return }
       // Innermost out: first the editing session, then the presentation. A
       // second press with nothing focused leaves fullscreen or harness focus.
       if snapshot.focusedNodeID != nil {
@@ -2415,6 +2593,8 @@ public final class InfiniteCanvasNSView: NSView {
     if let factory = contentFactory as? DefaultCanvasNodeContentFactory {
       factory.selection = snapshot.selection
       factory.maximizedNodeID = snapshot.maximizedNodeID
+      factory.taskSessionTileIDs = snapshot.taskSessionTileIDs
+      factory.taskImmersionNodeID = snapshot.taskImmersion?.sessionTileID
     }
 
     let presentation = maximizePresentation()

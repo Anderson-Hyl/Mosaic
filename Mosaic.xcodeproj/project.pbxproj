@@ -8,27 +8,57 @@
 
 /* Begin PBXBuildFile section */
 		08012B5F840C163E412EDA6F /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD1A62A36F729DCA4150C176 /* Feedback.swift */; };
+		0E6FD8AE3420B086E5EB0292 /* MosaicCore in Frameworks */ = {isa = PBXBuildFile; productRef = 02395BE45906B912DDEF43FC /* MosaicCore */; };
 		175E26E991CA6E7D5C084DD6 /* MosaicPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 1CE875E09B29685B48114768 /* MosaicPersistence */; };
+		1AFB01827FD3FADCDC7B8CA7 /* MosaicMCP in Frameworks */ = {isa = PBXBuildFile; productRef = 915A3837FF45B34B1CBEF4D7 /* MosaicMCP */; };
 		5AFDFA5B0544F6CE77CE14FC /* WhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A751E9DF625D6D668945EA /* WhatsNew.swift */; };
 		5F625B6E35783065AEE536FE /* MosaicFeatures in Frameworks */ = {isa = PBXBuildFile; productRef = 585ACC54C123D76DC716CB2D /* MosaicFeatures */; };
 		7013E350F495CC784FD1F9C3 /* MosaicControl in Frameworks */ = {isa = PBXBuildFile; productRef = 8942FD21075C974FB6A12878 /* MosaicControl */; };
 		7D91C2EE0C39FBC6D99D3208 /* MosaicApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60565DF6711EDC38843528B5 /* MosaicApplication.swift */; };
 		832E3632F8B96571D27D9BDC /* MosaicWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5394490B741D70C1EF8456 /* MosaicWindowController.swift */; };
 		922199ABBF1B8B2D57A6136E /* MosaicCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2056EE792943FBA4B722A426 /* MosaicCore */; };
+		9359F716771405090CACE6CD /* mosaic-plannotator-browser in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 091835274D27DC6A92BC499D /* mosaic-plannotator-browser */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		947CF7C3B1C313275DE91115 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D56B42270082DD91E0992D3 /* AppUpdater.swift */; };
 		979E025FBE81EC38AE1FC4F8 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AE0A964D91176B46161E46CB /* AppIcon.icon */; };
 		BCF83F8D25D212CEAB37DE45 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = B69FDCF0EF1BEAD8F9F2D011 /* Sparkle */; };
 		DAC2114D149D877413010F79 /* MosaicApplicationDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE305564EFD95E7213C3C1B /* MosaicApplicationDelegate.swift */; };
 		FB82FB1E3E7AA2221057E4FF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 125C8E7EB1E1D605CC8F3116 /* Assets.xcassets */; };
+		FEAC0CA8D95F79C012206A9E /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7853E200C2CC1F7AE93CEA6D /* main.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		7A83D989921B76DB9655DCBF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CFB5A8D7D5E9600E23EAA04E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6498D28C3BAF062565A39C50;
+			remoteInfo = MosaicPlannotatorBrowser;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		BE0ACCFAA5F6BC2C5503375A /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				9359F716771405090CACE6CD /* mosaic-plannotator-browser in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		091835274D27DC6A92BC499D /* mosaic-plannotator-browser */ = {isa = PBXFileReference; includeInIndex = 0; path = "mosaic-plannotator-browser"; sourceTree = BUILT_PRODUCTS_DIR; };
 		125C8E7EB1E1D605CC8F3116 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		46BE0753552E543A7768D0BB /* Mosaic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mosaic.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4AE305564EFD95E7213C3C1B /* MosaicApplicationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicApplicationDelegate.swift; sourceTree = "<group>"; };
 		5D56B42270082DD91E0992D3 /* AppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
 		60565DF6711EDC38843528B5 /* MosaicApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicApplication.swift; sourceTree = "<group>"; };
 		67973E22E1C8D9EC24716A3A /* MosaicPackage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MosaicPackage; path = MosaicPackage; sourceTree = SOURCE_ROOT; };
+		7853E200C2CC1F7AE93CEA6D /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		81257677E531038EC8AEEB39 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		AE0A964D91176B46161E46CB /* AppIcon.icon */ = {isa = PBXFileReference; path = AppIcon.icon; sourceTree = "<group>"; };
 		C8A751E9DF625D6D668945EA /* WhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNew.swift; sourceTree = "<group>"; };
@@ -37,6 +67,15 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		0839F49AC8445B886A5D43B5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1AFB01827FD3FADCDC7B8CA7 /* MosaicMCP in Frameworks */,
+				0E6FD8AE3420B086E5EB0292 /* MosaicCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		25CCF20385D50F8EFE4CDFCB /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -55,6 +94,7 @@
 		1002BF061743A4E49BC0C339 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				091835274D27DC6A92BC499D /* mosaic-plannotator-browser */,
 				46BE0753552E543A7768D0BB /* Mosaic.app */,
 			);
 			name = Products;
@@ -76,6 +116,22 @@
 			path = Mosaic;
 			sourceTree = "<group>";
 		};
+		47C083C4F6A4451DA4A49429 /* MosaicPlannotatorBrowser */ = {
+			isa = PBXGroup;
+			children = (
+				7853E200C2CC1F7AE93CEA6D /* main.swift */,
+			);
+			path = MosaicPlannotatorBrowser;
+			sourceTree = "<group>";
+		};
+		5F931CCAE8718F1B95FA7029 /* MosaicPackage */ = {
+			isa = PBXGroup;
+			children = (
+				CA6FD0310028FDFC54029027 /* Sources */,
+			);
+			path = MosaicPackage;
+			sourceTree = "<group>";
+		};
 		86A01292DC2D88735D612FB2 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
@@ -88,14 +144,43 @@
 			isa = PBXGroup;
 			children = (
 				2E3489A9F748357A0CBDC01C /* Mosaic */,
+				5F931CCAE8718F1B95FA7029 /* MosaicPackage */,
 				86A01292DC2D88735D612FB2 /* Packages */,
 				1002BF061743A4E49BC0C339 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
+		CA6FD0310028FDFC54029027 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				47C083C4F6A4451DA4A49429 /* MosaicPlannotatorBrowser */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		6498D28C3BAF062565A39C50 /* MosaicPlannotatorBrowser */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9F57CD59720BF1F6BF1B70CE /* Build configuration list for PBXNativeTarget "MosaicPlannotatorBrowser" */;
+			buildPhases = (
+				D20905C446F70D163A279ABE /* Sources */,
+				0839F49AC8445B886A5D43B5 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MosaicPlannotatorBrowser;
+			packageProductDependencies = (
+				915A3837FF45B34B1CBEF4D7 /* MosaicMCP */,
+				02395BE45906B912DDEF43FC /* MosaicCore */,
+			);
+			productName = MosaicPlannotatorBrowser;
+			productReference = 091835274D27DC6A92BC499D /* mosaic-plannotator-browser */;
+			productType = "com.apple.product-type.tool";
+		};
 		CF261331CEC9474675E64FD3 /* Mosaic */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 59E00CB493BF5131C0F562FA /* Build configuration list for PBXNativeTarget "Mosaic" */;
@@ -103,10 +188,12 @@
 				1F3804760200D11549EAE9EA /* Sources */,
 				F7DA43A39F8D7024AFA9F8AE /* Resources */,
 				25CCF20385D50F8EFE4CDFCB /* Frameworks */,
+				BE0ACCFAA5F6BC2C5503375A /* Embed Dependencies */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				3593669E4B69BBB873AE2814 /* PBXTargetDependency */,
 			);
 			name = Mosaic;
 			packageProductDependencies = (
@@ -129,6 +216,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					6498D28C3BAF062565A39C50 = {
+						DevelopmentTeam = J24ZKG6Q2X;
+						ProvisioningStyle = Automatic;
+					};
 					CF261331CEC9474675E64FD3 = {
 						DevelopmentTeam = J24ZKG6Q2X;
 						ProvisioningStyle = Automatic;
@@ -154,6 +245,7 @@
 			projectRoot = "";
 			targets = (
 				CF261331CEC9474675E64FD3 /* Mosaic */,
+				6498D28C3BAF062565A39C50 /* MosaicPlannotatorBrowser */,
 			);
 		};
 /* End PBXProject section */
@@ -184,9 +276,46 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D20905C446F70D163A279ABE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FEAC0CA8D95F79C012206A9E /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		3593669E4B69BBB873AE2814 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6498D28C3BAF062565A39C50 /* MosaicPlannotatorBrowser */;
+			targetProxy = 7A83D989921B76DB9655DCBF /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		0B527FFF01EF5BE015FDA406 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = J24ZKG6Q2X;
+				ENABLE_HARDENED_RUNTIME = YES;
+				EXCLUDED_ARCHS = x86_64;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.stareraadaspace.mosaic.plannotator-browser";
+				PRODUCT_NAME = "mosaic-plannotator-browser";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 		5768CC178F26CEA521607368 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -340,6 +469,25 @@
 			};
 			name = Debug;
 		};
+		C1D58C9BF55BB46F11CBAC71 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = J24ZKG6Q2X;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.stareraadaspace.mosaic.plannotator-browser";
+				PRODUCT_NAME = "mosaic-plannotator-browser";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		CB28C99CFF75D1AD991C04E3 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -386,6 +534,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		9F57CD59720BF1F6BF1B70CE /* Build configuration list for PBXNativeTarget "MosaicPlannotatorBrowser" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1D58C9BF55BB46F11CBAC71 /* Debug */,
+				0B527FFF01EF5BE015FDA406 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -407,6 +564,10 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		02395BE45906B912DDEF43FC /* MosaicCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MosaicCore;
+		};
 		1CE875E09B29685B48114768 /* MosaicPersistence */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MosaicPersistence;
@@ -422,6 +583,10 @@
 		8942FD21075C974FB6A12878 /* MosaicControl */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MosaicControl;
+		};
+		915A3837FF45B34B1CBEF4D7 /* MosaicMCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MosaicMCP;
 		};
 		B69FDCF0EF1BEAD8F9F2D011 /* Sparkle */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -37,7 +37,7 @@ public enum AgentHostDiscovery {
     }
 
     for process in processes {
-      guard let tool = AgentTool.hosted(in: process) else { continue }
+      guard let tool = AgentTool.hosted(in: process), tool != .pi else { continue }
       if let parsed = AgentTool.sessionID(inArguments: process.arguments) {
         return AgentTileConfiguration(
           tool: tool,
@@ -45,7 +45,7 @@ public enum AgentHostDiscovery {
         )
       }
       switch tool {
-      case .grok:
+      case .grok, .pi, .prime:
         continue
       case .claude:
         if let id = locator.newestClaudeSessionID(

@@ -196,6 +196,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
   public var stickyColor: StickyColor?
   /// Independent of tile content, directory and provider session.
   public var profile: AgentProfile?
+  public var taskReview: TaskReviewBinding?
 
   public var effectiveProfile: AgentProfile? {
     profile ?? (kind == .agent ? AgentTileConfiguration.parse(content: content)?.profile : nil)
@@ -215,7 +216,8 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     workspaceID: UUID? = nil,
     shortcutDigit: Int? = nil,
     stickyColor: StickyColor? = nil,
-    profile: AgentProfile? = nil
+    profile: AgentProfile? = nil,
+    taskReview: TaskReviewBinding? = nil
   ) {
     self.id = id
     self.kind = kind
@@ -226,6 +228,7 @@ public struct CanvasNode: Equatable, Identifiable, Sendable {
     self.shortcutDigit = shortcutDigit
     self.stickyColor = stickyColor
     self.profile = profile
+    self.taskReview = taskReview
   }
 
   public var agentTool: AgentTool? {

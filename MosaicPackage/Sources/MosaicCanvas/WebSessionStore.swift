@@ -22,10 +22,20 @@ public final class WebSessionStore: NSObject {
     /// Parked past `WebPolicy.maxLoadedPages`: detached and media stopped, but
     /// the page and its state are still here.
     case suspended
-    /// The web content process died — off screen, usually. The page reloads
-    /// itself the next time a tile asks for it.
+    /// The web content process died. Ordinary pages reload when shown again;
+    /// task reviews require an explicit reload.
     case interrupted
     case failed(String)
+  }
+
+  public enum ReviewOpenError: Error, Equatable {
+    case conflictingSession
+  }
+
+  enum ReviewNavigationDisposition: Equatable {
+    case allow
+    case cancel
+    case openExternally
   }
 
   public struct PageState: Equatable, Sendable {
@@ -63,6 +73,7 @@ public final class WebSessionStore: NSObject {
   private final class Session {
     var webView: WKWebView?
     var address: WebAddress?
+    var reviewURL: PlannotatorReviewURL?
     var status: Status = .blank
     var state = PageState()
     var snapshot: NSImage?
@@ -70,8 +81,16 @@ public final class WebSessionStore: NSObject {
     var observerOwner: ObjectIdentifier?
     var activationSequence: Int = 0
     var wantsRender = false
-    /// The page died while parked; reload before showing it again.
+    /// An ordinary page died while parked; reload before showing it again.
     var needsReload = false
+
+    var isUnavailableReview: Bool {
+      guard reviewURL != nil else { return false }
+      switch status {
+      case .interrupted, .failed: return true
+      default: return false
+      }
+    }
   }
 
   private var sessions: [CanvasNodeID: Session] = [:]
@@ -85,9 +104,14 @@ public final class WebSessionStore: NSObject {
   /// not — it puts a persistent store on disk for whoever asks.
   private let makeDataStore: @MainActor () -> WKWebsiteDataStore
   private var dataStore: WKWebsiteDataStore?
+  private let reviewPreferences: TaskReviewPreferences
 
-  public init(dataStore: @escaping @MainActor () -> WKWebsiteDataStore = { .default() }) {
+  public init(
+    dataStore: @escaping @MainActor () -> WKWebsiteDataStore = { .default() },
+    reviewPreferences: UserDefaults = .standard
+  ) {
     self.makeDataStore = dataStore
+    self.reviewPreferences = TaskReviewPreferences(defaults: reviewPreferences)
     super.init()
     installEscapeMonitor()
   }
@@ -115,6 +139,11 @@ public final class WebSessionStore: NSObject {
   /// current URL: following a link leaves this alone.
   public func homepage(for id: CanvasNodeID) -> WebAddress? {
     sessions[id]?.address
+  }
+
+  /// A review URL is runtime-only and is never an ordinary tile homepage.
+  public func reviewURL(for id: CanvasNodeID) -> PlannotatorReviewURL? {
+    sessions[id]?.reviewURL
   }
 
   public func status(for id: CanvasNodeID) -> Status {
@@ -214,7 +243,7 @@ public final class WebSessionStore: NSObject {
       case .suspended where !isParked:
         session.status = session.state.currentURL.isEmpty ? .blank : .loaded
         publish(session)
-      case .loaded where isParked, .interrupted where isParked:
+      case .loaded where isParked, .interrupted where isParked && session.reviewURL == nil:
         session.status = .suspended
         publish(session)
       default:
@@ -227,7 +256,7 @@ public final class WebSessionStore: NSObject {
   /// last snapshot instead.
   public func mayRender(_ id: CanvasNodeID) -> Bool {
     guard let session = sessions[id], session.webView != nil else { return false }
-    return session.status != .suspended
+    return session.status != .suspended && !session.isUnavailableReview
   }
 
   // MARK: - Opening
@@ -244,6 +273,7 @@ public final class WebSessionStore: NSObject {
     initialSize: CGSize = CGSize(width: 480, height: 320)
   ) -> WKWebView {
     let session = session(for: id)
+    if session.reviewURL != nil, let webView = session.webView { return webView }
     let webView = session.webView ?? makeWebView(for: id, initialSize: initialSize)
     session.webView = webView
     session.address = address
@@ -254,11 +284,51 @@ public final class WebSessionStore: NSObject {
     return webView
   }
 
-  /// The page a tile already has, reloading it first when its web content
-  /// process died while parked.
+  /// Opens a task review without making its local server address durable.
+  /// Repeated delivery cannot reload an active review or replace another one.
+  @discardableResult
+  public func openReview(
+    _ id: CanvasNodeID,
+    url: PlannotatorReviewURL,
+    initialSize: CGSize = CGSize(width: 480, height: 320)
+  ) throws -> WKWebView {
+    let session = session(for: id)
+    if let webView = session.webView {
+      guard session.reviewURL == url else { throw ReviewOpenError.conflictingSession }
+      return webView
+    }
+    guard session.address == nil else { throw ReviewOpenError.conflictingSession }
+    session.reviewURL = url
+    let webView = makeWebView(for: id, initialSize: initialSize, reviewURL: url)
+    session.webView = webView
+    session.status = .loading
+    publish(session)
+    webView.load(URLRequest(url: url.url))
+    return webView
+  }
+
+  /// Shown as the failure text of a review whose Plannotator server is gone
+  /// (Esc, no decision, or the agent exited). It is sticky: the dead page can
+  /// no longer render, reload, or be mistaken for a live review.
+  public static let reviewEndedMessage = "Review ended"
+
+  /// Marks a task review page as unavailable. Returns false when `id` is not a
+  /// review page. The tile, its owner binding and the Task stay untouched.
+  @discardableResult
+  public func markReviewUnavailable(_ id: CanvasNodeID) -> Bool {
+    guard let session = sessions[id], session.reviewURL != nil, session.webView != nil else { return false }
+    if session.status == .failed(Self.reviewEndedMessage) { return true }
+    session.status = .failed(Self.reviewEndedMessage)
+    session.snapshot = nil
+    publish(session)
+    return true
+  }
+
+  /// The page a tile already has. Only ordinary pages may automatically reload
+  /// after their content process died while parked.
   public func page(for id: CanvasNodeID) -> WKWebView? {
     guard let session = sessions[id], let webView = session.webView else { return nil }
-    if session.needsReload, let address = session.address {
+    if session.reviewURL == nil, session.needsReload, let address = session.address {
       session.needsReload = false
       session.status = .loading
       publish(session)
@@ -271,7 +341,11 @@ public final class WebSessionStore: NSObject {
     guard let session = sessions[id], let webView = session.webView else { return }
     session.status = .loading
     publish(session)
-    if webView.url == nil, let address = session.address {
+    if let reviewURL = session.reviewURL,
+      webView.url.map({ !reviewURL.allowsNavigation(to: $0) }) ?? true
+    {
+      webView.load(URLRequest(url: reviewURL.url))
+    } else if webView.url == nil, let address = session.address {
       webView.load(URLRequest(url: address.url))
     } else {
       webView.reload()
@@ -290,7 +364,9 @@ public final class WebSessionStore: NSObject {
   @discardableResult
   public func openExternally(_ id: CanvasNodeID) -> Bool {
     guard let session = sessions[id] else { return false }
-    guard let url = session.webView?.url ?? session.address?.url else { return false }
+    guard let url = session.webView?.url ?? session.address?.url ?? session.reviewURL?.url else {
+      return false
+    }
     return NSWorkspace.shared.open(url)
   }
 
@@ -302,6 +378,7 @@ public final class WebSessionStore: NSObject {
     if focusedID == id { focusedID = nil }
     guard let webView = session.webView else { return }
     idsByWebView.removeValue(forKey: ObjectIdentifier(webView))
+    reviewPreferences.remove(from: webView)
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
     webView.stopLoading()
@@ -327,9 +404,18 @@ public final class WebSessionStore: NSObject {
     return session
   }
 
-  private func makeWebView(for id: CanvasNodeID, initialSize: CGSize) -> WKWebView {
-    let store = dataStore ?? makeDataStore()
-    dataStore = store
+  private func makeWebView(
+    for id: CanvasNodeID,
+    initialSize: CGSize,
+    reviewURL: PlannotatorReviewURL? = nil
+  ) -> WKWebView {
+    let store: WKWebsiteDataStore
+    if reviewURL != nil {
+      store = .nonPersistent()
+    } else {
+      store = dataStore ?? makeDataStore()
+      dataStore = store
+    }
 
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = store
@@ -339,6 +425,7 @@ public final class WebSessionStore: NSObject {
       frame: NSRect(origin: .zero, size: initialSize),
       configuration: configuration
     )
+    if let reviewURL { reviewPreferences.install(in: webView, for: reviewURL) }
     webView.navigationDelegate = self
     webView.uiDelegate = self
     // Two-finger swipe is canvas pan; magnification is canvas zoom.
@@ -380,6 +467,7 @@ public final class WebSessionStore: NSObject {
     webView.takeSnapshot(with: nil) { image, _ in
       guard let image else { return }
       MainActor.assumeIsolated {
+        guard !session.isUnavailableReview else { return }
         session.snapshot = image
       }
     }
@@ -424,7 +512,7 @@ public final class WebSessionStore: NSObject {
 /// accepts that rather than forcing the whole store nonisolated.
 extension WebSessionStore: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    guard let (_, session) = session(of: webView) else { return }
+    guard let (_, session) = session(of: webView), !session.isUnavailableReview else { return }
     session.status = .loading
     refreshState(webView)
   }
@@ -434,7 +522,7 @@ extension WebSessionStore: WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard let (_, session) = session(of: webView) else { return }
+    guard let (_, session) = session(of: webView), !session.isUnavailableReview else { return }
     session.status = .loaded
     refreshState(webView)
   }
@@ -455,21 +543,50 @@ extension WebSessionStore: WKNavigationDelegate {
     fail(webView, with: error)
   }
 
-  /// The page died — parked off screen is when WebKit reclaims one. Marked so
-  /// the next tile that asks for it reloads instead of attaching a white
-  /// rectangle that reports itself as loaded.
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard let (_, session) = session(of: webView) else { return }
-    session.needsReload = true
+    session.needsReload = session.reviewURL == nil
     session.status = .interrupted
+    if session.reviewURL != nil { session.snapshot = nil }
     publish(session)
+  }
+
+  static func reviewNavigationDisposition(
+    for reviewURL: PlannotatorReviewURL,
+    to destination: URL?,
+    isTopLevel: Bool,
+    isUserActivatedLink: Bool,
+    isUnavailable: Bool = false
+  ) -> ReviewNavigationDisposition {
+    guard isTopLevel else { return .allow }
+    guard let destination else { return .cancel }
+    if reviewURL.allowsNavigation(to: destination) {
+      return isUnavailable ? .cancel : .allow
+    }
+    let scheme = destination.scheme?.lowercased()
+    return isUserActivatedLink && (scheme == "http" || scheme == "https")
+      ? .openExternally : .cancel
   }
 
   public func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
-    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
   ) {
+    if let (_, session) = session(of: webView), let reviewURL = session.reviewURL {
+      let disposition = Self.reviewNavigationDisposition(
+        for: reviewURL,
+        to: navigationAction.request.url,
+        isTopLevel: navigationAction.targetFrame?.isMainFrame ?? true,
+        isUserActivatedLink: navigationAction.navigationType == .linkActivated,
+        isUnavailable: session.isUnavailableReview
+      )
+      decisionHandler(disposition == .allow ? .allow : .cancel)
+      if disposition == .openExternally, let url = navigationAction.request.url {
+        NSWorkspace.shared.open(url)
+      }
+      return
+    }
     guard let url = navigationAction.request.url else {
       decisionHandler(.allow)
       return
@@ -487,12 +604,34 @@ extension WebSessionStore: WKNavigationDelegate {
     NSWorkspace.shared.open(url)
   }
 
+  public func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationResponse: WKNavigationResponse,
+    decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+  ) {
+    guard let (_, session) = session(of: webView), let reviewURL = session.reviewURL,
+      navigationResponse.isForMainFrame
+    else {
+      decisionHandler(.allow)
+      return
+    }
+    guard let url = navigationResponse.response.url, reviewURL.allowsNavigation(to: url) else {
+      decisionHandler(.cancel)
+      session.status = .failed("Review navigation left its local server.")
+      session.snapshot = nil
+      publish(session)
+      return
+    }
+    decisionHandler(.allow)
+  }
+
   private func fail(_ webView: WKWebView, with error: any Error) {
     guard let (_, session) = session(of: webView) else { return }
     let code = (error as NSError).code
     // Superseded or deliberately stopped loads are not failures to report.
     guard code != NSURLErrorCancelled else { return }
     session.status = .failed(error.localizedDescription)
+    if session.reviewURL != nil { session.snapshot = nil }
     refreshState(webView)
   }
 }
@@ -506,6 +645,24 @@ extension WebSessionStore: WKUIDelegate {
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if let (_, session) = session(of: webView), let reviewURL = session.reviewURL {
+      guard navigationAction.targetFrame == nil else { return nil }
+      let disposition = Self.reviewNavigationDisposition(
+        for: reviewURL,
+        to: navigationAction.request.url,
+        isTopLevel: true,
+        isUserActivatedLink: navigationAction.navigationType == .linkActivated,
+        isUnavailable: session.isUnavailableReview
+      )
+      if let url = navigationAction.request.url {
+        switch disposition {
+        case .allow: webView.load(URLRequest(url: url))
+        case .openExternally: NSWorkspace.shared.open(url)
+        case .cancel: break
+        }
+      }
+      return nil
+    }
     if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
       webView.load(URLRequest(url: url))
     }

@@ -485,6 +485,19 @@ public struct AppFeature {
     var pendingPaletteMaximize: Bool
     /// File the user just pointed at in Files or Git. Runtime only.
     public var pathFocus: RoomPathFocus?
+    public var tasks: [MosaicTask]
+    public var taskStart: TaskStartTarget?
+    public var taskError: String?
+    var taskStartRequestID: UUID?
+    var pendingTaskOwner: CanvasNodeID?
+    var pendingTaskStart: TaskStartTarget?
+    var pendingTaskRoomID: UUID?
+    var pendingTaskRequestID: UUID?
+    var pendingTaskOriginalOwner: CanvasNode?
+    var newTaskSessionOwner: CanvasNodeID?
+    public var taskLaunchRequested: UUID?
+    var completedTaskReviewTileIDs: Set<CanvasNodeID> = []
+    var taskReviewReceipts: [UUID: String] = [:]
 
     public init(
       phase: Phase = .launching,
@@ -528,7 +541,10 @@ public struct AppFeature {
       pathFocus: RoomPathFocus? = nil,
       expandedWorkspaceID: UUID? = nil,
       revealedWorkspaceMemberIDs: Set<CanvasNodeID> = [],
-      workspaceCameraRequest: WorkspaceCameraRequest? = nil
+      workspaceCameraRequest: WorkspaceCameraRequest? = nil,
+      tasks: [MosaicTask] = [],
+      taskStart: TaskStartTarget? = nil,
+      taskError: String? = nil
     ) {
       self.phase = phase
       self.canvas = canvas
@@ -576,6 +592,10 @@ public struct AppFeature {
       self.isJumpPalettePresented = isJumpPalettePresented
       self.pendingPaletteMaximize = false
       self.pathFocus = pathFocus
+      self.tasks = tasks
+      self.canvas.taskSessionTileIDs = Set(tasks.map(\.sessionTileID))
+      self.taskStart = taskStart
+      self.taskError = taskError
     }
 
     /// Any store-owned modal is up. Wallpaper is presented locally and is
@@ -587,6 +607,7 @@ public struct AppFeature {
         || workspaceDelete != nil
         || windowPicker != nil
         || webAddressSheet != nil
+        || taskStart != nil
         || newItemSheet != nil
         || agentIdentityPlacement != nil
         || tileProfileTarget != nil
@@ -651,7 +672,23 @@ public struct AppFeature {
       let currentFold = Dictionary(
         uniqueKeysWithValues: canvas.workspaceDomains.map { ($0.id, $0.isFolded) }
       )
+      let taskOwners = Set(tasks.map(\.sessionTileID) + [pendingTaskOwner].compactMap { $0 })
+      let currentOwners = Dictionary(uniqueKeysWithValues: canvas.nodes.compactMap { node in
+        taskOwners.contains(node.id) ? (node.id, node.agentConfiguration) : nil
+      })
       canvas.nodes = memento.nodes
+      let completedReviews = completedTaskReviewTileIDs
+      canvas.nodes.removeAll { completedReviews.contains($0.id) }
+      for id in taskOwners {
+        guard var owner = canvas.nodes[id: id],
+          var configuration = currentOwners[id] ?? owner.agentConfiguration
+        else { continue }
+        configuration.requiresExplicitResume = true
+        if owner.profile != nil { configuration.profile = nil }
+        owner.kind = .agent
+        owner.content = configuration.contentValue
+        canvas.nodes[id: id] = owner
+      }
       var restoredWorkspaces = memento.workspaces
       for index in restoredWorkspaces.indices {
         if let isFolded = currentFold[restoredWorkspaces[index].id] {
@@ -682,12 +719,19 @@ public struct AppFeature {
           )
         }
       }
-      canvas.selection = canvas.selection.filter { memento.nodes[id: $0] != nil }
-      if let focused = canvas.focusedNodeID, memento.nodes[id: focused] == nil {
+      canvas.selection = canvas.selection.filter { canvas.nodes[id: $0] != nil }
+      if let focused = canvas.focusedNodeID, canvas.nodes[id: focused] == nil {
         canvas.focusedNodeID = nil
       }
-      if let maximized = canvas.maximizedNodeID, memento.nodes[id: maximized] == nil {
+      if let maximized = canvas.maximizedNodeID, canvas.nodes[id: maximized] == nil {
         canvas.maximizedNodeID = nil
+      }
+      if let immersion = canvas.taskImmersion {
+        if canvas.nodes[id: immersion.sessionTileID] == nil {
+          canvas.exitTaskImmersion(restoringOrigin: true)
+        } else if let review = immersion.reviewTileID, canvas.nodes[id: review] == nil {
+          canvas.showTaskSurface(nil)
+        }
       }
       if let maximizedRegion = canvas.maximizedRegionID,
         !memento.workspaces.contains(where: {
@@ -723,6 +767,26 @@ public struct AppFeature {
   public enum Action {
     case viewAppeared
     case roomLoaded(RoomSnapshot)
+    case tasksLoaded([MosaicTask])
+    case taskImmersionRequested(ownerID: CanvasNodeID, viewport: CanvasViewport)
+    case taskReviewDelivered(TaskReviewCompletion)
+    /// Runtime-only status line for a Prime review; never removes a review tile.
+    case taskPrimeReviewReceipt(taskID: UUID, summary: String)
+    case taskStartRequested(CanvasNodeID)
+    case taskStartAtPointRequested(CanvasPoint, viewport: CanvasViewport)
+    case taskStartCancelled
+    case taskPiSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskCodexSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskLaunchConsumed
+    case taskSessionConfirmed(ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
+    case taskSubmitted(
+      title: String, goal: String, sessionTileID: CanvasNodeID,
+      displayedConfiguration: AgentTileConfiguration? = nil
+    )
+    case taskCreated(MosaicTask, AgentTileConfiguration)
+    case taskFailed(String, ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
+    case taskCreationCleanedUp(UUID)
+    case taskReviewReceived(id: CanvasNodeID, taskID: UUID)
     case roomLoadFailed
     case soundtrackLoaded(RoomSoundtrack?)
     case outlineLoaded([RoomOutline])
@@ -796,6 +860,8 @@ public struct AppFeature {
     case agentIdentityCancelled
     case tileProfileRequested(CanvasNodeID)
     case tileProfileSubmitted(AgentProfile?)
+    case primeSessionBindRequested(CanvasNodeID, PrimeSessionDiscovery.ListedSession)
+    case primeSessionCleared(CanvasNodeID)
     /// Opens the new-workspace sheet. A non-nil frame comes from a ⌘-drag
     /// marquee and pins where the region will sit.
     case createWorkspaceTapped(roomID: UUID, frame: CanvasRect?)
@@ -1004,6 +1070,8 @@ public struct AppFeature {
       .workspaceRenameSubmitted,
       .tileRenameSubmitted,
       .tileProfileSubmitted,
+      .primeSessionBindRequested,
+      .primeSessionCleared,
       .workspaceDeleteConfirmed,
       .tilesGraduated,
       .windowPickerSubmitted,
@@ -1197,6 +1265,10 @@ public struct AppFeature {
             try await AppSettingsStore.loadSoundtrack()
           }
           await send(.soundtrackLoaded(soundtrack ?? nil))
+          let tasks = await withErrorReporting {
+            try await TaskStore.list()
+          }
+          if let tasks { await send(.tasksLoaded(tasks)) }
           // After the seed, so a first launch sees the room it just created.
           let outline = await withErrorReporting {
             try await RoomStore.loadOutline()
@@ -1224,6 +1296,12 @@ public struct AppFeature {
         return .none
 
       case let .workspaceSelected(roomID, workspaceID, source):
+        state.canvas.exitTaskImmersion(restoringOrigin: false)
+        if roomID != state.roomID {
+          state.taskStart = nil
+          state.taskStartRequestID = nil
+          state.taskError = nil
+        }
         if let workspaceID {
           if roomID == state.roomID {
             return focusWorkspaceInLoadedRoom(
@@ -1571,6 +1649,10 @@ public struct AppFeature {
 
       case let .workspaceActivated(snapshot):
         let pendingWorkspaceFocus = state.pendingWorkspaceFocus
+        if state.roomID != snapshot.roomID {
+          state.taskStart = nil
+          state.taskError = nil
+        }
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
         state.isLobby = snapshot.isLobby
@@ -1587,6 +1669,9 @@ public struct AppFeature {
           backgroundStyle: snapshot.backgroundStyle,
           viewSize: state.canvas.viewSize
         )
+        state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        let completedReviews = state.completedTaskReviewTileIDs
+        state.canvas.nodes.removeAll { completedReviews.contains($0.id) }
         state.expandedWorkspaceID = nil
         state.revealedWorkspaceMemberIDs.removeAll()
         state.workspaceCameraRequest = nil
@@ -1741,6 +1826,35 @@ public struct AppFeature {
           node.frame.size = TextTileMetrics.fittedSize(for: node.content, width: node.frame.width,
             hasProfile: profile != nil)
         }
+        state.canvas.nodes[id: id] = node
+        return persistCanvasEffect(state: state)
+
+      case let .primeSessionBindRequested(id, session):
+        // The user's pick is the only evidence. Validate against the current
+        // canvas so a stale picker row cannot bind a taken or invalid session.
+        guard state.roomID != nil, !state.isModalSheetPresented,
+          var node = state.canvas.nodes[id: id],
+          var configuration = node.agentConfiguration,
+          case let .success(reference) = PrimeManualBinding.validate(
+            tileID: id, session: session, nodes: Array(state.canvas.nodes), taskOwners: Set(state.tasks.map(\.sessionTileID)))
+        else { return .none }
+        // Identity only; a picker edit never restarts a live process. The tile
+        // owns its profile, as in `bindHostedAgent`.
+        configuration = configuration.bindingPrimeSession(reference)
+        configuration.profile = node.profile == nil ? node.effectiveProfile : nil
+        node.content = configuration.contentValue
+        state.canvas.nodes[id: id] = node
+        return persistCanvasEffect(state: state)
+
+      case let .primeSessionCleared(id):
+        guard state.roomID != nil, !state.isModalSheetPresented,
+          var node = state.canvas.nodes[id: id],
+          PrimeManualBinding.isClearable(node, taskOwners: Set(state.tasks.map(\.sessionTileID))),
+          let configuration = node.agentConfiguration
+        else { return .none }
+        var cleared = configuration.forgettingSession()
+        cleared.profile = node.profile == nil ? node.effectiveProfile : nil
+        node.content = cleared.contentValue
         state.canvas.nodes[id: id] = node
         return persistCanvasEffect(state: state)
 
@@ -2465,9 +2579,9 @@ public struct AppFeature {
         return persistCanvasEffect(state: state)
 
       case let .webAddressSubmitted(nodeID, address):
-        guard let node = state.canvas.nodes[id: nodeID], node.kind == .web else {
-          return .none
-        }
+        guard let node = state.canvas.nodes[id: nodeID], node.kind == .web,
+          node.taskReview == nil
+        else { return .none }
         state.canvas.nodes[id: nodeID]?.content = address.contentValue
         // A tile still called "Web" takes the host name, the way a freshly
         // created window-stream tile takes the source app's name.
@@ -2880,6 +2994,13 @@ public struct AppFeature {
         switch target {
         case let .tile(id):
           guard state.canvas.nodes[id: id] != nil else { return .none }
+          if let immersion = state.canvas.taskImmersion {
+            if id == immersion.sessionTileID {
+              state.canvas.showTaskSurface(nil)
+              return .none
+            }
+            state.canvas.exitTaskImmersion(restoringOrigin: false)
+          }
           // `toggleMaximized` means "the button was pressed"; an agent asking
           // for fullscreen must not close it because it happens to be up.
           guard state.canvas.maximizedNodeID != id else { return .none }
@@ -2927,7 +3048,393 @@ public struct AppFeature {
         state.isAppLocked = false
         return .none
 
+      case let .tasksLoaded(tasks):
+        state.tasks = tasks
+        state.canvas.taskSessionTileIDs = Set(tasks.map(\.sessionTileID))
+        return .none
+
+      case let .taskImmersionRequested(ownerID, viewport):
+        guard state.phase == .ready, !state.isAppLocked, !state.isModalSheetPresented,
+          let task = state.tasks.first(where: { $0.sessionTileID == ownerID }),
+          let owner = state.canvas.nodes[id: ownerID],
+          (try? TaskSessionBinding.configuration(for: owner)) != nil
+        else { return .none }
+        if state.canvas.taskImmersion?.taskID == task.id {
+          state.canvas.showTaskSurface(nil)
+          return .none
+        }
+        state.cancelFocusWalk()
+        let originViewport = state.overview?.originViewport ?? viewport
+        let originSelection = state.overview?.originSelection ?? state.canvas.selection
+        let originFocused = state.overview?.originFocused ?? state.canvas.focusedNodeID
+        state.cancelOverview()
+        var immersion = TaskImmersion(
+          taskID: task.id, title: task.title, sessionTileID: ownerID,
+          originViewport: originViewport, originSelection: originSelection,
+          originFocusedNodeID: originFocused
+        )
+        immersion.receipt = state.taskReviewReceipts[task.id]
+        state.canvas.taskImmersion = immersion
+        state.canvas.maximizedNodeID = nil
+        state.canvas.maximizedRegionID = nil
+        state.canvas.showTaskSurface(nil)
+        state.canvas.viewport = originViewport
+        return .none
+
+      case let .taskPrimeReviewReceipt(taskID, summary):
+        guard state.tasks.contains(where: { $0.id == taskID }) else { return .none }
+        state.taskReviewReceipts[taskID] = summary
+        if var immersion = state.canvas.taskImmersion, immersion.taskID == taskID {
+          immersion.receipt = summary
+          state.canvas.taskImmersion = immersion
+        }
+        return .none
+
+      case let .taskReviewDelivered(completion):
+        guard let task = state.tasks.first(where: { $0.id == completion.taskID }),
+          task.sessionTileID == completion.ownerTileID
+        else { return .none }
+        if let review = state.canvas.nodes[id: completion.reviewTileID], review.taskReview?.taskID != task.id {
+          return .none
+        }
+        let isOnLoadedCanvas = state.canvas.nodes[id: completion.reviewTileID] != nil
+        let receipt: String
+        switch completion.receipt.decision {
+        case .approved: receipt = "Approved · Sent to this session"
+        case .changesRequested: receipt = "Changes requested · Sent to this session"
+        case .staleApproval: receipt = "Approval not applied · The review changed"
+        }
+        state.taskReviewReceipts[task.id] = receipt
+        if var immersion = state.canvas.taskImmersion, immersion.taskID == task.id {
+          immersion.receipt = receipt
+          state.canvas.taskImmersion = immersion
+          if immersion.reviewTileID == completion.reviewTileID {
+            state.canvas.showTaskSurface(nil)
+          }
+        }
+        state.completedTaskReviewTileIDs.insert(completion.reviewTileID)
+        canvasSaveSequence.completeTaskReview(completion.reviewTileID, taskID: completion.taskID)
+        state.canvas.nodes.remove(id: completion.reviewTileID)
+        state.canvas.selection.remove(completion.reviewTileID)
+        if state.canvas.focusedNodeID == completion.reviewTileID {
+          state.canvas.focusedNodeID = nil
+        }
+        if state.canvas.maximizedNodeID == completion.reviewTileID {
+          state.canvas.maximizedNodeID = nil
+        }
+        state.pruneFocusMRU()
+        if isOnLoadedCanvas { return persistCanvasEffect(state: state) }
+        return .run { _ in
+          await withErrorReporting { try await TaskStore.removeCompletedReview(completion) }
+        }
+
+      case let .taskStartRequested(sourceID):
+        guard let source = state.canvas.nodes[id: sourceID],
+          source.kind == .terminal || source.kind == .agent
+        else { return .none }
+        @Dependency(\.uuid) var uuid
+        state.taskError = nil
+        state.taskStartRequestID = uuid()
+        state.taskStart = TaskStartTarget(sourceTileID: sourceID)
+        return .none
+
+      case let .taskStartAtPointRequested(point, viewport):
+        guard state.phase == .ready, state.roomID != nil, !state.isAppLocked,
+          !state.isModalSheetPresented, !state.canvas.isPresentingMaximize,
+          !state.canvas.isPresentingTask
+        else { return .none }
+        @Dependency(\.uuid) var uuid
+        let requestID = uuid()
+        state.taskError = nil
+        state.taskStartRequestID = requestID
+        state.taskStart = .canvas(id: requestID, placement: point, viewport: viewport)
+        return .none
+
+      case .taskStartCancelled:
+        let cancelsPending = state.taskStartRequestID != nil
+          && state.taskStartRequestID == state.pendingTaskRequestID
+        state.taskStart = nil
+        state.taskStartRequestID = nil
+        state.taskError = nil
+        guard cancelsPending, let pendingOwner = state.pendingTaskOwner else { return .none }
+        if state.pendingTaskOriginalOwner == nil {
+          state.canvas.nodes.remove(id: pendingOwner)
+          state.canvas.selection.remove(pendingOwner)
+          if state.canvas.focusedNodeID == pendingOwner { state.canvas.focusedNodeID = nil }
+          if state.canvas.maximizedNodeID == pendingOwner { state.canvas.maximizedNodeID = nil }
+          state.pruneFocusMRU()
+        } else if let original = state.pendingTaskOriginalOwner,
+          var owner = state.canvas.nodes[id: pendingOwner] {
+          owner.content = original.content
+          owner.profile = original.profile
+          state.canvas.nodes[id: pendingOwner] = owner
+        }
+        return .none
+
+      case let .taskPiSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .pi, title: title, goal: goal, workingDirectory: workingDirectory)
+
+      case let .taskCodexSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .codex, title: title, goal: goal, workingDirectory: workingDirectory)
+
+      case .taskLaunchConsumed:
+        state.taskLaunchRequested = nil
+        return .none
+
+      case let .taskSessionConfirmed(ownerID, configuration):
+        guard let task = state.tasks.first(where: { $0.sessionTileID == ownerID }),
+          var owner = state.canvas.nodes[id: task.sessionTileID],
+          owner.agentConfiguration?.tool == configuration.tool,
+          owner.agentConfiguration?.sessionID == configuration.sessionID
+            || (configuration.tool.taskCapability?.idSource == .adoptedFromFirstToolCall
+              && owner.agentConfiguration?.sessionID == nil && configuration.sessionID != nil),
+          owner.agentConfiguration?.workingDirectory == configuration.workingDirectory,
+          owner.agentConfiguration?.sessionFile == nil || owner.agentConfiguration?.sessionFile == configuration.sessionFile,
+          configuration.requiresExplicitResume == true
+        else { return .none }
+        owner.content = configuration.contentValue
+        state.canvas.nodes[id: ownerID] = owner
+        return persistCanvasEffect(state: state)
+
+      case let .taskSubmitted(title, goal, ownerID, displayedConfiguration):
+        guard state.pendingTaskOwner == nil, let target = state.taskStart,
+          let requestID = state.taskStartRequestID, let roomID = state.roomID,
+          let source = state.canvas.nodes[id: target.sourceTileID ?? ownerID],
+          source.kind == .terminal || source.kind == .agent
+        else { return .none }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !goal.isEmpty else {
+          state.taskError = "Enter a title and goal."
+          return .none
+        }
+        let expectedConfiguration: AgentTileConfiguration
+        do {
+          if state.newTaskSessionOwner == ownerID,
+            let fresh = state.canvas.nodes[id: ownerID]?.agentConfiguration,
+            fresh.tool.taskCapability?.idSource == .adoptedFromFirstToolCall,
+            fresh.sessionID == nil, fresh.sessionFile == nil
+          {
+            // A new Codex owner has no id until its own first tool call reports it.
+            expectedConfiguration = fresh
+          } else {
+            expectedConfiguration = try TaskSessionBinding.configuration(for: state.canvas.nodes[id: ownerID])
+          }
+          if expectedConfiguration.tool == .prime,
+            TaskSessionBinding.primeReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
+          if expectedConfiguration.tool == .codex, state.newTaskSessionOwner != ownerID,
+            TaskSessionBinding.codexReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
+          if let displayedConfiguration {
+            guard displayedConfiguration.tool == expectedConfiguration.tool,
+              displayedConfiguration.sessionID == expectedConfiguration.sessionID,
+              displayedConfiguration.workingDirectory == expectedConfiguration.workingDirectory,
+              displayedConfiguration.sessionFile == expectedConfiguration.sessionFile
+            else { throw TaskSessionError.sessionUnavailable }
+          }
+          guard !state.tasks.contains(where: { $0.sessionTileID == ownerID }) else {
+            throw TaskSessionError.ownerAlreadyBound
+          }
+        } catch {
+          state.taskError = error.localizedDescription
+          return .none
+        }
+        @Dependency(\.uuid) var uuid
+        @Dependency(\.date.now) var now
+        let task = MosaicTask(
+          id: uuid(), title: title, goal: goal, sourceTileID: source.id,
+          sessionTileID: ownerID, createdAt: now
+        )
+        let newOwner = state.newTaskSessionOwner == ownerID ? state.canvas.nodes[id: ownerID] : nil
+        let originalOwner = newOwner == nil ? state.canvas.nodes[id: ownerID] : nil
+        state.pendingTaskOwner = ownerID
+        state.pendingTaskStart = target
+        state.pendingTaskRoomID = roomID
+        state.pendingTaskRequestID = requestID
+        state.pendingTaskOriginalOwner = originalOwner
+        if var owner = state.canvas.nodes[id: ownerID] {
+          var locked = expectedConfiguration
+          locked.requiresExplicitResume = true
+          if owner.profile != nil { locked.profile = nil }
+          owner.content = locked.contentValue
+          state.canvas.nodes[id: ownerID] = owner
+        }
+        let nodes = Array(state.canvas.nodes)
+        let workspaces = state.canvas.workspaceDomains
+        let viewport = state.canvas.viewport
+        let background = state.canvas.backgroundStyle
+        let token = canvasSaveSequence.next(roomID: roomID)
+        return .run { send in
+          do {
+            if let newOwner {
+              if newOwner.agentConfiguration?.tool == .codex {
+                try await TaskStore.createCodex(task, roomID: roomID, owner: newOwner)
+              } else {
+                try await TaskStore.createPi(task, roomID: roomID, owner: newOwner)
+              }
+            } else {
+              try await RoomStore.persistCanvas(
+                roomID: roomID, viewport: viewport, backgroundStyle: background,
+                workspaces: workspaces, nodes: nodes, saveToken: token
+              )
+              try await TaskStore.create(task, expectedConfiguration: expectedConfiguration)
+            }
+            await send(.taskCreated(task, expectedConfiguration))
+          } catch {
+            await send(.taskFailed(error.localizedDescription, ownerID: ownerID, configuration: expectedConfiguration))
+          }
+        }
+
+      case let .taskCreated(task, expectedConfiguration):
+        guard state.pendingTaskOwner == task.sessionTileID,
+          let requestID = state.pendingTaskRequestID
+        else { return .none }
+        let target = state.pendingTaskStart
+        let originalOwner = state.pendingTaskOriginalOwner
+        let newOwner = state.newTaskSessionOwner == task.sessionTileID
+        let isCurrent = requestID == state.taskStartRequestID
+          && target == state.taskStart && state.pendingTaskRoomID == state.roomID
+          && state.canvas.nodes[id: task.sessionTileID] != nil
+        guard isCurrent else {
+          if state.pendingTaskRoomID == state.roomID {
+            if newOwner, state.canvas.nodes[id: task.sessionTileID] != nil {
+              state.canvas.nodes.remove(id: task.sessionTileID)
+              state.canvas.selection.remove(task.sessionTileID)
+              if state.canvas.focusedNodeID == task.sessionTileID { state.canvas.focusedNodeID = nil }
+              if state.canvas.maximizedNodeID == task.sessionTileID { state.canvas.maximizedNodeID = nil }
+              state.pruneFocusMRU()
+            } else if let originalOwner, var owner = state.canvas.nodes[id: task.sessionTileID] {
+              owner.content = originalOwner.content
+              owner.profile = originalOwner.profile
+              state.canvas.nodes[id: task.sessionTileID] = owner
+            }
+          }
+          return .run { send in
+            await withErrorReporting {
+              try await TaskStore.cancelCreation(
+                taskID: task.id, ownerID: task.sessionTileID, originalOwner: originalOwner
+              )
+            }
+            await send(.taskCreationCleanedUp(requestID))
+          }
+        }
+        state.newTaskSessionOwner = nil
+        state.pendingTaskOwner = nil
+        state.pendingTaskStart = nil
+        state.pendingTaskRoomID = nil
+        state.pendingTaskRequestID = nil
+        state.pendingTaskOriginalOwner = nil
+        state.taskStartRequestID = nil
+        if !state.tasks.contains(where: { $0.id == task.id }) { state.tasks.append(task) }
+        state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        if state.taskStart == target {
+          state.taskStart = nil
+          state.taskError = nil
+        }
+        if newOwner { state.taskLaunchRequested = task.id }
+        if var owner = state.canvas.nodes[id: task.sessionTileID] {
+          var configuration = expectedConfiguration
+          configuration.requiresExplicitResume = true
+          if owner.profile != nil { configuration.profile = nil }
+          owner.kind = .agent
+          owner.content = configuration.contentValue
+          state.canvas.nodes[id: owner.id] = owner
+        }
+        let save = persistCanvasEffect(state: state)
+        if case let .canvas(_, _, viewport)? = target {
+          return .merge(save, .send(.taskImmersionRequested(ownerID: task.sessionTileID, viewport: viewport)))
+        }
+        return save
+
+      case let .taskFailed(message, ownerID, expectedConfiguration):
+        guard state.pendingTaskOwner == ownerID,
+          let requestID = state.pendingTaskRequestID
+        else { return .none }
+        let originalOwner = state.pendingTaskOriginalOwner
+        let failedNewOwner = state.newTaskSessionOwner == ownerID
+        let isSameRoom = state.pendingTaskRoomID == state.roomID
+        let isCurrent = requestID == state.taskStartRequestID
+          && state.pendingTaskStart == state.taskStart && isSameRoom
+        state.newTaskSessionOwner = nil
+        state.pendingTaskOwner = nil
+        state.pendingTaskStart = nil
+        state.pendingTaskRoomID = nil
+        state.pendingTaskRequestID = nil
+        state.pendingTaskOriginalOwner = nil
+        if failedNewOwner, isSameRoom,
+          state.canvas.nodes[id: ownerID]?.agentConfiguration == expectedConfiguration,
+          !state.tasks.contains(where: { $0.sessionTileID == ownerID }) {
+          state.canvas.nodes.remove(id: ownerID)
+          state.canvas.selection.remove(ownerID)
+          if state.canvas.focusedNodeID == ownerID { state.canvas.focusedNodeID = nil }
+          state.pruneFocusMRU()
+          if isCurrent { state.taskError = message }
+          return persistCanvasEffect(state: state)
+        }
+        if !state.tasks.contains(where: { $0.sessionTileID == ownerID }),
+          let originalOwner,
+          var owner = state.canvas.nodes[id: ownerID] {
+          owner.content = originalOwner.content
+          owner.profile = originalOwner.profile
+          state.canvas.nodes[id: ownerID] = owner
+          if isCurrent { state.taskError = message }
+          return persistCanvasEffect(state: state)
+        }
+        if let originalOwner, !isSameRoom {
+          return .run { _ in
+            await withErrorReporting { try await TaskStore.restoreOwner(ownerID, originalOwner: originalOwner) }
+          }
+        }
+        guard isCurrent else { return .none }
+        state.taskError = message
+        return .none
+
+      case let .taskCreationCleanedUp(requestID):
+        guard state.pendingTaskRequestID == requestID else { return .none }
+        let clearsForm = state.taskStartRequestID == requestID
+        state.newTaskSessionOwner = nil
+        state.pendingTaskOwner = nil
+        state.pendingTaskStart = nil
+        state.pendingTaskRoomID = nil
+        state.pendingTaskRequestID = nil
+        state.pendingTaskOriginalOwner = nil
+        if clearsForm {
+          state.taskStart = nil
+          state.taskStartRequestID = nil
+          state.taskError = nil
+        }
+        return .none
+
+      case let .taskReviewReceived(id, taskID):
+        guard state.roomID != nil, state.canvas.nodes[id: id] == nil,
+          let task = state.tasks.first(where: { $0.id == taskID }),
+          let owner = state.canvas.nodes[id: task.sessionTileID],
+          (try? TaskSessionBinding.configuration(for: owner)) != nil,
+          let frame = TaskReviewPlacement.frame(
+            nextTo: owner.frame, avoiding: state.canvas.nodes.map(\.frame)
+          )
+        else {
+          state.taskError = "The task session is not on this canvas, or no review space is available."
+          return .none
+        }
+        state.canvas.nodes.append(CanvasNode(
+          id: id, kind: .web, title: "Review · " + task.title, frame: frame,
+          workspaceID: owner.workspaceID, taskReview: TaskReviewBinding(taskID: taskID)
+        ))
+        state.taskError = nil
+        return persistCanvasEffect(state: state)
+
       case let .roomLoaded(snapshot):
+        if state.roomID != snapshot.roomID {
+          state.taskStart = nil
+          state.taskStartRequestID = nil
+          state.taskError = nil
+        }
         state.roomID = snapshot.roomID
         state.roomName = snapshot.roomName
         state.isLobby = snapshot.isLobby
@@ -2955,6 +3462,9 @@ public struct AppFeature {
           backgroundStyle: snapshot.backgroundStyle,
           viewSize: state.canvas.viewSize
         )
+        state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        let completedReviews = state.completedTaskReviewTileIDs
+        state.canvas.nodes.removeAll { completedReviews.contains($0.id) }
         state.phase = .ready
         return .none
 
@@ -2990,7 +3500,7 @@ public struct AppFeature {
         return .none
 
       case .canvas(.viewportSettled):
-        if state.overview != nil { return .none }
+        if state.overview != nil || state.canvas.taskImmersion != nil { return .none }
         return persistCanvasEffect(state: state)
 
       case .canvas(.nodesMoved),
@@ -3019,6 +3529,9 @@ public struct AppFeature {
         Self.ensureFocusedMemberIsPresented(state: &state)
         Self.collapseWorkspaceForUnrelatedFocus(state: &state)
         return persistCanvasEffect(state: state)
+
+      case .canvas(.taskImmersionSurfaceRequested), .canvas(.taskImmersionExited):
+        return .none
 
       case .canvas(.focusNode):
         Self.collapseWorkspaceForUnrelatedFocus(state: &state)
@@ -3051,6 +3564,12 @@ public struct AppFeature {
       case .canvas:
         return .none
       }
+    }
+
+    Reduce { state, _ in
+      state.canvas.suspendsTaskInputFocus = state.isJumpPalettePresented
+        || state.focusWalk != nil || state.isModalSheetPresented || state.isAppLocked
+      return .none
     }
 
     // Whitelist focus events land after the canvas child has updated
@@ -3541,6 +4060,7 @@ public struct AppFeature {
     guard let bounds = scene.workspaceBounds[workspaceID] else { return .none }
 
     state.cancelOverview()
+    state.canvas.exitTaskImmersion(restoringOrigin: false)
     state.canvas.maximizedNodeID = nil
     state.canvas.maximizedRegionID = nil
     state.canvas.focusedNodeID = nil
@@ -3573,6 +4093,61 @@ public struct AppFeature {
     }
   }
 
+  /// A fresh Task conversation owner. Pi's id is chosen here; Codex's is adopted
+  /// later from its own first tool call, so its owner starts without one.
+  private static func newConversationTask(
+    state: inout State, tool: AgentTool, title: String, goal: String, workingDirectory: String
+  ) -> Effect<Action> {
+    guard state.pendingTaskOwner == nil, state.newTaskSessionOwner == nil,
+      state.roomID != nil, state.taskStartRequestID != nil, let target = state.taskStart,
+      !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let directory = AgentSessionLocator.trimmedPath(workingDirectory),
+      (directory as NSString).isAbsolutePath
+    else {
+      state.taskError = "Enter a title, goal, and absolute project folder."
+      return .none
+    }
+    let frame: CanvasRect
+    let workspaceID: UUID?
+    switch target {
+    case let .tile(sourceID):
+      guard let source = state.canvas.nodes[id: sourceID],
+        source.kind == .terminal || source.kind == .agent
+      else { return .none }
+      guard let available = TaskReviewPlacement.frame(nextTo: source.frame, avoiding: state.canvas.nodes.map(\.frame)) else {
+        state.taskError = "No space is available for the task conversation."
+        return .none
+      }
+      frame = available
+      workspaceID = source.workspaceID
+    case let .canvas(_, point, _):
+      let available = CanvasFeature.freeFrame(
+        size: TaskReviewPlacement.size, near: point, avoiding: state.canvas.nodes.map(\.frame),
+        margin: TaskReviewPlacement.gap * 2
+      )
+      guard state.canvas.nodes.allSatisfy({ !available.intersects($0.frame.expanded(by: TaskReviewPlacement.gap)) }) else {
+        state.taskError = "No space is available for the task conversation."
+        return .none
+      }
+      frame = available
+      workspaceID = nil
+    }
+    @Dependency(\.uuid) var uuid
+    let ownerID = CanvasNodeID(rawValue: uuid())
+    let configuration = AgentTileConfiguration(
+      tool: tool, sessionID: tool.taskCapability?.idSource == .chosenAtLaunch ? uuid() : nil, workingDirectory: directory, requiresExplicitResume: true
+    )
+    state.canvas.nodes.append(CanvasNode(
+      id: ownerID, kind: .agent, title: tool.title + " · " + title,
+      frame: frame, content: configuration.contentValue, workspaceID: workspaceID
+    ))
+    state.newTaskSessionOwner = ownerID
+    return .send(.taskSubmitted(
+      title: title, goal: goal, sessionTileID: ownerID, displayedConfiguration: configuration
+    ))
+  }
+
   private static func isFoldedMember(
     workspaceID: UUID,
     nodeID: CanvasNodeID,
@@ -3589,6 +4164,13 @@ public struct AppFeature {
     state: inout State
   ) {
     guard !nodeIDs.isEmpty else { return }
+    if let immersion = state.canvas.taskImmersion {
+      if nodeIDs.contains(immersion.sessionTileID) {
+        state.canvas.exitTaskImmersion(restoringOrigin: false)
+      } else if let reviewID = immersion.reviewTileID, nodeIDs.contains(reviewID) {
+        state.canvas.showTaskSurface(nil)
+      }
+    }
     state.canvas.selection.subtract(nodeIDs)
     if let focused = state.canvas.focusedNodeID, nodeIDs.contains(focused) {
       state.canvas.focusedNodeID = nil
@@ -3675,9 +4257,13 @@ public struct AppFeature {
       guard let walk = state.focusWalk else { return .none }
       state.focusWalk = nil
       state.canvas.viewport = walk.originViewport
-      state.canvas.focusedNodeID = walk.originFocused
-      if let focused = walk.originFocused, state.canvas.nodes[id: focused] != nil {
-        state.canvas.selection = [focused]
+      if let immersion = state.canvas.taskImmersion {
+        state.canvas.focusedNodeID = immersion.presentedNodeID
+        state.canvas.selection = [immersion.presentedNodeID]
+      } else {
+        let focused = walk.originFocused.flatMap { state.canvas.nodes[id: $0] != nil ? $0 : nil }
+        state.canvas.focusedNodeID = focused
+        if let focused { state.canvas.selection = [focused] }
       }
       return .none
     }
@@ -3718,8 +4304,13 @@ public struct AppFeature {
       state.overview = nil
       state.canvas.isOverviewing = false
       state.canvas.viewport = session.originViewport
-      state.canvas.focusedNodeID = session.originFocused
-      state.canvas.selection = session.originSelection
+      let survivingIDs = Set(state.canvas.nodes.map(\.id))
+      state.canvas.focusedNodeID = session.originFocused.flatMap { survivingIDs.contains($0) ? $0 : nil }
+      state.canvas.selection = session.originSelection.intersection(survivingIDs)
+      if let immersion = state.canvas.taskImmersion {
+        state.canvas.focusedNodeID = immersion.presentedNodeID
+        state.canvas.selection = [immersion.presentedNodeID]
+      }
       return .none
 
     case let .pick(id):
@@ -3780,7 +4371,7 @@ public struct AppFeature {
         Self.ensureFocusedMemberIsPresented(state: &state)
         Self.collapseWorkspaceForUnrelatedFocus(state: &state)
         state.recordFocus(id)
-        if fullscreen, !state.canvas.isPresentingMaximize {
+        if fullscreen, !state.canvas.isPresentingMaximize, !state.canvas.isPresentingTask {
           return .merge(
             persistCanvasEffect(state: state),
             .send(.canvas(.toggleMaximized(id)))
@@ -3824,7 +4415,7 @@ public struct AppFeature {
     }
 
     let saveToken = canvasSaveSequence.next(roomID: roomID)
-    let viewport = state.overview?.originViewport ?? state.canvas.viewport
+    let viewport = state.canvas.taskImmersion?.originViewport ?? state.overview?.originViewport ?? state.canvas.viewport
     let backgroundStyle = state.canvas.backgroundStyle
     let workspaces = state.canvas.workspaceDomains
     let workspacePresentations = state.canvas.workspacePresentations

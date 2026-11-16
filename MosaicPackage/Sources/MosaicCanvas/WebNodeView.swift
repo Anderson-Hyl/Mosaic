@@ -70,6 +70,7 @@ final class WebNodeView: NSView {
   private let emptyState = TileEmptyState()
 
   private var homepage: WebAddress?
+  private var isReview = false
   private var status: WebSessionStore.Status = .blank
   private var pageState = WebSessionStore.PageState()
   private weak var attachedPage: WKWebView?
@@ -286,26 +287,23 @@ final class WebNodeView: NSView {
     self.theme = theme
     self.isSelected = isSelected
     self.isMaximized = isMaximized
-    homepage = WebAddress(content: node.content)
+    isReview = node.taskReview != nil
+    homepage = isReview ? nil : WebAddress(content: node.content)
 
     titleLabel.stringValue = node.title
     profileChrome.apply(node: node, title: titleLabel, theme: theme, hidden: false)
     shortcutBadge.stringValue = node.shortcutDigit.map { "⌘\($0)" } ?? ""
 
     let isThumbnail = tier == .thumbnail
-    let hasPage = sessions.hasLoadedPage(for: node.id)
+    let hasPage = hasRuntimePage
     settingsButton.isHidden = isThumbnail
     maximizeButton.isHidden = isThumbnail
     closeButton.isHidden = isThumbnail
     shortcutBadge.isHidden = isThumbnail
-    addressBar.isHidden = isThumbnail
-    addressBarHeightConstraint?.constant = isThumbnail ? 0 : addressBarHeight
+    addressBar.isHidden = isThumbnail || isReview
+    addressBarHeightConstraint?.constant = isThumbnail || isReview ? 0 : addressBarHeight
 
-    let canReload = hasPage && !isThumbnail
-    reloadButton.isHidden = !canReload
-    reloadWidthConstraint?.constant = canReload
-      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
-      : 0
+    refreshReloadButton()
 
     reloadButton.setProminent(isMaximized)
     settingsButton.setProminent(isMaximized)
@@ -316,8 +314,8 @@ final class WebNodeView: NSView {
       accessibilityLabel: isMaximized ? "Restore" : "Maximize"
     )
 
-    addressField.isEditable = WebPolicy.editsAddress(for: tier)
-    addressField.isEnabled = !isThumbnail
+    addressField.isEditable = !isReview && WebPolicy.editsAddress(for: tier)
+    addressField.isEnabled = !isThumbnail && !isReview
 
     if isNewNode || !isObserving {
       startObserving()
@@ -326,12 +324,14 @@ final class WebNodeView: NSView {
     // Homepage rewritten from outside (agent, undo, or a sibling address-bar
     // submit that already opened the page): re-navigate only when the store's
     // recorded homepage disagrees.
-    if let homepage, sessions.homepage(for: node.id) != homepage {
-      if hasPage || tier == .live {
+    if !isReview {
+      if let homepage, sessions.homepage(for: node.id) != homepage {
+        if hasPage || tier == .live {
+          openHomepage(homepage)
+        }
+      } else if let homepage, tier == .live, !hasPage {
         openHomepage(homepage)
       }
-    } else if let homepage, tier == .live, !hasPage {
-      openHomepage(homepage)
     }
 
     sessions.activate(node.id, tier: tier, isFocused: tier == .live)
@@ -354,6 +354,7 @@ final class WebNodeView: NSView {
         guard let self else { return }
         self.status = status
         self.pageState = state
+        if self.isReview { self.refreshReloadButton() }
         self.syncPageAttachment()
         self.refreshAddressField()
         self.refreshNavButtons()
@@ -372,7 +373,7 @@ final class WebNodeView: NSView {
   }
 
   private func submitAddress(_ text: String) {
-    guard let address = WebAddress(text) else { return }
+    guard !isReview, let address = WebAddress(text) else { return }
     addressFieldIsEditing = false
     openHomepage(address)
     onAddressSubmitted?(address)
@@ -393,15 +394,20 @@ final class WebNodeView: NSView {
 
   // MARK: - Page attachment
 
+  private var hasRuntimePage: Bool {
+    sessions.hasLoadedPage(for: nodeID) && (!isReview || sessions.reviewURL(for: nodeID) != nil)
+  }
+
   private func syncPageAttachment() {
-    let mayRender = sessions.mayRender(nodeID) && WebPolicy.rendersPage(for: tier)
+    let mayRender = hasRuntimePage && sessions.mayRender(nodeID) && WebPolicy.rendersPage(for: tier)
     if mayRender, let page = sessions.page(for: nodeID) {
       attach(page)
       snapshotView.isHidden = true
       snapshotView.image = nil
     } else {
       detachPage()
-      if tier == .thumbnail || status == .suspended {
+      let reviewUnavailable = isReview && !sessions.mayRender(nodeID) && status != .suspended
+      if !reviewUnavailable && (tier == .thumbnail || status == .suspended) {
         snapshotView.image = sessions.snapshot(for: nodeID)
         snapshotView.isHidden = snapshotView.image == nil
       } else {
@@ -421,6 +427,13 @@ final class WebNodeView: NSView {
     webView.layer?.masksToBounds = true
     pageHost.addSubview(webView, positioned: .below, relativeTo: emptyState)
     attachedPage = webView
+  }
+
+  func detachBorrowedPage() {
+    detachPage()
+    sessions.deactivate(nodeID, from: self)
+    sessions.observe(nodeID, from: self, with: nil)
+    isObserving = false
   }
 
   private func detachPage() {
@@ -458,6 +471,14 @@ final class WebNodeView: NSView {
     return url.absoluteString
   }
 
+  private func refreshReloadButton() {
+    let canReload = hasRuntimePage && tier != .thumbnail
+    reloadButton.isHidden = !canReload
+    reloadWidthConstraint?.constant = canReload
+      ? (isMaximized ? MosaicGlyphButtonSize.medium.side : MosaicGlyphButtonSize.small.side)
+      : 0
+  }
+
   private func refreshNavButtons() {
     let hasPage = sessions.hasLoadedPage(for: nodeID)
     let canBack = hasPage && pageState.canGoBack
@@ -475,8 +496,33 @@ final class WebNodeView: NSView {
   static func placeholder(
     status: WebSessionStore.Status,
     homepage: WebAddress?,
-    hasPage: Bool
+    hasPage: Bool,
+    isReview: Bool = false
   ) -> Placeholder? {
+    if isReview {
+      if !hasPage {
+        return Placeholder(
+          symbol: "exclamationmark.triangle",
+          message: "Review unavailable. Start a new review from the task session."
+        )
+      }
+      switch status {
+      case .failed(WebSessionStore.reviewEndedMessage):
+        return Placeholder(
+          symbol: "exclamationmark.triangle",
+          message: "Review ended without a decision. Nothing was approved. Start a new review from the task session."
+        )
+      case .failed, .interrupted:
+        return Placeholder(
+          symbol: "exclamationmark.triangle",
+          message: "Review unavailable. Reload to retry, or start a new review from the task session."
+        )
+      case .loading:
+        return Placeholder(symbol: "globe", message: "Loading…")
+      default:
+        return nil
+      }
+    }
     if hasPage {
       switch status {
       case .failed(let message):
@@ -526,7 +572,8 @@ final class WebNodeView: NSView {
       let placeholder = Self.placeholder(
         status: status,
         homepage: homepage,
-        hasPage: sessions.hasLoadedPage(for: nodeID)
+        hasPage: hasRuntimePage,
+        isReview: isReview
       )
     else {
       emptyState.isHidden = true
@@ -543,6 +590,7 @@ final class WebNodeView: NSView {
   }
 
   private func beginAddressEntry() {
+    guard !isReview else { return }
     addressField.focus()
   }
 
@@ -575,18 +623,20 @@ final class WebNodeView: NSView {
   }
 
   func beginEditing() {
-    if sessions.hasLoadedPage(for: nodeID), let page = attachedPage ?? sessions.page(for: nodeID) {
+    if hasRuntimePage, !isReview || sessions.mayRender(nodeID),
+      let page = attachedPage ?? sessions.page(for: nodeID)
+    {
       if page.superview !== pageHost {
         attach(page)
       }
       window?.makeFirstResponder(page)
-    } else if WebPolicy.editsAddress(for: tier) {
+    } else if !isReview, WebPolicy.editsAddress(for: tier) {
       addressField.focus()
     }
   }
 
   private func restoreFirstResponderIfNeeded() {
-    guard tier == .live,
+    guard !isReview, tier == .live,
       let window,
       let page = attachedPage,
       window.firstResponder !== page,
