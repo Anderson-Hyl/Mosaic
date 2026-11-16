@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Mosaic Codex Task bridge: a per-launch stdio MCP server started by Codex with
-// `-c mcp_servers.mosaic.*`. It adopts the exact Codex thread id from its own
-// tool-call metadata and runs one blocking Plannotator review per call.
+// Mosaic Task bridge: a per-launch stdio MCP server. Codex starts it with
+// `-c mcp_servers.mosaic.*` and the bridge adopts the exact thread id from its
+// own tool-call metadata. Grok starts it from a managed block in the project's
+// `.grok/config.toml` (launch.provider === "grok") and the id is the one
+// Mosaic chose with `grok -s`. Either way it runs one blocking Plannotator
+// review per call.
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -15,10 +18,10 @@ const LAUNCH_ENV = "MOSAIC_TASK_LAUNCH_FILE";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
-const TOOLS = [
+const toolsFor = (label) => [
   {
     name: "mosaic_task_bind",
-    description: "Confirm this exact Codex conversation to its Mosaic Task. Call it first, once. Takes no arguments.",
+    description: `Confirm this exact ${label} conversation to its Mosaic Task. Call it first, once. Takes no arguments.`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -52,6 +55,9 @@ function reviewEnvironment(inherited, returned) {
 }
 
 export function createBridge(launch, deps = {}) {
+  const grok = launch.provider === "grok";
+  const label = grok ? "Grok" : "Codex";
+  const TOOLS = toolsFor(label);
   const spawnProcess = deps.spawn ?? spawn;
   const nativeCall = deps.callMosaic ?? callMosaic;
   const environment = deps.env ?? process.env;
@@ -64,14 +70,15 @@ export function createBridge(launch, deps = {}) {
   const text = (value, isError = false) => ({ content: [{ type: "text", text: value }], isError });
 
   async function bind(meta) {
-    const thread = meta?.threadId;
+    // Grok cannot report its id in tool metadata; Mosaic chose it at launch.
+    const thread = grok ? launch.sessionID : meta?.threadId;
     if (typeof thread !== "string" || !UUID.test(thread)) {
-      throw new Error("Codex did not report a thread id for this call.");
+      throw new Error(`${label} did not report a thread id for this call.`);
     }
     const id = thread.toLowerCase();
-    if (sessionID && sessionID !== id) throw new Error("Codex reported a different session id for this launch.");
+    if (sessionID && sessionID !== id) throw new Error(`${label} reported a different session id for this launch.`);
     if (launch.sessionID && launch.sessionID.toLowerCase() !== id) {
-      throw new Error("This launch resumes a different Codex session.");
+      throw new Error(`This launch resumes a different ${label} session.`);
     }
     if (sessionID === id && sessionFile) return;
     const reply = await nativeCall(launch.socketPath, "mosaic_codex_task_bind", {
@@ -88,8 +95,8 @@ export function createBridge(launch, deps = {}) {
     if (!sessionID) {
       if (!launch.sessionID) throw new Error("Call mosaic_task_bind first.");
       await bind(meta);
-    } else if (meta?.threadId?.toLowerCase?.() !== sessionID) {
-      throw new Error("This call does not belong to the bound Codex session.");
+    } else if (!grok && meta?.threadId?.toLowerCase?.() !== sessionID) {
+      throw new Error(`This call does not belong to the bound ${label} session.`);
     }
     const markdown = args?.markdown;
     if (typeof markdown !== "string" || !markdown.trim()) throw new Error("markdown must be non-empty text.");
@@ -111,7 +118,7 @@ export function createBridge(launch, deps = {}) {
         throw new Error("Mosaic returned no review launch.");
       }
       // The page is hosted by a child that ends without a decision on Esc, on
-      // cancellation, on its own failure, and when Codex exits. In each case
+      // cancellation, on its own failure, and when the agent exits. In each case
       // Mosaic is told so the tile shows the review ended. Best effort: Mosaic
       // also notices the owner process exiting on its own side.
       const unavailable = () => nativeCall(launch.socketPath, "mosaic_codex_review_unavailable", {
@@ -200,7 +207,7 @@ export function createBridge(launch, deps = {}) {
   return {
     callTool,
     cancel(requestID) { active.get(requestID)?.cancel(); },
-    /// Codex closed the transport: end the review child, then give Mosaic a
+    /// The agent closed the transport: end the review child, then give Mosaic a
     /// moment to hear that the review ended before the process exits.
     async shutdown(graceMs = 3000) {
       for (const entry of active.values()) entry.child.kill("SIGTERM");
@@ -216,7 +223,7 @@ export function createBridge(launch, deps = {}) {
       const { id, method, params } = message;
       if (method === "initialize") {
         return { id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} },
-          serverInfo: { name: "mosaic-codex-task", version: "1" } } };
+          serverInfo: { name: grok ? "mosaic-grok-task" : "mosaic-codex-task", version: "1" } } };
       }
       if (method === "ping") return { id, result: {} };
       if (method === "tools/list") return { id, result: { tools: TOOLS } };

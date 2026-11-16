@@ -22,14 +22,14 @@ class FakeChild extends EventEmitter {
   kill(signal) { this.signals.push(signal); this.finish("", null, signal); return true; }
 }
 
-async function fixture() {
+async function fixture(extra = {}) {
   const directory = await mkdtemp(join(tmpdir(), "codex-bridge-"));
   const children = [];
   const calls = [];
   const launch = {
     taskID: "00000000-0000-0000-0000-000000000001", capability: "session-cap", socketPath: "/tmp/none.sock",
     workingDirectory: directory, planDirectory: join(directory, "plans"), plannotator: "/bin/plannotator",
-    sessionID: THREAD,
+    sessionID: THREAD, ...extra,
   };
   const bridge = createBridge(launch, {
     env: {},
@@ -124,5 +124,22 @@ test("a decision is delivered and never reported unavailable", async () => {
     assert.notEqual(result.isError, true);
     assert.ok(f.names().includes("mosaic_codex_review_delivered"));
     assert.ok(!f.names().includes("mosaic_codex_review_unavailable"));
+  } finally { await f.cleanup(); }
+});
+
+test("a Grok launch binds to the id Mosaic chose and ignores tool metadata", async () => {
+  const f = await fixture({ provider: "grok" });
+  try {
+    const tools = await f.bridge.handle({ id: 1, method: "tools/list" });
+    assert.match(tools.result.tools[0].description, /Grok/);
+    // Grok sends no _meta.threadId; the first review binds implicitly.
+    const reply = f.bridge.handle({
+      id: 9, method: "tools/call", params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" } },
+    });
+    await waitForChild(f);
+    f.bridge.cancel(9);
+    await reply;
+    const bind = f.calls.find((call) => call.name === "mosaic_codex_task_bind");
+    assert.equal(bind.args.session_id, THREAD);
   } finally { await f.cleanup(); }
 });

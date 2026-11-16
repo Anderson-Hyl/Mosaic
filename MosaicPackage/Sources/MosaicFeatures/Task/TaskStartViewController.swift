@@ -11,6 +11,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
   private let browseButton = MosaicButton(title: "Browse", style: .secondary)
   private let onStartPi: (String, String, String) -> Void
   private let onStartCodex: ((String, String, String) -> Void)?
+  private let onStartGrok: ((String, String, String) -> Void)?
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private let owners: [CanvasNode]
   private let onSubmit: (String, String, CanvasNodeID, AgentTileConfiguration) -> Void
@@ -20,12 +21,14 @@ public final class TaskStartViewController: MosaicSheetViewController {
     theme: MosaicTheme, owners: [CanvasNode], sourceID: CanvasNodeID?,
     workingDirectory: String?, onStartPi: @escaping (String, String, String) -> Void,
     onStartCodex: ((String, String, String) -> Void)? = nil,
+    onStartGrok: ((String, String, String) -> Void)? = nil,
     onSubmit: @escaping (String, String, CanvasNodeID, AgentTileConfiguration) -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.owners = owners
     self.onStartPi = onStartPi
     self.onStartCodex = onStartCodex
+    self.onStartGrok = onStartGrok
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
@@ -37,6 +40,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     directoryField.text = workingDirectory ?? ""
     sessions.addItem(withTitle: "New Pi conversation")
     if onStartCodex != nil { sessions.addItem(withTitle: "New Codex conversation") }
+    if onStartGrok != nil { sessions.addItem(withTitle: "New Grok conversation") }
     sessions.addItems(withTitles: owners.map { owner in
       let id = owner.agentConfiguration?.sessionID?.uuidString.prefix(8) ?? ""
       return "\(owner.title) · \(id)"
@@ -154,12 +158,24 @@ public final class TaskStartViewController: MosaicSheetViewController {
       onStartPi(titleField.text, goalField.text, directoryField.text)
       return
     }
-    if onStartCodex != nil, sessions.indexOfSelectedItem == 1 {
-      confirmButton?.isEnabled = false
-      onStartCodex?(titleField.text, goalField.text, directoryField.text)
-      return
+    var next = 1
+    if let onStartCodex {
+      if sessions.indexOfSelectedItem == next {
+        confirmButton?.isEnabled = false
+        onStartCodex(titleField.text, goalField.text, directoryField.text)
+        return
+      }
+      next += 1
     }
-    let index = sessions.indexOfSelectedItem - (onStartCodex == nil ? 1 : 2)
+    if let onStartGrok {
+      if sessions.indexOfSelectedItem == next {
+        confirmButton?.isEnabled = false
+        onStartGrok(titleField.text, goalField.text, directoryField.text)
+        return
+      }
+      next += 1
+    }
+    let index = sessions.indexOfSelectedItem - next
     guard owners.indices.contains(index) else { return }
     let owner = owners[index]
     guard let configuration = try? TaskSessionBinding.configuration(for: owner) else { return }

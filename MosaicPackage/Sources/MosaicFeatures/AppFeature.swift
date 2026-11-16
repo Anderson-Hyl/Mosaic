@@ -777,6 +777,7 @@ public struct AppFeature {
     case taskStartCancelled
     case taskPiSubmitted(title: String, goal: String, workingDirectory: String)
     case taskCodexSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskGrokSubmitted(title: String, goal: String, workingDirectory: String)
     case taskLaunchConsumed
     case taskSessionConfirmed(ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
     case taskSubmitted(
@@ -3177,6 +3178,9 @@ public struct AppFeature {
       case let .taskCodexSubmitted(title, goal, workingDirectory):
         return Self.newConversationTask(state: &state, tool: .codex, title: title, goal: goal, workingDirectory: workingDirectory)
 
+      case let .taskGrokSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .grok, title: title, goal: goal, workingDirectory: workingDirectory)
+
       case .taskLaunchConsumed:
         state.taskLaunchRequested = nil
         return .none
@@ -3230,6 +3234,11 @@ public struct AppFeature {
           {
             throw TaskSessionError.unconfirmedSession
           }
+          if expectedConfiguration.tool == .grok, state.newTaskSessionOwner != ownerID,
+            TaskSessionBinding.grokReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
           if let displayedConfiguration {
             guard displayedConfiguration.tool == expectedConfiguration.tool,
               displayedConfiguration.sessionID == expectedConfiguration.sessionID,
@@ -3274,6 +3283,8 @@ public struct AppFeature {
             if let newOwner {
               if newOwner.agentConfiguration?.tool == .codex {
                 try await TaskStore.createCodex(task, roomID: roomID, owner: newOwner)
+              } else if newOwner.agentConfiguration?.tool == .grok {
+                try await TaskStore.createGrok(task, roomID: roomID, owner: newOwner)
               } else {
                 try await TaskStore.createPi(task, roomID: roomID, owner: newOwner)
               }

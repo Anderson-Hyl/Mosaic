@@ -35,11 +35,11 @@ struct CodexTaskSessionTests {
     func remove() { try? FileManager.default.removeItem(at: root) }
   }
 
-  @Test func onlyPiAndCodexHaveATaskCapability() {
+  @Test func onlyPiCodexAndGrokHaveATaskCapability() {
     #expect(AgentTool.pi.taskCapability == .init(idSource: .chosenAtLaunch, reviewTransport: .piExtension))
     #expect(AgentTool.codex.taskCapability == .init(idSource: .adoptedFromFirstToolCall, reviewTransport: .blockingMCP))
     #expect(AgentTool.claude.taskCapability == nil)
-    #expect(AgentTool.grok.taskCapability == nil)
+    #expect(AgentTool.grok.taskCapability == .init(idSource: .chosenAtLaunch, reviewTransport: .blockingMCP))
     #expect(AgentTool.prime.taskCapability == nil)
   }
 

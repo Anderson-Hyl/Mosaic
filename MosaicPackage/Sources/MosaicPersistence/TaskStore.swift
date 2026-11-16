@@ -132,6 +132,14 @@ public enum TaskStore {
     try await createOwned(task, roomID: roomID, owner: owner, tool: .pi)
   }
 
+  /// A fresh Grok owner already has the id Mosaic chose with `grok -s`; its
+  /// session file is recorded when the bridge confirms the launch.
+  public static func createGrok(
+    _ task: MosaicTask, roomID: UUID, owner: CanvasNode
+  ) async throws {
+    try await createOwned(task, roomID: roomID, owner: owner, tool: .grok)
+  }
+
   /// A fresh Codex owner has no session id yet; it is adopted from Codex's own
   /// first tool call by `bindCodexSession`.
   public static func createCodex(
@@ -270,13 +278,21 @@ public enum TaskStore {
   public static func bindCodexSession(
     taskID: UUID, sessionID: UUID, sessionFile: String, workingDirectory: String
   ) async throws -> AgentTileConfiguration {
+    try await bindBridgeSession(
+      tool: .codex, taskID: taskID, sessionID: sessionID, sessionFile: sessionFile, workingDirectory: workingDirectory)
+  }
+
+  /// Records the session file a blocking-MCP bridge confirmed for `tool`.
+  public static func bindBridgeSession(
+    tool: AgentTool, taskID: UUID, sessionID: UUID, sessionFile: String, workingDirectory: String
+  ) async throws -> AgentTileConfiguration {
     @Dependency(\.defaultDatabase) var database
     @Dependency(\.date.now) var now
     return try await database.write { db in
       guard let task = try MosaicTaskRecord.find(taskID).fetchOne(db),
         var owner = try Tile.find(task.sessionTileID).fetchOne(db),
         var configuration = owner.canvasNode.agentConfiguration,
-        configuration.tool == .codex,
+        configuration.tool == tool,
         configuration.sessionID == nil || configuration.sessionID == sessionID,
         configuration.sessionFile == nil || configuration.sessionFile == sessionFile,
         configuration.workingDirectory == workingDirectory

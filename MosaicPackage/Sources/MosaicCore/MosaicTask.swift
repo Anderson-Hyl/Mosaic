@@ -55,8 +55,8 @@ public enum TaskSessionBinding {
     return configuration
   }
 
-  /// Pi (review bridge), Codex (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
-  /// Do not offer a Claude/Grok conversation that would enter Task
+  /// Pi (review bridge), Codex and Grok (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
+  /// Do not offer a Claude conversation that would enter Task
   /// without a way to open a review. A Prime conversation is offered only with
   /// an explicit durable ID and a session file that validates for that ID.
   public static func availableOwners(in nodes: [CanvasNode], tasks: [MosaicTask]) -> [CanvasNode] {
@@ -68,6 +68,7 @@ public enum TaskSessionBinding {
       case .pi: return true
       case .prime: return primeReference(for: configuration) != nil
       case .codex: return codexReference(for: configuration) != nil
+      case .grok: return grokReference(for: configuration) != nil
       default: return false
       }
     }
@@ -81,6 +82,16 @@ public enum TaskSessionBinding {
       let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
     else { return nil }
     return try? CodexTaskSessionReference(
+      sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
+  }
+
+  /// The exact Grok session named by a configuration: the id Mosaic chose and
+  /// the `summary.json` that validates for it. Never a folder or recency guess.
+  public static func grokReference(for configuration: AgentTileConfiguration) -> GrokTaskSessionReference? {
+    guard configuration.tool == .grok, let sessionID = configuration.sessionID,
+      let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
+    else { return nil }
+    return try? GrokTaskSessionReference(
       sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
   }
 
