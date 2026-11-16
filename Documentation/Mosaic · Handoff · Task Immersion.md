@@ -98,7 +98,7 @@ The exposed review tool now names Plannotator in its description and prompt snip
 
 ### Pi-only owner list follow-up (2026-11-15)
 
-Start Task's Conversation menu now lists only explicit, unbound Pi conversations. Claude/Codex/Grok owners are not offered until their review adapter exists; a non-Pi source tile can still start a new Pi conversation. The filter lives in `TaskSessionBinding.availableOwners`.
+Start Task's Conversation menu now lists only explicit, unbound Pi conversations. Codex/Grok/Claude owners were not offered until their review adapter existed (they now are, see below); a non-Pi source tile can still start a new Pi conversation. The filter lives in `TaskSessionBinding.availableOwners`.
 
 - Core test: `taskStartOffersOnlyUnboundPiConversations`.
 - Related native regression: **250 tests passed**, exit 0 (`/tmp/mosaic-task-owner-filter-regression.log`).
@@ -121,7 +121,7 @@ Prime conversations can be Task owners and get a Plannotator review. Pi's path i
 
 ### Owner offering
 
-`TaskSessionBinding.availableOwners` offers unbound Pi conversations and Prime conversations with an explicit, valid session ID, file and cwd. Claude/Codex/Grok are still not offered. Start Task cannot create a new Prime conversation (out of scope, not decided by the user).
+`TaskSessionBinding.availableOwners` offers unbound Pi conversations and Prime conversations with an explicit, valid session ID, file and cwd. Codex, Grok and Claude are offered once they have their own validated session file (see their sections). Start Task cannot create a new Prime conversation (out of scope, not decided by the user).
 
 ### Review launch and URL hosting
 
@@ -181,7 +181,7 @@ Codex conversations can own a Task and get a blocking Plannotator review in the 
 
 ### Provider capability
 
-`TaskProviderCapability` (MosaicCore) is a plain `switch` on `AgentTool`: Pi is `chosenAtLaunch` + `piExtension`, Codex is `adoptedFromFirstToolCall` + `blockingMCP`, everything else is nil. It is not a registry. `TaskReviewRouter.complete` accepts any tool with a capability; a Claude receipt is still refused.
+`TaskProviderCapability` (MosaicCore) is a plain `switch` on `AgentTool`: Pi is `chosenAtLaunch` + `piExtension`, Codex is `adoptedFromFirstToolCall` + `blockingMCP`, everything else is nil. It is not a registry. `TaskReviewRouter.complete` accepts any tool with a capability. Grok and Claude were added afterwards, see below.
 
 ### Launch (no config writes)
 
@@ -231,3 +231,35 @@ Final review asked for an unavailable state after Esc, a Plannotator exit withou
 
 - A Codex tile with a session id but no validated rollout can no longer start a Task. One pinning test now uses Pi for that case.
 - Codex shows its "Hooks need review" screen at every launch while the user's global plannotator Stop hook is untrusted. Mosaic does not answer it.
+
+## Grok and Claude Code (2026-11-16)
+
+Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tool names stay `mosaic_codex_*`; Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
+
+### Grok
+
+- **Launch:** `grok -s <uuid> <prompt>`; recovery `grok -r <uuid> <prompt>`. Script and launch JSON are written like Codex's (`GrokTaskRuntime`).
+- **MCP injection needs a file write.** Grok has no per-launch MCP flag, and its `GROK_CONFIG` overlay drops `mcp_servers`. `GrokProjectConfig` adds a marked `[mcp_servers.mosaic]` block to the task folder's `.grok/config.toml` (command, args, `env = { MOSAIC_TASK_LAUNCH_FILE = "${MOSAIC_TASK_LAUNCH_FILE}" }`, `tool_timeout_sec = 86400`). Text outside the markers is never touched. An existing `mosaic` server definition makes the start fail instead of being overwritten. The block holds no capability. It is removed when the last Task using that folder has its Grok exit (`onProcessEnded` → `release`) and at `tearDownSessions`. A crash leaves the block; the next start replaces it. While it exists the folder shows an untracked (or, if the file was tracked, modified) `.grok/config.toml`.
+- **Folder trust is required.** Grok does not start project MCP servers in an untrusted folder. `GrokTrustedFolders` reads `~/.grok/trusted_folders.toml` (exact folder or an ancestor) and `checkDependencies` refuses before anything is written.
+- **Session validation:** `GrokTaskSessionReference` is `~/.grok/sessions/<encoded cwd>/<id>/summary.json`, whose `info.id` and `info.cwd` must match. `sessionFile` is that path. It exists by the first tool call (checked live).
+- **Tool names:** the model reaches the tools as `mosaic__mosaic_task_bind` and `mosaic__mosaic_submit_plan` (through `search_tool`/`use_tool`); the prompt says so. Grok asks permission per MCP call; Mosaic does not pre-approve.
+
+### Claude Code
+
+- **Launch (no config writes):** `claude '<prompt>' --session-id <uuid> --mcp-config <file> --allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan'`; recovery uses `--resume <uuid>`. The prompt comes first because `--mcp-config` and `--allowedTools` take several values. The script sets `MCP_TOOL_TIMEOUT=86400000`. `--strict-mcp-config` is not used, so the user's other MCP servers stay. Only the two Mosaic tools are pre-allowed.
+- **Transcript:** `<config dir>/projects/<slug>/<id>.jsonl`. `ClaudeTaskSessionReference` requires every record that names a session to name this id and the first record with a `cwd` to match the task folder. The first user record carries the `cwd`; the transcript exists when the first prompt is queued.
+- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_codex_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
+- **Auth:** the Claude in the tile shell must already be authenticated (for this user, `use-deepseek` has to be active there). Otherwise the owner shows Claude's own API error.
+
+### Validation
+
+- `swift test`: all suites pass, including `GrokTaskSessionTests`, `GrokTaskRuntimeTests`, `ClaudeTaskSessionTests`, `ClaudeTaskRuntimeTests`; `node --test Scripts/tests/*.mjs` passes (bridge tests cover both providers).
+- Live, with real agents and a mocked Mosaic socket: Grok loaded the project block, passed the launch-file env var to the bridge and called the tool with `summary.json` already present. Claude (through DeepSeek) ran the real `mcp.mjs`: bind with `config_dir`, a 4 s blocking review, delivery with SHA-256, and the approval text returned in the same session.
+- Not yet run: a full Task in the Mosaic app for Grok or Claude, Esc / agent-exit marking review tiles unavailable for these two, and `xcodebuild`.
+
+### Known gaps
+
+- Grok's block is a repo-visible file for the life of the Task; a user-defined `[mcp_servers.mosaic]` blocks Grok Tasks in that folder.
+- Grok trust is checked, not requested; the user must trust the folder in Grok first.
+- Delivery to the model is "written to the MCP transport", as for Codex.
+- Prime is still paused (see above).
