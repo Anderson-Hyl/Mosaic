@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBridge } from "../../MosaicPackage/Sources/MosaicFeatures/Resources/CodexTask/mcp.mjs";
+
+const THREAD = "12345678-1234-1234-1234-123456789abc";
+const REVIEW = "abcdefab-1234-1234-1234-123456789abc";
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+class FakeChild extends EventEmitter {
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  signals = [];
+  finish(output = "", code = 0, signal = null) {
+    if (output) this.stdout.write(output);
+    this.emit("close", code, signal);
+  }
+  kill(signal) { this.signals.push(signal); this.finish("", null, signal); return true; }
+}
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), "codex-bridge-"));
+  const children = [];
+  const calls = [];
+  const launch = {
+    taskID: "00000000-0000-0000-0000-000000000001", capability: "session-cap", socketPath: "/tmp/none.sock",
+    workingDirectory: directory, planDirectory: join(directory, "plans"), plannotator: "/bin/plannotator",
+    sessionID: THREAD,
+  };
+  const bridge = createBridge(launch, {
+    env: {},
+    spawn: () => { const child = new FakeChild(); children.push(child); return child; },
+    callMosaic: async (_socket, name, args) => {
+      calls.push({ name, args });
+      if (name === "mosaic_codex_task_bind") return { confirmed: true, session_file: "/tmp/rollout.jsonl" };
+      if (name === "mosaic_prepare_task_review") {
+        return { review_id: REVIEW, environment: { MOSAIC_TASK_REVIEW_CAPABILITY: "review-cap" } };
+      }
+      return { confirmed: true };
+    },
+  });
+  const submit = (id = 7) => bridge.handle({
+    id, method: "tools/call",
+    params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" }, _meta: { threadId: THREAD } },
+  });
+  const names = () => calls.map((call) => call.name);
+  return { bridge, children, calls, names, submit, cleanup: () => rm(directory, { recursive: true, force: true }) };
+}
+
+async function waitForChild(f) {
+  for (let i = 0; i < 50 && f.children.length === 0; i++) await tick();
+  assert.equal(f.children.length, 1);
+}
+
+test("Esc during a review marks it unavailable and approves nothing", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.bridge.cancel(7);
+    const { result } = await reply;
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /cancelled/);
+    const unavailable = f.calls.find((call) => call.name === "mosaic_codex_review_unavailable");
+    assert.deepEqual(unavailable.args, {
+      task_id: "00000000-0000-0000-0000-000000000001", review_id: REVIEW,
+      session_capability: "session-cap", review_capability: "review-cap",
+    });
+    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+  } finally { await f.cleanup(); }
+});
+
+test("Plannotator exiting without a decision marks the review unavailable", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.children[0].finish("", 1);
+    const { result } = await reply;
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Nothing was approved/);
+    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+  } finally { await f.cleanup(); }
+});
+
+test("Plannotator output without an explicit decision marks the review unavailable", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.children[0].finish(JSON.stringify({ decision: "denied", feedback: "  " }), 0);
+    const { result } = await reply;
+    assert.equal(result.isError, true);
+    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+  } finally { await f.cleanup(); }
+});
+
+test("Codex closing the transport kills the child and reports the review unavailable before exit", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    await f.bridge.shutdown(2000);
+    assert.deepEqual(f.children[0].signals, ["SIGTERM"]);
+    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+    await reply;
+  } finally { await f.cleanup(); }
+});
+
+test("a decision is delivered and never reported unavailable", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.children[0].finish(JSON.stringify({ decision: "approved", feedback: "" }), 0);
+    const { result } = await reply;
+    assert.notEqual(result.isError, true);
+    assert.ok(f.names().includes("mosaic_codex_review_delivered"));
+    assert.ok(!f.names().includes("mosaic_codex_review_unavailable"));
+  } finally { await f.cleanup(); }
+});

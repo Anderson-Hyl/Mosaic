@@ -1,0 +1,37 @@
+import Foundation
+
+/// What a Task owner provider can do, kept to the two providers that have a
+/// review adapter. Not a plugin registry: add a case only with its adapter.
+public struct TaskProviderCapability: Equatable, Sendable {
+  public enum IDSource: Equatable, Sendable {
+    /// Mosaic picks the session id at launch (Pi `--session-id`).
+    case chosenAtLaunch
+    /// The agent picks it; Mosaic adopts the id the agent's own first
+    /// Mosaic tool call reports (Codex `_meta.threadId`).
+    case adoptedFromFirstToolCall
+  }
+
+  public enum ReviewTransport: Equatable, Sendable {
+    case piExtension
+    case blockingMCP
+  }
+
+  public var idSource: IDSource
+  public var reviewTransport: ReviewTransport
+
+  public init(idSource: IDSource, reviewTransport: ReviewTransport) {
+    self.idSource = idSource
+    self.reviewTransport = reviewTransport
+  }
+}
+
+extension AgentTool {
+  /// Nil when Mosaic has no Task review adapter for this tool.
+  public var taskCapability: TaskProviderCapability? {
+    switch self {
+    case .pi: TaskProviderCapability(idSource: .chosenAtLaunch, reviewTransport: .piExtension)
+    case .codex: TaskProviderCapability(idSource: .adoptedFromFirstToolCall, reviewTransport: .blockingMCP)
+    case .claude, .grok, .prime: nil
+    }
+  }
+}
