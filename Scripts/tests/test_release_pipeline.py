@@ -206,6 +206,11 @@ class PublicationTests(unittest.TestCase):
             self.assertFalse(released["preview"])
             self.assertEqual(released["url"], url)
             self.assertEqual(released["build"], "1")
+            self.assertNotIn("downloadCount", released)
+            carried = publish.latest_metadata(manifest, url, previous={"downloadCount": 11})
+            self.assertEqual(carried["downloadCount"], 11)
+            for bad in ["11", -1, True, None]:
+                self.assertNotIn("downloadCount", publish.latest_metadata(manifest, url, previous={"downloadCount": bad}))
             manifest["notarized"] = False
             preview = publish.latest_metadata(manifest, url, preview=True)
             self.assertFalse(preview["notarized"])

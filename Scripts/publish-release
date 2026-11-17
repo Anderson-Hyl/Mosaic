@@ -60,12 +60,18 @@ def validate_manifest(manifest, dmg, skip_notarize=False, preview=False):
         raise RuntimeError("DMG changed after validation")
 
 
-def latest_metadata(manifest, url, preview=False):
+def latest_metadata(manifest, url, preview=False, previous=None):
     """What the website reads. `notarized` must stay explicit: a preview ships
-    without a ticket, and the download page has to be able to say so."""
-    return {key: manifest[key] for key in [
+    without a ticket, and the download page has to be able to say so.
+    `downloadCount` (all DMGs, kept current by the website's hourly workflow)
+    carries over, so publishing never hides or resets the count."""
+    metadata = {key: manifest[key] for key in [
         "version", "build", "minimumSystemVersion", "architecture", "sha256", "bytes", "sourceCommit",
     ]} | {"url": url, "notarized": bool(manifest.get("notarized")), "preview": bool(preview)}
+    count = (previous or {}).get("downloadCount")
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        metadata["downloadCount"] = count
+    return metadata
 
 
 def replace_element_inner(source, element_id, inner):
@@ -251,8 +257,9 @@ def main():
     shutil.copy2(staging / "appcast.xml", updates / "appcast.xml")
     shutil.copy2(staging / notes_name, updates / notes_name)
     latest_file.parent.mkdir(exist_ok=True)
+    previous = json.loads(latest_file.read_text()) if latest_file.exists() else None
     latest_file.write_text(json.dumps(
-        latest_metadata(manifest, url, preview=args.preview), indent=2) + "\n")
+        latest_metadata(manifest, url, preview=args.preview, previous=previous), indent=2) + "\n")
     index.write_text(updated_index)
     run("git", "add", "--", "index.html", "releases/latest.json", "updates/appcast.xml", f"updates/{notes_name}", cwd=site)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=site).returncode:
