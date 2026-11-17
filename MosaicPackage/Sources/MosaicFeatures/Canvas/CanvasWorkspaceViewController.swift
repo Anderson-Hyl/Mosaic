@@ -1163,7 +1163,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
   private func presentQuickStartAgentMenu() {
     guard let workspaceView, let event = NSApp.currentEvent else { return }
     MosaicContextMenu.present(
-      entries: AgentTool.allCases.map { .item(Self.agentItem($0)) },
+      entries: AgentTool.tileChoices.map { .item(Self.agentItem($0)) },
       showsSearch: false,
       theme: theme,
       relativeTo: workspaceView.quickStartAnchor,
@@ -1328,7 +1328,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: Self.agentMenuID,
           title: "Agent",
           systemImage: "cpu",
-          submenu: AgentTool.allCases.map { .item(agentItem($0)) }
+          submenu: AgentTool.tileChoices.map { .item(agentItem($0)) }
         )
       )
     )
@@ -1450,7 +1450,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
           ),
         ] + (isPresentingMaximize ? [] : [MosaicContextMenuItem(
           id: "task.start", title: "Start Task…", systemImage: "checklist"
-        )]) + AgentTool.allCases.map(agentItem)
+        )]) + AgentTool.tileChoices.map(agentItem)
       ),
       NewItemSheetSection(
         title: "Project",

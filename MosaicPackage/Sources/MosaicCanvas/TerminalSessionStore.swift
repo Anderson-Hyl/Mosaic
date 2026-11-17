@@ -352,6 +352,22 @@ public final class TerminalSessionStore {
     sessions[id]?.process?.running ?? false
   }
 
+  /// `pid` and its ancestors up to and including this session's shell, read
+  /// from the process table. Nil when the session has no shell or `pid` does
+  /// not descend from it, so a process outside the tile's PTY is never matched.
+  public func ancestorPids(of pid: Int32, inSessionFor id: CanvasNodeID) -> Set<Int32>? {
+    guard let shellPid = sessions[id]?.process?.shellPid, shellPid > 0, pid > 1 else { return nil }
+    let table = ProcessTable.load()
+    var chain: Set<Int32> = []
+    var current = pid
+    while current > 1, chain.insert(current).inserted {
+      if current == shellPid { return chain }
+      guard let parent = table.ppid[current] else { return nil }
+      current = parent
+    }
+    return nil
+  }
+
   public func workingDirectory(for id: CanvasNodeID) -> String? {
     sessionDirectories[id]
   }

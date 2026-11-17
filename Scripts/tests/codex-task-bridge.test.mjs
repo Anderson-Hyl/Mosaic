@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBridge } from "../../MosaicPackage/Sources/MosaicFeatures/Resources/CodexTask/mcp.mjs";
+import { createBridge, createIdleBridge } from "../../MosaicPackage/Sources/MosaicFeatures/Resources/CodexTask/mcp.mjs";
 
 const THREAD = "12345678-1234-1234-1234-123456789abc";
 const REVIEW = "abcdefab-1234-1234-1234-123456789abc";
@@ -155,4 +155,44 @@ test("a Claude launch binds to the chosen id and reports its config directory", 
     assert.equal(bind.args.session_id, THREAD);
     assert.equal(bind.args.config_dir, "/shell/claude");
   } finally { await f.cleanup(); }
+});
+
+test("a Kiro launch binds by reporting its own pid, never a session id", async () => {
+  const calls = [];
+  const bridge = createBridge({
+    provider: "kiro", taskID: "00000000-0000-0000-0000-000000000001", capability: "session-cap",
+    socketPath: "/tmp/none.sock", workingDirectory: "/tmp", planDirectory: "/tmp/plans",
+    plannotator: "/bin/plannotator", sessionID: null,
+  }, {
+    env: {}, pid: 4242,
+    callMosaic: async (_socket, name, args) => {
+      calls.push({ name, args });
+      return { confirmed: true, session_file: "/tmp/session.json", session_id: THREAD };
+    },
+  });
+  const tools = await bridge.handle({ id: 1, method: "tools/list" });
+  assert.match(tools.result.tools[0].description, /Kiro/);
+  const reply = await bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {} } });
+  assert.equal(reply.result.isError, false);
+  assert.match(reply.result.content[0].text, new RegExp(THREAD));
+  assert.deepEqual(calls[0].args, { task_id: "00000000-0000-0000-0000-000000000001", capability: "session-cap", bridge_pid: 4242 });
+  assert.equal(calls[0].args.session_id, undefined);
+});
+
+test("a resumed Kiro launch refuses a different session than the one it names", async () => {
+  const bridge = createBridge({
+    provider: "kiro", taskID: "t", capability: "c", socketPath: "/tmp/none.sock", workingDirectory: "/tmp",
+    planDirectory: "/tmp/plans", plannotator: "/bin/plannotator", sessionID: REVIEW,
+  }, { env: {}, callMosaic: async () => ({ confirmed: true, session_file: "/tmp/session.json", session_id: THREAD }) });
+  const reply = await bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {} } });
+  assert.equal(reply.result.isError, true);
+  assert.match(reply.result.content[0].text, /different Kiro session/);
+});
+
+test("without a launch file the global server lists no tools", async () => {
+  const bridge = createIdleBridge();
+  const init = await bridge.handle({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+  assert.equal(init.result.protocolVersion, "2025-06-18");
+  const tools = await bridge.handle({ id: 2, method: "tools/list" });
+  assert.deepEqual(tools.result.tools, []);
 });

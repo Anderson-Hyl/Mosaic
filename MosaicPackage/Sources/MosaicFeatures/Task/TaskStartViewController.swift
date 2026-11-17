@@ -13,6 +13,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
   private let onStartCodex: ((String, String, String) -> Void)?
   private let onStartGrok: ((String, String, String) -> Void)?
   private let onStartClaude: ((String, String, String) -> Void)?
+  private let onStartKiro: ((String, String, String) -> Void)?
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private let owners: [CanvasNode]
   private let onSubmit: (String, String, CanvasNodeID, AgentTileConfiguration) -> Void
@@ -24,6 +25,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     onStartCodex: ((String, String, String) -> Void)? = nil,
     onStartGrok: ((String, String, String) -> Void)? = nil,
     onStartClaude: ((String, String, String) -> Void)? = nil,
+    onStartKiro: ((String, String, String) -> Void)? = nil,
     onSubmit: @escaping (String, String, CanvasNodeID, AgentTileConfiguration) -> Void,
     onCancel: @escaping () -> Void
   ) {
@@ -32,6 +34,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     self.onStartCodex = onStartCodex
     self.onStartGrok = onStartGrok
     self.onStartClaude = onStartClaude
+    self.onStartKiro = onStartKiro
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
@@ -45,6 +48,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     if onStartCodex != nil { sessions.addItem(withTitle: "New Codex conversation") }
     if onStartGrok != nil { sessions.addItem(withTitle: "New Grok conversation") }
     if onStartClaude != nil { sessions.addItem(withTitle: "New Claude conversation") }
+    if onStartKiro != nil { sessions.addItem(withTitle: "New Kiro conversation") }
     sessions.addItems(withTitles: owners.map { owner in
       let id = owner.agentConfiguration?.sessionID?.uuidString.prefix(8) ?? ""
       return "\(owner.title) · \(id)"
@@ -183,6 +187,14 @@ public final class TaskStartViewController: MosaicSheetViewController {
       if sessions.indexOfSelectedItem == next {
         confirmButton?.isEnabled = false
         onStartClaude(titleField.text, goalField.text, directoryField.text)
+        return
+      }
+      next += 1
+    }
+    if let onStartKiro {
+      if sessions.indexOfSelectedItem == next {
+        confirmButton?.isEnabled = false
+        onStartKiro(titleField.text, goalField.text, directoryField.text)
         return
       }
       next += 1

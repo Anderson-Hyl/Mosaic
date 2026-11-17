@@ -4,8 +4,11 @@
 // own tool-call metadata. Grok starts it from a managed block in the project's
 // `.grok/config.toml` (launch.provider === "grok"); Claude Code starts it from
 // a per-launch `--mcp-config` file (launch.provider === "claude"). For both the
-// id is the one Mosaic chose at launch. Every provider runs one blocking
-// Plannotator review per call.
+// id is the one Mosaic chose at launch. Kiro CLI starts it from one global
+// `mosaic` entry (launch.provider === "kiro"); without the launch file in its
+// environment (`--optional-launch`) it lists no tools. Kiro gives the bridge no
+// id, so the bridge reports its own pid and Mosaic matches it to Kiro's session
+// lock. Every provider runs one blocking Plannotator review per call.
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -58,7 +61,8 @@ function reviewEnvironment(inherited, returned) {
 export function createBridge(launch, deps = {}) {
   // Grok and Claude cannot report their id in tool metadata; Mosaic chose it.
   const grok = launch.provider === "grok" || launch.provider === "claude";
-  const label = { grok: "Grok", claude: "Claude" }[launch.provider] ?? "Codex";
+  const kiro = launch.provider === "kiro";
+  const label = { grok: "Grok", claude: "Claude", kiro: "Kiro" }[launch.provider] ?? "Codex";
   const TOOLS = toolsFor(label);
   const spawnProcess = deps.spawn ?? spawn;
   const nativeCall = deps.callMosaic ?? callMosaic;
@@ -71,7 +75,22 @@ export function createBridge(launch, deps = {}) {
 
   const text = (value, isError = false) => ({ content: [{ type: "text", text: value }], isError });
 
+  async function bindKiro() {
+    if (sessionID && sessionFile) return;
+    const reply = await nativeCall(launch.socketPath, "mosaic_provider_task_bind", {
+      task_id: launch.taskID, capability: launch.capability, bridge_pid: deps.pid ?? process.pid,
+    });
+    const id = typeof reply?.session_id === "string" ? reply.session_id.toLowerCase() : "";
+    if (!UUID.test(id) || typeof reply?.session_file !== "string" || !reply.session_file) {
+      throw new Error("Mosaic could not match this Kiro session to its Task.");
+    }
+    if (launch.sessionID && launch.sessionID.toLowerCase() !== id) throw new Error("This launch resumes a different Kiro session.");
+    sessionID = id;
+    sessionFile = reply.session_file;
+  }
+
   async function bind(meta) {
+    if (kiro) return bindKiro();
     // Grok cannot report its id in tool metadata; Mosaic chose it at launch.
     const thread = grok ? launch.sessionID : meta?.threadId;
     if (typeof thread !== "string" || !UUID.test(thread)) {
@@ -99,7 +118,7 @@ export function createBridge(launch, deps = {}) {
     if (!sessionID) {
       if (!launch.sessionID) throw new Error("Call mosaic_task_bind first.");
       await bind(meta);
-    } else if (!grok && meta?.threadId?.toLowerCase?.() !== sessionID) {
+    } else if (!grok && !kiro && meta?.threadId?.toLowerCase?.() !== sessionID) {
       throw new Error(`This call does not belong to the bound ${label} session.`);
     }
     const markdown = args?.markdown;
@@ -238,11 +257,30 @@ export function createBridge(launch, deps = {}) {
   };
 }
 
-export async function main(env = process.env) {
+// What a globally registered server answers when Mosaic did not start the
+// agent: a valid MCP server with no tools.
+export function createIdleBridge() {
+  return {
+    cancel() {},
+    async shutdown() {},
+    async handle(message) {
+      const { id, method, params } = message;
+      if (method === "initialize") {
+        return { id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} },
+          serverInfo: { name: "mosaic-task-idle", version: "1" } } };
+      }
+      if (method === "ping") return { id, result: {} };
+      if (method === "tools/list") return { id, result: { tools: [] } };
+      if (id === undefined) return null;
+      return { id, error: { code: -32601, message: `Method not found: ${method}` } };
+    },
+  };
+}
+
+export async function main(env = process.env, argv = process.argv) {
   const file = env[LAUNCH_ENV];
-  if (!file) throw new Error(`${LAUNCH_ENV} is not set.`);
-  const launch = JSON.parse(await readFile(file, "utf8"));
-  const bridge = createBridge(launch, { env });
+  if (!file && !argv.includes("--optional-launch")) throw new Error(`${LAUNCH_ENV} is not set.`);
+  const bridge = file ? createBridge(JSON.parse(await readFile(file, "utf8")), { env }) : createIdleBridge();
   const lines = createInterface({ input: process.stdin });
   const write = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   lines.on("line", (line) => {

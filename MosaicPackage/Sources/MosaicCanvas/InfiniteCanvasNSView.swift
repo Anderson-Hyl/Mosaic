@@ -563,7 +563,7 @@ public final class InfiniteCanvasNSView: NSView {
         id: "wire.agent",
         title: "Agent",
         systemImage: "cpu",
-        submenu: AgentTool.allCases.map {
+        submenu: AgentTool.tileChoices.map {
           .item(MosaicContextMenuItem(
             id: "\(Self.wireAgentPrefix)\($0.rawValue)",
             title: $0.title,

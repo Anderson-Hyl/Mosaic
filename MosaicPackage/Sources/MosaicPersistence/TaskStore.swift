@@ -156,6 +156,14 @@ public enum TaskStore {
     try await createOwned(task, roomID: roomID, owner: owner, tool: .claude)
   }
 
+  /// A fresh Kiro owner has no session id yet; it is adopted from Kiro's own
+  /// session lock when the bridge's first bind succeeds.
+  public static func createKiro(
+    _ task: MosaicTask, roomID: UUID, owner: CanvasNode
+  ) async throws {
+    try await createOwned(task, roomID: roomID, owner: owner, tool: .kiro)
+  }
+
   private static func createOwned(
     _ task: MosaicTask, roomID: UUID, owner: CanvasNode, tool: AgentTool
   ) async throws {

@@ -186,7 +186,7 @@ struct InspectorTests {
     let picker = inspector.addTilePicker
     expectNoDifference(picker.itemTitles, ["Add Tile", "Note", "Shell", "Files", "Git", "Agent"])
     let agents = try #require(picker.lastItem?.submenu)
-    expectNoDifference(agents.items.map(\.title), AgentTool.allCases.map(\.title))
+    expectNoDifference(agents.items.map(\.title), AgentTool.tileChoices.map(\.title))
     let items = Array(picker.itemArray.dropFirst().dropLast()) + agents.items
     var requests: [WorkspaceMemberCreation.Choice] = []
     inspector.onAddTile = { id, choice in

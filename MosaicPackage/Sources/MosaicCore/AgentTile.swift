@@ -106,6 +106,8 @@ extension AgentTool {
       return resuming ? "\(launch) --resume \(id)" : launch
     case .codex:
       return resuming ? "codex resume \(id)" : "codex"
+    case .kiro:
+      return resuming ? "kiro-cli chat --resume-id \(KiroTaskSessionReference.nativeID(sessionID))" : "kiro-cli chat"
     case .pi:
       guard resuming else { return "pi --session-id \(id)" }
       guard let sessionFile, let workingDirectory,
@@ -164,7 +166,7 @@ public struct AgentSessionLocator: Equatable, Sendable {
       return grokTranscriptExists(sessionID: id, workingDirectory: cwd)
     case .codex:
       return codexTranscriptExists(sessionID: id)
-    case .pi, .prime:
+    case .pi, .prime, .kiro:
       return false
     }
   }
@@ -656,7 +658,7 @@ public enum AgentLaunch {
         workingDirectory: workingDirectory,
         excluding: excluding
       )
-    case .claude, .pi, .prime:
+    case .claude, .pi, .prime, .kiro:
       nil
     }
   }

@@ -30,8 +30,21 @@ struct TaskProviderDescriptorTests {
     #expect(TaskProviderDescriptor.codex.words(recovering: true, values: values, quote: quote).prefix(2) == ["resume", "abc"])
   }
 
+  @Test func kiroTrustsOnlyTheMosaicServerAndResumesByNativeID() {
+    let values = TaskProviderDescriptor.Values(sessionID: "sess_abc", prompt: "hi")
+    #expect(
+      TaskProviderDescriptor.kiro.words(recovering: false, values: values, quote: quote)
+        == ["chat", "--trust-workspace", "--trust-tools=@mosaic", "'hi'"])
+    #expect(
+      TaskProviderDescriptor.kiro.words(recovering: true, values: values, quote: quote)
+        == ["chat", "--trust-workspace", "--trust-tools=@mosaic", "--resume-id", "sess_abc", "'hi'"])
+    #expect(TaskProviderDescriptor.kiro.toolName("mosaic_submit_plan") == "@mosaic/mosaic_submit_plan")
+    #expect(TaskProviderDescriptor.kiro.askCapability == .unsupported)
+    #expect(AgentTool.kiro.taskCapability?.idSource == .adoptedFromFirstToolCall)
+  }
+
   @Test func everyBlockingProviderHasADescriptorAndPiHasNone() {
-    for tool in [AgentTool.codex, .grok, .claude] {
+    for tool in [AgentTool.codex, .grok, .claude, .kiro] {
       #expect(TaskProviderDescriptor.descriptor(for: tool)?.tool == tool)
       #expect(tool.taskCapability?.reviewTransport == .blockingMCP)
     }

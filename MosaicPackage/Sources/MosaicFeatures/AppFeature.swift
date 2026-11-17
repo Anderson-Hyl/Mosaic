@@ -779,6 +779,7 @@ public struct AppFeature {
     case taskCodexSubmitted(title: String, goal: String, workingDirectory: String)
     case taskGrokSubmitted(title: String, goal: String, workingDirectory: String)
     case taskClaudeSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskKiroSubmitted(title: String, goal: String, workingDirectory: String)
     case taskLaunchConsumed
     case taskSessionConfirmed(ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
     case taskSubmitted(
@@ -3185,6 +3186,9 @@ public struct AppFeature {
       case let .taskClaudeSubmitted(title, goal, workingDirectory):
         return Self.newConversationTask(state: &state, tool: .claude, title: title, goal: goal, workingDirectory: workingDirectory)
 
+      case let .taskKiroSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .kiro, title: title, goal: goal, workingDirectory: workingDirectory)
+
       case .taskLaunchConsumed:
         state.taskLaunchRequested = nil
         return .none
@@ -3243,6 +3247,11 @@ public struct AppFeature {
           {
             throw TaskSessionError.unconfirmedSession
           }
+          if expectedConfiguration.tool == .kiro, state.newTaskSessionOwner != ownerID,
+            TaskSessionBinding.kiroReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
           if expectedConfiguration.tool == .grok, state.newTaskSessionOwner != ownerID,
             TaskSessionBinding.grokReference(for: expectedConfiguration) == nil
           {
@@ -3296,6 +3305,8 @@ public struct AppFeature {
                 try await TaskStore.createGrok(task, roomID: roomID, owner: newOwner)
               } else if newOwner.agentConfiguration?.tool == .claude {
                 try await TaskStore.createClaude(task, roomID: roomID, owner: newOwner)
+              } else if newOwner.agentConfiguration?.tool == .kiro {
+                try await TaskStore.createKiro(task, roomID: roomID, owner: newOwner)
               } else {
                 try await TaskStore.createPi(task, roomID: roomID, owner: newOwner)
               }

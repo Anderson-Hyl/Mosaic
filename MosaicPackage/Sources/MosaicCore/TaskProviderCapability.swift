@@ -7,7 +7,7 @@ public struct TaskProviderCapability: Equatable, Sendable {
     /// Mosaic picks the session id at launch (Pi, Claude `--session-id`, Grok `-s`).
     case chosenAtLaunch
     /// The agent picks it; Mosaic adopts the id the agent's own first
-    /// Mosaic tool call reports (Codex `_meta.threadId`).
+    /// Mosaic tool call reports (Codex `_meta.threadId`, Kiro's own session lock).
     case adoptedFromFirstToolCall
   }
 
@@ -30,7 +30,7 @@ extension AgentTool {
   public var taskCapability: TaskProviderCapability? {
     switch self {
     case .pi: TaskProviderCapability(idSource: .chosenAtLaunch, reviewTransport: .piExtension)
-    case .codex: TaskProviderCapability(idSource: .adoptedFromFirstToolCall, reviewTransport: .blockingMCP)
+    case .codex, .kiro: TaskProviderCapability(idSource: .adoptedFromFirstToolCall, reviewTransport: .blockingMCP)
     case .grok, .claude: TaskProviderCapability(idSource: .chosenAtLaunch, reviewTransport: .blockingMCP)
     case .prime: nil
     }

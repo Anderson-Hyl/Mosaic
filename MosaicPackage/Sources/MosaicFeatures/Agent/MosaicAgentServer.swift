@@ -47,6 +47,9 @@ public final class MosaicAgentServer {
   public var openTaskReview: ((UUID, String, PlannotatorReviewURL) async throws -> CanvasNodeID)?
   public var completeTaskReview: ((TaskReviewHandoff, String, String) async throws -> Void)?
   public var bindCodexTask: ((UUID, String, UUID, String?) async throws -> String)?
+  /// Kiro reports no session id: the bridge reports its own pid and Mosaic
+  /// matches it to Kiro's session lock. Returns the session file and id.
+  public var bindKiroTask: ((UUID, String, Int32) async throws -> (file: String, sessionID: UUID))?
   public var completeCodexReview: ((CodexReviewDelivery, String, String) async throws -> Void)?
   public var abandonCodexReview: ((UUID, UUID, String, String) async throws -> Void)?
 
@@ -1170,7 +1173,7 @@ public final class MosaicAgentServer {
           ),
           "agent": enumProperty(
             "Which agent CLI an agent tile enters. Agent tiles only.",
-            values: AgentTool.allCases.map(\.rawValue)
+            values: AgentTool.tileChoices.map(\.rawValue)
           ),
           "workspace_id": stringProperty(
             "Optional explicit workspace membership; must be in the loaded room."
@@ -1188,6 +1191,9 @@ public final class MosaicAgentServer {
       let agent = try arguments["agent"].map { try parseCase(AgentTool.self, $0, field: "agent") }
       if agent != nil, kind != .agent {
         throw MCPToolFailure("agent applies to an agent tile; this one is a \(kind.rawValue).")
+      }
+      if let agent, !AgentTool.tileChoices.contains(agent) {
+        throw MCPToolFailure("\(agent.title) runs only as a Task conversation, not as a plain agent tile.")
       }
       let hasURL = arguments["url"] != nil
       let hasWindowID = arguments["window_id"] != nil
@@ -1932,8 +1938,17 @@ public final class MosaicAgentServer {
         "task_id": stringProperty("Mosaic Task id."), "capability": stringProperty("Private launch grant."),
         "session_id": stringProperty("Session id: the Codex thread id from the tool call metadata, or the launch's own id for Grok and Claude."),
         "config_dir": stringProperty("Optional absolute Claude config directory the launched Claude uses."),
-      ], required: ["task_id", "capability", "session_id"])
+        "bridge_pid": integerProperty("Kiro only, instead of session_id: the bridge's own process id. Mosaic matches its ancestors to Kiro's session lock.", minimum: 2, maximum: Int(Int32.max)),
+      ], required: ["task_id", "capability"])
     ) { @MainActor [weak self] arguments in
+      if let pid = arguments["bridge_pid"]?.numberValue, arguments["session_id"] == nil {
+        guard let bindKiro = self?.bindKiroTask, let capability = arguments["capability"]?.stringValue,
+          let bridgePid = Int32(exactly: pid), bridgePid > 1
+        else { throw MCPToolFailure("The Task session cannot be confirmed.") }
+        let bound = try await bindKiro(try parseUUID(arguments["task_id"], field: "task_id"), capability, bridgePid)
+        return .object(["confirmed": .bool(true), "session_file": .string(bound.file),
+          "session_id": .string(bound.sessionID.uuidString.lowercased())])
+      }
       guard let bind = self?.bindCodexTask, let capability = arguments["capability"]?.stringValue else {
         throw MCPToolFailure("The Task session cannot be confirmed.")
       }

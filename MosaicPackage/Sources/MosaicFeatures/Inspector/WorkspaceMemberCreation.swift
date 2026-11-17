@@ -10,7 +10,7 @@ enum WorkspaceMemberCreation {
   static var choices: [Choice] {
     [Choice(kind: .note, title: "Note"), Choice(kind: .terminal, title: "Shell"),
       Choice(kind: .files, title: "Files"), Choice(kind: .git, title: "Git")]
-      + AgentTool.allCases.map { Choice(kind: .agent, agent: $0, title: $0.title) }
+      + AgentTool.tileChoices.map { Choice(kind: .agent, agent: $0, title: $0.title) }
   }
 
   static func frame(kind: CanvasNodeKind, workspace: CanvasWorkspace,

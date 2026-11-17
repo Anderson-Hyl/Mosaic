@@ -69,6 +69,10 @@ public final class MosaicRootViewController: NSViewController {
     terminals: terminalSessions,
     supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
   )
+  private lazy var kiroTasks = KiroTaskRuntime(
+    terminals: terminalSessions,
+    supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
+  )
   private lazy var claudeTasks = ClaudeTaskRuntime(
     terminals: terminalSessions,
     supportDirectory: URL(fileURLWithPath: MosaicSupport.path(of: ""))
@@ -266,7 +270,7 @@ public final class MosaicRootViewController: NSViewController {
     // Plannotator page is dead, so mark it ended. The binding stays.
     terminalSessions.onProcessEnded = { [weak self] id in
       guard let self, let task = self.store.tasks.first(where: { $0.sessionTileID == id }) else { return }
-      for tool in [AgentTool.codex, .grok, .claude] {
+      for tool in [AgentTool.codex, .grok, .claude, .kiro] {
         for tileID in self.taskReviewRouter.abandonOpenReviews(taskID: task.id, tool: tool) {
           self.webSessions.markReviewUnavailable(tileID)
         }
@@ -391,6 +395,7 @@ public final class MosaicRootViewController: NSViewController {
         case .codex: try self.codexTasks.requireBound(task: task, owner: owner, capability: capability)
         case .grok: try self.grokTasks.requireBound(task: task, owner: owner, capability: capability)
         case .claude: try self.claudeTasks.requireBound(task: task, owner: owner, capability: capability)
+        case .kiro: try self.kiroTasks.requireBound(task: task, owner: owner, capability: capability)
         default: throw TaskReviewRouter.RouteError.unsupportedSession(configuration.tool)
         }
         return try self.taskReviewRouter.prepare(task: task, owner: owner)
@@ -461,6 +466,29 @@ public final class MosaicRootViewController: NSViewController {
         }
         return sessionFile
       }
+      agentServer.bindKiroTask = { [weak self] taskID, capability, bridgePid in
+        guard let self, let task = self.store.tasks.first(where: { $0.id == taskID }) else {
+          throw TaskReviewRouter.RouteError.invalidSource
+        }
+        let owner: CanvasNode?
+        if let loaded = self.store.canvas.nodes[id: task.sessionTileID] {
+          owner = loaded
+        } else {
+          owner = try await TaskStore.sessionOwner(taskID: task.id)
+        }
+        guard let ownerConfiguration = owner?.agentConfiguration, ownerConfiguration.tool == .kiro,
+          let directory = ownerConfiguration.workingDirectory
+        else { throw TaskSessionError.sessionUnavailable }
+        let reference = try self.kiroTasks.bind(task: task, capability: capability, bridgePid: bridgePid)
+        if ownerConfiguration.sessionFile != reference.sessionFile {
+          let configuration = try await TaskStore.bindBridgeSession(
+            tool: .kiro, taskID: taskID, sessionID: reference.sessionID,
+            sessionFile: reference.sessionFile, workingDirectory: directory
+          )
+          self.store.send(.taskSessionConfirmed(ownerID: task.sessionTileID, configuration: configuration))
+        }
+        return (reference.sessionFile, reference.sessionID)
+      }
       agentServer.completeCodexReview = { [weak self] delivery, sessionCapability, reviewCapability in
         guard let self, let task = self.store.tasks.first(where: { $0.id == delivery.handoff.taskID }) else {
           throw TaskReviewRouter.RouteError.invalidSource
@@ -478,6 +506,9 @@ public final class MosaicRootViewController: NSViewController {
             task: task, owner: owner, capability: sessionCapability, delivery: delivery)
         case .claude:
           receipt = try self.claudeTasks.requireReviewDelivery(
+            task: task, owner: owner, capability: sessionCapability, delivery: delivery)
+        case .kiro:
+          receipt = try self.kiroTasks.requireReviewDelivery(
             task: task, owner: owner, capability: sessionCapability, delivery: delivery)
         default:
           receipt = try self.codexTasks.requireReviewDelivery(
@@ -502,6 +533,8 @@ public final class MosaicRootViewController: NSViewController {
           try self.grokTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
         } else if owner?.agentTool == .claude {
           try self.claudeTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
+        } else if owner?.agentTool == .kiro {
+          try self.kiroTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
         } else {
           try self.codexTasks.requireBound(task: task, owner: owner, capability: sessionCapability)
         }
@@ -524,6 +557,8 @@ public final class MosaicRootViewController: NSViewController {
         grokTasks.browser = helper.path
         claudeTasks.endpoint = endpoint
         claudeTasks.browser = helper.path
+        kiroTasks.endpoint = endpoint
+        kiroTasks.browser = helper.path
       }
       self.agentServer = agentServer
     }
@@ -1264,6 +1299,8 @@ public final class MosaicRootViewController: NSViewController {
           try self.grokTasks.start(task: task, owner: owner, recovering: true)
         } else if owner.agentTool == .claude {
           try self.claudeTasks.start(task: task, owner: owner, recovering: true)
+        } else if owner.agentTool == .kiro {
+          try self.kiroTasks.start(task: task, owner: owner, recovering: true)
         } else {
           try self.piTasks.start(task: task, owner: owner, recovering: true)
         }
@@ -1646,6 +1683,8 @@ public final class MosaicRootViewController: NSViewController {
       try self.grokTasks.requireActive(task: task, owner: owner)
     } else if owner?.agentTool == .claude {
       try self.claudeTasks.requireActive(task: task, owner: owner)
+    } else if owner?.agentTool == .kiro {
+      try self.kiroTasks.requireActive(task: task, owner: owner)
     }
     let resolved = try self.taskReviewRouter.resolve(
       id: id, capability: capability, task: task, owner: owner, url: url
@@ -1725,6 +1764,8 @@ public final class MosaicRootViewController: NSViewController {
         try grokTasks.start(task: task, owner: owner, recovering: false)
       } else if owner.agentTool == .claude {
         try claudeTasks.start(task: task, owner: owner, recovering: false)
+      } else if owner.agentTool == .kiro {
+        try kiroTasks.start(task: task, owner: owner, recovering: false)
       } else {
         try piTasks.start(task: task, owner: owner, recovering: false)
       }
@@ -1925,6 +1966,15 @@ public final class MosaicRootViewController: NSViewController {
             let resolved = try PiTaskRuntime.projectDirectory(directory)
             try self.claudeTasks.checkDependencies(directory: resolved)
             self.store.send(.taskClaudeSubmitted(title: title, goal: goal, workingDirectory: resolved))
+          } catch { self.taskStartSheet?.showError(error.localizedDescription) }
+        },
+        onStartKiro: { [weak self] title, goal, directory in
+          guard let self else { return }
+          do {
+            try self.kiroTasks.checkDependencies(directory: directory)
+            let resolved = try PiTaskRuntime.projectDirectory(directory)
+            try self.kiroTasks.checkDependencies(directory: resolved)
+            self.store.send(.taskKiroSubmitted(title: title, goal: goal, workingDirectory: resolved))
           } catch { self.taskStartSheet?.showError(error.localizedDescription) }
         },
         onSubmit: { [weak self] title, goal, ownerID, configuration in
@@ -2681,6 +2731,7 @@ public final class MosaicRootViewController: NSViewController {
     codexTasks.removeLaunchFiles()
     grokTasks.removeLaunchFiles()
     claudeTasks.removeLaunchFiles()
+    kiroTasks.removeLaunchFiles()
     primeReviews.cancelAll()
     taskReviewRouter.disable()
     terminalSessions.closeAll()
@@ -2733,7 +2784,7 @@ public final class MosaicRootViewController: NSViewController {
           workingDirectory: directory,
           excluding: bound
         )
-      case .claude, .pi, .prime:
+      case .claude, .pi, .prime, .kiro:
         found = nil
       }
       if let found {

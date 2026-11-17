@@ -29,6 +29,9 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     case perLaunchConfigFile
     /// A marked block in a project file, removed when the owner exits (Grok).
     case managedProjectBlock(relativePath: String)
+    /// One `mosaic` entry in the agent's global settings file, written once
+    /// (after a backup) and idle without a launch file in the environment (Kiro).
+    case globalSettingsEntry(path: String)
   }
 
   public enum IDEvidence: Equatable, Sendable {
@@ -36,6 +39,9 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     case launchFile
     /// The agent chose it; the bridge reports the tool call's `_meta.threadId`.
     case toolCallThreadID
+    /// The agent chose it and reports nothing; Mosaic reads the session lock
+    /// owned by the bridge's ancestor process (Kiro).
+    case sessionLock
   }
 
   public enum SessionFileRule: Equatable, Sendable {
@@ -45,6 +51,8 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     case grokSummary
     /// `<config dir>/projects/<slug>/<id>.jsonl`
     case claudeTranscript
+    /// `~/.kiro/sessions/<first 16 hex of sha256(realpath cwd)>/<id>/session.json`
+    case kiroSession
   }
 
   /// Whether a reviewer can ask the owner a question while a review is open.
@@ -148,6 +156,21 @@ extension TaskProviderDescriptor {
     validatedFields: ["sessionId", "cwd"],
     toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mcp__mosaic__", askCapability: .unsupported)
 
+  /// Kiro takes no id at launch and gives its MCP server none. The trust
+  /// flags apply to this launch only; `@mosaic` is the server's tool prefix.
+  public static let kiro = TaskProviderDescriptor(
+    tool: .kiro, executable: "kiro-cli",
+    freshLaunch: kiroFlags + [.prompt],
+    resumeLaunch: kiroFlags + [.literal("--resume-id"), .sessionID, .prompt],
+    launchEnvironment: [:],
+    idEvidence: .sessionLock, mcpInjection: .globalSettingsEntry(path: ".kiro/settings/mcp.json"),
+    sessionFileRule: .kiroSession, validatedFields: ["id", "workspacePaths", ".lock.pid"],
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "@mosaic/", askCapability: .unsupported)
+
+  private static let kiroFlags: [Token] = [
+    .literal("chat"), .literal("--trust-workspace"), .literal("--trust-tools=@mosaic"),
+  ]
+
   private static let codexFlags: [Token] = [
     "mcp_servers.mosaic.command=\"node\"",
     "mcp_servers.mosaic.args=[{bridgeTOML}]",
@@ -161,6 +184,7 @@ extension TaskProviderDescriptor {
     case .codex: .codex
     case .grok: .grok
     case .claude: .claude
+    case .kiro: .kiro
     case .pi, .prime: nil
     }
   }

@@ -157,7 +157,7 @@ public final class WorktreeSheetViewController: MosaicSheetViewController {
 
     agentPopup.removeAllItems()
     agentPopup.addItem(withTitle: "None")
-    for tool in AgentTool.allCases {
+    for tool in AgentTool.tileChoices {
       agentPopup.addItem(withTitle: tool.title)
       agentPopup.lastItem?.representedObject = tool.rawValue
     }
