@@ -9,9 +9,14 @@ import { createBridge, createIdleBridge } from "../../MosaicPackage/Sources/Mosa
 
 const THREAD = "12345678-1234-1234-1234-123456789abc";
 const REVIEW = "abcdefab-1234-1234-1234-123456789abc";
+const approved = (plan = "# Plan\n") => JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest",
+  decision: { behavior: "allow", updatedInput: { plan } } } });
+const denied = (message) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest",
+  decision: { behavior: "deny", message } } });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 class FakeChild extends EventEmitter {
+  stdin = new PassThrough();
   stdout = new PassThrough();
   stderr = new PassThrough();
   signals = [];
@@ -33,7 +38,15 @@ async function fixture(extra = {}) {
   };
   const bridge = createBridge(launch, {
     env: extra.env ?? {},
-    spawn: () => { const child = new FakeChild(); children.push(child); return child; },
+    spawn: (command, args) => {
+      const child = new FakeChild();
+      child.args = args;
+      child.input = "";
+      child.stdin.setEncoding("utf8");
+      child.stdin.on("data", (chunk) => { child.input += chunk; });
+      children.push(child);
+      return child;
+    },
     callMosaic: async (_socket, name, args) => {
       calls.push({ name, args });
       if (name === "mosaic_provider_task_bind") return { confirmed: true, session_file: "/tmp/rollout.jsonl" };
@@ -93,7 +106,7 @@ test("Plannotator output without an explicit decision marks the review unavailab
   try {
     const reply = f.submit();
     await waitForChild(f);
-    f.children[0].finish(JSON.stringify({ decision: "denied", feedback: "  " }), 0);
+    f.children[0].finish(denied("  "), 0);
     const { result } = await reply;
     assert.equal(result.isError, true);
     assert.ok(f.names().includes("mosaic_provider_review_unavailable"));
@@ -119,11 +132,41 @@ test("a decision is delivered and never reported unavailable", async () => {
   try {
     const reply = f.submit();
     await waitForChild(f);
-    f.children[0].finish(JSON.stringify({ decision: "approved", feedback: "" }), 0);
+    f.children[0].finish(approved(), 0);
     const { result } = await reply;
     assert.notEqual(result.isError, true);
+    assert.deepEqual(f.children[0].args, []);
+    assert.deepEqual(JSON.parse(f.children[0].input), { tool_input: { plan: "# Plan\n" }, permission_mode: "default" });
     assert.ok(f.names().includes("mosaic_provider_review_delivered"));
     assert.ok(!f.names().includes("mosaic_provider_review_unavailable"));
+  } finally { await f.cleanup(); }
+});
+
+test("feedback is returned as changes requested and delivered", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.children[0].finish(denied("Split step 2."), 0);
+    const { result } = await reply;
+    assert.notEqual(result.isError, true);
+    assert.match(result.content[0].text, /Split step 2\./);
+    const delivered = f.calls.find((call) => call.name === "mosaic_provider_review_delivered");
+    assert.equal(delivered.args.decision, "changes_requested");
+    assert.ok(!f.names().includes("mosaic_provider_review_unavailable"));
+  } finally { await f.cleanup(); }
+});
+
+test("an approval of a different plan snapshot is not accepted", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    f.children[0].finish(approved("# Other\n"), 0);
+    const { result } = await reply;
+    assert.equal(result.isError, true);
+    assert.ok(f.names().includes("mosaic_provider_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_provider_review_delivered"));
   } finally { await f.cleanup(); }
 });
 

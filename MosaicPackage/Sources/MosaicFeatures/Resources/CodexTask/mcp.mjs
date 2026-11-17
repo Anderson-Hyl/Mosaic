@@ -40,11 +40,18 @@ const toolsFor = (label) => [
   },
 ];
 
-export function parseDecision(output) {
+// Plannotator's hook entry answers with a PermissionRequest decision: allow
+// (echoing the reviewed plan) or deny with the reviewer's feedback as message.
+export function parseDecision(output, reviewedText) {
   const record = JSON.parse(output.trim());
-  if (record?.decision === "approved") return { approved: true, feedback: "" };
-  if (typeof record?.decision === "string" && typeof record.feedback === "string" && record.feedback.trim()) {
-    return { approved: false, feedback: record.feedback };
+  if (record?.hookSpecificOutput?.hookEventName !== "PermissionRequest") throw new Error("Unexpected Plannotator result.");
+  const decision = record.hookSpecificOutput.decision;
+  if (decision?.behavior === "allow") {
+    if (decision.updatedInput?.plan !== reviewedText) throw new Error("Plannotator approved a different plan snapshot.");
+    return { approved: true, feedback: "" };
+  }
+  if (decision?.behavior === "deny" && typeof decision.message === "string" && decision.message.trim()) {
+    return { approved: false, feedback: decision.message };
   }
   throw new Error("Plannotator returned no explicit approval or feedback.");
 }
@@ -150,7 +157,7 @@ export function createBridge(launch, deps = {}) {
       }).catch(() => {});
       let outcome;
       try {
-        outcome = await runPlannotator(file, prepared.environment, requestID);
+        outcome = await runPlannotator(markdown, prepared.environment, requestID);
       } catch (error) {
         await unavailable();
         throw error;
@@ -162,7 +169,7 @@ export function createBridge(launch, deps = {}) {
       let decision;
       try {
         if (outcome.code !== 0) throw new Error(`Plannotator exited with ${outcome.code ?? outcome.signal}.`);
-        decision = parseDecision(outcome.stdout);
+        decision = parseDecision(outcome.stdout, markdown);
       } catch (error) {
         await unavailable();
         return text(`Plannotator ended without a decision (${error.message}). Nothing was approved; submit again to reopen the review.`, true);
@@ -188,11 +195,14 @@ export function createBridge(launch, deps = {}) {
     }
   }
 
-  function runPlannotator(file, returned, requestID) {
+  function runPlannotator(markdown, returned, requestID) {
     const env = reviewEnvironment(environment, returned);
-    const child = spawnProcess(launch.plannotator, ["annotate", file, "--gate", "--json"], {
-      env, cwd: launch.workingDirectory, stdio: ["ignore", "pipe", "pipe"],
+    // The bare hook entry reads the plan as JSON on stdin, as Pi's extension does.
+    const child = spawnProcess(launch.plannotator, [], {
+      env, cwd: launch.workingDirectory, stdio: ["pipe", "pipe", "pipe"],
     });
+    child.stdin?.on?.("error", () => {});
+    child.stdin?.end?.(JSON.stringify({ tool_input: { plan: markdown }, permission_mode: "default" }));
     let stdout = "";
     let cancelled = false;
     child.stdout?.setEncoding?.("utf8");
