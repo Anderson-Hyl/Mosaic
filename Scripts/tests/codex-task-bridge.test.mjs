@@ -14,6 +14,11 @@ const approved = (plan = "# Plan\n") => JSON.stringify({ hookSpecificOutput: { h
 const denied = (message) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest",
   decision: { behavior: "deny", message } } });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+// The bridge writes files before it spawns, so wait by time, not by ticks.
+const waitFor = async (condition) => {
+  const deadline = Date.now() + 3000;
+  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 2));
+};
 
 class FakeChild extends EventEmitter {
   stdin = new PassThrough();
@@ -66,7 +71,7 @@ async function fixture(extra = {}) {
 }
 
 async function waitForChild(f) {
-  for (let i = 0; i < 50 && f.children.length === 0; i++) await tick();
+  await waitFor(() => f.children.length > 0);
   assert.equal(f.children.length, 1);
 }
 
@@ -375,7 +380,7 @@ test("a Claude review with a forked-copy ask opens the bridge in transient mode 
   });
   try {
     const reply = bridge.handle({ id: 9, method: "tools/call", params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" } } });
-    for (let i = 0; i < 50 && children.length === 0; i++) await tick();
+    await waitFor(() => children.length > 0);
     const review = children[0];
     const env = review.options.env;
     assert.equal(env.PLANNOTATOR_SESSION_BRIDGE_HOST, "claude-code");
@@ -506,7 +511,7 @@ test("a Codex review bridges the fork with the thread id adopted at bind", async
   try {
     await bridge.handle({ id: 1, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {}, _meta: { threadId: THREAD } } });
     const reply = bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" }, _meta: { threadId: THREAD } } });
-    for (let i = 0; i < 50 && children.length === 0; i++) await tick();
+    await waitFor(() => children.length > 0);
     assert.equal(children[0].options.env.PLANNOTATOR_SESSION_BRIDGE_MODES, "transient");
     children[0].stderr.write("\n  Plannotator session ready: http://localhost:5598\n");
     await tick();

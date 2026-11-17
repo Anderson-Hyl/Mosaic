@@ -1,3 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+
 export const ASK_MESSAGE_TYPE = "mosaic-task-ask";
 export const ASK_START_TIMEOUT_MS = 15_000;
 export const POLL_WAIT_MS = 25_000;
@@ -148,6 +153,7 @@ export const FORK_ASK_SUFFIX = "\n\n[Mosaic] This session is a read-only copy. F
 const FORK_SUFFIXES = {
   claude: FORK_ASK_SUFFIX,
   grok: "\n\n[Mosaic] This session is a read-only copy. For this question the read and search tools (read_file, grep, list_dir) are available even though the note above says tools are not: use them when the answer depends on a file. You cannot edit, write or run commands; if asked to, say so.",
+  kiro: "\n\n[Mosaic] This session is a read-only copy. For this question the read and search tools (fs_read, grep, glob) are available even though the note above says tools are not: use them when the answer depends on a file. You cannot edit, write or run commands; if asked to, say so. A tool call of yours that looks unfinished is still waiting on the review; do not retry it.",
   codex: "\n\n[Mosaic] This session is a read-only copy. For this question you may read files and run read-only shell commands even though the note above says tools are not: use them when the answer depends on a file. The sandbox rejects writes; do not try to edit, write or change anything, and say so if asked to.",
 };
 
@@ -180,6 +186,21 @@ const FORK_PARSERS = {
       ask.outcome = { ok: event.stopReason === "end_turn", detail: `stopped: ${event.stopReason}` };
     }
   },
+  // kiro-cli chat --no-interactive --output-format stream-json: ACP session updates.
+  kiro(ask, event) {
+    const update = event.data?.update;
+    if (event.type === "sessionUpdate") {
+      if (update?.sessionUpdate === "agent_message_chunk") ask.emit(update.content?.text);
+      else if (update?.sessionUpdate === "tool_call") {
+        ask.separator = Boolean(ask.answer);
+        ask.sink.tool(update.title ?? "tool");
+      }
+    } else if (event.type === "runFinished") {
+      ask.outcome = { ok: event.data?.status === "success", detail: `stopped: ${event.data?.stopReason ?? event.data?.status}`, answer: event.data?.finalText };
+    } else if (event.type === "runError") {
+      ask.outcome = { ok: false, detail: event.data?.message ?? "the run failed" };
+    }
+  },
   // codex exec fork --json: whole agent messages, no token deltas. An "error"
   // item is a configuration warning; only turn.failed and a top-level error end the turn.
   codex(ask, event) {
@@ -197,35 +218,135 @@ const FORK_PARSERS = {
   },
 };
 
+/// The question itself, without Plannotator's wrapper and draft annotations.
+export function questionOf(text) {
+  const marker = "[End of draft annotations]";
+  const at = text.lastIndexOf(marker);
+  if (at >= 0) return text.slice(at + marker.length).trim();
+  const surface = /(?:^|\n)Surface: [^\n]*\n\n/.exec(text);
+  return (surface ? text.slice(surface.index + surface[0].length) : text).trim();
+}
+
+// Kiro has no fork command, so the fork is a copy of the session directory
+// under a new id: the copy resumes headless and is deleted afterwards. The copy
+// must sit beside the source (the directory name is a hash of the cwd) and drop
+// the source's lock.
+async function copyKiroSession({ sessionFile, executable }, { spawnProcess, cwd, env }) {
+  const source = dirname(sessionFile);
+  if (!basename(source).startsWith("sess_")) throw new Error("The Kiro session file is not in a session directory.");
+  const id = `sess_${randomUUID()}`;
+  const target = join(dirname(source), id);
+  await cp(source, target, { recursive: true, force: false, errorOnExist: true });
+  try {
+    const file = join(target, "session.json");
+    const meta = JSON.parse(await readFile(file, "utf8"));
+    meta.id = id;
+    await writeFile(file, JSON.stringify(meta, null, 2));
+    await rm(join(target, ".lock"), { force: true });
+  } catch (error) {
+    await rm(target, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    id,
+    target,
+    // Only this copy: `chat -d` takes the id, then the directory goes regardless.
+    async remove() {
+      await new Promise((resolve) => {
+        let child;
+        const timer = setTimeout(resolve, 15_000);
+        const done = () => { clearTimeout(timer); resolve(); };
+        try {
+          child = spawnProcess(executable, ["chat", "-d", id], { cwd, env, stdio: "ignore" });
+          child.once("close", done);
+          child.once("error", done);
+        } catch { done(); }
+      });
+      await rm(target, { recursive: true, force: true });
+    },
+  };
+}
+
+// The bridge runs under the owner's Kiro, whose KIRO_* variables describe that
+// session; the fork runs with none of them, as measured.
+const kiroForkEnvironment = (env) => Object.fromEntries(
+  Object.entries(env).filter(([name]) => !name.startsWith("KIRO_")));
+
 // Answers asks in a forked headless copy of an agent session, so the main
 // session (blocked in the review tool call) is untouched. Each ask runs the
 // provider's fork command with read-only tools or sandbox, and its stream
 // becomes bridge events. `fork.arguments` holds `{sessionID}` and `{prompt}`
 // placeholders; `fork.format` names the stream dialect (default claude).
-export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => true }) {
+// `fork.copySession` copies `fork.sessionFile`'s directory first and resumes the
+// copy. `context()` may return text placed before the question (the review
+// chain's history); `onAnswer({question, answer})` hears each finished answer.
+export function createForkHub({ fork, cwd, env: inheritedEnv, spawnProcess, isAlive = () => true, context, onAnswer }) {
   const format = FORK_PARSERS[fork.format] ? fork.format : "claude";
   const parse = FORK_PARSERS[format];
   const suffix = FORK_SUFFIXES[format];
+  const env = fork.copySession ? kiroForkEnvironment(inheritedEnv ?? {}) : inheritedEnv;
   let active;
   const finish = (ask, code, message) => {
     if (active !== ask) return;
     active = undefined;
     if (code) ask.sink.error(code, message);
-    else ask.sink.done(ask.answer);
+    else {
+      ask.sink.done(ask.answer);
+      if (onAnswer) { try { onAnswer({ question: ask.question, answer: ask.answer }); } catch { /* records are best effort */ } }
+    }
   };
-  const argumentsFor = (text) => fork.arguments.map((word) =>
-    word.replace("{sessionID}", () => fork.sessionID).replace("{prompt}", () => text + suffix));
+  const argumentsFor = (text, sessionID) => fork.arguments.map((word) =>
+    word.replace("{sessionID}", () => sessionID).replace("{prompt}", () => text + suffix));
   const handleLine = (ask, line) => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
     parse(ask, event);
   };
+  // Resolves when the child has ended (or never started).
+  const run = (ask, text, sessionID) => new Promise((ended) => {
+    let child;
+    try {
+      child = spawnProcess(fork.executable, argumentsFor(text, sessionID), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      finish(ask, "failed", error.message);
+      return ended();
+    }
+    ask.child = child;
+    let buffer = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        if (line.trim() && !ask.cancelled) handleLine(ask, line);
+      }
+    });
+    child.stderr?.setEncoding?.("utf8");
+    child.stderr?.on?.("data", (chunk) => { ask.stderr = (ask.stderr + chunk).slice(-2000); });
+    child.once("error", (error) => { finish(ask, "failed", error.message); ended(); });
+    child.once("close", (code) => {
+      ended();
+      if (buffer.trim() && !ask.cancelled) handleLine(ask, buffer);
+      if (ask.cancelled) return;
+      const outcome = ask.outcome;
+      if (outcome?.ok) {
+        if (!ask.answer && typeof outcome.answer === "string") ask.answer = outcome.answer;
+        finish(ask);
+      } else {
+        const detail = outcome?.detail || ask.stderr.trim() || `exit ${code}`;
+        finish(ask, "failed", `The forked session could not answer (${detail.slice(0, 300)}).`);
+      }
+    });
+  });
   return {
     status: () => (isAlive() ? (active ? "busy" : "ready") : "gone"),
     ask(command, sink, signal) {
       if (!isAlive()) return sink.error("gone");
       if (active) return sink.error("busy");
-      const ask = { sink, answer: "", separator: false, cancelled: false, stderr: "", outcome: undefined };
+      const ask = { sink, answer: "", separator: false, cancelled: false, stderr: "", outcome: undefined,
+        question: questionOf(command.text) };
       ask.emit = (text) => {
         if (typeof text !== "string" || !text) return;
         const delta = `${ask.separator ? "\n\n" : ""}${text}`;
@@ -234,45 +355,30 @@ export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => tr
         sink.delta(delta);
       };
       active = ask;
-      let child;
-      try {
-        child = spawnProcess(fork.executable, argumentsFor(command.text), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-      } catch (error) {
-        return finish(ask, "failed", error.message);
-      }
-      ask.child = child;
-      let buffer = "";
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
-        buffer += chunk;
-        let end;
-        while ((end = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, end);
-          buffer = buffer.slice(end + 1);
-          if (line.trim() && !ask.cancelled) handleLine(ask, line);
-        }
-      });
-      child.stderr?.setEncoding?.("utf8");
-      child.stderr?.on?.("data", (chunk) => { ask.stderr = (ask.stderr + chunk).slice(-2000); });
       signal.addEventListener("abort", () => {
         if (active !== ask) return;
         ask.cancelled = true;
-        child.kill("SIGTERM");
+        ask.child?.kill("SIGTERM");
         finish(ask, "aborted");
       }, { once: true });
-      child.once("error", (error) => finish(ask, "failed", error.message));
-      child.once("close", (code) => {
-        if (buffer.trim() && !ask.cancelled) handleLine(ask, buffer);
-        if (ask.cancelled) return;
-        const outcome = ask.outcome;
-        if (outcome?.ok) {
-          if (!ask.answer && typeof outcome.answer === "string") ask.answer = outcome.answer;
-          finish(ask);
-        } else {
-          const detail = outcome?.detail || ask.stderr.trim() || `exit ${code}`;
-          finish(ask, "failed", `The forked session could not answer (${detail.slice(0, 300)}).`);
+      if (!fork.copySession && !context) { void run(ask, command.text, fork.sessionID); return; }
+      // The copy is deleted whichever way the ask ends.
+      (async () => {
+        let copy;
+        try {
+          const prefix = context ? await context().catch(() => "") : "";
+          if (fork.copySession) {
+            copy = await copyKiroSession(fork, { spawnProcess, cwd, env });
+            ask.copy = copy.target;
+          }
+          if (active !== ask) return;
+          await run(ask, prefix ? `${prefix}\n\n${command.text}` : command.text, copy ? copy.id : fork.sessionID);
+        } catch (error) {
+          finish(ask, "failed", `The forked session could not start (${String(error.message ?? error).slice(0, 300)}).`);
+        } finally {
+          if (copy) await copy.remove().catch(() => {});
         }
-      });
+      })();
     },
     interrupt() {
       if (!active) throw new Error("No question is being answered.");
@@ -285,6 +391,8 @@ export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => tr
       if (!ask) return;
       ask.cancelled = true;
       ask.child?.kill("SIGTERM");
+      // The bridge process may exit before the asynchronous removal runs.
+      if (ask.copy) { try { rmSync(ask.copy, { recursive: true, force: true }); } catch { /* removal also runs later */ } }
       finish(ask, "gone");
     },
   };

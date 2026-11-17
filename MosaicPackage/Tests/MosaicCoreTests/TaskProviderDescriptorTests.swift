@@ -33,7 +33,20 @@ struct TaskProviderDescriptorTests {
     let tools = try #require(words.firstIndex(of: "--tools"))
     #expect(words[tools + 1] == "Read,Grep,Glob")
     #expect(payload["format"] as? String == "claude")
-    #expect(TaskProviderDescriptor.kiro.forkedAskPayload(executable: "/bin/kiro-cli") == nil)
+  }
+
+  @Test func kiroForksByCopyingTheSessionAndTrustsOnlyReadTools() throws {
+    let kiro = TaskProviderDescriptor.kiro
+    #expect(kiro.askCapability == .forkedCopy)
+    let payload = try #require(kiro.forkedAskPayload(executable: "/bin/kiro-cli"))
+    #expect(payload["copySession"] as? Bool == true)
+    #expect(payload["host"] as? String == "claude-code" && payload["format"] as? String == "kiro")
+    let words = try #require(payload["arguments"] as? [String])
+    #expect(words.starts(with: ["chat", "--no-interactive", "--agent-engine", "v3"]))
+    #expect(words.contains("--trust-tools=fs_read,grep,glob") && words.contains("stream-json"))
+    #expect(!words.contains { $0.contains("fs_write") || $0.contains("@") || $0 == "-a" })
+    #expect(words.suffix(3) == ["--resume-id", "{sessionID}", "{prompt}"])
+    #expect(TaskProviderDescriptor.claude.forkedAskPayload(executable: "/bin/claude")?["copySession"] == nil)
   }
 
   @Test func grokForksReadOnlyWithoutTheToolsThatReachTheShellOrMCP() throws {
@@ -81,7 +94,7 @@ struct TaskProviderDescriptorTests {
       TaskProviderDescriptor.kiro.words(recovering: true, values: values, quote: quote)
         == ["chat", "--trust-workspace", "--trust-tools=@mosaic", "--resume-id", "sess_abc", "'hi'"])
     #expect(TaskProviderDescriptor.kiro.toolName("mosaic_submit_plan") == "@mosaic/mosaic_submit_plan")
-    #expect(TaskProviderDescriptor.kiro.askCapability == .unsupported)
+    #expect(TaskProviderDescriptor.kiro.askCapability == .forkedCopy)
     #expect(AgentTool.kiro.taskCapability?.idSource == .adoptedFromFirstToolCall)
   }
 

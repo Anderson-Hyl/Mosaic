@@ -100,12 +100,16 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     /// Words after the executable. `.prompt` and `.sessionID` stay placeholders
     /// the bridge fills in; fork words are passed without a shell.
     public var launch: [Token]
-    /// The stream dialect the bridge parses: `claude`, `grok` or `codex`.
+    /// The stream dialect the bridge parses: `claude`, `grok`, `codex` or `kiro`.
     public var streamFormat: String
+    /// The CLI cannot fork a session: the bridge copies the session directory to
+    /// a new id, resumes the copy and deletes it afterwards (Kiro).
+    public var copiesSession: Bool
 
-    public init(bridgeHost: String, streamFormat: String, launch: [Token]) {
+    public init(bridgeHost: String, streamFormat: String, copiesSession: Bool = false, launch: [Token]) {
       self.bridgeHost = bridgeHost
       self.streamFormat = streamFormat
+      self.copiesSession = copiesSession
       self.launch = launch
     }
   }
@@ -123,10 +127,12 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
       case .mcpConfigFile, .allowedTools: ""
       }
     }
-    return [
+    var payload: [String: Any] = [
       "kind": "forkedCopy", "host": forkedAsk.bridgeHost, "format": forkedAsk.streamFormat,
       "executable": path, "arguments": words,
     ]
+    if forkedAsk.copiesSession { payload["copySession"] = true }
+    return payload
   }
 
   /// Whether Mosaic can start this provider's conversation again after it
@@ -254,7 +260,16 @@ extension TaskProviderDescriptor {
     launchEnvironment: [:],
     idEvidence: .sessionLock, mcpInjection: .globalSettingsEntry(path: ".kiro/settings/mcp.json"),
     sessionFileRule: .kiroSession, validatedFields: ["id", "workspacePaths", ".lock.pid"],
-    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "@mosaic/", askCapability: .unsupported)
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "@mosaic/", askCapability: .forkedCopy,
+    forkedAsk: ForkedAsk(
+      bridgeHost: "claude-code", streamFormat: "kiro", copiesSession: true,
+      // v3 only: v2 cannot load a v3 session copy. Read tools only (never fs_write,
+      // code or an @server, which on v3 would trust more than they name); anything
+      // else is refused at once, not asked.
+      launch: [.literal("chat"), .literal("--no-interactive"), .literal("--agent-engine"), .literal("v3"),
+        .literal("--trust-workspace"), .literal("--trust-tools=fs_read,grep,glob"),
+        .literal("--output-format"), .literal("stream-json"),
+        .literal("--resume-id"), .sessionID, .prompt]))
 
   /// Any other MCP-capable CLI the user names: degraded on purpose. Mosaic mints
   /// the Task's id, writes nothing to the CLI, validates no session and cannot

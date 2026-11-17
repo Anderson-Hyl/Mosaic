@@ -17,6 +17,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { createChain } from "./ask-chain.mjs";
 import { callMosaic } from "./native-client.mjs";
 import { createForkHub, loopbackOrigin, runPullBridge } from "../PiTask/session-bridge.mjs";
 
@@ -80,6 +81,7 @@ export function createBridge(launch, deps = {}) {
   let sessionID = null;
   let sessionFile = null;
   let review = null;
+  let chain = null;
   const active = new Map();
   const inflight = new Set();
 
@@ -144,6 +146,9 @@ export function createBridge(launch, deps = {}) {
       const shown = await readFile(file);
       const hash = sha256(shown);
       await chmod(file, 0o400);
+      // A submission after feedback continues the chain; after an approval it starts one.
+      chain ??= createChain(launch.planDirectory);
+      const round = await chain.begin(file, hash);
       const prepared = await nativeCall(launch.socketPath, "mosaic_prepare_task_review", {
         task_id: launch.taskID, session_capability: launch.capability,
       });
@@ -160,7 +165,7 @@ export function createBridge(launch, deps = {}) {
       }).catch(() => {});
       let outcome;
       try {
-        outcome = await runPlannotator(markdown, prepared.environment, requestID);
+        outcome = await runPlannotator(markdown, prepared.environment, requestID, round);
       } catch (error) {
         await unavailable();
         throw error;
@@ -177,6 +182,7 @@ export function createBridge(launch, deps = {}) {
         await unavailable();
         return text(`Plannotator ended without a decision (${error.message}). Nothing was approved; submit again to reopen the review.`, true);
       }
+      await chain.decide(round, decision.approved, decision.feedback);
       let note = "";
       try {
         await nativeCall(launch.socketPath, "mosaic_provider_review_delivered", {
@@ -195,10 +201,11 @@ export function createBridge(launch, deps = {}) {
       return text(`Plannotator: the reviewer requested changes. Revise and resubmit with mosaic_submit_plan.\n\n${decision.feedback}${note}`);
     } finally {
       review = null;
+      await chain?.settled();
     }
   }
 
-  function runPlannotator(markdown, returned, requestID) {
+  function runPlannotator(markdown, returned, requestID, round) {
     const env = reviewEnvironment(environment, returned);
     // Providers whose descriptor declares a forked copy let the reviewer ask
     // questions: the session bridge (transient mode) answers them in a headless
@@ -235,8 +242,10 @@ export function createBridge(launch, deps = {}) {
       bridged = true;
       try {
         const hub = createForkHub({
-          fork: { ...fork, sessionID: forkID }, cwd: launch.workingDirectory,
+          fork: { ...fork, sessionID: forkID, sessionFile }, cwd: launch.workingDirectory,
           env: reviewEnvironment(environment, {}), spawnProcess,
+          context: () => chain.contextFor(round),
+          onAnswer: ({ question, answer }) => { void chain.record(round, question, answer); },
         });
         const pull = (deps.runPullBridge ?? runPullBridge)({
           baseUrl: loopbackOrigin(match[1]), token, hub, signal: bridgeAbort.signal,
