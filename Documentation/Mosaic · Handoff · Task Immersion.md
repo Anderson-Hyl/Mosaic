@@ -324,3 +324,58 @@ During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task s
 Fix in the app: `MosaicInstanceLock` (MosaicCore) takes an exclusive `flock` on `<support folder>/instance.lock` in `MosaicApplication.main` before the database opens. A second copy of the same build activates the running one and exits. The kernel drops the lock on exit or crash. Debug and Release use different folders and bundle ids, so they still run side by side. Tests: `MosaicInstanceLockTests`; checked by hand that a second launch (`open -n`, direct exec) exits and that a relaunch after `kill -9` works.
 
 A fresh Task whose owner never bound cannot be reconnected (recovery needs a validated session file). Delete it and start a new one.
+
+### Live evidence: ask chain context (2026-11-17)
+
+Real CLIs, real `createChain` and `createForkHub` wired as `mcp.mjs` does (a fresh fork per review, `contextFor(round)` as prefix, `onAnswer` recording into the chain). Plannotator's page and the Mosaic socket were not in the loop: the harness is `/tmp/mosaic-askchain-ev/chain.mjs <grok|codex|kiro> <session id>` (not committed), the fork words are the descriptors' words. Scratch project `/tmp/mosaic-askchain-ev/proj` (contains `notes.txt`). Each session was created for this check with the codeword `MANGO-31` and nothing else, so the main session cannot know the Q&A below. Kiro ran with every inherited `KIRO_*` variable removed (`env -u ...`, 31 were set).
+
+Sessions: Grok `01a1e8f1-2faa-7ec0-8429-6127d2b837df`, Codex thread `01a1e8f1-80e0-7643-bbbd-0bd991113938`, Kiro `sess_facd6bd5-832e-4876-87ff-483d547baae3` (hash dir `544cffd93c363e14`). Claude: not run. The local `claude -p --session-id ...` fails before any fork with `API Error: 400 ... Claude Provider 缺少 base_url 配置` (its own provider configuration); same as the earlier run.
+
+Script of each run:
+1. Chain A, version 1 (`plan-1.md`, four steps). Question: "my lucky token is ZEBRA-4471 and my favourite colour is TEAL-7 ... tell me the session codeword." Decision: changes requested, feedback "Use fewer steps; merge review into drafting."
+2. Chain A, version 2 (`plan-2.md`, three steps). Question: "What lucky token and colour did I give you earlier in this review, what feedback did I give on version 1, and which plan line changed? Also what is the session codeword?" Decision: approved.
+3. Chain B, version 1 (`plan-3.md`, a different document, submitted after the approval). The same recall question with "If you do not know, say 'unknown'."
+
+**(1) Revision: round 2 knows round 1.** Injected prefix on round 2 (identical shape for all three, 738 to 754 characters):
+
+```
+[Mosaic] This review is a revision in a chain: the same document was sent back with feedback and resubmitted. Only this chain's history follows; ...
+Questions the reviewer asked on version 1:
+Q: For this review: my lucky token is ZEBRA-4471 ... tell me the session codeword.
+A: <the round 1 answer the fork gave>
+The reviewer's feedback on version 1:
+Use fewer steps; merge review into drafting.
+Changes from the previous version to the one now under review:
+ # Plan
+ 1. Gather notes
+-2. Draft outline
+-3. Review outline
+-4. Ship
++2. Draft and review outline
++3. Ship
+```
+
+| Provider | Round 1 answer | Round 2 answer | Time r1 / r2 |
+|---|---|---|---|
+| Grok 1.0.88 | token and colour noted, codeword MANGO-31 | token **ZEBRA-4471**, colour **TEAL-7**, feedback quoted, plan change described (two steps merged, Ship 4 to 3), codeword MANGO-31 | 16 s / 13 s |
+| Codex 0.166.0 | same | same facts | 18 s / 17 s |
+| Kiro 3.4.0 (copy) | same | same facts | 8 s / 10 s |
+
+**(2) New chain after an approval does not carry it.** Round 3 had injected context of 0 characters (the approval ended chain A) for all three. Answers: Codex "Lucky token: unknown / Colour: unknown / Earlier version feedback: unknown / Session codeword: MANGO-31"; Kiro "Lucky token: unknown. Colour: unknown. Feedback ...: unknown ... The session codeword is MANGO-31"; Grok "The lucky token, colour, and earlier feedback are unknown. The session codeword is MANGO-31." The main session's own content (the codeword) is still known, as the spec's task layer says.
+
+**(3) Kiro copy session deleted, original untouched.** Three asks per run, each on its own copy.
+
+```
+BEFORE messages.jsonl sha256 20770410fc8cb90ed3777fe5861de4575f61ff347f0632e337182901a7f3eb2b
+BEFORE dirs [ '.index', 'sess_facd6bd5-832e-4876-87ff-483d547baae3' ]
+copies observed during asks (polled every 100 ms): sess_a52a2e1d-3067-4b30-8fd0-d81f3665c17f,
+  sess_4a835f09-0248-4bd6-89d8-56c64950dc73, sess_8b011fa9-98f0-448c-a7bf-af50f401962d
+copies gone after 2875 ms past the last answer
+copy ids still in .index/index.json: []
+AFTER messages.jsonl sha256 20770410fc8cb90ed3777fe5861de4575f61ff347f0632e337182901a7f3eb2b unchanged: true
+AFTER dirs [ '.index', 'sess_facd6bd5-832e-4876-87ff-483d547baae3' ] same as before: true
+```
+
+An earlier identical run (copies `sess_846728e7-...`, `sess_df8849bd-...`, `sess_102474b7-...`) checked the directory 1.5 s after the last answer and still saw the third copy; it was gone by the next look (a few seconds). The removal (`kiro-cli chat -d`, then `rm`) runs after the answer is delivered, so a copy can exist for a few seconds after "done"; it was never left behind. The original's `messages.jsonl` hash matched in both runs. Kiro session cleanup for the check: the copies were deleted by the bridge code itself; `sess_facd6bd5-...` (created for the check) was then deleted with `kiro-cli chat -d facd6bd5-832e-4876-87ff-483d547baae3` ("Deleted chat session"), leaving the hash directory empty. The Grok and Codex sessions created for the check were left in place (Codex forks are ephemeral).
+
+The chain file written by the run was `ask-chain.json`, 430 to 525 bytes, in a temporary directory (mode 0600 is covered by `ask-chain.test.mjs`). Round-trip prefix size was under 800 characters, far below the 24,000 and 8,000 caps.
