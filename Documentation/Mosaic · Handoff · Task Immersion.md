@@ -267,7 +267,7 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 
 ### Provider descriptor (2026-11-16)
 
-`TaskProviderDescriptor` (MosaicCore) describes each blocking-MCP provider once: launch and resume command tokens, id evidence (`launchFile` or `toolCallThreadID`), MCP injection (`commandLine`, `perLaunchConfigFile`, `managedProjectBlock`), session file rule and the fields Mosaic validates, tool timeout, tool-name prefix (`""`, `mosaic__`, `mcp__mosaic__`) and ask capability (all `unsupported` for now). Codex, Grok and Claude runtimes render their launch words, tool names, allowed tools, timeout and exported environment from it; the generated scripts are unchanged. Session-file parsing and Grok's managed block stay in code. Pi has no descriptor. The native socket tools are now `mosaic_provider_task_bind`, `mosaic_provider_review_delivered` and `mosaic_provider_review_unavailable`. Tests: `TaskProviderDescriptorTests`.
+`TaskProviderDescriptor` (MosaicCore) describes each blocking-MCP provider once: launch and resume command tokens, id evidence (`launchFile` or `toolCallThreadID`), MCP injection (`commandLine`, `perLaunchConfigFile`, `managedProjectBlock`), session file rule and the fields Mosaic validates, tool timeout, tool-name prefix (`""`, `mosaic__`, `mcp__mosaic__`) and ask capability (`unsupported` when first written; Claude, Grok and Codex now declare `forkedCopy`, see Hook entry and ask-via-fork). Codex, Grok and Claude runtimes render their launch words, tool names, allowed tools, timeout and exported environment from it; the generated scripts are unchanged. Session-file parsing and Grok's managed block stay in code. Pi has no descriptor. The native socket tools are now `mosaic_provider_task_bind`, `mosaic_provider_review_delivered` and `mosaic_provider_review_unavailable`. Tests: `TaskProviderDescriptorTests`.
 
 ### Kiro CLI (2026-11-17)
 
@@ -288,6 +288,28 @@ Kiro CLI 3.3.0 can own a Task with the blocking review: `adoptedFromFirstToolCal
 - **The user registers `mosaic` once in the CLI** (`node <bundle>/CodexTask/mcp.mjs --optional-launch`, inheriting `MOSAIC_TASK_LAUNCH_FILE`); `GenericTaskRuntime.registrationHint` has the text. Mosaic exports the variable in the launch script.
 - **Kept:** the review guarantee. Mosaic hashes the exact reviewed bytes and compares them with the bridge's hash, per launch capability.
 - **Not a dedicated provider:** Gemini CLI and Antigravity are still open (decision 5). A CLI that earns a provider gets a fixed descriptor with real session evidence and replaces this path for it. A pre-existing conversation is never adopted as a generic owner.
+
+### Hook entry and ask-via-fork (2026-11-17)
+
+**Hook entry.** Codex, Grok, Claude and Kiro now open the blocking review with bare `plannotator` and the plan as stdin JSON, as Pi does, instead of `annotate --gate --json`, and parse the `PermissionRequest` decision. Esc, cancel, agent exit and no-decision paths still mark the review unavailable; Mosaic still hashes the shown bytes. Tests: `codex-task-bridge.test.mjs`.
+
+**Ask via a read-only fork.** While the main session is blocked in `mosaic_submit_plan`, the reviewer's "ask" is answered by a headless fork of that session, never by the blocked one. The review opens Plannotator's session bridge in transient mode. The host name `claude-code` is borrowed for every provider because the hook-entry bridge rejects `codex` and `grok` (the page may say Claude Code). Each descriptor declares its fork words and stream format (`askCapability .forkedCopy`); the launch file carries them and `createForkHub` turns the fork's stream into bridge delta/tool/done events.
+
+| Provider | Fork command (read-only control) | Notes |
+|---|---|---|
+| Claude | `claude -p --resume <id> --fork-session --output-format stream-json --tools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config` | Plannotator says tools are unavailable, so a suffix restates that read and search are. |
+| Grok | `grok --resume=<id> --fork-session --single=<q> --output-format streaming-json --tools read_file,grep,list_dir --disallowed-tools use_tool,search_tool,run_terminal_command,write,search_replace,spawn_subagent,web_fetch,web_search --no-subagents --permission-mode dontAsk` | No usable read-only sandbox profile, so the tool list is the control. `use_tool` and `search_tool` are removed because they reach MCP servers and the shell past `--tools`. |
+| Codex | `codex exec fork --json --ephemeral --ignore-user-config --skip-git-repo-check -c sandbox_mode="read-only" -c approval_policy="never" --disable <apps, plugins, multi_agent, browser_use, browser_use_external, computer_use, image_generation, goals, memories> -- <id> <q>` | Uses the thread id adopted at bind. Without `--ignore-user-config` and `--disable apps` the fork exposed about 300 connector tools (Gmail send, GitHub merge, Drive delete) outside the sandbox. Cost: the fork ignores `~/.codex/config.toml`, and messages arrive whole, not as token deltas. |
+| Kiro | none | No fork in Kiro; review-only. |
+| Generic | none | Mosaic cannot fork a CLI it does not know. |
+
+**Proven live** (real plannotator 0.28.66, real `mcp.mjs`, fake Mosaic socket; main session blocked in `mosaic_submit_plan`, ask via `/api/ai/query`): the fork recalled a codeword from the main session, read a project file, refused write and touch requests, and no file appeared. The main transcript had no mention of the question. Claude 2.1.246 (through `use-deepseek`): fork tools were exactly Glob, Grep, Read. Grok 1.0.88: tools exactly `read_file`, `list_dir`, `grep`; an earlier run showed the model reaching the shell through `use_tool`, which the disallow list removed. Codex 0.166.0: a forced write failed with "operation not permitted", so the sandbox enforces it, not the model. A bad thread id exits 1 with no JSON and is reported as a failed ask. Killing each review by PID ended the main call with the no-decision result.
+
+**Kiro measurements.** Timeout: a blocking server returned at 60 s, 300 s and 901 s; no limit up to 15 min. Bind: bridge pid, ancestor `.lock` pid and `session.json` agreed with exactly one session. Review: feedback then resubmission in the same session, approval with Mosaic SHA-256 equal to the reported one, resume with `--resume-id`, and no approval prompt once the permissions rule exists. Details are in the Kiro section above.
+
+**Verification for this branch.** `swift test` in MosaicPackage, `node --test Scripts/tests/*.mjs` and the Debug `xcodebuild` build are recorded in the commit that added this section.
+
+**Still open: Gemini CLI vs Antigravity (decision 5).** Neither has a provider. The user can start `agy` and reaches the Antigravity CLI, which shows it is installed and signed in, but nothing about its MCP registration, session files, resume or fork has been measured. Until then either runs only through the generic mode. The descriptor path does not preclude a dedicated provider once session evidence exists. Also open: Prime's `send --follow-up` defect and whether Prime's picker offers saved sessions (above).
 
 ### Many Mosaic copies and "disconnected" (2026-11-16)
 
