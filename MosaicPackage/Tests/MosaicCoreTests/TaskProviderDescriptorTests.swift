@@ -21,6 +21,19 @@ struct TaskProviderDescriptorTests {
     #expect(TaskProviderDescriptor.claude.launchEnvironmentPairs.map { $0.0 + "=" + $0.1 } == ["MCP_TOOL_TIMEOUT=86400000"])
   }
 
+  @Test func claudeAsksAreAnsweredByAReadOnlyForkedCopyThroughAnAcceptedHost() throws {
+    let claude = TaskProviderDescriptor.claude
+    #expect(claude.askCapability == .forkedCopy)
+    let payload = try #require(claude.forkedAskPayload(executable: "/bin/claude"))
+    #expect(payload["host"] as? String == "claude-code")
+    let words = try #require(payload["arguments"] as? [String])
+    #expect(words.starts(with: ["{prompt}", "--resume", "{sessionID}", "--fork-session"]))
+    #expect(words.contains("stream-json") && words.contains("--strict-mcp-config"))
+    let tools = try #require(words.firstIndex(of: "--tools"))
+    #expect(words[tools + 1] == "Read,Grep,Glob")
+    #expect(TaskProviderDescriptor.grok.forkedAskPayload(executable: "/bin/grok") == nil)
+  }
+
   @Test func codexFlagsCarryTheBridgeAndTimeoutAndResumeUsesTheID() {
     let values = TaskProviderDescriptor.Values(sessionID: "abc", prompt: "hi", bridgeTOML: "\"/b.mjs\"")
     let fresh = TaskProviderDescriptor.codex.words(recovering: false, values: values, quote: quote)

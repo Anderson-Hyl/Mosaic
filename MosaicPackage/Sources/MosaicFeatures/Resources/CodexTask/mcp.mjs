@@ -9,13 +9,14 @@
 // environment (`--optional-launch`) it lists no tools. Kiro gives the bridge no
 // id, so the bridge reports its own pid and Mosaic matches it to Kiro's session
 // lock. Every provider runs one blocking Plannotator review per call.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { callMosaic } from "./native-client.mjs";
+import { createForkHub, loopbackOrigin, runPullBridge } from "../PiTask/session-bridge.mjs";
 
 export const MAX_PLAN_BYTES = 2 * 1024 * 1024;
 const LAUNCH_ENV = "MOSAIC_TASK_LAUNCH_FILE";
@@ -197,6 +198,17 @@ export function createBridge(launch, deps = {}) {
 
   function runPlannotator(markdown, returned, requestID) {
     const env = reviewEnvironment(environment, returned);
+    // Providers whose descriptor declares a forked copy let the reviewer ask
+    // questions: the session bridge (transient mode) answers them in a headless
+    // read-only fork, never in the blocked main session.
+    const fork = launch.ask?.kind === "forkedCopy" && launch.sessionID ? launch.ask : null;
+    const token = fork ? randomBytes(32).toString("hex") : null;
+    if (fork) {
+      Object.assign(env, {
+        PLANNOTATOR_AI: "enabled", PLANNOTATOR_SESSION_BRIDGE_TOKEN: token,
+        PLANNOTATOR_SESSION_BRIDGE_HOST: fork.host, PLANNOTATOR_SESSION_BRIDGE_MODES: "transient",
+      });
+    }
     // The bare hook entry reads the plan as JSON on stdin, as Pi's extension does.
     const child = spawnProcess(launch.plannotator, [], {
       env, cwd: launch.workingDirectory, stdio: ["pipe", "pipe", "pipe"],
@@ -207,12 +219,35 @@ export function createBridge(launch, deps = {}) {
     let cancelled = false;
     child.stdout?.setEncoding?.("utf8");
     child.stdout?.on("data", (chunk) => { stdout += chunk; });
-    child.stderr?.on?.("data", () => {});
+    const bridgeAbort = new AbortController();
+    let stderr = "";
+    let bridged = false;
+    child.stderr?.setEncoding?.("utf8");
+    child.stderr?.on?.("data", (chunk) => {
+      if (!fork || bridged) return;
+      stderr += chunk;
+      const match = /(?:^|\n)  Plannotator session ready: ([^\r\n]+)(?:\r?\n)/.exec(stderr);
+      if (!match) return;
+      bridged = true;
+      try {
+        const hub = createForkHub({
+          fork: { ...fork, sessionID: launch.sessionID }, cwd: launch.workingDirectory,
+          env: reviewEnvironment(environment, {}), spawnProcess,
+        });
+        const pull = (deps.runPullBridge ?? runPullBridge)({
+          baseUrl: loopbackOrigin(match[1]), token, hub, signal: bridgeAbort.signal,
+          modes: { turn: false, transient: true },
+        });
+        pull.catch(() => {}).finally(() => hub.close());
+        bridgeAbort.signal.addEventListener("abort", () => hub.close(), { once: true });
+      } catch { /* the review still works without questions */ }
+    });
     active.set(requestID, { child, cancel: () => { cancelled = true; child.kill("SIGTERM"); } });
     return new Promise((resolve, reject) => {
-      child.once("error", (error) => { active.delete(requestID); reject(error); });
+      child.once("error", (error) => { active.delete(requestID); bridgeAbort.abort(); reject(error); });
       child.once("close", (code, signal) => {
         active.delete(requestID);
+        bridgeAbort.abort();
         resolve({ code, signal, stdout, cancelled });
       });
     });

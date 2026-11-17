@@ -103,12 +103,13 @@ final class ClaudeTaskRuntime {
     let configurationFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".json")
     let capability = UUID().uuidString + UUID().uuidString
     let id = sessionID.uuidString.lowercased()
-    let payload: [String: Any] = [
+    var payload: [String: Any] = [
       "provider": "claude", "taskID": task.id.uuidString, "capability": capability, "socketPath": endpoint,
       "browser": browser, "workingDirectory": directory, "planDirectory": planDirectory.path,
       "plannotator": plannotator, "sessionID": id,
       "sessionFile": configuration.sessionFile as Any? ?? NSNull(),
     ]
+    if let ask = TaskProviderDescriptor.claude.forkedAskPayload(executable: claude) { payload["ask"] = ask }
     try JSONSerialization.data(withJSONObject: payload).write(to: configurationFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationFile.path)
     let quote = { (value: String) in AgentLaunch.shellQuoted(value)! }

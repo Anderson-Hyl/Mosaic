@@ -38,9 +38,10 @@ async function fixture(extra = {}) {
   };
   const bridge = createBridge(launch, {
     env: extra.env ?? {},
-    spawn: (command, args) => {
+    spawn: (command, args, options) => {
       const child = new FakeChild();
       child.args = args;
+      child.options = options;
       child.input = "";
       child.stdin.setEncoding("utf8");
       child.stdin.on("data", (chunk) => { child.input += chunk; });
@@ -238,4 +239,158 @@ test("without a launch file the global server lists no tools", async () => {
   assert.equal(init.result.protocolVersion, "2025-06-18");
   const tools = await bridge.handle({ id: 2, method: "tools/list" });
   assert.deepEqual(tools.result.tools, []);
+});
+
+// ---- Ask during review: a forked, read-only headless copy answers ----
+import { createForkHub, FORK_ASK_SUFFIX, runPullBridge } from "../../MosaicPackage/Sources/MosaicFeatures/Resources/PiTask/session-bridge.mjs";
+
+const FORK = {
+  kind: "forkedCopy", host: "claude-code", executable: "/bin/claude", sessionID: THREAD,
+  arguments: ["{prompt}", "--resume", "{sessionID}", "--fork-session", "--output-format", "stream-json",
+    "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--strict-mcp-config"],
+};
+const streamLine = (event) => `${JSON.stringify(event)}\n`;
+const delta = (text) => streamLine({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+
+function forkFixture() {
+  const calls = [];
+  const events = { deltas: [], tools: [], done: [], errors: [] };
+  const sink = {
+    delta: (t) => events.deltas.push(t), tool: (n) => events.tools.push(n),
+    done: (a) => events.done.push(a), error: (c, m) => events.errors.push([c, m]),
+  };
+  const hub = createForkHub({
+    fork: FORK, cwd: "/work", env: { A: "1" },
+    spawnProcess: (command, args, options) => {
+      const child = new FakeChild();
+      child.stdout.setEncoding("utf8");
+      calls.push({ command, args, options, child });
+      return child;
+    },
+  });
+  return { hub, calls, events, sink };
+}
+
+test("an ask runs a read-only forked headless copy and streams its answer", async () => {
+  const f = forkFixture();
+  f.hub.ask({ askId: "a1", text: "What did you decide?" }, f.sink, new AbortController().signal);
+  assert.equal(f.hub.status(), "busy");
+  const { command, args, options, child } = f.calls[0];
+  assert.equal(command, "/bin/claude");
+  assert.equal(args[0], `What did you decide?${FORK_ASK_SUFFIX}`);
+  assert.deepEqual(args.slice(1, 4), ["--resume", THREAD, "--fork-session"]);
+  assert.equal(args[args.indexOf("--tools") + 1], "Read,Grep,Glob");
+  assert.ok(args.includes("--strict-mcp-config") && args.includes("dontAsk"));
+  assert.equal(options.cwd, "/work");
+  assert.equal(options.stdio[0], "ignore");
+  child.stdout.write(streamLine({ type: "system", subtype: "init" }));
+  child.stdout.write(streamLine({ type: "stream_event", event: { type: "message_start" } }));
+  child.stdout.write(delta("Hello"));
+  child.stdout.write(streamLine({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "tool_use", name: "Read" } } }));
+  child.stdout.write(streamLine({ type: "stream_event", event: { type: "message_start" } }));
+  child.stdout.write(delta("world") .slice(0, 20));
+  child.stdout.write(delta("world").slice(20));
+  child.stdout.write(streamLine({ type: "result", subtype: "success", is_error: false, result: "Hello world" }));
+  await tick();
+  child.finish("", 0);
+  assert.deepEqual(f.events.deltas, ["Hello", "\n\nworld"]);
+  assert.deepEqual(f.events.tools, ["Read"]);
+  assert.deepEqual(f.events.done, ["Hello\n\nworld"]);
+  assert.equal(f.hub.status(), "ready");
+});
+
+test("a forked copy that fails reports the failure and a second ask while busy is refused", async () => {
+  const f = forkFixture();
+  f.hub.ask({ askId: "a1", text: "q" }, f.sink, new AbortController().signal);
+  const second = { ...f.events, errors: [] };
+  f.hub.ask({ askId: "a2", text: "q" }, { ...f.sink, error: (c) => second.errors.push(c) }, new AbortController().signal);
+  assert.deepEqual(second.errors, ["busy"]);
+  f.calls[0].child.stdout.write(streamLine({ type: "result", subtype: "error_during_execution", is_error: true, result: "no session" }));
+  await tick();
+  f.calls[0].child.finish("", 1);
+  assert.equal(f.events.errors[0][0], "failed");
+  assert.match(f.events.errors[0][1], /no session/);
+});
+
+test("cancelling an ask ends the forked copy", async () => {
+  const f = forkFixture();
+  const controller = new AbortController();
+  f.hub.ask({ askId: "a1", text: "q" }, f.sink, controller.signal);
+  controller.abort();
+  assert.deepEqual(f.calls[0].child.signals, ["SIGTERM"]);
+  assert.deepEqual(f.events.errors, [["aborted", undefined]]);
+  assert.equal(f.hub.status(), "ready");
+});
+
+test("the pull bridge polls with the requested modes", async () => {
+  const bodies = [];
+  const controller = new AbortController();
+  await runPullBridge({
+    baseUrl: "http://127.0.0.1:5555/", token: "t".repeat(40), signal: controller.signal,
+    hub: { status: () => "ready", ask() {}, interrupt() {} }, modes: { turn: false, transient: true },
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ commands: [], closing: true }), body: null };
+    },
+  });
+  assert.deepEqual(bodies[0].modes, { turn: false, transient: true });
+});
+
+test("a Claude review with a forked-copy ask opens the bridge in transient mode and bridges the fork", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "codex-bridge-ask-"));
+  const children = [];
+  const pulls = [];
+  const launch = {
+    provider: "claude", taskID: "00000000-0000-0000-0000-000000000001", capability: "session-cap", socketPath: "/tmp/none.sock",
+    workingDirectory: directory, planDirectory: join(directory, "plans"), plannotator: "/bin/plannotator",
+    sessionID: THREAD, ask: { kind: "forkedCopy", host: "claude-code", executable: "/bin/claude", arguments: FORK.arguments },
+  };
+  const bridge = createBridge(launch, {
+    env: { PLANNOTATOR_SESSION_BRIDGE_TOKEN: "inherited" },
+    spawn: (command, args, options) => {
+      const child = new FakeChild();
+      child.command = command; child.options = options;
+      children.push(child);
+      return child;
+    },
+    runPullBridge: (options) => { pulls.push(options); return new Promise(() => {}); },
+    callMosaic: async (_socket, name) => {
+      if (name === "mosaic_provider_task_bind") return { confirmed: true, session_file: "/tmp/x.jsonl" };
+      if (name === "mosaic_prepare_task_review") return { review_id: REVIEW, environment: { MOSAIC_TASK_REVIEW_CAPABILITY: "cap" } };
+      return { confirmed: true };
+    },
+  });
+  try {
+    const reply = bridge.handle({ id: 9, method: "tools/call", params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" } } });
+    for (let i = 0; i < 50 && children.length === 0; i++) await tick();
+    const review = children[0];
+    const env = review.options.env;
+    assert.equal(env.PLANNOTATOR_SESSION_BRIDGE_HOST, "claude-code");
+    assert.equal(env.PLANNOTATOR_SESSION_BRIDGE_MODES, "transient");
+    assert.ok(env.PLANNOTATOR_SESSION_BRIDGE_TOKEN.length >= 32 && env.PLANNOTATOR_SESSION_BRIDGE_TOKEN !== "inherited");
+    review.stderr.write("\n  Plannotator session ready: http://localhost:5599\n");
+    await tick();
+    assert.equal(pulls.length, 1);
+    assert.equal(pulls[0].baseUrl, "http://localhost:5599");
+    assert.equal(pulls[0].token, env.PLANNOTATOR_SESSION_BRIDGE_TOKEN);
+    assert.deepEqual(pulls[0].modes, { turn: false, transient: true });
+    review.finish(denied("change it"), 0);
+    const { result } = await reply;
+    assert.equal(result.isError, false);
+    assert.equal(pulls[0].signal.aborted, true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a provider without a forked-copy ask opens no session bridge", async () => {
+  const f = await fixture();
+  try {
+    const reply = f.submit();
+    await waitForChild(f);
+    const env = f.children[0].options?.env ?? {};
+    assert.equal(env.PLANNOTATOR_SESSION_BRIDGE_TOKEN, undefined);
+    f.children[0].finish(approved(), 0);
+    await reply;
+  } finally { await f.cleanup(); }
 });

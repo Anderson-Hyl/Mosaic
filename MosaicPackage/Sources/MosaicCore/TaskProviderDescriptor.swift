@@ -79,6 +79,37 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
   /// Prefix the agent puts before an MCP tool name (`mcp__mosaic__`).
   public var toolNamePrefix: String
   public var askCapability: AskCapability
+  /// How a `.forkedCopy` ask is answered. Nil unless `askCapability == .forkedCopy`.
+  public var forkedAsk: ForkedAsk? = nil
+
+  /// A read-only headless fork of the session that answers one question.
+  public struct ForkedAsk: Equatable, Sendable {
+    /// The host name Plannotator's session bridge accepts for this provider
+    /// (only `pi`, `claude-code` and `opencode` are accepted).
+    public var bridgeHost: String
+    /// Words after the executable. `.prompt` and `.sessionID` stay placeholders
+    /// the bridge fills in; fork words are passed without a shell.
+    public var launch: [Token]
+
+    public init(bridgeHost: String, launch: [Token]) {
+      self.bridgeHost = bridgeHost
+      self.launch = launch
+    }
+  }
+
+  /// The launch-file description of the forked ask, for the bridge.
+  public func forkedAskPayload(executable path: String) -> [String: Any]? {
+    guard askCapability == .forkedCopy, let forkedAsk else { return nil }
+    let words = forkedAsk.launch.map { token -> String in
+      switch token {
+      case .literal(let text): text
+      case .sessionID: "{sessionID}"
+      case .prompt: "{prompt}"
+      case .mcpConfigFile, .allowedTools, .template: ""
+      }
+    }
+    return ["kind": "forkedCopy", "host": forkedAsk.bridgeHost, "executable": path, "arguments": words]
+  }
 
   public static let launchFileVariable = "MOSAIC_TASK_LAUNCH_FILE"
   public static let bindTool = "mosaic_task_bind"
@@ -154,7 +185,15 @@ extension TaskProviderDescriptor {
     launchEnvironment: ["MCP_TOOL_TIMEOUT": String(sharedTimeout * 1000)],
     idEvidence: .launchFile, mcpInjection: .perLaunchConfigFile, sessionFileRule: .claudeTranscript,
     validatedFields: ["sessionId", "cwd"],
-    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mcp__mosaic__", askCapability: .unsupported)
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mcp__mosaic__", askCapability: .forkedCopy,
+    forkedAsk: ForkedAsk(
+      bridgeHost: "claude-code",
+      // Read, search and nothing else, no MCP servers (so no Mosaic bridge in
+      // the fork), and anything outside the allowed tools is denied, never asked.
+      launch: [.prompt, .literal("--resume"), .sessionID, .literal("--fork-session"),
+        .literal("--output-format"), .literal("stream-json"), .literal("--verbose"),
+        .literal("--include-partial-messages"), .literal("--tools"), .literal("Read,Grep,Glob"),
+        .literal("--permission-mode"), .literal("dontAsk"), .literal("--strict-mcp-config")]))
 
   /// Kiro takes no id at launch and gives its MCP server none. The trust
   /// flags apply to this launch only; `@mosaic` is the server's tool prefix.

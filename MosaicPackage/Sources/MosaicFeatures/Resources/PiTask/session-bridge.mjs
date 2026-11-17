@@ -141,6 +141,107 @@ export function createQuestionHub(pi, { isAlive, context, startTimeoutMs = ASK_S
   };
 }
 
+// Plannotator words every transient ask as "tools are not available". This copy
+// does have read and search tools, so the instruction that follows the question
+// says so and keeps the copy read-only.
+export const FORK_ASK_SUFFIX = "\n\n[Mosaic] This session is a read-only copy. For this question the read and search tools (Read, Grep, Glob) are available even though the note above says tools are not: use them when the answer depends on a file. You cannot edit, write or run commands; if asked to, say so.";
+
+// Answers asks in a forked headless copy of a Claude Code session, so the main
+// session (blocked in the review tool call) is untouched. Each ask runs
+// `claude -p --resume <id> --fork-session --output-format stream-json` with
+// only read tools and no MCP servers, and its stream becomes bridge events.
+// `fork.arguments` holds `{sessionID}` and `{prompt}` placeholders.
+export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => true }) {
+  let active;
+  const finish = (ask, code, message) => {
+    if (active !== ask) return;
+    active = undefined;
+    if (code) ask.sink.error(code, message);
+    else ask.sink.done(ask.answer);
+  };
+  const argumentsFor = (text) => fork.arguments.map((word) =>
+    word.replace("{sessionID}", () => fork.sessionID).replace("{prompt}", () => text + FORK_ASK_SUFFIX));
+  const handleLine = (ask, line) => {
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    if (event.type === "stream_event") {
+      const inner = event.event;
+      if (inner?.type === "message_start") ask.separator = Boolean(ask.answer);
+      else if (inner?.type === "content_block_start" && inner.content_block?.type === "tool_use") {
+        ask.sink.tool(inner.content_block.name);
+      } else if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && inner.delta.text) {
+        const delta = `${ask.separator ? "\n\n" : ""}${inner.delta.text}`;
+        ask.separator = false;
+        ask.answer += delta;
+        ask.sink.delta(delta);
+      }
+    } else if (event.type === "result") {
+      ask.result = event;
+    }
+  };
+  return {
+    status: () => (isAlive() ? (active ? "busy" : "ready") : "gone"),
+    ask(command, sink, signal) {
+      if (!isAlive()) return sink.error("gone");
+      if (active) return sink.error("busy");
+      const ask = { sink, answer: "", separator: false, cancelled: false, stderr: "" };
+      active = ask;
+      let child;
+      try {
+        child = spawnProcess(fork.executable, argumentsFor(command.text), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (error) {
+        return finish(ask, "failed", error.message);
+      }
+      ask.child = child;
+      let buffer = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        buffer += chunk;
+        let end;
+        while ((end = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 1);
+          if (line.trim() && !ask.cancelled) handleLine(ask, line);
+        }
+      });
+      child.stderr?.setEncoding?.("utf8");
+      child.stderr?.on?.("data", (chunk) => { ask.stderr = (ask.stderr + chunk).slice(-2000); });
+      signal.addEventListener("abort", () => {
+        if (active !== ask) return;
+        ask.cancelled = true;
+        child.kill("SIGTERM");
+        finish(ask, "aborted");
+      }, { once: true });
+      child.once("error", (error) => finish(ask, "failed", error.message));
+      child.once("close", (code) => {
+        if (buffer.trim() && !ask.cancelled) handleLine(ask, buffer);
+        if (ask.cancelled) return;
+        const result = ask.result;
+        if (result && !result.is_error && result.subtype === "success") {
+          if (!ask.answer && typeof result.result === "string") ask.answer = result.result;
+          finish(ask);
+        } else {
+          const detail = (typeof result?.result === "string" && result.result) || ask.stderr.trim() || `exit ${code}`;
+          finish(ask, "failed", `The forked session could not answer (${detail.slice(0, 300)}).`);
+        }
+      });
+    },
+    interrupt() {
+      if (!active) throw new Error("No question is being answered.");
+      active.cancelled = true;
+      active.child?.kill("SIGTERM");
+      finish(active, "aborted");
+    },
+    close() {
+      const ask = active;
+      if (!ask) return;
+      ask.cancelled = true;
+      ask.child?.kill("SIGTERM");
+      finish(ask, "gone");
+    },
+  };
+}
+
 function pause(ms, signal) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -151,7 +252,7 @@ function pause(ms, signal) {
 }
 
 export async function runPullBridge({ baseUrl, token, hub, signal, fetchImpl = fetch,
-  pollWaitMs = POLL_WAIT_MS, statusIntervalMs = STATUS_INTERVAL_MS, deltaFlushMs = DELTA_FLUSH_MS }) {
+  modes = { turn: true, transient: false }, pollWaitMs = POLL_WAIT_MS, statusIntervalMs = STATUS_INTERVAL_MS, deltaFlushMs = DELTA_FLUSH_MS }) {
   const base = loopbackOrigin(baseUrl);
   const headers = { "content-type": "application/json", authorization: `Bearer ${token}` };
   const asks = new Map();
@@ -238,7 +339,7 @@ export async function runPullBridge({ baseUrl, token, hub, signal, fetchImpl = f
         lastStatus = hub.status();
         res = await fetchImpl(`${base}/api/ai/bridge/poll`, {
           method: "POST", headers, signal,
-          body: JSON.stringify({ status: lastStatus, modes: { turn: true, transient: false }, waitMs: pollWaitMs }),
+          body: JSON.stringify({ status: lastStatus, modes, waitMs: pollWaitMs }),
         });
       } catch (error) {
         if (signal.aborted) break;
