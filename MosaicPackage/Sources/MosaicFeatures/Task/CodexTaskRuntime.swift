@@ -103,12 +103,13 @@ final class CodexTaskRuntime {
     }
     let configurationFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".json")
     let capability = UUID().uuidString + UUID().uuidString
-    let payload: [String: Any] = [
+    var payload: [String: Any] = [
       "taskID": task.id.uuidString, "capability": capability, "socketPath": endpoint, "browser": browser,
       "workingDirectory": directory, "planDirectory": planDirectory.path, "plannotator": plannotator,
       "sessionID": resumeID?.uuidString.lowercased() as Any? ?? NSNull(),
       "sessionFile": configuration.sessionFile as Any? ?? NSNull(),
     ]
+    if let ask = TaskProviderDescriptor.codex.forkedAskPayload(executable: codex) { payload["ask"] = ask }
     try JSONSerialization.data(withJSONObject: payload).write(to: configurationFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationFile.path)
     let quote = { (value: String) in AgentLaunch.shellQuoted(value)! }

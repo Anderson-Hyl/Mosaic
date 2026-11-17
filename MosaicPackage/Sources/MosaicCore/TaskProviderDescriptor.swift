@@ -90,9 +90,12 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     /// Words after the executable. `.prompt` and `.sessionID` stay placeholders
     /// the bridge fills in; fork words are passed without a shell.
     public var launch: [Token]
+    /// The stream dialect the bridge parses: `claude`, `grok` or `codex`.
+    public var streamFormat: String
 
-    public init(bridgeHost: String, launch: [Token]) {
+    public init(bridgeHost: String, streamFormat: String, launch: [Token]) {
       self.bridgeHost = bridgeHost
+      self.streamFormat = streamFormat
       self.launch = launch
     }
   }
@@ -105,10 +108,15 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
       case .literal(let text): text
       case .sessionID: "{sessionID}"
       case .prompt: "{prompt}"
-      case .mcpConfigFile, .allowedTools, .template: ""
+      // A template here carries `{prompt}` / `{sessionID}` for the bridge to fill.
+      case .template(let text): text
+      case .mcpConfigFile, .allowedTools: ""
       }
     }
-    return ["kind": "forkedCopy", "host": forkedAsk.bridgeHost, "executable": path, "arguments": words]
+    return [
+      "kind": "forkedCopy", "host": forkedAsk.bridgeHost, "format": forkedAsk.streamFormat,
+      "executable": path, "arguments": words,
+    ]
   }
 
   public static let launchFileVariable = "MOSAIC_TASK_LAUNCH_FILE"
@@ -164,7 +172,25 @@ extension TaskProviderDescriptor {
     launchEnvironment: [:],
     idEvidence: .toolCallThreadID, mcpInjection: .commandLine, sessionFileRule: .codexRollout,
     validatedFields: ["session_meta.id", "session_meta.cwd"],
-    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "", askCapability: .unsupported)
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "", askCapability: .forkedCopy,
+    forkedAsk: ForkedAsk(
+      // Plannotator's bridge accepts only pi, claude-code and opencode, so the page may say Claude Code.
+      bridgeHost: "claude-code", streamFormat: "codex",
+      // Options first and `--` before the id: the question may start with a dash.
+      // Read-only sandbox and no approvals; --ignore-user-config and the disabled
+      // features drop the user's MCP servers and connectors (Gmail, GitHub, Drive...),
+      // which run outside the sandbox; --ephemeral leaves no fork rollout behind.
+      launch: [.literal("exec"), .literal("fork"), .literal("--json"), .literal("--ephemeral"),
+        .literal("--ignore-user-config"), .literal("--skip-git-repo-check"),
+        .literal("-c"), .literal("sandbox_mode=\"read-only\""),
+        .literal("-c"), .literal("approval_policy=\"never\"")]
+        + codexForkDisabledFeatures.flatMap { [Token.literal("--disable"), Token.literal($0)] }
+        + [.literal("--"), .sessionID, .prompt]))
+
+  private static let codexForkDisabledFeatures = [
+    "apps", "plugins", "multi_agent", "browser_use", "browser_use_external", "computer_use",
+    "image_generation", "goals", "memories",
+  ]
 
   public static let grok = TaskProviderDescriptor(
     tool: .grok, executable: "grok",
@@ -173,7 +199,17 @@ extension TaskProviderDescriptor {
     launchEnvironment: [:],
     idEvidence: .launchFile, mcpInjection: .managedProjectBlock(relativePath: ".grok/config.toml"),
     sessionFileRule: .grokSummary, validatedFields: ["info.id", "info.cwd"],
-    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mosaic__", askCapability: .unsupported)
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mosaic__", askCapability: .forkedCopy,
+    forkedAsk: ForkedAsk(
+      bridgeHost: "claude-code", streamFormat: "grok",
+      // Read tools only: `use_tool` and `search_tool` are removed because they
+      // reach MCP servers and the shell past --tools. Anything else is denied, never asked.
+      launch: [.template("--resume={sessionID}"), .literal("--fork-session"),
+        .template("--single={prompt}"), .literal("--output-format"), .literal("streaming-json"),
+        .literal("--tools"), .literal("read_file,grep,list_dir"),
+        .literal("--disallowed-tools"),
+        .literal("use_tool,search_tool,run_terminal_command,write,search_replace,spawn_subagent,web_fetch,web_search"),
+        .literal("--no-subagents"), .literal("--permission-mode"), .literal("dontAsk")]))
 
   public static let claude = TaskProviderDescriptor(
     tool: .claude, executable: "claude",
@@ -187,7 +223,7 @@ extension TaskProviderDescriptor {
     validatedFields: ["sessionId", "cwd"],
     toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mcp__mosaic__", askCapability: .forkedCopy,
     forkedAsk: ForkedAsk(
-      bridgeHost: "claude-code",
+      bridgeHost: "claude-code", streamFormat: "claude",
       // Read, search and nothing else, no MCP servers (so no Mosaic bridge in
       // the fork), and anything outside the allowed tools is denied, never asked.
       launch: [.prompt, .literal("--resume"), .sessionID, .literal("--fork-session"),

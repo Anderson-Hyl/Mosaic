@@ -31,7 +31,35 @@ struct TaskProviderDescriptorTests {
     #expect(words.contains("stream-json") && words.contains("--strict-mcp-config"))
     let tools = try #require(words.firstIndex(of: "--tools"))
     #expect(words[tools + 1] == "Read,Grep,Glob")
-    #expect(TaskProviderDescriptor.grok.forkedAskPayload(executable: "/bin/grok") == nil)
+    #expect(payload["format"] as? String == "claude")
+    #expect(TaskProviderDescriptor.kiro.forkedAskPayload(executable: "/bin/kiro-cli") == nil)
+  }
+
+  @Test func grokForksReadOnlyWithoutTheToolsThatReachTheShellOrMCP() throws {
+    let grok = TaskProviderDescriptor.grok
+    #expect(grok.askCapability == .forkedCopy)
+    let payload = try #require(grok.forkedAskPayload(executable: "/bin/grok"))
+    #expect(payload["host"] as? String == "claude-code" && payload["format"] as? String == "grok")
+    let words = try #require(payload["arguments"] as? [String])
+    #expect(words.starts(with: ["--resume={sessionID}", "--fork-session", "--single={prompt}"]))
+    #expect(words[try #require(words.firstIndex(of: "--tools")) + 1] == "read_file,grep,list_dir")
+    let removed = words[try #require(words.firstIndex(of: "--disallowed-tools")) + 1].split(separator: ",")
+    #expect(["use_tool", "search_tool", "run_terminal_command", "write", "search_replace"].allSatisfy { removed.contains($0[...]) })
+    #expect(words.contains("dontAsk") && words.contains("--no-subagents"))
+  }
+
+  @Test func codexForksInAReadOnlySandboxWithoutUserMCPServersOrConnectors() throws {
+    let codex = TaskProviderDescriptor.codex
+    #expect(codex.askCapability == .forkedCopy)
+    let payload = try #require(codex.forkedAskPayload(executable: "/bin/codex"))
+    #expect(payload["host"] as? String == "claude-code" && payload["format"] as? String == "codex")
+    let words = try #require(payload["arguments"] as? [String])
+    #expect(words.starts(with: ["exec", "fork", "--json", "--ephemeral"]))
+    #expect(words.suffix(3) == ["--", "{sessionID}", "{prompt}"])
+    #expect(words.contains("sandbox_mode=\"read-only\"") && words.contains("approval_policy=\"never\""))
+    #expect(words.contains("--ignore-user-config"))
+    let disabled = words.indices.filter { words[$0] == "--disable" }.map { words[$0 + 1] }
+    #expect(disabled.contains("apps") && disabled.contains("plugins"))
   }
 
   @Test func codexFlagsCarryTheBridgeAndTimeoutAndResumeUsesTheID() {

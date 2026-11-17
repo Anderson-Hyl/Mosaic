@@ -394,3 +394,111 @@ test("a provider without a forked-copy ask opens no session bridge", async () =>
     await reply;
   } finally { await f.cleanup(); }
 });
+
+// ---- Grok and Codex forks: their own stream dialects ----
+function dialectFixture(format) {
+  const f = forkFixture();
+  const calls = [];
+  const events = { deltas: [], tools: [], done: [], errors: [] };
+  const sink = {
+    delta: (t) => events.deltas.push(t), tool: (n) => events.tools.push(n),
+    done: (a) => events.done.push(a), error: (c, m) => events.errors.push([c, m]),
+  };
+  const hub = createForkHub({
+    fork: { ...FORK, format, arguments: ["{prompt}", "{sessionID}"] }, cwd: "/work", env: {},
+    spawnProcess: (command, args) => { const child = new FakeChild(); child.stdout.setEncoding("utf8"); calls.push({ command, args, child }); return child; },
+  });
+  return { hub, calls, events, sink };
+}
+
+test("a Grok fork streams text deltas and tool calls and ends on end_turn", async () => {
+  const f = dialectFixture("grok");
+  f.hub.ask({ askId: "a", text: "q" }, f.sink, new AbortController().signal);
+  assert.match(f.calls[0].args[0], /read_file, grep, list_dir/);
+  const out = (event) => f.calls[0].child.stdout.write(streamLine(event));
+  out({ type: "available_commands", tools: [] });
+  out({ type: "thought", data: "hidden" });
+  out({ type: "text", data: "It is " });
+  out({ type: "text", data: "ZEBRA-7." });
+  out({ type: "tool_call", toolName: "read_file", status: "pending" });
+  out({ type: "tool_call_update", toolCallId: "x", status: "completed" });
+  out({ type: "text", data: "notes say PINEAPPLE-42" });
+  out({ type: "end", stopReason: "end_turn" });
+  await tick();
+  f.calls[0].child.finish("", 0);
+  assert.deepEqual(f.events.deltas, ["It is ", "ZEBRA-7.", "\n\nnotes say PINEAPPLE-42"]);
+  assert.deepEqual(f.events.tools, ["read_file"]);
+  assert.deepEqual(f.events.done, ["It is ZEBRA-7.\n\nnotes say PINEAPPLE-42"]);
+});
+
+test("a Grok fork whose turn was cancelled by a denied tool is a failure", async () => {
+  const f = dialectFixture("grok");
+  f.hub.ask({ askId: "a", text: "q" }, f.sink, new AbortController().signal);
+  f.calls[0].child.stdout.write(streamLine({ type: "end", stopReason: "cancelled" }));
+  await tick();
+  f.calls[0].child.finish("", 0);
+  assert.equal(f.events.errors[0][0], "failed");
+  assert.match(f.events.errors[0][1], /cancelled/);
+});
+
+test("a Codex fork turns whole agent messages into deltas and ignores warning items", async () => {
+  const f = dialectFixture("codex");
+  f.hub.ask({ askId: "a", text: "q" }, f.sink, new AbortController().signal);
+  assert.match(f.calls[0].args[0], /sandbox rejects writes/);
+  const out = (event) => f.calls[0].child.stdout.write(streamLine(event));
+  out({ type: "thread.started", thread_id: "t" });
+  out({ type: "item.completed", item: { type: "error", message: "ignoring a setting" } });
+  out({ type: "item.completed", item: { type: "agent_message", text: "Reading." } });
+  out({ type: "item.started", item: { type: "command_execution", command: "cat notes.txt" } });
+  out({ type: "item.completed", item: { type: "command_execution", command: "cat notes.txt" } });
+  out({ type: "item.completed", item: { type: "agent_message", text: "PINEAPPLE-42" } });
+  out({ type: "turn.completed" });
+  await tick();
+  f.calls[0].child.finish("", 0);
+  assert.deepEqual(f.events.deltas, ["Reading.", "\n\nPINEAPPLE-42"]);
+  assert.deepEqual(f.events.tools, ["shell"]);
+  assert.deepEqual(f.events.done, ["Reading.\n\nPINEAPPLE-42"]);
+  assert.deepEqual(f.events.errors, []);
+});
+
+test("a Codex fork that exits without finishing a turn reports stderr", async () => {
+  const f = dialectFixture("codex");
+  f.hub.ask({ askId: "a", text: "q" }, f.sink, new AbortController().signal);
+  f.calls[0].child.stderr.write("Error: thread not loaded");
+  await tick();
+  f.calls[0].child.finish("", 1);
+  assert.equal(f.events.errors[0][0], "failed");
+  assert.match(f.events.errors[0][1], /thread not loaded/);
+});
+
+test("a Codex review bridges the fork with the thread id adopted at bind", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "codex-bridge-fork-"));
+  const children = [];
+  const pulls = [];
+  const launch = {
+    taskID: "00000000-0000-0000-0000-000000000001", capability: "cap", socketPath: "/tmp/none.sock",
+    workingDirectory: directory, planDirectory: join(directory, "plans"), plannotator: "/bin/plannotator",
+    sessionID: null, ask: { kind: "forkedCopy", host: "claude-code", format: "codex", executable: "/bin/codex", arguments: ["{sessionID}"] },
+  };
+  const bridge = createBridge(launch, {
+    env: {},
+    spawn: (command, args, options) => { const child = new FakeChild(); child.options = options; children.push(child); return child; },
+    runPullBridge: (options) => { pulls.push(options); return new Promise(() => {}); },
+    callMosaic: async (_socket, name) => {
+      if (name === "mosaic_provider_task_bind") return { confirmed: true, session_file: "/tmp/x.jsonl" };
+      if (name === "mosaic_prepare_task_review") return { review_id: REVIEW, environment: { MOSAIC_TASK_REVIEW_CAPABILITY: "cap" } };
+      return { confirmed: true };
+    },
+  });
+  try {
+    await bridge.handle({ id: 1, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {}, _meta: { threadId: THREAD } } });
+    const reply = bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_submit_plan", arguments: { markdown: "# Plan\n" }, _meta: { threadId: THREAD } } });
+    for (let i = 0; i < 50 && children.length === 0; i++) await tick();
+    assert.equal(children[0].options.env.PLANNOTATOR_SESSION_BRIDGE_MODES, "transient");
+    children[0].stderr.write("\n  Plannotator session ready: http://localhost:5598\n");
+    await tick();
+    assert.equal(pulls.length, 1);
+    children[0].finish(denied("change it"), 0);
+    await reply;
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

@@ -141,17 +141,71 @@ export function createQuestionHub(pi, { isAlive, context, startTimeoutMs = ASK_S
   };
 }
 
-// Plannotator words every transient ask as "tools are not available". This copy
-// does have read and search tools, so the instruction that follows the question
-// says so and keeps the copy read-only.
+// Plannotator words every transient ask as "tools are not available". The copy
+// does have read tools, so the instruction that follows the question says which
+// and keeps it read-only. One suffix per CLI, since each names its own tools.
 export const FORK_ASK_SUFFIX = "\n\n[Mosaic] This session is a read-only copy. For this question the read and search tools (Read, Grep, Glob) are available even though the note above says tools are not: use them when the answer depends on a file. You cannot edit, write or run commands; if asked to, say so.";
+const FORK_SUFFIXES = {
+  claude: FORK_ASK_SUFFIX,
+  grok: "\n\n[Mosaic] This session is a read-only copy. For this question the read and search tools (read_file, grep, list_dir) are available even though the note above says tools are not: use them when the answer depends on a file. You cannot edit, write or run commands; if asked to, say so.",
+  codex: "\n\n[Mosaic] This session is a read-only copy. For this question you may read files and run read-only shell commands even though the note above says tools are not: use them when the answer depends on a file. The sandbox rejects writes; do not try to edit, write or change anything, and say so if asked to.",
+};
 
-// Answers asks in a forked headless copy of a Claude Code session, so the main
-// session (blocked in the review tool call) is untouched. Each ask runs
-// `claude -p --resume <id> --fork-session --output-format stream-json` with
-// only read tools and no MCP servers, and its stream becomes bridge events.
-// `fork.arguments` holds `{sessionID}` and `{prompt}` placeholders.
+// Each CLI streams a different JSONL dialect. A parser turns one event into
+// bridge output through `ask` and sets `ask.outcome = { ok, detail, answer }`
+// when the CLI reports that the turn ended.
+const FORK_PARSERS = {
+  // claude -p --output-format stream-json --include-partial-messages
+  claude(ask, event) {
+    if (event.type === "stream_event") {
+      const inner = event.event;
+      if (inner?.type === "message_start") ask.separator = Boolean(ask.answer);
+      else if (inner?.type === "content_block_start" && inner.content_block?.type === "tool_use") {
+        ask.sink.tool(inner.content_block.name);
+      } else if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta") ask.emit(inner.delta.text);
+    } else if (event.type === "result") {
+      ask.outcome = {
+        ok: !event.is_error && event.subtype === "success",
+        detail: typeof event.result === "string" ? event.result : "", answer: event.result,
+      };
+    }
+  },
+  // grok -p --output-format streaming-json: text deltas, whole tool_call events.
+  grok(ask, event) {
+    if (event.type === "text") ask.emit(event.data);
+    else if (event.type === "tool_call") {
+      ask.separator = Boolean(ask.answer);
+      ask.sink.tool(event.toolName ?? event.title ?? "tool");
+    } else if (event.type === "end") {
+      ask.outcome = { ok: event.stopReason === "end_turn", detail: `stopped: ${event.stopReason}` };
+    }
+  },
+  // codex exec fork --json: whole agent messages, no token deltas. An "error"
+  // item is a configuration warning; only turn.failed and a top-level error end the turn.
+  codex(ask, event) {
+    const item = event.item;
+    if (event.type === "item.completed" && item?.type === "agent_message") {
+      ask.separator = Boolean(ask.answer);
+      ask.emit(item.text);
+    } else if (event.type === "item.started" && item?.type && item.type !== "agent_message" && item.type !== "error") {
+      ask.sink.tool(item.type === "command_execution" ? "shell" : item.type);
+    } else if (event.type === "turn.completed") {
+      ask.outcome = { ok: true, detail: "" };
+    } else if (event.type === "turn.failed" || event.type === "error") {
+      ask.outcome = { ok: false, detail: event.error?.message ?? event.message ?? "the turn failed" };
+    }
+  },
+};
+
+// Answers asks in a forked headless copy of an agent session, so the main
+// session (blocked in the review tool call) is untouched. Each ask runs the
+// provider's fork command with read-only tools or sandbox, and its stream
+// becomes bridge events. `fork.arguments` holds `{sessionID}` and `{prompt}`
+// placeholders; `fork.format` names the stream dialect (default claude).
 export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => true }) {
+  const format = FORK_PARSERS[fork.format] ? fork.format : "claude";
+  const parse = FORK_PARSERS[format];
+  const suffix = FORK_SUFFIXES[format];
   let active;
   const finish = (ask, code, message) => {
     if (active !== ask) return;
@@ -160,31 +214,25 @@ export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => tr
     else ask.sink.done(ask.answer);
   };
   const argumentsFor = (text) => fork.arguments.map((word) =>
-    word.replace("{sessionID}", () => fork.sessionID).replace("{prompt}", () => text + FORK_ASK_SUFFIX));
+    word.replace("{sessionID}", () => fork.sessionID).replace("{prompt}", () => text + suffix));
   const handleLine = (ask, line) => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
-    if (event.type === "stream_event") {
-      const inner = event.event;
-      if (inner?.type === "message_start") ask.separator = Boolean(ask.answer);
-      else if (inner?.type === "content_block_start" && inner.content_block?.type === "tool_use") {
-        ask.sink.tool(inner.content_block.name);
-      } else if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && inner.delta.text) {
-        const delta = `${ask.separator ? "\n\n" : ""}${inner.delta.text}`;
-        ask.separator = false;
-        ask.answer += delta;
-        ask.sink.delta(delta);
-      }
-    } else if (event.type === "result") {
-      ask.result = event;
-    }
+    parse(ask, event);
   };
   return {
     status: () => (isAlive() ? (active ? "busy" : "ready") : "gone"),
     ask(command, sink, signal) {
       if (!isAlive()) return sink.error("gone");
       if (active) return sink.error("busy");
-      const ask = { sink, answer: "", separator: false, cancelled: false, stderr: "" };
+      const ask = { sink, answer: "", separator: false, cancelled: false, stderr: "", outcome: undefined };
+      ask.emit = (text) => {
+        if (typeof text !== "string" || !text) return;
+        const delta = `${ask.separator ? "\n\n" : ""}${text}`;
+        ask.separator = false;
+        ask.answer += delta;
+        sink.delta(delta);
+      };
       active = ask;
       let child;
       try {
@@ -216,12 +264,12 @@ export function createForkHub({ fork, cwd, env, spawnProcess, isAlive = () => tr
       child.once("close", (code) => {
         if (buffer.trim() && !ask.cancelled) handleLine(ask, buffer);
         if (ask.cancelled) return;
-        const result = ask.result;
-        if (result && !result.is_error && result.subtype === "success") {
-          if (!ask.answer && typeof result.result === "string") ask.answer = result.result;
+        const outcome = ask.outcome;
+        if (outcome?.ok) {
+          if (!ask.answer && typeof outcome.answer === "string") ask.answer = outcome.answer;
           finish(ask);
         } else {
-          const detail = (typeof result?.result === "string" && result.result) || ask.stderr.trim() || `exit ${code}`;
+          const detail = outcome?.detail || ask.stderr.trim() || `exit ${code}`;
           finish(ask, "failed", `The forked session could not answer (${detail.slice(0, 300)}).`);
         }
       });

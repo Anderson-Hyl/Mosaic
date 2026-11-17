@@ -201,7 +201,9 @@ export function createBridge(launch, deps = {}) {
     // Providers whose descriptor declares a forked copy let the reviewer ask
     // questions: the session bridge (transient mode) answers them in a headless
     // read-only fork, never in the blocked main session.
-    const fork = launch.ask?.kind === "forkedCopy" && launch.sessionID ? launch.ask : null;
+    // Codex learns its thread id at bind; the others chose theirs at launch.
+    const forkID = sessionID || launch.sessionID;
+    const fork = launch.ask?.kind === "forkedCopy" && forkID ? launch.ask : null;
     const token = fork ? randomBytes(32).toString("hex") : null;
     if (fork) {
       Object.assign(env, {
@@ -231,7 +233,7 @@ export function createBridge(launch, deps = {}) {
       bridged = true;
       try {
         const hub = createForkHub({
-          fork: { ...fork, sessionID: launch.sessionID }, cwd: launch.workingDirectory,
+          fork: { ...fork, sessionID: forkID }, cwd: launch.workingDirectory,
           env: reviewEnvironment(environment, {}), spawnProcess,
         });
         const pull = (deps.runPullBridge ?? runPullBridge)({
