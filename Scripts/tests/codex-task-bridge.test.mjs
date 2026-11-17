@@ -36,7 +36,7 @@ async function fixture(extra = {}) {
     spawn: () => { const child = new FakeChild(); children.push(child); return child; },
     callMosaic: async (_socket, name, args) => {
       calls.push({ name, args });
-      if (name === "mosaic_codex_task_bind") return { confirmed: true, session_file: "/tmp/rollout.jsonl" };
+      if (name === "mosaic_provider_task_bind") return { confirmed: true, session_file: "/tmp/rollout.jsonl" };
       if (name === "mosaic_prepare_task_review") {
         return { review_id: REVIEW, environment: { MOSAIC_TASK_REVIEW_CAPABILITY: "review-cap" } };
       }
@@ -65,12 +65,12 @@ test("Esc during a review marks it unavailable and approves nothing", async () =
     const { result } = await reply;
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /cancelled/);
-    const unavailable = f.calls.find((call) => call.name === "mosaic_codex_review_unavailable");
+    const unavailable = f.calls.find((call) => call.name === "mosaic_provider_review_unavailable");
     assert.deepEqual(unavailable.args, {
       task_id: "00000000-0000-0000-0000-000000000001", review_id: REVIEW,
       session_capability: "session-cap", review_capability: "review-cap",
     });
-    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+    assert.ok(!f.names().includes("mosaic_provider_review_delivered"));
   } finally { await f.cleanup(); }
 });
 
@@ -83,8 +83,8 @@ test("Plannotator exiting without a decision marks the review unavailable", asyn
     const { result } = await reply;
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Nothing was approved/);
-    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
-    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+    assert.ok(f.names().includes("mosaic_provider_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_provider_review_delivered"));
   } finally { await f.cleanup(); }
 });
 
@@ -96,8 +96,8 @@ test("Plannotator output without an explicit decision marks the review unavailab
     f.children[0].finish(JSON.stringify({ decision: "denied", feedback: "  " }), 0);
     const { result } = await reply;
     assert.equal(result.isError, true);
-    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
-    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+    assert.ok(f.names().includes("mosaic_provider_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_provider_review_delivered"));
   } finally { await f.cleanup(); }
 });
 
@@ -108,8 +108,8 @@ test("Codex closing the transport kills the child and reports the review unavail
     await waitForChild(f);
     await f.bridge.shutdown(2000);
     assert.deepEqual(f.children[0].signals, ["SIGTERM"]);
-    assert.ok(f.names().includes("mosaic_codex_review_unavailable"));
-    assert.ok(!f.names().includes("mosaic_codex_review_delivered"));
+    assert.ok(f.names().includes("mosaic_provider_review_unavailable"));
+    assert.ok(!f.names().includes("mosaic_provider_review_delivered"));
     await reply;
   } finally { await f.cleanup(); }
 });
@@ -122,8 +122,8 @@ test("a decision is delivered and never reported unavailable", async () => {
     f.children[0].finish(JSON.stringify({ decision: "approved", feedback: "" }), 0);
     const { result } = await reply;
     assert.notEqual(result.isError, true);
-    assert.ok(f.names().includes("mosaic_codex_review_delivered"));
-    assert.ok(!f.names().includes("mosaic_codex_review_unavailable"));
+    assert.ok(f.names().includes("mosaic_provider_review_delivered"));
+    assert.ok(!f.names().includes("mosaic_provider_review_unavailable"));
   } finally { await f.cleanup(); }
 });
 
@@ -139,7 +139,7 @@ test("a Grok launch binds to the id Mosaic chose and ignores tool metadata", asy
     await waitForChild(f);
     f.bridge.cancel(9);
     await reply;
-    const bind = f.calls.find((call) => call.name === "mosaic_codex_task_bind");
+    const bind = f.calls.find((call) => call.name === "mosaic_provider_task_bind");
     assert.equal(bind.args.session_id, THREAD);
   } finally { await f.cleanup(); }
 });
@@ -151,7 +151,7 @@ test("a Claude launch binds to the chosen id and reports its config directory", 
     assert.match(tools.result.tools[0].description, /Claude/);
     const reply = await f.bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {} } });
     assert.equal(reply.result.isError, false);
-    const bind = f.calls.find((call) => call.name === "mosaic_codex_task_bind");
+    const bind = f.calls.find((call) => call.name === "mosaic_provider_task_bind");
     assert.equal(bind.args.session_id, THREAD);
     assert.equal(bind.args.config_dir, "/shell/claude");
   } finally { await f.cleanup(); }

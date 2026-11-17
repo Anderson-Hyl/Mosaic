@@ -83,7 +83,7 @@ export function createBridge(launch, deps = {}) {
       throw new Error(`This launch resumes a different ${label} session.`);
     }
     if (sessionID === id && sessionFile) return;
-    const reply = await nativeCall(launch.socketPath, "mosaic_codex_task_bind", {
+    const reply = await nativeCall(launch.socketPath, "mosaic_provider_task_bind", {
       task_id: launch.taskID, capability: launch.capability, session_id: id,
       // Claude keeps transcripts under its own config dir, which the app may not share.
       ...(launch.provider === "claude" && environment.CLAUDE_CONFIG_DIR ? { config_dir: environment.CLAUDE_CONFIG_DIR } : {}),
@@ -125,7 +125,7 @@ export function createBridge(launch, deps = {}) {
       // cancellation, on its own failure, and when the agent exits. In each case
       // Mosaic is told so the tile shows the review ended. Best effort: Mosaic
       // also notices the owner process exiting on its own side.
-      const unavailable = () => nativeCall(launch.socketPath, "mosaic_codex_review_unavailable", {
+      const unavailable = () => nativeCall(launch.socketPath, "mosaic_provider_review_unavailable", {
         task_id: launch.taskID, review_id: prepared.review_id, session_capability: launch.capability,
         review_capability: prepared.environment.MOSAIC_TASK_REVIEW_CAPABILITY,
       }).catch(() => {});
@@ -150,7 +150,7 @@ export function createBridge(launch, deps = {}) {
       }
       let note = "";
       try {
-        await nativeCall(launch.socketPath, "mosaic_codex_review_delivered", {
+        await nativeCall(launch.socketPath, "mosaic_provider_review_delivered", {
           task_id: launch.taskID, review_id: prepared.review_id, session_capability: launch.capability,
           review_capability: prepared.environment.MOSAIC_TASK_REVIEW_CAPABILITY,
           session_id: sessionID, session_file: sessionFile, working_directory: launch.workingDirectory,

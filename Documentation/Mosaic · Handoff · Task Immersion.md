@@ -198,17 +198,17 @@ Recovery uses `codex resume <uuid>` with the same flags. No hooks, no `--dangero
 
 ### Exact id binding
 
-Codex cannot be given an id. The prompt asks the model to call `mosaic_task_bind` first. The bridge reads `_meta.threadId`, and Mosaic (`mosaic_codex_task_bind`) accepts it only with this launch's capability, while the owner PTY runs, and only if exactly one `rollout-*-<uuid>.jsonl` under `~/.codex/sessions` has a `session_meta` header with that id and the owner's cwd (`CodexTaskSessionReference`). The first id wins; a different id is refused. `TaskStore.bindCodexSession` records `sessionID` and `sessionFile`. Until then the Task header reads **Session id not confirmed yet**, the owner is not offered by `availableOwners`, cannot be resumed, and `AgentSessionLocator` adoption skips it. Nothing is guessed from folder or recency. If the model never binds, the Task stays unconfirmed.
+Codex cannot be given an id. The prompt asks the model to call `mosaic_task_bind` first. The bridge reads `_meta.threadId`, and Mosaic (`mosaic_provider_task_bind`) accepts it only with this launch's capability, while the owner PTY runs, and only if exactly one `rollout-*-<uuid>.jsonl` under `~/.codex/sessions` has a `session_meta` header with that id and the owner's cwd (`CodexTaskSessionReference`). The first id wins; a different id is refused. `TaskStore.bindCodexSession` records `sessionID` and `sessionFile`. Until then the Task header reads **Session id not confirmed yet**, the owner is not offered by `availableOwners`, cannot be resumed, and `AgentSessionLocator` adoption skips it. Nothing is guessed from folder or recency. If the model never binds, the Task stays unconfirmed.
 
 ### Review and receipt
 
-`mosaic_submit_plan(markdown)` checks the call's thread id against the bound id, writes the Markdown to a 0400 file in the launch's private plan folder, hashes the bytes it read back, prepares a review through the same `mosaic_prepare_task_review` Pi uses, and runs `plannotator annotate <file> --gate --json` with the Mosaic browser helper, so the page lands in the existing Task review web tile (same placement and no-focus rules). The decision JSON goes back as the tool result. Then `mosaic_codex_review_delivered` sends the handoff plus SHA-256; Mosaic re-reads the file inside the plan folder, recomputes the hash, checks task, review, session id, rollout path and cwd, and closes the review tile. Approval evidence is Mosaic's own hash of the shown bytes (Plannotator's Codex path has no snapshot). "Delivered" means written to the MCP transport, not that the model read it.
+`mosaic_submit_plan(markdown)` checks the call's thread id against the bound id, writes the Markdown to a 0400 file in the launch's private plan folder, hashes the bytes it read back, prepares a review through the same `mosaic_prepare_task_review` Pi uses, and runs `plannotator annotate <file> --gate --json` with the Mosaic browser helper, so the page lands in the existing Task review web tile (same placement and no-focus rules). The decision JSON goes back as the tool result. Then `mosaic_provider_review_delivered` sends the handoff plus SHA-256; Mosaic re-reads the file inside the plan folder, recomputes the hash, checks task, review, session id, rollout path and cwd, and closes the review tile. Approval evidence is Mosaic's own hash of the shown bytes (Plannotator's Codex path has no snapshot). "Delivered" means written to the MCP transport, not that the model read it.
 
 Cancellation (Esc, `notifications/cancelled`) kills the Plannotator child and returns "cancelled, nothing approved". A Plannotator exit without an explicit decision returns an error; a denial without feedback text is not treated as feedback. Codex exiting closes the bridge's stdin, which kills the child. The binding and the owner tile stay.
 
 In each of those three paths the review tile is marked **unavailable** in place: no new tile kind, same web tile, and the existing review placeholder in MosaicTheme reads "Review ended without a decision. Nothing was approved. Start a new review from the task session." The page no longer renders or reloads. Two signals cover it:
 
-- The bridge calls `mosaic_codex_review_unavailable` (both grants) on Esc/cancel, on a Plannotator exit without a decision, and when Codex closes its transport. On transport close the bridge waits up to 3 s for that call before exiting.
+- The bridge calls `mosaic_provider_review_unavailable` (both grants) on Esc/cancel, on a Plannotator exit without a decision, and when Codex closes its transport. On transport close the bridge waits up to 3 s for that call before exiting.
 - Mosaic also watches the owner PTY. `TerminalSessionStore.onProcessEnded` (fired by the exit callback and again when a finished session is reaped, since SwiftTerm can lose the exit event) runs `TaskReviewRouter.abandonOpenReviews(taskID:tool: .codex)`. So a hard Codex kill still marks the tile.
 
 `TaskReviewRouter.abandon` marks a review at most once. It never marks one that was not opened or that was already delivered, and it never approves anything. The tile stays in the room, the owner binding stays, and Pi's path is unchanged (Pi never calls the new tool, and the owner-exit hook only touches `.codex` launches).
@@ -234,7 +234,7 @@ Final review asked for an unavailable state after Esc, a Plannotator exit withou
 
 ## Grok and Claude Code (2026-11-16)
 
-Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tool names stay `mosaic_codex_*`; Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
+Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tools are provider-neutral (`mosaic_provider_task_bind`, `mosaic_provider_review_delivered`, `mosaic_provider_review_unavailable`); Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
 
 ### Grok
 
@@ -248,7 +248,7 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 
 - **Launch (no config writes):** `claude '<prompt>' --session-id <uuid> --mcp-config <file> --allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan'`; recovery uses `--resume <uuid>`. The prompt comes first because `--mcp-config` and `--allowedTools` take several values. The script sets `MCP_TOOL_TIMEOUT=86400000`. `--strict-mcp-config` is not used, so the user's other MCP servers stay. Only the two Mosaic tools are pre-allowed.
 - **Transcript:** `<config dir>/projects/<slug>/<id>.jsonl`. `ClaudeTaskSessionReference` requires every record that names a session to name this id and the first record with a `cwd` to match the task folder. The first user record carries the `cwd`; the transcript exists when the first prompt is queued.
-- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_codex_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
+- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_provider_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
 - **Auth:** the Claude in the tile shell must already be authenticated (for this user, `use-deepseek` has to be active there). Otherwise the owner shows Claude's own API error.
 
 ### Validation
@@ -264,6 +264,10 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 - Grok trust is checked, not requested; the user must trust the folder in Grok first.
 - Delivery to the model is "written to the MCP transport", as for Codex.
 - Prime is still paused (see above).
+
+### Provider descriptor (2026-11-16)
+
+`TaskProviderDescriptor` (MosaicCore) describes each blocking-MCP provider once: launch and resume command tokens, id evidence (`launchFile` or `toolCallThreadID`), MCP injection (`commandLine`, `perLaunchConfigFile`, `managedProjectBlock`), session file rule and the fields Mosaic validates, tool timeout, tool-name prefix (`""`, `mosaic__`, `mcp__mosaic__`) and ask capability (all `unsupported` for now). Codex, Grok and Claude runtimes render their launch words, tool names, allowed tools, timeout and exported environment from it; the generated scripts are unchanged. Session-file parsing and Grok's managed block stay in code. Pi has no descriptor. The native socket tools are now `mosaic_provider_task_bind`, `mosaic_provider_review_delivered` and `mosaic_provider_review_unavailable`. Tests: `TaskProviderDescriptorTests`.
 
 ### Many Mosaic copies and "disconnected" (2026-11-16)
 

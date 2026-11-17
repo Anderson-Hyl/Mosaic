@@ -36,7 +36,7 @@ enum GrokProjectConfig {
       "args = [\(CodexTaskRuntime.tomlString(bridge))]",
       "env = { MOSAIC_TASK_LAUNCH_FILE = \"${MOSAIC_TASK_LAUNCH_FILE}\" }",
       "startup_timeout_sec = 30",
-      "tool_timeout_sec = 86400",
+      "tool_timeout_sec = \(TaskProviderDescriptor.grok.toolTimeoutSeconds)",
       end,
     ].joined(separator: "\n")
   }
@@ -204,7 +204,9 @@ final class GrokTaskRuntime {
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationFile.path)
     let quote = { (value: String) in AgentLaunch.shellQuoted(value)! }
     let prompt = recovering ? Self.resumeInstruction : Self.initialInstruction(task: task)
-    let words = [quote(grok), recovering ? "-r" : "-s", id, quote(prompt)]
+    let descriptor = TaskProviderDescriptor.grok
+    let words = [quote(grok)] + descriptor.words(
+      recovering: recovering, values: .init(sessionID: id, prompt: prompt), quote: quote)
     let binaryDirectories = [grok, node, plannotator].map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
     // The typed command stays short (PTY canonical input is bounded); the long
     // prompt lives in a private script.
@@ -320,8 +322,9 @@ final class GrokTaskRuntime {
     return String(cString: resolved)
   }
 
-  static let bindInstruction = "Mosaic Task: your first action must be a call to the mosaic_task_bind tool of the mosaic MCP server (its catalog name is mosaic__mosaic_task_bind; find it with search_tool if needed; no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
-  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call mosaic__mosaic_submit_plan with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
+  private static let descriptor = TaskProviderDescriptor.grok
+  static let bindInstruction = "Mosaic Task: your first action must be a call to the \(TaskProviderDescriptor.bindTool) tool of the mosaic MCP server (its catalog name is \(descriptor.toolName(TaskProviderDescriptor.bindTool)); find it with search_tool if needed; no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
+  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call \(descriptor.toolName(TaskProviderDescriptor.submitPlanTool)) with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
   static let resumeInstruction = bindInstruction + " " + reviewInstruction + " Continue this conversation where it stopped."
 
   static func initialInstruction(task: MosaicTask) -> String {

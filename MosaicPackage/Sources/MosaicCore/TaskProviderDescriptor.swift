@@ -1,0 +1,167 @@
+import Foundation
+
+/// One declarative description of a blocking-MCP Task provider: how it is
+/// launched and resumed, where its session id comes from, how the Mosaic MCP
+/// bridge reaches it, where its session file lives and what Mosaic checks in
+/// it. Runtimes read these values instead of hard-coding them per provider.
+/// Behavior that cannot be data (session-file parsing, the managed Grok config
+/// block) stays in code and is named here.
+public struct TaskProviderDescriptor: Equatable, Sendable {
+  /// One word of a launch command. Literals are fixed, shell-safe words and
+  /// are emitted as they are; every other token is shell-quoted when rendered.
+  public enum Token: Equatable, Sendable {
+    case literal(String)
+    case sessionID
+    case prompt
+    /// The per-launch MCP config file (`.perLaunchConfigFile` providers).
+    case mcpConfigFile
+    /// Each allowed tool, as its own word.
+    case allowedTools
+    /// A template with `{bridgeTOML}` (the bridge path as a TOML string) and
+    /// `{timeoutSeconds}` substituted.
+    case template(String)
+  }
+
+  public enum MCPInjection: Equatable, Sendable {
+    /// Flags on the launch command (`codex -c mcp_servers.…`).
+    case commandLine
+    /// A JSON file written per launch and passed on the command line (Claude).
+    case perLaunchConfigFile
+    /// A marked block in a project file, removed when the owner exits (Grok).
+    case managedProjectBlock(relativePath: String)
+  }
+
+  public enum IDEvidence: Equatable, Sendable {
+    /// Mosaic chose the id; the bridge reports the launch file's id.
+    case launchFile
+    /// The agent chose it; the bridge reports the tool call's `_meta.threadId`.
+    case toolCallThreadID
+  }
+
+  public enum SessionFileRule: Equatable, Sendable {
+    /// `~/.codex/sessions/**/rollout-*-<id>.jsonl`
+    case codexRollout
+    /// `~/.grok/sessions/<encoded cwd>/<id>/summary.json`
+    case grokSummary
+    /// `<config dir>/projects/<slug>/<id>.jsonl`
+    case claudeTranscript
+  }
+
+  /// Whether a reviewer can ask the owner a question while a review is open.
+  public enum AskCapability: Equatable, Sendable {
+    case unsupported
+    /// Answered through a tool round trip from the blocking call.
+    case toolRoundTrip
+    /// Answered in a forked headless copy of the session.
+    case forkedCopy
+  }
+
+  public var tool: AgentTool
+  public var executable: String
+  public var freshLaunch: [Token]
+  public var resumeLaunch: [Token]
+  /// Environment the launch script exports besides the launch-file variable.
+  public var launchEnvironment: [String: String]
+  public var idEvidence: IDEvidence
+  public var mcpInjection: MCPInjection
+  public var sessionFileRule: SessionFileRule
+  /// What Mosaic requires inside the session file before it binds.
+  public var validatedFields: [String]
+  public var toolTimeoutSeconds: Int
+  /// Prefix the agent puts before an MCP tool name (`mcp__mosaic__`).
+  public var toolNamePrefix: String
+  public var askCapability: AskCapability
+
+  public static let launchFileVariable = "MOSAIC_TASK_LAUNCH_FILE"
+  public static let bindTool = "mosaic_task_bind"
+  public static let submitPlanTool = "mosaic_submit_plan"
+
+  public func toolName(_ name: String) -> String { toolNamePrefix + name }
+  /// The tools Mosaic pre-allows, where the agent has an allow list.
+  public var allowedTools: [String] { [toolName(Self.bindTool), toolName(Self.submitPlanTool)] }
+
+  public struct Values: Sendable {
+    public var sessionID: String?
+    public var prompt: String
+    public var mcpConfigFile: String?
+    public var bridgeTOML: String
+
+    public init(sessionID: String?, prompt: String, mcpConfigFile: String? = nil, bridgeTOML: String = "") {
+      self.sessionID = sessionID
+      self.prompt = prompt
+      self.mcpConfigFile = mcpConfigFile
+      self.bridgeTOML = bridgeTOML
+    }
+  }
+
+  /// The words after the executable, already quoted by `quote`.
+  public func words(recovering: Bool, values: Values, quote: (String) -> String) -> [String] {
+    (recovering ? resumeLaunch : freshLaunch).flatMap { token -> [String] in
+      switch token {
+      case .literal(let text): [text]
+      case .sessionID: [values.sessionID ?? ""]
+      case .prompt: [quote(values.prompt)]
+      case .mcpConfigFile: [quote(values.mcpConfigFile ?? "")]
+      case .allowedTools: allowedTools.map(quote)
+      case .template(let text):
+        [quote(text.replacingOccurrences(of: "{bridgeTOML}", with: values.bridgeTOML)
+          .replacingOccurrences(of: "{timeoutSeconds}", with: String(toolTimeoutSeconds)))]
+      }
+    }
+  }
+
+  /// `NAME=value` pairs the launch script exports, in a stable order. Fixed,
+  /// shell-safe values only: the script writes them unquoted.
+  public var launchEnvironmentPairs: [(String, String)] { launchEnvironment.sorted { $0.key < $1.key } }
+
+  static let sharedTimeout = 86400
+}
+
+extension TaskProviderDescriptor {
+  public static let codex = TaskProviderDescriptor(
+    tool: .codex, executable: "codex",
+    freshLaunch: codexFlags + [.prompt],
+    resumeLaunch: [.literal("resume"), .sessionID] + codexFlags + [.prompt],
+    launchEnvironment: [:],
+    idEvidence: .toolCallThreadID, mcpInjection: .commandLine, sessionFileRule: .codexRollout,
+    validatedFields: ["session_meta.id", "session_meta.cwd"],
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "", askCapability: .unsupported)
+
+  public static let grok = TaskProviderDescriptor(
+    tool: .grok, executable: "grok",
+    freshLaunch: [.literal("-s"), .sessionID, .prompt],
+    resumeLaunch: [.literal("-r"), .sessionID, .prompt],
+    launchEnvironment: [:],
+    idEvidence: .launchFile, mcpInjection: .managedProjectBlock(relativePath: ".grok/config.toml"),
+    sessionFileRule: .grokSummary, validatedFields: ["info.id", "info.cwd"],
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mosaic__", askCapability: .unsupported)
+
+  public static let claude = TaskProviderDescriptor(
+    tool: .claude, executable: "claude",
+    // The prompt comes first: --mcp-config and --allowedTools take several values.
+    freshLaunch: [.prompt, .literal("--session-id"), .sessionID, .literal("--mcp-config"), .mcpConfigFile,
+      .literal("--allowedTools"), .allowedTools],
+    resumeLaunch: [.prompt, .literal("--resume"), .sessionID, .literal("--mcp-config"), .mcpConfigFile,
+      .literal("--allowedTools"), .allowedTools],
+    launchEnvironment: ["MCP_TOOL_TIMEOUT": String(sharedTimeout * 1000)],
+    idEvidence: .launchFile, mcpInjection: .perLaunchConfigFile, sessionFileRule: .claudeTranscript,
+    validatedFields: ["sessionId", "cwd"],
+    toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "mcp__mosaic__", askCapability: .unsupported)
+
+  private static let codexFlags: [Token] = [
+    "mcp_servers.mosaic.command=\"node\"",
+    "mcp_servers.mosaic.args=[{bridgeTOML}]",
+    "mcp_servers.mosaic.env_vars=[\"\(launchFileVariable)\"]",
+    "mcp_servers.mosaic.tool_timeout_sec={timeoutSeconds}",
+  ].flatMap { [Token.literal("-c"), Token.template($0)] }
+
+  /// Nil for tools with no blocking-MCP descriptor (Pi uses its extension).
+  public static func descriptor(for tool: AgentTool) -> TaskProviderDescriptor? {
+    switch tool {
+    case .codex: .codex
+    case .grok: .grok
+    case .claude: .claude
+    case .pi, .prime: nil
+    }
+  }
+}
