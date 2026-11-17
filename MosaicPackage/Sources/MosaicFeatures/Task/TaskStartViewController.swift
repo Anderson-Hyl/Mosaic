@@ -14,6 +14,9 @@ public final class TaskStartViewController: MosaicSheetViewController {
   private let onStartGrok: ((String, String, String) -> Void)?
   private let onStartClaude: ((String, String, String) -> Void)?
   private let onStartKiro: ((String, String, String) -> Void)?
+  private let onStartGeneric: ((String, String, String, String) -> Void)?
+  private let commandField = MosaicTextField(frame: .zero)
+  private let commandLabel = NSTextField(labelWithString: "Command")
   private let errorLabel = NSTextField(wrappingLabelWithString: "")
   private let owners: [CanvasNode]
   private let onSubmit: (String, String, CanvasNodeID, AgentTileConfiguration) -> Void
@@ -26,6 +29,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     onStartGrok: ((String, String, String) -> Void)? = nil,
     onStartClaude: ((String, String, String) -> Void)? = nil,
     onStartKiro: ((String, String, String) -> Void)? = nil,
+    onStartGeneric: ((String, String, String, String) -> Void)? = nil,
     onSubmit: @escaping (String, String, CanvasNodeID, AgentTileConfiguration) -> Void,
     onCancel: @escaping () -> Void
   ) {
@@ -35,6 +39,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     self.onStartGrok = onStartGrok
     self.onStartClaude = onStartClaude
     self.onStartKiro = onStartKiro
+    self.onStartGeneric = onStartGeneric
     self.onSubmit = onSubmit
     self.onCancelled = onCancel
     super.init(
@@ -49,6 +54,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     if onStartGrok != nil { sessions.addItem(withTitle: "New Grok conversation") }
     if onStartClaude != nil { sessions.addItem(withTitle: "New Claude conversation") }
     if onStartKiro != nil { sessions.addItem(withTitle: "New Kiro conversation") }
+    if onStartGeneric != nil { sessions.addItem(withTitle: "New conversation in another CLI") }
     sessions.addItems(withTitles: owners.map { owner in
       let id = owner.agentConfiguration?.sessionID?.uuidString.prefix(8) ?? ""
       return "\(owner.title) · \(id)"
@@ -79,6 +85,14 @@ public final class TaskStartViewController: MosaicSheetViewController {
       field.onChange = { [weak self] _ in self?.refreshConfirm() }
       field.onCommit = { [weak self] _ in self?.submit() }
     }
+    commandField.placeholder = "Command, e.g. agy {prompt}"
+    commandField.theme = theme
+    commandField.onChange = { [weak self] _ in self?.refreshConfirm() }
+    commandField.onCommit = { [weak self] _ in self?.submit() }
+    commandLabel.font = theme.fontMedium
+    commandLabel.textColor = theme.colors.grayText
+    sessions.target = self
+    sessions.action = #selector(conversationChanged)
     let explanation = NSTextField(wrappingLabelWithString:
       "Uses installed Pi and Plannotator with your existing Pi model authorization. The agent has access to this folder, but creating a Task is not permission to explore or edit it. Start with the discussion in your session. No dependencies are installed. Existing conversations are linked only, without restarting or prompting them.")
     explanation.font = theme.fontRegular
@@ -88,7 +102,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     errorLabel.isHidden = true
     let stack = NSStackView(views: [
       label("Title"), titleField, label("Goal"), goalField,
-      label("Conversation"), sessions, label("Project folder"), directoryRow, explanation, errorLabel,
+      label("Conversation"), sessions, commandLabel, commandField, label("Project folder"), directoryRow, explanation, errorLabel,
     ])
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -103,6 +117,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
       titleField.widthAnchor.constraint(equalTo: stack.widthAnchor),
       goalField.widthAnchor.constraint(equalTo: stack.widthAnchor),
       sessions.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      commandField.widthAnchor.constraint(equalTo: stack.widthAnchor),
       directoryRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
       explanation.widthAnchor.constraint(equalTo: stack.widthAnchor),
       errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -111,6 +126,18 @@ public final class TaskStartViewController: MosaicSheetViewController {
       cancel: .init(title: "Cancel", style: .secondary) { [weak self] in self?.onCancelled() },
       confirm: .init(title: "Start Task", style: .primary, isEnabledInitially: false) { [weak self] in self?.submit() }
     )
+    conversationChanged()
+  }
+
+  private var genericIndex: Int? {
+    guard onStartGeneric != nil else { return nil }
+    return 1 + [onStartCodex != nil, onStartGrok != nil, onStartClaude != nil, onStartKiro != nil].filter { $0 }.count
+  }
+
+  @objc private func conversationChanged() {
+    let generic = sessions.indexOfSelectedItem == genericIndex
+    commandField.isHidden = !generic
+    commandLabel.isHidden = !generic
     refreshConfirm()
   }
 
@@ -136,6 +163,7 @@ public final class TaskStartViewController: MosaicSheetViewController {
     confirmButton?.isEnabled = !directoryField.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !titleField.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !goalField.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (sessions.indexOfSelectedItem != genericIndex || GenericTaskCommand(commandField.text) != nil)
   }
 
   private func browse() {
@@ -195,6 +223,14 @@ public final class TaskStartViewController: MosaicSheetViewController {
       if sessions.indexOfSelectedItem == next {
         confirmButton?.isEnabled = false
         onStartKiro(titleField.text, goalField.text, directoryField.text)
+        return
+      }
+      next += 1
+    }
+    if let onStartGeneric {
+      if sessions.indexOfSelectedItem == next {
+        confirmButton?.isEnabled = false
+        onStartGeneric(titleField.text, goalField.text, directoryField.text, commandField.text)
         return
       }
       next += 1

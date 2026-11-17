@@ -32,6 +32,10 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     /// One `mosaic` entry in the agent's global settings file, written once
     /// (after a backup) and idle without a launch file in the environment (Kiro).
     case globalSettingsEntry(path: String)
+    /// The user registered the `mosaic` server (with `--optional-launch`) in the
+    /// CLI once; Mosaic only exports the launch-file variable and writes nothing
+    /// to the CLI's settings (any other MCP-capable CLI).
+    case userRegistered
   }
 
   public enum IDEvidence: Equatable, Sendable {
@@ -42,6 +46,9 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     /// The agent chose it and reports nothing; Mosaic reads the session lock
     /// owned by the bridge's ancestor process (Kiro).
     case sessionLock
+    /// Mosaic minted the id; the CLI never sees it. The bridge reports the launch
+    /// file's id and nothing can confirm it against a session of the CLI (generic).
+    case mosaicMinted
   }
 
   public enum SessionFileRule: Equatable, Sendable {
@@ -53,6 +60,9 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
     case claudeTranscript
     /// `~/.kiro/sessions/<first 16 hex of sha256(realpath cwd)>/<id>/session.json`
     case kiroSession
+    /// No session file is known or read. Mosaic records a placeholder that is not
+    /// a path, so a reviewed plan is tied to this launch and nothing more.
+    case none
   }
 
   /// Whether a reviewer can ask the owner a question while a review is open.
@@ -118,6 +128,10 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
       "executable": path, "arguments": words,
     ]
   }
+
+  /// Whether Mosaic can start this provider's conversation again after it
+  /// ended: it needs resume words and a session file it can validate.
+  public var supportsRecovery: Bool { !resumeLaunch.isEmpty && sessionFileRule != .none }
 
   public static let launchFileVariable = "MOSAIC_TASK_LAUNCH_FILE"
   public static let bindTool = "mosaic_task_bind"
@@ -242,6 +256,22 @@ extension TaskProviderDescriptor {
     sessionFileRule: .kiroSession, validatedFields: ["id", "workspacePaths", ".lock.pid"],
     toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "@mosaic/", askCapability: .unsupported)
 
+  /// Any other MCP-capable CLI the user names: degraded on purpose. Mosaic mints
+  /// the Task's id, writes nothing to the CLI, validates no session and cannot
+  /// resume (`resumeLaunch` is empty); the user registered `mosaic` in the CLI.
+  /// The tool-name prefix is unknown, so instructions name the bare tool and
+  /// say a prefix may be shown. A dedicated provider replaces this for a CLI
+  /// that earns one; nothing here assumes a particular CLI.
+  public static func generic(_ command: GenericTaskCommand) -> TaskProviderDescriptor {
+    TaskProviderDescriptor(
+      tool: .generic, executable: command.executable,
+      freshLaunch: command.arguments, resumeLaunch: [],
+      launchEnvironment: [:],
+      idEvidence: .mosaicMinted, mcpInjection: .userRegistered, sessionFileRule: .none,
+      validatedFields: [],
+      toolTimeoutSeconds: sharedTimeout, toolNamePrefix: "", askCapability: .unsupported)
+  }
+
   private static let kiroFlags: [Token] = [
     .literal("chat"), .literal("--trust-workspace"), .literal("--trust-tools=@mosaic"),
   ]
@@ -253,14 +283,15 @@ extension TaskProviderDescriptor {
     "mcp_servers.mosaic.tool_timeout_sec={timeoutSeconds}",
   ].flatMap { [Token.literal("-c"), Token.template($0)] }
 
-  /// Nil for tools with no blocking-MCP descriptor (Pi uses its extension).
+  /// Nil for tools with no fixed descriptor: Pi uses its extension, and a
+  /// generic CLI's descriptor is built from the command the user named.
   public static func descriptor(for tool: AgentTool) -> TaskProviderDescriptor? {
     switch tool {
     case .codex: .codex
     case .grok: .grok
     case .claude: .claude
     case .kiro: .kiro
-    case .pi, .prime: nil
+    case .pi, .prime, .generic: nil
     }
   }
 }

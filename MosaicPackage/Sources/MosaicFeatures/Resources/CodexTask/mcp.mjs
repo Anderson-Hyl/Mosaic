@@ -8,7 +8,9 @@
 // `mosaic` entry (launch.provider === "kiro"); without the launch file in its
 // environment (`--optional-launch`) it lists no tools. Kiro gives the bridge no
 // id, so the bridge reports its own pid and Mosaic matches it to Kiro's session
-// lock. Every provider runs one blocking Plannotator review per call.
+// lock. Any other MCP-capable CLI (launch.provider === "generic") uses the same
+// global entry and an id Mosaic minted; Mosaic returns a placeholder instead of
+// a session file. Every provider runs one blocking Plannotator review per call.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -67,10 +69,10 @@ function reviewEnvironment(inherited, returned) {
 }
 
 export function createBridge(launch, deps = {}) {
-  // Grok and Claude cannot report their id in tool metadata; Mosaic chose it.
-  const grok = launch.provider === "grok" || launch.provider === "claude";
+  // Grok, Claude and a generic CLI cannot report their id in tool metadata; Mosaic chose it.
+  const grok = ["grok", "claude", "generic"].includes(launch.provider);
   const kiro = launch.provider === "kiro";
-  const label = { grok: "Grok", claude: "Claude", kiro: "Kiro" }[launch.provider] ?? "Codex";
+  const label = { grok: "Grok", claude: "Claude", kiro: "Kiro", generic: "CLI" }[launch.provider] ?? "Codex";
   const TOOLS = toolsFor(label);
   const spawnProcess = deps.spawn ?? spawn;
   const nativeCall = deps.callMosaic ?? callMosaic;

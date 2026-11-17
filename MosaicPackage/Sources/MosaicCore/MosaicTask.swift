@@ -56,6 +56,7 @@ public enum TaskSessionBinding {
   }
 
   /// Pi (review bridge), Codex, Grok, Claude and Kiro (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
+  /// A generic CLI is never offered: its id is Mosaic's own and nothing validates a session for it.
   /// Do not offer a conversation that would enter Task
   /// without a way to open a review. A Prime conversation is offered only with
   /// an explicit durable ID and a session file that validates for that ID.

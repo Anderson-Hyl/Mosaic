@@ -201,6 +201,19 @@ test("a Claude launch binds to the chosen id and reports its config directory", 
   } finally { await f.cleanup(); }
 });
 
+test("a generic launch binds to the id Mosaic minted and sends no config dir", async () => {
+  const f = await fixture({ provider: "generic", env: { CLAUDE_CONFIG_DIR: "/shell/claude" } });
+  try {
+    const tools = await f.bridge.handle({ id: 1, method: "tools/list" });
+    assert.match(tools.result.tools[0].description, /CLI/);
+    const reply = await f.bridge.handle({ id: 2, method: "tools/call", params: { name: "mosaic_task_bind", arguments: {} } });
+    assert.equal(reply.result.isError, false);
+    const bind = f.calls.find((call) => call.name === "mosaic_provider_task_bind");
+    assert.equal(bind.args.session_id, THREAD);
+    assert.equal(bind.args.config_dir, undefined);
+  } finally { await f.cleanup(); }
+});
+
 test("a Kiro launch binds by reporting its own pid, never a session id", async () => {
   const calls = [];
   const bridge = createBridge({

@@ -164,6 +164,14 @@ public enum TaskStore {
     try await createOwned(task, roomID: roomID, owner: owner, tool: .kiro)
   }
 
+  /// A fresh generic-CLI owner carries the id Mosaic minted and the command the
+  /// user named; no session file exists for it.
+  public static func createGeneric(
+    _ task: MosaicTask, roomID: UUID, owner: CanvasNode
+  ) async throws {
+    try await createOwned(task, roomID: roomID, owner: owner, tool: .generic)
+  }
+
   private static func createOwned(
     _ task: MosaicTask, roomID: UUID, owner: CanvasNode, tool: AgentTool
   ) async throws {

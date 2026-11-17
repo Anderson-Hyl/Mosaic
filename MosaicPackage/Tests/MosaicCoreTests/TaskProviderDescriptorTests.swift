@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import MosaicCore
@@ -90,5 +91,37 @@ struct TaskProviderDescriptorTests {
       #expect(tool.taskCapability?.reviewTransport == .blockingMCP)
     }
     #expect(TaskProviderDescriptor.descriptor(for: .pi) == nil)
+  }
+
+  @Test func genericCommandAcceptsPlainWordsAndOnePromptPlaceholder() throws {
+    let command = try #require(GenericTaskCommand("  agy   --interactive {prompt} "))
+    #expect(command.executable == "agy" && command.passesPrompt)
+    #expect(command.text == "agy --interactive {prompt}")
+    #expect(GenericTaskCommand("gemini")?.passesPrompt == false)
+    for bad in ["", "-x", "{prompt}", "a; rm -rf /", "a $(b)", "a 'b'", "a {prompt} {prompt}", "a `b`", "a | b", "a\nb"] {
+      #expect(GenericTaskCommand(bad) == nil, "\(bad)")
+    }
+  }
+
+  @Test func genericDescriptorIsDegradedAndCannotRecover() throws {
+    let descriptor = TaskProviderDescriptor.generic(try #require(GenericTaskCommand("agy {prompt}")))
+    let values = TaskProviderDescriptor.Values(sessionID: "id", prompt: "hi")
+    #expect(descriptor.words(recovering: false, values: values, quote: quote) == ["'hi'"])
+    #expect(descriptor.idEvidence == .mosaicMinted && descriptor.mcpInjection == .userRegistered)
+    #expect(descriptor.sessionFileRule == .none && !descriptor.supportsRecovery)
+    #expect(descriptor.askCapability == .unsupported && descriptor.forkedAskPayload(executable: "/x") == nil)
+    for tool in [AgentTool.codex, .grok, .claude, .kiro] {
+      #expect(TaskProviderDescriptor.descriptor(for: tool)?.supportsRecovery == true)
+    }
+    #expect(TaskProviderDescriptor.descriptor(for: .generic) == nil)
+    #expect(AgentTool.generic.taskCapability?.idSource == .chosenAtLaunch)
+    #expect(!AgentTool.tileChoices.contains(.generic))
+  }
+
+  @Test func genericConfigurationKeepsItsCommandAndIsNeverOfferedAsAnOwner() throws {
+    let configuration = AgentTileConfiguration(tool: .generic, sessionID: UUID(), workingDirectory: "/tmp", command: "agy {prompt}")
+    let parsed = try #require(AgentTileConfiguration.parse(content: configuration.contentValue))
+    #expect(parsed == configuration && parsed.forgettingSession().command == "agy {prompt}")
+    #expect(AgentTool.generic.startupCommand(sessionID: UUID(), resuming: true) == nil)
   }
 }

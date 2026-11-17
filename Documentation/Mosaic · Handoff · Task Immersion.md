@@ -280,6 +280,15 @@ Kiro CLI 3.3.0 can own a Task with the blocking review: `adoptedFromFirstToolCal
 - **Resume:** `kiro-cli chat --trust-workspace --trust-tools=@mosaic --resume-id sess_<uuid> '<prompt>'`; the new lock belongs to the new process and must name the same id.
 - **Live canary** (`KiroTaskLiveTests`, `MOSAIC_KIRO_LIVE_DIR`, owner on a plain PTY because tmux would break the ancestry; run with `KIRO_*` unset): bind (lock pid = Kiro's bun child, ancestor of the bridge), feedback to the same session and resubmission, approval with Mosaic SHA-256 = reported = `shasum`, `--resume-id` rebinding the same session, and, with the permissions rule, bind plus review with no prompt and no keys sent.
 
+### Generic CLI (degraded mode, 2026-11-17)
+
+"New conversation in another CLI" in Start Task takes a command line (`GenericTaskCommand`: an executable and plain words, `{prompt}` at most once for the Task instructions; no quoting, pipes or variables). It is built on the descriptor (`TaskProviderDescriptor.generic(_:)`, `AgentTool.generic`, `.mosaicMinted` id, `.userRegistered` injection, `.none` session file rule) and runs through `GenericTaskRuntime` and the same bridge (`provider: "generic"`).
+
+- **Degraded on purpose:** Mosaic mints the Task id (the CLI never sees it), writes nothing to the CLI's settings, validates no session of the CLI, offers no ask, and cannot resume (`start(recovering: true)` refuses; Reconnect shows why). The owner's `sessionFile` is the placeholder `mosaic-minted:<task id>`, never read as a path.
+- **The user registers `mosaic` once in the CLI** (`node <bundle>/CodexTask/mcp.mjs --optional-launch`, inheriting `MOSAIC_TASK_LAUNCH_FILE`); `GenericTaskRuntime.registrationHint` has the text. Mosaic exports the variable in the launch script.
+- **Kept:** the review guarantee. Mosaic hashes the exact reviewed bytes and compares them with the bridge's hash, per launch capability.
+- **Not a dedicated provider:** Gemini CLI and Antigravity are still open (decision 5). A CLI that earns a provider gets a fixed descriptor with real session evidence and replaces this path for it. A pre-existing conversation is never adopted as a generic owner.
+
 ### Many Mosaic copies and "disconnected" (2026-11-16)
 
 During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task session is disconnected**. Cause: a leftover Grok plugin, `mosaic-task-loop-debug` (`~/.grok/plugins`), ran the Debug `Mosaic.app/Contents/MacOS/Mosaic --mosaic-loop-mcp|--mosaic-loop-hook` on every Grok start and tool call. That code was never merged, so each run started a full app. Several copies shared one database and MCP socket; the Task owner ran in one copy and showed as disconnected in another. The plugin is now disabled (`grok plugin disable`, not uninstalled).

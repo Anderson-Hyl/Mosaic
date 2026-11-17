@@ -1936,7 +1936,7 @@ public final class MosaicAgentServer {
       description: "Confirm the exact session id reported by the agent process Mosaic launched for a Task. Requires the private launch grant. Never discovers a conversation by folder or recency; a different id for the same launch is refused.",
       inputSchema: objectSchema(properties: [
         "task_id": stringProperty("Mosaic Task id."), "capability": stringProperty("Private launch grant."),
-        "session_id": stringProperty("Session id: the Codex thread id from the tool call metadata, or the launch's own id for Grok and Claude."),
+        "session_id": stringProperty("Session id: the Codex thread id from the tool call metadata, or the launch's own id for Grok, Claude and a generic CLI."),
         "config_dir": stringProperty("Optional absolute Claude config directory the launched Claude uses."),
         "bridge_pid": integerProperty("Kiro only, instead of session_id: the bridge's own process id. Mosaic matches its ancestors to Kiro's session lock.", minimum: 2, maximum: Int(Int32.max)),
       ], required: ["task_id", "capability"])
