@@ -89,11 +89,12 @@ targets:
           Mosaic plays a room soundtrack in the Music app.
     settings:
       base:
-        # 1.0.0 (1) was the unnotarized preview; 1.1.0 (2) adds Tasks and is
-        # the first notarized attempt. The build number must keep increasing on
-        # every channel, and a GitHub tag can only carry one DMG.
-        CURRENT_PROJECT_VERSION: "2"
-        MARKETING_VERSION: "1.1.0"
+        # 1.0.0 (1) and 1.1.0 (2) were unnotarized previews; 1.2.0 (3) adds
+        # Kiro, the generic CLI mode and asks during review. The build number
+        # must keep increasing on every channel, and a GitHub tag can only
+        # carry one DMG.
+        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.2.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         # A debug build is a separate application from the installed one, not a
