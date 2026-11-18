@@ -779,6 +779,8 @@ public struct AppFeature {
     case taskCodexSubmitted(title: String, goal: String, workingDirectory: String)
     case taskGrokSubmitted(title: String, goal: String, workingDirectory: String)
     case taskClaudeSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskKiroSubmitted(title: String, goal: String, workingDirectory: String)
+    case taskGenericSubmitted(title: String, goal: String, workingDirectory: String, command: String)
     case taskLaunchConsumed
     case taskSessionConfirmed(ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
     case taskSubmitted(
@@ -3185,6 +3187,18 @@ public struct AppFeature {
       case let .taskClaudeSubmitted(title, goal, workingDirectory):
         return Self.newConversationTask(state: &state, tool: .claude, title: title, goal: goal, workingDirectory: workingDirectory)
 
+      case let .taskKiroSubmitted(title, goal, workingDirectory):
+        return Self.newConversationTask(state: &state, tool: .kiro, title: title, goal: goal, workingDirectory: workingDirectory)
+
+      case let .taskGenericSubmitted(title, goal, workingDirectory, command):
+        guard let parsed = GenericTaskCommand(command) else {
+          state.taskError = "Enter a command such as `gemini` or `agy {prompt}`."
+          return .none
+        }
+        return Self.newConversationTask(
+          state: &state, tool: .generic, title: title, goal: goal, workingDirectory: workingDirectory,
+          command: parsed.text)
+
       case .taskLaunchConsumed:
         state.taskLaunchRequested = nil
         return .none
@@ -3243,6 +3257,14 @@ public struct AppFeature {
           {
             throw TaskSessionError.unconfirmedSession
           }
+          if expectedConfiguration.tool == .generic, state.newTaskSessionOwner != ownerID {
+            throw TaskSessionError.unconfirmedSession
+          }
+          if expectedConfiguration.tool == .kiro, state.newTaskSessionOwner != ownerID,
+            TaskSessionBinding.kiroReference(for: expectedConfiguration) == nil
+          {
+            throw TaskSessionError.unconfirmedSession
+          }
           if expectedConfiguration.tool == .grok, state.newTaskSessionOwner != ownerID,
             TaskSessionBinding.grokReference(for: expectedConfiguration) == nil
           {
@@ -3296,6 +3318,10 @@ public struct AppFeature {
                 try await TaskStore.createGrok(task, roomID: roomID, owner: newOwner)
               } else if newOwner.agentConfiguration?.tool == .claude {
                 try await TaskStore.createClaude(task, roomID: roomID, owner: newOwner)
+              } else if newOwner.agentConfiguration?.tool == .kiro {
+                try await TaskStore.createKiro(task, roomID: roomID, owner: newOwner)
+              } else if newOwner.agentConfiguration?.tool == .generic {
+                try await TaskStore.createGeneric(task, roomID: roomID, owner: newOwner)
               } else {
                 try await TaskStore.createPi(task, roomID: roomID, owner: newOwner)
               }
@@ -4118,7 +4144,8 @@ public struct AppFeature {
   /// A fresh Task conversation owner. Pi's id is chosen here; Codex's is adopted
   /// later from its own first tool call, so its owner starts without one.
   private static func newConversationTask(
-    state: inout State, tool: AgentTool, title: String, goal: String, workingDirectory: String
+    state: inout State, tool: AgentTool, title: String, goal: String, workingDirectory: String,
+    command: String? = nil
   ) -> Effect<Action> {
     guard state.pendingTaskOwner == nil, state.newTaskSessionOwner == nil,
       state.roomID != nil, state.taskStartRequestID != nil, let target = state.taskStart,
@@ -4158,7 +4185,8 @@ public struct AppFeature {
     @Dependency(\.uuid) var uuid
     let ownerID = CanvasNodeID(rawValue: uuid())
     let configuration = AgentTileConfiguration(
-      tool: tool, sessionID: tool.taskCapability?.idSource == .chosenAtLaunch ? uuid() : nil, workingDirectory: directory, requiresExplicitResume: true
+      tool: tool, sessionID: tool.taskCapability?.idSource == .chosenAtLaunch ? uuid() : nil, workingDirectory: directory, requiresExplicitResume: true,
+      command: command
     )
     state.canvas.nodes.append(CanvasNode(
       id: ownerID, kind: .agent, title: tool.title + " · " + title,

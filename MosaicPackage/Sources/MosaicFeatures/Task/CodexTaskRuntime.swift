@@ -103,37 +103,31 @@ final class CodexTaskRuntime {
     }
     let configurationFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".json")
     let capability = UUID().uuidString + UUID().uuidString
-    let payload: [String: Any] = [
+    var payload: [String: Any] = [
       "taskID": task.id.uuidString, "capability": capability, "socketPath": endpoint, "browser": browser,
       "workingDirectory": directory, "planDirectory": planDirectory.path, "plannotator": plannotator,
       "sessionID": resumeID?.uuidString.lowercased() as Any? ?? NSNull(),
       "sessionFile": configuration.sessionFile as Any? ?? NSNull(),
     ]
+    if let ask = TaskProviderDescriptor.codex.forkedAskPayload(executable: codex) { payload["ask"] = ask }
     try JSONSerialization.data(withJSONObject: payload).write(to: configurationFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationFile.path)
     let quote = { (value: String) in AgentLaunch.shellQuoted(value)! }
-    let flags = [
-      "mcp_servers.mosaic.command=\"node\"",
-      "mcp_servers.mosaic.args=[\(Self.tomlString(bridgeURL.path))]",
-      "mcp_servers.mosaic.env_vars=[\"MOSAIC_TASK_LAUNCH_FILE\"]",
-      "mcp_servers.mosaic.tool_timeout_sec=86400",
-    ].flatMap { ["-c", quote($0)] }
-    let prompt: String
-    var words = [quote(codex)]
-    if let resumeID {
-      words += ["resume", resumeID.uuidString.lowercased()] + flags
-      prompt = Self.resumeInstruction
-    } else {
-      words += flags
-      prompt = Self.initialInstruction(task: task)
-    }
-    words.append(quote(prompt))
+    let prompt = recovering ? Self.resumeInstruction : Self.initialInstruction(task: task)
+    let descriptor = TaskProviderDescriptor.codex
+    let words = [quote(codex)] + descriptor.words(
+      recovering: recovering,
+      values: .init(
+        sessionID: resumeID?.uuidString.lowercased(), prompt: prompt,
+        bridgeTOML: Self.tomlString(bridgeURL.path)),
+      quote: quote)
     let binaryDirectories = [codex, node, plannotator].map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
     // The typed command stays short (PTY canonical input is bounded); the long
     // prompt and flags live in a private script.
     let script = "#!/bin/sh\n"
       + "PATH=" + quote(binaryDirectories.joined(separator: ":")) + ":\"$PATH\"; export PATH\n"
       + "MOSAIC_TASK_LAUNCH_FILE=" + quote(configurationFile.path) + "; export MOSAIC_TASK_LAUNCH_FILE\n"
+      + descriptor.launchEnvironmentPairs.map { $0.0 + "=" + $0.1 + "; export " + $0.0 + "\n" }.joined()
       + "exec " + words.joined(separator: " ") + "\n"
     let scriptFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".sh")
     try Data(script.utf8).write(to: scriptFile, options: .atomic)
@@ -235,8 +229,8 @@ final class CodexTaskRuntime {
     return String(cString: resolved)
   }
 
-  static let bindInstruction = "Mosaic Task: your first action must be a call to the mosaic_task_bind tool (no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
-  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call mosaic_submit_plan with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
+  static let bindInstruction = "Mosaic Task: your first action must be a call to the \(TaskProviderDescriptor.bindTool) tool (no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
+  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call \(TaskProviderDescriptor.submitPlanTool) with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
   static let resumeInstruction = bindInstruction + " " + reviewInstruction + " Continue this conversation where it stopped."
 
   static func initialInstruction(task: MosaicTask) -> String {

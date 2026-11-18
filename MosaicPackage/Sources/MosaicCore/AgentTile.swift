@@ -15,15 +15,19 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   public var profile: AgentProfile?
   public var requiresExplicitResume: Bool?
   public var sessionFile: String?
+  /// The user-named CLI line of a `.generic` Task owner (see `GenericTaskCommand`).
+  public var command: String?
 
   public init(tool: AgentTool, sessionID: UUID? = nil, workingDirectory: String? = nil,
-    profile: AgentProfile? = nil, requiresExplicitResume: Bool? = nil, sessionFile: String? = nil) {
+    profile: AgentProfile? = nil, requiresExplicitResume: Bool? = nil, sessionFile: String? = nil,
+    command: String? = nil) {
     self.tool = tool
     self.sessionID = sessionID
     self.workingDirectory = AgentSessionLocator.trimmedPath(workingDirectory)
     self.profile = profile
     self.requiresExplicitResume = requiresExplicitResume == true ? true : nil
     self.sessionFile = sessionFile
+    self.command = command
   }
 
   public static func parse(content: String) -> AgentTileConfiguration? {
@@ -41,13 +45,14 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
       workingDirectory: configuration.workingDirectory,
       profile: configuration.profile,
       requiresExplicitResume: configuration.requiresExplicitResume,
-      sessionFile: configuration.sessionFile
+      sessionFile: configuration.sessionFile,
+      command: configuration.command
     )
   }
 
   public var contentValue: String {
     guard sessionID != nil || sessionFile != nil || workingDirectory != nil || profile != nil
-      || requiresExplicitResume == true else { return tool.rawValue }
+      || requiresExplicitResume == true || command != nil else { return tool.rawValue }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     guard let data = try? encoder.encode(self) else { return tool.rawValue }
@@ -55,7 +60,7 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
   }
 
   public func forgettingSession() -> AgentTileConfiguration {
-    AgentTileConfiguration(tool: tool, profile: profile)
+    AgentTileConfiguration(tool: tool, profile: profile, command: command)
   }
 
   public func preservingProfile(from existing: AgentTileConfiguration?) -> Self {
@@ -71,6 +76,7 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     case profile
     case requiresExplicitResume
     case sessionFile
+    case command
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -81,6 +87,7 @@ public struct AgentTileConfiguration: Equatable, Sendable, Codable {
     try container.encodeIfPresent(profile, forKey: .profile)
     try container.encodeIfPresent(requiresExplicitResume, forKey: .requiresExplicitResume)
     try container.encodeIfPresent(sessionFile, forKey: .sessionFile)
+    try container.encodeIfPresent(command, forKey: .command)
   }
 }
 
@@ -106,6 +113,11 @@ extension AgentTool {
       return resuming ? "\(launch) --resume \(id)" : launch
     case .codex:
       return resuming ? "codex resume \(id)" : "codex"
+    case .generic:
+      // A user-named CLI has no validated session: Mosaic never types a resume line for it.
+      return nil
+    case .kiro:
+      return resuming ? "kiro-cli chat --resume-id \(KiroTaskSessionReference.nativeID(sessionID))" : "kiro-cli chat"
     case .pi:
       guard resuming else { return "pi --session-id \(id)" }
       guard let sessionFile, let workingDirectory,
@@ -164,7 +176,7 @@ public struct AgentSessionLocator: Equatable, Sendable {
       return grokTranscriptExists(sessionID: id, workingDirectory: cwd)
     case .codex:
       return codexTranscriptExists(sessionID: id)
-    case .pi, .prime:
+    case .pi, .prime, .kiro, .generic:
       return false
     }
   }
@@ -656,7 +668,7 @@ public enum AgentLaunch {
         workingDirectory: workingDirectory,
         excluding: excluding
       )
-    case .claude, .pi, .prime:
+    case .claude, .pi, .prime, .kiro, .generic:
       nil
     }
   }

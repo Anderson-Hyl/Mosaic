@@ -38,7 +38,7 @@ struct TaskReviewHandoffToolTests {
   @Test func codexUnavailableToolPassesIdentityAndRequiresBothGrants() async throws {
     let store = Store(initialState: AppFeature.State()) { AppFeature() }
     let server = MosaicAgentServer(store: store)
-    let tool = try #require(server.makeTools().first { $0.name == "mosaic_codex_review_unavailable" })
+    let tool = try #require(server.makeTools().first { $0.name == "mosaic_provider_review_unavailable" })
     let taskID = UUID()
     let reviewID = UUID()
     var received: (UUID, UUID, String, String)?

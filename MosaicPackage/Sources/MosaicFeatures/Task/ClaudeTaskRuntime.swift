@@ -103,12 +103,13 @@ final class ClaudeTaskRuntime {
     let configurationFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".json")
     let capability = UUID().uuidString + UUID().uuidString
     let id = sessionID.uuidString.lowercased()
-    let payload: [String: Any] = [
+    var payload: [String: Any] = [
       "provider": "claude", "taskID": task.id.uuidString, "capability": capability, "socketPath": endpoint,
       "browser": browser, "workingDirectory": directory, "planDirectory": planDirectory.path,
       "plannotator": plannotator, "sessionID": id,
       "sessionFile": configuration.sessionFile as Any? ?? NSNull(),
     ]
+    if let ask = TaskProviderDescriptor.claude.forkedAskPayload(executable: claude) { payload["ask"] = ask }
     try JSONSerialization.data(withJSONObject: payload).write(to: configurationFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configurationFile.path)
     let quote = { (value: String) in AgentLaunch.shellQuoted(value)! }
@@ -119,19 +120,17 @@ final class ClaudeTaskRuntime {
     try JSONSerialization.data(withJSONObject: mcpConfig).write(to: mcpConfigFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mcpConfigFile.path)
     let prompt = recovering ? Self.resumeInstruction : Self.initialInstruction(task: task)
-    // The prompt comes first: --mcp-config and --allowedTools take several values.
-    let words = [
-      quote(claude), quote(prompt), recovering ? "--resume" : "--session-id", id,
-      "--mcp-config", quote(mcpConfigFile.path),
-      "--allowedTools", Self.allowedTools.map(quote).joined(separator: " "),
-    ]
+    let descriptor = TaskProviderDescriptor.claude
+    let words = [quote(claude)] + descriptor.words(
+      recovering: recovering,
+      values: .init(sessionID: id, prompt: prompt, mcpConfigFile: mcpConfigFile.path), quote: quote)
     let binaryDirectories = [claude, node, plannotator].map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }
     // The typed command stays short (PTY canonical input is bounded); the long
     // prompt lives in a private script. A review blocks until the reviewer decides.
     let script = "#!/bin/sh\n"
       + "PATH=" + quote(binaryDirectories.joined(separator: ":")) + ":\"$PATH\"; export PATH\n"
       + "MOSAIC_TASK_LAUNCH_FILE=" + quote(configurationFile.path) + "; export MOSAIC_TASK_LAUNCH_FILE\n"
-      + "MCP_TOOL_TIMEOUT=86400000; export MCP_TOOL_TIMEOUT\n"
+      + descriptor.launchEnvironmentPairs.map { $0.0 + "=" + $0.1 + "; export " + $0.0 + "\n" }.joined()
       + "exec " + words.joined(separator: " ") + "\n"
     let scriptFile = launchDirectory.appendingPathComponent(UUID().uuidString + ".sh")
     try Data(script.utf8).write(to: scriptFile, options: .atomic)
@@ -226,9 +225,10 @@ final class ClaudeTaskRuntime {
     return String(cString: resolved)
   }
 
-  static let allowedTools = ["mcp__mosaic__mosaic_task_bind", "mcp__mosaic__mosaic_submit_plan"]
-  static let bindInstruction = "Mosaic Task: your first action must be a call to the mcp__mosaic__mosaic_task_bind tool (no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
-  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call mcp__mosaic__mosaic_submit_plan with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
+  private static let descriptor = TaskProviderDescriptor.claude
+  static let allowedTools = descriptor.allowedTools
+  static let bindInstruction = "Mosaic Task: your first action must be a call to the \(descriptor.toolName(TaskProviderDescriptor.bindTool)) tool (no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
+  static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call \(descriptor.toolName(TaskProviderDescriptor.submitPlanTool)) with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
   static let resumeInstruction = bindInstruction + " " + reviewInstruction + " Continue this conversation where it stopped."
 
   static func initialInstruction(task: MosaicTask) -> String {

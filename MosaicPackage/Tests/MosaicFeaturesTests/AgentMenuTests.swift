@@ -48,14 +48,14 @@ struct AgentMenuTests {
   @Test func theAgentRowOpensAllOfThem() throws {
     let agentRow = try #require(topLevel().first { $0.id == CanvasWorkspaceViewController.agentMenuID })
     #expect(agentRow.accessory == .chevron, "a row with a submenu shows where it leads")
-    #expect(agentRow.submenu.compactMap(\.item).map(\.title) == AgentTool.allCases.map(\.title))
+    #expect(agentRow.submenu.compactMap(\.item).map(\.title) == AgentTool.tileChoices.map(\.title))
   }
 
   @Test func everyAgentRowCarriesItsTool() {
     let rows = topLevel()
       .flatMap { [$0] + $0.submenu.compactMap(\.item) }
       .filter { $0.id.hasPrefix(CanvasWorkspaceViewController.agentPrefix) }
-    #expect(rows.count == AgentTool.promoted.count + AgentTool.allCases.count)
+    #expect(rows.count == AgentTool.promoted.count + AgentTool.tileChoices.count)
     for row in rows {
       let raw = String(row.id.dropFirst(CanvasWorkspaceViewController.agentPrefix.count))
       #expect(AgentTool(rawValue: raw)?.title == row.title)

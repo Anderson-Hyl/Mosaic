@@ -155,7 +155,7 @@ struct CodexTaskLiveTests {
       }
     }
     let names: Set<String> = [
-      "mosaic_codex_task_bind", "mosaic_codex_review_delivered", "mosaic_codex_review_unavailable",
+      "mosaic_provider_task_bind", "mosaic_provider_review_delivered", "mosaic_provider_review_unavailable",
       "mosaic_prepare_task_review", TaskReviewRoute.toolName,
     ]
     let tools = agent.makeTools().filter { names.contains($0.name) }.map { tool in

@@ -198,17 +198,17 @@ Recovery uses `codex resume <uuid>` with the same flags. No hooks, no `--dangero
 
 ### Exact id binding
 
-Codex cannot be given an id. The prompt asks the model to call `mosaic_task_bind` first. The bridge reads `_meta.threadId`, and Mosaic (`mosaic_codex_task_bind`) accepts it only with this launch's capability, while the owner PTY runs, and only if exactly one `rollout-*-<uuid>.jsonl` under `~/.codex/sessions` has a `session_meta` header with that id and the owner's cwd (`CodexTaskSessionReference`). The first id wins; a different id is refused. `TaskStore.bindCodexSession` records `sessionID` and `sessionFile`. Until then the Task header reads **Session id not confirmed yet**, the owner is not offered by `availableOwners`, cannot be resumed, and `AgentSessionLocator` adoption skips it. Nothing is guessed from folder or recency. If the model never binds, the Task stays unconfirmed.
+Codex cannot be given an id. The prompt asks the model to call `mosaic_task_bind` first. The bridge reads `_meta.threadId`, and Mosaic (`mosaic_provider_task_bind`) accepts it only with this launch's capability, while the owner PTY runs, and only if exactly one `rollout-*-<uuid>.jsonl` under `~/.codex/sessions` has a `session_meta` header with that id and the owner's cwd (`CodexTaskSessionReference`). The first id wins; a different id is refused. `TaskStore.bindCodexSession` records `sessionID` and `sessionFile`. Until then the Task header reads **Session id not confirmed yet**, the owner is not offered by `availableOwners`, cannot be resumed, and `AgentSessionLocator` adoption skips it. Nothing is guessed from folder or recency. If the model never binds, the Task stays unconfirmed.
 
 ### Review and receipt
 
-`mosaic_submit_plan(markdown)` checks the call's thread id against the bound id, writes the Markdown to a 0400 file in the launch's private plan folder, hashes the bytes it read back, prepares a review through the same `mosaic_prepare_task_review` Pi uses, and runs `plannotator annotate <file> --gate --json` with the Mosaic browser helper, so the page lands in the existing Task review web tile (same placement and no-focus rules). The decision JSON goes back as the tool result. Then `mosaic_codex_review_delivered` sends the handoff plus SHA-256; Mosaic re-reads the file inside the plan folder, recomputes the hash, checks task, review, session id, rollout path and cwd, and closes the review tile. Approval evidence is Mosaic's own hash of the shown bytes (Plannotator's Codex path has no snapshot). "Delivered" means written to the MCP transport, not that the model read it.
+`mosaic_submit_plan(markdown)` checks the call's thread id against the bound id, writes the Markdown to a 0400 file in the launch's private plan folder, hashes the bytes it read back, prepares a review through the same `mosaic_prepare_task_review` Pi uses, and runs Plannotator's hook entry (bare `plannotator`, stdin `{"tool_input":{"plan":…},"permission_mode":"default"}`, as Pi does) with the Mosaic browser helper, so the page lands in the existing Task review web tile (same placement and no-focus rules). The `PermissionRequest` decision (allow must echo the exact plan; deny carries the feedback) goes back as the tool result. Then `mosaic_provider_review_delivered` sends the handoff plus SHA-256; Mosaic re-reads the file inside the plan folder, recomputes the hash, checks task, review, session id, rollout path and cwd, and closes the review tile. Approval evidence is Mosaic's own hash of the shown bytes (Plannotator's Codex path has no snapshot). "Delivered" means written to the MCP transport, not that the model read it.
 
 Cancellation (Esc, `notifications/cancelled`) kills the Plannotator child and returns "cancelled, nothing approved". A Plannotator exit without an explicit decision returns an error; a denial without feedback text is not treated as feedback. Codex exiting closes the bridge's stdin, which kills the child. The binding and the owner tile stay.
 
 In each of those three paths the review tile is marked **unavailable** in place: no new tile kind, same web tile, and the existing review placeholder in MosaicTheme reads "Review ended without a decision. Nothing was approved. Start a new review from the task session." The page no longer renders or reloads. Two signals cover it:
 
-- The bridge calls `mosaic_codex_review_unavailable` (both grants) on Esc/cancel, on a Plannotator exit without a decision, and when Codex closes its transport. On transport close the bridge waits up to 3 s for that call before exiting.
+- The bridge calls `mosaic_provider_review_unavailable` (both grants) on Esc/cancel, on a Plannotator exit without a decision, and when Codex closes its transport. On transport close the bridge waits up to 3 s for that call before exiting.
 - Mosaic also watches the owner PTY. `TerminalSessionStore.onProcessEnded` (fired by the exit callback and again when a finished session is reaped, since SwiftTerm can lose the exit event) runs `TaskReviewRouter.abandonOpenReviews(taskID:tool: .codex)`. So a hard Codex kill still marks the tile.
 
 `TaskReviewRouter.abandon` marks a review at most once. It never marks one that was not opened or that was already delivered, and it never approves anything. The tile stays in the room, the owner binding stays, and Pi's path is unchanged (Pi never calls the new tool, and the owner-exit hook only touches `.codex` launches).
@@ -234,7 +234,7 @@ Final review asked for an unavailable state after Esc, a Plannotator exit withou
 
 ## Grok and Claude Code (2026-11-16)
 
-Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tool names stay `mosaic_codex_*`; Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
+Grok and Claude Code conversations can own a Task with the same blocking Plannotator review as Codex. Both use `chosenAtLaunch` + `blockingMCP` in `TaskProviderCapability`; Mosaic picks the session id, so neither needs `mosaic_task_bind` to adopt one. The Codex bridge (`Resources/CodexTask/mcp.mjs`) is shared. Its launch JSON carries `provider` (`"grok"` or `"claude"`); in those modes the id comes from the launch file, not `_meta.threadId` (neither agent sends one). The native tools are provider-neutral (`mosaic_provider_task_bind`, `mosaic_provider_review_delivered`, `mosaic_provider_review_unavailable`); Mosaic dispatches on the owner's tool. Commits `44194fb` (Grok) and `69bdeff` (Claude).
 
 ### Grok
 
@@ -248,7 +248,7 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 
 - **Launch (no config writes):** `claude '<prompt>' --session-id <uuid> --mcp-config <file> --allowedTools 'mcp__mosaic__mosaic_task_bind' 'mcp__mosaic__mosaic_submit_plan'`; recovery uses `--resume <uuid>`. The prompt comes first because `--mcp-config` and `--allowedTools` take several values. The script sets `MCP_TOOL_TIMEOUT=86400000`. `--strict-mcp-config` is not used, so the user's other MCP servers stay. Only the two Mosaic tools are pre-allowed.
 - **Transcript:** `<config dir>/projects/<slug>/<id>.jsonl`. `ClaudeTaskSessionReference` requires every record that names a session to name this id and the first record with a `cwd` to match the task folder. The first user record carries the `cwd`; the transcript exists when the first prompt is queued.
-- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_codex_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
+- **`CLAUDE_CONFIG_DIR`:** the Mosaic app often lacks the shell's value (the user's `use-deepseek` sets `~/.config/claude-deepseek`). The bridge reports its own `CLAUDE_CONFIG_DIR` as `config_dir` in `mosaic_provider_task_bind`. Mosaic searches that directory, its own `CLAUDE_CONFIG_DIR` and `~/.claude`, and binds only when exactly one file validates.
 - **Auth:** the Claude in the tile shell must already be authenticated (for this user, `use-deepseek` has to be active there). Otherwise the owner shows Claude's own API error.
 
 ### Validation
@@ -265,6 +265,58 @@ Grok and Claude Code conversations can own a Task with the same blocking Plannot
 - Delivery to the model is "written to the MCP transport", as for Codex.
 - Prime is still paused (see above).
 
+### Provider descriptor (2026-11-16)
+
+`TaskProviderDescriptor` (MosaicCore) describes each blocking-MCP provider once: launch and resume command tokens, id evidence (`launchFile` or `toolCallThreadID`), MCP injection (`commandLine`, `perLaunchConfigFile`, `managedProjectBlock`), session file rule and the fields Mosaic validates, tool timeout, tool-name prefix (`""`, `mosaic__`, `mcp__mosaic__`) and ask capability (`unsupported` when first written; Claude, Grok and Codex now declare `forkedCopy`, see Hook entry and ask-via-fork). Codex, Grok and Claude runtimes render their launch words, tool names, allowed tools, timeout and exported environment from it; the generated scripts are unchanged. Session-file parsing and Grok's managed block stay in code. Pi has no descriptor. The native socket tools are now `mosaic_provider_task_bind`, `mosaic_provider_review_delivered` and `mosaic_provider_review_unavailable`. Tests: `TaskProviderDescriptorTests`.
+
+### Kiro CLI (2026-11-17)
+
+Kiro CLI 3.3.0 can own a Task with the blocking review: `adoptedFromFirstToolCall` + `blockingMCP`, descriptor `TaskProviderDescriptor.kiro`, runtime `KiroTaskRuntime`, session reference `KiroTaskSessionReference`. Ask is a copy-session fork (see Kiro ask below). Kiro is not offered as a plain agent tile (`AgentTool.tileChoices`): a plain tile could never learn Kiro's own id.
+
+- **Tool-call timeout (measured):** a blocking test server returned after 60 s, 300 s and 901 s; no timeout up to 15 min. The `mosaic` entry also sets `"timeout": 86400000`.
+- **MCP registration:** one `mosaic` entry in global `~/.kiro/settings/mcp.json` (`node <bundle>/CodexTask/mcp.mjs --optional-launch`), written before each launch only when it differs, after copying the file to `mcp.json.mosaic-backup` (first write only). Other entries are kept; an unparsable file is refused and left alone. Without `MOSAIC_TASK_LAUNCH_FILE` the bridge answers as an idle server with no tools. Kiro hot-reloads the file, so every running Kiro session starts one idle `mosaic` process.
+- **Trust:** `--trust-workspace --trust-tools=@mosaic` are on the launch line, but interactive V3 ignores `--trust-tools` for MCP tools (tried `@blk`, `@blk/block`, `blk/block`, `@blk/*`, `*`; `-a` shows its own consent screen). The prompt is removed by a user-scoped rule `capability: mcp, match: ["mosaic/*"], effect: allow`, which Mosaic adds once to `~/.kiro/settings/permissions.yaml` (backup `permissions.yaml.mosaic-backup` before the first write; other rules kept; only a missing `rules`, `rules: []` or a block list is extended). User decision recorded in `.agents/tasks/agent-adapters/kiro-trust.md`.
+- **Binding:** Kiro takes no id at launch and gives the MCP server none (not in env, not in `_meta`). The bridge sends `bridge_pid` instead of `session_id` to `mosaic_provider_task_bind`. Mosaic walks that pid's ancestors up to the owner PTY's shell (`TerminalSessionStore.ancestorPids`) and binds only if exactly one `~/.kiro/sessions/<first 16 hex of sha256(realpath cwd)>/sess_<uuid>/` has a `.lock` whose `pid` is one of them, and its `session.json` has that `id` and the cwd in `workspacePaths`. Zero or several matches refuse. Kiro's `sess_<uuid>` is stored as the bare UUID.
+- **Resume:** `kiro-cli chat --trust-workspace --trust-tools=@mosaic --resume-id sess_<uuid> '<prompt>'`; the new lock belongs to the new process and must name the same id.
+- **Live canary** (`KiroTaskLiveTests`, `MOSAIC_KIRO_LIVE_DIR`, owner on a plain PTY because tmux would break the ancestry; run with `KIRO_*` unset): bind (lock pid = Kiro's bun child, ancestor of the bridge), feedback to the same session and resubmission, approval with Mosaic SHA-256 = reported = `shasum`, `--resume-id` rebinding the same session, and, with the permissions rule, bind plus review with no prompt and no keys sent.
+
+### Generic CLI (degraded mode, 2026-11-17)
+
+"New conversation in another CLI" in Start Task takes a command line (`GenericTaskCommand`: an executable and plain words, `{prompt}` at most once for the Task instructions; no quoting, pipes or variables). It is built on the descriptor (`TaskProviderDescriptor.generic(_:)`, `AgentTool.generic`, `.mosaicMinted` id, `.userRegistered` injection, `.none` session file rule) and runs through `GenericTaskRuntime` and the same bridge (`provider: "generic"`).
+
+- **Degraded on purpose:** Mosaic mints the Task id (the CLI never sees it), writes nothing to the CLI's settings, validates no session of the CLI, offers no ask, and cannot resume (`start(recovering: true)` refuses; Reconnect shows why). The owner's `sessionFile` is the placeholder `mosaic-minted:<task id>`, never read as a path.
+- **The user registers `mosaic` once in the CLI** (`node <bundle>/CodexTask/mcp.mjs --optional-launch`, inheriting `MOSAIC_TASK_LAUNCH_FILE`); `GenericTaskRuntime.registrationHint` has the text. Mosaic exports the variable in the launch script.
+- **Kept:** the review guarantee. Mosaic hashes the exact reviewed bytes and compares them with the bridge's hash, per launch capability.
+- **Not a dedicated provider:** Gemini CLI and Antigravity are still open (decision 5). A CLI that earns a provider gets a fixed descriptor with real session evidence and replaces this path for it. A pre-existing conversation is never adopted as a generic owner.
+
+### Hook entry and ask-via-fork (2026-11-17)
+
+**Hook entry.** Codex, Grok, Claude and Kiro now open the blocking review with bare `plannotator` and the plan as stdin JSON, as Pi does, instead of `annotate --gate --json`, and parse the `PermissionRequest` decision. Esc, cancel, agent exit and no-decision paths still mark the review unavailable; Mosaic still hashes the shown bytes. Tests: `codex-task-bridge.test.mjs`.
+
+**Ask via a read-only fork.** While the main session is blocked in `mosaic_submit_plan`, the reviewer's "ask" is answered by a headless fork of that session, never by the blocked one. The review opens Plannotator's session bridge in transient mode. The host name `claude-code` is borrowed for every provider because the hook-entry bridge rejects `codex` and `grok` (the page may say Claude Code). Each descriptor declares its fork words and stream format (`askCapability .forkedCopy`); the launch file carries them and `createForkHub` turns the fork's stream into bridge delta/tool/done events.
+
+| Provider | Fork command (read-only control) | Notes |
+|---|---|---|
+| Claude | `claude -p --resume <id> --fork-session --output-format stream-json --tools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config` | Plannotator says tools are unavailable, so a suffix restates that read and search are. |
+| Grok | `grok --resume=<id> --fork-session --single=<q> --output-format streaming-json --tools read_file,grep,list_dir --disallowed-tools use_tool,search_tool,run_terminal_command,write,search_replace,spawn_subagent,web_fetch,web_search --no-subagents --permission-mode dontAsk` | No usable read-only sandbox profile, so the tool list is the control. `use_tool` and `search_tool` are removed because they reach MCP servers and the shell past `--tools`. |
+| Codex | `codex exec fork --json --ephemeral --ignore-user-config --skip-git-repo-check -c sandbox_mode="read-only" -c approval_policy="never" --disable <apps, plugins, multi_agent, browser_use, browser_use_external, computer_use, image_generation, goals, memories> -- <id> <q>` | Uses the thread id adopted at bind. Without `--ignore-user-config` and `--disable apps` the fork exposed about 300 connector tools (Gmail send, GitHub merge, Drive delete) outside the sandbox. Cost: the fork ignores `~/.codex/config.toml`, and messages arrive whole, not as token deltas. |
+| Kiro | copy `sess_<uuid>/` to a new `sess_<uuid>` beside it, then `kiro-cli chat --no-interactive --agent-engine v3 --trust-workspace --trust-tools=fs_read,grep,glob --output-format stream-json --resume-id <copy> <q>`, then `kiro-cli chat -d <copy>` | Kiro has no fork command. See Kiro ask below. |
+| Generic | none | Mosaic cannot fork a CLI it does not know. |
+
+**Proven live** (real plannotator 0.28.66, real `mcp.mjs`, fake Mosaic socket; main session blocked in `mosaic_submit_plan`, ask via `/api/ai/query`): the fork recalled a codeword from the main session, read a project file, refused write and touch requests, and no file appeared. The main transcript had no mention of the question. Claude 2.1.246 (through `use-deepseek`): fork tools were exactly Glob, Grep, Read. Grok 1.0.88: tools exactly `read_file`, `list_dir`, `grep`; an earlier run showed the model reaching the shell through `use_tool`, which the disallow list removed. Codex 0.166.0: a forced write failed with "operation not permitted", so the sandbox enforces it, not the model. A bad thread id exits 1 with no JSON and is reported as a failed ask. Killing each review by PID ended the main call with the no-decision result.
+
+**Kiro ask (2026-11-17).** Kiro has no fork, so `createForkHub` with `copySession` copies the bound session directory (`dirname(session_file)`) to a new `sess_<uuid>` in the same `<hash>` directory, sets `session.json` `id` to the new id, drops `.lock`, runs the command in the table with the owner's cwd and with every inherited `KIRO_*` variable removed, and deletes the copy afterwards with `kiro-cli chat -d` and then `rm` (success, failure, cancel, and synchronously when the hub closes). Measurements are in `.agents/tasks/ask-chain-context/kiro-measurements.md`: copying while the main session is blocked works and leaves it untouched; `--trust-tools=fs_read,grep,glob` on v3 trusts read tools only and refuses `fs_write`, shell and MCP at once (never `fs_write`, `code`, `@server` or `-a`); v2 cannot load a v3 copy, so the engine is pinned; stream format `kiro` parses ACP `sessionUpdate` events (`agent_message_chunk` text, `tool_call` title, `runFinished`, `runError`). The Kiro suffix also says an unfinished tool call is still waiting on the review and must not be retried, because the copy otherwise tries `mosaic_submit_plan` again. A Task owner on an old v2 session fails the ask with "could not answer".
+
+**Review chains for asks (2026-11-17).** User decisions in `.agents/tasks/agent-adapters/ask-context.md`. A Task opens Plannotator many times; the bridge groups submissions into chains: a submission after feedback is a revision in the same chain, a submission after an approval starts a new chain, and a review that ended without a decision does not end its chain. Every review gets a fresh fork (the main session's newest state). The first message of the fork carries, as text before Plannotator's ask, only this chain's history: earlier rounds' questions and answers, each round's feedback, earlier questions on the same version, and a line diff from the previous version to this one (`ask-chain.mjs`). Other chains' Q&A is never carried; their conclusions are already in the main session. Records are `ask-chain.json` (0600, written atomically) in the launch's private plan directory, so they go when Mosaic removes that directory at Task end; not SQLite, not undo, gone after a Mosaic restart (a relaunch gets a new plan directory). Caps from the Kiro measurement: 24,000 characters of Q&A and feedback (over it, only the latest round, then cut from the oldest text) and 8,000 of diff; Plannotator's draft annotations (up to 16,000) come on top. The recorded question is the text after Plannotator's wrapper and draft list. Applies to every `forkedCopy` provider (Claude, Grok, Codex, Kiro). Not done yet: the context-injected new session for generic mode and agy (later).
+
+Live checks (scratch project, sessions created for the check, `KIRO_*` unset, real CLIs through `createForkHub` with an injected chain text): Kiro 3.4.0 copy fork recalled the session's codeword and the injected Q&A, read `notes.txt`, refused to write a file (none appeared), the copy was deleted and the original session stayed; 12 s. Grok and Codex forks recalled the codeword, the injected Q&A and feedback and read the file (15 s, 18 s). Claude could not be run live here: the local `claude` failed before any Mosaic code with its own provider configuration error ("Claude Provider 缺少 base_url 配置"); its fork words are unchanged and the chain text is only a prefix of the prompt word. Tests: `ask-chain.test.mjs` (chain rules, diff, caps, private file, Kiro copy, cleanup on error, cancel and close, bridge-level chain across feedback and approval), `TaskProviderDescriptorTests.kiroForksByCopyingTheSessionAndTrustsOnlyReadTools`.
+
+**Kiro measurements.** Timeout: a blocking server returned at 60 s, 300 s and 901 s; no limit up to 15 min. Bind: bridge pid, ancestor `.lock` pid and `session.json` agreed with exactly one session. Review: feedback then resubmission in the same session, approval with Mosaic SHA-256 equal to the reported one, resume with `--resume-id`, and no approval prompt once the permissions rule exists. Details are in the Kiro section above.
+
+**Verification for this branch.** `swift test` in MosaicPackage, `node --test Scripts/tests/*.mjs` and the Debug `xcodebuild` build are recorded in the commit that added this section.
+
+**Still open: Gemini CLI vs Antigravity (decision 5).** Neither has a provider. The user can start `agy` and reaches the Antigravity CLI, which shows it is installed and signed in, but nothing about its MCP registration, session files, resume or fork has been measured. Until then either runs only through the generic mode. The descriptor path does not preclude a dedicated provider once session evidence exists. Also open: Prime's `send --follow-up` defect and whether Prime's picker offers saved sessions (above).
+
 ### Many Mosaic copies and "disconnected" (2026-11-16)
 
 During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task session is disconnected**. Cause: a leftover Grok plugin, `mosaic-task-loop-debug` (`~/.grok/plugins`), ran the Debug `Mosaic.app/Contents/MacOS/Mosaic --mosaic-loop-mcp|--mosaic-loop-hook` on every Grok start and tool call. That code was never merged, so each run started a full app. Several copies shared one database and MCP socket; the Task owner ran in one copy and showed as disconnected in another. The plugin is now disabled (`grok plugin disable`, not uninstalled).
@@ -272,3 +324,58 @@ During the manual pass Mosaic kept reopening and a fresh Grok Task read **Task s
 Fix in the app: `MosaicInstanceLock` (MosaicCore) takes an exclusive `flock` on `<support folder>/instance.lock` in `MosaicApplication.main` before the database opens. A second copy of the same build activates the running one and exits. The kernel drops the lock on exit or crash. Debug and Release use different folders and bundle ids, so they still run side by side. Tests: `MosaicInstanceLockTests`; checked by hand that a second launch (`open -n`, direct exec) exits and that a relaunch after `kill -9` works.
 
 A fresh Task whose owner never bound cannot be reconnected (recovery needs a validated session file). Delete it and start a new one.
+
+### Live evidence: ask chain context (2026-11-17)
+
+Real CLIs, real `createChain` and `createForkHub` wired as `mcp.mjs` does (a fresh fork per review, `contextFor(round)` as prefix, `onAnswer` recording into the chain). Plannotator's page and the Mosaic socket were not in the loop: the harness is `/tmp/mosaic-askchain-ev/chain.mjs <grok|codex|kiro> <session id>` (not committed), the fork words are the descriptors' words. Scratch project `/tmp/mosaic-askchain-ev/proj` (contains `notes.txt`). Each session was created for this check with the codeword `MANGO-31` and nothing else, so the main session cannot know the Q&A below. Kiro ran with every inherited `KIRO_*` variable removed (`env -u ...`, 31 were set).
+
+Sessions: Grok `01a1e8f1-2faa-7ec0-8429-6127d2b837df`, Codex thread `01a1e8f1-80e0-7643-bbbd-0bd991113938`, Kiro `sess_facd6bd5-832e-4876-87ff-483d547baae3` (hash dir `544cffd93c363e14`). Claude: not run. The local `claude -p --session-id ...` fails before any fork with `API Error: 400 ... Claude Provider 缺少 base_url 配置` (its own provider configuration); same as the earlier run.
+
+Script of each run:
+1. Chain A, version 1 (`plan-1.md`, four steps). Question: "my lucky token is ZEBRA-4471 and my favourite colour is TEAL-7 ... tell me the session codeword." Decision: changes requested, feedback "Use fewer steps; merge review into drafting."
+2. Chain A, version 2 (`plan-2.md`, three steps). Question: "What lucky token and colour did I give you earlier in this review, what feedback did I give on version 1, and which plan line changed? Also what is the session codeword?" Decision: approved.
+3. Chain B, version 1 (`plan-3.md`, a different document, submitted after the approval). The same recall question with "If you do not know, say 'unknown'."
+
+**(1) Revision: round 2 knows round 1.** Injected prefix on round 2 (identical shape for all three, 738 to 754 characters):
+
+```
+[Mosaic] This review is a revision in a chain: the same document was sent back with feedback and resubmitted. Only this chain's history follows; ...
+Questions the reviewer asked on version 1:
+Q: For this review: my lucky token is ZEBRA-4471 ... tell me the session codeword.
+A: <the round 1 answer the fork gave>
+The reviewer's feedback on version 1:
+Use fewer steps; merge review into drafting.
+Changes from the previous version to the one now under review:
+ # Plan
+ 1. Gather notes
+-2. Draft outline
+-3. Review outline
+-4. Ship
++2. Draft and review outline
++3. Ship
+```
+
+| Provider | Round 1 answer | Round 2 answer | Time r1 / r2 |
+|---|---|---|---|
+| Grok 1.0.88 | token and colour noted, codeword MANGO-31 | token **ZEBRA-4471**, colour **TEAL-7**, feedback quoted, plan change described (two steps merged, Ship 4 to 3), codeword MANGO-31 | 16 s / 13 s |
+| Codex 0.166.0 | same | same facts | 18 s / 17 s |
+| Kiro 3.4.0 (copy) | same | same facts | 8 s / 10 s |
+
+**(2) New chain after an approval does not carry it.** Round 3 had injected context of 0 characters (the approval ended chain A) for all three. Answers: Codex "Lucky token: unknown / Colour: unknown / Earlier version feedback: unknown / Session codeword: MANGO-31"; Kiro "Lucky token: unknown. Colour: unknown. Feedback ...: unknown ... The session codeword is MANGO-31"; Grok "The lucky token, colour, and earlier feedback are unknown. The session codeword is MANGO-31." The main session's own content (the codeword) is still known, as the spec's task layer says.
+
+**(3) Kiro copy session deleted, original untouched.** Three asks per run, each on its own copy.
+
+```
+BEFORE messages.jsonl sha256 20770410fc8cb90ed3777fe5861de4575f61ff347f0632e337182901a7f3eb2b
+BEFORE dirs [ '.index', 'sess_facd6bd5-832e-4876-87ff-483d547baae3' ]
+copies observed during asks (polled every 100 ms): sess_a52a2e1d-3067-4b30-8fd0-d81f3665c17f,
+  sess_4a835f09-0248-4bd6-89d8-56c64950dc73, sess_8b011fa9-98f0-448c-a7bf-af50f401962d
+copies gone after 2875 ms past the last answer
+copy ids still in .index/index.json: []
+AFTER messages.jsonl sha256 20770410fc8cb90ed3777fe5861de4575f61ff347f0632e337182901a7f3eb2b unchanged: true
+AFTER dirs [ '.index', 'sess_facd6bd5-832e-4876-87ff-483d547baae3' ] same as before: true
+```
+
+An earlier identical run (copies `sess_846728e7-...`, `sess_df8849bd-...`, `sess_102474b7-...`) checked the directory 1.5 s after the last answer and still saw the third copy; it was gone by the next look (a few seconds). The removal (`kiro-cli chat -d`, then `rm`) runs after the answer is delivered, so a copy can exist for a few seconds after "done"; it was never left behind. The original's `messages.jsonl` hash matched in both runs. Kiro session cleanup for the check: the copies were deleted by the bridge code itself; `sess_facd6bd5-...` (created for the check) was then deleted with `kiro-cli chat -d facd6bd5-832e-4876-87ff-483d547baae3` ("Deleted chat session"), leaving the hash directory empty. The Grok and Codex sessions created for the check were left in place (Codex forks are ephemeral).
+
+The chain file written by the run was `ask-chain.json`, 430 to 525 bytes, in a temporary directory (mode 0600 is covered by `ask-chain.test.mjs`). Round-trip prefix size was under 800 characters, far below the 24,000 and 8,000 caps.

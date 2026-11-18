@@ -479,7 +479,8 @@ struct AgentToolTests {
     let harness = try await makeHarness()
     let schema = try harness.tool("mosaic_create_tile").inputSchema
     let agentEnum = try #require(schema["properties"]?["agent"]?["enum"]?.arrayValue)
-    #expect(Set(agentEnum.compactMap(\.stringValue)) == Set(AgentTool.allCases.map(\.rawValue)))
+    #expect(Set(agentEnum.compactMap(\.stringValue)) == Set(AgentTool.tileChoices.map(\.rawValue)))
+    #expect(!agentEnum.compactMap(\.stringValue).contains("kiro"))
 
     let payload = try await harness.call(
       "mosaic_create_tile",

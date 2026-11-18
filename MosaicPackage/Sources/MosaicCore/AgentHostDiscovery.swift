@@ -45,7 +45,7 @@ public enum AgentHostDiscovery {
         )
       }
       switch tool {
-      case .grok, .pi, .prime:
+      case .grok, .pi, .prime, .kiro, .generic:
         continue
       case .claude:
         if let id = locator.newestClaudeSessionID(

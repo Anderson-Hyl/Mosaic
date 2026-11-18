@@ -55,7 +55,8 @@ public enum TaskSessionBinding {
     return configuration
   }
 
-  /// Pi (review bridge), Codex, Grok and Claude (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
+  /// Pi (review bridge), Codex, Grok, Claude and Kiro (blocking MCP) and Prime (`plannotator-prime`) have a review adapter.
+  /// A generic CLI is never offered: its id is Mosaic's own and nothing validates a session for it.
   /// Do not offer a conversation that would enter Task
   /// without a way to open a review. A Prime conversation is offered only with
   /// an explicit durable ID and a session file that validates for that ID.
@@ -70,6 +71,7 @@ public enum TaskSessionBinding {
       case .codex: return codexReference(for: configuration) != nil
       case .grok: return grokReference(for: configuration) != nil
       case .claude: return claudeReference(for: configuration) != nil
+      case .kiro: return kiroReference(for: configuration) != nil
       default: return false
       }
     }
@@ -103,6 +105,16 @@ public enum TaskSessionBinding {
       let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
     else { return nil }
     return try? ClaudeTaskSessionReference(
+      sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
+  }
+
+  /// The exact Kiro session named by a configuration: the id adopted from its
+  /// session lock and the `session.json` that validates for it.
+  public static func kiroReference(for configuration: AgentTileConfiguration) -> KiroTaskSessionReference? {
+    guard configuration.tool == .kiro, let sessionID = configuration.sessionID,
+      let sessionFile = configuration.sessionFile, let directory = configuration.workingDirectory
+    else { return nil }
+    return try? KiroTaskSessionReference(
       sessionID: sessionID, sessionFile: sessionFile, workingDirectory: directory)
   }
 
