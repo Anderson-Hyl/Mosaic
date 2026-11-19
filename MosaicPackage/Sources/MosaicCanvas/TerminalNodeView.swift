@@ -417,7 +417,10 @@ final class TerminalNodeView: NSView {
     let subject = launchSubject ?? "shell"
     let message: String
     let action: String?
-    if appliedNode?.agentConfiguration?.requiresExplicitResume == true, !sessions.isRunning(nodeID) {
+    if sessions.restartingIntoTask.contains(nodeID), !sessions.isRunning(nodeID) {
+      message = "Restarting \(subject) in Task on the same conversation…"
+      action = nil
+    } else if appliedNode?.agentConfiguration?.requiresExplicitResume == true, !sessions.isRunning(nodeID) {
       message = "Task session is disconnected. Reconnect its exact conversation before continuing."
       action = nil
     } else if let lastExitCode {

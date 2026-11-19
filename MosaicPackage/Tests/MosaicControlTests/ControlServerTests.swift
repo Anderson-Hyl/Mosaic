@@ -27,6 +27,26 @@ struct ControlServerTests {
     }
   }
 
+  /// Terminal shells must not inherit the control listener (see
+  /// `SocketCloseOnExecTests` in MosaicMCPTests).
+  @Test func listenerIsCloseOnExec() async throws {
+    try await withServer { path in
+      let listeners = (0..<Int32(getdtablesize())).filter { fd in
+        var address = sockaddr_un()
+        var length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let ok = withUnsafeMutablePointer(to: &address) {
+          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard ok == 0, address.sun_family == sa_family_t(AF_UNIX) else { return false }
+        return withUnsafeBytes(of: address.sun_path) { raw in
+          String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        } == path
+      }
+      #expect(!listeners.isEmpty)
+      for fd in listeners { #expect(fcntl(fd, F_GETFD) & FD_CLOEXEC != 0) }
+    }
+  }
+
   private func withServer(_ body: (String) async throws -> Void) async throws {
     let path = NSTemporaryDirectory() + "mosaic-control-\(UUID().uuidString.prefix(8)).sock"
     let server = ControlServer(path: path)

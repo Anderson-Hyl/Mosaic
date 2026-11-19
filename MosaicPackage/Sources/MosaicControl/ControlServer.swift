@@ -40,6 +40,11 @@ public final class ControlServer: @unchecked Sendable {
 
       let fd = socket(AF_UNIX, SOCK_STREAM, 0)
       guard fd >= 0 else { return }
+      // Not inherited by terminal shells (see MCPSocketServer).
+      guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
+        close(fd)
+        return
+      }
 
       var address = sockaddr_un()
       address.sun_family = sa_family_t(AF_UNIX)
@@ -102,6 +107,10 @@ public final class ControlServer: @unchecked Sendable {
     while true {
       let client = accept(listener, nil, nil)
       guard client >= 0 else { return }
+      guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0 else {
+        close(client)
+        continue
+      }
       handle(client)
     }
   }

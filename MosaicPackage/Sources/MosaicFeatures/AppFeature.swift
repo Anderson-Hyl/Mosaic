@@ -790,6 +790,9 @@ public struct AppFeature {
     case taskCreated(MosaicTask, AgentTileConfiguration)
     case taskFailed(String, ownerID: CanvasNodeID, configuration: AgentTileConfiguration)
     case taskCreationCleanedUp(UUID)
+    /// Continue in Task could not resume with the bridge: delete the Task it
+    /// just created and put the owner back to `restored`.
+    case taskContinueRolledBack(MosaicTask, restored: CanvasNode)
     case taskReviewReceived(id: CanvasNodeID, taskID: UUID)
     case roomLoadFailed
     case soundtrackLoaded(RoomSoundtrack?)
@@ -3441,6 +3444,23 @@ public struct AppFeature {
         guard isCurrent else { return .none }
         state.taskError = message
         return .none
+
+      case let .taskContinueRolledBack(task, restored):
+        state.tasks.removeAll { $0.id == task.id }
+        state.canvas.taskSessionTileIDs = Set(state.tasks.map(\.sessionTileID))
+        if var owner = state.canvas.nodes[id: task.sessionTileID] {
+          owner.kind = restored.kind
+          owner.content = restored.content
+          owner.profile = restored.profile
+          state.canvas.nodes[id: owner.id] = owner
+        }
+        let save = persistCanvasEffect(state: state)
+        return .merge(save, .run { _ in
+          await withErrorReporting {
+            try await TaskStore.cancelCreation(
+              taskID: task.id, ownerID: task.sessionTileID, originalOwner: restored)
+          }
+        })
 
       case let .taskCreationCleanedUp(requestID):
         guard state.pendingTaskRequestID == requestID else { return .none }

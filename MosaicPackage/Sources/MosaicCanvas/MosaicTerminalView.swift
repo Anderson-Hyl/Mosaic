@@ -10,6 +10,15 @@ final class MosaicTerminalView: LocalProcessTerminalView {
   var onUserInput: (() -> Void)?
   var onOutput: (() -> Void)?
   var onProcessTerminated: ((Int32?) -> Void)?
+  /// True while Mosaic itself is writing to the PTY, so attention does not
+  /// read it as the user answering.
+  private(set) var isSendingFromMosaic = false
+
+  func sendFromMosaic(_ text: String) {
+    isSendingFromMosaic = true
+    defer { isSendingFromMosaic = false }
+    send(txt: text)
+  }
 
   /// `LocalProcessTerminalView` never declares `bell`, so the protocol
   /// witness is the extension default (`NSSound.beep()`). A subclass method

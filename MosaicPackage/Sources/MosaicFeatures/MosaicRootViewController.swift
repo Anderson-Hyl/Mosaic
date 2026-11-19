@@ -1,4 +1,5 @@
 import AppKit
+import os
 import ComposableArchitecture
 import Dependencies
 import IdentifiedCollections
@@ -31,6 +32,9 @@ public final class MosaicRootViewController: NSViewController {
   private var windowPicker: WindowPickerViewController?
   private var webAddressSheet: WebAddressSheetViewController?
   private var taskStartSheet: TaskStartViewController?
+  /// Continue in Task is creating a Task for this tile through the Start
+  /// Task actions; the form must not appear meanwhile.
+  private var continuingTaskOwner: CanvasNodeID?
   private var taskChromeOrigin: (inspector: Bool, sidebarOverlay: Bool)?
   private var worktreeSheet: WorktreeSheetViewController?
   private var roomCloseConfirm: RoomCloseViewController?
@@ -266,6 +270,9 @@ public final class MosaicRootViewController: NSViewController {
     terminalSessions.needsPrimeSession = { [weak self] id in
       guard let configuration = self?.store.canvas.nodes[id: id]?.agentConfiguration else { return false }
       return configuration.tool == .prime && configuration.sessionFile == nil
+    }
+    terminalSessions.isTaskSession = { [weak self] id in
+      self?.store.tasks.contains(where: { $0.sessionTileID == id }) ?? false
     }
     terminalSessions.onHostedAgent = { [weak self] id, configuration in
       self?.store.send(.canvas(.bindHostedAgent(id, configuration)))
@@ -1296,6 +1303,12 @@ public final class MosaicRootViewController: NSViewController {
     canvas.onStartTask = { [weak self] id in
       self?.store.send(.taskStartRequested(id))
     }
+    canvas.onContinueInTask = { [weak self] id in
+      self?.continueInTask(from: id)
+    }
+    canvas.canContinueInTask = { [weak self] id in
+      self?.canContinueInTask(id) ?? false
+    }
     canvas.onStartTaskAtPoint = { [weak self] point, viewport in
       self?.store.send(.taskStartAtPointRequested(point, viewport: viewport))
     }
@@ -1306,6 +1319,12 @@ public final class MosaicRootViewController: NSViewController {
       guard let self, let task = self.store.tasks.first(where: { $0.sessionTileID == ownerID }),
         let owner = self.store.canvas.nodes[id: ownerID]
       else { return }
+      // Never a second writer next to processes an earlier stop could not end.
+      guard self.terminalSessions.lingeringProcesses(for: ownerID).isEmpty else {
+        return self.showStatusToast(
+          ContinueInTaskCoordinator.Refusal.lingering(owner.agentTool).localizedDescription,
+          theme: MosaicTheme(tint: self.store.tint))
+      }
       do {
         if owner.agentTool == .codex {
           try self.codexTasks.start(task: task, owner: owner, recovering: true)
@@ -1769,6 +1788,200 @@ public final class MosaicRootViewController: NSViewController {
     }
   }
 
+  private static let continueLog = Logger(subsystem: "com.stareraadaspace.mosaic", category: "ContinueInTask")
+
+  /// See `ContinueInTaskCoordinator` for the order and why.
+  private func continueInTask(from id: CanvasNodeID) {
+    let coordinator = ContinueInTaskCoordinator(environment: continueInTaskEnvironment())
+    Task { @MainActor in await coordinator.run(id) }
+  }
+
+  /// Cheap check for the tile menu: an agent runs in the tile and shows an
+  /// exact conversation. Session files are only looked up on use.
+  private func canContinueInTask(_ id: CanvasNodeID) -> Bool {
+    guard let node = store.canvas.nodes[id: id], node.kind == .terminal || node.kind == .agent,
+      !store.tasks.contains(where: { $0.sessionTileID == id }),
+      let live = terminalSessions.liveAgent(for: id)
+    else { return false }
+    if let stored = node.agentConfiguration?.tool, stored != live.tool { return false }
+    switch live.tool {
+    case .grok, .codex, .claude, .pi: return live.sessionID != nil
+    case .kiro: return true
+    case .prime: return node.agentConfiguration.map { TaskSessionBinding.primeReference(for: $0) != nil } ?? false
+    default: return false
+    }
+  }
+
+  private func continueInTaskEnvironment() -> ContinueInTaskCoordinator.Environment {
+    typealias Refusal = ContinueInTaskCoordinator.Refusal
+    let theme = MosaicTheme(tint: store.tint)
+    return .init(
+      blocker: { [weak self] id in
+        guard let self else { return .busy }
+        if self.store.tasks.contains(where: { $0.sessionTileID == id }) { return .alreadyTask }
+        if self.store.taskStart != nil || self.store.pendingTaskOwner != nil || self.continuingTaskOwner != nil {
+          return .busy
+        }
+        if !self.terminalSessions.lingeringProcesses(for: id).isEmpty {
+          return .lingering(self.store.canvas.nodes[id: id]?.agentTool)
+        }
+        return nil
+      },
+      conversation: { [weak self] id in
+        guard let self else { return .failure(.noAgent) }
+        return self.liveConversation(in: id)
+      },
+      preflight: { [weak self] configuration in
+        guard let self, let directory = configuration.workingDirectory else { throw Refusal.changed }
+        switch configuration.tool {
+        case .grok: try self.grokTasks.checkDependencies(directory: directory)
+        case .codex: try self.codexTasks.checkDependencies(directory: directory)
+        case .claude: try self.claudeTasks.checkDependencies(directory: directory)
+        case .kiro: try self.kiroTasks.checkDependencies(directory: directory)
+        case .pi: try self.piTasks.checkDependencies(directory: directory)
+        default: throw Refusal.unsupported(configuration.tool)
+        }
+      },
+      confirm: { [weak self] tool in
+        guard let self else { return false }
+        let alert = NSAlert()
+        alert.messageText = "Continue in Task?"
+        alert.informativeText = "\(tool.title) restarts on this same conversation so Task reviews can reach it. "
+          + "The conversation is kept; anything it is doing right now is stopped."
+        alert.addButton(withTitle: "Restart and Enter Task")
+        alert.addButton(withTitle: "Cancel")
+        guard let window = self.view.window else { return alert.runModal() == .alertFirstButtonReturn }
+        return await withCheckedContinuation { continuation in
+          alert.beginSheetModal(for: window) { response in
+            continuation.resume(returning: response == .alertFirstButtonReturn)
+          }
+        }
+      },
+      bind: { [weak self] id, configuration in
+        guard let self else { return nil }
+        self.store.send(.canvas(.bindHostedAgent(id, configuration)))
+        guard let node = self.store.canvas.nodes[id: id],
+          node.agentConfiguration?.sessionID == configuration.sessionID,
+          node.agentConfiguration?.sessionFile == configuration.sessionFile
+        else { return nil }
+        return node
+      },
+      stop: { [weak self] id in
+        guard let self else { return [] }
+        return await self.terminalSessions.hangUp(for: id)
+      },
+      createTask: { [weak self] id, configuration in
+        guard let self else { throw Refusal.changed }
+        self.continuingTaskOwner = id
+        defer { self.continuingTaskOwner = nil }
+        // Binding renames a default "Terminal" tile after its agent; use that.
+        let title = self.store.canvas.nodes[id: id]?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.store.send(.taskStartRequested(id))
+        await self.store.send(.taskSubmitted(
+          title: title.isEmpty ? configuration.tool.title : title,
+          goal: "Continue this conversation as a Task.",
+          sessionTileID: id, displayedConfiguration: configuration)).finish()
+        if let task = self.store.tasks.first(where: { $0.sessionTileID == id }) { return task }
+        let message = self.store.taskError ?? "The Task could not be created."
+        self.store.send(.taskStartCancelled)
+        throw TaskCreationFailure(message: message)
+      },
+      start: { [weak self] task, id in
+        guard let self, let owner = self.store.canvas.nodes[id: id] else { throw Refusal.changed }
+        switch owner.agentTool {
+        case .grok: try self.grokTasks.start(task: task, owner: owner, recovering: true, continuing: true)
+        case .codex: try self.codexTasks.start(task: task, owner: owner, recovering: true, continuing: true)
+        case .claude: try self.claudeTasks.start(task: task, owner: owner, recovering: true, continuing: true)
+        case .kiro: try self.kiroTasks.start(task: task, owner: owner, recovering: true, continuing: true)
+        case .pi: try self.piTasks.start(task: task, owner: owner, recovering: true)
+        default: throw Refusal.unsupported(owner.agentTool ?? .generic)
+        }
+        self.canvasController?.refreshTerminalSession(for: id)
+      },
+      rollBack: { [weak self] task, restored in
+        await self?.store.send(.taskContinueRolledBack(task, restored: restored)).finish()
+      },
+      relaunch: { [weak self] id in
+        guard let self, let node = self.store.canvas.nodes[id: id] else { return }
+        let directory = node.agentConfiguration?.workingDirectory
+        if let plan = AgentLaunch.plan(node: node, workingDirectory: directory) {
+          self.terminalSessions.startOrReuse(for: id, workingDirectory: directory, startupCommand: plan.command)
+        }
+        self.canvasController?.refreshTerminalSession(for: id)
+      },
+      enter: { [weak self] id in
+        guard let self else { return }
+        let viewport = self.canvasController?.cameraViewport ?? self.store.canvas.viewport
+        self.store.send(.taskImmersionRequested(ownerID: id, viewport: viewport))
+      },
+      setRestarting: { [weak self] id, restarting in
+        self?.terminalSessions.setRestartingIntoTask(id, restarting)
+        self?.canvasController?.refreshTerminalSession(for: id)
+      },
+      report: { [weak self] message in self?.showStatusToast(message, theme: theme) },
+      log: { message in Self.continueLog.notice("\(message, privacy: .public)") }
+    )
+  }
+
+  private struct TaskCreationFailure: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+  }
+
+  /// The exact conversation running in a tile: the id the process shows, the
+  /// session file that validates for it, and the folder. Never a stored
+  /// guess: a stored id that the running process does not confirm is ignored.
+  private func liveConversation(
+    in id: CanvasNodeID
+  ) -> Result<ContinueInTaskCoordinator.Conversation, ContinueInTaskCoordinator.Refusal> {
+    guard let node = store.canvas.nodes[id: id], node.kind == .terminal || node.kind == .agent,
+      let live = terminalSessions.liveAgent(for: id)
+    else { return .failure(.noAgent) }
+    let stored = node.agentConfiguration
+    if let stored, stored.tool != live.tool { return .failure(.changed) }
+    var configuration = stored ?? AgentTileConfiguration(tool: live.tool)
+    let folders = [live.workingDirectory, stored?.workingDirectory].compactMap { $0 }
+    switch live.tool {
+    case .prime:
+      guard let stored, TaskSessionBinding.primeReference(for: stored) != nil else {
+        return .failure(.noExactID(.prime))
+      }
+      return .success(.init(configuration: stored, restarts: false))
+    case .kiro:
+      for folder in folders {
+        if let reference = KiroTaskSessionReference.locate(pids: live.processIDs, workingDirectory: folder) {
+          configuration.sessionID = reference.sessionID
+          configuration.sessionFile = reference.sessionFile
+          configuration.workingDirectory = folder
+          return .success(.init(configuration: configuration, restarts: true))
+        }
+      }
+      return .failure(.notOnDisk(.kiro))
+    case .grok, .codex, .claude, .pi:
+      guard let sessionID = live.sessionID else { return .failure(.noExactID(live.tool)) }
+      for folder in folders {
+        let file: String? = switch live.tool {
+        case .grok: GrokTaskSessionReference.locate(sessionID: sessionID, workingDirectory: folder)?.sessionFile
+        case .codex: CodexTaskSessionReference.locate(sessionID: sessionID, workingDirectory: folder)?.sessionFile
+        case .claude: ClaudeTaskSessionReference.locate(sessionID: sessionID, workingDirectory: folder)?.sessionFile
+        default: stored?.sessionID == sessionID ? stored?.sessionFile.flatMap { file in
+          (try? PiTaskSessionReference(sessionID: sessionID, sessionFile: file, workingDirectory: folder)) != nil
+            ? file : nil
+        } : nil
+        }
+        if let file {
+          configuration.sessionID = sessionID
+          configuration.sessionFile = file
+          configuration.workingDirectory = folder
+          return .success(.init(configuration: configuration, restarts: true))
+        }
+      }
+      return .failure(.notOnDisk(live.tool))
+    default:
+      return .failure(.unsupported(live.tool))
+    }
+  }
+
   private func launchPendingPiTask() {
     guard let id = store.taskLaunchRequested else { return }
     store.send(.taskLaunchConsumed)
@@ -1941,7 +2154,8 @@ public final class MosaicRootViewController: NSViewController {
       windowPicker = nil
     }
 
-    if let target = store.taskStart, taskStartSheet == nil {
+    if let target = store.taskStart, taskStartSheet == nil, store.pendingTaskOwner == nil,
+      continuingTaskOwner == nil {
       let availableOwners = TaskSessionBinding.availableOwners(
         in: Array(store.canvas.nodes), tasks: store.tasks
       )

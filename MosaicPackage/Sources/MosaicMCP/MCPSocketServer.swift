@@ -44,6 +44,14 @@ public final class MCPSocketServer: @unchecked Sendable {
 
       let fd = socket(AF_UNIX, SOCK_STREAM, 0)
       guard fd >= 0 else { throw MCPSocketError.posix(operation: "socket", errno: errno) }
+      // Terminal tiles fork shells from this process. Without close-on-exec
+      // every child (and any daemon it leaves behind) holds the listener, and
+      // the next launch sees a live socket and cannot start.
+      guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
+        let code = errno
+        close(fd)
+        throw MCPSocketError.posix(operation: "fcntl", errno: code)
+      }
       var identity: SocketFileIdentity?
       var started = false
       defer {
@@ -120,6 +128,7 @@ public final class MCPSocketServer: @unchecked Sendable {
     let probe = socket(AF_UNIX, SOCK_STREAM, 0)
     guard probe >= 0 else { throw MCPSocketError.posix(operation: "socket", errno: errno) }
     defer { close(probe) }
+    _ = fcntl(probe, F_SETFD, FD_CLOEXEC)
     guard fcntl(probe, F_SETFL, O_NONBLOCK) == 0 else {
       throw MCPSocketError.posix(operation: "fcntl", errno: errno)
     }
@@ -144,6 +153,10 @@ public final class MCPSocketServer: @unchecked Sendable {
   private func acceptPending(listenerFD: Int32) {
     while true {
       let clientFD = accept(listenerFD, nil, nil)
+      if clientFD >= 0, fcntl(clientFD, F_SETFD, FD_CLOEXEC) != 0 {
+        close(clientFD)
+        continue
+      }
       guard clientFD >= 0 else {
         // EWOULDBLOCK or a transient error; the read source fires again when
         // the next client arrives.

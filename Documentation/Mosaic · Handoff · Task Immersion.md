@@ -379,3 +379,35 @@ AFTER dirs [ '.index', 'sess_facd6bd5-832e-4876-87ff-483d547baae3' ] same as bef
 An earlier identical run (copies `sess_846728e7-...`, `sess_df8849bd-...`, `sess_102474b7-...`) checked the directory 1.5 s after the last answer and still saw the third copy; it was gone by the next look (a few seconds). The removal (`kiro-cli chat -d`, then `rm`) runs after the answer is delivered, so a copy can exist for a few seconds after "done"; it was never left behind. The original's `messages.jsonl` hash matched in both runs. Kiro session cleanup for the check: the copies were deleted by the bridge code itself; `sess_facd6bd5-...` (created for the check) was then deleted with `kiro-cli chat -d facd6bd5-832e-4876-87ff-483d547baae3` ("Deleted chat session"), leaving the hash directory empty. The Grok and Codex sessions created for the check were left in place (Codex forks are ephemeral).
 
 The chain file written by the run was `ask-chain.json`, 430 to 525 bytes, in a temporary directory (mode 0600 is covered by `ask-chain.test.mjs`). Round-trip prefix size was under 800 characters, far below the 24,000 and 8,000 caps.
+
+## Continue in Task and review wake-up (2026-11)
+
+### Continue in Task
+
+Tile menu, next to Start Task… (which always opens the form). Turns the conversation running in the tile into a Task with no form. Orchestration is `ContinueInTaskCoordinator` (all side effects injected; `ContinueInTaskCoordinatorTests`). Order:
+
+1. **Exact conversation from the running process only** (`TerminalSessionStore.liveAgent`, `LiveSessionEvidence`): a `--session-id`/`--resume`/`resume`/Grok `-s`/`-r` argument, a session file the process holds open (Codex rollout, Claude `<id>.jsonl`, Grok session folder), Grok's active-session row for a tree pid, or Kiro's session lock pid. More than one id or none means not offered. A stored id the process does not confirm is ignored (it may be a recency adoption). User decision: no Mosaic-injected ids for hand-typed agents; a bare `claude` typed in a shell is therefore not offered, and a bare `codex` is offered only when its rollout file is open inside the tile's tree. Prime needs its stored validated reference and is bound without a restart (its reviews run outside the agent), then enters Task.
+2. Provider dependency checks. Nothing changed yet.
+3. Confirmation dialog, then re-check that the conversation is unchanged and no other start is in flight.
+4. `TerminalSessionStore.hangUp`: SIGHUP → SIGTERM → SIGKILL on the tile tree, re-read between steps (an interactive login shell ignores the SIGTERM `closeSession` sends; zombies count as gone). Survivors keep the session open and are held in `lingeringProcesses`; no Task is created and Reconnect Task refuses while any survive.
+5. Create the Task (Start Task actions; the form is suppressed by `continuingTaskOwner`). On failure the conversation is resumed as it was (`AgentLaunch.plan`).
+6. Resume with the Task bridge (`start(recovering: true, continuing: true)`). On failure `taskContinueRolledBack` deletes the Task and restores the tile, then the conversation is resumed as it was.
+7. Enter Task immersion. While 4–6 run the tile reads "Restarting … in Task" (`restartingIntoTask`), not "disconnected".
+
+The folder is the agent process's own cwd first (the shell may have `cd`'d), then the stored folder. Prompt: Continue in Task ends with `TaskProviderDescriptor.continueGuidance` (continue only an unfinished user request, otherwise reply once and wait); Reconnect Task keeps "Continue this conversation where it stopped." (user decision). Diagnostics: `log show --predicate 'category == "ContinueInTask"'`.
+
+### Review wake-up outside Task mode
+
+`ReviewExitWatch` tracks `plannotator annotate|review` processes in each tile's tree (from the probe's single process-table read per tick). When one ends Mosaic types `ReviewExitWatch.wakeMessage`, a fixed line with nothing from the review's command line, and presses Enter. Always on (user decision, no setting). Sent only when an agent process is alive in the tree at send time (never a bare shell), the tile is not Task-owned and not `waiting` (it may be an approval prompt), and there has been no user input or output for 2 s; otherwise it stays pending and is dropped when the agent goes away. Mosaic's own keystrokes do not count as user input for attention. Tests: `ReviewExitWatchTests`, `ReviewWakeGateTests`.
+
+### Sockets are close-on-exec
+
+The MCP and control listeners, accepted clients, the stale-socket probe and `TaskReviewBrowserClient` set `FD_CLOEXEC`; a listener that cannot be flagged fails to start. Before this every terminal child inherited the listeners, and a Codex app-server daemon started in a tile outlived the app and kept answering on `mcp.sock`, so the next launch could not start its server and every Task bridge reported "not installed". Darwin has no atomic `SOCK_CLOEXEC`, so a fork in the instant between `socket()` and `fcntl` can still inherit. Tests: `SocketCloseOnExecTests`, `ControlServerTests.listenerIsCloseOnExec`.
+
+### Debug icon
+
+Debug builds use `Mosaic/AppIconDebug.icon` (orange copy of the app icon); Release excludes it (`EXCLUDED_SOURCE_FILE_NAMES`). The SVGs are duplicated, not shared.
+
+### Validation
+
+New suites pass: `ContinueInTaskCoordinatorTests`, `LiveSessionEvidenceTests`, `ReviewExitWatchTests`, `ReviewWakeGateTests`, `TerminalHangUpTests`, `SocketCloseOnExecTests`, `ControlServerTests`, `MCPSocketServerTests`, `TaskReviewBrowserClientTests`. Debug build succeeds with no new warnings. Live trials by the user before the review fixes: Grok and Kiro (after the cwd fix) entered Task. Codex, Claude and Pi Continue in Task not tried live. A survivor that outlives SIGKILL is not covered by a test. Review: `.agents/reviews/semantic-review-multi-model/2026-11-18_16-49-52/final-report.md`.

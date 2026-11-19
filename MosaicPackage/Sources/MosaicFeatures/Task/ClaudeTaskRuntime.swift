@@ -79,7 +79,7 @@ final class ClaudeTaskRuntime {
 
   /// Fresh launch (`recovering == false`) starts the id Mosaic chose; recovery
   /// resumes exactly the bound id, never "latest".
-  func start(task: MosaicTask, owner: CanvasNode, recovering: Bool) throws {
+  func start(task: MosaicTask, owner: CanvasNode, recovering: Bool, continuing: Bool = false) throws {
     guard let configuration = owner.agentConfiguration, configuration.tool == .claude,
       let sessionID = configuration.sessionID,
       let directory = configuration.workingDirectory, owner.id == task.sessionTileID
@@ -119,7 +119,7 @@ final class ClaudeTaskRuntime {
     ]]]
     try JSONSerialization.data(withJSONObject: mcpConfig).write(to: mcpConfigFile, options: .atomic)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: mcpConfigFile.path)
-    let prompt = recovering ? Self.resumeInstruction : Self.initialInstruction(task: task)
+    let prompt = recovering ? (continuing ? Self.continueInstruction : Self.resumeInstruction) : Self.initialInstruction(task: task)
     let descriptor = TaskProviderDescriptor.claude
     let words = [quote(claude)] + descriptor.words(
       recovering: recovering,
@@ -230,6 +230,8 @@ final class ClaudeTaskRuntime {
   static let bindInstruction = "Mosaic Task: your first action must be a call to the \(descriptor.toolName(TaskProviderDescriptor.bindTool)) tool (no arguments). It confirms this exact conversation to Mosaic; do nothing else before it succeeds."
   static let reviewInstruction = "When Markdown is ready for review (an implementation plan, explanation, exercises, or learning notes), call \(descriptor.toolName(TaskProviderDescriptor.submitPlanTool)) with the Markdown text. It opens Plannotator in Mosaic and returns the reviewer's decision to you in this same conversation; the call blocks until the reviewer decides. An approval applies only to the exact reviewed text and does not by itself authorize implementation unless that text is the agreed implementation plan. On feedback, revise and resubmit."
   static let resumeInstruction = bindInstruction + " " + reviewInstruction + " Continue this conversation where it stopped."
+  /// Continue in Task resumes a live conversation that usually has nothing pending.
+  static let continueInstruction = bindInstruction + " " + reviewInstruction + " " + TaskProviderDescriptor.continueGuidance
 
   static func initialInstruction(task: MosaicTask) -> String {
     bindInstruction + " Treat the Task title and goal as a discussion starting point. Creating a Task does not by itself authorize repository exploration or changes. If the intent is vague, clarify it before exploring the repository. " + reviewInstruction

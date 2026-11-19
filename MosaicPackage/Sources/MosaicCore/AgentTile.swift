@@ -199,6 +199,16 @@ public struct AgentSessionLocator: Equatable, Sendable {
     grokSession(matchingPids: pids)?.sessionID
   }
 
+  /// Every distinct Grok session id whose active-session row names one of
+  /// `pids`. More than one means the process cannot be tied to a single
+  /// conversation; callers that need exactness must treat that as unknown.
+  public func grokSessionIDs(matchingPids pids: Set<Int32>) -> Set<UUID> {
+    guard !pids.isEmpty else { return [] }
+    return Set(grokActiveSessions().compactMap { row in
+      pids.contains(row.pid) ? UUID(uuidString: row.sessionID) : nil
+    })
+  }
+
   public func grokSession(matchingPids pids: Set<Int32>) -> LocatedAgentSession? {
     guard !pids.isEmpty else { return nil }
     let matches = grokActiveSessions().compactMap { row -> (UUID, String, String?)? in

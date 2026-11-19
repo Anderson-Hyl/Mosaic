@@ -141,6 +141,10 @@ public struct TaskProviderDescriptor: Equatable, Sendable {
 
   public static let launchFileVariable = "MOSAIC_TASK_LAUNCH_FILE"
   public static let bindTool = "mosaic_task_bind"
+  /// Closes the prompt of Continue in Task, which resumes a live conversation
+  /// that usually has nothing pending. "Continue where it stopped" (Reconnect
+  /// Task's wording) sent agents off exploring on their own there.
+  public static let continueGuidance = "If this conversation has an unfinished request from the user, continue it. Otherwise do not explore, read files or start any work: reply in one short sentence that the Task is connected, then wait for the user's next message."
   public static let submitPlanTool = "mosaic_submit_plan"
 
   public func toolName(_ name: String) -> String { toolNamePrefix + name }

@@ -63,7 +63,11 @@ targets:
         excludes:
           - "**/*.entitlements"
           - "AppIcon.icon"
+          - "AppIconDebug.icon"
       - path: Mosaic/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: Mosaic/AppIconDebug.icon
         type: file
         buildPhase: resources
     info:
@@ -106,6 +110,8 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic.debug
           MOSAIC_DISPLAY_NAME: Mosaic Debug
+          # Orange icon so it cannot be mistaken for the installed app.
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
           CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Debug.entitlements
           CODE_SIGN_STYLE: Automatic
           DEVELOPMENT_TEAM: J24ZKG6Q2X
@@ -116,6 +122,8 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: com.stareraadaspace.mosaic
           MOSAIC_DISPLAY_NAME: Mosaic
           CODE_SIGN_ENTITLEMENTS: Mosaic/Mosaic.Release.entitlements
+          # The orange Debug icon is not shipped.
+          EXCLUDED_SOURCE_FILE_NAMES: AppIconDebug.icon
           CODE_SIGN_STYLE: Automatic
           DEVELOPMENT_TEAM: J24ZKG6Q2X
           SWIFT_OPTIMIZATION_LEVEL: -O

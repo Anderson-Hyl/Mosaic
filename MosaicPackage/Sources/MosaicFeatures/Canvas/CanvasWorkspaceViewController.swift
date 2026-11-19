@@ -143,6 +143,10 @@ public final class CanvasWorkspaceViewController: NSViewController {
   /// Create-menu Web… / Window…: the sheet lives above this controller.
   public var onBindSurfaceRequested: ((CanvasNodeKind, CanvasPoint) -> Void)?
   public var onStartTask: ((CanvasNodeID) -> Void)?
+  /// Bind the tile's own running conversation as a Task, no form.
+  public var onContinueInTask: ((CanvasNodeID) -> Void)?
+  /// Whether the tile's running agent shows an exact conversation to continue.
+  public var canContinueInTask: ((CanvasNodeID) -> Bool)?
   public var onStartTaskAtPoint: ((CanvasPoint, CanvasViewport) -> Void)?
   public var onEnterTask: ((CanvasNodeID, CanvasViewport) -> Void)?
   public var onReconnectTask: ((CanvasNodeID) -> Void)?
@@ -1623,6 +1627,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
     canBindPrimeSession: Bool = false,
     canClearPrimeSession: Bool = false,
     isTaskSession: Bool = false,
+    canContinueInTask: Bool = false,
     isPresentingMaximize: Bool = false,
     destinations: [(id: UUID, name: String)] = [],
     workspaceMembership: UUID? = nil,
@@ -1636,6 +1641,12 @@ public final class CanvasWorkspaceViewController: NSViewController {
           id: "task.enter", title: "Enter Task", systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left"
         )))
       } else {
+        if canContinueInTask {
+          entries.append(.item(MosaicContextMenuItem(
+            id: "task.continue", title: "Continue in Task", systemImage: "arrow.right.circle",
+            accessibilityHelp: "Make this conversation a Task, without a form. The agent restarts on the same session."
+          )))
+        }
         entries.append(.item(MosaicContextMenuItem(
           id: "task.start", title: "Start Task…", systemImage: "checklist"
         )))
@@ -1910,6 +1921,7 @@ public final class CanvasWorkspaceViewController: NSViewController {
         canBindPrimeSession: PrimeManualBinding.isBindable(node, taskOwners: store.taskSessionTileIDs),
         canClearPrimeSession: PrimeManualBinding.isClearable(node, taskOwners: store.taskSessionTileIDs),
         isTaskSession: store.taskSessionTileIDs.contains(node.id),
+        canContinueInTask: canContinueInTask?(node.id) ?? false,
         isPresentingMaximize: store.isPresentingMaximize,
         destinations: moveDestinations,
         workspaceMembership: node.workspaceID,
@@ -1926,6 +1938,9 @@ public final class CanvasWorkspaceViewController: NSViewController {
           self.onEnterTask?(id, self.cameraViewport ?? self.store.viewport)
         case "task.start":
           self.onStartTask?(id)
+          return
+        case "task.continue":
+          self.onContinueInTask?(id)
           return
         case "task.reconnect":
           self.onReconnectTask?(id)

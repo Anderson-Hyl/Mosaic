@@ -128,6 +128,22 @@ public final class TerminalSessionStore {
   private var sessions: [CanvasNodeID: MosaicTerminalView] = [:]
   private var lastOutputAt: [CanvasNodeID: Date] = [:]
   private var foregroundProbe: Timer?
+  /// Plannotator reviews running inside each tile. When one ends, Mosaic
+  /// types one line into the agent's prompt so it learns the decision is
+  /// ready. Always on. Task owners are skipped: the Task runtime delivers
+  /// their reviews.
+  private var reviewWatches: [CanvasNodeID: ReviewExitWatch] = [:]
+  private var pendingReviewWake: Set<CanvasNodeID> = []
+  private var lastUserInputAt: [CanvasNodeID: Date] = [:]
+  public var isTaskSession: (CanvasNodeID) -> Bool = { _ in false }
+  /// Processes `hangUp` could not stop, by tile. Nothing may resume the
+  /// tile's conversation while any of them is alive.
+  private var lingering: [CanvasNodeID: Set<pid_t>] = [:]
+
+  /// The user must not have typed, and the agent must not have printed, for
+  /// this long before the wake line is typed: a busy agent or an approval
+  /// prompt must not receive it.
+  static let reviewWakeQuietWindow: TimeInterval = 2
   /// Directory used when each session was first started (for tooling metadata).
   private var sessionDirectories: [CanvasNodeID: String] = [:]
   private var sessionStartedAt: [CanvasNodeID: Date] = [:]
@@ -368,6 +384,66 @@ public final class TerminalSessionStore {
     return nil
   }
 
+  /// Tiles Mosaic is restarting into Task. The tile shows that instead of
+  /// "disconnected" for the moment no process is running.
+  public private(set) var restartingIntoTask: Set<CanvasNodeID> = []
+
+  public func setRestartingIntoTask(_ id: CanvasNodeID, _ restarting: Bool) {
+    if restarting { restartingIntoTask.insert(id) } else { restartingIntoTask.remove(id) }
+  }
+
+  /// An agent CLI running in a tile right now, read from its process tree.
+  public struct LiveAgent: Equatable, Sendable {
+    public var tool: AgentTool
+    public var pid: Int32
+    /// The agent process's own cwd. A shell may have `cd`'d after the tile
+    /// started, and agents key their session store by this folder.
+    public var workingDirectory: String?
+    /// Every process in the tile's tree, shell included.
+    public var processIDs: Set<Int32>
+    /// The one conversation the processes show (`LiveSessionEvidence`), or
+    /// nil when none or more than one. Not used for Kiro (see its lock).
+    public var sessionID: UUID?
+  }
+
+  /// The agent running in the tile, with exact session evidence. Nil when no
+  /// agent process is in the tree. One process-table load.
+  public func liveAgent(
+    for id: CanvasNodeID, locator: AgentSessionLocator = AgentSessionLocator()
+  ) -> LiveAgent? {
+    guard let view = sessions[id], view.process.running, view.process.shellPid > 0 else { return nil }
+    let table = ProcessTable.load()
+    let pids = table.relatedPids(
+      shellPid: view.process.shellPid,
+      foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd))
+    let snapshots = table.snapshots(in: pids)
+    guard let agent = snapshots.first(where: { Self.agentTool(in: $0) != nil }),
+      let tool = Self.agentTool(in: agent)
+    else { return nil }
+    let sessionID = tool == .kiro ? nil : LiveSessionEvidence.sessionID(
+      tool: tool, processes: snapshots,
+      openFiles: pids.flatMap { ProcessTable.openFiles(of: $0) },
+      grokSessionIDs: tool == .grok ? locator.grokSessionIDs(matchingPids: pids) : [])
+    return LiveAgent(
+      tool: tool, pid: agent.pid, workingDirectory: ProcessTable.workingDirectory(of: agent.pid),
+      processIDs: pids, sessionID: sessionID)
+  }
+
+  /// `AgentTool.hosted` matches a tool's raw name; Kiro's binary is `kiro-cli`.
+  static func agentTool(in process: AgentHostDiscovery.ProcessSnapshot) -> AgentTool? {
+    if let tool = AgentTool.hosted(in: process) { return tool }
+    let names = [process.executableName] + process.arguments.prefix(2)
+    return names.contains { URL(fileURLWithPath: $0).lastPathComponent.lowercased().hasPrefix("kiro-cli") }
+      ? .kiro : nil
+  }
+
+  /// Processes from an earlier `hangUp` of this tile that are still alive.
+  public func lingeringProcesses(for id: CanvasNodeID) -> Set<pid_t> {
+    let alive = (lingering[id] ?? []).filter(Self.isLive)
+    lingering[id] = alive.isEmpty ? nil : alive
+    return alive
+  }
+
   public func workingDirectory(for id: CanvasNodeID) -> String? {
     sessionDirectories[id]
   }
@@ -412,6 +488,65 @@ public final class TerminalSessionStore {
     return true
   }
 
+  /// Stops everything running in a session and waits until it is gone, then
+  /// closes it. An interactive login shell ignores SIGTERM, which is all
+  /// `closeSession` sends, so the foreground job and the shell get SIGHUP
+  /// first (the agent saves its conversation), then SIGTERM, then SIGKILL.
+  /// The tree is re-read between steps, so a child spawned meanwhile is
+  /// included.
+  /// - Returns: the processes still alive. Empty means the session is closed.
+  ///   Otherwise the session stays open and the survivors are kept in
+  ///   `lingeringProcesses(for:)`, so nothing resumes the same conversation
+  ///   next to them.
+  public func hangUp(for id: CanvasNodeID) async -> Set<pid_t> {
+    guard let view = sessions[id], view.process.running, view.process.shellPid > 0 else {
+      closeSession(for: id)
+      return []
+    }
+    let shell = view.process.shellPid
+    let foreground = ProcessAttention.foregroundGroup(fd: view.process.childfd)
+    var tree = ProcessTable.load().relatedPids(shellPid: shell, foregroundGroup: foreground)
+    func refresh() {
+      let table = ProcessTable.load()
+      var added = true
+      while added {
+        added = false
+        for (pid, parent) in table.ppid where !tree.contains(pid) && tree.contains(parent) {
+          tree.insert(pid)
+          added = true
+        }
+      }
+    }
+    let alive = { tree.filter(Self.isLive) }
+    for (signal, wait) in [(SIGHUP, 30), (SIGTERM, 20), (SIGKILL, 10)] {
+      refresh()
+      let remaining = alive()
+      if remaining.isEmpty { break }
+      if foreground > 1, foreground != getpgrp() { kill(-foreground, signal) }
+      for pid in remaining { kill(pid, signal) }
+      for _ in 0..<wait where !alive().isEmpty {
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+    }
+    let survivors = alive()
+    guard survivors.isEmpty else {
+      lingering[id] = survivors
+      return survivors
+    }
+    lingering[id] = nil
+    closeSession(for: id)
+    return []
+  }
+
+  /// A zombie answers `kill(pid, 0)` until its parent reaps it; it is not running.
+  static func isLive(_ pid: pid_t) -> Bool {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return false }
+    return info.kp_proc.p_stat != SZOMB
+  }
+
   /// Ends a session for good. Called when its tile is deleted.
   public func closeSession(for id: CanvasNodeID) {
     guard let view = sessions.removeValue(forKey: id) else { return }
@@ -440,7 +575,10 @@ public final class TerminalSessionStore {
     view.onBell = { [weak self] in
       self?.attention.bell(for: id)
     }
-    view.onUserInput = { [weak self] in
+    view.onUserInput = { [weak self, weak view] in
+      // Mosaic's own wake line is not the user answering a waiting tile.
+      guard view?.isSendingFromMosaic != true else { return }
+      self?.lastUserInputAt[id] = Date()
       self?.attention.userInput(for: id)
     }
     view.onProcessTerminated = { [weak self] code in
@@ -481,6 +619,13 @@ public final class TerminalSessionStore {
         attention.markRunning(for: id)
       }
     }
+  }
+
+  /// Tests drive `wakeAgentsForEndedReviews` with synthetic trees; the live
+  /// probe would feed it the real ones in between.
+  func stopProbingForTesting() {
+    foregroundProbe?.invalidate()
+    foregroundProbe = nil
   }
 
   private func installForegroundProbe() {
@@ -575,9 +720,12 @@ public final class TerminalSessionStore {
 
   private func probeForeground() {
     let discoverHosts = onHostedAgent != nil && !sessions.isEmpty
-    let table = discoverHosts ? ProcessTable.load() : nil
+    // One process-table read per tick, shared by host discovery and the
+    // review watch.
+    let table = sessions.isEmpty ? nil : ProcessTable.load()
     let locator = discoverHosts ? AgentSessionLocator() : nil
     var bound = discoverHosts ? boundAgentSessionIDs() : []
+    var trees: [CanvasNodeID: [AgentHostDiscovery.ProcessSnapshot]] = [:]
     for (id, view) in sessions {
       guard view.process.running else { continue }
       considerForeground(
@@ -587,14 +735,21 @@ public final class TerminalSessionStore {
         ),
         for: id
       )
-      if let table, let locator {
+      guard let table, view.process.shellPid > 0 else { continue }
+      let pids = table.relatedPids(
+        shellPid: view.process.shellPid,
+        foregroundGroup: ProcessAttention.foregroundGroup(fd: view.process.childfd))
+      let snapshots = table.snapshots(in: pids)
+      trees[id] = snapshots
+      if let locator {
         discoverPrimeSession(for: id, view: view, table: table)
         guard
-          let hosted = hostedAgent(
-            for: id,
-            excluding: bound,
+          let hosted = AgentHostDiscovery.configuration(
+            processes: snapshots,
             locator: locator,
-            table: table
+            workingDirectory: sessionDirectories[id],
+            excluding: bound,
+            createdAfter: sessionStartedAt[id] ?? .distantPast
           )
         else { continue }
         if hostedBindings[id] != hosted {
@@ -607,6 +762,43 @@ public final class TerminalSessionStore {
       }
     }
     attention.applyDecay()
+    wakeAgentsForEndedReviews(trees: trees)
+  }
+
+  /// A review the agent launched in the background ends silently from the
+  /// agent's side. Type one line into its prompt once it is safe: an agent
+  /// process is alive in the tile at send time (never a bare shell), the tile
+  /// is not waiting on the user (it may be an approval prompt), and neither
+  /// the user nor the agent has produced input or output for a moment. Until
+  /// then the wake stays pending; it is dropped when the agent goes away.
+  func wakeAgentsForEndedReviews(
+    trees: [CanvasNodeID: [AgentHostDiscovery.ProcessSnapshot]], now: Date = Date()
+  ) {
+    reviewWatches = reviewWatches.filter { trees[$0.key] != nil }
+    pendingReviewWake = pendingReviewWake.filter { trees[$0] != nil }
+    for (id, snapshots) in trees {
+      guard !isTaskSession(id) else {
+        reviewWatches[id] = nil
+        pendingReviewWake.remove(id)
+        continue
+      }
+      var watch = reviewWatches[id] ?? ReviewExitWatch()
+      let ended = watch.update(processes: snapshots)
+      reviewWatches[id] = watch.isWatching ? watch : nil
+      if !ended.isEmpty { pendingReviewWake.insert(id) }
+      guard pendingReviewWake.contains(id) else { continue }
+      guard snapshots.contains(where: { Self.agentTool(in: $0) != nil }) else {
+        pendingReviewWake.remove(id)
+        continue
+      }
+      guard attention.status(for: id) != .waiting,
+        lastUserInputAt[id].map({ now.timeIntervalSince($0) >= Self.reviewWakeQuietWindow }) ?? true,
+        lastOutputAt[id].map({ now.timeIntervalSince($0) >= Self.reviewWakeQuietWindow }) ?? true,
+        let view = sessions[id], view.process.running
+      else { continue }
+      pendingReviewWake.remove(id)
+      view.sendFromMosaic(ReviewExitWatch.wakeMessage + "\r")
+    }
   }
 
   /// UTF-8-safe suffix of at most `maxBytes`. Trims back to a code-point

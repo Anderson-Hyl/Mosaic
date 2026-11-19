@@ -39,6 +39,41 @@ enum ProcessTable {
     return URL(fileURLWithPath: String(decoding: bytes, as: UTF8.self)).lastPathComponent
   }
 
+  /// The process's current directory, or nil.
+  static func workingDirectory(of pid: pid_t) -> String? {
+    var info = proc_vnodepathinfo()
+    let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+    let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { raw in
+      String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+    }
+    return path.hasPrefix("/") ? path : nil
+  }
+
+  /// Paths of regular files the process holds open. Empty when it cannot be read.
+  static func openFiles(of pid: pid_t) -> [String] {
+    let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    guard bytes > 0 else { return [] }
+    let capacity = Int(bytes) / MemoryLayout<proc_fdinfo>.stride
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
+    let filled = fds.withUnsafeMutableBytes { raw in
+      proc_pidinfo(pid, PROC_PIDLISTFDS, 0, raw.baseAddress, Int32(raw.count))
+    }
+    guard filled > 0 else { return [] }
+    let count = Int(filled) / MemoryLayout<proc_fdinfo>.stride
+    var paths: [String] = []
+    for fd in fds.prefix(count) where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+      var info = vnode_fdinfowithpath()
+      let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+      guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { continue }
+      let path = withUnsafeBytes(of: info.pvip.vip_path) { raw in
+        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+      }
+      if path.hasPrefix("/") { paths.append(path) }
+    }
+    return paths
+  }
+
   static func arguments(of pid: pid_t) -> [String] {
     var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
     var length = 0

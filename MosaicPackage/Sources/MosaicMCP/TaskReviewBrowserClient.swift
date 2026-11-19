@@ -124,6 +124,8 @@ private struct TaskReviewBrowserSocket {
     guard fd >= 0 else { throw TaskReviewBrowserClientError.connectionFailed }
     var connected = false
     defer { if !connected { Darwin.close(fd) } }
+    // A review page's helper may start children; they must not hold this.
+    guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else { throw TaskReviewBrowserClientError.connectionFailed }
     var one: Int32 = 1
     var timeout = timeval(tv_sec: 5, tv_usec: 0)
     guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0,
